@@ -9,6 +9,7 @@
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::xml::{push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::kept_source::read_back as read_in_isolation;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{HashMap, HashSet};
 
@@ -167,7 +168,9 @@ fn read_back(
             block.len()
         )));
     }
-    ctx.parse_xml(text, "the Keywords text").map(drop)
+    read_in_isolation(text.as_bytes(), ctx.policy().limits, |ctx, _| {
+        ctx.parse_xml(text, "the Keywords text").map(drop)
+    })
 }
 
 fn detail(error: &CodecError) -> String {

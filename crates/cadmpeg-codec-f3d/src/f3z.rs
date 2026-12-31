@@ -247,7 +247,7 @@ fn compose_with_workers(
             ctx,
             scan.source_image,
             scan.source_image_arc.as_ref(),
-        )],
+        )?],
     )?;
     let archive_untyped = if ctx.container_only() {
         [ArenaClass::Model, ArenaClass::Design].into()
@@ -566,29 +566,14 @@ fn finalize_result(
                 &session.model_root,
                 workers,
                 |local, scan| {
-                    let sources = scan.history_brep_sources();
-                    let empty_records = crate::design_v11::records::Records::default();
-                    let held = crate::design_v11::states::HistoryBreps::from_scan(
+                    let no_records = crate::design_v11::records::Records::default();
+                    with_member_walk(
                         scan,
-                        &sources,
-                        &empty_records,
-                    );
-                    crate::archive_pool::with_active_pool(
-                        &session.archive.history_pool,
-                        &session.model_root,
-                        || {
-                            Ok(project(
-                                local,
-                                Some(&crate::design_v11::Walk {
-                                    histories: crate::design_v11::states::HistorySource::Standalone(
-                                        &held,
-                                    ),
-                                    scope_histories: &root.scope_histories,
-                                    history_owners: &root.history_owners,
-                                    fidelity: &source_fidelity,
-                                }),
-                            ))
-                        },
+                        (&root.scope_histories, &root.history_owners),
+                        &source_fidelity,
+                        &crate::design_v11::StateTailsIndex::new(&no_records),
+                        (&session.archive.history_pool, &session.model_root),
+                        |walk, _| Ok(project(local, Some(walk))),
                     )
                 },
             )
@@ -1190,7 +1175,7 @@ fn finalize_result(
         }
         crate::design_v11::finish_restating(
             &records,
-            &mut ir.design,
+            &mut ir,
             &mut crate::design_v11::RestateState {
                 absent_limits: &mut projected.absent_limits,
                 marks: &mut projected.marks,
@@ -1200,6 +1185,7 @@ fn finalize_result(
             },
             None,
             true,
+            (None, &ctx.policy().limits),
             &mut body.losses,
         );
         crate::design_v11::lost_references::charge(
@@ -1251,7 +1237,7 @@ fn finalize_result(
         }
         crate::design_v11::finish_restating(
             &records,
-            &mut ir.design,
+            &mut ir,
             &mut crate::design_v11::RestateState {
                 absent_limits: &mut projected.absent_limits,
                 marks: &mut projected.marks,
@@ -1261,6 +1247,7 @@ fn finalize_result(
             },
             None,
             true,
+            (None, &ctx.policy().limits),
             &mut body.losses,
         );
     }

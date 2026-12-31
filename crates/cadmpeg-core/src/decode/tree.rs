@@ -16,7 +16,6 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use super::budget::Charge;
-use super::scan_budget::{ScanBudget, StopReason};
 use super::{u64_from_index, DecodeContext, DepthGuard, ResourceDimension, ResourceFailure};
 use crate::CodecError;
 
@@ -126,6 +125,17 @@ impl DecodeContext<'_> {
         operation: &'static str,
     ) -> Result<XmlDocument<'input>, CodecError> {
         let plan = self.admit_xml(text, operation)?;
+        self.parse_admitted_xml(text, plan, operation)
+    }
+
+    /// Parses admitted XML, and again with a declaration for the entities of
+    /// an unread external subset where the text names one.
+    fn parse_admitted_xml<'input>(
+        &self,
+        text: &'input str,
+        plan: XmlPlan,
+        operation: &'static str,
+    ) -> Result<XmlDocument<'input>, CodecError> {
         match self.parse_charged_xml(text, &plan, operation)? {
             Ok(tree) => {
                 self.note_xml(plan.unread, operation);
@@ -176,16 +186,12 @@ impl DecodeContext<'_> {
         &self,
         text: &'input str,
         operation: &'static str,
-    ) -> Result<roxmltree::Document<'input>, CodecError> {
+    ) -> Result<XmlDocument<'input>, CodecError> {
         self.budget
             .charge_for(Charge::Input, u64_from_index(text.len()), operation)?;
         let plan = self.admit_xml(text, operation)?;
         self.charge_entities(plan.entities, operation)?;
-        let document = self
-            .parse_charged_xml(text, &plan, operation)?
-            .map_err(|error| Self::xml_error(error, plan.node_limit(), operation))?;
-        self.note_xml(plan.unread, operation);
-        Ok(document)
+        self.parse_admitted_xml(text, plan, operation)
     }
 
     /// What the session's XML parses left unread from DOCTYPEs since the
@@ -207,7 +213,6 @@ impl DecodeContext<'_> {
             };
         let plan = plan_xml(
             text,
-            || Ok(()),
             |count, analysis| {
                 fits(
                     count
@@ -314,47 +319,6 @@ impl DecodeContext<'_> {
     }
 }
 
-impl ScanBudget<'_> {
-    /// Parses XML after admitting its input, tree storage, name comparisons,
-    /// entity expansion and nesting depth.
-    pub fn parse_xml<'input>(
-        &self,
-        text: &'input str,
-    ) -> Result<roxmltree::Document<'input>, StopReason> {
-        self.source(u64_from_index(text.len()))?;
-        self.retain(XML_FIXED_BYTES)?;
-        let plan = plan_xml(
-            text,
-            || self.check(),
-            |_, _| self.retain(XML_PREFIX_BYTES),
-            |analysis| self.retain(analysis),
-        )
-        .map_err(|stop| match stop {
-            dtd::Stop::Refused(reason) => reason,
-            dtd::Stop::Unbounded => StopReason::RetainedBytes,
-            dtd::Stop::Malformed(reason) => StopReason::Malformed(reason),
-        })?;
-        self.check()?;
-        self.depth(plan.depth)?;
-        let storage = plan
-            .prefixes
-            .checked_mul(XML_PREFIX_BYTES)
-            .and_then(|bytes| bytes.checked_add(XML_FIXED_BYTES))
-            .and_then(|bytes| bytes.checked_add(plan.analysis))
-            .and_then(|held| plan.cost.checked_sub(held))
-            .ok_or(StopReason::RetainedBytes)?;
-        self.retain(storage)?;
-        let options = roxmltree::ParsingOptions {
-            nodes_limit: u32::try_from(plan.nodes).map_err(|_| StopReason::RetainedBytes)?,
-            ..plan.options()
-        };
-        let document = roxmltree::Document::parse_with_options(text, options)
-            .map_err(|error| StopReason::Malformed(error.to_string()))?;
-        self.check()?;
-        Ok(document)
-    }
-}
-
 /// What a parse leaves unread from an XML text's DOCTYPE.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XmlUnread {
@@ -416,7 +380,6 @@ impl XmlPlan {
 
 fn plan_xml<E>(
     text: &str,
-    mut check: impl FnMut() -> Result<(), E>,
     mut admit_prefix: impl FnMut(u64, u64) -> Result<(), E>,
     admit_analysis: impl FnOnce(u64) -> Result<(), E>,
 ) -> Result<XmlPlan, dtd::Stop<E>> {
@@ -434,7 +397,6 @@ fn plan_xml<E>(
         text,
         &scope,
         &mut prefixes,
-        &mut check,
         |count| admit_prefix(count, analysis),
         |name, in_text| {
             doctype
@@ -445,9 +407,8 @@ fn plan_xml<E>(
     let (counts, expansion, unread) = match &doctype {
         None => (counts, XmlExpansion::default(), dtd::Unread::default()),
         Some(doctype) => {
-            let expanded = doctype.expand(text, &mut prefixes, &mut check, |count| {
-                admit_prefix(count, analysis)
-            })?;
+            let expanded =
+                doctype.expand(text, &mut prefixes, |count| admit_prefix(count, analysis))?;
             let mut total = counts
                 .plus(&expanded.counts, 1)
                 .ok_or(dtd::Stop::Unbounded)?;
@@ -603,14 +564,13 @@ fn add_prefix<'text, E>(
 /// instructions and declarations end at their first terminator, never after
 /// the parser's, so the counts do not fall below what the parser stores. A
 /// text run ends at markup other than CDATA, where roxmltree stops merging
-/// text. `check` runs before each byte, `admit_prefix` before `prefixes`
+/// text. `admit_prefix` runs before `prefixes`
 /// grows, with its new length, and `refer` at each general entity
 /// reference in a text run or a quoted value, with whether it is in text.
 fn xml_counts_checked<'text, E>(
     text: &'text str,
     scope: &XmlScope,
     prefixes: &mut HashSet<&'text [u8]>,
-    mut check: impl FnMut() -> Result<(), E>,
     mut admit_prefix: impl FnMut(u64) -> Result<(), E>,
     mut refer: impl FnMut(&'text [u8], bool) -> bool,
 ) -> Result<XmlCounts, dtd::Stop<E>> {
@@ -626,7 +586,6 @@ fn xml_counts_checked<'text, E>(
     let mut run_start = scope.range.start;
     let mut copied = false;
     for (index, &byte) in bytes.iter().enumerate().skip(scope.range.start) {
-        check().map_err(dtd::Stop::Refused)?;
         counts.less_than = counts
             .less_than
             .checked_add(u64::from(byte == b'<'))
@@ -1058,8 +1017,7 @@ mod tests {
             text,
             &scope,
             &mut prefixes,
-            || Ok::<(), std::convert::Infallible>(()),
-            |_| Ok(()),
+            |_| Ok::<(), std::convert::Infallible>(()),
             |_, _| true,
         )
         .unwrap_or_else(|stop| match stop {
@@ -1077,8 +1035,7 @@ mod tests {
     fn xml_plan(text: &str) -> XmlPlan {
         match plan_xml(
             text,
-            || Ok::<(), std::convert::Infallible>(()),
-            |_, _| Ok(()),
+            |_, _| Ok::<(), std::convert::Infallible>(()),
             |_| Ok(()),
         ) {
             Ok(plan) => plan,
@@ -1243,120 +1200,6 @@ mod tests {
                 .map(|node| u64_from_index(node.ancestors().count()) - 1)
                 .max();
             assert_eq!(Some(xml_shape(text).depth), depth, "{text}");
-        }
-    }
-
-    #[test]
-    fn scan_xml_admits_input_storage_and_depth_before_parsing() {
-        use crate::scan::{ManualClock, ScanBudget, ScanLimits, StopReason};
-
-        let clock = ManualClock::default();
-        let malformed = "<r><a><b>";
-        for (limits, expected) in [
-            (
-                ScanLimits {
-                    source_bytes: 1,
-                    ..ScanLimits::default()
-                },
-                StopReason::SourceBytes,
-            ),
-            (
-                ScanLimits {
-                    retained_bytes: 1,
-                    ..ScanLimits::default()
-                },
-                StopReason::RetainedBytes,
-            ),
-            (
-                ScanLimits {
-                    nesting_depth: 2,
-                    ..ScanLimits::default()
-                },
-                StopReason::NestingDepth,
-            ),
-        ] {
-            let budget = ScanBudget::new(limits, &clock);
-            assert_eq!(
-                budget
-                    .parse_xml(malformed)
-                    .expect_err("scan resource refusal"),
-                expected
-            );
-        }
-        let budget = ScanBudget::new(ScanLimits::default(), &clock);
-        assert!(matches!(
-            budget.parse_xml(malformed),
-            Err(StopReason::Malformed(_))
-        ));
-    }
-
-    #[test]
-    fn scan_xml_cancellation_interrupts_the_admission_pass() {
-        use crate::scan::{ScanBudget, ScanClock, ScanLimits, StopReason};
-        use std::cell::Cell;
-        use std::time::Duration;
-
-        struct Clock(Cell<u64>);
-        impl ScanClock for Clock {
-            fn elapsed(&self) -> Duration {
-                Duration::ZERO
-            }
-            fn is_cancelled(&self) -> bool {
-                let calls = self.0.get();
-                self.0.set(calls + 1);
-                calls >= 16
-            }
-        }
-        let clock = Clock(Cell::new(0));
-        let budget = ScanBudget::new(ScanLimits::default(), &clock);
-        let text = format!("<r>{}</r>", "<a/>".repeat(100));
-        assert_eq!(
-            budget.parse_xml(&text).expect_err("cancelled input pass"),
-            StopReason::Cancelled
-        );
-        assert_eq!(budget.stop_reason(), Some(StopReason::Cancelled));
-    }
-
-    #[test]
-    fn scan_xml_storage_reservation_covers_the_parse_peak() {
-        use crate::scan::{ManualClock, ScanBudget, ScanLimits, StopReason};
-
-        for text in [
-            realistic_document(128),
-            format!("<r>{}</r>", "a<![CDATA[b]]>&amp;<c/>".repeat(128)),
-            format!(
-                "<r xmlns:p='u'>{}</r>",
-                "<p:a xmlns:q='v' q:b='&amp;'/>".repeat(128)
-            ),
-            wide_tag(1000),
-            declared_prefixes(300),
-        ]
-        .into_iter()
-        .chain(doctype_documents(128).into_iter().map(|(_, text)| text))
-        {
-            let storage = xml_cost(&text);
-            let clock = ManualClock::default();
-            let budget = ScanBudget::new(
-                ScanLimits {
-                    retained_bytes: storage - 1,
-                    ..ScanLimits::default()
-                },
-                &clock,
-            );
-            assert_eq!(
-                budget.parse_xml(&text).expect_err("tree storage refusal"),
-                StopReason::RetainedBytes
-            );
-            let budget = ScanBudget::new(
-                ScanLimits {
-                    retained_bytes: storage,
-                    ..ScanLimits::default()
-                },
-                &clock,
-            );
-            let (document, peak) = heap::peak(|| budget.parse_xml(&text));
-            assert!(document.is_ok());
-            assert!(peak <= storage, "peak {peak} exceeds reservation {storage}");
         }
     }
 

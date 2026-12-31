@@ -887,7 +887,7 @@ fn release_retained_streams(decode: &mut cadmpeg_parasolid::xt::XtDecode) {
         &mut decode.ir.geometry.curves,
         &mut decode.ir.geometry.procedural_curves,
         &mut decode.ir.geometry.procedural_surfaces,
-        |record| *record = None,
+        |_, record| *record = None,
     );
     decode
         .annotations

@@ -20,6 +20,7 @@
 use crate::assembly::root_definition_id;
 use crate::brep::site::append_topology_record_losses;
 use crate::brep::site::bind_opaque_geometry;
+use crate::brep::site::visit_opaque_records;
 use crate::container::active_configuration_position;
 use crate::container::order_partition_streams;
 use crate::native::SldprtNative;
@@ -4199,45 +4200,23 @@ fn build_ir(
             }
         }
     }
-    let mut opaque_links = BTreeMap::<&str, Vec<String>>::new();
-    for surface in &ir.geometry.surfaces {
-        if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-            record: Some(record),
-        })
-        | SurfaceGeometry::Procedural {
-            cache:
-                Some(SolvedSurfaceGeometry::Unknown {
-                    record: Some(record),
-                }),
-            ..
-        } = &surface.geometry
-        {
-            opaque_links
-                .entry(record.as_str())
-                .or_default()
-                .push(surface.id.as_str().to_owned());
-        }
-    }
-    for curve in &ir.geometry.curves {
-        if let cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
-            record: Some(record),
-        })
-        | cadmpeg_ir::geometry::CurveGeometry::Procedural {
-            cache:
-                Some(SolvedCurveGeometry::Unknown {
-                    record: Some(record),
-                }),
-            ..
-        } = &curve.geometry
-        {
-            opaque_links
-                .entry(record.as_str())
-                .or_default()
-                .push(curve.id.as_str().to_owned());
-        }
-    }
+    let mut opaque_links = BTreeMap::<String, Vec<String>>::new();
+    visit_opaque_records(
+        &mut ir.geometry.surfaces,
+        &mut ir.geometry.curves,
+        &mut ir.geometry.procedural_curves,
+        &mut ir.geometry.procedural_surfaces,
+        |carrier, record| {
+            if let Some(record) = record {
+                opaque_links
+                    .entry(record.as_str().to_owned())
+                    .or_default()
+                    .push(carrier.to_owned());
+            }
+        },
+    );
     for (record_id, links) in opaque_links {
-        let Some(&idx) = unknown_index_by_id.get(record_id) else {
+        let Some(&idx) = unknown_index_by_id.get(record_id.as_str()) else {
             return Err(CodecError::malformed(format_args!(
                 "opaque geometry record {record_id} was not retained"
             )));
@@ -5546,10 +5525,10 @@ fn preserve_source_image(
         "source_image",
         Exactness::ByteExact,
     )?;
-    unknowns.push(UnknownRecord::retained(
+    unknowns.push(UnknownRecord::retained_arc(
         id,
         0,
-        ctx.retained_copy(scan.source_image, "retain SLDPRT source image")?,
+        ctx.retain_image(scan.source_image, "retain SLDPRT source image")?,
         Vec::new(),
     ));
     Ok(())

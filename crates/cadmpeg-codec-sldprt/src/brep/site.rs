@@ -33,47 +33,51 @@ pub(crate) fn visit_opaque_records(
     curves: &mut [Curve],
     procedural_curves: &mut [ProceduralCurve],
     procedural_surfaces: &mut [ProceduralSurface],
-    mut f: impl FnMut(&mut Option<UnknownId>),
+    mut f: impl FnMut(&str, &mut Option<UnknownId>),
 ) {
     for surface in surfaces {
+        let carrier = surface.id.as_str();
         if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record })
         | SurfaceGeometry::Procedural {
             cache: Some(SolvedSurfaceGeometry::Unknown { record }),
             ..
         } = &mut surface.geometry
         {
-            f(record);
+            f(carrier, record);
         }
     }
     for curve in curves {
+        let carrier = curve.id.as_str();
         if let CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record })
         | CurveGeometry::Procedural {
             cache: Some(SolvedCurveGeometry::Unknown { record }),
             ..
         } = &mut curve.geometry
         {
-            f(record);
+            f(carrier, record);
         }
     }
     for procedural in procedural_curves {
+        let carrier = procedural.id.clone();
         procedural.edit_definition(|definition| {
             if let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Unknown {
                 record,
                 ..
             } = definition
             {
-                f(record);
+                f(carrier.as_str(), record);
             }
         });
     }
     for procedural in procedural_surfaces {
+        let carrier = procedural.id.clone();
         procedural.edit_definition(|definition| {
             if let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Unknown {
                 record,
                 ..
             } = definition
             {
-                f(record);
+                f(carrier.as_str(), record);
             }
         });
     }
@@ -577,7 +581,7 @@ pub(crate) fn bind_opaque_geometry(brep: &mut Brep, source: &UnknownId) {
         &mut brep.curves,
         &mut brep.procedural_curves,
         &mut brep.procedural_surfaces,
-        |record| {
+        |_, record| {
             if record.is_none() {
                 *record = Some(source.clone());
             }

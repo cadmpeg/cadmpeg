@@ -4733,7 +4733,7 @@ impl AuthoredDecoded {
     ) -> Result<(), CodecError> {
         self.source_fidelity.retain_unknown_records(
             "f3d",
-            [preserve_source_image_with_ctx(ctx, bytes, member_arc)],
+            [preserve_source_image_with_ctx(ctx, bytes, member_arc)?],
         )?;
         self.source_fidelity.mark_untyped(
             cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID,
@@ -4952,21 +4952,17 @@ pub(crate) fn preserve_source_image_with_ctx(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     member_arc: Option<&std::sync::Arc<[u8]>>,
-) -> UnknownRecord {
-    let shared = member_arc
-        .filter(|arc| std::ptr::eq(bytes.as_ptr(), arc.as_ptr()) && bytes.len() == arc.len())
-        .or_else(|| {
-            ctx.source_image().filter(|arc| {
-                std::ptr::eq(bytes.as_ptr(), arc.as_ptr()) && bytes.len() == arc.len()
-            })
-        })
-        .map_or_else(|| std::sync::Arc::from(bytes), std::sync::Arc::clone);
-    UnknownRecord::retained_arc(
+) -> Result<UnknownRecord, CodecError> {
+    let shared = match member_arc.filter(|arc| std::ptr::eq(bytes, &arc[..])) {
+        Some(arc) => std::sync::Arc::clone(arc),
+        None => ctx.retain_image(bytes, "retain F3D source image")?,
+    };
+    Ok(UnknownRecord::retained_arc(
         cadmpeg_f3d_native::ids::file_source_image_id(),
         0,
         shared,
         Vec::new(),
-    )
+    ))
 }
 
 fn stream_name(entry_name: &str) -> cadmpeg_ir::StreamName {
@@ -7137,8 +7133,10 @@ pub(crate) fn resolve_face_appearance_bindings(
     let mut colorless = NamedRecords::default();
     let mut several = NamedRecords::default();
     let mut assumed_tokens = NamedRecords::default();
+    let mut unmatched = NamedRecords::default();
     for (face_guid, entries) in entries_by_guid {
         let Some(faces) = faces_by_guid.get(face_guid) else {
+            unmatched.push(face_guid);
             continue;
         };
         let mut unselected = NamedRecords::default();
@@ -7241,6 +7239,12 @@ pub(crate) fn resolve_face_appearance_bindings(
         losses.push(F3dLossCode::FaceAppearanceUnresolved.note_records(
             &unresolved,
             "face(s) name a visual token that no decoded appearance has; the assignment records remain in the source image.",
+        ));
+    }
+    if !unmatched.is_empty() {
+        losses.push(F3dLossCode::FaceAppearanceUnresolved.note_records(
+            &unmatched,
+            "face GUID(s) of appearance assignments are on no decoded face; the assignment records remain in the source image.",
         ));
     }
     if !malformed.is_empty() {

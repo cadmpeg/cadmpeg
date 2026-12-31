@@ -3,7 +3,6 @@
 use super::{locate, reference, walk, Declared};
 use crate::decode::tree::{XmlNote, XmlUnread};
 use crate::decode::{DecodeArena, DecodeContext, DecodePolicy, LimitScope, ResourceDimension};
-use crate::scan::{ManualClock, ScanBudget, ScanLimits, StopReason};
 use crate::CodecError;
 
 const BILLION_LAUGHS: &str = "<?xml version='1.0'?><!DOCTYPE lolz [\
@@ -261,12 +260,6 @@ fn billion_laughs_is_refused_before_it_expands() {
         }
         assert!(peak < 1 << 20, "peak {peak}");
     });
-    let clock = ManualClock::default();
-    let budget = ScanBudget::new(ScanLimits::default(), &clock);
-    assert_eq!(
-        budget.parse_xml(BILLION_LAUGHS).expect_err("refused"),
-        StopReason::RetainedBytes
-    );
 }
 
 #[test]

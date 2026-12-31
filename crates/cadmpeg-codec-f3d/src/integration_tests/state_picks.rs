@@ -472,7 +472,7 @@ fn without_stored_states_preserves_live_picks_and_restating() {
 
     // Verify `finish_restating` works cleanly with `restated: None`.
     let records = crate::design_v11::records::Records::default();
-    let mut design = cadmpeg_ir::document::Design::default();
+    let mut restated_ir = cadmpeg_ir::CadIr::empty();
     let mut absent_limits = BTreeMap::new();
     let mut marks = Vec::new();
     let cleared_id = FeatureId::mint("f3d:model:feature#cleared").unwrap();
@@ -482,7 +482,7 @@ fn without_stored_states_preserves_live_picks_and_restating() {
     let mut losses = Vec::new();
     crate::design_v11::finish_restating(
         &records,
-        &mut design,
+        &mut restated_ir,
         &mut crate::design_v11::RestateState {
             absent_limits: &mut absent_limits,
             marks: &mut marks,
@@ -492,6 +492,7 @@ fn without_stored_states_preserves_live_picks_and_restating() {
         },
         None,
         true,
+        (None, &cadmpeg_core::decode::ResourceLimits::desktop()),
         &mut losses,
     );
     assert!(native_incomplete.is_empty());

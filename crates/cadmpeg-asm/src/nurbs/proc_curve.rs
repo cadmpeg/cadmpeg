@@ -2662,9 +2662,7 @@ pub(super) fn embedded_support(cur: &mut Cur<'_>) -> Option<EmbeddedSupport> {
         if matches!(kind.as_str(), "plane" | "spline"));
     let support = support_carrier(cur)?;
     if !flat {
-        for _ in 0..4 {
-            cur.take_bool()?;
-        }
+        cur.take_optional_bounds()?;
     }
     Some(support)
 }

@@ -208,12 +208,17 @@ pub(crate) struct RestateState<'a> {
 
 pub(crate) fn finish_restating(
     records: &records::Records,
-    design: &mut cadmpeg_ir::document::Design,
+    ir: &mut cadmpeg_ir::CadIr,
     state: &mut RestateState<'_>,
     restated: Option<&Restated>,
     charge_profiles: bool,
+    (projected_scope, limits): (
+        Option<&cadmpeg_ir::ids::ProductDefinitionId>,
+        &cadmpeg_core::decode::ResourceLimits,
+    ),
     losses: &mut Vec<LossNote>,
 ) {
+    let design = &mut ir.design;
     take_absent_limits(design, state.absent_limits, state.marks, losses);
     if let Some(restated) = restated {
         restated.note(losses, state.incomplete, state.cleared);
@@ -233,6 +238,7 @@ pub(crate) fn finish_restating(
             losses,
         );
     }
+    extrude::resolve_symmetric_measures(ir, records, projected_scope, limits, state.marks, losses);
 }
 
 /// Restate `feature.definition-incomplete` in `losses` once pick resolution
@@ -1079,7 +1085,7 @@ pub(crate) fn project(
             )?;
             finish_restating(
                 records,
-                &mut ir.design,
+                ir,
                 &mut RestateState {
                     absent_limits: &mut absent_limits,
                     marks: &mut marks,
@@ -1089,14 +1095,7 @@ pub(crate) fn project(
                 },
                 None,
                 !retain_member_scopes,
-                losses,
-            );
-            extrude::resolve_symmetric_measures(
-                ir,
-                records,
-                Some(&root.definition),
-                &ctx.policy().limits,
-                &mut marks,
+                (Some(&root.definition), &ctx.policy().limits),
                 losses,
             );
         }
@@ -1141,7 +1140,7 @@ pub(crate) fn project(
             )?;
             finish_restating(
                 records,
-                &mut ir.design,
+                ir,
                 &mut RestateState {
                     absent_limits: &mut absent_limits,
                     marks: &mut marks,
@@ -1151,14 +1150,7 @@ pub(crate) fn project(
                 },
                 Some(&projection.restated),
                 !retain_member_scopes,
-                losses,
-            );
-            extrude::resolve_symmetric_measures(
-                ir,
-                records,
-                Some(&root.definition),
-                &ctx.policy().limits,
-                &mut marks,
+                (Some(&root.definition), &ctx.policy().limits),
                 losses,
             );
             pose_gap = projection.pose_gap.map(|gap| (root, gap));

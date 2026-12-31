@@ -487,7 +487,6 @@ impl<'text> Doctype<'text> {
         &self,
         text: &'text str,
         prefixes: &mut HashSet<&'text [u8]>,
-        mut check: impl FnMut() -> Result<(), E>,
         mut admit_prefix: impl FnMut(u64) -> Result<(), E>,
     ) -> Result<Expanded, Stop<E>> {
         let bytes = text.as_bytes();
@@ -535,7 +534,6 @@ impl<'text> Doctype<'text> {
                                 text,
                                 &scope,
                                 prefixes,
-                                &mut check,
                                 &mut admit_prefix,
                                 |name, in_text| {
                                     let usage = if in_text { Use::Text } else { Use::Attribute };
@@ -545,7 +543,6 @@ impl<'text> Doctype<'text> {
                         }
                         Use::Attribute => {
                             for at in value.clone() {
-                                check().map_err(Stop::Refused)?;
                                 if let Some(name) = reference(&bytes[at..value.end]) {
                                     if !refer(name, Use::Attribute) {
                                         return Err(Stop::Unbounded);

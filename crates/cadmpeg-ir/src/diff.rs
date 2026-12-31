@@ -422,19 +422,21 @@ fn differing_fields<T: Serialize>(left: &T, right: &T) -> Vec<String> {
         .collect()
 }
 
-fn arena<T, F>(kind: ArenaKind, left: &[T], right: &[T], identity: F) -> ArenaDiff
+fn arena<'r, T, F>(kind: ArenaKind, left: &'r [T], right: &'r [T], identity: F) -> ArenaDiff
 where
     T: PartialEq + Serialize,
     F: for<'a> Fn(&'a T) -> &'a str,
 {
-    let left: BTreeMap<_, _> = left
-        .iter()
-        .map(|entity| (identity(entity), entity))
-        .collect();
-    let right: BTreeMap<_, _> = right
-        .iter()
-        .map(|entity| (identity(entity), entity))
-        .collect();
+    // The first record of a repeated identity is the one that identity names.
+    let by_identity = |records: &'r [T]| {
+        let mut named = BTreeMap::new();
+        for entity in records {
+            named.entry(identity(entity)).or_insert(entity);
+        }
+        named
+    };
+    let left = by_identity(left);
+    let right = by_identity(right);
     let removed = left
         .keys()
         .filter(|id| !right.contains_key(*id))
