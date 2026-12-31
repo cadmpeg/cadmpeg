@@ -5500,8 +5500,8 @@ const PMARK_ENTRIES: u32 = 4096;
 /// The zero bytes that close a faceless mark record after its u32 `0`; the short form writes ten.
 const PMARK_CLOSE_ZEROS: usize = 14;
 const PMARK_SHORT_CLOSE_ZEROS: usize = 10;
-/// The first `swVersion` whose mark record's zero form closes with fourteen zero bytes after its
-/// GUID count; below it the form closes with ten, or with fourteen where ten end at no object.
+/// The first `swVersion` whose mark record's zero and GUID forms close with fourteen zero bytes;
+/// below it they close with ten, or with fourteen where ten end at no object.
 const PMARK_LONG_CLOSE_VERSION: u32 = 7000;
 
 /// Where the two identifier lists of an in-place mark record at `at` end: u16 `0`, the zero flag
@@ -5784,27 +5784,20 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
         let tail_word = if r.eq(r.p, &[1, 0, 0, 0]) && at_zeros(r, r.p, 4, 10) && at_obj(r, r.p, 14)
         {
             // u32 `1` and ten zero bytes in place of the fourteen.
-            r.u32()?
+            let word = r.u32()?;
+            r.skip(10);
+            word
         } else if let Some((refs, end)) = pmark_close_refs_at(r, r.p) {
             r.p = end;
             let refs = refs.into_iter().map(V::from).collect();
             return Ok(V::map([("close_refs", V::List(refs))]));
         } else if ver_or(r, u32::MAX) < PMARK_LONG_CLOSE_VERSION {
-            let short_end = add_or(r.p, PMARK_SHORT_CLOSE_ZEROS, "pmark short close offset")?;
-            if !(short_end == r.len() || objat(r, short_end))
-                && r.zeros(r.p, PMARK_CLOSE_ZEROS)
-                && at_obj(r, r.p, PMARK_CLOSE_ZEROS)
-            {
-                // A file of this band that closes with the later form: fourteen zero bytes,
-                // where ten leave neither the end of the stream nor an object.
-                r.skip(PMARK_CLOSE_ZEROS - PMARK_SHORT_CLOSE_ZEROS);
-            }
+            pmark_short_close(r)?;
             0
         } else {
-            r.expect_zeros(4, "pmark 14 zero")?;
+            r.expect_zeros(PMARK_CLOSE_ZEROS, "pmark 14 zero")?;
             0
         };
-        r.expect_zeros(10, "pmark 14 zero")?;
         return Ok(V::List(vec![
             V::from("zero"),
             V::from(big_x),
@@ -5841,6 +5834,9 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
             let word = r.u32()?;
             r.skip(10);
             word
+        } else if ver_or(r, u32::MAX) < PMARK_LONG_CLOSE_VERSION {
+            pmark_short_close(r)?;
+            0_u32
         } else {
             let z = r.zero_run(r.p, 16);
             if z < 12 {
@@ -5876,6 +5872,22 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
         }
     }
     Err(bad(format!("pmark g {g} at +{}", r.p)))
+}
+
+/// Reads the zero bytes that close a mark record of the zero or GUID form in a file whose
+/// `swVersion` is below [`PMARK_LONG_CLOSE_VERSION`]: ten, or fourteen where ten leave neither the
+/// end of the stream nor an object and an object follows fourteen.
+fn pmark_short_close(r: &mut Reader<'_>) -> Res<()> {
+    let short_end = add_or(r.p, PMARK_SHORT_CLOSE_ZEROS, "pmark short close offset")?;
+    let long = !(short_end == r.len() || objat(r, short_end))
+        && r.zeros(r.p, PMARK_CLOSE_ZEROS)
+        && at_obj(r, r.p, PMARK_CLOSE_ZEROS);
+    let zeros = if long {
+        PMARK_CLOSE_ZEROS
+    } else {
+        PMARK_SHORT_CLOSE_ZEROS
+    };
+    r.expect_zeros(zeros, "pmark short close zero")
 }
 
 /// A mark record's face list: a little-endian u32 count and that many faces,
