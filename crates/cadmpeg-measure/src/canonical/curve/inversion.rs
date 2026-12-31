@@ -11,17 +11,17 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::nurbs_curve_point_at;
 use cadmpeg_ir::eval::{
-    bounded_nearest_intervals, curve_derivative, finite_or_refusal, interval_distance_to_parameter,
-    nearest_boundary_witness, nurbs_curve_speed_bound_about, nurbs_curve_witness_near_point,
-    prune_interval_margin, should_prune_with_margin, BoundaryWitness, MAX_NURBS_SEARCH_INTERVALS,
+    curve_derivative, finite_or_refusal, halving_witness, inversion_step, nearest_boundary_witness,
+    nurbs_curve_speed_bound_about, nurbs_curve_witness_near_point, parameter_interval_containing,
+    BoundaryWitness,
 };
 use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::{ExtendedReal, ParameterInterval};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
-use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
 
 use crate::canonical::column::{cubic_degree, curve_knot_span, knots_domain, CurveSpanPower};
 use boundary::BoundaryIndex;
@@ -221,7 +221,7 @@ impl<'curve> CurveInverter<'curve> {
         if degree == 0 || !point.is_finite() {
             return Ok(Search::Witness(None));
         }
-        let seed = project(domain, seed);
+        let seed = domain.project(ExtendedReal::from_finite(seed));
         if matches!(curve.pole_rows(), NurbsPoles3::Polynomial { .. }) {
             let seed_hit = match self.fast_position_distance(seed, point, tolerance, 0.0) {
                 Some(_) => false,
@@ -295,47 +295,23 @@ impl<'curve> CurveInverter<'curve> {
         else {
             return Ok(Search::Witness(None));
         };
-        let mut intervals = bounded_nearest_intervals(&boundaries, seed);
-        let mut examined = 0usize;
-        while let Some([start, end]) = intervals.pop() {
-            examined += 1;
-            if examined > MAX_NURBS_SEARCH_INTERVALS {
-                return Ok(Search::Witness(None));
-            }
-            let Some(middle) = FiniteReal::new(start.get().midpoint(end.get())) else {
-                return Ok(Search::Witness(None));
-            };
-            let (start_value, middle_value, end_value) = (start.get(), middle.get(), end.get());
-            let bounds = [start_value, middle_value, end_value];
-            let prune_margin = prune_interval_margin(speed_bound, bounds);
-            let middle_distance =
-                match self.fast_position_distance(middle, point, tolerance, prune_margin) {
-                    Some(distance) => distance,
-                    None => {
-                        let Some(distance) = self
+        let witness = halving_witness(
+            &boundaries,
+            seed,
+            tolerance,
+            speed_bound,
+            |middle, margin| {
+                Ok(
+                    match self.fast_position_distance(middle, point, tolerance, margin) {
+                        Some(distance) => Some(distance),
+                        None => self
                             .position(ctx, middle)?
-                            .map(|position| position.distance(point))
-                        else {
-                            return Ok(Search::Witness(None));
-                        };
-                        distance
-                    }
-                };
-            if middle_distance <= tolerance {
-                return Ok(Search::Witness(Some(middle)));
-            }
-            if should_prune_with_margin(middle_distance, prune_margin, bounds, tolerance) {
-                continue;
-            }
-            let halves = [[start, middle], [middle, end]];
-            let nearer = usize::from(
-                interval_distance_to_parameter(halves[1], seed)
-                    < interval_distance_to_parameter(halves[0], seed),
-            );
-            intervals.push(halves[1 - nearer]);
-            intervals.push(halves[nearer]);
-        }
-        Ok(Search::Witness(None))
+                            .map(|position| position.distance(point)),
+                    },
+                )
+            },
+        )?;
+        Ok(Search::Witness(witness))
     }
 
     fn newton_exact_step(
@@ -372,15 +348,9 @@ impl<'curve> CurveInverter<'curve> {
             return Ok(ControlFlow::Break(Search::Witness(None)));
         };
         let tangent = tangent.get();
-        let denominator = tangent.dot(tangent);
-        if !denominator.is_finite() || denominator <= 0.0 {
-            return Ok(ControlFlow::Break(Search::Witness(None)));
-        }
-        let Some(next) = FiniteReal::new(parameter.get() - residual.dot(tangent) / denominator)
-        else {
+        let Some(next) = inversion_step(parameter, residual, tangent, window) else {
             return Ok(ControlFlow::Break(Search::Witness(None)));
         };
-        let next = project(window, next);
         if next == parameter {
             return Ok(ControlFlow::Break(Search::Witness(None)));
         }
@@ -415,7 +385,7 @@ impl<'curve> CurveInverter<'curve> {
         boundaries: &[FiniteReal],
     ) -> Result<Search, ResourceLimit> {
         let window = parameter_interval_containing(boundaries, seed).unwrap_or(domain);
-        let mut parameter = project(window, seed);
+        let mut parameter = window.project(ExtendedReal::from_finite(seed));
         let upper = domain.endpoints()[1];
         for _ in 0..MAX_CURVE_PARAMETER_NEWTON_ITERATIONS {
             let fast = self
@@ -443,16 +413,9 @@ impl<'curve> CurveInverter<'curve> {
                     return self
                         .newton_exact_polish(ctx, point, tolerance, parameter, window, upper);
                 }
-                let denominator = tangent.dot(tangent);
-                if !denominator.is_finite() || denominator <= 0.0 {
-                    return Ok(Search::Witness(None));
-                }
-                let Some(next) =
-                    FiniteReal::new(parameter.get() - residual.dot(tangent) / denominator)
-                else {
+                let Some(next) = inversion_step(parameter, residual, tangent, window) else {
                     return Ok(Search::Witness(None));
                 };
-                let next = project(window, next);
                 if next == parameter {
                     let Some(exact_pos) = self.position(ctx, parameter)? else {
                         return Ok(Search::Witness(None));
@@ -477,30 +440,6 @@ impl<'curve> CurveInverter<'curve> {
         }
         Ok(Search::Witness(None))
     }
-}
-
-fn project(interval: ParameterInterval, value: FiniteReal) -> FiniteReal {
-    let [lower, upper] = interval.finite_endpoints();
-    if value < lower {
-        lower
-    } else if value > upper {
-        upper
-    } else {
-        value
-    }
-}
-
-fn parameter_interval_containing(
-    boundaries: &[FiniteReal],
-    parameter: FiniteReal,
-) -> Option<ParameterInterval> {
-    let mut end = boundaries.partition_point(|&v| v < parameter);
-    if end == 0 {
-        end = boundaries.partition_point(|&v| v <= parameter);
-    }
-    let low = *boundaries.get(end.checked_sub(1)?)?;
-    let high = *boundaries.get(end)?;
-    IncreasingParameterInterval::between(low, high).map(ParameterInterval::from)
 }
 
 #[cfg(test)]

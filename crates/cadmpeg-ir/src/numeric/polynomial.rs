@@ -500,7 +500,7 @@ pub fn real_polynomial_roots<const N: usize>(
             break;
         };
         *slot = polynomial;
-        levels += 1;
+        levels = levels.saturating_add(1);
         if polynomial.len == 2 {
             break;
         }
@@ -544,13 +544,15 @@ fn isolated<const N: usize>(
     let Some(leading) = scaled.last() else {
         return roots;
     };
+    // Twice the Cauchy bound: a root as large as the bound itself, where the
+    // one rounds off, stays inside the interval.
     let bound = 1.0
         + scaled[..scaled.len().saturating_sub(1)]
             .iter()
             .map(|coefficient| coefficient.value.abs() + coefficient.bound)
             .fold(0.0, f64::max)
             / (leading.value.abs() - leading.bound);
-    let bound = bound.min(f64::MAX);
+    let bound = (2.0 * bound).min(f64::MAX);
     let mut gaps = [(0.0, None, 0.0, None); N];
     let mut gap_count = 0;
     let mut gap_lower = -bound;
@@ -573,7 +575,7 @@ fn isolated<const N: usize>(
                     station_lower,
                     polynomial_sign(scaled, station_lower),
                 );
-                gap_count += 1;
+                gap_count = gap_count.saturating_add(1);
             }
         }
         let (station_value, _) = polynomial_value_and_bound(scaled, station.value);

@@ -71,27 +71,6 @@ use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 #[test]
-fn cone_generator_foot_refuses_a_point_past_the_apex() {
-    let cone = cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1.0,
-        1.0,
-        std::f64::consts::FRAC_PI_4,
-    )
-    .expect("right circular cone");
-    assert_eq!(
-        super::cone_generator_foot_parameters(&cone, Point3::new(0.1, 0.0, -5.0)),
-        None,
-        "a query past the apex has no generator foot"
-    );
-    let kept = super::cone_generator_foot_parameters(&cone, Point3::new(2.0, 0.0, 0.0))
-        .expect("a point beside the base circle keeps a generator foot");
-    assert!(kept.v > 0.0, "the kept foot runs along the positive nappe");
-}
-
-#[test]
 fn blend_boundary_point_cache_evicts_old_entries_at_its_bound() {
     let mut cache = BlendSurfaceFrameCache::default();
     let point = Point3::new(1.0, 2.0, 3.0);

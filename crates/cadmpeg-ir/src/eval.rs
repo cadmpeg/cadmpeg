@@ -1759,7 +1759,7 @@ fn homogeneous_curve_sum(
 
 /// The most knot intervals that one curve or surface parameter search visits.
 // resource-cap: MAX_NURBS_SEARCH_INTERVALS = 4
-pub const MAX_NURBS_SEARCH_INTERVALS: usize = 512;
+const MAX_NURBS_SEARCH_INTERVALS: usize = 512;
 const MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS: usize = 12;
 /// The gap in millimeters that rounding leaves between a point and its place on a
 /// curve.
@@ -1999,39 +1999,9 @@ fn nurbs_curve_witness(
         )? {
             return Ok(Some(parameter));
         }
-        let mut intervals = bounded_nearest_intervals(&boundaries, seed);
-        let mut examined = 0usize;
-        while let Some([start, end]) = intervals.pop() {
-            examined += 1;
-            if examined > MAX_NURBS_SEARCH_INTERVALS {
-                return Ok(None);
-            }
-            let middle = start.midpoint(end);
-            let Some(middle_distance) = distance(middle)? else {
-                return Ok(None);
-            };
-            if middle_distance <= tolerance {
-                return Ok(Some(middle));
-            }
-            let (start_value, middle_value, end_value) = (start.get(), middle.get(), end.get());
-            if should_prune_with_margin(
-                middle_distance,
-                prune_interval_margin(speed_bound, [start_value, middle_value, end_value]),
-                [start_value, middle_value, end_value],
-                tolerance,
-            ) {
-                continue;
-            }
-            let halves = [[start, middle], [middle, end]];
-            let nearer = usize::from(
-                interval_distance_to_parameter(halves[1], seed)
-                    < interval_distance_to_parameter(halves[0], seed),
-            );
-
-            intervals.push(halves[1 - nearer]);
-            intervals.push(halves[nearer]);
-        }
-        Ok(None)
+        halving_witness(&boundaries, seed, tolerance, speed_bound, |middle, _| {
+            distance(middle)
+        })
     })();
     scratch.settle_option(result)
 }
@@ -2112,16 +2082,9 @@ fn nurbs_curve_parameter_near_point_newton(
                     tangent
                 }
             };
-            let tangent = tangent.get();
-            let denominator = tangent.dot(tangent);
-            if !denominator.is_finite() || denominator <= 0.0 {
-                return Ok(None);
-            }
-            let Some(next) = FiniteReal::new(parameter.get() - residual.dot(tangent) / denominator)
-            else {
+            let Some(next) = inversion_step(parameter, residual, tangent.get(), window) else {
                 return Ok(None);
             };
-            let next = window.project(ExtendedReal::from_finite(next));
             if next == parameter {
                 return Ok(None);
             }
@@ -2188,8 +2151,7 @@ pub fn nurbs_curve_speed_bound_about(curve: &NurbsCurve, origin: Point3) -> Opti
 }
 
 /// The distance from `parameter` to `interval`; zero inside it.
-#[must_use]
-pub fn interval_distance_to_parameter(interval: [FiniteReal; 2], parameter: FiniteReal) -> f64 {
+fn interval_distance_to_parameter(interval: [FiniteReal; 2], parameter: FiniteReal) -> f64 {
     let [lower, upper] = interval.map(FiniteReal::get);
     let parameter = parameter.get();
     if parameter < lower {
@@ -2233,10 +2195,7 @@ impl Ord for SearchInterval {
 /// Retain only the nearest knot intervals that the bounded search can visit.
 /// The nearest interval is last.
 #[must_use]
-pub fn bounded_nearest_intervals(
-    boundaries: &[FiniteReal],
-    seed: FiniteReal,
-) -> Vec<[FiniteReal; 2]> {
+fn bounded_nearest_intervals(boundaries: &[FiniteReal], seed: FiniteReal) -> Vec<[FiniteReal; 2]> {
     let mut nearest = BinaryHeap::new();
     for pair in boundaries.windows(2) {
         if pair[0] >= pair[1] {
@@ -2336,7 +2295,75 @@ where
     Ok(nearest.map_or(BoundaryWitness::NoMatch, BoundaryWitness::Found))
 }
 
-fn parameter_interval_containing(
+/// Halves the knot spans about `seed`, nearest first, until the point of a
+/// midpoint lies within `tolerance`. `distance` gives the distance at a
+/// parameter, of which only its side of the pruning margin it is handed need be
+/// exact. A span that no point within `tolerance` can lie in is left.
+///
+/// # Errors
+///
+/// Returns the refusal of `distance`.
+pub fn halving_witness<F>(
+    boundaries: &[FiniteReal],
+    seed: FiniteReal,
+    tolerance: f64,
+    speed_bound: f64,
+    mut distance: F,
+) -> Result<Option<FiniteReal>, ResourceLimit>
+where
+    F: FnMut(FiniteReal, f64) -> Result<Option<f64>, ResourceLimit>,
+{
+    let mut intervals = bounded_nearest_intervals(boundaries, seed);
+    let mut examined = 0usize;
+    while let Some([start, end]) = intervals.pop() {
+        examined += 1;
+        if examined > MAX_NURBS_SEARCH_INTERVALS {
+            return Ok(None);
+        }
+        let middle = start.midpoint(end);
+        let bounds = [start.get(), middle.get(), end.get()];
+        let margin = prune_interval_margin(speed_bound, bounds);
+        let Some(middle_distance) = distance(middle, margin)? else {
+            return Ok(None);
+        };
+        if middle_distance <= tolerance {
+            return Ok(Some(middle));
+        }
+        if should_prune_with_margin(middle_distance, margin, bounds, tolerance) {
+            continue;
+        }
+        let halves = [[start, middle], [middle, end]];
+        let nearer = usize::from(
+            interval_distance_to_parameter(halves[1], seed)
+                < interval_distance_to_parameter(halves[0], seed),
+        );
+        intervals.push(halves[1 - nearer]);
+        intervals.push(halves[nearer]);
+    }
+    Ok(None)
+}
+
+/// The parameter of the Gauss-Newton step from `parameter`, whose point lies at
+/// `residual` from the target and has `tangent`, held in `window`. `None` where
+/// the tangent states no step. A step that stays returns `parameter`.
+#[must_use]
+pub fn inversion_step(
+    parameter: FiniteReal,
+    residual: Vector3,
+    tangent: Vector3,
+    window: ParameterInterval,
+) -> Option<FiniteReal> {
+    let denominator = tangent.dot(tangent);
+    if !denominator.is_finite() || denominator <= 0.0 {
+        return None;
+    }
+    let next = FiniteReal::new(parameter.get() - residual.dot(tangent) / denominator)?;
+    Some(window.project(ExtendedReal::from_finite(next)))
+}
+
+/// The span between the two boundaries that holds `parameter`.
+#[must_use]
+pub fn parameter_interval_containing(
     boundaries: &[FiniteReal],
     parameter: FiniteReal,
 ) -> Option<ParameterInterval> {
@@ -2889,14 +2916,14 @@ pub fn nurbs_contains_point<const D: usize>(
 
 /// Lipschitz travel margin from the midpoint of `[s, m, e]` to either end.
 #[must_use]
-pub fn prune_interval_margin(speed: f64, [s, m, e]: [f64; 3]) -> f64 {
+fn prune_interval_margin(speed: f64, [s, m, e]: [f64; 3]) -> f64 {
     speed * (e - m).max(m - s)
 }
 
 /// Whether the interval `[s, m, e]` cannot hold a point within `tol` given its
 /// midpoint distance and precomputed Lipschitz `margin`.
 #[must_use]
-pub fn should_prune_with_margin(distance: f64, margin: f64, [s, m, e]: [f64; 3], tol: f64) -> bool {
+fn should_prune_with_margin(distance: f64, margin: f64, [s, m, e]: [f64; 3], tol: f64) -> bool {
     distance - margin > tol || m == s || m == e
 }
 

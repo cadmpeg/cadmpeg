@@ -5012,7 +5012,8 @@ fn closest_periodic_analytic_curve_parameter_with_budget(
     let constant_distance = coefficients
         .iter()
         .all(|coefficient| coefficient.value.abs() <= coefficient.bound);
-    let parameters = real_polynomial_roots(&coefficients)
+    let roots = real_polynomial_roots(&coefficients);
+    let parameters = roots
         .iter()
         .map(|root| 2.0 * root.value.atan())
         .chain([0.0, std::f64::consts::PI])

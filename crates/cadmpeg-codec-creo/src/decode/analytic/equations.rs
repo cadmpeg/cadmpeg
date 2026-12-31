@@ -694,6 +694,19 @@ fn sylvester_matrix(
     ]
 }
 
+/// The factor on a coefficient's term magnitudes that bounds its distance from
+/// the exact coefficient.
+///
+/// A product in either polynomial built for `real_polynomial_roots` — the
+/// conic resultant and the torus line polynomial — has at most four factors,
+/// and each factor is within one `cancellation_bound` of its own exact value,
+/// so the bars contribute at most four times that bound against the product of
+/// the term magnitudes. The construction's own rounding is three
+/// multiplications and at most four additions on each product's path, which is
+/// `7 u` against the bound's `128 u`; products of two bars are smaller again by
+/// that same ratio. The fifth multiple covers both.
+const POLYNOMIAL_ERROR_FACTOR: f64 = 5.0;
+
 /// The determinant of the Sylvester matrix as a polynomial in u.
 ///
 /// `sign` is the identity for the determinant itself and `f64::abs` for the
