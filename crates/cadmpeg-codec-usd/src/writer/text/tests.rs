@@ -412,23 +412,6 @@ fn chunked_depth_aware_emitter_byte_identical() {
     assert_eq!(big_finished.text.matches(&big_line).count(), 140);
 }
 
-#[derive(Debug, Default)]
-struct MemorySpool {
-    bytes: std::cell::RefCell<Vec<u8>>,
-    restarts: std::cell::Cell<usize>,
-}
-
-impl cadmpeg_core::decode::Spool for MemorySpool {
-    fn restart(&self) {
-        self.bytes.borrow_mut().clear();
-        self.restarts.set(self.restarts.get() + 1);
-    }
-
-    fn append(&self, bytes: &[u8]) {
-        self.bytes.borrow_mut().extend_from_slice(bytes);
-    }
-}
-
 #[test]
 fn live_stream_matches_contiguous_output_and_tracks_holds_prims() {
     use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -447,9 +430,8 @@ fn live_stream_matches_contiguous_output_and_tracks_holds_prims() {
     direct.close();
     let expected = direct.finish();
 
-    let spool = MemorySpool::default();
     let mut streamed = Emitter::default();
-    let mut state = super::StreamState::new(&spool, header.len());
+    let mut state = super::StreamState::new(&cadmpeg_core::decode::MemorySpool, header.len());
     streamed.begin_layer(header);
     streamed.name_next("Root");
     streamed.line("def Xform \"Root\"");
@@ -468,15 +450,18 @@ fn live_stream_matches_contiguous_output_and_tracks_holds_prims() {
     for chunk in chunked.chunks {
         state.flush_chunk(chunk);
     }
-    let (digest, holds_prims) = state.finish();
+    let (payload, holds_prims) = state.finish();
     assert!(holds_prims);
-    let got = String::from_utf8(spool.bytes.borrow().clone()).expect("utf8");
-    assert_eq!(got, expected.text);
-    assert_eq!(digest, Sha256Digest::digest(got.as_bytes()));
+    assert_eq!(
+        payload.sha256(),
+        &Sha256Digest::digest(expected.text.as_bytes())
+    );
+    let mut got = Vec::new();
+    payload.write_to(&mut got).expect("spooled write");
+    assert_eq!(String::from_utf8(got).expect("utf8"), expected.text);
 
-    let empty_spool = MemorySpool::default();
     let mut empty = Emitter::default();
-    let mut empty_state = super::StreamState::new(&empty_spool, header.len());
+    let mut empty_state = super::StreamState::new(&cadmpeg_core::decode::MemorySpool, header.len());
     empty.begin_layer(header);
     empty.drain_to_stream(&mut empty_state, true);
     empty.line("   ");
@@ -493,9 +478,8 @@ fn live_stream_aborts_on_rollback_past_drained_bytes_and_on_physx_marker() {
     let header = "#usda 1.0\n\n";
     let line = "b".repeat(64 * 1024);
 
-    let spool = MemorySpool::default();
     let mut em = Emitter::default();
-    let mut state = super::StreamState::new(&spool, header.len());
+    let mut state = super::StreamState::new(&cadmpeg_core::decode::MemorySpool, header.len());
     em.begin_layer(header);
     em.name_next("BigBad");
     em.line("def Mesh \"BigBad\"");
@@ -513,9 +497,8 @@ fn live_stream_aborts_on_rollback_past_drained_bytes_and_on_physx_marker() {
     assert!(state.is_aborted());
     assert_eq!(chunked.meta.prims, ["/BigBad"]);
 
-    let spool2 = MemorySpool::default();
     let mut em2 = Emitter::default();
-    let mut state2 = super::StreamState::new(&spool2, header.len());
+    let mut state2 = super::StreamState::new(&cadmpeg_core::decode::MemorySpool, header.len());
     em2.begin_layer(header);
     em2.name_next("EarlyBad");
     em2.line("def Mesh \"EarlyBad\"");
@@ -531,9 +514,8 @@ fn live_stream_aborts_on_rollback_past_drained_bytes_and_on_physx_marker() {
     assert!(state2.is_aborted());
     assert!(!em2.stream_rollback);
 
-    let spool3 = MemorySpool::default();
     let mut em3 = Emitter::default();
-    let mut state3 = super::StreamState::new(&spool3, header.len());
+    let mut state3 = super::StreamState::new(&cadmpeg_core::decode::MemorySpool, header.len());
     em3.begin_layer(header);
     em3.line(&format!(
         "rel target = <{}occurrence:o{}>",
