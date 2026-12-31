@@ -1034,7 +1034,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 8 | 4 | `reference_line` | `u32` | little | spec | the `u32` eight bytes after the last operand names a reference line, |
+| 8 | 4 | `reference_line` | `u32` | little | spec | Read at the count offsets 144, 124, 112, 92 and 88. |
 | 16 | 8 | `value` | `f64` | little | spec | The value starts 16 bytes after the |
 
 Unstated regions:

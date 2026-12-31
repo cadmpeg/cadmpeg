@@ -158,8 +158,8 @@ pub fn pair_holders<'l>(
 pub struct StateLookup<'a> {
     names: FastMap<&'a str, Option<usize>>,
     holders: FastMap<i64, Vec<usize>>,
-    /// Whether a state id is stored more than once (`false` = once, `true` = multiple).
-    stores: FastMap<i64, bool>,
+    /// The state ids that the histories store. `None` is stored more than once.
+    stores: FastMap<i64, Option<()>>,
     histories: &'a [AsmHistory],
 }
 
@@ -167,14 +167,11 @@ impl<'a> StateLookup<'a> {
     pub fn new(histories: &'a [AsmHistory]) -> Self {
         let mut names = FastMap::default();
         let mut holders = FastMap::<_, Vec<_>>::default();
-        let mut stores = FastMap::<_, bool>::default();
+        let mut stores = FastMap::default();
         for (h, history) in histories.iter().enumerate() {
             cadmpeg_core::decode::insert_unique(&mut names, history.id.as_str(), h);
             for (&id, link) in &history.links().0 {
-                stores
-                    .entry(id)
-                    .and_modify(|multiple| *multiple = true)
-                    .or_insert(false);
+                cadmpeg_core::decode::insert_unique(&mut stores, id, ());
                 if link.is_some() {
                     holders.entry(id).or_default().push(h);
                 }
@@ -205,7 +202,7 @@ impl<'a> StateLookup<'a> {
 
     /// Whether one history alone stores a state `id`.
     pub fn is_in_one_history(&self, id: i64) -> bool {
-        self.stores.get(&id) == Some(&false)
+        self.stores.get(&id) == Some(&Some(()))
     }
 
     pub fn candidates(&self, id: i64, previous: Option<i64>) -> Vec<usize> {

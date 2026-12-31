@@ -71,6 +71,7 @@
 
 use crate::history::literals::literal;
 use crate::history::literals::without_own_name;
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
@@ -150,14 +151,7 @@ impl<'a> Decoded<'a> {
             let Some(class) = scalar.archive_class else {
                 continue;
             };
-            classes
-                .entry(scalar.id.as_str())
-                .and_modify(|existing: &mut Option<ArchiveParameterClass>| {
-                    if *existing != Some(class) {
-                        *existing = None;
-                    }
-                })
-                .or_insert(Some(class));
+            insert_consistent(&mut classes, scalar.id.as_str(), class);
         }
         let mut stated = HashMap::new();
         let mut named = HashMap::<_, Vec<_>>::new();
