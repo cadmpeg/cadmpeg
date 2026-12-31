@@ -232,7 +232,7 @@ pub(super) fn extrude(
     }
     if prologue.against_reference_offset().is_some() && matches!(measures.tapers, [Some(_), None]) {
         losses.push(F3dLossCode::FeatureExtrudeSecondSideTaperAssumed.note(format!(
-            "Extrude {} stores one taper for two sides; the taper is assumed to apply to the first side alone (DR-4240A).",
+            "Extrude {} stores one taper for two sides; the taper is assumed to apply to the first side alone (DR-6414).",
             source.feature
         )).with_entity(source.feature.as_str()));
     }

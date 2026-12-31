@@ -722,7 +722,7 @@ pub(crate) enum F3dLossCode {
     /// The taper and the wall of each side of an Extrude whose two targets lie on
     /// one side of its start run to the target of that side (DR-4564).
     FeatureExtrudeSameSideShapeAssumed => ("feature.extrude-same-side-shape-assumed", Warning, FeatureHistoryRetained),
-    /// The one taper of an early two-sided Extrude tapers its first side alone (DR-4240A).
+    /// The one taper of an early two-sided Extrude tapers its first side alone (DR-6414).
     FeatureExtrudeSecondSideTaperAssumed => ("feature.extrude-second-side-taper-assumed", Warning, FeatureHistoryRetained),
     FeatureExtrudeZeroSideTaperIgnored => ("feature.extrude-zero-side-taper-ignored", Warning, FeatureHistoryRetained),
     FeatureExtrudeToolTaperAssumed => ("feature.extrude-tool-taper-assumed", Warning, FeatureHistoryRetained),
