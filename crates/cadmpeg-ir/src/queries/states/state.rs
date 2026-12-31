@@ -54,7 +54,7 @@ enum Entry<'a> {
     Member(&'a str, Option<&'a ProductDefinitionId>),
     InstanceBodies(&'a OccurrencePath, Option<&'a [BodyId]>),
     Pose(&'a OccurrencePath, Option<&'a Transform>),
-    Open(&'a str, Option<String>),
+    Open(u32, Option<String>),
     Unheld(&'a EntityRef, bool),
 }
 
@@ -81,12 +81,12 @@ pub struct State<'a> {
     count: usize,
     vertices: usize,
     pub names: BTreeMap<&'a EntityRef, &'a NameEntry>,
-    names_by_id: HashMap<&'a str, Vec<&'a EntityRef>, FastBuildHasher>,
+    names_by_id: HashMap<u32, Vec<&'a EntityRef>, FastBuildHasher>,
     pub owners: BTreeMap<&'a BodyId, &'a ProductDefinitionId>,
     pub members: BTreeMap<&'a str, &'a ProductDefinitionId>,
     pub instance_bodies: BTreeMap<&'a OccurrencePath, &'a [BodyId]>,
     pub poses: BTreeMap<&'a OccurrencePath, &'a Transform>,
-    pub open: BTreeMap<&'a str, String>,
+    pub open: BTreeMap<u32, String>,
     pub unheld: BTreeSet<&'a EntityRef>,
     undo: Vec<Change<'a>>,
     scratch: StateScratch,
@@ -139,7 +139,7 @@ impl<'a> State<'a> {
         if checks {
             for &slot in slots {
                 if let Some(target) = state.outside(slot) {
-                    state.open.insert(graph.name(graph.own(slot)), target);
+                    state.open.insert(graph.own(slot), target);
                 }
             }
         }
@@ -172,6 +172,15 @@ impl<'a> State<'a> {
 
     pub fn holds(&self, arena: Arena, id: &str) -> bool {
         self.get(id).is_some_and(|located| located.arena == arena)
+    }
+
+    pub fn holds_id(&self, arena: Arena, id: u32) -> bool {
+        self.slot(id)
+            .is_some_and(|slot| self.graph.located(slot).arena == arena)
+    }
+
+    pub fn open_name(&self, id: u32) -> &'a str {
+        self.graph.record_name(id).unwrap_or("")
     }
 
     fn holds_entity(&self, entity: &EntityRef) -> bool {
@@ -217,15 +226,27 @@ impl<'a> State<'a> {
             .ok_or_else(|| CodecError::malformed("delta change capacity overflow"))?;
         let mut changed: Vec<u32> = Vec::with_capacity(cap);
         let mut removed = Vec::new();
-        for record in &delta.removed {
-            let (arena, id) = Arena::of_record(record);
-            if let Some(id_idx) = graph.id(id) {
+        if let Some((rem_ids, rem_arenas)) = graph.removed_entries(delta) {
+            for (&id_idx, &arena) in rem_ids.iter().zip(rem_arenas) {
                 if self
                     .slot(id_idx)
                     .is_some_and(|slot| graph.located(slot).arena == arena)
                 {
                     changed.push(id_idx);
                     removed.push(id_idx);
+                }
+            }
+        } else {
+            for record in &delta.removed {
+                let (arena, id) = Arena::of_record(record);
+                if let Some(id_idx) = graph.id(id) {
+                    if self
+                        .slot(id_idx)
+                        .is_some_and(|slot| graph.located(slot).arena == arena)
+                    {
+                        changed.push(id_idx);
+                        removed.push(id_idx);
+                    }
                 }
             }
         }
@@ -296,13 +317,7 @@ impl<'a> State<'a> {
         self.reopen(base.iter().map(|&(id, _)| id));
         let mut names: BTreeSet<&'a EntityRef> = delta.names.keys().collect();
         for &(id, _) in &base {
-            names.extend(
-                self.names_by_id
-                    .get(graph.name(id))
-                    .into_iter()
-                    .flatten()
-                    .copied(),
-            );
+            names.extend(self.names_by_id.get(&id).into_iter().flatten().copied());
         }
         for entity in names {
             let unheld = self.names.contains_key(entity) && !self.holds_entity(entity);
@@ -337,9 +352,8 @@ impl<'a> State<'a> {
         }
         for id in affected {
             let outside = self.slot(id).and_then(|slot| self.outside(slot));
-            let name = graph.name(id);
-            if self.open.get(name) != outside.as_ref() {
-                self.change(Entry::Open(name, outside));
+            if self.open.get(&id) != outside.as_ref() {
+                self.change(Entry::Open(id, outside));
             }
         }
     }
@@ -409,7 +423,7 @@ impl<'a> State<'a> {
                 Entry::InstanceBodies(path, self.instance_bodies.get(path).copied())
             }
             Entry::Pose(path, _) => Entry::Pose(path, self.poses.get(path).copied()),
-            Entry::Open(id, _) => Entry::Open(id, self.open.get(id).cloned()),
+            Entry::Open(id, _) => Entry::Open(*id, self.open.get(id).cloned()),
             Entry::Unheld(entity, _) => Entry::Unheld(entity, self.unheld.contains(entity)),
         };
         self.set_entry(entry);
@@ -447,7 +461,10 @@ impl<'a> State<'a> {
     }
 
     fn index_name(&mut self, entity: &'a EntityRef, add: bool) {
-        let list = self.names_by_id.entry(entity.id()).or_default();
+        let Some(id) = self.graph.id(entity.id()) else {
+            return;
+        };
+        let list = self.names_by_id.entry(id).or_default();
         if add {
             list.push(entity);
         } else if let Some(at) = list.iter().position(|named| *named == entity) {

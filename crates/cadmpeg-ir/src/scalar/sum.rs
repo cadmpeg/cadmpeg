@@ -509,15 +509,14 @@ impl ExactSignedSum {
     }
 
     fn add_shifted(&mut self, negative: bool, value: u128, shift: usize) {
-        let bytes = value.to_le_bytes();
-        // endian-exception: reconstructed-scalar
-        let low = u64::from_le_bytes([
-            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-        ]);
-        // endian-exception: reconstructed-scalar
-        let high = u64::from_le_bytes([
-            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15],
-        ]);
+        let Ok(low) = u64::try_from(value & u128::from(u64::MAX)) else {
+            self.invalid = true;
+            return;
+        };
+        let Ok(high) = u64::try_from(value >> 64) else {
+            self.invalid = true;
+            return;
+        };
         for (limb_index, limb) in [low, high].into_iter().enumerate() {
             if limb == 0 {
                 continue;
@@ -566,6 +565,9 @@ impl ExactSignedSum {
 
     pub(crate) fn add_factors<const N: usize>(&mut self, factors: [f64; N]) {
         assert!(N <= 4);
+        if factors.contains(&0.0) {
+            return;
+        }
         let mut product = [0_u64; 4];
         let mut words = 0_usize;
         let mut negative = false;
@@ -605,18 +607,18 @@ impl ExactSignedSum {
                     self.invalid = true;
                     return;
                 };
-                let bytes = value.to_le_bytes();
-                // endian-exception: reconstructed-scalar
-                *word = u64::from_le_bytes([
-                    bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-                ]);
+                let Ok(low_limb) = u64::try_from(value & u128::from(u64::MAX)) else {
+                    self.invalid = true;
+                    return;
+                };
+                *word = low_limb;
                 carry = value >> 64;
             }
-            let bytes = carry.to_le_bytes();
-            // endian-exception: reconstructed-scalar
-            product[words] = u64::from_le_bytes([
-                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-            ]);
+            let Ok(carry_limb) = u64::try_from(carry) else {
+                self.invalid = true;
+                return;
+            };
+            product[words] = carry_limb;
             if product[words] != 0 {
                 let Some(next_words) = words.checked_add(1) else {
                     self.invalid = true;
@@ -1106,10 +1108,33 @@ pub(crate) fn separable_product_sum(left: &[f64], right: &[f64], factor: f64) ->
         return LaneSum::Replay;
     };
     let (left, right) = (&left_terms[..left_len], &right_terms[..right_len]);
+    if left.is_empty() || right.is_empty() || factor == 0.0 {
+        return LaneSum::Settled(None);
+    }
     if let ([left], [right], 1.0) = (left, right, factor) {
         let product = left * right;
         if product.is_finite() && product.abs() >= 2.0 * f64::MIN_POSITIVE {
             return LaneSum::Settled(scaled_finite(product));
+        }
+    }
+    if left.len() <= 2 && right.len() <= 2 {
+        let mut eft = EftSum::<16>::new();
+        let mut ok = true;
+        for &l in left {
+            for &r in right {
+                if !eft.add_product3(l, r, factor) {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                break;
+            }
+        }
+        if ok {
+            if let LaneSum::Settled(value) = eft.finish_lane() {
+                return LaneSum::Settled(value);
+            }
         }
     }
     let mut sum = ExactSignedSum::default();
@@ -1188,6 +1213,167 @@ fn two_prod_err(a: f64, b: f64, p: f64, abs_p: f64) -> f64 {
         ((a_hi * b_hi - p) + a_hi * b_lo + a_lo * b_hi) + a_lo * b_lo
     } else {
         a.mul_add(b, -p)
+    }
+}
+
+const EFT_SAFE_LOW: f64 = 1.0e-288;
+const EFT_SAFE_HIGH: f64 = 1.0e288;
+
+/// Bounded Shewchuk grow-expansion accumulator for normal-range products.
+/// When every intermediate term stays strictly inside normal range and the
+/// non-leading tail is strictly below `0.125 * EPS * |hi|` (well inside the
+/// `0.25 * ulp(hi)` lower-midpoint distance at powers of two), the leading
+/// component is bit-identical to [`ExactSignedSum`].
+pub(crate) struct EftSum<const CAP: usize> {
+    exp: [f64; CAP],
+    len: usize,
+}
+
+impl<const CAP: usize> EftSum<CAP> {
+    #[inline]
+    pub(crate) const fn new() -> Self {
+        Self {
+            exp: [0.0; CAP],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn push(&mut self, term: f64) -> bool {
+        if term == 0.0 {
+            return true;
+        }
+        if !term.is_normal() || term.abs() > EFT_SAFE_HIGH {
+            return false;
+        }
+        let mut q = term;
+        let mut write = 0_usize;
+        for idx in 0..self.len {
+            let (s, e) = two_sum(q, self.exp[idx]);
+            if !s.is_finite()
+                || s.abs() > EFT_SAFE_HIGH
+                || (s != 0.0 && !s.is_normal())
+                || (e != 0.0 && !e.is_normal())
+            {
+                return false;
+            }
+            q = s;
+            if e != 0.0 {
+                if write >= CAP {
+                    return false;
+                }
+                self.exp[write] = e;
+                let Some(next) = write.checked_add(1) else {
+                    return false;
+                };
+                write = next;
+            }
+        }
+        if q != 0.0 {
+            if !q.is_normal() || write >= CAP {
+                return false;
+            }
+            self.exp[write] = q;
+            let Some(next) = write.checked_add(1) else {
+                return false;
+            };
+            write = next;
+        }
+        self.len = write;
+        true
+    }
+
+    #[inline]
+    pub(crate) fn add_product2(&mut self, a: f64, b: f64) -> bool {
+        if !a.is_finite() || !b.is_finite() {
+            return false;
+        }
+        if a == 0.0 || b == 0.0 {
+            return true;
+        }
+        let p = a * b;
+        let abs_p = p.abs();
+        if !(EFT_SAFE_LOW..=EFT_SAFE_HIGH).contains(&abs_p) {
+            return false;
+        }
+        let e = two_prod_err(a, b, p, abs_p);
+        self.push(p) && self.push(e)
+    }
+
+    #[inline]
+    pub(crate) fn add_product3(&mut self, a: f64, b: f64, c: f64) -> bool {
+        if !a.is_finite() || !b.is_finite() || !c.is_finite() {
+            return false;
+        }
+        if a == 0.0 || b == 0.0 || c == 0.0 {
+            return true;
+        }
+        let p1 = a * b;
+        let abs_p1 = p1.abs();
+        if !(EFT_SAFE_LOW..=EFT_SAFE_HIGH).contains(&abs_p1) {
+            return false;
+        }
+        let e1 = two_prod_err(a, b, p1, abs_p1);
+        let q1 = p1 * c;
+        let abs_q1 = q1.abs();
+        if !(EFT_SAFE_LOW..=EFT_SAFE_HIGH).contains(&abs_q1) {
+            return false;
+        }
+        let f1 = two_prod_err(p1, c, q1, abs_q1);
+        if !self.push(q1) || !self.push(f1) {
+            return false;
+        }
+        if e1 != 0.0 {
+            let q2 = e1 * c;
+            let abs_q2 = q2.abs();
+            if !(EFT_SAFE_LOW..=EFT_SAFE_HIGH).contains(&abs_q2) {
+                return false;
+            }
+            let f2 = two_prod_err(e1, c, q2, abs_q2);
+            if !self.push(q2) || !self.push(f2) {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[inline]
+    pub(crate) fn finish_finite(&self) -> Option<FiniteReal> {
+        if self.len == 0 {
+            return Some(FiniteReal::ZERO);
+        }
+        let last = self.len.checked_sub(1)?;
+        let hi = self.exp[last];
+        if !hi.is_normal() {
+            return None;
+        }
+        if self.len == 1 {
+            return FiniteReal::new(hi);
+        }
+        let hi_abs = hi.abs();
+        if hi_abs < EFT_SAFE_LOW {
+            return None;
+        }
+        let mut tail_abs = 0.0_f64;
+        for &term in &self.exp[..last] {
+            tail_abs += term.abs();
+        }
+        // Strictly below 0.125 * EPS * |hi| so even summation error over
+        // CAP <= 64 tail terms stays strictly inside the 0.25 * ulp(hi)
+        // lower-midpoint distance at powers of two.
+        if tail_abs.is_finite() && tail_abs < hi_abs * (f64::EPSILON * 0.125) {
+            FiniteReal::new(hi)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub(crate) fn finish_lane(&self) -> LaneSum {
+        match self.finish_finite() {
+            Some(value) => LaneSum::Settled(scaled_finite(value.get())),
+            None => LaneSum::Replay,
+        }
     }
 }
 
@@ -1518,3 +1704,95 @@ pub(crate) enum LaneSum {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod eft_tests {
+    use super::{separable_product_sum, EftSum, ExactSignedSum, LaneSum};
+
+    fn exact_triple_sum(terms: &[[f64; 3]]) -> Option<u64> {
+        let mut sum = ExactSignedSum::default();
+        for &t in terms {
+            sum.add_factors(t);
+        }
+        sum.finite_sum().map(|v| v.get().to_bits())
+    }
+
+    #[test]
+    fn eft_sum_matches_exact_signed_sum_including_cancellation() {
+        let cases: &[&[[f64; 3]]] = &[
+            &[],
+            &[[1.0, 2.0, 3.0], [-1.0, 2.0, 3.0]],
+            &[[1.0, 1.0, 1.0], [1.0e-16, 1.0, 1.0], [-1.0, 1.0, 1.0]],
+            &[
+                [0.1, 0.2, 0.3],
+                [0.4, -0.5, 0.6],
+                [-0.1, 0.2, 0.3],
+                [1.0e-15, 0.7, -0.9],
+            ],
+            &[[1.0, 0.0, 5.0], [3.0, 4.0, 0.0]],
+            // Exact midpoint/tie boundary where EFT conservatively declines.
+            &[[1.0, 1.0, 1.0], [f64::EPSILON * 0.25, 1.0, 1.0]],
+            // Subnormal product where EFT declines and falls back to ExactSignedSum.
+            &[[1.0e-200, 1.0e-120, 1.0], [1.0, 2.0, 3.0]],
+        ];
+        for terms in cases {
+            let mut eft = EftSum::<32>::new();
+            let mut ok = true;
+            for &[a, b, c] in *terms {
+                ok &= eft.add_product3(a, b, c);
+            }
+            if ok {
+                if let Some(got) = eft.finish_finite() {
+                    assert_eq!(
+                        Some(got.get().to_bits()),
+                        exact_triple_sum(terms),
+                        "{terms:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn separable_product_sum_fast_paths_match_exact_signed_sum() {
+        let pairs: &[(&[f64], &[f64], f64)] = &[
+            (&[], &[1.0, 2.0], 3.0),
+            (&[1.0, -1.0], &[2.0, 3.0], 5.0),
+            (&[1.0, 2.0], &[3.0, 4.0], 0.0),
+            (&[1.0, 1.0e-16, -1.0], &[0.5, 0.25], 7.0),
+            (&[1.5, -0.75], &[2.25, 0.125], -3.5),
+            (&[1.0 + f64::EPSILON, -1.0], &[1.0, 1.0e-16], 1.0),
+            (&[1.0e-200, 2.0e-200], &[1.0e-120, 1.0e-120], 1.0),
+        ];
+        for &(left, right, factor) in pairs {
+            let LaneSum::Settled(got) = separable_product_sum(left, right, factor) else {
+                panic!("expected settled for {left:?}, {right:?}, {factor}");
+            };
+            let mut exact = ExactSignedSum::default();
+            for &l in left {
+                for &r in right {
+                    exact.add_factors([l, r, factor]);
+                }
+            }
+            let expected = exact
+                .finish()
+                .and_then(|v| v.finite().ok())
+                .map(|v| v.get().to_bits());
+            let actual = got.and_then(|v| v.finite().ok()).map(|v| v.get().to_bits());
+            assert_eq!(actual, expected, "{left:?} x {right:?} * {factor}");
+        }
+    }
+
+    #[test]
+    fn add_factors_short_circuits_zero_after_nonzero_factors() {
+        let mut s1 = ExactSignedSum::default();
+        s1.add_factors([1.25, 2.5, 0.0]);
+        s1.add_factors([3.0, 4.0]);
+        let mut s2 = ExactSignedSum::default();
+        s2.add_factors([3.0, 4.0]);
+        assert_eq!(
+            s1.finite_sum().map(|v| v.get().to_bits()),
+            s2.finite_sum().map(|v| v.get().to_bits())
+        );
+    }
+}

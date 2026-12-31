@@ -26,40 +26,159 @@ struct Requested<'a, 'ir> {
 }
 
 impl Requested<'_, '_> {
-    fn include(&mut self, value: &serde_json::Value) {
-        let paths = self.note.fields().keys();
+    fn include_matches(&mut self, incoming: Vec<bool>) {
         if let Some(Candidate::Model(matches)) = &mut self.candidate {
-            for (found, path) in matches.iter_mut().zip(paths) {
-                *found = *found || field_path_resolves(value, path.as_str());
+            for (found, matched) in matches.iter_mut().zip(incoming) {
+                *found = *found || matched;
             }
         } else {
-            let matches = paths
-                .map(|path| field_path_resolves(value, path.as_str()))
-                .collect();
-            self.candidate = Some(Candidate::Model(matches));
+            self.candidate = Some(Candidate::Model(incoming));
         }
     }
 }
 
+fn match_or_project(
+    ctx: &DecodeContext<'_>,
+    entity: &(impl serde::Serialize + ?Sized),
+    note: &ExactnessNote,
+    operation: &'static str,
+) -> Result<Option<Vec<bool>>, CodecError> {
+    if let Some(matches) = match_entity_paths(ctx, entity, note, operation) {
+        return Ok(Some(matches));
+    }
+    let Some(value) = readable(cadmpeg_ir::schema::structural::project(
+        ctx, entity, operation,
+    ))?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(
+        note.fields()
+            .keys()
+            .map(|path| field_path_resolves(&value, path.as_str()))
+            .collect(),
+    ))
+}
+
 macro_rules! define_entity_projection {
     ($( $field:ident: $element:ty, $class:ident, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?; )*) => {
-        fn entity_projection(
+        fn entity_projection<'ir>(
             ctx: &DecodeContext<'_>,
-            ir: &CadIr,
-            wanted: &mut BorrowedIdentities<'_, Requested<'_, '_>>,
+            ir: &'ir CadIr,
+            wanted: &mut BorrowedIdentities<'ir, Requested<'_, 'ir>>,
         ) -> Result<(), CodecError> {
-            $(for entity in &ir.$home.$field {
-                let id = cadmpeg_ir::schema::ArenaRecord::record_identity(entity);
-                if let Some(request) = wanted.get_mut(id) {
-                    let Some(value) = readable(cadmpeg_ir::schema::structural::project(ctx, entity, "annotated entity projection"))? else { continue; };
-                    request.include(&value);
+            const CHUNK: usize = 2048;
+            let mut jobs: Vec<(usize, usize)> = Vec::new();
+            let mut next_arena = 0_usize;
+            $(
+                next_arena += 1;
+                let arena_id = next_arena;
+                let len = ir.$home.$field.len();
+                let mut offset = 0_usize;
+                while offset < len {
+                    jobs.push((arena_id, offset));
+                    offset = offset.checked_add(CHUNK).unwrap_or(len);
                 }
-            })*
+            )*
+            if jobs.is_empty() {
+                return Ok(());
+            }
+            let workers = cadmpeg_core::parallelism();
+            let projected = ctx.try_map_ordered_with(
+                Schedule::at_once(workers).when(jobs.len() >= 2),
+                &jobs,
+                |fork_ctx, &(arena_id, offset)| {
+                    let mut out: Vec<(&'ir str, Vec<bool>)> = Vec::new();
+                    let mut cursor = 0_usize;
+                    $(
+                        cursor += 1;
+                        if arena_id == cursor {
+                            let arena = &ir.$home.$field;
+                            let end = offset
+                                .checked_add(CHUNK)
+                                .map_or(arena.len(), |end| end.min(arena.len()));
+                            for entity in &arena[offset..end] {
+                                let id = cadmpeg_ir::schema::ArenaRecord::record_identity(entity);
+                                if let Some(request) = wanted.get(id) {
+                                    if let Some(matches) = match_or_project(
+                                        fork_ctx,
+                                        entity,
+                                        request.note,
+                                        "annotated entity projection",
+                                    )? {
+                                        out.push((id, matches));
+                                    }
+                                }
+                            }
+                            return Ok::<_, CodecError>(out);
+                        }
+                    )*
+                    Ok::<_, CodecError>(out)
+                },
+            )?;
+            for batch in projected {
+                for (id, matches) in batch {
+                    if let Some(request) = wanted.get_mut(id) {
+                        request.include_matches(matches);
+                    }
+                }
+            }
             Ok(())
         }
     };
 }
 cadmpeg_ir::document::classified_arena_registry!(define_entity_projection);
+
+type DeltaMatch<'ir> = (&'ir str, Option<Vec<bool>>);
+type DeltaScan<'ir> = (Vec<&'ir str>, Vec<DeltaMatch<'ir>>);
+
+fn collect_delta_ids_and_matches<'ir>(
+    ctx: &DecodeContext<'_>,
+    qualifier: &'ir str,
+    records: &'ir cadmpeg_ir::brep::Topology,
+    requested_ids: &HashSet<(&str, &str), FastBuildHasher>,
+    wanted: &HashMap<(&str, &str), &ExactnessNote, FastBuildHasher>,
+) -> Result<DeltaScan<'ir>, CodecError> {
+    let mut found_ids = Vec::new();
+    let mut resolved = Vec::new();
+    macro_rules! scan {
+        ($($field:ident),* $(,)?) => {
+            $(for record in &records.$field {
+                let id = cadmpeg_ir::schema::ArenaRecord::record_identity(record);
+                if requested_ids.contains(&(qualifier, id)) {
+                    found_ids.push(id);
+                }
+                if let Some(&note) = wanted.get(&(qualifier, id)) {
+                    let matches = match_or_project(
+                        ctx,
+                        record,
+                        note,
+                        "annotated delta record projection",
+                    )?;
+                    resolved.push((id, matches));
+                }
+            })*
+        };
+    }
+    scan!(
+        bodies,
+        regions,
+        shells,
+        faces,
+        loops,
+        coedges,
+        edges,
+        vertices,
+        points,
+        surfaces,
+        curves,
+        subds,
+        pcurves,
+        procedural_surfaces,
+        procedural_curves,
+    );
+    Ok((found_ids, resolved))
+}
 
 struct Unindexed<'ir> {
     ir: &'ir CadIr,
@@ -80,15 +199,21 @@ impl<'ir> Unindexed<'ir> {
             ids: HashMap::default(),
             resolved: HashMap::default(),
         };
-        if !annotations
+        let mut requested_qualifiers: HashSet<&str, FastBuildHasher> = HashSet::default();
+        let mut requested_ids: HashSet<(&str, &str), FastBuildHasher> = HashSet::default();
+        for key in annotations
             .provenance
             .keys()
             .chain(annotations.exactness().keys())
-            .any(|key| matches!(key.target(), AnnotationTarget::Delta { .. }))
         {
+            if let AnnotationTarget::Delta { qualifier, record } = key.target() {
+                requested_qualifiers.insert(qualifier);
+                requested_ids.insert((qualifier, record));
+            }
+        }
+        if requested_qualifiers.is_empty() {
             return Ok(unindexed);
         }
-        unindexed.ids = cadmpeg_ir::annotations::delta_records_map(ir);
         let wanted = annotations
             .exactness()
             .iter()
@@ -99,43 +224,33 @@ impl<'ir> Unindexed<'ir> {
                 _ => None,
             })
             .collect::<HashMap<_, _, FastBuildHasher>>();
-        if !wanted.is_empty() {
-            let delta_list: Vec<(&'ir str, &'ir cadmpeg_ir::brep::Topology)> =
-                cadmpeg_ir::annotations::deltas(ir).collect();
-            let project_delta =
-                |c: &DecodeContext<'_>,
-                 qualifier: &'ir str,
-                 records: &'ir cadmpeg_ir::brep::Topology| {
-                    let mut entries = Vec::new();
-                    records.visit_projected_records(
-                        c,
-                        |record| wanted.contains_key(&(qualifier, record)),
-                        |record, value| {
-                            let matches = readable(value)?.map(|value| {
-                                let note = wanted[&(qualifier, record)];
-                                note.fields()
-                                    .keys()
-                                    .map(|path| field_path_resolves(&value, path.as_str()))
-                                    .collect::<Vec<bool>>()
-                            });
-                            entries.push((record, matches));
-                            Ok(())
-                        },
-                    )?;
-                    Ok::<_, CodecError>(entries)
-                };
-            let projected = ctx.try_map_ordered_with(
-                Schedule::at_once(cadmpeg_core::parallelism()).when(delta_list.len() >= 4),
-                &delta_list,
-                |ctx, &(qualifier, records)| project_delta(ctx, qualifier, records),
-            )?;
-            for (&(qualifier, _), entries) in delta_list.iter().zip(projected) {
-                for (record, matches) in entries {
-                    unindexed
-                        .resolved
-                        .entry((qualifier, record))
-                        .or_insert(matches);
-                }
+        let delta_list: Vec<(&'ir str, &'ir cadmpeg_ir::brep::Topology)> =
+            cadmpeg_ir::annotations::deltas(ir)
+                .filter(|&(qualifier, _)| requested_qualifiers.contains(qualifier))
+                .collect();
+        if delta_list.is_empty() {
+            return Ok(unindexed);
+        }
+        let outputs = ctx.try_map_ordered_with(
+            Schedule::at_once(cadmpeg_core::parallelism()).when(delta_list.len() >= 4),
+            &delta_list,
+            |fork_ctx, &(qualifier, records)| {
+                collect_delta_ids_and_matches(fork_ctx, qualifier, records, &requested_ids, &wanted)
+            },
+        )?;
+        for (&(qualifier, _), (found_ids, entries)) in delta_list.iter().zip(outputs) {
+            if !found_ids.is_empty() {
+                unindexed
+                    .ids
+                    .entry(qualifier)
+                    .or_default()
+                    .extend(found_ids);
+            }
+            for (record, matches) in entries {
+                unindexed
+                    .resolved
+                    .entry((qualifier, record))
+                    .or_insert(matches);
             }
         }
         Ok(unindexed)
@@ -252,22 +367,69 @@ pub(super) fn check_annotations(
         let paths = note.fields().keys();
         let matches = match candidate {
             Candidate::Model(matches) => matches,
-            Candidate::Native(entity) => {
-                let mut fields = match entity {
-                    NativeEntity::Product(product) => product.fields()?,
-                    NativeEntity::Source(source) => {
-                        let links = source.links();
-                        let stated =
-                            (!links.is_empty()).then(|| ("links".to_owned(), links.into()));
-                        serde_json::Map::from_iter(stated)
-                    }
-                };
-                fields.insert("id".to_owned(), id.into());
-                let record = fields.into();
-                paths
-                    .map(|path| field_path_resolves(&record, path.as_str()))
-                    .collect()
-            }
+            Candidate::Native(entity) => match entity {
+                NativeEntity::Product(product) if note.fields().len() <= 4 => {
+                    let mut top_cache: HashMap<&str, Option<serde_json::Value>, FastBuildHasher> =
+                        HashMap::default();
+                    let cache_top = note.fields().len() > 1;
+                    paths
+                        .map(|path| {
+                            let path = path.as_str();
+                            if path == "id" {
+                                return true;
+                            }
+                            let (head, rest) = path.split_once('.').unwrap_or((path, ""));
+                            if cache_top {
+                                let val =
+                                    top_cache.entry(head).or_insert_with(|| product.field(head));
+                                val.as_ref().is_some_and(|v| {
+                                    rest.is_empty() || field_path_resolves(v, rest)
+                                })
+                            } else {
+                                product.field(head).is_some_and(|v| {
+                                    rest.is_empty() || field_path_resolves(&v, rest)
+                                })
+                            }
+                        })
+                        .collect()
+                }
+                NativeEntity::Product(product) => {
+                    let mut fields = product.fields()?;
+                    fields.insert("id".to_owned(), id.into());
+                    let record = serde_json::Value::Object(fields);
+                    paths
+                        .map(|path| field_path_resolves(&record, path.as_str()))
+                        .collect()
+                }
+                NativeEntity::Source(source) => {
+                    let links = source.links();
+                    let links_val = (!links.is_empty()).then(|| {
+                        serde_json::Value::Array(
+                            links
+                                .iter()
+                                .cloned()
+                                .map(serde_json::Value::String)
+                                .collect(),
+                        )
+                    });
+                    paths
+                        .map(|path| {
+                            let path = path.as_str();
+                            if path == "id" {
+                                return true;
+                            }
+                            let (head, rest) = path.split_once('.').unwrap_or((path, ""));
+                            if head == "links" {
+                                links_val.as_ref().is_some_and(|v| {
+                                    rest.is_empty() || field_path_resolves(v, rest)
+                                })
+                            } else {
+                                false
+                            }
+                        })
+                        .collect()
+                }
+            },
         };
         for (path, resolves) in note.fields().keys().zip(matches) {
             if !resolves {
@@ -303,6 +465,604 @@ fn field_path_resolves(mut value: &serde_json::Value, path: &str) -> bool {
         value = next;
     }
     true
+}
+
+#[derive(Debug)]
+struct MatchFallback;
+
+impl std::fmt::Display for MatchFallback {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("fallback")
+    }
+}
+
+impl std::error::Error for MatchFallback {}
+
+impl serde::ser::Error for MatchFallback {
+    fn custom<T: std::fmt::Display>(_msg: T) -> Self {
+        Self
+    }
+}
+
+enum PathSeg {
+    Static(&'static str),
+    Buf(usize),
+    Index(usize),
+}
+
+struct PathMatcher<'a> {
+    paths: Vec<Vec<&'a str>>,
+    found: Vec<bool>,
+    stack: Vec<PathSeg>,
+    buf_keys: Vec<String>,
+    next_map_slot: usize,
+    depth: usize,
+}
+
+impl<'a> PathMatcher<'a> {
+    fn new(note: &'a ExactnessNote) -> Self {
+        let paths: Vec<Vec<&'a str>> = note
+            .fields()
+            .keys()
+            .map(|p| p.as_str().split('.').collect())
+            .collect();
+        let found = vec![false; paths.len()];
+        Self {
+            paths,
+            found,
+            stack: Vec::new(),
+            buf_keys: Vec::new(),
+            next_map_slot: 0,
+            depth: 0,
+        }
+    }
+
+    #[inline]
+    fn mark_current(&mut self) {
+        let depth = self.stack.len();
+        if depth == 0 {
+            return;
+        }
+        for (matched, segs) in self.found.iter_mut().zip(&self.paths) {
+            if *matched || segs.len() != depth {
+                continue;
+            }
+            let ok = segs.iter().zip(&self.stack).all(|(&want, seg)| match seg {
+                PathSeg::Static(k) => *k == want,
+                PathSeg::Buf(slot) => self.buf_keys[*slot].as_str() == want,
+                PathSeg::Index(i) => want.parse::<usize>().ok() == Some(*i),
+            });
+            if ok {
+                *matched = true;
+            }
+        }
+    }
+
+    #[inline]
+    fn enter_compound(&mut self) -> Result<(), MatchFallback> {
+        self.depth += 1;
+        if self.depth > 32 {
+            return Err(MatchFallback);
+        }
+        self.mark_current();
+        Ok(())
+    }
+
+    #[inline]
+    fn exit_compound(&mut self) {
+        self.depth -= 1;
+    }
+
+    fn alloc_map_slot(&mut self) -> usize {
+        let slot = self.next_map_slot;
+        self.next_map_slot += 1;
+        if slot == self.buf_keys.len() {
+            self.buf_keys.push(String::new());
+        }
+        slot
+    }
+
+    fn free_map_slot(&mut self) {
+        self.next_map_slot -= 1;
+    }
+}
+
+struct KeyCapture<'b>(&'b mut String);
+
+impl serde::Serializer for KeyCapture<'_> {
+    type Ok = ();
+    type Error = MatchFallback;
+    type SerializeSeq = serde::ser::Impossible<(), MatchFallback>;
+    type SerializeTuple = serde::ser::Impossible<(), MatchFallback>;
+    type SerializeTupleStruct = serde::ser::Impossible<(), MatchFallback>;
+    type SerializeTupleVariant = serde::ser::Impossible<(), MatchFallback>;
+    type SerializeMap = serde::ser::Impossible<(), MatchFallback>;
+    type SerializeStruct = serde::ser::Impossible<(), MatchFallback>;
+    type SerializeStructVariant = serde::ser::Impossible<(), MatchFallback>;
+
+    fn serialize_str(self, v: &str) -> Result<(), MatchFallback> {
+        self.0.clear();
+        self.0.push_str(v);
+        Ok(())
+    }
+    fn serialize_newtype_struct<T: ?Sized + serde::Serialize>(
+        self,
+        _name: &'static str,
+        value: &T,
+    ) -> Result<(), MatchFallback> {
+        value.serialize(self)
+    }
+    fn serialize_bool(self, _: bool) -> Result<(), MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_i8(self, _: i8) -> Result<(), MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_i16(self, _: i16) -> Result<(), MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_i32(self, _: i32) -> Result<(), MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_i64(self, _: i64) -> Result<(), MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_u8(self, _: u8) -> Result<(), MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_u16(self, _: u16) -> Result<(), MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_u32(self, _: u32) -> Result<(), MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_u64(self, _: u64) -> Result<(), MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_f32(self, _: f32) -> Result<(), MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_f64(self, _: f64) -> Result<(), MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_char(self, _: char) -> Result<(), MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_bytes(self, _: &[u8]) -> Result<(), MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_none(self) -> Result<(), MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_some<T: ?Sized + serde::Serialize>(self, _: &T) -> Result<(), MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_unit(self) -> Result<(), MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_unit_struct(self, _: &'static str) -> Result<(), MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_unit_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        variant: &'static str,
+    ) -> Result<(), MatchFallback> {
+        self.serialize_str(variant)
+    }
+    fn serialize_newtype_variant<T: ?Sized + serde::Serialize>(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+        _: &T,
+    ) -> Result<(), MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_tuple_struct(
+        self,
+        _: &'static str,
+        _: usize,
+    ) -> Result<Self::SerializeTupleStruct, MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_tuple_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+        _: usize,
+    ) -> Result<Self::SerializeTupleVariant, MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_struct(
+        self,
+        _: &'static str,
+        _: usize,
+    ) -> Result<Self::SerializeStruct, MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_struct_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+        _: usize,
+    ) -> Result<Self::SerializeStructVariant, MatchFallback> {
+        Err(MatchFallback)
+    }
+}
+
+struct SeqSer<'m, 'a> {
+    m: &'m mut PathMatcher<'a>,
+    idx: usize,
+    pop_variant: bool,
+}
+
+impl serde::ser::SerializeSeq for SeqSer<'_, '_> {
+    type Ok = ();
+    type Error = MatchFallback;
+    fn serialize_element<T: ?Sized + serde::Serialize>(
+        &mut self,
+        value: &T,
+    ) -> Result<(), MatchFallback> {
+        let i = self.idx;
+        self.idx += 1;
+        self.m.stack.push(PathSeg::Index(i));
+        let res = value.serialize(&mut *self.m);
+        self.m.stack.pop();
+        res
+    }
+    fn end(self) -> Result<(), MatchFallback> {
+        if self.pop_variant {
+            self.m.stack.pop();
+        }
+        self.m.exit_compound();
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeTuple for SeqSer<'_, '_> {
+    type Ok = ();
+    type Error = MatchFallback;
+    fn serialize_element<T: ?Sized + serde::Serialize>(
+        &mut self,
+        value: &T,
+    ) -> Result<(), MatchFallback> {
+        serde::ser::SerializeSeq::serialize_element(self, value)
+    }
+    fn end(self) -> Result<(), MatchFallback> {
+        serde::ser::SerializeSeq::end(self)
+    }
+}
+
+impl serde::ser::SerializeTupleStruct for SeqSer<'_, '_> {
+    type Ok = ();
+    type Error = MatchFallback;
+    fn serialize_field<T: ?Sized + serde::Serialize>(
+        &mut self,
+        value: &T,
+    ) -> Result<(), MatchFallback> {
+        serde::ser::SerializeSeq::serialize_element(self, value)
+    }
+    fn end(self) -> Result<(), MatchFallback> {
+        serde::ser::SerializeSeq::end(self)
+    }
+}
+
+impl serde::ser::SerializeTupleVariant for SeqSer<'_, '_> {
+    type Ok = ();
+    type Error = MatchFallback;
+    fn serialize_field<T: ?Sized + serde::Serialize>(
+        &mut self,
+        value: &T,
+    ) -> Result<(), MatchFallback> {
+        serde::ser::SerializeSeq::serialize_element(self, value)
+    }
+    fn end(self) -> Result<(), MatchFallback> {
+        serde::ser::SerializeSeq::end(self)
+    }
+}
+
+struct StructSer<'m, 'a> {
+    m: &'m mut PathMatcher<'a>,
+    pop_variant: bool,
+}
+
+impl serde::ser::SerializeStruct for StructSer<'_, '_> {
+    type Ok = ();
+    type Error = MatchFallback;
+    fn serialize_field<T: ?Sized + serde::Serialize>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), MatchFallback> {
+        self.m.stack.push(PathSeg::Static(key));
+        let res = value.serialize(&mut *self.m);
+        self.m.stack.pop();
+        res
+    }
+    fn end(self) -> Result<(), MatchFallback> {
+        if self.pop_variant {
+            self.m.stack.pop();
+        }
+        self.m.exit_compound();
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeStructVariant for StructSer<'_, '_> {
+    type Ok = ();
+    type Error = MatchFallback;
+    fn serialize_field<T: ?Sized + serde::Serialize>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), MatchFallback> {
+        serde::ser::SerializeStruct::serialize_field(self, key, value)
+    }
+    fn end(self) -> Result<(), MatchFallback> {
+        serde::ser::SerializeStruct::end(self)
+    }
+}
+
+struct MapSer<'m, 'a> {
+    m: &'m mut PathMatcher<'a>,
+    slot: usize,
+}
+
+impl serde::ser::SerializeMap for MapSer<'_, '_> {
+    type Ok = ();
+    type Error = MatchFallback;
+    fn serialize_key<T: ?Sized + serde::Serialize>(
+        &mut self,
+        key: &T,
+    ) -> Result<(), MatchFallback> {
+        key.serialize(KeyCapture(&mut self.m.buf_keys[self.slot]))
+    }
+    fn serialize_value<T: ?Sized + serde::Serialize>(
+        &mut self,
+        value: &T,
+    ) -> Result<(), MatchFallback> {
+        self.m.stack.push(PathSeg::Buf(self.slot));
+        let res = value.serialize(&mut *self.m);
+        self.m.stack.pop();
+        res
+    }
+    fn end(self) -> Result<(), MatchFallback> {
+        self.m.free_map_slot();
+        self.m.exit_compound();
+        Ok(())
+    }
+}
+
+impl<'m, 'a> serde::Serializer for &'m mut PathMatcher<'a> {
+    type Ok = ();
+    type Error = MatchFallback;
+    type SerializeSeq = SeqSer<'m, 'a>;
+    type SerializeTuple = SeqSer<'m, 'a>;
+    type SerializeTupleStruct = SeqSer<'m, 'a>;
+    type SerializeTupleVariant = SeqSer<'m, 'a>;
+    type SerializeMap = MapSer<'m, 'a>;
+    type SerializeStruct = StructSer<'m, 'a>;
+    type SerializeStructVariant = StructSer<'m, 'a>;
+
+    fn is_human_readable(&self) -> bool {
+        true
+    }
+    fn serialize_bool(self, _: bool) -> Result<(), MatchFallback> {
+        self.mark_current();
+        Ok(())
+    }
+    fn serialize_i8(self, _: i8) -> Result<(), MatchFallback> {
+        self.mark_current();
+        Ok(())
+    }
+    fn serialize_i16(self, _: i16) -> Result<(), MatchFallback> {
+        self.mark_current();
+        Ok(())
+    }
+    fn serialize_i32(self, _: i32) -> Result<(), MatchFallback> {
+        self.mark_current();
+        Ok(())
+    }
+    fn serialize_i64(self, _: i64) -> Result<(), MatchFallback> {
+        self.mark_current();
+        Ok(())
+    }
+    fn serialize_i128(self, _: i128) -> Result<(), MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_u8(self, _: u8) -> Result<(), MatchFallback> {
+        self.mark_current();
+        Ok(())
+    }
+    fn serialize_u16(self, _: u16) -> Result<(), MatchFallback> {
+        self.mark_current();
+        Ok(())
+    }
+    fn serialize_u32(self, _: u32) -> Result<(), MatchFallback> {
+        self.mark_current();
+        Ok(())
+    }
+    fn serialize_u64(self, _: u64) -> Result<(), MatchFallback> {
+        self.mark_current();
+        Ok(())
+    }
+    fn serialize_u128(self, _: u128) -> Result<(), MatchFallback> {
+        Err(MatchFallback)
+    }
+    fn serialize_f32(self, v: f32) -> Result<(), MatchFallback> {
+        if !v.is_finite() {
+            return Err(MatchFallback);
+        }
+        self.mark_current();
+        Ok(())
+    }
+    fn serialize_f64(self, v: f64) -> Result<(), MatchFallback> {
+        if !v.is_finite() {
+            return Err(MatchFallback);
+        }
+        self.mark_current();
+        Ok(())
+    }
+    fn serialize_char(self, _: char) -> Result<(), MatchFallback> {
+        self.mark_current();
+        Ok(())
+    }
+    fn serialize_str(self, _: &str) -> Result<(), MatchFallback> {
+        self.mark_current();
+        Ok(())
+    }
+    fn serialize_bytes(self, _: &[u8]) -> Result<(), MatchFallback> {
+        self.mark_current();
+        Ok(())
+    }
+    fn serialize_none(self) -> Result<(), MatchFallback> {
+        self.mark_current();
+        Ok(())
+    }
+    fn serialize_some<T: ?Sized + serde::Serialize>(self, value: &T) -> Result<(), MatchFallback> {
+        value.serialize(self)
+    }
+    fn serialize_unit(self) -> Result<(), MatchFallback> {
+        self.mark_current();
+        Ok(())
+    }
+    fn serialize_unit_struct(self, _: &'static str) -> Result<(), MatchFallback> {
+        self.mark_current();
+        Ok(())
+    }
+    fn serialize_unit_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+    ) -> Result<(), MatchFallback> {
+        self.mark_current();
+        Ok(())
+    }
+    fn serialize_newtype_struct<T: ?Sized + serde::Serialize>(
+        self,
+        _: &'static str,
+        value: &T,
+    ) -> Result<(), MatchFallback> {
+        value.serialize(self)
+    }
+    fn serialize_newtype_variant<T: ?Sized + serde::Serialize>(
+        self,
+        _: &'static str,
+        _: u32,
+        variant: &'static str,
+        value: &T,
+    ) -> Result<(), MatchFallback> {
+        self.enter_compound()?;
+        self.stack.push(PathSeg::Static(variant));
+        let res = value.serialize(&mut *self);
+        self.stack.pop();
+        self.exit_compound();
+        res
+    }
+    fn serialize_seq(self, _: Option<usize>) -> Result<SeqSer<'m, 'a>, MatchFallback> {
+        self.enter_compound()?;
+        Ok(SeqSer {
+            m: self,
+            idx: 0,
+            pop_variant: false,
+        })
+    }
+    fn serialize_tuple(self, _: usize) -> Result<SeqSer<'m, 'a>, MatchFallback> {
+        self.enter_compound()?;
+        Ok(SeqSer {
+            m: self,
+            idx: 0,
+            pop_variant: false,
+        })
+    }
+    fn serialize_tuple_struct(
+        self,
+        _: &'static str,
+        _: usize,
+    ) -> Result<SeqSer<'m, 'a>, MatchFallback> {
+        self.enter_compound()?;
+        Ok(SeqSer {
+            m: self,
+            idx: 0,
+            pop_variant: false,
+        })
+    }
+    fn serialize_tuple_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        variant: &'static str,
+        _: usize,
+    ) -> Result<SeqSer<'m, 'a>, MatchFallback> {
+        self.enter_compound()?;
+        self.stack.push(PathSeg::Static(variant));
+        self.mark_current();
+        Ok(SeqSer {
+            m: self,
+            idx: 0,
+            pop_variant: true,
+        })
+    }
+    fn serialize_map(self, _: Option<usize>) -> Result<MapSer<'m, 'a>, MatchFallback> {
+        self.enter_compound()?;
+        let slot = self.alloc_map_slot();
+        Ok(MapSer { m: self, slot })
+    }
+    fn serialize_struct(
+        self,
+        _: &'static str,
+        _: usize,
+    ) -> Result<StructSer<'m, 'a>, MatchFallback> {
+        self.enter_compound()?;
+        Ok(StructSer {
+            m: self,
+            pop_variant: false,
+        })
+    }
+    fn serialize_struct_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        variant: &'static str,
+        _: usize,
+    ) -> Result<StructSer<'m, 'a>, MatchFallback> {
+        self.enter_compound()?;
+        self.stack.push(PathSeg::Static(variant));
+        self.mark_current();
+        Ok(StructSer {
+            m: self,
+            pop_variant: true,
+        })
+    }
+}
+
+fn match_entity_paths(
+    ctx: &DecodeContext<'_>,
+    entity: &(impl serde::Serialize + ?Sized),
+    note: &ExactnessNote,
+    operation: &'static str,
+) -> Option<Vec<bool>> {
+    if ctx.resource_refusal().is_some() || ctx.policy().limits.max_recursion_depth < 34 {
+        return None;
+    }
+    let _root_guard = ctx.enter_nested(operation).ok()?;
+    let mut matcher = PathMatcher::new(note);
+    entity.serialize(&mut matcher).ok()?;
+    Some(matcher.found)
 }
 
 pub(super) fn check_native_links(
