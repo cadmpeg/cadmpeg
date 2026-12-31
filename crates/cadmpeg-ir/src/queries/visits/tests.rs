@@ -94,11 +94,10 @@ fn a_deleted_record_clears_resolutions_and_candidates() {
         })),
         ..Picked::new(PickTarget::Feature(feature(2)))
     };
-    let mut selection = Selection::<Ordered> {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(vec![resolved, unresolved]).unwrap()),
-        native: None,
-    };
+    let mut selection = Selection::<Ordered>::new(
+        Anchor::Current,
+        Picks::Named(Members::new(vec![resolved, unresolved]).unwrap()),
+    );
     assert!(clear_resolved(&mut selection, &gone).unwrap());
     let Picks::Named(picks) = &selection.picks else {
         panic!("named")
@@ -124,6 +123,7 @@ fn a_bound_parameter_clears_the_composed_transform() {
             distance: Some(Dimension::Parameter(parameter_id(1))),
         }],
         resolved: Some(crate::transform::Transform::identity()),
+        ..Transformation::new()
     };
     let mut unbound = transformation.clone();
     assert!(clear_transformations(&mut transformation, &set(&[parameter_id(1).as_str()])).unwrap());
@@ -168,6 +168,7 @@ fn a_dirty_parameter_clears_the_choice_read_from_it() {
     let mut choice = Choice {
         value: Some(7u32),
         parameters: BTreeSet::from([parameter.clone()]),
+        ..Choice::new()
     };
     assert!(!clear_choices(&mut choice, &set(&[parameter_id(1).as_str()])).unwrap());
     assert!(clear_choices(&mut choice, &set(&[parameter.as_str()])).unwrap());

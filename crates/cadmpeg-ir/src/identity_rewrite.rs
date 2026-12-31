@@ -260,6 +260,7 @@ macro_rules! rewrite_record {
         impl<$($generic: crate::nodes::Nodes $(+ $bound)?),*> crate::nodes::Nodes for $type {
             shown_node!();
             fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+                // discarded-value: a type without fields leaves `visit` unused.
                 let _ = &visit;
                 let Self {$($field,)* $($literal,)*} = self;
                 $(crate::nodes::Nodes::nodes($field, visit);)*
@@ -272,6 +273,7 @@ macro_rules! rewrite_record {
         impl<$($generic: crate::nodes::Nodes $(+ $bound)?),*> crate::nodes::Nodes for $type {
             shown_node!();
             fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+                // discarded-value: a type without fields leaves `visit` unused.
                 let _ = &visit;
                 let Self {$($field),*} = self;
                 $(crate::nodes::Nodes::nodes($field, visit);)*
@@ -283,6 +285,7 @@ macro_rules! rewrite_record {
         impl<$($generic: crate::nodes::Nodes $(+ $bound)?),*> crate::nodes::Nodes for $type {
             shown_node!();
             fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+                // discarded-value: a type without fields leaves `visit` unused.
                 let _ = &visit;
                 let Self($($field),*) = self;
                 $(crate::nodes::Nodes::nodes($field, visit);)*
@@ -350,6 +353,7 @@ macro_rules! rewrite_enum {
         impl<$($generic: crate::nodes::Nodes $(+ $bound)?),*> crate::nodes::Nodes for $type {
             shown_node!();
             fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+                // discarded-value: a type without fields leaves `visit` unused.
                 let _ = &visit;
                 match self {
                     $(Self::$variant $(($($tuple),*))? $({$($field),*})? => {
