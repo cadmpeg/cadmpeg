@@ -54,20 +54,24 @@ impl BranchItems<(PayloadIndexToken, ())> {
     }
 }
 
+impl<T> BranchItems<T> {
+    /// Reads `01`, a count byte and one item fewer than the count, from `at`.
+    pub(crate) fn read_with(
+        payload: &[u8],
+        at: usize,
+        read: impl FnMut(&[u8]) -> Option<(T, usize)>,
+    ) -> Option<(Self, usize)> {
+        let (members, end) = CountedIndexMembers::read_prefixed(payload, at, read)?;
+        Some((Self(members), end))
+    }
+}
+
 impl BranchItems<PayloadIndexToken> {
     pub(crate) fn read(payload: &[u8], at: usize) -> Option<(Self, usize)> {
-        let (&count, rest) = payload.get(at..)?.strip_prefix(&[0x01])?.split_first()?;
-        let mut unread = rest;
-        let mut items = Vec::new();
-        for _ in 1..count {
-            let token = PayloadIndexToken::read(unread)?;
-            unread = unread.get(token.raw().len()..)?;
-            items.push(token);
-        }
-        Some((
-            Self::new(items).ok()?,
-            payload.len().checked_sub(unread.len())?,
-        ))
+        Self::read_with(payload, at, |bytes| {
+            let token = PayloadIndexToken::read(bytes)?;
+            Some((token, token.raw().len()))
+        })
     }
 }
 

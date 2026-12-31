@@ -35,7 +35,19 @@ pub(crate) fn row_indices<const N: usize>(
     std::array::from_fn(|i| atom(values[i], raw[i].as_ref(), "indices/raw_indices"))
 }
 
+/// The bytes that a run of encoded tokens takes.
+pub(super) fn encoded_len<'a>(tokens: impl IntoIterator<Item = &'a [u8]>) -> usize {
+    tokens.into_iter().map(<[u8]>::len).sum()
+}
+
 impl CompactIndexAtom {
+    /// Reads one atom and returns it with its width.
+    pub(super) fn read_sized(bytes: &[u8]) -> Option<(Self, usize)> {
+        let atom = Self::read(bytes)?;
+        let width = atom.raw().len();
+        Some((atom, width))
+    }
+
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
         match bytes.first().copied()? {
             value @ 0..=0x7f => Some(Self(Encoding::Direct(value), 1)),
@@ -328,6 +340,24 @@ impl<T, const RESERVED: u8> CountedIndexMembers<T, RESERVED> {
 
     pub(crate) fn as_slice(&self) -> &[T] {
         &self.0
+    }
+
+    /// Reads `01`, a count byte and one item fewer than the count, from `at`.
+    pub(super) fn read_prefixed(
+        payload: &[u8],
+        at: usize,
+        mut read: impl FnMut(&[u8]) -> Option<(T, usize)>,
+    ) -> Option<(Self, usize)> {
+        let &count = payload.get(at..)?.strip_prefix(&[0x01])?.first()?;
+        let mut end = at.checked_add(2_usize)?;
+        let members = (1..count)
+            .map(|_| {
+                let (member, width) = read(payload.get(end..)?)?;
+                end = end.checked_add(width)?;
+                Some(member)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some((Self::new(members).ok()?, end))
     }
 
     pub(crate) fn map<U>(self, f: impl FnMut(T) -> U) -> CountedIndexMembers<U, RESERVED> {

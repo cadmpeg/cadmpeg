@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::compact::encoded_len;
 use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
 use super::reference_index::{relocate_token_field, PayloadIndexToken};
@@ -94,10 +95,7 @@ impl ThruCurvePayloadReferenceField {
     pub(super) fn byte_len(&self) -> usize {
         [
             23_usize,
-            self.tokens
-                .iter()
-                .map(|token| token.raw().len())
-                .sum::<usize>(),
+            encoded_len(self.tokens.iter().map(|token| token.raw())),
         ]
         .into_iter()
         .sum()

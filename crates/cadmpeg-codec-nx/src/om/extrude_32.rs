@@ -174,12 +174,8 @@ pub(crate) fn extrude_payload_32_branch(
     let atoms = counted_lane(record.bytes(), &mut at, |bytes| {
         Some((WrappedCompactIndex::read(View::u32_be_at(bytes, 0)?)?, 4))
     })?;
-    let mut compact = |bytes: &[u8]| {
-        let token = CompactIndexAtom::read(bytes)?;
-        Some((token, token.raw().len()))
-    };
-    let first = counted_lane(record.bytes(), &mut at, &mut compact)?;
-    let second = counted_lane(record.bytes(), &mut at, compact)?;
+    let first = counted_lane(record.bytes(), &mut at, CompactIndexAtom::read_sized)?;
+    let second = counted_lane(record.bytes(), &mut at, CompactIndexAtom::read_sized)?;
     let term_start = at.checked_add(2_usize)?;
     if record.bytes().get(at..term_start) != Some(&[0x00, 0x01]) {
         return None;
@@ -211,19 +207,9 @@ fn counted_lane<T>(
     at: &mut usize,
     mut read: impl FnMut(&[u8]) -> Option<(T, usize)>,
 ) -> Option<BranchItems<(T, ())>> {
-    if bytes.get(*at) != Some(&0x01) {
-        return None;
-    }
-    let &count = bytes.get(at.checked_add(1_usize)?)?;
-    if count < 2 {
-        return None;
-    }
-    *at = at.checked_add(2_usize)?;
-    let mut values = Vec::new();
-    for _ in 1..count {
-        let (token, width) = bytes.get(*at..).and_then(&mut read)?;
-        *at = at.checked_add(width)?;
-        values.push((token, ()));
-    }
-    BranchItems::new(values).ok()
+    let (lane, end) = BranchItems::read_with(bytes, *at, |bytes| {
+        read(bytes).map(|(token, width)| ((token, ()), width))
+    })?;
+    *at = end;
+    Some(lane)
 }

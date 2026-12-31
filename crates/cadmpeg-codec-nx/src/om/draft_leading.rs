@@ -3,7 +3,9 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::compact::{CheckedOffset, CompactIndexTarget, CountedIndexMembers, PositionedIndex};
+use super::compact::{
+    CheckedOffset, CompactIndexAtom, CompactIndexTarget, CountedIndexMembers, PositionedIndex,
+};
 use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
 
@@ -106,18 +108,12 @@ pub(crate) fn scan(record: OperationPayload<'_>) -> Option<DraftLeadingLane> {
         at: 0,
     };
     r.fixed(&PREFIX)?;
-    r.fixed(&[0x01])?;
-    let declared_count = r.byte()?;
-    if declared_count < 2 {
-        return None;
-    }
-    let mut indices = Vec::with_capacity(usize::from(declared_count.checked_sub(1_u8)?));
-    for _ in 1..declared_count {
-        indices.push(r.compact()?.into());
-    }
+    let (indices, end) = CountedIndexMembers::read_prefixed(r.bytes, r.at, |bytes| {
+        let (atom, width) = CompactIndexAtom::read_sized(bytes)?;
+        Some((atom.into(), width))
+    })?;
+    r.at = end;
     r.fixed(&[0x01, 0x02])?;
 
-    CountedIndexMembers::new(indices)
-        .ok()
-        .and_then(|indices| DraftLeadingLane::<(), usize>::new(indices, record.payload_offset()))
+    DraftLeadingLane::<(), usize>::new(indices, record.payload_offset())
 }

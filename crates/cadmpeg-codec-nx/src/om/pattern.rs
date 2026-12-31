@@ -7,6 +7,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
 
 use super::branch_items::BranchItems;
+use super::compact::encoded_len;
 use super::scalar::{
     is_shifted_ieee_f32_marker, is_shifted_ieee_f64_marker, shifted_four_bytes, ShiftedBinary64,
 };
@@ -173,7 +174,7 @@ impl PatternInstance {
         let start = at.checked_add(INSTANCE_MARK.len())?;
         bytes.get(*at..start)?.eq(&INSTANCE_MARK).then_some(())?;
         let instance = Self::read(bytes.get(start..)?)?;
-        let end = start.checked_add(instance.byte_len()?)?;
+        let end = start.checked_add(instance.byte_len())?;
         let next = end.checked_add(INSTANCE_END.len())?;
         bytes.get(end..next)?.eq(&INSTANCE_END).then_some(())?;
         *at = next;
@@ -195,7 +196,7 @@ impl PatternInstance {
 
     pub(crate) fn from_wire(place: [u32; 2], key: u32, raw: &[u8]) -> Result<Self, &'static str> {
         super::check_wire(
-            Self::read(raw).filter(|instance| instance.byte_len() == Some(raw.len())),
+            Self::read(raw).filter(|instance| instance.byte_len() == raw.len()),
             |instance| instance.place() == place && instance.key() == key,
             "must contain two places and a key",
             "decoded place or key disagrees with its token",
@@ -221,10 +222,8 @@ impl PatternInstance {
             .collect()
     }
 
-    fn byte_len(&self) -> Option<usize> {
-        self.0
-            .iter()
-            .try_fold(0_usize, |total, token| total.checked_add(token.raw().len()))
+    fn byte_len(&self) -> usize {
+        encoded_len(self.0.iter().map(StateIndexToken::raw))
     }
 }
 

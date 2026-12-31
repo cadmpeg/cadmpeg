@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::compact::encoded_len;
 use super::operation_record::OperationPayload;
 use super::reference_index::{FeatureReferenceToken, PayloadIndexToken};
 use super::scalar::{PayloadScalarAtom, PayloadScalarEncoding};
@@ -27,10 +28,10 @@ impl EnlargeEnvelope {
     pub(crate) fn byte_len(&self) -> usize {
         [
             5_usize,
-            self.references.iter().map(|r| r.raw().len()).sum::<usize>(),
+            encoded_len(self.references.iter().map(|r| r.raw())),
             self.middle.raw().len(),
             SCALAR_PREFIX.len(),
-            self.scalars.iter().map(|s| s.raw().len()).sum::<usize>(),
+            encoded_len(self.scalars.iter().map(|s| s.raw())),
             REFERENCE_PREFIX.len(),
             SUFFIX.len(),
         ]
@@ -48,13 +49,11 @@ impl EnlargeEnvelope {
             return None;
         }
         let mut at = 5_usize;
-        let first = PayloadIndexToken::read(bytes.get(at..)?)?;
-        let mut references = [first; 6];
-        at = at.checked_add(first.raw().len())?;
-        for reference in &mut references[1..2] {
-            *reference = PayloadIndexToken::read(bytes.get(at..)?)?;
-            at = at.checked_add(reference.raw().len())?;
-        }
+        let reference = |bytes: &[u8], offset: usize| {
+            let token = PayloadIndexToken::read(bytes.get(offset..)?)?;
+            Some((token, token.raw().len()))
+        };
+        let [first, second] = super::read_fixed_array(bytes, &mut at, reference)?;
         let middle = FeatureReferenceToken::read(bytes.get(at..)?)?;
         at = at.checked_add(middle.raw().len())?;
         let scalar_prefix_end = at.checked_add(SCALAR_PREFIX.len())?;
@@ -75,17 +74,14 @@ impl EnlargeEnvelope {
             return None;
         }
         at = ref_prefix_end;
-        for reference in &mut references[2..] {
-            *reference = PayloadIndexToken::read(bytes.get(at..)?)?;
-            at = at.checked_add(reference.raw().len())?;
-        }
+        let [third, fourth, fifth, sixth] = super::read_fixed_array(bytes, &mut at, reference)?;
         let suffix_end = at.checked_add(SUFFIX.len())?;
         if bytes.get(at..suffix_end) != Some(&SUFFIX) {
             return None;
         }
         Some(Self {
             parameter_class_index,
-            references,
+            references: [first, second, third, fourth, fifth, sixth],
             middle,
             scalars,
         })
