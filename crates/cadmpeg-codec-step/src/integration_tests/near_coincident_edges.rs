@@ -3,9 +3,9 @@
 
 use cadmpeg_ir::geometry::{analytic::CircleCurve, Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, Point, Shell};
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 use crate::test_support::exchange::export;

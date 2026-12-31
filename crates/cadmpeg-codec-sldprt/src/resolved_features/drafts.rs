@@ -1,5 +1,7 @@
 //! Draft-operation plane and face operands.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::axes::without_rounding;
 use super::component_paths::same_component_path_semantics;
 use super::is_class_token;
@@ -13,7 +15,7 @@ use crate::records::classify;
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
 use crate::stored::{self, finite_f64};
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use std::collections::HashMap;
 
 use crate::layout::draft_addressed_face_reference as face_ref;
@@ -152,13 +154,14 @@ fn sentinel_normal_at(
     }
     if bounds == at_28::BOUNDS
         && (View::u32_le_at(frame, at_28::EXTRA_ZERO)? != at_28::EXTRA_ZERO_VALUE
-            || frame.get(at_28::PAD..at_28::PAD + at_28::PAD_VALUE.len())
+            || frame.get(at_28::PAD..at_28::PAD.checked_add(at_28::PAD_VALUE.len())?)
                 != Some(at_28::PAD_VALUE.as_slice()))
     {
         return None;
     }
     for (index, expected) in [-1.0, 1.0, 1.0, -1.0].into_iter().enumerate() {
-        if View::f64_le_at(frame, bounds + index * 8)? != expected {
+        let offset = index.checked_mul(8).and_then(|o| bounds.checked_add(o))?;
+        if View::f64_le_at(frame, offset)? != expected {
             return None;
         }
     }
@@ -190,7 +193,11 @@ fn declared_neutral_frame_shifted_by_one_handle_word(
             .into_iter()
             .enumerate()
             .all(|(index, expected)| {
-                View::f64_le_at(frame, neutral::BOUNDS + index * 8) == Some(expected)
+                index
+                    .checked_mul(8)
+                    .and_then(|o| neutral::BOUNDS.checked_add(o))
+                    .and_then(|at| View::f64_le_at(frame, at))
+                    == Some(expected)
             })
 }
 
@@ -211,7 +218,10 @@ fn addressed_neutral_operands(
     let payload = lane.native_payload.get(..end)?;
     let mut records = Vec::new();
     for offset in start..end.checked_sub(face_ref::LEN)? {
-        let header = payload.get(offset..offset + face_ref::LEN)?;
+        let Some(header_end) = offset.checked_add(face_ref::LEN) else {
+            continue;
+        };
+        let header = payload.get(offset..header_end)?;
         if header[face_ref::ZERO..face_ref::ADDRESS] != [0; 20]
             || View::u32_le_at(header, face_ref::ADDRESS)? == 0
             || header[face_ref::ZERO_TAIL] != 0
@@ -224,7 +234,8 @@ fn addressed_neutral_operands(
         let Some(_) = draft_plane_reference_marker(&prefix, 0, prefix.len()) else {
             continue;
         };
-        let path = component_vector_path_at(payload, offset + face_ref::COMPONENT_MARKER)?;
+        let component_marker = offset.checked_add(face_ref::COMPONENT_MARKER)?;
+        let path = component_vector_path_at(payload, component_marker)?;
         let expected_role = if records.is_empty() { 2 } else { 3 };
         if prefix[draft_plane::PATH_KIND + 1] != expected_role {
             return None;
@@ -234,10 +245,14 @@ fn addressed_neutral_operands(
     let (neutral_start, neutral) = records.first()?;
     let (face_start, _) = records.get(1)?;
     let mut direction = None;
-    for offset in neutral_start + face_ref::LEN..*face_start {
+    let scan_start = neutral_start.checked_add(face_ref::LEN)?;
+    for offset in scan_start..*face_start {
+        let Some(frame_end) = offset.checked_add(addressed_frame::LEN) else {
+            continue;
+        };
         let Some(frame) = payload
-            .get(offset..offset + addressed_frame::LEN)
-            .filter(|_| offset + addressed_frame::LEN <= *face_start)
+            .get(offset..frame_end)
+            .filter(|_| frame_end <= *face_start)
         else {
             continue;
         };
@@ -302,7 +317,10 @@ fn declared_draft_operands(
     };
     let mut records = Vec::new();
     for offset in object_start..=final_record_start {
-        if lane.native_payload.get(offset..offset + 2) != Some(token.as_slice()) {
+        let Some(token_end) = offset.checked_add(2) else {
+            continue;
+        };
+        if lane.native_payload.get(offset..token_end) != Some(token.as_slice()) {
             continue;
         }
         if let Some(record) = draft_plane_reference_at(&lane.native_payload, offset, end) {
@@ -417,7 +435,7 @@ fn compact_draft_selection_at(payload: &[u8], marker: usize) -> Option<CompactDr
         Some((_, [_, 3, 0, 0])) => CompactDraftSelectionRole::DraftedFace,
         _ => return None,
     };
-    let mut cursor = marker + 18;
+    let mut cursor = marker.checked_add(18)?;
     let mut paths = Vec::new();
     loop {
         let mut candidate = None;
@@ -427,7 +445,10 @@ fn compact_draft_selection_at(payload: &[u8], marker: usize) -> Option<CompactDr
             else {
                 continue;
             };
-            if payload.get(path_end..path_end + 8) != Some(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]) {
+            let Some(path_tail) = path_end.checked_add(8) else {
+                continue;
+            };
+            if payload.get(path_end..path_tail) != Some(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]) {
                 continue;
             }
             if candidate
@@ -441,7 +462,7 @@ fn compact_draft_selection_at(payload: &[u8], marker: usize) -> Option<CompactDr
             return (!paths.is_empty()).then_some(CompactDraftSelection(role, paths, cursor));
         };
         paths.push(path);
-        cursor = path_end + 8;
+        cursor = path_end.checked_add(8)?;
     }
 }
 
@@ -466,9 +487,8 @@ fn unique_declared_plane_reference_token(lane: &FeatureInputLane) -> Option<[u8;
         if class.name != "moPlaneRef_w" {
             return None;
         }
-        let body = usize::try_from(class.offset)
-            .ok()?
-            .checked_add(6 + class.name.len())?;
+        let body_len = 6_usize.checked_add(class.name.len())?;
+        let body = usize::try_from(class.offset).ok()?.checked_add(body_len)?;
         let value = View::u16_le_at(&lane.native_payload, body)?;
         is_class_token(value).then_some(value.to_le_bytes())
     }))
@@ -477,7 +497,7 @@ fn unique_declared_plane_reference_token(lane: &FeatureInputLane) -> Option<[u8;
 fn draft_plane_reference_marker(payload: &[u8], offset: usize, object_end: usize) -> Option<usize> {
     (|| {
         let header = payload.get(offset..offset.checked_add(draft_plane::COMPONENT_MARKER)?)?;
-        if offset + draft_plane::LEN > object_end
+        if offset.checked_add(draft_plane::LEN)? > object_end
             || !View::u16_le_at(header, draft_plane::CHILD_TOKEN).is_some_and(is_class_token)
             || header[draft_plane::FORM..draft_plane::WRAPPER_FLAGS] != 2u32.to_le_bytes()
             || !matches!(
@@ -495,7 +515,7 @@ fn draft_plane_reference_marker(payload: &[u8], offset: usize, object_end: usize
         {
             return None;
         }
-        let marker = offset + draft_plane::COMPONENT_MARKER;
+        let marker = offset.checked_add(draft_plane::COMPONENT_MARKER)?;
         let (count, selector) = component_vector_at(payload, marker)?;
         if count < 2 || !is_component_vector_selector(&selector) {
             return None;
@@ -567,7 +587,12 @@ fn unique_draft_direction(payload: &[u8], start: usize, end: usize) -> Option<Un
         .checked_sub(aligned_dir::LEN)
         .filter(|end| *end >= start)?;
     let candidates = (start..=final_frame_start)
-        .filter(|offset| payload.get(*offset..*offset + HANDLES.len()) == Some(HANDLES.as_slice()))
+        .filter(|offset| {
+            offset
+                .checked_add(HANDLES.len())
+                .and_then(|end| payload.get(*offset..end))
+                == Some(HANDLES.as_slice())
+        })
         .filter_map(|offset| {
             let frame = payload.get(offset..end)?;
             if frame[aligned_dir::ZERO_AT_8..aligned_dir::ADDRESS] != [0; 4]

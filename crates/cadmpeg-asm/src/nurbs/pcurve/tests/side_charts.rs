@@ -11,7 +11,7 @@ use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 const EPS_CONTACT_MM: f64 = 1.0e-9;
-const CM_TO_MM: f64 = 10.0;
+const CM_TO_MM: f64 = cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0;
 
 fn sense(reversed: bool) -> Token {
     if reversed {
@@ -222,7 +222,7 @@ fn assert_contacts(
     assert_eq!(points.len(), 2);
     std::array::from_fn(|index| {
         let uv = points[index].get();
-        let point = cadmpeg_ir::eval::decode::surface_point_solved(&ctx, surface, uv.u, uv.v)
+        let point = cadmpeg_ir::eval::decode::surface_point(&ctx, surface, uv.u, uv.v)
             .expect("finite support point")
             .get();
         let expected = support.native_point(ends[index]);
@@ -516,4 +516,138 @@ fn taper_pcurve_reaches_the_native_point() {
         panic!("expected a taper");
     };
     assert_contacts(&surface, pcurve.as_ref().expect("pcurve"), support, ends);
+}
+
+#[test]
+fn revision_vertex_blend_decodes_exact_and_form_one_position_twist() {
+    let linear_intcurve = |p0: [f64; 3], p1: [f64; 3]| -> Vec<Token> {
+        vec![
+            Token::Ident("intcurve".into()),
+            Token::False,
+            Token::SubtypeOpen,
+            Token::Ident("exact_int_cur".into()),
+            Token::Long(23100),
+            Token::Enum(0),
+            Token::Ident("nubs".into()),
+            Token::Long(1),
+            Token::Enum(0),
+            Token::Long(2),
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(1.0),
+            Token::Long(1),
+            Token::Double(p0[0]),
+            Token::Double(p0[1]),
+            Token::Double(p0[2]),
+            Token::Double(p1[0]),
+            Token::Double(p1[1]),
+            Token::Double(p1[2]),
+            Token::Double(0.0),
+            Token::SubtypeClose,
+            Token::True,
+            Token::Double(0.0),
+            Token::True,
+            Token::Double(1.0),
+        ]
+    };
+    let mut tokens = vec![
+        Token::SubtypeOpen,
+        Token::Ident("VBL_SURF".into()),
+        Token::Long(23100),
+        Token::Long(3),
+        // Boundary 0: exact (boundary curve + unit-offset normal curve).
+        Token::Ident("exact".into()),
+        Token::False,
+        Token::Vector3([0.0, 0.0, 0.0]),
+        Token::True,
+        Token::True,
+        Token::Double(1.0),
+    ];
+    tokens.extend(linear_intcurve([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
+    tokens.extend(linear_intcurve([0.0, 0.0, 1.0], [1.0, 0.0, 1.0]));
+    // Boundary 1: circle form 1 with position twist token (0x13).
+    tokens.extend([
+        Token::Ident("circle".into()),
+        Token::True,
+        Token::Vector3([0.0, 0.0, 1.0]),
+        Token::True,
+        Token::True,
+        Token::Double(1.0),
+        Token::Ident("ellipse".into()),
+        Token::Position([1.0, 0.5, 0.0]),
+        Token::Vector3([0.0, 0.0, 1.0]),
+        Token::Vector3([0.5, 0.0, 0.0]),
+        Token::Double(1.0),
+        Token::True,
+        Token::Double(-std::f64::consts::FRAC_PI_2),
+        Token::True,
+        Token::Double(0.0),
+        Token::Enum(1),
+        Token::Position([2.0, 3.0, 4.0]),
+        Token::Double(-std::f64::consts::FRAC_PI_2),
+        Token::Double(0.0),
+        Token::False,
+    ]);
+    // Boundary 2: plane with unbounded straight line using parameters as domain.
+    tokens.extend([
+        Token::Ident("plane".into()),
+        Token::False,
+        Token::Vector3([0.0, 0.0, 0.0]),
+        Token::True,
+        Token::True,
+        Token::Double(1.0),
+        Token::Vector3([0.0, 1.0, 0.0]),
+        Token::Double(-0.5),
+        Token::Double(0.5),
+        Token::Ident("straight".into()),
+        Token::Position([0.0, 0.0, 0.0]),
+        Token::Vector3([1.0, 0.0, 0.0]),
+        Token::False,
+        Token::False,
+    ]);
+    tokens.extend([Token::Long(9), Token::Double(0.002), Token::SubtypeClose]);
+
+    let decoded = decode_context(|ctx| {
+        crate::nurbs::proc_surface::procedural_surface_resolving_refs(
+            ctx,
+            &tokens,
+            &SubtypeTable::from_records(&[]),
+        )
+        .expect("revision vertex blend parses")
+        .expect("no resource refusal")
+    });
+    let (definition, _) = decoded.into_parts();
+    let crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition::VertexBlend(blend) =
+        definition
+    else {
+        panic!("expected a vertex blend");
+    };
+    assert_eq!(blend.boundaries.len(), 3);
+    assert!(matches!(
+        blend.boundaries[0].geometry,
+        crate::nurbs::proc_surface::EmbeddedVertexBlendBoundaryGeometry::Exact { .. }
+    ));
+    let crate::nurbs::proc_surface::EmbeddedVertexBlendBoundaryGeometry::Circle { twists, .. } =
+        &blend.boundaries[1].geometry
+    else {
+        panic!("expected a circle boundary");
+    };
+    assert_eq!(twists.form(), 1);
+    assert_eq!(
+        twists.entries(),
+        &[cadmpeg_ir::math::Point3::new(20.0, 30.0, 40.0)]
+    );
+    let crate::nurbs::proc_surface::EmbeddedVertexBlendBoundaryGeometry::Plane {
+        curve:
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(line),
+            ),
+        curve_endpoints,
+        ..
+    } = &blend.boundaries[2].geometry
+    else {
+        panic!("expected a plane boundary");
+    };
+    assert_eq!(*curve_endpoints, [None, None]);
+    assert_eq!(line.knots().as_slice(), &[-0.5, -0.5, 0.5, 0.5]);
 }

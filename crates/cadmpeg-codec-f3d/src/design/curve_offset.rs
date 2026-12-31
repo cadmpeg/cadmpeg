@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The signed distance between a sketch curve and its offset, and the one
 //! distance of a list of such pairs.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::design::sketches::{SketchEntity, SketchGeometry, SketchOffsetPair};
+use crate::design::sketches::{
+    SketchEntity, SketchGeometry, SketchOffsetPair, SpatialSketchGeometry, SpatialSketchProfile,
+};
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::sketch_measure::Shape;
 use cadmpeg_ir::eval::sketch_offset::EndFrames;
-use cadmpeg_ir::math::planar::segment::sweeps_share_an_angle;
-use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::segment::sweeps_share_an_angle;
+use cadmpeg_ir::scalar::{Angle, FinitePoint2, FiniteReal, Length, UnitVector2};
 use std::collections::HashSet;
 
 use super::dimensions::measure::separation;
@@ -24,7 +28,7 @@ const EPS_ONE_DISTANCE: f64 = 1.0e-9;
 const EPS_ONE_CENTER: f64 = 1.0e-9;
 /// Slack in radians at the ends of two arcs that share an angle.
 const EPS_SHARED_ANGLE: f64 = 1.0e-9;
-const EPS_PARALLEL_LINE: f64 = 1.0e-9;
+pub(in crate::design) const EPS_PARALLEL_LINE: f64 = 1.0e-9;
 /// Sine of the widest angle by which quantized poles turn an end tangent.
 const WIDEST_TANGENT_SINE: f64 = 1.0e-6;
 
@@ -137,9 +141,12 @@ impl Round {
                 .fold(self.radius.max(result.radius), |size, value| {
                     size.max(value.abs())
                 });
+        let nonzero_sweep = |round: Self| round.ends.is_none_or(|[start, end]| start != end);
         let one_direction =
             self.ends.is_none() || result.ends.is_none() || self.turn() == result.turn();
-        (one_direction
+        (nonzero_sweep(self)
+            && nonzero_sweep(result)
+            && one_direction
             && self.shares_an_angle(result)
             && (source.u - center.u).abs() <= EPS_ONE_CENTER * scale
             && (source.v - center.v).abs() <= EPS_ONE_CENTER * scale)
@@ -164,10 +171,146 @@ pub(super) fn parallel_line_offset(
 ) -> Option<f64> {
     let (source, result) = (source.straight()?, result.straight()?);
     separation(Shape::Line(source), Shape::Line(result))?;
-    let offset = |point: Vector3| source.direction.cross(point - source.through).z;
+    let offset = |point: Vector3| {
+        let delta = Vector3::new(
+            point.x - source.through.x,
+            point.y - source.through.y,
+            point.z - source.through.z,
+        );
+        source.direction.cross(delta).z
+    };
     let (start, end) = (offset(result.through), offset(result.end()?));
     let scale = 1.0 + start.abs().max(end.abs());
     ((start - end).abs() <= scale * EPS_PARALLEL_LINE).then_some(start)
+}
+
+/// The positive offset magnitude between two 3D sketch curves that lie in the
+/// plane of `profile`, reusing the planar [`curve_offset`] rule so both paths
+/// share one set of tolerances, sweep checks, and NURBS end-frame matching.
+pub(super) fn spatial_curve_offset(
+    source: &SpatialSketchGeometry,
+    result: &SpatialSketchGeometry,
+    profile: &SpatialSketchProfile,
+    linear_tolerance: f64,
+) -> Option<f64> {
+    let source = spatial_to_planar(source, profile, linear_tolerance)?;
+    let result = spatial_to_planar(result, profile, linear_tolerance)?;
+    curve_offset(&source, &result, linear_tolerance).map(f64::abs)
+}
+
+fn spatial_to_planar(
+    geometry: &SpatialSketchGeometry,
+    profile: &SpatialSketchProfile,
+    linear_tolerance: f64,
+) -> Option<SketchGeometry> {
+    let origin = profile.origin.get();
+    let p_normal = *profile.normal.as_raw();
+    let u_axis = *profile.u_axis.as_raw();
+    let v_axis = p_normal.cross(u_axis);
+    let project = |point: Point3| {
+        let offset = point.vector_from(origin);
+        (offset.dot(p_normal).abs() <= linear_tolerance)
+            .then(|| Point2::new(offset.dot(u_axis), offset.dot(v_axis)))
+    };
+    let shift_of = |normal: Vector3, reference: Vector3| {
+        (normal.cross(p_normal).norm() <= EPS_PARALLEL_LINE).then(|| {
+            (
+                reference.dot(v_axis).atan2(reference.dot(u_axis)),
+                normal.dot(p_normal) < 0.0,
+            )
+        })
+    };
+    match geometry {
+        SpatialSketchGeometry::Line { start, end } => {
+            SketchGeometry::line(project(start.get())?, project(end.get())?)
+        }
+        SpatialSketchGeometry::Circle {
+            center,
+            normal,
+            reference_direction,
+            radius,
+        } => {
+            shift_of(*normal.as_raw(), *reference_direction.as_raw())?;
+            SketchGeometry::circle(project(center.get())?, radius.get().try_into().ok()?)
+        }
+        SpatialSketchGeometry::Arc {
+            center,
+            normal,
+            reference_direction,
+            radius,
+            start_angle,
+            end_angle,
+        } => {
+            let (shift, flipped) = shift_of(*normal.as_raw(), *reference_direction.as_raw())?;
+            let (start, end) = if flipped {
+                (shift - start_angle.get(), shift - end_angle.get())
+            } else {
+                (shift + start_angle.get(), shift + end_angle.get())
+            };
+            SketchGeometry::arc(
+                project(center.get())?,
+                radius.get().try_into().ok()?,
+                Angle::new(start)?,
+                Angle::new(end)?,
+            )
+        }
+        SpatialSketchGeometry::Ellipse {
+            center,
+            normal,
+            reference_direction,
+            radii,
+            range,
+        } => {
+            let reference = *reference_direction.as_raw();
+            let (_, flipped) = shift_of(*normal.as_raw(), reference)?;
+            let major = UnitVector2::new([reference.dot(u_axis), reference.dot(v_axis)])?;
+            let range = match range {
+                Some([start, end]) if flipped => {
+                    Some([Angle::new(-end.get())?, Angle::new(-start.get())?])
+                }
+                other => *other,
+            };
+            Some(SketchGeometry::Curve(PlanarCurve::Ellipse {
+                center: FinitePoint2::new(project(center.get())?)?,
+                major,
+                radii: [radii.major(), radii.minor()],
+                range,
+            }))
+        }
+        SpatialSketchGeometry::Nurbs { curve } => {
+            let poles = curve
+                .control_points()
+                .into_iter()
+                .map(|pole| FinitePoint2::new(project(pole.get())?))
+                .collect::<Option<Vec<_>>>()?;
+            let knots = curve
+                .knots()
+                .as_slice()
+                .iter()
+                .copied()
+                .map(FiniteReal::new)
+                .collect::<Option<Vec<_>>>()?;
+            let weights = match curve.weights() {
+                Some(list) => Some(
+                    list.into_iter()
+                        .map(|weight| FiniteReal::new(weight.get()))
+                        .collect::<Option<Vec<_>>>()?,
+                ),
+                None => None,
+            };
+            Some(SketchGeometry::Curve(PlanarCurve::Nurbs(
+                PcurveNurbs::from_finite_lanes(
+                    curve.degree(),
+                    knots,
+                    poles,
+                    weights,
+                    curve.periodic(),
+                )
+                .ok()?,
+            )))
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]

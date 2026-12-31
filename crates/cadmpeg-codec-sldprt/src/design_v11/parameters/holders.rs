@@ -62,11 +62,7 @@ impl<'a> Decoded<'a> {
             .iter()
             .filter(|lane| is_supplemental_config_lane(lane))
         {
-            let names = lane
-                .names
-                .iter()
-                .map(|name| (name.id.as_str(), name.value.as_str()))
-                .collect::<HashMap<_, _>>();
+            let names = crate::resolved_features::scalars::name_values(lane);
             let borne = cadmpeg_core::decode::unique_keys(
                 lane.scalars.iter().filter_map(|scalar| scalar.object_id),
             );
@@ -173,9 +169,7 @@ impl<'a> Decoded<'a> {
         }
         let mut held = HashMap::<_, Vec<_>>::new();
         for lane in lanes {
-            let names = lane.names.iter();
-            let names = names.map(|name| (name.id.as_str(), name.value.as_str()));
-            let names = names.collect::<HashMap<_, _>>();
+            let names = crate::resolved_features::scalars::name_values(lane);
             for scalar in &lane.scalars {
                 let name = names.get(scalar.name.as_str());
                 let Some((&name, _)) = name.and_then(|name| missing.get_key_value(name)) else {
@@ -247,9 +241,7 @@ impl<'a> Decoded<'a> {
         let mut held = HashMap::<_, Vec<_>>::new();
         for lane in lanes {
             let objects = FeatureObjects::new(histories, lane);
-            let names = lane.names.iter();
-            let names = names.map(|name| (name.id.as_str(), name.value.as_str()));
-            let names = names.collect::<HashMap<_, _>>();
+            let names = crate::resolved_features::scalars::name_values(lane);
             for scalar in &lane.scalars {
                 let (Some(&name), Ok(at)) = (
                     names.get(scalar.name.as_str()),

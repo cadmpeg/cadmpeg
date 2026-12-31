@@ -1,73 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Independent counted reference runs in whole-body serialization tails.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
 
-use crate::bytes::take_reference;
-use crate::records::identity::Located;
+use crate::records::identity::{EncodedDesignReference, Located};
 
 cadmpeg_core::named_optional_field!(deserialize_extra_zero, Located<u32>, "extra_zero");
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "BodyTailReferenceWire", into = "BodyTailReferenceWire")]
-pub struct BodyTailReference {
-    offset: u64,
-    encoding: NativeBytes<Vec<u8>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BodyTailReferenceWire {
-    offset: u64,
-    encoding: NativeBytes<Vec<u8>>,
-}
-
-impl TryFrom<BodyTailReferenceWire> for BodyTailReference {
-    type Error = String;
-
-    fn try_from(wire: BodyTailReferenceWire) -> Result<Self, Self::Error> {
-        Self::new(wire.offset, wire.encoding.into_inner())
-    }
-}
-
-impl From<BodyTailReference> for BodyTailReferenceWire {
-    fn from(value: BodyTailReference) -> Self {
-        Self {
-            offset: value.offset,
-            encoding: value.encoding,
-        }
-    }
-}
-
-impl BodyTailReference {
-    pub fn null() -> Self {
-        Self {
-            offset: 0,
-            encoding: vec![0].into(),
-        }
-    }
-
-    pub fn new(offset: u64, encoding: Vec<u8>) -> Result<Self, String> {
-        let mut cursor = 0;
-        if take_reference(&encoding, &mut cursor).is_none() || cursor != encoding.len() {
-            return Err("body-tail reference must contain one complete Design reference".into());
-        }
-        Ok(Self {
-            offset,
-            encoding: encoding.into(),
-        })
-    }
-
-    pub fn target(&self) -> Option<u64> {
-        take_reference(self.encoding.as_ref(), &mut 0).and_then(|reference| reference.target())
-    }
-
-    fn end(&self) -> Option<u64> {
-        self.offset
-            .checked_add(u64::try_from(self.encoding.as_ref().len()).ok()?)
-    }
-}
+pub type BodyTailReference = EncodedDesignReference;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(

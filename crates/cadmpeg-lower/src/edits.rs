@@ -8,13 +8,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::serde_erase::to_json_value;
 use cadmpeg_core::CodecError;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
 use cadmpeg_check::edit::Editor;
-use cadmpeg_ir::codec::write::edit_dropped;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::compare::numbers_agree;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::ids::ParameterId;
@@ -110,8 +111,10 @@ pub fn dropped_edits(format: &str, edits: &[DesignEdit]) -> Vec<LossNote> {
     arenas
         .into_iter()
         .filter_map(|(arena, paths)| {
-            edit_dropped(
+            ListedExportLoss::EditDropped(
                 ArenaName::record_kind("design", arena).unwrap_or(EntityKind::DesignScope),
+            )
+            .note(
                 format,
                 "keeps the stored state of the source file, whose records do not carry these \
                  design edits",
@@ -119,6 +122,37 @@ pub fn dropped_edits(format: &str, edits: &[DesignEdit]) -> Vec<LossNote> {
             )
         })
         .collect()
+}
+
+/// Compares the local digests of `stored` and `edited` and, when they differ,
+/// returns [`dropped_records`] naming every added, removed or changed record.
+/// Returns `Ok(None)` when the digests match.
+///
+/// # Errors
+///
+/// Returns [`CodecError`] when digest computation fails.
+pub fn edits_outside_digest(
+    ctx: &DecodeContext<'_>,
+    format: &str,
+    label: &str,
+    source_image_id: &str,
+    reason: &str,
+    stored: &CadIr,
+    edited: &CadIr,
+) -> Result<Option<Vec<LossNote>>, CodecError> {
+    let digest = |ir: &CadIr| {
+        cadmpeg_ir::document_digest::document_local_sha256(
+            ctx,
+            ir,
+            ir.source.as_ref(),
+            format,
+            source_image_id,
+        )
+    };
+    if digest(stored)? == digest(edited)? {
+        return Ok(None);
+    }
+    Ok(Some(dropped_records(label, reason, stored, edited)))
 }
 
 /// `export:edit.dropped` for each arena in which `edited` differs from
@@ -141,8 +175,7 @@ pub fn dropped_records(
                 }
                 _ => None,
             };
-            edit_dropped(
-                kind.unwrap_or(EntityKind::DesignFeature),
+            ListedExportLoss::EditDropped(kind.unwrap_or(EntityKind::DesignFeature)).note(
                 format,
                 reason,
                 arena
@@ -176,26 +209,46 @@ pub fn replay_expressions(
         Err(EditError::ResourceLimit(limit)) => return Err(limit.into()),
         Err(error) => return Err(CodecError::malformed(error)),
     };
-    let mut pending = expressions;
-    loop {
-        let before = pending.len();
-        let mut refused = Vec::new();
-        let mut errors = Vec::new();
-        for (parameter, expression) in pending {
-            match editor.set_parameter_expression(&parameter, expression.clone()) {
-                Ok(()) => {}
-                Err(EditError::ResourceLimit(limit)) => return Err(limit.into()),
-                Err(error) => {
-                    refused.push((parameter.clone(), expression));
-                    errors.push((parameter, error));
+    let retry =
+        |pending: Vec<(ParameterId, Expression)>,
+         apply: &mut dyn FnMut(&ParameterId, Expression) -> Result<(), EditError>| {
+            let mut pending = pending;
+            loop {
+                let before = pending.len();
+                let mut refused = Vec::new();
+                let mut errors = Vec::new();
+                for (parameter, expression) in pending {
+                    match apply(&parameter, expression.clone()) {
+                        Ok(()) => {}
+                        Err(EditError::ResourceLimit(limit)) => return Err(limit),
+                        Err(error) => {
+                            refused.push((parameter.clone(), expression));
+                            errors.push((parameter, error));
+                        }
+                    }
                 }
+                if refused.is_empty() || refused.len() == before {
+                    return Ok(errors);
+                }
+                pending = refused;
             }
-        }
-        if refused.is_empty() || refused.len() == before {
-            return Ok(errors);
-        }
-        pending = refused;
+        };
+    let batch = editor.apply_batch(|candidate| {
+        retry(expressions.clone(), &mut |parameter, expression| {
+            candidate.set_parameter_expression(parameter, expression)
+        })
+    });
+    match batch {
+        Ok(Some(Ok(errors))) => return Ok(errors),
+        Ok(Some(Err(limit))) => return Err(limit.into()),
+        Ok(None) => {}
+        Err(EditError::ResourceLimit(limit)) => return Err(limit.into()),
+        Err(error) => return Err(CodecError::malformed(error)),
     }
+    retry(expressions, &mut |parameter, expression| {
+        editor.set_parameter_expression(parameter, expression)
+    })
+    .map_err(Into::into)
 }
 
 /// The edits of `edited` since `stored` that `replayed`, `stored` with the
@@ -227,6 +280,12 @@ pub fn unwritten_edits(
         arrangements: _,
         publications: _,
         evaluations: _,
+        welds: _,
+        cable_routes: _,
+        motion_studies: _,
+        motion_traces: _,
+        contact_sets: _,
+        configuration_rules: _,
         names: _,
     } = edited;
     let mut found = Vec::new();
@@ -243,6 +302,7 @@ pub fn unwritten_edits(
         scopes containers features sketches sketch_entities sketch_constraints spatial_sketches
         spatial_sketch_entities spatial_sketch_constraints parameters spreadsheets
         sheet_metal_rules programs configurations arrangements publications evaluations
+        welds cable_routes motion_studies motion_traces contact_sets configuration_rules
     );
     if edited.names != stored.names && edited.names != replayed.names {
         let names = [&edited.names, &stored.names, &replayed.names].map(json);

@@ -16,9 +16,9 @@ use super::names::CodecName;
 use super::parameter::DesignParameter;
 use super::selection::{Anchor, OrderedSelection, Picks, Selection, SetSelection};
 use super::units::{Area, Quantity, ValueKind};
-use crate::pmi::{PmiQuantity, PmiValue};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
+use crate::topology::BodyKind;
 
 /// Source options that Rule N leaves native, by key. A key is `codec:name`.
 pub type NativeOptions = BTreeMap<CodecName, NativeOption>;
@@ -34,19 +34,6 @@ pub fn state_option(options: &mut NativeOptions, name: CodecName, value: NativeO
         }
         Entry::Occupied(entry) => *entry.get() == value,
     }
-}
-
-pub(crate) fn rewrite_options(
-    options: NativeOptions,
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
-) -> Result<NativeOptions, cadmpeg_core::CodecError> {
-    use crate::schema::rewrite::typed::RewriteIdentities;
-    let _depth = ctx.enter_nested("native option values")?;
-    options
-        .into_iter()
-        .map(|(key, value)| Ok((key, value.rewrite_identities(ctx, map)?)))
-        .collect()
 }
 
 /// The value of a native option or a source setting. A value that a
@@ -129,21 +116,49 @@ impl NativeOption {
         }
     }
 
-    /// The literal option of a measured value. A ratio is a real.
+    /// The text of a literal text option, else `None`.
     #[must_use]
-    pub fn measured(value: PmiValue) -> Self {
-        match value.quantity {
-            PmiQuantity::Length => {
-                Self::Length(Dimension::Literal(Length::from_assigned_real(value.value)))
-            }
-            PmiQuantity::Angle => {
-                Self::Angle(Dimension::Literal(Angle::from_assigned_real(value.value)))
-            }
-            PmiQuantity::Area => {
-                Self::Area(Dimension::Literal(Area::from_assigned_real(value.value)))
-            }
-            PmiQuantity::Ratio => Self::Real(Dimension::Literal(value.value)),
+    pub fn literal_text(&self) -> Option<&str> {
+        match self {
+            Self::Text(Dimension::Literal(text)) => Some(text.as_str()),
+            _ => None,
         }
+    }
+
+    /// One value stays itself, several become a [`Self::List`], and none gives
+    /// `None`.
+    #[must_use]
+    pub fn of_values(mut values: Vec<Self>) -> Option<Self> {
+        match values.len() {
+            0 => None,
+            1 => values.pop(),
+            _ => Some(Self::List(values)),
+        }
+    }
+
+    /// The option of a JSON boolean, number, or string, else `None`. An
+    /// unsigned integer above the range of `i64` keeps its decimal digits as
+    /// text via [`Self::unsigned`].
+    #[must_use]
+    pub fn from_json_scalar(value: &serde_json::Value) -> Option<Self> {
+        Some(match value {
+            serde_json::Value::Bool(flag) => Self::Bool(Dimension::Literal(*flag)),
+            serde_json::Value::Number(number) => {
+                if let Some(integer) = number.as_i64() {
+                    Self::Integer(Dimension::Literal(integer))
+                } else if let Some(unsigned) = number.as_u64() {
+                    Self::unsigned(unsigned)
+                } else {
+                    Self::Real(Dimension::Literal(FiniteReal::new(number.as_f64()?)?))
+                }
+            }
+            serde_json::Value::String(text) => Self::text(text.as_str()),
+            serde_json::Value::Null
+            | serde_json::Value::Array(_)
+            | serde_json::Value::Object(_) => {
+                return None;
+            }
+        })
     }
 }
 
@@ -275,6 +290,22 @@ pub enum BodyForm {
     /// A surface result.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
     Sheet,
+}
+
+impl BodyForm {
+    /// The one form of `kinds`: `Solid` or `Sheet` where every body has that
+    /// kind, else `None`.
+    #[must_use]
+    pub fn of_kinds(kinds: impl IntoIterator<Item = BodyKind>) -> Option<Self> {
+        let mut kinds = kinds.into_iter();
+        let kind = kinds.next()?;
+        kinds.all(|other| other == kind).then_some(())?;
+        match kind {
+            BodyKind::Solid => Some(Self::Solid),
+            BodyKind::Sheet => Some(Self::Sheet),
+            _ => None,
+        }
+    }
 }
 
 /// A solid wall about the profile curves.
@@ -757,32 +788,6 @@ cadmpeg_core::named_optional_field!(deserialize_inside<T>, T, "inside");
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    #[test]
-    fn area_option_preserves_area_quantity() {
-        let measured = NativeOption::measured(PmiValue::from_parts(
-            FiniteReal::new(25.0).unwrap(),
-            PmiQuantity::Area,
-        ));
-        assert_eq!(
-            measured,
-            NativeOption::Area(Dimension::Literal(Area::new(25.0).unwrap()))
-        );
-        let parameter = DesignParameter {
-            kind: Some(ValueKind::Quantity(Quantity::AREA)),
-            ..DesignParameter::new(
-                crate::design::ids::ParameterId::mint("test:design:parameter#area").unwrap(),
-                crate::ids::ProductDefinitionId::mint("test:model:product-definition#part")
-                    .unwrap(),
-                crate::design::parameter::ParameterDefinition::Unset,
-            )
-        };
-        assert_eq!(
-            NativeOption::of_parameter(&parameter),
-            Some(NativeOption::Area(Dimension::Parameter(parameter.id)))
-        );
-    }
 
     #[cfg(feature = "schema")]
     #[test]

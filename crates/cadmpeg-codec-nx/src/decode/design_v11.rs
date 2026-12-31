@@ -12,21 +12,22 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::design::configuration::{Arrangement, Overrides};
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
-use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::native::{native_record_id, NativeToken};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
+use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::loss::NxLossCode;
@@ -37,7 +38,7 @@ use operation::Operands;
 mod native_values;
 mod operation;
 mod parameters;
-mod results;
+pub(crate) mod results;
 mod sketches;
 pub(super) mod states;
 mod unread;
@@ -92,15 +93,25 @@ fn state(
             operation::state(operation, &param_index, &emitted_sketches, &ir.tolerances)?;
         let mut sketch = match &operation.definition {
             Definition::Sketch(record) => {
-                let (sketch, entities) = sketches::state(&operation.id, record)?;
-                if entities.is_empty() && record.entities_unprojected {
+                let sketches::StatedSketch {
+                    sketch,
+                    entities,
+                    constraints,
+                } = sketches::state(&operation.id, record)?;
+                if record.entities_unprojected {
+                    let read = if entities.is_empty() {
+                        "reads no entity"
+                    } else {
+                        "does not read every entity"
+                    };
                     losses.push(NxLossCode::SketchDesignUnprojected.note(format!(
-                        "The decoder reads no entity of the sketch of NX feature {}.",
+                        "The decoder {read} of the sketch of NX feature {}.",
                         operation.id
                     )));
                 }
                 emitted_sketches.insert(sketch.id.clone());
                 design.sketch_entities.extend(entities);
+                design.sketch_constraints.extend(constraints);
                 Some(sketch)
             }
             _ => None,

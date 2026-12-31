@@ -2,12 +2,15 @@
 //! Transfer of CATIA display colors to neutral appearance bindings
 //! (`catia.md` §7.4).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{nonblank_literal, CodecError};
-use cadmpeg_ir::appearance::{Appearance, AppearancePrecedence, AppearanceTarget};
+use cadmpeg_ir::appearance::{Appearance, AppearanceTarget};
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::hash::LowerHex;
 use cadmpeg_ir::ids::{AppearanceId, FaceId, Identity};
 use cadmpeg_ir::topology::Color;
@@ -15,6 +18,7 @@ use cadmpeg_ir::CadIr;
 
 use crate::appearance_binding::{insert_binding, ColorSource};
 use crate::design_v11::SelectedFaces;
+use crate::face_family::{FaceFamilies, FaceFamily};
 use crate::families::standard::fbb::{
     concatenated_face_colors, point_run_face_colors, standard_face_colors,
     standard_multi_population_face_colors,
@@ -25,8 +29,6 @@ use crate::product::ColorTargets;
 
 #[derive(Debug, Default)]
 pub(crate) struct Appearances(BTreeMap<[u8; 4], AppearanceId>);
-
-const POINT_RUN_FACE: &str = "catia:point_run:face#";
 
 #[derive(Debug, Default)]
 struct FaceRows {
@@ -45,8 +47,17 @@ pub(crate) struct RecordColors {
 
 impl RecordColors {
     pub(crate) fn decoded(&self) -> usize {
-        self.transferred + self.unresolved + self.left_out
+        [self.transferred, self.unresolved, self.left_out]
+            .into_iter()
+            .sum()
     }
+}
+
+fn increment_count(count: &mut usize) -> Result<(), CodecError> {
+    *count = count
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("CATIA appearance count overflow"))?;
+    Ok(())
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -59,9 +70,10 @@ pub(crate) fn bind_faces(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     appearances: &mut Appearances,
+    families: &FaceFamilies,
     rows: &[u8],
 ) -> Result<RowColors, CodecError> {
-    let rows = face_rows(ctx, ir, rows)?;
+    let rows = face_rows(ctx, ir, families, rows)?;
     rows.bind(ctx, ir, appearances)
 }
 
@@ -69,11 +81,12 @@ pub(crate) fn bind_faces_of_one_store(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     appearances: &mut Appearances,
+    families: &FaceFamilies,
     stores: &[Vec<u8>],
 ) -> Result<Option<RowColors>, CodecError> {
     let mut found = None;
     for rows in stores {
-        let rows = face_rows(ctx, ir, rows)?;
+        let rows = face_rows(ctx, ir, families, rows)?;
         if !rows.faces.is_empty() && found.replace(rows).is_some() {
             return Ok(None);
         }
@@ -100,7 +113,11 @@ impl FaceRows {
         }
         Ok(RowColors {
             bound,
-            unbound: self.colors.len() - bound,
+            unbound: self
+                .colors
+                .len()
+                .checked_sub(bound)
+                .ok_or_else(|| CodecError::malformed("CATIA appearance faces exceed color rows"))?,
         })
     }
 }
@@ -173,22 +190,22 @@ pub(crate) fn bind_records(
                     });
                     let target = component.target.clone();
                     insert_binding(ctx, ir, id, appearance, target, precedence, Some(source()))?;
-                    result.transferred += 1;
-                    result.components += 1;
+                    increment_count(&mut result.transferred)?;
+                    increment_count(&mut result.components)?;
                     continue;
                 }
                 let of_body = entity.is_some_and(|entity| {
                     of_bodies.get(&(display.block.id.as_str(), entity.entity_id)) == Some(rgba)
                 });
                 if bound == Some(*rgba) {
-                    result.transferred += 1;
+                    increment_count(&mut result.transferred)?;
                     continue;
                 }
                 if entity.is_some() && !design {
                     if of_body {
-                        result.transferred += 1;
+                        increment_count(&mut result.transferred)?;
                     } else {
-                        result.left_out += 1;
+                        increment_count(&mut result.left_out)?;
                     }
                     continue;
                 }
@@ -211,9 +228,9 @@ pub(crate) fn bind_records(
                             insert_binding(ctx, ir, id, appearance, target, None, Some(source()))?;
                         }
                         bound = Some(*rgba);
-                        result.transferred += 1;
+                        increment_count(&mut result.transferred)?;
                     }
-                    None if of_body => result.transferred += 1,
+                    None if of_body => increment_count(&mut result.transferred)?,
                     None => {
                         let appearance = appearances.state(ctx, ir, *rgba)?;
                         let faces = entity
@@ -244,13 +261,13 @@ pub(crate) fn bind_records(
                                 )?;
                             }
                             bound = Some(*rgba);
-                            result.transferred += 1;
+                            increment_count(&mut result.transferred)?;
                             continue;
                         }
                         let target = AppearanceTarget::Unresolved;
                         let id = format!("catia:appearance:source-binding#{key}");
                         insert_binding(ctx, ir, id, appearance, target, None, Some(source()))?;
-                        result.unresolved += 1;
+                        increment_count(&mut result.unresolved)?;
                         if !*unchanged {
                             let class = entity
                                 .and_then(|entity| entity.compact_class.as_ref())
@@ -268,7 +285,8 @@ pub(crate) fn bind_records(
                                 ""
                             };
                             let record = format!("{class} {set}{place}");
-                            *result.unbound.entry(record).or_default() += 1;
+                            let count: &mut usize = result.unbound.entry(record).or_default();
+                            increment_count(count)?;
                         }
                     }
                 }
@@ -328,27 +346,41 @@ fn design_records(ir: &CadIr) -> BTreeMap<String, Vec<(NonBlankString, Identity)
     records
 }
 
-fn face_rows(ctx: &DecodeContext<'_>, ir: &CadIr, bytes: &[u8]) -> Result<FaceRows, CodecError> {
+fn face_rows(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    families: &FaceFamilies,
+    bytes: &[u8],
+) -> Result<FaceRows, CodecError> {
     if let Some(faces) = crate::surfacic_mesh::e5_faces(ir) {
         let colors = concatenated_face_colors(bytes).unwrap_or_default();
         let faces = if colors.len() == faces.len() {
             faces
                 .into_iter()
-                .map(|face| face.id.clone())
-                .zip(0..)
+                .enumerate()
+                .map(|(row, face)| (face.id.clone(), row))
                 .collect()
         } else {
             Vec::new()
         };
         return Ok(FaceRows { colors, faces });
     }
-    let has_faces = |prefix: &str| {
-        let mut faces = ir.geometry.faces.iter();
-        faces.any(|face| face.id.as_str().starts_with(prefix))
-    };
-    let populations = if has_faces("catia:standard:population-") {
+    let populations = if families.holds(|family| {
+        matches!(
+            family,
+            FaceFamily::Standard {
+                population: Some(_),
+                ..
+            }
+        )
+    }) {
         standard_multi_population_face_colors(bytes)
-    } else if has_faces(POINT_RUN_FACE) {
+    } else if families.holds(|family| {
+        matches!(
+            family,
+            FaceFamily::PointRun { .. } | FaceFamily::MeshBound { .. }
+        )
+    }) {
         concatenated_face_colors(bytes)
             .filter(|colors| colors.len() == ir.geometry.faces.len())
             .or_else(|| point_run_face_colors(bytes))
@@ -356,20 +388,25 @@ fn face_rows(ctx: &DecodeContext<'_>, ir: &CadIr, bytes: &[u8]) -> Result<FaceRo
     } else {
         standard_face_colors(ctx, bytes)?.map(|colors| vec![colors])
     };
-    Ok(match populations {
-        Some(populations) => standard_face_rows(ir, populations),
-        None => FaceRows {
+    match populations {
+        Some(populations) => standard_face_rows(ir, families, populations),
+        None => Ok(FaceRows {
             colors: concatenated_face_colors(bytes).unwrap_or_default(),
             faces: Vec::new(),
-        },
-    })
+        }),
+    }
 }
 
-fn standard_face_rows(ir: &CadIr, populations: Vec<Vec<[u8; 4]>>) -> FaceRows {
+fn standard_face_rows(
+    ir: &CadIr,
+    families: &FaceFamilies,
+    populations: Vec<Vec<[u8; 4]>>,
+) -> Result<FaceRows, CodecError> {
     let mut placed = BTreeMap::<(usize, usize), &FaceId>::new();
     let mut unplaced = BTreeSet::new();
     for face in &ir.geometry.faces {
-        let Some((population, row)) = standard_face_population_row(face.id.as_str()) else {
+        let family = families.get(&face.id);
+        let Some((population, row)) = family.and_then(FaceFamily::population_row) else {
             continue;
         };
         if populations
@@ -388,22 +425,18 @@ fn standard_face_rows(ir: &CadIr, populations: Vec<Vec<[u8; 4]>>) -> FaceRows {
         starts.push(rows.colors.len());
         rows.colors.extend(colors);
     }
-    rows.faces = placed
-        .into_iter()
-        .filter(|((population, _), _)| !unplaced.contains(population))
-        .map(|((population, row), face)| (face.clone(), starts[population] + row))
-        .collect();
-    rows
-}
-
-fn standard_face_population_row(id: &str) -> Option<(usize, usize)> {
-    let first = id.strip_prefix("catia:standard:face#");
-    if let Some(row) = first.or_else(|| id.strip_prefix(POINT_RUN_FACE)) {
-        return Some((0, row.parse().ok()?));
+    let mut faces = Vec::new();
+    for ((population, row), face) in placed {
+        if unplaced.contains(&population) {
+            continue;
+        }
+        let color_row = starts[population]
+            .checked_add(row)
+            .ok_or_else(|| CodecError::malformed("CATIA appearance color row overflow"))?;
+        faces.push((face.clone(), color_row));
     }
-    let rest = id.strip_prefix("catia:standard:population-")?;
-    let (population, row) = rest.split_once("/face#")?;
-    Some((population.parse().ok()?, row.parse().ok()?))
+    rows.faces = faces;
+    Ok(rows)
 }
 
 impl Appearances {

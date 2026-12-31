@@ -5,12 +5,13 @@ use super::super::steps::{
 };
 use crate::history::stored_states::{Revisions, Sink, StateRecords, Want};
 use cadmpeg_core::decode::{ResourceLimits, WorkBudget};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{CurveId, EdgeId, ProductDefinitionId, VertexId};
 use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds};
 use std::collections::{BTreeSet, HashSet};

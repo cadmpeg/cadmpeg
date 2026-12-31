@@ -2,12 +2,13 @@
 //! The closing fields of a timeline item (f3d.md §3.1, "Feature item tail"),
 //! from the slot after the tracked-results reference on.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_f3d_native::bytes::take_reference;
 use cadmpeg_f3d_native::records::feature::scope_layout::OptionalTailReference;
 use cadmpeg_f3d_native::records::identity::Located;
 
-use super::LOCAL_REFERENCE_LEN;
 use crate::design::decode::scopes::parameter_scope::tail_label;
 use crate::layout::named_parameter_scope_tail as tail;
 
@@ -65,15 +66,26 @@ impl ClosingForm {
             })
     }
 
-    /// The length up to the timestamp reference and with it, when no
-    /// reference states its type inline.
-    pub(super) fn length(self) -> usize {
-        self.slot.width() + tail::SECOND_REFERENCE
-            - tail::PREVIOUS_HISTORY_STATE_ID
-            - if self.second_epoch { 0 } else { EPOCH }
-            + usize::from(self.marked)
-            + 2
-            + 2 * LOCAL_REFERENCE_LEN
+    /// The length up to the timestamp reference and with it, when each
+    /// reference has length `ref_len` bytes.
+    pub(super) fn length(self, ref_len: usize) -> Option<usize> {
+        const BASE_SPAN: usize = tail::SECOND_REFERENCE - tail::PREVIOUS_HISTORY_STATE_ID;
+        const SHORT_SPAN: usize = BASE_SPAN - EPOCH;
+        let middle = match self.slot {
+            OptionalTailReference::Present => ref_len,
+            OptionalTailReference::Null => 1,
+            OptionalTailReference::Absent => 0,
+        };
+        let span = if self.second_epoch {
+            BASE_SPAN
+        } else {
+            SHORT_SPAN
+        };
+        middle
+            .checked_add(span)?
+            .checked_add(usize::from(self.marked))?
+            .checked_add(2)?
+            .checked_add(ref_len.checked_mul(2)?)
     }
 
     pub(in crate::design::decode) fn read(
@@ -81,31 +93,33 @@ impl ClosingForm {
         bytes: &[u8],
         slot_at: usize,
     ) -> Option<Closing<'_>> {
+        const DURATION_OFFSET: usize = tail::EVALUATION_DURATION - tail::PREVIOUS_HISTORY_STATE_ID;
+        const SECOND_EPOCH_OFFSET: usize =
+            tail::SECOND_EVALUATION_EPOCH - tail::EVALUATION_DURATION;
         let mut at = slot_at;
         let middle = match self.slot {
             OptionalTailReference::Absent => None,
             OptionalTailReference::Null => {
                 (bytes.get(at) == Some(&0)).then_some(())?;
-                at += 1;
+                at = at.checked_add(1)?;
                 None
             }
             OptionalTailReference::Present => Some(reference(bytes, &mut at)?),
         };
         let preceding = at;
-        let duration =
-            at.checked_add(tail::EVALUATION_DURATION - tail::PREVIOUS_HISTORY_STATE_ID)?;
+        let duration = at.checked_add(DURATION_OFFSET)?;
         View::f64_le_at(bytes, duration).filter(|value| value.is_finite())?;
-        at = duration + tail::SECOND_EVALUATION_EPOCH - tail::EVALUATION_DURATION;
+        at = duration.checked_add(SECOND_EPOCH_OFFSET)?;
         if self.second_epoch {
-            at += EPOCH;
+            at = at.checked_add(EPOCH)?;
         }
         let companion = reference(bytes, &mut at)?;
         if self.marked {
             (bytes.get(at) == Some(&1)).then_some(())?;
-            at += 1;
+            at = at.checked_add(1)?;
         }
         let flags = at;
-        at += 2;
+        at = at.checked_add(2)?;
         bytes
             .get(flags..at)?
             .iter()
@@ -132,7 +146,7 @@ impl<'a> Closing<'a> {
     ) -> Result<Option<TailReference<'a>>, ()> {
         let mut at = self.end;
         let own = if bytes.get(at) == Some(&0) {
-            at += 1;
+            at = at.checked_add(1).ok_or(())?;
             None
         } else {
             Some(reference(bytes, &mut at).ok_or(())?)

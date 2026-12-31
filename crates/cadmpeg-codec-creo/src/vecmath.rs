@@ -2,14 +2,20 @@
 //! `[f64; 3]` storage facade over [`cadmpeg_ir::math::Vector3`].
 
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector3;
 
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 
 pub(crate) fn local_system_lanes(slots: [f64; 12]) -> [[f64; 3]; 4] {
     let [ax, ay, az, bx, by, bz, cx, cy, cz, ox, oy, oz] = slots;
     [[ax, ay, az], [bx, by, bz], [cx, cy, cz], [ox, oy, oz]]
+}
+
+/// The three columns of the row-major matrix of a `local_sys`, then its origin.
+pub(crate) fn local_system_columns(slots: [f64; 12]) -> [[f64; 3]; 4] {
+    let [[ax, ay, az], [bx, by, bz], [cx, cy, cz], origin] = local_system_lanes(slots);
+    [[ax, bx, cx], [ay, by, cy], [az, bz, cz], origin]
 }
 
 /// The map of a `local_sys` whose slots hold a row-major matrix and then the

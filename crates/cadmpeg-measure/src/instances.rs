@@ -3,11 +3,11 @@
 //! of the measurement.
 
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::products::placed::{placed_instances, PlacementRefusal};
 use cadmpeg_ir::products::{instance_bodies, Occurrence, ProductDefinition};
+use cadmpeg_ir::queries::placed::{placed_instances, PlacementRefusal};
 use cadmpeg_ir::CadIr;
 
-pub(crate) use cadmpeg_ir::products::placed::PlacedInstance;
+pub(crate) use cadmpeg_ir::queries::placed::PlacedInstance;
 
 use crate::reason::UnavailableReason;
 use crate::FastMap;
@@ -22,7 +22,7 @@ pub(crate) struct EnumerationFailure {
 pub(crate) fn enumerate_instances(
     ir: &CadIr,
 ) -> Result<Vec<PlacedInstance<'_>>, EnumerationFailure> {
-    placed_instances(ir, &mut |_, _| {}).map_err(|failure| EnumerationFailure {
+    placed_instances(ir, &mut |_| {}).map_err(|failure| EnumerationFailure {
         reason: match failure.refusal {
             PlacementRefusal::TooMany => UnavailableReason::EvaluationWorkExhausted,
             PlacementRefusal::Cycle => UnavailableReason::PlacementOccurrenceChainBroken,

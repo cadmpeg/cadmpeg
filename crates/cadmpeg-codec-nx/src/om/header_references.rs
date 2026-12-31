@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Four nullable feature references in operation-header order.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -7,10 +8,20 @@ use super::reference_index::FeatureReferenceToken;
 
 /// Position in the four-reference operation header.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+    cadmpeg_derive::WireCode,
 )]
 #[serde(try_from = "u8", into = "u8")]
 #[repr(u8)]
+#[wire(repr = u8, method = number, error = "input_slot/input_slots: expected 0..=3")]
 pub(crate) enum HeaderSlot {
     Zero = 0,
     One = 1,
@@ -20,35 +31,8 @@ pub(crate) enum HeaderSlot {
 
 impl HeaderSlot {
     pub(crate) const ALL: [Self; 4] = [Self::Zero, Self::One, Self::Two, Self::Three];
-    pub(crate) fn number(self) -> u8 {
-        match self {
-            HeaderSlot::Zero => 0,
-            HeaderSlot::One => 1,
-            HeaderSlot::Two => 2,
-            HeaderSlot::Three => 3,
-        }
-    }
     pub(crate) fn index(self) -> usize {
         usize::from(self.number())
-    }
-}
-
-impl From<HeaderSlot> for u8 {
-    fn from(value: HeaderSlot) -> Self {
-        value.number()
-    }
-}
-
-impl TryFrom<u8> for HeaderSlot {
-    type Error = &'static str;
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0 => Ok(Self::Zero),
-            1 => Ok(Self::One),
-            2 => Ok(Self::Two),
-            3 => Ok(Self::Three),
-            _ => Err("input_slot/input_slots: expected 0..=3"),
-        }
     }
 }
 
@@ -67,25 +51,16 @@ pub(crate) struct HeaderReferences(pub(crate) [Option<FeatureReferenceToken>; 4]
 
 impl HeaderReferences {
     pub(super) fn read(bytes: &[u8]) -> Option<Self> {
-        let mut at = 0;
-        let mut tokens = [None; 4];
-        for token in &mut tokens {
-            if *bytes.get(at)? == 0xff {
-                at += 1;
+        let mut at = 0_usize;
+        let tokens = super::read_fixed_array(bytes, &mut at, |bytes, offset| {
+            if *bytes.get(offset)? == 0xff {
+                Some((None, 1))
             } else {
-                let value = FeatureReferenceToken::read(bytes.get(at..)?)?;
-                at += value.raw().len();
-                *token = Some(value);
+                let value = FeatureReferenceToken::read(bytes.get(offset..)?)?;
+                Some((Some(value), value.raw().len()))
             }
-        }
+        })?;
         Some(Self(tokens))
-    }
-
-    fn byte_len(self) -> u8 {
-        self.0
-            .iter()
-            .map(|token| token.as_ref().map_or(1, |token| token.byte_len()))
-            .sum()
     }
 
     pub(crate) fn values(self) -> [Option<u32>; 4] {
@@ -150,14 +125,31 @@ impl TryFrom<HeaderReferencesWire> for HeaderReferences {
 pub(crate) struct OperationHeader<O = usize> {
     offset: O,
     objects: HeaderReferences,
+    byte_len: u8,
+    end_offset: O,
+    object_offsets: [O; 4],
 }
 
 macro_rules! checked_header {
     ($offset:ty) => {
         impl OperationHeader<$offset> {
             pub(crate) fn new(offset: $offset, objects: HeaderReferences) -> Option<Self> {
-                offset.checked_add(<$offset>::from(FIXED_HEADER_LEN + objects.byte_len()))?;
-                Some(Self { offset, objects })
+                let start = offset.checked_add(<$offset>::from(FIXED_HEADER_LEN))?;
+                let (object_offsets, end_offset) =
+                    super::compact::compact_offsets(&objects.0, start, |token| {
+                        token
+                            .as_ref()
+                            .map_or(1, |token| usize::from(token.byte_len()))
+                    })?;
+                let objects_len = u8::try_from(end_offset.checked_sub(start)?).ok()?;
+                let byte_len = FIXED_HEADER_LEN.checked_add(objects_len)?;
+                Some(Self {
+                    offset,
+                    objects,
+                    byte_len,
+                    end_offset,
+                    object_offsets,
+                })
             }
         }
     };
@@ -165,7 +157,7 @@ macro_rules! checked_header {
 checked_header!(usize);
 checked_header!(u64);
 
-impl<O: Copy + std::ops::Add<Output = O> + From<u8>> OperationHeader<O> {
+impl<O: Copy> OperationHeader<O> {
     pub(crate) fn offset(self) -> O {
         self.offset
     }
@@ -173,19 +165,13 @@ impl<O: Copy + std::ops::Add<Output = O> + From<u8>> OperationHeader<O> {
         self.objects
     }
     pub(crate) fn byte_len(self) -> u8 {
-        // Four tokens of at most three bytes follow the 15-byte fixed prefix.
-        FIXED_HEADER_LEN + self.objects.byte_len()
+        self.byte_len
     }
     pub(crate) fn end_offset(self) -> O {
-        self.offset + O::from(self.byte_len())
+        self.end_offset
     }
     pub(crate) fn object_offsets(self) -> [O; 4] {
-        let mut at = self.offset + O::from(FIXED_HEADER_LEN);
-        self.objects.0.map(|token| {
-            let offset = at;
-            at = at + O::from(token.as_ref().map_or(1, |token| token.byte_len()));
-            offset
-        })
+        self.object_offsets
     }
 }
 

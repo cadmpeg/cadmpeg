@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use cadmpeg_core::json;
 use cadmpeg_ir::design::ids::{FeatureId, SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::design::ops::sketch::EllipseAxes;
-use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use serde_json::Value;
 
 use super::expression::Dimension;
@@ -1071,13 +1071,15 @@ fn dimension_record(
     let value = quantity(dimension, angular, history).ok();
     let id = quantities::mint(&format!("{}/{constraint}", scope.native))
         .map_err(|_| "the sketch dimension id is not an id")?;
+    let ordinal = history
+        .parameters
+        .len()
+        .checked_add(staged.parameters.len())
+        .ok_or("the sketch dimension ordinal overflows")?;
     Ok(Parameter {
         id,
         owner: Some(owner),
-        name: format!(
-            "dimension{}",
-            history.parameters.len() + staged.parameters.len()
-        ),
+        name: format!("dimension{ordinal}"),
         dimension: kind,
         value,
         definition: super::expression::definition(dimension, kind, history)?,

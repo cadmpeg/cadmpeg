@@ -3,12 +3,13 @@
 //! It backs the reference-token reader (`object_ref`) and the finite-checked
 //! scalar and compound reads (`f64`, `point3`, `vector3`, `unit3`, `skip`)
 //! that drive the analytic surface frame readers in `analytic.rs`.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Cursor<'a> {
@@ -37,15 +38,15 @@ impl<'a> Cursor<'a> {
 pub(crate) fn object_ref(view: &mut View<'_>) -> Option<u32> {
     let lead = view.u8()?;
     if lead >= 0x80 {
-        return Some(u32::from(lead - 0x80));
+        return Some(u32::from(lead.checked_sub(0x80)?));
     }
     if !matches!(lead, 0x08 | 0x10 | 0x18 | 0x20 | 0x28 | 0x30 | 0x38) {
         return None;
     }
-    let mut value = 0;
-    for (flag, shift) in [(0x08, 0), (0x10, 8), (0x20, 16)] {
+    let mut value = 0_u32;
+    for (flag, shift) in [(0x08_u8, 0_u32), (0x10, 8), (0x20, 16)] {
         if lead & flag != 0 {
-            value |= u32::from(view.u8()?) << shift;
+            value |= u32::from(view.u8()?).checked_shl(shift)?;
         }
     }
     Some(value)
@@ -68,6 +69,10 @@ impl Cursor<'_> {
     /// Reads a finite eight-byte little-endian `f64`, rejecting NaN/infinity.
     pub(crate) fn f64(&mut self) -> Option<FiniteReal> {
         FiniteReal::new(self.f64_raw()?)
+    }
+
+    pub(crate) fn pair(&mut self) -> Option<[f64; 2]> {
+        Some([self.f64()?.get(), self.f64()?.get()])
     }
 
     pub(crate) fn point3(&mut self) -> Option<FinitePoint3> {

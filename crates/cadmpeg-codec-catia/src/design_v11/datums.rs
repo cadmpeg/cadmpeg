@@ -6,8 +6,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
-    AnyConstruction, Construction, ConstructionInput, ConstructionKind, InputReference, InputRole,
-    Relation, Subject,
+    AnyConstruction, Construction, ConstructionInput, ConstructionKind, InputReference,
 };
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
@@ -18,7 +17,7 @@ use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, PrincipalEntity}
 use super::placements::principal;
 use super::selections::{self, Reach};
 use crate::operation::Placed;
-use crate::operation::{Definition, Input, Pick, PrincipalPlane, Reference, Target};
+use crate::operation::{Definition, Input, PrincipalPlane, Reference};
 
 pub(super) fn datum(element: DatumElement, native_options: NativeOptions) -> FeatureOperation {
     FeatureOperation::Datum(Box::new(Datum {
@@ -36,14 +35,7 @@ pub(super) fn origin(plane: PrincipalPlane, at: Anchor) -> Result<DatumElement, 
         },
         container: None,
     });
-    let input = ConstructionInput {
-        role: Some(InputRole {
-            subject: Subject::Whole,
-            relation: Relation::Coincident,
-        }),
-        reference: Some(InputReference::Picks(selections::named(at, vec![pick])?)),
-        ..ConstructionInput::new()
-    };
+    let input = ConstructionInput::coincident(selections::named(at, vec![pick])?);
     Ok(DatumElement::Plane(Construction::new(
         vec![input],
         Placed::Plane(principal(plane)).plane(),
@@ -140,21 +132,5 @@ fn reference(stated: &Reference, reach: Reach<'_>) -> Result<InputReference, Cod
         Reference::Frame(stated) => InputReference::Built(Box::new(AnyConstruction::Frame(
             construction(inputs(stated, reach)?, None),
         ))),
-    })
-}
-
-pub(super) fn on_support(
-    support: &Target,
-    reach: Reach<'_>,
-) -> Result<ConstructionInput, CodecError> {
-    Ok(ConstructionInput {
-        role: Some(InputRole {
-            subject: Subject::Whole,
-            relation: Relation::Coincident,
-        }),
-        reference: Some(InputReference::Picks(
-            reach.picks(&[Pick::Record(support.clone())])?,
-        )),
-        ..ConstructionInput::new()
     })
 }

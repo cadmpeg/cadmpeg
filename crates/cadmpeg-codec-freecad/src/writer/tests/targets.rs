@@ -324,7 +324,7 @@ fn inherit_writes_a_schema_two_source_without_its_document_record() {
 
 #[test]
 fn an_explicit_target_writes_fcstd_entries_under_a_source_of_another_format() {
-    let step_source = Some(cadmpeg_ir::document::SourceMeta::classified(
+    let step_source = Some(cadmpeg_ir::SourceMeta::classified(
         cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
             cadmpeg_core::dialect_id!("step:ap242"),
         )),
@@ -547,7 +547,7 @@ fn inherit_writes_fcstd_entries_under_a_source_of_another_format_as_their_schema
         .expect("decode schema 2")
         .ir()
         .clone();
-    ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
+    ir.source = Some(cadmpeg_ir::SourceMeta::classified(
         cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
             cadmpeg_core::dialect_id!("step:ap242"),
         )),
@@ -834,7 +834,7 @@ fn an_unedited_design_decode_is_patched_without_its_digest() {
     assert_eq!(export_losses(&report), export_losses(&expected));
 
     let mut foreign = CORE_DESIGN.ir().clone();
-    foreign.source = Some(cadmpeg_ir::document::SourceMeta::classified(
+    foreign.source = Some(cadmpeg_ir::SourceMeta::classified(
         cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
             cadmpeg_core::dialect_id!("step:ap242"),
         )),

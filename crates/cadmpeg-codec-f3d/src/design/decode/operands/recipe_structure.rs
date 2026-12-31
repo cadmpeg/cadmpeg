@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edge, surface patch, and face recipe structure.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::FaceRecipeProgramKind;
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
@@ -68,9 +69,10 @@ pub(crate) fn names_faces_without_clauses(program: &[i32]) -> bool {
 }
 
 pub(super) fn clause_face_count(word: i32, words: usize) -> Option<usize> {
+    let max = words.checked_div(2_usize)?;
     usize::try_from(word)
         .ok()
-        .filter(|count| (1..=words / 2).contains(count))
+        .filter(|count| (1_usize..=max).contains(count))
 }
 
 /// Decode the alternate two-clause edge-recipe grammar of `SurfacePatch` and
@@ -108,7 +110,7 @@ pub(crate) fn surface_patch_recipe_structure(
             }
             face_reference_ordinals.push(ordinal_word(field[0])?);
             fields.push(field.to_vec());
-            remaining = remaining.get(delimiter_at + 1..)?;
+            remaining = remaining.get(delimiter_at.checked_add(1_usize)?..)?;
         }
         let mut trailing_fields = Vec::with_capacity(4);
         for _ in 0..4 {
@@ -121,7 +123,7 @@ pub(crate) fn surface_patch_recipe_structure(
             if field.is_empty() || field.iter().any(|word| *word < 0) {
                 return None;
             }
-            remaining = remaining.get(delimiter_at + 1..)?;
+            remaining = remaining.get(delimiter_at.checked_add(1_usize)?..)?;
             trailing_fields.push(field);
         }
         let (&payload_entry_count, tail) = remaining.split_first()?;
@@ -169,7 +171,7 @@ pub(crate) fn surface_patch_recipe_structure(
         if delimiter != 0 {
             return None;
         }
-        remaining = &remaining[1..];
+        remaining = remaining.get(1..)?;
     }
     if !remaining.is_empty() {
         return None;
@@ -269,10 +271,13 @@ pub(super) fn edge_recipe_side_sequences<'w>(
         } else {
             continue;
         };
+        let Some(next_side_count) = side_count.checked_sub(1_usize) else {
+            return Ok(Vec::new());
+        };
         for RecipeSideSequence {
             sides: mut following,
             remaining: tail,
-        } in edge_recipe_side_sequences(ctx, budget, remaining, side_count - 1, grammar)?
+        } in edge_recipe_side_sequences(ctx, budget, remaining, next_side_count, grammar)?
         {
             if !budget.charge() {
                 return Ok(Vec::new());
@@ -296,7 +301,10 @@ pub(super) enum RecipeSideGrammar {
 impl RecipeSideGrammar {
     pub(super) fn delimiter(self, words: &[i32]) -> Option<&[i32]> {
         match self {
-            Self::Edge => matches!(words.first(), Some(-1..=1)).then(|| &words[1..]),
+            Self::Edge => words
+                .split_first()
+                .filter(|(&word, _)| matches!(word, -1..=1))
+                .map(|(_, rest)| rest),
             Self::Face => recipe_delimiter(words),
         }
     }
@@ -314,7 +322,10 @@ pub(crate) fn recipe_ordinal_tag(words: &[i32]) -> Option<&[i32]> {
 }
 
 pub(crate) fn recipe_delimiter(words: &[i32]) -> Option<&[i32]> {
-    matches!(words.first(), Some(-1 | 0)).then(|| &words[1..])
+    words
+        .split_first()
+        .filter(|(&word, _)| matches!(word, -1 | 0))
+        .map(|(_, rest)| rest)
 }
 
 pub(super) fn complete_recipe_payload_prefix(budget: &WorkBudget, prefix: &[i32]) -> bool {
@@ -338,11 +349,32 @@ pub(super) fn complete_recipe_payload_prefix(budget: &WorkBudget, prefix: &[i32]
         if remaining[at] != -1 {
             continue;
         }
-        if at >= 1 && remaining.get(at + 1..at + 4) == Some(&[0, 0, -1]) {
-            pending.push(&remaining[at + 4..]);
+        if at >= 1
+            && at
+                .checked_add(1_usize)
+                .zip(at.checked_add(4_usize))
+                .and_then(|(start, end)| remaining.get(start..end))
+                == Some(&[0, 0, -1])
+        {
+            if let Some(rest) = at
+                .checked_add(4_usize)
+                .and_then(|start| remaining.get(start..))
+            {
+                pending.push(rest);
+            }
         }
-        if at >= 4 && remaining.get(at - 3..at) == Some(&[0, 0, 0]) {
-            pending.push(&remaining[at + 1..]);
+        if at >= 4
+            && at
+                .checked_sub(3_usize)
+                .and_then(|start| remaining.get(start..at))
+                == Some(&[0, 0, 0])
+        {
+            if let Some(rest) = at
+                .checked_add(1_usize)
+                .and_then(|start| remaining.get(start..))
+            {
+                pending.push(rest);
+            }
         }
     }
     false
@@ -373,7 +405,9 @@ fn face_recipe_payload_prefix_ends(budget: &WorkBudget, remaining: &[i32]) -> Ve
         if !budget.charge() {
             return Vec::new();
         }
-        let mut cursor = pos + 1;
+        let Some(mut cursor) = pos.checked_add(1_usize) else {
+            break;
+        };
         while let Some(&word) = remaining.get(cursor) {
             if !budget.charge() {
                 return Vec::new();
@@ -381,7 +415,10 @@ fn face_recipe_payload_prefix_ends(budget: &WorkBudget, remaining: &[i32]) -> Ve
             if word < 0 {
                 break;
             }
-            cursor += 1;
+            let Some(next_cursor) = cursor.checked_add(1_usize) else {
+                return ends;
+            };
+            cursor = next_cursor;
         }
         let Some(next) = cursor.checked_add(4) else {
             break;
@@ -397,82 +434,96 @@ fn face_recipe_payload_prefix_ends(budget: &WorkBudget, remaining: &[i32]) -> Ve
     ends
 }
 
+/// The face count, header value, scalars, and remaining words of a counted
+/// recipe side.
+pub(crate) fn read_counted_side_header(
+    words: &[i32],
+    min_faces: u32,
+) -> Option<(i32, Vec<i32>, &[i32])> {
+    let face_count = u32::try_from(*words.first()?)
+        .ok()
+        .filter(|&count| count >= min_faces)?;
+    let scalar_count = usize::try_from(face_count).ok()?.checked_sub(1)?;
+    let &header_value = words.get(1)?;
+    let mut remaining = words.get(2..).and_then(recipe_ordinal_tag)?;
+    if scalar_count > remaining.len() {
+        return None;
+    }
+    let mut scalars = Vec::with_capacity(scalar_count);
+    for _ in 0..scalar_count {
+        let (&scalar, tail) = remaining.split_first()?;
+        scalars.push(scalar);
+        remaining = recipe_ordinal_tag(tail)?;
+    }
+    Some((header_value, scalars, remaining))
+}
+
+/// The side and words after its entries for one payload-prefix end position.
+pub(crate) fn read_counted_side_payload(
+    remaining: &[i32],
+    entry_count_at: usize,
+    header_value: i32,
+    scalars: Vec<i32>,
+    reject_empty_edge_payload: bool,
+) -> Option<(DesignTopologyRecipeSide, &[i32])> {
+    let payload_entry_count = u32::try_from(*remaining.get(entry_count_at)?).ok()?;
+    if reject_empty_edge_payload && entry_count_at != 1 && payload_entry_count == 0 {
+        return None;
+    }
+    let payload_len = usize::try_from(payload_entry_count).ok()?.checked_mul(8)?;
+    let entries_at = entry_count_at.checked_add(1)?;
+    let entries_end = entries_at.checked_add(payload_len)?;
+    let tail = remaining.get(entries_end..)?;
+    let entries = edge_recipe_entries(&remaining[entries_at..entries_end])?;
+    Some((
+        DesignTopologyRecipeSide {
+            header_value,
+            scalars,
+            payload_prefix: remaining[..entry_count_at].to_vec(),
+            entries,
+        },
+        tail,
+    ))
+}
+
 pub(super) fn edge_recipe_counted_side_candidates<'w>(
     budget: &WorkBudget,
     words: &'w [i32],
     grammar: RecipeSideGrammar,
 ) -> Vec<(DesignTopologyRecipeSide, &'w [i32])> {
-    let Some(field_count) = words
-        .first()
-        .and_then(|word| u32::try_from(*word).ok())
-        .and_then(std::num::NonZeroU32::new)
+    let min_faces = if grammar == RecipeSideGrammar::Face {
+        2
+    } else {
+        1
+    };
+    let Some((header_value, scalars, remaining)) = read_counted_side_header(words, min_faces)
     else {
         return Vec::new();
     };
-    if grammar == RecipeSideGrammar::Face && field_count.get() < 2 {
-        return Vec::new();
-    }
-    let Some(scalar_count) = usize::try_from(field_count.get())
-        .ok()
-        .and_then(|count| count.checked_sub(1))
-    else {
-        return Vec::new();
-    };
-    let Some(&header_value) = words.get(1) else {
-        return Vec::new();
-    };
-    let Some(mut remaining) = words.get(2..).and_then(recipe_ordinal_tag) else {
-        return Vec::new();
-    };
-    if scalar_count > remaining.len() {
-        return Vec::new();
-    }
-    let mut scalars = Vec::new();
-    for _ in 0..scalar_count {
-        let Some((&scalar, tail)) = remaining.split_first() else {
-            return Vec::new();
-        };
-        scalars.push(scalar);
-        let Some(tail) = recipe_ordinal_tag(tail) else {
-            return Vec::new();
-        };
-        remaining = tail;
-    }
     let mut candidates = Vec::new();
     let entry_count_positions = match grammar {
         RecipeSideGrammar::Face => face_recipe_payload_prefix_ends(budget, remaining),
         RecipeSideGrammar::Edge => (0..remaining.len())
             .filter(|&entry_count_at| {
-                budget.charge_by(entry_count_at + 1)
-                    && complete_recipe_payload_prefix(budget, &remaining[..entry_count_at])
+                entry_count_at
+                    .checked_add(1_usize)
+                    .is_some_and(|cost| budget.charge_by(cost))
+                    && remaining
+                        .get(..entry_count_at)
+                        .is_some_and(|prefix| complete_recipe_payload_prefix(budget, prefix))
             })
             .collect(),
     };
     for entry_count_at in entry_count_positions {
-        let candidate = (|| {
-            let payload_entry_count = u32::try_from(*remaining.get(entry_count_at)?).ok()?;
-            if grammar == RecipeSideGrammar::Face && entry_count_at != 1 && payload_entry_count == 0
-            {
-                return None;
-            }
-            let payload_len = usize::try_from(payload_entry_count).ok()?.checked_mul(8)?;
-            let entries_at = entry_count_at.checked_add(1)?;
-            let entries_end = entries_at.checked_add(payload_len)?;
-            Some((entries_at, entries_end, remaining.get(entries_end..)?))
-        })();
-        let Some((entries_at, entries_end, tail)) = candidate else {
-            continue;
-        };
-        let Some(entries) = edge_recipe_entries(&remaining[entries_at..entries_end]) else {
-            continue;
-        };
-        let side = DesignTopologyRecipeSide {
+        if let Some(candidate) = read_counted_side_payload(
+            remaining,
+            entry_count_at,
             header_value,
-            scalars: scalars.clone(),
-            payload_prefix: remaining[..entry_count_at].to_vec(),
-            entries,
-        };
-        candidates.push((side, tail));
+            scalars.clone(),
+            grammar == RecipeSideGrammar::Face,
+        ) {
+            candidates.push(candidate);
+        }
     }
     candidates
 }
@@ -558,7 +609,9 @@ pub(crate) fn scan_face_recipe_node(
     };
     let budget = WorkBudget::new(RECIPE_SIDE_SEARCH_WORK);
     let structure = face_recipe_structure_within(ctx, &budget, tail)?;
-    *exhausted += u32::from(budget.exhausted());
+    *exhausted = exhausted
+        .checked_add(u32::from(budget.exhausted()))
+        .ok_or_else(|| CodecError::malformed("face recipe search exhaustion count overflowed"))?;
     Ok(structure)
 }
 
@@ -704,13 +757,13 @@ pub(super) fn edge_recipe_topology_triplet(
             cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyIncidentSide::Following,
             vertex_ordinal,
         ))
-    } else if *middle >= 0 && middle.checked_add(1) == i32::try_from(outer.get()).ok() {
+    } else if *middle >= 0 && middle.checked_add(1_i32) == i32::try_from(outer.get()).ok() {
         Some((
             cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyIncidentSide::Preceding,
             vertex_ordinal
                 .checked_add(boundary_edge_count.get())?
-                .checked_sub(1)?
-                % boundary_edge_count.get(),
+                .checked_sub(1_u32)?
+                .checked_rem(boundary_edge_count.get())?,
         ))
     } else {
         None

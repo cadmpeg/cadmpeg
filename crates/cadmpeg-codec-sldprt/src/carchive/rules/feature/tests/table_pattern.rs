@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::carchive::reader::{Reader, Stop, TablePatternSkipped};
+use crate::carchive::reader::{Reader, Stop, TablePatternSkipped, TableReference};
 use crate::carchive::rules::feature::table_pattern::{
     compcoordsys, coordsysref, table_pattern_item,
 };
@@ -174,16 +174,21 @@ fn row_array_bytes(values_metres: &[f64]) -> Vec<u8> {
     bytes
 }
 
-fn point_ref_with_position(point: [f64; 3]) -> Vec<u8> {
+fn point_ref_with_position(point: [f64; 3], slot: Option<u16>) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend(tag(11)); // moPointRef_w
     bytes.extend(tag(12)); // moCompSketchEntHandle_c
     bytes.extend(unit_component_bytes());
     bytes.extend(88_u32.to_le_bytes()); // sketch id
     bytes.extend(54321_u32.to_le_bytes()); // stamp
-    bytes.extend(tag(13)); // sgPointHandle (null-like stub: use 0x0000 instead below)
-    bytes.truncate(bytes.len() - 2);
-    bytes.extend([0, 0]); // null handle ptr
+    if let Some(slot) = slot {
+        bytes.extend(tag(13));
+        bytes.extend(slot.to_le_bytes());
+        bytes.extend((-1_i32).to_le_bytes());
+        bytes.extend(0_u32.to_le_bytes());
+    } else {
+        bytes.extend([0, 0]);
+    }
     bytes.extend(0_u32.to_le_bytes()); // cseh_tail u32
     bytes.extend(0_u16.to_le_bytes()); // cseh_tail u16 0
     bytes.extend([0, 0]); // c2 null ptr
@@ -206,6 +211,7 @@ struct TablePatternSpec<'a> {
     skipped: &'a [u32],
     csys_fid: u32,
     selected_ref_point: Option<[f64; 3]>,
+    point_slot: Option<u16>,
     flag: u32,
     declared_rows: u16,
     rows: &'a [Vec<f64>],
@@ -220,6 +226,7 @@ impl<'a> TablePatternSpec<'a> {
             skipped: &[],
             csys_fid: 91,
             selected_ref_point: None,
+            point_slot: None,
             flag: 1,
             declared_rows: u16::try_from(rows.len()).expect("row count"),
             rows,
@@ -288,7 +295,7 @@ fn table_pattern_bytes_with_skip_slot(spec: &TablePatternSpec<'_>, skip_slot: &[
     bytes.extend(comp_coordsys_body(spec.csys_fid, 0, 1.0, 19_000));
     // optional reference point pointer
     match spec.selected_ref_point {
-        Some(pt) => bytes.extend(point_ref_with_position(pt)),
+        Some(pt) => bytes.extend(point_ref_with_position(pt, spec.point_slot)),
         None => bytes.extend([0, 0]),
     }
     // flag + row_count + rows
@@ -405,7 +412,7 @@ fn table_pattern_preserves_coordinates_order_count_and_coordinate_system() {
         );
         assert_eq!(table.coordinate_system, Some(91));
         assert_eq!(table.reference_point, [0.014, 0.018, 0.008]);
-        assert!(!table.has_selected_reference_point);
+        assert_eq!(table.reference, TableReference::Centroid);
         assert_eq!(
             table.skipped_instances,
             TablePatternSkipped::Rows(Vec::new())
@@ -437,7 +444,7 @@ fn table_pattern_notes_skipped_instances_and_selected_reference_point() {
         assert_eq!(r.p, skipped.len() + 2);
         let table = r.pattern_seeds[0].table_pattern.as_ref().expect("table");
         assert_eq!(table.skipped_instances, TablePatternSkipped::Rows(vec![2]));
-        assert!(!table.has_selected_reference_point);
+        assert_eq!(table.reference, TableReference::Centroid);
     });
 
     let four_rows = vec![
@@ -486,12 +493,49 @@ fn table_pattern_notes_skipped_instances_and_selected_reference_point() {
         res.expect("selected-ref table pattern");
         assert_eq!(r.p, selected.len() + 2);
         let table = r.pattern_seeds[0].table_pattern.as_ref().expect("table");
-        assert!(table.has_selected_reference_point);
+        assert_eq!(table.reference, TableReference::Unread);
         assert_eq!(
             table.skipped_instances,
             TablePatternSkipped::Rows(Vec::new())
         );
         assert_eq!(table.reference_point, [0.008, 0.009, 0.005]);
+    });
+}
+
+#[test]
+fn table_pattern_keeps_the_selected_sketch_point() {
+    let point = [0.003, 0.004, 0.005];
+    let bytes = table_pattern_bytes(&TablePatternSpec {
+        selected_ref_point: Some(point),
+        point_slot: Some(7),
+        ..TablePatternSpec::standard(&[vec![0.019, 0.023]], point)
+    });
+    read_obj(15, "moTablePattern_c", &bytes, |r, res| {
+        res.expect("sketch point");
+        let table = r.pattern_seeds[0].table_pattern.as_ref().unwrap();
+        assert_eq!(
+            table.reference,
+            TableReference::SketchPoint {
+                sketch: 88,
+                slot: 7
+            }
+        );
+    });
+}
+
+#[test]
+fn table_pattern_rejects_a_handle_that_holds_another_position() {
+    let bytes = table_pattern_bytes(&TablePatternSpec {
+        selected_ref_point: Some([0.003, 0.004, 0.005]),
+        point_slot: Some(0),
+        ..TablePatternSpec::standard(&[vec![0.019, 0.023]], [0.003, 0.004, 0.006])
+    });
+    read_obj(15, "moTablePattern_c", &bytes, |r, res| {
+        res.expect("table with inconsistent point positions");
+        let table = r.pattern_seeds[0].table_pattern.as_ref().unwrap();
+        assert_eq!(table.reference, TableReference::Unread);
+        assert_eq!(table.reference_point, [0.003, 0.004, 0.006]);
+        assert_eq!(table.points, [[0.019, 0.023]]);
     });
 }
 

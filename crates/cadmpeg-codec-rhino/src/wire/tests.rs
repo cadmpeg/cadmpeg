@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::disallowed_methods)]
 
-use super::{read_finite, Uuid};
-use crate::chunks::{BoundedReader, FramingError};
+use super::{increasing_interval, open_uuid_list, read_finite, read_finite_array, Uuid};
+use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
+use cadmpeg_ir::scalar::{FiniteBinary32, FiniteReal, FiniteVector};
 
 #[test]
 fn read_finite_refuses_a_nonfinite_value_at_its_first_byte() {
@@ -21,6 +22,57 @@ fn read_finite_refuses_a_nonfinite_value_at_its_first_byte() {
     assert_eq!(
         read_finite(&mut reader, "witness"),
         Ok(crate::test_support::finite(1.5))
+    );
+}
+
+#[test]
+fn read_finite_array_refuses_nonfinite_at_first_byte_for_f64_and_f32() {
+    let mut bytes = vec![0xaa; 2];
+    let f64_offset = bytes.len();
+    bytes.extend(1.0_f64.to_le_bytes());
+    bytes.extend(f64::NAN.to_le_bytes());
+    let mut reader = BoundedReader::new(&bytes, f64_offset, bytes.len()).expect("reader");
+    assert_eq!(
+        read_finite_array::<2, FiniteReal>(&mut reader, "point2"),
+        Err(FramingError::structural(f64_offset, "point2 is not finite"))
+    );
+
+    let mut bytes = vec![0xaa; 2];
+    let f32_offset = bytes.len();
+    bytes.extend(0.25_f32.to_le_bytes());
+    bytes.extend(f32::INFINITY.to_le_bytes());
+    bytes.extend(0.5_f32.to_le_bytes());
+    bytes.extend(1.0_f32.to_le_bytes());
+    let mut reader = BoundedReader::new(&bytes, f32_offset, bytes.len()).expect("reader");
+    assert_eq!(
+        read_finite_array::<4, FiniteBinary32>(&mut reader, "color"),
+        Err(FramingError::structural(f32_offset, "color is not finite"))
+    );
+}
+
+#[test]
+fn increasing_interval_accepts_strictly_increasing_and_refuses_degenerate() {
+    let ok = FiniteVector::new([1.0, 2.0]).expect("finite");
+    assert!(matches!(increasing_interval(ok, 7, "domain"), Ok(v) if v == ok));
+    for bad in [[2.0, 2.0], [3.0, 1.0]] {
+        let interval = FiniteVector::new(bad).expect("finite");
+        assert!(increasing_interval(interval, 7, "domain").is_err());
+    }
+}
+
+#[test]
+fn open_uuid_list_reports_unsupported_version_at_body_start() {
+    let archive = ArchiveVersion::V5;
+    let mut payload = Vec::new();
+    payload.extend(2_i32.to_le_bytes());
+    payload.extend(0_i32.to_le_bytes());
+    payload.extend(0_i32.to_le_bytes());
+    let chunk = crate::test_support::test_dump::long_chunk(archive, super::ANONYMOUS, &payload);
+    let mut reader = BoundedReader::new(&chunk, 0, chunk.len()).expect("reader");
+    let err = open_uuid_list(&mut reader, archive, "UUID list", 1 << 16).expect_err("bad major");
+    assert!(
+        matches!(err, FramingError::Unsupported { offset: 12, .. }),
+        "{err:?}"
     );
 }
 

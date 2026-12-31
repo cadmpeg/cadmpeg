@@ -2,6 +2,8 @@
 //! Joint motion: the freedom entries of a joint's motion record and the limit
 //! lanes of its joint record.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
@@ -91,20 +93,8 @@ pub(crate) fn joint_record_version(
     scope: &DesignParameterScope,
     types: &[SegmentType],
 ) -> Option<u32> {
-    let joint = u64::from(scope.record_index.checked_sub(1)?);
-    let entry = cadmpeg_f3d_native::ids::stream_entry_name(
-        cadmpeg_f3d_native::ids::native_stream(&scope.id)?,
-    )?;
-    types
-        .iter()
-        .find(|row| {
-            row.is_type(JOINT_TYPE_GUID)
-                && row.entities.values().any(|entity| *entity == joint)
-                && cadmpeg_f3d_native::ids::native_stream(row.id()).is_some_and(|stream| {
-                    cadmpeg_f3d_native::ids::meta_stream_pairs_entry(stream, &entry)
-                })
-        })
-        .map(|row| row.version)
+    let joint = scope.record_index.checked_sub(1)?;
+    super::meta::scope_record_version(types, scope, joint, JOINT_TYPE_GUID)
 }
 
 #[derive(Debug, Default)]
@@ -197,17 +187,20 @@ pub(crate) fn decode_joint_motions(
 }
 
 fn skipped_loss(records: &[SkippedMotion], code: F3dLossCode, what: &str) -> Option<LossNote> {
-    (!records.is_empty()).then(|| {
-        code.note(format!(
-            "{} joint motion record(s) {what}: {}",
-            records.len(),
-            records
-                .iter()
-                .map(|record| format!("{}#{}", record.stream, record.record_index))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ))
-    })
+    if records.is_empty() {
+        return None;
+    }
+    let named = records.iter().fold(
+        crate::loss::named_records::NamedRecords::default(),
+        |mut acc, record| {
+            acc.push(&format!("{}#{}", record.stream, record.record_index));
+            acc
+        },
+    );
+    Some(code.note(format!(
+        "{} joint motion record(s) {what}: {named}",
+        records.len(),
+    )))
 }
 
 pub(crate) fn motion_record_loss(ungrammatical: &[SkippedMotion]) -> Option<LossNote> {
@@ -266,12 +259,18 @@ pub(crate) fn assumed_motion_loss(
         }
     }
     (!unmoved.is_empty()).then(|| {
+        let mut named_scopes = crate::loss::named_records::NamedRecords::default();
+        for scope in &unmoved {
+            named_scopes.push(scope);
+        }
+        let mut named_records = crate::loss::named_records::NamedRecords::default();
+        for record in &records {
+            named_records.push(record);
+        }
         F3dLossCode::AssemblyJointMotionAssumedRigid.note(format!(
-            "{} joint scope(s) bind no motion record and take the motion of their joint kind, rigid for a fixed joint, where {} record(s) of freedom entries of their stream bind no joint record: {}; {}",
+            "{} joint scope(s) bind no motion record and take the motion of their joint kind, rigid for a fixed joint, where {} record(s) of freedom entries of their stream bind no joint record: {named_scopes}; {named_records}",
             unmoved.len(),
             records.len(),
-            unmoved.join(", "),
-            records.join(", ")
         ))
     })
 }
@@ -309,22 +308,34 @@ static ZERO_LANE_FREEDOM_ENTRY_FINDER: std::sync::LazyLock<memchr::memmem::Finde
     std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&ZERO_LANE_FREEDOM_ENTRY_PREFIX));
 
 fn find_short_needle(haystack: &[u8], needle: [u8; 5]) -> impl Iterator<Item = usize> + '_ {
-    let pivot = needle[1..]
+    let pivot = needle
         .iter()
-        .position(|&b| b != 0)
-        .map_or(0, |idx| idx + 1);
+        .enumerate()
+        .skip(1)
+        .find(|&(_, &b)| b != 0)
+        .map_or(0_usize, |(idx, _)| idx);
     let anchor = needle[pivot];
-    let tail = needle.len() - 1 - pivot;
+    let tail = needle
+        .len()
+        .checked_sub(1)
+        .and_then(|last| last.checked_sub(pivot));
     let mut pos = 0_usize;
     std::iter::from_fn(move || {
-        while pos + needle.len() <= haystack.len() {
-            let rel = memchr::memchr(anchor, &haystack[pos + pivot..haystack.len() - tail])?;
-            let at = pos + rel;
-            if haystack[at..at + needle.len()] == needle {
-                pos = at + needle.len();
+        let tail = tail?;
+        while let Some(end) = pos.checked_add(needle.len()) {
+            if end > haystack.len() {
+                break;
+            }
+            let window_start = pos.checked_add(pivot)?;
+            let window_end = haystack.len().checked_sub(tail)?;
+            let rel = memchr::memchr(anchor, haystack.get(window_start..window_end)?)?;
+            let at = pos.checked_add(rel)?;
+            let match_end = at.checked_add(needle.len())?;
+            if haystack.get(at..match_end) == Some(&needle[..]) {
+                pos = match_end;
                 return Some(at);
             }
-            pos = at + 1;
+            pos = at.checked_add(1)?;
         }
         None
     })
@@ -337,7 +348,12 @@ fn decode_stream(
     assemble_scopes: &HashMap<u32, bool>,
     as_built: &AsBuiltJoints<'_>,
 ) -> StreamMotions {
-    let record_end = |start: usize| records.next_offset(start + 1).unwrap_or(bytes.len());
+    let record_end = |start: usize| {
+        start
+            .checked_add(1)
+            .and_then(|next| records.next_offset(next))
+            .unwrap_or(bytes.len())
+    };
     let (mut by_record, ungrammatical) = registered_records(bytes, records, &record_end, as_built);
     let (unnamed, external) = take_unnamed(&mut by_record);
     let registered: cadmpeg_f3d_native::history_records::fast_map::FastSet<usize> =
@@ -367,8 +383,9 @@ fn decode_stream(
             continue;
         };
         let mut view = View::over_retained(record);
-        let Some(entry) = view
-            .seek(at + entry::LOCKED)
+        let Some(entry) = at
+            .checked_add(entry::LOCKED)
+            .and_then(|offset| view.seek(offset))
             .and_then(|()| entries::freedom_entry(&mut view, None))
             .filter(|entry| {
                 FREEDOM_ENTRY_WORDS.contains(&entry.word.word)
@@ -438,7 +455,10 @@ fn decode_stream(
                 .is_some_and(|scope| assemble_scopes.get(&scope) == Some(&true))
         });
         let Some(joint_index) = joint else {
-            let partner = marked_record_reference(bytes, motion.start + MOTION_JOINT_REFERENCE)
+            let partner = motion
+                .start
+                .checked_add(MOTION_JOINT_REFERENCE)
+                .and_then(|at| marked_record_reference(bytes, at))
                 .is_some_and(|scope| assemble_scopes.contains_key(&scope));
             if full && !partner && !entries.is_empty() {
                 unbound.push((motion_start, motion.end, motion_index));
@@ -662,11 +682,12 @@ fn merge_instances(motions: &mut Vec<DesignJointMotion>) {
         motions[*first].instances = instances;
         dropped.extend(rest.iter().copied());
     }
-    let mut index = 0;
-    motions.retain(|_| {
-        index += 1;
-        !dropped.contains(&(index - 1))
-    });
+    let kept = std::mem::take(motions)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, motion)| (!dropped.contains(&index)).then_some(motion))
+        .collect();
+    *motions = kept;
 }
 
 fn registered_records(
@@ -736,17 +757,26 @@ struct JointRecord<'a> {
 
 impl<'a> JointRecord<'a> {
     fn read(stream: &'a [u8], start: usize, end: usize, index: u32) -> Self {
-        let first = start + 11;
         let bytes = stream.get(..end).unwrap_or_default();
+        let Some(first) = start.checked_add(11) else {
+            return Self {
+                bytes,
+                references: Vec::new(),
+            };
+        };
         let window = bytes.get(first..).unwrap_or_default();
         let mut needle = [0u8; 5];
         needle[0] = 1;
         needle[1..].copy_from_slice(&index.to_le_bytes());
         let references = find_short_needle(window, needle)
             .filter_map(|at| {
+                let target_at = first.checked_add(at)?;
                 Some(SelfReference {
-                    marker: first + at + self_reference(window, at, index)?,
-                    opens: View::u32_le_at(bytes, first + at - 4) == Some(1),
+                    marker: target_at.checked_add(self_reference(window, at, index)?)?,
+                    opens: target_at
+                        .checked_sub(4)
+                        .and_then(|word_at| View::u32_le_at(bytes, word_at))
+                        == Some(1),
                 })
             })
             .collect();
@@ -774,10 +804,11 @@ impl<'a> JointRecord<'a> {
             .map(|freedom| {
                 let mut stored = self.references.iter().filter(|reference| {
                     reference.opens
-                        && View::u32_le_at(
-                            self.bytes,
-                            reference.marker + LANE_CODE_AFTER_SELF_REFERENCE,
-                        ) == Some(freedom.value)
+                        && reference
+                            .marker
+                            .checked_add(LANE_CODE_AFTER_SELF_REFERENCE)
+                            .and_then(|at| View::u32_le_at(self.bytes, at))
+                            == Some(freedom.value)
                 });
                 match (stored.next(), stored.next()) {
                     (Some(reference), None) => limits_at(self.bytes, reference.marker),
@@ -798,18 +829,22 @@ impl<'a> JointRecord<'a> {
 }
 
 fn joint_lane(bytes: &[u8], marker: usize) -> Option<JointLane> {
+    const REST_FLAG_END_AFTER_SELF_REFERENCE: usize = REST_FLAG_AFTER_SELF_REFERENCE + 1;
     let flags = bytes.get(
-        marker + LIMIT_FLAGS_AFTER_SELF_REFERENCE..marker + REST_FLAG_AFTER_SELF_REFERENCE + 1,
+        marker.checked_add(LIMIT_FLAGS_AFTER_SELF_REFERENCE)?
+            ..marker.checked_add(REST_FLAG_END_AFTER_SELF_REFERENCE)?,
     )?;
     if flags.iter().any(|flag| *flag > 1) {
         return None;
     }
-    let values =
-        cadmpeg_f3d_native::bytes::f64s_at::<3>(bytes, marker + LIMIT_VALUES_AFTER_SELF_REFERENCE)?;
+    let values = cadmpeg_f3d_native::bytes::f64s_at::<3>(
+        bytes,
+        marker.checked_add(LIMIT_VALUES_AFTER_SELF_REFERENCE)?,
+    )?;
     if values.iter().any(|value| !value.is_finite()) {
         return None;
     }
-    let code_at = marker + LANE_CODE_AFTER_SELF_REFERENCE;
+    let code_at = marker.checked_add(LANE_CODE_AFTER_SELF_REFERENCE)?;
     let code = View::u32_le_at(bytes, code_at)?;
     if code > MAXIMUM_LANE_CODE {
         return None;
@@ -835,6 +870,7 @@ fn as_built_motion_joint(
     freedoms: &FreedomEntries,
     as_built: &AsBuiltJoints<'_>,
 ) -> Option<u32> {
+    const MIN_CODE_DELTA: usize = FREEDOM_ENTRY_PREFIX.len() + 4;
     let is_type = |index, guid: &str, version| {
         as_built
             .types
@@ -854,11 +890,25 @@ fn as_built_motion_joint(
     if !(1..=3).contains(&count) {
         return None;
     }
-    let run_end = parents::FIRST_REFERENCE + count * parent_entry::LEN;
-    let minimum_code = u64_from_index(motion.start + run_end + FREEDOM_ENTRY_PREFIX.len() + 4);
+    let run_end = parents::FIRST_REFERENCE.checked_add(count.checked_mul(parent_entry::LEN)?)?;
+    let minimum_code = u64_from_index(
+        motion
+            .start
+            .checked_add(run_end)?
+            .checked_add(MIN_CODE_DELTA)?,
+    );
     if freedoms.iter().any(|entry| {
-        let width = if entry.word.value.is_some() { 12 } else { 4 };
-        entry.code.offset < minimum_code || entry.code.offset + width > u64_from_index(motion.end)
+        let width = if entry.word.value.is_some() {
+            12_u64
+        } else {
+            4_u64
+        };
+        entry.code.offset < minimum_code
+            || entry
+                .code
+                .offset
+                .checked_add(width)
+                .is_none_or(|end| end > u64_from_index(motion.end))
     }) {
         return None;
     }
@@ -867,7 +917,9 @@ fn as_built_motion_joint(
         .chunks_exact(parent_entry::LEN);
     let joint = marked_record_reference(entries.next_back()?, parent_entry::REFERENCE)?;
     (as_built.joints.contains(&joint)
-        && is_type(joint, JOINT_TYPE_GUID, version + 2)
+        && version
+            .checked_add(2)
+            .is_some_and(|expected| is_type(joint, JOINT_TYPE_GUID, expected))
         && entries.all(|entry| {
             marked_record_reference(entry, parent_entry::REFERENCE)
                 .is_some_and(|parent| is_type(parent, OCCURRENCE_TYPE_GUID, 2))
@@ -894,7 +946,11 @@ fn motion_joint(
             .first()
             .is_some_and(|&start| contains_reference(bytes, start, record_end(start), target))
     };
-    if let Some(joint) = marked_record_reference(bytes, motion.start + MOTION_JOINT_REFERENCE) {
+    if let Some(joint) = motion
+        .start
+        .checked_add(MOTION_JOINT_REFERENCE)
+        .and_then(|at| marked_record_reference(bytes, at))
+    {
         let scope = joint.checked_add(1)?;
         if joint != motion.index
             && assemble_scopes.get(&scope).copied().unwrap_or(true)
@@ -917,7 +973,10 @@ fn contains_reference(bytes: &[u8], start: usize, end: usize, target: u32) -> bo
     let mut needle = [0u8; 5];
     needle[0] = 1;
     needle[1..].copy_from_slice(&target.to_le_bytes());
-    let Some(window) = bytes.get(start + 11..end) else {
+    let Some(first) = start.checked_add(11) else {
+        return false;
+    };
+    let Some(window) = bytes.get(first..end) else {
         return false;
     };
     find_short_needle(window, needle).any(|at| marked_record_reference(window, at) == Some(target))
@@ -931,52 +990,66 @@ fn partner_of(
     assemble_scopes: &HashMap<u32, bool>,
 ) -> bool {
     const REFERENCE_LEN: usize = 11;
+    const TWO_REFERENCES_LEN: usize = 2 * REFERENCE_LEN;
     let Some(record) = bytes.get(..end) else {
         return false;
     };
     let mut needle = [0u8; 5];
     needle[0] = 1;
     needle[1..].copy_from_slice(&target.to_le_bytes());
-    let first = start + 11;
+    let Some(first) = start.checked_add(11) else {
+        return false;
+    };
     let Some(window) = record.get(first..) else {
         return false;
     };
+    let Some(min_at) = first.checked_add(TWO_REFERENCES_LEN) else {
+        return false;
+    };
     find_short_needle(window, needle).any(|at| {
-        let at = first + at;
-        if marked_record_reference(record, at) != Some(target) || at < first + 2 * REFERENCE_LEN {
+        let Some(at) = first.checked_add(at) else {
+            return false;
+        };
+        if marked_record_reference(record, at) != Some(target) || at < min_at {
             return false;
         }
-        marked_record_reference(record, at - REFERENCE_LEN).is_some_and(|scope| {
-            assemble_scopes.get(&scope) == Some(&true)
-                && marked_record_reference(record, at - 2 * REFERENCE_LEN) == Some(scope)
-        })
+        at.checked_sub(REFERENCE_LEN)
+            .and_then(|scope_at| marked_record_reference(record, scope_at))
+            .is_some_and(|scope| {
+                assemble_scopes.get(&scope) == Some(&true)
+                    && at
+                        .checked_sub(TWO_REFERENCES_LEN)
+                        .and_then(|prev_at| marked_record_reference(record, prev_at))
+                        == Some(scope)
+            })
     })
 }
 
 fn self_reference(window: &[u8], at: usize, joint_index: u32) -> Option<usize> {
+    const TYPED_EXTRA_LEN: usize = TYPED_LOCAL_REFERENCE_LEN - PLAIN_REFERENCE_LEN;
     if marked_record_reference(window, at) == Some(joint_index) {
         return Some(0);
     }
-    (typed_local_reference_target(window, at) == Some(joint_index))
-        .then_some(TYPED_LOCAL_REFERENCE_LEN - PLAIN_REFERENCE_LEN)
+    (typed_local_reference_target(window, at) == Some(joint_index)).then_some(TYPED_EXTRA_LEN)
 }
 
 fn limits_at(bytes: &[u8], marker: usize) -> Option<DesignJointLimitLanes> {
-    let flags_at = marker + LIMIT_FLAGS_AFTER_SELF_REFERENCE;
+    let flags_at = marker.checked_add(LIMIT_FLAGS_AFTER_SELF_REFERENCE)?;
     let mut fields = View::over_retained(bytes);
     fields.seek(flags_at)?;
     let (first_flag, second_flag) = (fields.u8()?, fields.u8()?);
     if first_flag > 1 || second_flag > 1 {
         return None;
     }
-    let values_at = marker + LIMIT_VALUES_AFTER_SELF_REFERENCE;
+    let values_at = marker.checked_add(LIMIT_VALUES_AFTER_SELF_REFERENCE)?;
     let [maximum, minimum] = cadmpeg_f3d_native::bytes::f64s_at::<2>(bytes, values_at)?;
     if !maximum.is_finite() || !minimum.is_finite() {
         return None;
     }
-    let rest_value_at = marker + REST_VALUE_AFTER_SELF_REFERENCE;
-    let stored_rest = fields
-        .seek(marker + REST_FLAG_AFTER_SELF_REFERENCE)
+    let rest_value_at = marker.checked_add(REST_VALUE_AFTER_SELF_REFERENCE)?;
+    let stored_rest = marker
+        .checked_add(REST_FLAG_AFTER_SELF_REFERENCE)
+        .and_then(|at| fields.seek(at))
         .and_then(|()| fields.u8())
         .zip(View::f64_le_at(bytes, rest_value_at))
         .filter(|(flag, value)| *flag <= 1 && value.is_finite());

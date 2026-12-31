@@ -18,6 +18,8 @@
 //! of a timeline before its first rolled-back item. A timeline whose items
 //! carry no rolled-back flag is built through its last item.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -29,19 +31,17 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::ids::IdentityKeyTail;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::operation::{self, Family};
+use crate::design::decode::operands::work_constructions::{stream_registrations, Registrations};
 use crate::design::feature_project::scope_order::{timeline_item_ordinals, TimelineRun};
-use crate::design::features::Feature as Stored;
+use crate::design::features::{tail_suppression, Feature as Stored};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, SegmentType};
-use cadmpeg_f3d_native::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
-};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::timeline_group::DesignTimelineGroup;
 
 #[derive(Default)]
@@ -297,7 +297,9 @@ fn rollback(
     let built_through = rolled_back
         .iter()
         .rposition(|flag| *flag == Some(false))
-        .map_or(0, |last| last + 1);
+        .map_or(0_usize, |last| {
+            last.checked_add(1_usize).unwrap_or(rolled_back.len())
+        });
     let contradicted = rolled_back
         .iter()
         .take(built_through)
@@ -311,7 +313,7 @@ fn rollback(
         .iter()
         .skip(built_through)
         .position(|flag| *flag == Some(true))
-        .map(|after| built_through + after)
+        .and_then(|after| built_through.checked_add(after))
     else {
         if built_through < rolled_back.len() && !contradicted {
             losses.push(F3dLossCode::HistoryRollbackUnread.note(format!(
@@ -344,26 +346,22 @@ fn folders(
 ) -> Vec<Folder> {
     let mut runs = Vec::new();
     for group in groups {
-        let placed = group
+        let mut placed = group
             .members
             .iter()
             .filter_map(|member| positions.get(&u64::from(*member)).copied())
             .collect::<Vec<_>>();
-        let (Some(first), Some(last)) = (
-            placed.iter().map(|(first, _)| *first).min(),
-            placed.iter().map(|(_, last)| *last).max(),
-        ) else {
+        placed.sort_unstable();
+        let (Some(&(first, _)), Some(&(_, last))) = (placed.first(), placed.last()) else {
             continue;
         };
-        let held = placed
-            .iter()
-            .map(|(first, last)| last - first + 1)
-            .sum::<usize>();
         let (Ok(first), Ok(last)) = (u32::try_from(first), u32::try_from(last)) else {
             continue;
         };
         if placed.len() != group.members.len()
-            || usize::try_from(last - first).ok() != Some(held - 1)
+            || placed
+                .windows(2)
+                .any(|pair| pair[0].1.checked_add(1_usize) != Some(pair[1].0))
         {
             losses.push(F3dLossCode::HistoryTimelineGroupUnread.note(format!(
                 "timeline {id}: the members of group {} are no run of its items; they stand in no folder",
@@ -517,22 +515,6 @@ fn beside_thread_companions(
         .collect()
 }
 
-fn tail_suppression(
-    tail: &DesignScopeTailFlags,
-    item: Option<&DesignParameterScope>,
-    feature: Option<&DesignParameterScope>,
-) -> Option<bool> {
-    let stored = |scope: &DesignParameterScope| scope.stored_suppression().is_some();
-    let configured = |scope: &DesignParameterScope| scope.configured_suppression.is_some();
-    if item.is_some_and(stored) || item.into_iter().chain(feature).any(configured) {
-        return None;
-    }
-    let suppressed = tail.suppressed();
-    let joint = |scope: &DesignParameterScope| scope.kind() == DesignFeatureKind::Assemble;
-    let kept = feature.is_some_and(|scope| stored(scope) || joint(scope));
-    (suppressed || !kept).then_some(suppressed)
-}
-
 fn resolved_item(stored: &Stored<'_>) -> Feature {
     let family = operation::family(&stored.scope.kind());
     stated_item(stored, family_operation(family))
@@ -584,7 +566,9 @@ fn unprojected_item(
                 "the design operation is the Remove of a component occurrence and does not state which occurrence it removes"
             };
             losses.push(
-                F3dLossCode::FeatureNativeValueOmitted.note(format!("feature {id}: {reason}.")),
+                F3dLossCode::FeatureNativeValueOmitted
+                    .note(format!("feature {id}: {reason}."))
+                    .with_entity(id.as_str()),
             );
         }
     }
@@ -617,29 +601,24 @@ fn native(kind: &str, marker: Option<TimelineMarker>) -> FeatureOperation {
     FeatureOperation::Native {
         kind,
         marker,
+        geometry: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }
 }
 
-struct ItemTypes<'a>(HashMap<u64, &'a str>);
+struct ItemTypes<'a>(Registrations<'a>);
 
 impl<'a> ItemTypes<'a> {
     fn new(types: &'a [SegmentType], stream: &str) -> Self {
         let Some(entry) = cadmpeg_f3d_native::ids::stream_entry_name(stream) else {
-            return Self(HashMap::new());
+            return Self(Registrations::default());
         };
-        let mut guids = HashMap::new();
-        for design_type in crate::design::decode::meta::bulk_stream_types(types, &entry) {
-            for &entity in design_type.entities.values() {
-                guids.insert(entity, design_type.type_guid.as_str());
-            }
-        }
-        Self(guids)
+        Self(stream_registrations(types, &entry))
     }
 
     fn guid(&self, record: u64) -> Option<&'a str> {
-        self.0.get(&record).copied()
+        self.0.get(&record).map(|row| row.type_guid.as_str())
     }
 
     fn is_group(&self, record: u64) -> bool {
@@ -649,32 +628,33 @@ impl<'a> ItemTypes<'a> {
     }
 }
 
+fn derived_timeline_identity(
+    source: &str,
+    namespace: cadmpeg_ir::ids::IdentityNamespace,
+    record: Option<u64>,
+) -> cadmpeg_ir::ids::Identity {
+    let (namespace, encoded) = cadmpeg_f3d_native::ids::derived(source, namespace);
+    let key = cadmpeg_f3d_native::ids::length_prefixed(&encoded);
+    let key = match record {
+        Some(record) => key.colon(record),
+        None => key,
+    };
+    cadmpeg_ir::ids::Identity::compose(&namespace, key)
+}
+
 pub(super) fn item_feature_id(stream: &str, record: u64) -> FeatureId {
-    let (namespace, stream) = cadmpeg_f3d_native::ids::derived(
+    FeatureId::from(derived_timeline_identity(
         stream,
         cadmpeg_ir::identity_namespace!("f3d", "design", "timeline-item"),
-    );
-    let stream = IdentityKeyTail::percent_encode(&stream);
-    FeatureId::compose(
-        &namespace,
-        cadmpeg_ir::ids::IdentityKey::from(stream.as_str().len())
-            .then(cadmpeg_ir::identity_key!(":"))
-            .with_tail(&stream)
-            .colon(record),
-    )
+        Some(record),
+    ))
 }
 
 pub(super) fn container_id(native: &str) -> ContainerId {
-    let (namespace, native) = cadmpeg_f3d_native::ids::derived(
+    ContainerId::from(derived_timeline_identity(
         native,
         cadmpeg_ir::identity_namespace!("f3d", "design", "timeline"),
-    );
-    let native = IdentityKeyTail::percent_encode(&native);
-    ContainerId::from(cadmpeg_ir::ids::Identity::compose(
-        &namespace,
-        cadmpeg_ir::ids::IdentityKey::from(native.as_str().len())
-            .then(cadmpeg_ir::identity_key!(":"))
-            .with_tail(&native),
+        None,
     ))
 }
 

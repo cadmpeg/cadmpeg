@@ -88,6 +88,28 @@ impl ConfigurationBindings {
         self.documents.iter().any(|d| !d.configurations.is_empty())
     }
 
+    /// The names of the configurations beside the one with `index`. A document
+    /// that names one configuration names no other one.
+    pub(super) fn names_beside(&self, index: usize) -> super::OtherConfigurations<'_> {
+        let mut others = super::OtherConfigurations::default();
+        if self.resolved.len() < 2 {
+            return others;
+        }
+        // When no name has `index`, one of those without an index can have it.
+        let known = self
+            .resolved
+            .values()
+            .any(|resolved| *resolved == Some(index));
+        for (name, resolved) in &self.resolved {
+            match resolved {
+                Some(own) if *own == index => {}
+                None if !known => others.unresolved.push(name),
+                _ => others.beside.push(name),
+            }
+        }
+        others
+    }
+
     fn rows(&self) -> impl Iterator<Item = (&Manifest, &Configuration)> {
         self.documents.iter().flat_map(|document| {
             document

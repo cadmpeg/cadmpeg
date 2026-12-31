@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read facts that the design does not state.
 
+use crate::native::arena;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::outputs::unstated_outputs;
 use cadmpeg_ir::design::refs::Position;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::queries::outputs::unstated_outputs;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
@@ -115,7 +116,7 @@ pub(crate) fn charge(
     let properties = ir
         .native
         .own(token)
-        .and_then(|namespace| namespace.arenas().get("pm_dc_feature_properties"))
+        .and_then(|namespace| namespace.arenas().get(arena::PM_DC_FEATURE_PROPERTIES))
         .into_iter()
         .flatten()
         .map(cadmpeg_ir::native::NativeRecord::id)
@@ -123,7 +124,7 @@ pub(crate) fn charge(
     let body_records = ir
         .native
         .own(token)
-        .and_then(|namespace| namespace.arenas().get("pm_dc_kernel_entity_links"))
+        .and_then(|namespace| namespace.arenas().get(arena::PM_DC_KERNEL_ENTITY_LINKS))
         .into_iter()
         .flatten()
         .map(cadmpeg_ir::native::NativeRecord::id)
@@ -212,7 +213,12 @@ pub(crate) fn charge(
     }
 }
 
-pub(crate) fn charge_unprojected(ir: &CadIr, reads: Reads<'_>, losses: &mut Vec<LossNote>) {
+pub(crate) fn charge_unprojected(
+    ir: &CadIr,
+    reads: Reads<'_>,
+    spatial_records: &[crate::sketch::spatial::Record],
+    losses: &mut Vec<LossNote>,
+) {
     let parameters = ir
         .design
         .parameters
@@ -224,6 +230,17 @@ pub(crate) fn charge_unprojected(ir: &CadIr, reads: Reads<'_>, losses: &mut Vec<
         .sketches
         .iter()
         .map(|record| &record.id)
+        .collect::<HashSet<_>>();
+    let spatial_sketches = ir
+        .design
+        .spatial_sketches
+        .iter()
+        .filter_map(|record| {
+            record
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+        })
         .collect::<HashSet<_>>();
     let features = ir
         .design
@@ -248,6 +265,14 @@ pub(crate) fn charge_unprojected(ir: &CadIr, reads: Reads<'_>, losses: &mut Vec<
         if !sketches.contains(&sketch.id) {
             losses.push(InventorLossCode::DesignRecordsNotStated.note(format!(
                 "Sketch {} and its entities and constraints were read from a non-part document but have no design sketch.", sketch.id
+            )));
+        }
+    }
+    for spatial in spatial_records {
+        let id = spatial.id();
+        if !spatial_sketches.contains(id.as_str()) {
+            losses.push(InventorLossCode::DesignRecordsNotStated.note(format!(
+                "Spatial sketch {id} was read from a non-part document but has no design spatial sketch."
             )));
         }
     }

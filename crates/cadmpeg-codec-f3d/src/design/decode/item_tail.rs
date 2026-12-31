@@ -2,14 +2,17 @@
 //! The feature item tail that ends the record of a timeline item
 //! (f3d.md §3.1, "Feature item tail"), read from the end of the record.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use cadmpeg_f3d_native::bytes::Utf16Controls;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::View;
 
 use crate::design::decode::parameters::PARAMETER_OWNER_TYPE_GUID;
 use crate::layout::named_parameter_scope_tail as tail;
-use crate::metastream::{primary_record_frames, MetaStream};
-use cadmpeg_f3d_native::bytes::{lp_utf16_bounded_view_no_control, take_reference};
+use crate::metastream::{primary_record_frames, MetaStream, RegisteredTypes};
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded_view, take_reference, TYPED_LOCAL_REFERENCE_LEN};
 use cadmpeg_f3d_native::records::body_ownership::roster::OWNER_GUID;
 use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, DesignTimelineItemTail};
 use cadmpeg_f3d_native::records::feature::derived_base::CONTEXT_TYPE_GUID;
@@ -22,7 +25,7 @@ mod pin;
 use closing::TailReference;
 pub(in crate::design::decode) use closing::{associated_count_at, reference, ClosingForm};
 
-const RESULTS_TYPE_GUID: &str = "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA";
+const RESULTS_TYPE_GUID: &str = crate::design::registrations::TRACKED_RESULTS_TABLE.guid;
 const COMPANION_TYPE_GUID: &str = "5FBE538E-139B-46D4-BCAF-CC796D1E1F78";
 const TIMESTAMPS_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 const LOCAL_REFERENCE_LEN: usize = 11;
@@ -32,16 +35,12 @@ const KIND_UNITS: usize = 256;
 
 pub(super) struct ItemTails<'a> {
     bytes: &'a [u8],
-    types: &'a HashMap<u64, Vec<&'a str>>,
+    types: &'a RegisteredTypes<'a>,
     frames: HashMap<u64, (usize, usize)>,
 }
 
 impl<'a> ItemTails<'a> {
-    pub(super) fn new(
-        meta: &MetaStream,
-        bytes: &'a [u8],
-        types: &'a HashMap<u64, Vec<&'a str>>,
-    ) -> Self {
+    pub(super) fn new(meta: &MetaStream, bytes: &'a [u8], types: &'a RegisteredTypes<'a>) -> Self {
         Self {
             bytes,
             types,
@@ -73,12 +72,13 @@ impl<'a> ItemTails<'a> {
     }
 
     fn context_links_nothing(&self, item: u64, state: u64) -> bool {
+        const ASSOCIATED_COUNT_BACK: usize = tail::STATE_BYTES - tail::ASSOCIATED_COUNT;
         let Some(&(start, _)) = self.frames.get(&item) else {
             return false;
         };
         let Some(count) = usize::try_from(state)
             .ok()
-            .and_then(|state| state.checked_sub(tail::STATE_BYTES - tail::ASSOCIATED_COUNT))
+            .and_then(|state| state.checked_sub(ASSOCIATED_COUNT_BACK))
         else {
             return false;
         };
@@ -87,7 +87,7 @@ impl<'a> ItemTails<'a> {
                 .filter(|at| View::u32_le_at(self.bytes, *at) == Some(u32::MAX))
                 .filter_map(|at| {
                     let kind = at.checked_add(STATE_LEN)?;
-                    lp_utf16_bounded_view_no_control(self.bytes, kind, 1..=KIND_UNITS)
+                    lp_utf16_bounded_view(self.bytes, kind, 1..=KIND_UNITS, Utf16Controls::Reject)
                 })
                 .any(|(kind, kind_end)| {
                     kind.chars().eq(CONTEXT_KIND.chars())
@@ -122,8 +122,13 @@ impl<'a> ItemTails<'a> {
         let (start, end) = *self.frames.get(&item)?;
         let bytes = self.bytes.get(..end)?;
         let mut fits = ClosingForm::all()
-            .flat_map(|form| [1, LOCAL_REFERENCE_LEN].map(|own| (form, form.length() + own + 1)))
-            .filter_map(|(form, length)| {
+            .flat_map(|form| {
+                [LOCAL_REFERENCE_LEN, TYPED_LOCAL_REFERENCE_LEN]
+                    .into_iter()
+                    .flat_map(move |rlen| [1_usize, rlen].map(move |own| (form, rlen, own)))
+            })
+            .filter_map(|(form, rlen, own)| {
+                let length = form.length(rlen)?.checked_add(own)?.checked_add(1)?;
                 let slot = end.checked_sub(length)?;
                 let closing = form.read(bytes, slot)?;
                 let own = closing.own(bytes).ok()?;
@@ -134,8 +139,8 @@ impl<'a> ItemTails<'a> {
                         .is_none_or(|middle| self.refers(middle, OWNER_GUID))
                     && own.is_none_or(|own| u64::from(own.record.value) == item))
                 .then_some(())?;
-                let results = slot.checked_sub(LOCAL_REFERENCE_LEN)?;
-                self.names(results, RESULTS_TYPE_GUID)?;
+                let results = slot.checked_sub(rlen)?;
+                self.names(results, rlen, RESULTS_TYPE_GUID)?;
                 let state = results.checked_sub(3).filter(|state| *state > start)?;
                 let flags = DesignScopeTailFlags::read(bytes, state, closing.flags)?;
                 Some((flags, closing.preceding))
@@ -151,20 +156,19 @@ impl<'a> ItemTails<'a> {
                 .is_none_or(|guid| self.registers(target, guid))
     }
 
-    /// Whether an eleven-byte local reference at `at` names a record of type
+    /// Whether a local reference of `len` bytes at `at` names a record of type
     /// `type_guid`.
-    fn names(&self, mut at: usize, type_guid: &str) -> Option<()> {
-        let end = at.checked_add(LOCAL_REFERENCE_LEN)?;
-        let target = take_reference(self.bytes, &mut at)?.into_local()?.0;
-        (at == end && self.registers(target, type_guid)).then_some(())
+    fn names(&self, mut at: usize, len: usize, type_guid: &str) -> Option<()> {
+        let end = at.checked_add(len)?;
+        let (target, inline_type) = take_reference(self.bytes, &mut at)?.into_local()?;
+        (at == end
+            && self.registers(target, type_guid)
+            && inline_type.is_none_or(|guid| self.registers(target, guid)))
+        .then_some(())
     }
 
     fn registers(&self, record: u64, type_guid: &str) -> bool {
-        self.types.get(&record).is_some_and(|registered| {
-            registered
-                .iter()
-                .any(|registered| registered.eq_ignore_ascii_case(type_guid))
-        })
+        self.types.has(record, type_guid)
     }
 }
 
@@ -177,7 +181,12 @@ fn reference_table(record: &[u8], at: usize) -> Option<Vec<u64>> {
     for _ in 0..count {
         targets.push(take_reference(record, &mut cursor)?.into_local()?.0);
     }
-    lp_utf16_bounded_view_no_control(record, cursor.checked_add(STATE_LEN)?, 1..=KIND_UNITS)?;
+    lp_utf16_bounded_view(
+        record,
+        cursor.checked_add(STATE_LEN)?,
+        1..=KIND_UNITS,
+        Utf16Controls::Reject,
+    )?;
     Some(targets)
 }
 

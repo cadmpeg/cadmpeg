@@ -8,7 +8,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteBinary32;
 
 use super::color::convert_packed_alpha;
-use crate::layout::fillet_edge_item;
 use crate::native::GuiPropertyRecord;
 use crate::real_list;
 
@@ -46,18 +45,16 @@ pub(super) fn validate_gui_list_payloads(
             }
             continue;
         }
-        let entry_name = property.side_entries.first().ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "GUI property {} has no side entry",
-                property.id
-            ))
-        })?;
-        if property.side_entries.len() != 1 {
-            return Err(CodecError::malformed(format_args!(
-                "GUI property {} references more than one side entry",
-                property.id
-            )));
-        }
+        let Some(entry_name) =
+            real_list::sole_side_entry(&property.side_entries).map_err(|_| {
+                CodecError::malformed(format_args!(
+                    "GUI property {} references more than one side entry",
+                    property.id
+                ))
+            })?
+        else {
+            continue;
+        };
         let view = *entries.get(entry_name).ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "GUI property {} references missing side entry {entry_name}",
@@ -72,7 +69,9 @@ pub(super) fn validate_gui_list_payloads(
                 real_list::read::<1>(view).map_err(real_fault("float-list", entry_name))?;
             }
             "Part::PropertyFilletEdges" => {
-                validate_fillet_edges(view, entry_name)?;
+                real_list::parse_fillet_edges(view, None, |_, _| {}).map_err(|fault| {
+                    CodecError::malformed(format_args!("fillet-edges entry {entry_name} {fault}"))
+                })?;
             }
             "App::PropertyMaterialList" => {
                 let version = property
@@ -155,31 +154,6 @@ fn real_fault<'a>(
     entry_name: &'a str,
 ) -> impl FnOnce(real_list::RealListFault) -> CodecError + 'a {
     move |fault| CodecError::malformed(format_args!("{kind} entry {entry_name} {fault}"))
-}
-
-fn validate_fillet_edges(mut view: View<'_>, entry_name: &str) -> Result<(), CodecError> {
-    let count = view.req_u32_le()?;
-    let finite = read_gui_counted(&mut view, count, fillet_edge_item::LEN, |view| {
-        view.i32_le()?;
-        let [first, second] = [view.f64_le()?, view.f64_le()?];
-        Some(first.is_finite() && second.is_finite())
-    })
-    .ok_or_else(|| {
-        CodecError::malformed(format_args!(
-            "fillet-edges entry {entry_name} count exceeds its payload"
-        ))
-    })?;
-    if finite.contains(&false) {
-        return Err(CodecError::malformed(format_args!(
-            "fillet-edges entry {entry_name} has a non-finite radius"
-        )));
-    }
-    if !view.is_empty() {
-        return Err(CodecError::malformed(format_args!(
-            "fillet-edges entry {entry_name} has trailing bytes"
-        )));
-    }
-    Ok(())
 }
 
 fn parse_material_list(

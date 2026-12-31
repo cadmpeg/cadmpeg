@@ -8,13 +8,13 @@ use super::super::{
     InlineSurfaceBody, InlineSurfaceCarrier, InlineType26MinorRadius, PositionalCylinderFrame,
     SurfaceParameterRecord, SurfacePrototypeRecord, EPS_INLINE_WITNESS,
 };
-use crate::psb::token::{
-    COMPOUND_CLOSE, ENTITY_REF, LOCAL_SYSTEM_PREFIX, NAMED_RECORD, SCALAR_BODY,
-};
+use crate::psb::token::{COMPOUND_CLOSE, ENTITY_REF, LOCAL_SYSTEM_PREFIX, NAMED_RECORD};
 use crate::{psb, scalar};
 
 const FRAME_END: u8 = 0xe1;
 
+// Each angular bound may carry 1e-9 from low-byte constant replacement, so a
+// padded half or full turn exceeds the exact angle by more than EPS_INLINE_WITNESS.
 const EPS_ANGULAR_LIMITS: f64 = 4.0e-9;
 
 enum Token {
@@ -23,51 +23,35 @@ enum Token {
 }
 
 fn constant(selector: u8) -> Option<f64> {
-    use std::f64::consts::{FRAC_PI_2, PI, TAU};
-    match selector {
-        0x04 => Some(f64::from_bits(0x3fef_ffff_ffff_ffff)),
-        0x0b => Some(0.06),
-        0x0d => Some(0.25),
-        0x0e => Some(0.5),
-        0x0f => Some(1.0),
-        0x10 => Some(-1.0),
-        0x11 => Some(PI),
-        0x12 => Some(FRAC_PI_2),
-        0x13 => Some(TAU),
-        0x14 => Some(3.0 * FRAC_PI_2),
-        0x15 => Some(-PI),
-        0x16 => Some(-FRAC_PI_2),
-        0x18 => Some(0.0),
-        _ => None,
+    matches!(selector, 0x04 | 0x0b | 0x0d..=0x16 | 0x18)
+        .then(|| scalar::named_constant(selector))
+        .flatten()
+}
+
+fn replacement_constant(selector: u8) -> Option<f64> {
+    if selector == 0x0c {
+        return scalar::named_constant(0x0c);
     }
+    constant(selector)
 }
 
 fn token(view: &mut View<'_>) -> Option<Token> {
     let head = view.u8()?;
     let value = match head {
-        0x00..=0x02 => {
-            let mut raw = constant(view.u8()?)?.to_be_bytes();
-            let low = usize::from(head).checked_add(1)?;
-            raw.get_mut(8usize.checked_sub(low)?..)?
-                .copy_from_slice(view.take(low)?);
-            scalar::be_f64(raw)
-        }
-        0xa4 => {
-            let mut raw = [0xbf, 0xc0, 0, 0, 0, 0, 0, 0];
-            raw.get_mut(2..)?.copy_from_slice(view.take(6)?);
-            scalar::be_f64(raw)
-        }
-        0xe4..=0xe6 => return Some(Token::Repeat(usize::from(head.checked_sub(0xe3)?))),
-        0xe7 => {
-            let count = view.u8().filter(|count| (0x01..=0x7f).contains(count))?;
-            return Some(Token::Repeat(usize::from(count)));
-        }
-        0xeb => {
-            let [a, b, c, d] = view.array::<4>()?;
-            scalar::be_f64([a, b, c, d, 0, 0, 0, 0])
+        0x00..=0x02 => scalar::replaced_constant(head, view, replacement_constant)?,
+        0xe4..=0xe7 => {
+            let at = view.read_len().checked_sub(1)?;
+            let (count, end) = psb::repeat_run(view.window(), at, |data, offset| {
+                let count = usize::from(*data.get(offset)?);
+                (1..=0x7f)
+                    .contains(&count)
+                    .then_some((count, offset.checked_add(1)?))
+            })?;
+            view.seek(view.start().checked_add(end)?)?;
+            return Some(Token::Repeat(count));
         }
         0xee => return None,
-        0x19..=0x4a if head.checked_sub(if head < 0x32 { 0x19 } else { 0x32 })? % 5 == 3 => {
+        0x19..=0x4a if scalar::grouped_ieee_is_unvalued(head) => {
             return None;
         }
         _ => match constant(head) {
@@ -81,25 +65,20 @@ fn token(view: &mut View<'_>) -> Option<Token> {
 fn run<const N: usize>(view: &mut View<'_>) -> Option<[f64; N]> {
     let mut values = [0.0; N];
     let mut filled = 0usize;
-    while filled < N {
+    let mut cursor = view.read_len();
+    scalar::fill_scalar_runs(&mut values, &mut filled, &mut cursor, N, |at, previous| {
+        view.seek(at)?;
         let (value, count) = match token(view)? {
             Token::Value(value) => (value, 1),
-            Token::Repeat(count) => (*values.get(filled.checked_sub(1)?)?, count),
+            Token::Repeat(count) => (previous?, count),
         };
-        let next = filled.checked_add(count)?;
-        values.get_mut(filled..next)?.fill(value);
-        filled = next;
-    }
+        Some((value, count, view.read_len()))
+    })?;
     Some(values)
 }
 
 fn skip_reference(body: &[u8], view: &mut View<'_>) -> Option<()> {
-    let at = view.read_len();
-    if body.get(at) == Some(&ENTITY_REF) {
-        let (_, end) = psb::reference_id(body, at.checked_add(1)?).ok()?;
-        view.seek(end)?;
-    }
-    Some(())
+    view.seek(psb::skip_entity_ref(body, view.read_len())?)
 }
 
 #[derive(Clone, Copy)]
@@ -154,13 +133,7 @@ impl Envelope {
                 .chain(self.axial)
                 .map(f64::abs)
                 .fold(radius.max(1.0), f64::max);
-        frame
-            .patch_box([self.angular, self.axial])
-            .into_iter()
-            .zip(first.into_iter().zip(second))
-            .all(|([low, high], (a, b))| {
-                (low - a.min(b)).abs() <= tolerance && (high - a.max(b)).abs() <= tolerance
-            })
+        frame.patch_box_matches_exactly([self.angular, self.axial], self.corners, tolerance)
     }
 }
 
@@ -194,6 +167,7 @@ pub(in crate::surface) fn layout(
             terminal_close: Some(close),
             type26_minor_radius: InlineType26MinorRadius::Absent,
             withheld_cone_origin_start: None,
+            ruled: None,
             rotation_frame: true,
             matrix_frame: false,
             carrier: Some(InlineSurfaceCarrier::Cylinder {
@@ -221,10 +195,7 @@ pub(in crate::surface) fn envelope_len_before_prototype(bytes: &[u8]) -> Option<
     let mut view = View::over_retained(bytes);
     Envelope::read(bytes, &mut view)?;
     let end = view.read_len();
-    bytes
-        .get(end..)?
-        .starts_with(b"\xe0\x00srf_prim_ptr(cylinder)\0")
-        .then_some(end)
+    super::super::starts_with_cylinder_prototype(bytes, end).then_some(end)
 }
 
 /// The length of the scalar of a named `radius` field that ends at its record
@@ -251,7 +222,7 @@ fn prototype_fields(prototype: &SurfacePrototypeRecord) -> Option<([f64; 12], f6
         [] | [FRAME_END] => Some((slots, radius)),
         tail @ [0xf1, ENTITY_REF, ..] => {
             let (reference, end) = psb::reference_id(tail, 2).ok()?;
-            (reference != 0 && matches!(tail.get(end..), Some([] | [COMPOUND_CLOSE])))
+            (reference != 0 && matches!(tail.get(end..), Some([] | [COMPOUND_CLOSE | FRAME_END])))
                 .then_some((slots, radius))
         }
         _ => None,
@@ -283,11 +254,10 @@ fn named_slots<const N: usize>(row: &[u8], label: &[u8]) -> Option<[f64; N]> {
     cadmpeg_core::bytes::find_from(row, label, start)
         .is_none()
         .then_some(())?;
+    let header = scalar::dimensioned_scalar_header(row.get(start..)?)?;
+    (header.slot_count == N).then_some(())?;
     let mut view = View::over_retained(row);
-    view.seek(start)?;
-    let [open, dimensions, count] = view.array::<3>()?;
-    (open == SCALAR_BODY && usize::from(dimensions).checked_mul(usize::from(count))? == N)
-        .then_some(())?;
+    view.seek(start.checked_add(header.values_start)?)?;
     let slots = run::<N>(&mut view)?;
     (view.u8()? == NAMED_RECORD).then_some(slots)
 }

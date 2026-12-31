@@ -6,7 +6,8 @@ use crate::design::edge_resolve::group_edges::{
 };
 use crate::design::edge_resolve::{first_side_pair_note, treated_pieces_note};
 use crate::test_support::history::{
-    edge_sample, face_edge_transition, history_scope, operand_group_wire, single_loop_faces,
+    edge_sample, face_edge_transition, history_scope, operand_group_wire, recipe_operand_reference,
+    single_loop_faces,
 };
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
@@ -214,7 +215,7 @@ fn member(record_index: u32, edges: &[i64]) -> DesignEdgeOperand {
         "recipe_prefix_bytes": "",
         "recipe_references": [],
         "recipe_program_offset": 0,
-        "recipe_program": [],
+        "recipe_program": [-1, -1, 2, 0, -1, 1, -1, 2, -1],
         "changed_boundary_edge_slots": [],
         "deleted_boundary_edge_slots": [],
         "next_record_index": record_index + 4,
@@ -246,6 +247,17 @@ fn member(record_index: u32, edges: &[i64]) -> DesignEdgeOperand {
         })
         .collect();
     operand.transition_deleted_edge_slots = vec![17, 18, 19];
+    operand
+}
+
+/// A member that has `edge`, at whose first end four faces meet. The first
+/// clause of its recipe names them all.
+fn member_with_four_faces_at_an_end(record_index: u32, edge: i64) -> DesignEdgeOperand {
+    let mut operand = member(record_index, &[edge]);
+    let side = &mut operand.recipe_structure.as_mut().unwrap().sides[0];
+    side.header_value = 3;
+    side.scalars = vec![2, 1, 0];
+    operand.resolved_edge_slot = Some(edge);
     operand
 }
 
@@ -709,4 +721,161 @@ fn a_bevel_that_consumes_a_face_replaces_the_edge_of_that_face() {
     // The bevel is not beside the edge, or the face is not removed.
     assert_eq!(seen([6.0, 10.0], &[14]), ReplacedEdges::default());
     assert_eq!(seen([0.0, 4.0], &[]), ReplacedEdges::default());
+}
+
+/// Edges 17 and 18 on one line. Face 10 bounds both, face 11 bounds edge 17,
+/// and face 14 on the surface of face 11 bounds edge 18. The blend 20 of 3 mm
+/// runs beside the line over `blend`.
+fn divided(second: (f64, [f64; 2]), blend: [f64; 2]) -> [AsmHistoricalTopology; 2] {
+    let mut input = single_loop_faces(&[(10, &[17, 18]), (11, &[17]), (14, &[18])]);
+    for row in &mut input.face_surfaces {
+        if row.entity == 14 {
+            row.carrier = 111;
+        }
+    }
+    upright(&mut input, 17, 0.0, [0.0, 4.0]);
+    upright(&mut input, 18, second.0, second.1);
+    let mut output = output(&[blend]);
+    cylinder(&mut output, 20, 3.0);
+    [input, output]
+}
+
+fn seen_with_removed(
+    [input, output]: &[AsmHistoricalTopology; 2],
+    removed: &[i64],
+) -> ReplacedEdges {
+    let mut transition = inserted_faces(output);
+    transition.topology.faces.deleted = removed.to_vec();
+    replaced_edges(&transition, input, output).expect("read supports")
+}
+
+#[test]
+fn a_blend_replaces_the_piece_of_its_edge_on_a_consumed_face() {
+    let states = divided((0.0, [6.0, 10.0]), [0.0, 10.0]);
+    let seen = seen_with_removed(&states, &[14]);
+    assert_eq!(seen, found(&[(17, Some(3.0)), (18, Some(3.0))], &[]));
+    let set = (&ONE_MEMBER[..], GroupEdges::Unread, 3.0);
+    let (edges, losses) = completed(&[set], Some(seen));
+    assert_eq!(edges, [GroupEdges::state(1, TIED).assumed()]);
+    assert_eq!(losses, [treated_pieces_note(&group(43, &[50]))]);
+}
+
+#[test]
+fn a_blend_replaces_both_pieces_of_an_edge_between_its_supports() {
+    let mut output = output(&[[0.0, 10.0]]);
+    cylinder(&mut output, 20, 3.0);
+    assert_eq!(
+        shown(&stacked(), &output),
+        found(&[(17, Some(3.0)), (18, Some(3.0))], &[])
+    );
+}
+
+#[test]
+fn edges_of_one_length_between_other_surfaces_are_no_pieces_of_each_other() {
+    // Face 14 keeps a surface of its own and bounds the blend beside edge 18.
+    let [mut input, _] = divided((0.0, [6.0, 10.0]), [0.0, 10.0]);
+    for row in &mut input.face_surfaces {
+        if row.entity == 14 {
+            row.carrier = 114;
+        }
+    }
+    let output = single_loop_faces(&[(10, &[30]), (11, &[31]), (14, &[32]), (20, &[30, 31, 32])]);
+    let mut output = with_ends(output, &[[0.0, 10.0], [0.0, 10.0]]);
+    cylinder(&mut output, 20, 3.0);
+    assert_eq!(shown(&input, &output), found(&[], &TIED));
+}
+
+#[test]
+fn an_edge_that_is_no_whole_piece_beside_the_blend_is_not_replaced() {
+    let first = found(&[(17, Some(3.0))], &[]);
+    // The blend ends before the piece, or within it.
+    for end in [5.0, 8.0] {
+        let states = divided((0.0, [6.0, 10.0]), [0.0, end]);
+        assert_eq!(seen_with_removed(&states, &[14]), first, "{end}");
+    }
+    // The second edge lies on a parallel line.
+    let states = divided((0.5, [6.0, 10.0]), [0.0, 10.0]);
+    assert_eq!(seen_with_removed(&states, &[14]), first);
+    // The face of the second edge stays away from the blend.
+    let states = divided((0.0, [6.0, 10.0]), [0.0, 10.0]);
+    assert_eq!(seen_with_removed(&states, &[]), first);
+    // The face of the second edge has another surface.
+    let [mut input, output] = divided((0.0, [6.0, 10.0]), [0.0, 10.0]);
+    for row in &mut input.face_surfaces {
+        if row.entity == 14 {
+            row.carrier = 114;
+        }
+    }
+    assert_eq!(seen_with_removed(&[input, output], &[14]), first);
+}
+
+#[test]
+fn two_members_state_one_edge_where_its_faces_are_the_only_ones_with_their_names() {
+    let seen = shown(&stacked(), &two_blends());
+    let members: [(u32, &[i64]); 3] = [(50, &TIED), (54, &[19]), (58, &[19])];
+    let set = || (&members[..], GroupEdges::Unread, 3.0);
+    let read = |operands: &[DesignEdgeOperand]| {
+        let (edges, _) = completed_of(&[set()], Some(seen.clone()), operands, &[]);
+        edges
+    };
+    let mut operands = [
+        member(50, &TIED),
+        member(54, &[19]),
+        member_with_four_faces_at_an_end(58, 19),
+    ];
+    assert_eq!(
+        read(&operands),
+        [GroupEdges::state(1, [17, 18, 19]).assumed()]
+    );
+    // One Design reference of the second name of the last member joins another
+    // face.
+    let name = |faces: &[&[i64]]| {
+        faces
+            .iter()
+            .map(|faces| recipe_operand_reference(2, "side", 7, faces))
+            .collect::<Vec<_>>()
+    };
+    for (faces, completes) in [
+        ([&[11][..], &[11][..]], true),
+        ([&[11][..], &[11, 12][..]], false),
+    ] {
+        let mut references = vec![recipe_operand_reference(1, "top", 7, &[10])];
+        references.extend(name(&faces));
+        operands[2].recipe_references = references;
+        let expected = if completes {
+            GroupEdges::state(1, [17, 18, 19]).assumed()
+        } else {
+            GroupEdges::Unread
+        };
+        assert_eq!(read(&operands), [expected]);
+    }
+    operands[2].recipe_references.clear();
+    // A second face has the first name of the last member.
+    operands[2].recipe_reference_contexts[0]
+        .preceding_faces
+        .push(cadmpeg_ir::ids::FaceId::mint("f3d:brep:entity#12").expect("identity grammar"));
+    assert_eq!(read(&operands), [GroupEdges::Unread]);
+}
+
+#[test]
+fn a_divided_edge_and_an_edge_that_two_members_name_complete_one_set() {
+    // The blend 20 replaces both pieces, one of them on a consumed face. The
+    // members 54 and 58 named the pieces of edge 19, which is one edge now.
+    let states = divided((0.0, [6.0, 10.0]), [0.0, 10.0]);
+    let seen = seen_with_removed(&states, &[14]);
+    let operands = [
+        member_with_four_faces_at_an_end(54, 19),
+        member(50, &TIED),
+        member(58, &[19]),
+    ];
+    let members: [(u32, &[i64]); 3] = [(54, &[19]), (50, &TIED), (58, &[19])];
+    let stated = GroupEdges::State {
+        state_id: 1,
+        slots: vec![19],
+        unresolved: vec!["f3d:Design/BulkStream.dat:edge-operand#50".into()],
+        inferred: false,
+    };
+    let (edges, losses) = completed_of(&[(&members, stated, 3.0)], Some(seen), &operands, &[]);
+    assert_eq!(edges, [GroupEdges::state(1, [19, 17, 18]).assumed()]);
+    assert_eq!(losses, [treated_pieces_note(&group(43, &[54, 50, 58]))]);
 }

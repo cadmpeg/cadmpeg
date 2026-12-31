@@ -152,6 +152,39 @@ fn a_block_definition_is_a_sketch_without_a_plane_that_its_timeline_feature_owns
     assert!(!has_group(&ir), "{:#?}", ir.design.containers);
 }
 
+/// `docs/formats/sldprt.md`, "Sketch objects": a dimension with an operand or a parameter that the
+/// design does not name states no relation, and a loss counts it.
+#[test]
+fn a_dimension_without_a_named_operand_or_parameter_is_counted() {
+    use crate::design_read::relations::RowDimension;
+
+    let (mut ir, native, mut read) = sketch_and_extrude();
+    let sketch = read.sketches[0].id.clone();
+    read.sketch_constraints.clear();
+    let dimension = |key: &str, name: &str, operands| RowDimension {
+        id: mint(&format!("sldprt:model:sketch-constraint#dimension:{key}")),
+        sketch: sketch.clone(),
+        class: "sgPntPntDist".to_owned(),
+        name: name.to_owned(),
+        measure: Some(1),
+        operands,
+    };
+    read.row_relations.dimensions = vec![
+        dimension("operand", "D1", None),
+        dimension("parameter", "D99", Some(Vec::new())),
+    ];
+    let losses = project_read(
+        &mut ir,
+        &read,
+        &native.feature_histories,
+        &native.feature_input_lanes,
+    );
+    let code = SldprtLossCode::DesignSketchDimensionUnstated.kind();
+    let note = losses.iter().find(|note| note.code == code);
+    let note = note.expect("a loss for the dimensions");
+    assert!(note.message.starts_with("2 "), "{note:#?}");
+}
+
 #[test]
 fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
     const SPATIAL: &str = "sldprt:model:spatial-sketch#path";
@@ -163,6 +196,8 @@ fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
     use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
     use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
     use cadmpeg_ir::math::Point3;
+    const UNAPPLIED: &str = "sldprt:feature-input:relation-instance#path:2";
+
     let ir = part_with_history(
         br#"<Keywords Name="Block"><Feature Name="Front" id="2"/><Feature Name="Top" id="3"/><Feature Name="Right" id="4"/><Sketch Name="Origin" Type="OriginProfileFeature" id="106"/><Sketch Name="Sketch1" Type="3DSketch" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">&lt;MOD-DIAM&gt;10</Dimension></Sketch><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="D1">10</Dimension></Extrusion></Keywords>"#,
         &[("moRefPlane_c", "Front", 2), ("moRefPlane_c", "Top", 3), ("moRefPlane_c", "Right", 4), ("moOriginProfileFeature_c", "Origin", 106), ("mo3DProfileFeature_c", "Sketch1", 8), ("moExtrusion_c", "Boss", 7)],
@@ -295,6 +330,21 @@ fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
             },
         ),
     ];
+    let mut unapplied = constraint(
+        "2",
+        Kind::Native {
+            native_kind: cadmpeg_core::nonblank_literal!("sgPntPntDist"),
+            parameter: Some(length.clone()),
+            operands: vec![SketchNativeOperand {
+                native_kind: cadmpeg_core::nonblank_literal!("point"),
+                object_index: Some(0),
+                native_ref: None,
+            }],
+        },
+    );
+    unapplied.native_ref = Some(UNAPPLIED.to_owned());
+    read.spatial_sketch_constraints.push(unapplied);
+    read.row_relations.unapplied.insert(UNAPPLIED.to_owned());
     let losses = project_read(
         &mut ir,
         &read,
@@ -363,6 +413,10 @@ fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
         ),
         "{losses:#?}"
     );
+    let not_applied = SldprtLossCode::DesignSketchRelationNotApplied.kind();
+    let not_applied = losses.iter().find(|note| note.code == not_applied);
+    let not_applied = not_applied.expect("a loss for the dimension that is not applied");
+    assert!(not_applied.message.contains("path:2"), "{not_applied:#?}");
     let SketchRelation::Distance {
         value: Dimension::Parameter(parameter),
         ..

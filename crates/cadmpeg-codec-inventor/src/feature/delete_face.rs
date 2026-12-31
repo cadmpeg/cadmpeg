@@ -19,9 +19,6 @@ pub(super) const CLASS_BYTES: [u8; 16] = [
 pub(crate) const CLASS_ID: ClassId =
     ClassId(cadmpeg_ir::native::bytes::NativeBytes::new(CLASS_BYTES));
 
-const WRAPPER_TYPE_ID: &str = "474d8790d011f8d10008cabc0663dc09";
-const FACE_ITEM_TYPE_ID: &str = "ccb59f50d1114f6b0008a1ba32a3dc09";
-
 /// The slots of the two Booleans that select the heal mode.
 pub(super) const CONTROL_SLOTS: [usize; 2] = [1, 2];
 
@@ -45,15 +42,17 @@ pub(super) fn operation<'a>(
     else {
         return Err(FACES);
     };
-    let of_type = |member: &PmDcReference, type_id| {
-        member.record_ordinal().and_then(&record_type) == Some(type_id)
+    let of_type = |member: &PmDcReference, type_id: [u8; 16]| {
+        member
+            .record_ordinal()
+            .and_then(&record_type)
+            .is_some_and(|found| crate::pmdc::type_id_eq(found, type_id))
     };
     let mut distinct = HashSet::new();
-    if !items
-        .references()
-        .iter()
-        .all(|member| of_type(member, FACE_ITEM_TYPE_ID) && distinct.insert(member.index()))
-    {
+    if !items.references().iter().all(|member| {
+        of_type(member, crate::pmdc::class_offsets::FACE_ITEM_TYPE)
+            && distinct.insert(member.index())
+    }) {
         return Err(FACES);
     }
     let boolean = |reference: &PmDcReference| {
@@ -77,7 +76,7 @@ pub(super) fn operation<'a>(
             family: PmDcFeatureReferenceFamily::BodySelection,
             items,
         }) if items.references().iter().all(|member| member.index() == 0
-            || (of_type(member, WRAPPER_TYPE_ID) && wrappers.insert(member.index())))
+            || (of_type(member, super::SURFACE_BODY_TYPE) && wrappers.insert(member.index())))
     );
     if !selection_valid {
         return Err("slot 3 is not a body selection of distinct surface-body wrappers");

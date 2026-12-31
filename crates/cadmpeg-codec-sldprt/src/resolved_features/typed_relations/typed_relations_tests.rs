@@ -193,3 +193,47 @@ fn binary_curve_relation_does_not_replace_point_handles_by_incident_curves() {
         Some(SketchConstraintDefinitionInput::Tangent { first, second })
             if first == first_curve && second == second_curve));
 }
+
+#[test]
+fn coincident_distinct_endpoint_markers_are_rejected() {
+    let mut payload = vec![0_u8; 89];
+    payload[..5].copy_from_slice(crate::resolved_features::SKETCH_MARKER);
+    payload[5..13].fill(0xff);
+    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    payload[17..21].copy_from_slice(&1_u32.to_le_bytes());
+    payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
+    payload[27..29].copy_from_slice(&1_u16.to_le_bytes());
+    payload[29..31].copy_from_slice(&1_u16.to_le_bytes());
+    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
+    payload[48..56].copy_from_slice(&1.0_f64.to_le_bytes());
+    payload[56..58].copy_from_slice(&1_u16.to_le_bytes());
+    payload[58..60].copy_from_slice(&2_u16.to_le_bytes());
+    payload[60..64].copy_from_slice(&1_u32.to_le_bytes());
+    payload[64..72].copy_from_slice(&(-1.0_f64).to_le_bytes());
+    payload[84..89].copy_from_slice(crate::resolved_features::SKETCH_MARKER);
+
+    let mut curve = SketchInputEntity::new("curve", "lane", 0, 0, SketchInputKind::LineOrCircle);
+    curve.feature_ref = Some("feat".into());
+    let mut p1 = SketchInputEntity::new("p1", "lane", 1, 1, SketchInputKind::Point);
+    p1.feature_ref = Some("feat".into());
+    p1.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new([1.0, 2.0]);
+    let mut p2_same = SketchInputEntity::new("p2", "lane", 2, 2, SketchInputKind::Point);
+    p2_same.feature_ref = Some("feat".into());
+    p2_same.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new([1.0, 2.0]);
+    let mut p2_diff = p2_same.clone();
+    p2_diff.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new([3.0, 2.0]);
+
+    assert_eq!(super::distinct_endpoints([&p1, &p2_same]), None);
+    assert_eq!(
+        super::distinct_endpoints([&p1, &p2_diff]),
+        Some([&p1, &p2_diff])
+    );
+    assert_eq!(
+        super::one_based_point_roster_line_endpoint_markers(&payload, &curve, &[&p1, &p2_same]),
+        None
+    );
+    assert_eq!(
+        super::one_based_point_roster_line_endpoint_markers(&payload, &curve, &[&p1, &p2_diff]),
+        Some([&p1, &p2_diff])
+    );
+}

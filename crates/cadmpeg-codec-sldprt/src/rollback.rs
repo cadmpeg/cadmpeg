@@ -3,6 +3,8 @@
 //! §3.4): the current mark of the active configuration's partition against
 //! the mark each feature's `moPMarkRecord_c` names.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -20,6 +22,8 @@ use crate::loss::SldprtLossCode;
 use crate::records::FeatureInputLane;
 use crate::sole::sole;
 
+use crate::word::{class_tag_at, class_tag_bytes};
+
 #[cfg(test)]
 mod tests;
 
@@ -29,9 +33,6 @@ const RESOLVED_FEATURES_SUFFIX: &str = "-ResolvedFeatures";
 const RANGE_FORM_WORD: u32 = 1;
 /// The map count u32 and the u16 that open a `ResolvedFeatures` stream.
 const RESOLVED_FEATURES_HEAD: usize = 6;
-const LONG_TAG: u16 = 0x7fff;
-/// The `CArchive` word that opens a class declaration.
-const DECLARATION_TAG: u16 = 0xffff;
 
 pub(crate) type MarkOwners = HashMap<String, HeldMarks>;
 
@@ -115,7 +116,8 @@ impl std::fmt::Display for Unread {
             Self::NoMarkRecord => write!(f, "the feature stream holds no {MARK_CLASS} record"),
             Self::AfterLastFeature { current, last } => write!(
                 f,
-                "current mark {current} follows the last feature mark {last} on the main line"
+                "current mark {current} follows the last feature mark {last} on the main line, and an \
+                 earlier feature names a mark off that line"
             ),
             Self::NoFeatureMark { current } => {
                 write!(f, "current mark {current} is the mark of no feature")
@@ -391,31 +393,31 @@ fn token_naming_marks(stream: &[u8], count: Option<u32>, chain: &MarkChain) -> O
     let marks = marks.iter().copied().collect::<HashSet<_>>();
     let mut named = BTreeMap::<u32, Named>::new();
     for at in RESOLVED_FEATURES_HEAD..stream.len() {
-        let Some(word) = View::u16_le_at(stream, at) else {
-            break;
-        };
-        let (index, body) = match word {
-            LONG_TAG => match View::u32_le_at(stream, at + 2) {
-                Some(long) if long & 0x8000_0000 != 0 => (long & 0x7fff_ffff, at + 6),
-                _ => continue,
-            },
-            DECLARATION_TAG => continue,
-            word if word & 0x8000 != 0 => (u32::from(word & 0x7fff), at + 2),
-            _ => continue,
+        let Some((index, body)) = class_tag_at(stream, at) else {
+            continue;
         };
         if index == 0 || count.is_some_and(|count| index >= count) {
             continue;
         }
         if let Some(mark) = record_mark(stream, body) {
             let named = named.entry(index).or_default();
-            named.heads += 1;
+            if let Some(next) = named.heads.checked_add(1) {
+                named.heads = next;
+            }
             if marks.contains(&mark) {
-                named.heads_on_main += 1;
+                if let Some(next) = named.heads_on_main.checked_add(1) {
+                    named.heads_on_main = next;
+                }
                 named.marks.insert(mark);
             }
         }
     }
-    named.retain(|_, named| 2 * named.heads_on_main > named.heads);
+    named.retain(|_, named| {
+        named
+            .heads_on_main
+            .checked_mul(2)
+            .is_none_or(|doubled| doubled > named.heads)
+    });
     let most = named.values().map(|named| named.marks.len()).max()?;
     sole(
         named
@@ -454,24 +456,18 @@ fn walked_marks(stream: &[u8], owners: &[MarkOwner]) -> Vec<MarkRecord> {
 }
 
 fn mark_records(stream: &[u8], index: u32) -> Vec<MarkRecord> {
-    let tag = match u16::try_from(index) {
-        Ok(short) if short < LONG_TAG => (0x8000 | short).to_le_bytes().to_vec(),
-        _ => {
-            let mut tag = LONG_TAG.to_le_bytes().to_vec();
-            tag.extend_from_slice(&(0x8000_0000 | index).to_le_bytes());
-            tag
-        }
-    };
+    let tag = class_tag_bytes(index);
     let Some(body) = stream.get(RESOLVED_FEATURES_HEAD..) else {
         return Vec::new();
     };
-    let finder = memchr::memmem::Finder::new(tag.as_slice());
     let mut out = Vec::new();
-    let mut cursor = 0;
-    while let Some(rel) = finder.find(&body[cursor..]) {
-        let offset = cursor + rel;
-        cursor = offset + 1;
-        let at = RESOLVED_FEATURES_HEAD + offset + tag.len();
+    for offset in crate::word::matching_offsets(body, tag.as_slice(), 0..body.len(), |_| true) {
+        let Some(at) = RESOLVED_FEATURES_HEAD
+            .checked_add(offset)
+            .and_then(|start| start.checked_add(tag.len()))
+        else {
+            continue;
+        };
         if let Some(mark) = at
             .checked_add(head::MARK)
             .and_then(|start| View::u32_le_at(stream, start))
@@ -509,6 +505,13 @@ fn join(chain: &MarkChain, records: &[MarkRecord], owners: &[MarkOwner]) -> Read
         };
     }
     let Some(index) = records.iter().rposition(|record| record.mark == current) else {
+        // The current state derives from each recorded state, so each recorded feature is built.
+        if records.iter().all(|record| main.contains(&record.mark)) {
+            return match holder(&last) {
+                Some(last) => Reading::End { last, recorded },
+                None => Reading::Unread(Unread::HolderUnresolved { current }),
+            };
+        }
         return Reading::Unread(if main.contains(&last.mark) {
             Unread::AfterLastFeature {
                 current,
@@ -518,8 +521,20 @@ fn join(chain: &MarkChain, records: &[MarkRecord], owners: &[MarkOwner]) -> Read
             Unread::NoFeatureMark { current }
         });
     };
-    let later = &records[index + 1..];
-    if later.iter().any(|record| main.contains(&record.mark)) {
+    let later = index
+        .checked_add(1)
+        .and_then(|start| records.get(start..))
+        .unwrap_or(&[]);
+    // A mark on the main line precedes the current mark, so its feature is built.
+    let built = later.iter().filter(|record| main.contains(&record.mark));
+    let built = built.count();
+    if built == later.len() {
+        return match holder(&records[index]) {
+            Some(last) => Reading::End { last, recorded },
+            None => Reading::Unread(Unread::HolderUnresolved { current }),
+        };
+    }
+    if built > 0 {
         return Reading::Unread(Unread::LaterMarkOnMainLine { current });
     }
     if let Some(error) = chain.broken {

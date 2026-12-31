@@ -8,18 +8,20 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::SourceObjectAssociation;
 
 use super::geometry_records::{
     normalize_periodic_knots, normalize_periodic_surface, read_curve, read_curve2d, read_surface,
 };
-use super::record_source::{BinaryCursor, TextLexer};
-use super::topology_records::{read_edge_representation, read_tshape, RecordLayout, TableRows};
+use super::record_source::{BinaryCursor, RecordSource, TextLexer};
+use super::topology_records::{
+    read_edge_representation, read_shape_use, read_tshape, RecordLayout, TableRows,
+};
 use super::{
-    parse_binary, parse_text, BinaryTopologyVersion, BrepLoss, TextCurve, TextCurve2d,
-    TextEdgeRepresentation, TextShapeKind, TextSurface, TextTShapeGeometry, TextTopologyVersion,
-    TransferProfile,
+    detect_binary_header, parse_binary, parse_text, periodic_knot_padding, BinaryTopologyVersion,
+    BrepLoss, TextCurve, TextCurve2d, TextEdgeRepresentation, TextOrientation, TextShapeKind,
+    TextSurface, TextTShapeGeometry, TextTopologyVersion, TransferProfile,
 };
 
 const EPS_SAME_POINT: f64 = 1.0e-12;
@@ -858,15 +860,15 @@ pub(crate) fn transfers_recursive_exact_parameter_curve_geometry() {
                 FiniteReal::new(std::f64::consts::PI).unwrap(),
             ],
             basis: super::NestedCurve2d::try_new(crate::TextCurve2d::Circle {
-                center: cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+                center: cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
                     1.0, 2.0,
                 ))
                 .unwrap(),
-                x_axis: cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+                x_axis: cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
                     1.0, 0.0,
                 ))
                 .unwrap(),
-                y_axis: cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+                y_axis: cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
                     0.0, 1.0,
                 ))
                 .unwrap(),
@@ -1061,4 +1063,312 @@ fn sketch_bspline_brep_periodic_count_relation() {
         [-2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     );
     assert!(test_parse_text(input.replace("2 1 3 1 4 1", "2 2 3 1 4 1").as_bytes()).is_err());
+}
+
+fn binary_bspline_curve_bytes(degree: u16, poles: &[[f64; 3]], knots: &[(f64, i32)]) -> Vec<u8> {
+    let mut bytes = vec![7_u8, 0_u8, 0_u8];
+    bytes.extend_from_slice(&degree.to_le_bytes());
+    bytes.extend_from_slice(&i32::try_from(poles.len()).unwrap().to_le_bytes());
+    bytes.extend_from_slice(&i32::try_from(knots.len()).unwrap().to_le_bytes());
+    for pole in poles {
+        for coord in pole {
+            bytes.extend_from_slice(&coord.to_le_bytes());
+        }
+    }
+    for (knot, mult) in knots {
+        bytes.extend_from_slice(&knot.to_le_bytes());
+        bytes.extend_from_slice(&mult.to_le_bytes());
+    }
+    bytes
+}
+
+#[test]
+fn binary_bspline_refuses_knot_multiplicity_above_degree_plus_one() {
+    let bytes = binary_bspline_curve_bytes(
+        2,
+        &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+        &[(0.0, 4), (1.0, 2)],
+    );
+    let mut cursor = BinaryCursor::new(&bytes);
+    let error = read_curve(&mut cursor, 0, 1).expect_err("multiplicity 4 exceeds degree + 1");
+    assert!(matches!(error, CodecError::Malformed(_)), "{error:?}");
+}
+
+#[test]
+fn text_and_binary_bspline_treat_degree_70_alike() {
+    use std::fmt::Write;
+    let poles = (0..71)
+        .map(|i| [f64::from(i), 0.0, 0.0])
+        .collect::<Vec<_>>();
+    let bin = binary_bspline_curve_bytes(70, &poles, &[(0.0, 71), (1.0, 71)]);
+    let mut text = String::from("7 0 0 70 71 2");
+    for pole in &poles {
+        write!(text, " {} {} {}", pole[0], pole[1], pole[2]).unwrap();
+    }
+    text.push_str(" 0 71 1 71");
+    let text_res = read_curve(&mut TextLexer::new(&text), 0, 1);
+    let bin_res = read_curve(&mut BinaryCursor::new(&bin), 0, 1);
+    assert_eq!(
+        text_res.is_ok(),
+        bin_res.is_ok(),
+        "text={text_res:?}, bin={bin_res:?}"
+    );
+}
+
+#[test]
+fn binary_pcurve_with_surplus_knots_drops_only_the_pcurve() {
+    let mut bytes = vec![7_u8, 0_u8, 0_u8];
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(&2_i32.to_le_bytes());
+    let knot_count = 600_000_i32;
+    bytes.extend_from_slice(&knot_count.to_le_bytes());
+    for coord in [0.0_f64, 0.0, 1.0, 0.0] {
+        bytes.extend_from_slice(&coord.to_le_bytes());
+    }
+    for i in 0..knot_count {
+        bytes.extend_from_slice(&f64::from(i).to_le_bytes());
+        bytes.extend_from_slice(&2_i32.to_le_bytes());
+    }
+    let mut cursor = BinaryCursor::new(&bytes);
+    let result = read_curve2d(&mut cursor, 0, 1);
+    assert!(
+        result.is_ok(),
+        "binary pcurve should read like text: {result:?}"
+    );
+}
+
+#[test]
+fn topology_version_try_from_enforces_form_range() {
+    use crate::{BinaryTopologyVersion, TextTopologyVersion};
+    assert_eq!(
+        TextTopologyVersion::try_from(0),
+        Err("text topology_version must be in 1..=3".to_owned())
+    );
+    assert_eq!(
+        TextTopologyVersion::try_from(1),
+        Ok(TextTopologyVersion::V1)
+    );
+    assert_eq!(
+        TextTopologyVersion::try_from(3),
+        Ok(TextTopologyVersion::V3)
+    );
+    assert_eq!(
+        TextTopologyVersion::try_from(4),
+        Err("text topology_version must be in 1..=3".to_owned())
+    );
+    assert_eq!(
+        BinaryTopologyVersion::try_from(0),
+        Err("binary topology_version must be in 1..=4".to_owned())
+    );
+    assert_eq!(
+        BinaryTopologyVersion::try_from(1),
+        Ok(BinaryTopologyVersion::V1)
+    );
+    assert_eq!(
+        BinaryTopologyVersion::try_from(4),
+        Ok(BinaryTopologyVersion::V4)
+    );
+    assert_eq!(
+        BinaryTopologyVersion::try_from(5),
+        Err("binary topology_version must be in 1..=4".to_owned())
+    );
+}
+
+#[test]
+fn text_surface_kind_300_is_not_implemented_like_kind_200() {
+    let res_200 = read_surface(&mut TextLexer::new("200"), 0, 1);
+    let res_300 = read_surface(&mut TextLexer::new("300"), 0, 1);
+    assert!(
+        matches!(res_200, Err(CodecError::NotImplemented(_))),
+        "{res_200:?}"
+    );
+    assert!(
+        matches!(res_300, Err(CodecError::NotImplemented(_))),
+        "{res_300:?}"
+    );
+}
+
+#[test]
+fn periodic_knot_padding_checks_multiplicity_and_endpoints() {
+    let knots = |values: &[f64]| {
+        values
+            .iter()
+            .map(|&v| FiniteReal::new(v).expect("finite knot"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        periodic_knot_padding(&knots(&[0.0, 1.0, 2.0]), 3).expect("valid periodic knots"),
+        3
+    );
+    assert_eq!(
+        periodic_knot_padding(&knots(&[0.0, 0.0, 1.0, 2.0, 2.0]), 3).expect("valid periodic knots"),
+        2
+    );
+    assert!(matches!(
+        periodic_knot_padding(&[], 3),
+        Err(CodecError::Malformed(_))
+    ));
+    assert!(matches!(
+        periodic_knot_padding(&knots(&[0.0, 0.0, 1.0, 1.0]), 1),
+        Err(CodecError::Malformed(_))
+    ));
+    assert!(matches!(
+        periodic_knot_padding(&knots(&[0.0, 0.0, 1.0, 2.0]), 3),
+        Err(CodecError::Malformed(_))
+    ));
+    assert!(matches!(
+        periodic_knot_padding(&knots(&[1.0, 1.0]), 3),
+        Err(CodecError::Malformed(_))
+    ));
+}
+
+#[test]
+fn detect_binary_header_handles_trailing_and_boundary_edges() {
+    assert_eq!(detect_binary_header(b"\n\n"), None);
+    assert_eq!(detect_binary_header(b"  \r\n\t"), None);
+    assert_eq!(detect_binary_header(b"Open CASCADE Topology V4"), Some(4));
+    assert_eq!(
+        detect_binary_header(b"\n  Open CASCADE Topology V1 (comment)"),
+        Some(1)
+    );
+    assert_eq!(
+        detect_binary_header(b"Open CASCADE Topology V4\r\n"),
+        Some(4)
+    );
+    assert_eq!(detect_binary_header(b"Open CASCADE Topology V4X"), None);
+    assert_eq!(detect_binary_header(b"Open CASCADE Topology V0"), None);
+    assert_eq!(detect_binary_header(b"Open CASCADE Topology V5"), None);
+    assert_eq!(detect_binary_header(b"Open CASCADE Topology V/"), None);
+}
+
+#[test]
+fn read_shape_use_rejects_zero_and_out_of_range_offsets() {
+    struct StubSource {
+        oriented: Option<(TextOrientation, usize)>,
+        location: usize,
+    }
+
+    impl StubSource {
+        fn unexpected() -> CodecError {
+            CodecError::Malformed("unexpected stub call".into())
+        }
+    }
+
+    impl RecordSource for StubSource {
+        const FORM: &'static str = "stub";
+
+        fn elements(&mut self, _: &str, _: usize, _: usize) -> Result<usize, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn bounded(&self, _: &str, _: usize, _: usize) -> Result<(), CodecError> {
+            Err(Self::unexpected())
+        }
+        fn real(&mut self, _: &str) -> Result<FiniteReal, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn flag(&mut self, _: &str) -> Result<bool, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn code(&mut self, _: &str) -> Result<u8, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn optional_index(&mut self, _: &str, _: usize) -> Result<usize, CodecError> {
+            Ok(self.location)
+        }
+        fn degree(&mut self, _: &str) -> Result<u32, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn knot(&mut self) -> Result<(FiniteReal, usize), CodecError> {
+            Err(Self::unexpected())
+        }
+        fn location_power(&mut self) -> Result<i64, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn normal(&mut self, _: &str) -> Result<FiniteVector3, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn polygon_marker(&mut self) -> Result<(), CodecError> {
+            Err(Self::unexpected())
+        }
+        fn shape_kind(&mut self) -> Result<TextShapeKind, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn point_representation(&mut self) -> Result<Option<(u8, FiniteReal)>, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn continuity(&mut self) -> Result<String, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn seam_curve(&mut self, _: &str, _: usize) -> Result<(usize, String), CodecError> {
+            Err(Self::unexpected())
+        }
+        fn face_triangulation(&mut self) -> Result<bool, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn shape_flags(&mut self) -> Result<[bool; 7], CodecError> {
+            Err(Self::unexpected())
+        }
+        fn oriented_shape(
+            &mut self,
+            _: usize,
+        ) -> Result<Option<(TextOrientation, usize)>, CodecError> {
+            Ok(self.oriented)
+        }
+    }
+
+    let max_rows = TableRows {
+        tshapes: usize::MAX,
+        ..TableRows::default()
+    };
+    let mut zero_offset = StubSource {
+        oriented: Some((TextOrientation::Forward, 0)),
+        location: 0,
+    };
+    assert!(matches!(
+        read_shape_use(&mut zero_offset, &max_rows),
+        Err(CodecError::Malformed(_))
+    ));
+
+    let mut max_first = StubSource {
+        oriented: Some((TextOrientation::Reversed, 1)),
+        location: 0,
+    };
+    assert_eq!(
+        read_shape_use(&mut max_first, &max_rows)
+            .expect("valid offset at usize::MAX")
+            .expect("present")
+            .shape,
+        usize::MAX
+    );
+
+    let small_rows = TableRows {
+        tshapes: 3,
+        ..TableRows::default()
+    };
+    let mut too_large = StubSource {
+        oriented: Some((TextOrientation::Forward, 4)),
+        location: 0,
+    };
+    assert!(matches!(
+        read_shape_use(&mut too_large, &small_rows),
+        Err(CodecError::Malformed(_))
+    ));
+
+    let mut first = StubSource {
+        oriented: Some((TextOrientation::Forward, 3)),
+        location: 0,
+    };
+    assert_eq!(
+        read_shape_use(&mut first, &small_rows)
+            .expect("valid first shape")
+            .expect("present")
+            .shape,
+        1
+    );
+
+    let mut end = StubSource {
+        oriented: None,
+        location: 0,
+    };
+    assert_eq!(read_shape_use(&mut end, &small_rows).expect("end"), None);
 }

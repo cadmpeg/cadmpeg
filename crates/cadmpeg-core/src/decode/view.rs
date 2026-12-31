@@ -11,6 +11,22 @@ use crate::bytes::{
 use crate::error::resource::SourceLocation;
 use crate::space::SpaceId;
 
+/// A count and its byte length, proven to fit in the unread input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoundedCount {
+    count: usize,
+    byte_len: usize,
+}
+
+fn checked_counted(count: u64, element_size: usize) -> Option<BoundedCount> {
+    if element_size == 0 {
+        return None;
+    }
+    let count = usize::try_from(count).ok()?;
+    let byte_len = count.checked_mul(element_size)?;
+    Some(BoundedCount { count, byte_len })
+}
+
 /// Converts a declared element count into a safe `Vec` capacity.
 ///
 /// Returns `None` unless `count * element_size <= remaining`, i.e. unless
@@ -18,12 +34,7 @@ use crate::space::SpaceId;
 /// `element_size` must be the minimum encoded size of one element and must
 /// be nonzero.
 pub fn bounded_len(count: u64, element_size: usize, remaining: usize) -> Option<usize> {
-    if element_size == 0 {
-        return None;
-    }
-    let count = usize::try_from(count).ok()?;
-    let bytes = count.checked_mul(element_size)?;
-    (bytes <= remaining).then_some(count)
+    bounded_count(count, element_size, remaining).map(BoundedCount::get)
 }
 
 const _: () = assert!(
@@ -121,24 +132,26 @@ pub fn id_from_index(index: usize) -> Option<u32> {
     u32::try_from(index).ok()
 }
 
-/// A count proven to fit in the unread input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BoundedCount(usize);
-
 /// Proves a declared element count could fit in `remaining` unread bytes.
 ///
-/// It applies the rule of [`bounded_len`] and keeps the proof in the type, for
-/// a reader that holds no [`View`]. A reader that holds one calls
-/// [`View::counted`].
+/// It applies the rule of [`bounded_len`] and keeps both the count and the
+/// validated byte length (`count * element_size`) in the type, for a reader
+/// that holds no [`View`]. A reader that holds one calls [`View::counted`].
 #[must_use]
 pub fn bounded_count(count: u64, element_size: usize, remaining: usize) -> Option<BoundedCount> {
-    bounded_len(count, element_size, remaining).map(BoundedCount)
+    let counted = checked_counted(count, element_size)?;
+    (counted.byte_len <= remaining).then_some(counted)
 }
 
 impl BoundedCount {
     /// Returns the proven element count.
-    pub fn get(self) -> usize {
-        self.0
+    pub const fn get(self) -> usize {
+        self.count
+    }
+
+    /// Returns the proven total byte length (`count * element_size`).
+    pub const fn byte_len(self) -> usize {
+        self.byte_len
     }
 }
 
@@ -327,6 +340,16 @@ impl<'a> View<'a> {
         })
     }
 
+    /// Returns an exactly contained child window starting at absolute offset
+    /// `start` with length `len`.
+    ///
+    /// Refuses when `start + len` overflows `usize`, when `start` is below
+    /// [`View::start`], or when the end exceeds [`View::end`].
+    pub fn child_len(self, start: usize, len: usize) -> Option<View<'a>> {
+        let end = start.checked_add(len)?;
+        self.child(start, end)
+    }
+
     fn take_child(&mut self, count: usize) -> Option<View<'a>> {
         let start = self.position();
         let window = self.take(count)?;
@@ -342,6 +365,58 @@ impl<'a> View<'a> {
     /// Proves a declared element count could fit in the unread bytes.
     pub fn counted(self, count: u64, min_element_size: usize) -> Option<BoundedCount> {
         bounded_count(count, min_element_size, self.remaining())
+    }
+
+    /// Takes `count` elements of `element_size` bytes each, advancing only on
+    /// success.
+    ///
+    /// Uses [`View::counted`] to validate that `element_size` is nonzero and
+    /// that `count * element_size` fits in both `usize` and the unread bytes,
+    /// then consumes the proven [`BoundedCount::byte_len`] without
+    /// recomputing the multiplication. Returns `(count, bytes)`.
+    pub fn take_counted(&mut self, count: u64, element_size: usize) -> Option<(usize, &'a [u8])> {
+        let counted = self.counted(count, element_size)?;
+        let bytes = self.take(counted.byte_len())?;
+        Some((counted.get(), bytes))
+    }
+
+    /// Takes `count` elements of `element_size` bytes each as a bounded child
+    /// window, advancing only on success.
+    ///
+    /// Uses [`View::counted`] to validate that `element_size` is nonzero and
+    /// that `count * element_size` fits in both `usize` and the unread bytes,
+    /// then consumes the proven [`BoundedCount::byte_len`] without
+    /// recomputing the multiplication. Returns `(count, child)`.
+    pub fn take_counted_child(
+        &mut self,
+        count: u64,
+        element_size: usize,
+    ) -> Option<(usize, View<'a>)> {
+        let counted = self.counted(count, element_size)?;
+        let child = self.take_child(counted.byte_len())?;
+        Some((counted.get(), child))
+    }
+
+    /// Takes `count` elements of `element_size` bytes each as a bounded child
+    /// window, or returns a classified [`ParseError`] without moving `self`.
+    ///
+    /// Returns [`ParseErrorKind::InvalidValue`] when `element_size` is zero,
+    /// when `count` does not fit `usize`, or when `count * element_size`
+    /// overflows `usize`. Returns [`ParseErrorKind::UnexpectedEof`] with
+    /// `needed = count * element_size` when the computed byte length fits
+    /// `usize` but exceeds [`View::remaining`].
+    pub fn req_take_counted_child(
+        &mut self,
+        count: u64,
+        element_size: usize,
+    ) -> Result<(usize, View<'a>), ParseError> {
+        let counted = checked_counted(count, element_size).ok_or_else(|| ParseError {
+            location: self.location(),
+            kind: ParseErrorKind::InvalidValue,
+            operation: "counted_read",
+        })?;
+        let child = self.req_take_child(counted.byte_len())?;
+        Ok((counted.get(), child))
     }
 
     fn eof(self, needed: u64) -> ParseError {
@@ -380,6 +455,33 @@ impl<'a> View<'a> {
     pub fn req_u8(&mut self) -> Result<u8, ParseError> {
         self.required(1, View::u8)
     }
+
+    /// Reads an unsigned LEB128 integer of at most 64 bits (seven bits per
+    /// byte, least-significant group first, bit 7 continuing). Refuses an
+    /// eleventh byte or a tenth byte above `1`.
+    pub fn req_uleb128(&mut self) -> Result<u64, ParseError> {
+        let location = self.location();
+        let mut value = 0_u64;
+        for shift in [0_u32, 7, 14, 21, 28, 35, 42, 49, 56, 63] {
+            let byte = self.req_u8()?;
+            if shift == 63 && byte > 1 {
+                return Err(ParseError {
+                    location,
+                    kind: ParseErrorKind::InvalidValue,
+                    operation: "uleb128",
+                });
+            }
+            value |= u64::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return Ok(value);
+            }
+        }
+        Err(ParseError {
+            location,
+            kind: ParseErrorKind::InvalidValue,
+            operation: "uleb128",
+        })
+    }
 }
 
 const fn decode_i16_le(bytes: [u8; 2]) -> i16 {
@@ -400,6 +502,16 @@ const fn decode_i64_le(bytes: [u8; 8]) -> i64 {
 const fn decode_i16_be(bytes: [u8; 2]) -> i16 {
     // endian-exception: reconstructed-scalar
     i16::from_be_bytes(bytes)
+}
+
+const fn decode_i32_be(bytes: [u8; 4]) -> i32 {
+    // endian-exception: reconstructed-scalar
+    i32::from_be_bytes(bytes)
+}
+
+const fn decode_i64_be(bytes: [u8; 8]) -> i64 {
+    // endian-exception: reconstructed-scalar
+    i64::from_be_bytes(bytes)
 }
 
 macro_rules! view_readers {
@@ -447,7 +559,9 @@ view_readers!(
     (u16_be, [], u16_be_at, u16, assemble_u16_be, 2),
     (i16_be, [], i16_be_at, i16, decode_i16_be, 2),
     (u32_be, [req_u32_be], u32_be_at, u32, assemble_u32_be, 4),
+    (i32_be, [], i32_be_at, i32, decode_i32_be, 4),
     (u64_be, [], u64_be_at, u64, assemble_u64_be, 8),
+    (i64_be, [], i64_be_at, i64, decode_i64_be, 8),
     (f32_be, [req_f32_be], f32_be_at, f32, assemble_f32_be, 4),
     (f64_be, [], f64_be_at, f64, assemble_f64_be, 8),
 );
@@ -489,8 +603,8 @@ impl View<'_> {
 #[cfg(test)]
 mod tests {
     use super::{
-        bounded_count, id_from_index, index_from_u32, u64_from_index, BoundedCount, ParseError,
-        ParseErrorKind, SourceLocation, View,
+        bounded_count, id_from_index, index_from_u32, u64_from_index, ParseError, ParseErrorKind,
+        SourceLocation, View,
     };
     use crate::space::SpaceId;
 
@@ -504,11 +618,128 @@ mod tests {
 
     #[test]
     fn bounded_count_admits_only_counts_that_fit_the_remaining_bytes() {
-        assert_eq!(bounded_count(10, 4, 40).map(BoundedCount::get), Some(10));
-        assert_eq!(bounded_count(0, 4, 0).map(BoundedCount::get), Some(0));
+        let exact = bounded_count(10, 4, 40).expect("exact fit");
+        assert_eq!(exact.get(), 10);
+        assert_eq!(exact.byte_len(), 40);
+        let zero = bounded_count(0, 4, 0).expect("zero count");
+        assert_eq!(zero.get(), 0);
+        assert_eq!(zero.byte_len(), 0);
         assert_eq!(bounded_count(11, 4, 40), None);
         assert_eq!(bounded_count(1, 0, 40), None);
         assert_eq!(bounded_count(u64::MAX, 20, usize::MAX), None);
+    }
+
+    #[test]
+    fn child_len_bounds_length_and_refuses_overflow() {
+        let payload = [1u8, 2, 3, 4, 5, 6, 7, 8];
+        let view = View::over_space(&payload, SpaceId::ROOT)
+            .child(2, 7)
+            .expect("contained child");
+        assert_eq!(view.child_len(3, 3).map(View::window), payload.get(3..6));
+        assert_eq!(view.child_len(2, 0).map(bounds), Some((2, 2, 2, 0)));
+        assert_eq!(view.child_len(1, 3).map(bounds), None);
+        assert_eq!(view.child_len(5, 3).map(bounds), None);
+        assert_eq!(view.child_len(usize::MAX, 1).map(bounds), None);
+        assert_eq!(view.child_len(3, usize::MAX).map(bounds), None);
+    }
+
+    #[test]
+    fn take_counted_helpers_preserve_count_bytes_and_cursor_on_refusal() {
+        let payload = [1u8, 2, 3, 4, 5, 6, 7, 8, 9];
+        let mut view = View::over_space(&payload, SpaceId::ROOT);
+        assert_eq!(view.skip(1), Some(()));
+        assert_eq!(
+            view.take_counted(2, 3),
+            Some((2, payload.get(1..7).expect("fixture range")))
+        );
+        assert_eq!(view.position(), 7);
+        assert_eq!(view.take_counted(1, 3), None);
+        assert_eq!(view.position(), 7);
+        assert_eq!(view.take_counted(1, 0), None);
+        assert_eq!(view.take_counted(u64::MAX, 2), None);
+        assert_eq!(view.position(), 7);
+        assert_eq!(view.take_counted(0, 3), Some((0, &[][..])));
+        assert_eq!(view.position(), 7);
+
+        let mut child_view = View::over_space(&payload, SpaceId::ROOT);
+        assert_eq!(child_view.skip(2), Some(()));
+        let (count, child) = child_view.take_counted_child(2, 3).expect("counted child");
+        assert_eq!(count, 2);
+        assert_eq!(bounds(child), (2, 8, 2, 6));
+        assert_eq!(child.window(), payload.get(2..8).expect("fixture range"));
+        assert_eq!(child_view.position(), 8);
+        assert_eq!(
+            child_view.take_counted_child(1, 2).map(|(_, v)| bounds(v)),
+            None
+        );
+        assert_eq!(child_view.position(), 8);
+        assert_eq!(
+            child_view.take_counted_child(1, 0).map(|(_, v)| bounds(v)),
+            None
+        );
+        assert_eq!(
+            child_view
+                .take_counted_child(u64::MAX, 2)
+                .map(|(_, v)| bounds(v)),
+            None
+        );
+        assert_eq!(child_view.position(), 8);
+    }
+
+    #[test]
+    fn req_take_counted_child_classifies_invalid_and_eof_without_moving() {
+        let payload = [10u8, 20, 30, 40, 50, 60];
+        let mut view = View::over_space(&payload, SpaceId::ROOT);
+        assert_eq!(view.skip(1), Some(()));
+        assert_eq!(
+            view.req_take_counted_child(1, 0).map(|(_, v)| bounds(v)),
+            Err(ParseError {
+                location: SourceLocation {
+                    space: SpaceId::ROOT,
+                    offset: 1,
+                },
+                kind: ParseErrorKind::InvalidValue,
+                operation: "counted_read",
+            })
+        );
+        assert_eq!(view.position(), 1);
+        assert_eq!(
+            view.req_take_counted_child(u64::MAX, 2)
+                .map(|(_, v)| bounds(v)),
+            Err(ParseError {
+                location: SourceLocation {
+                    space: SpaceId::ROOT,
+                    offset: 1,
+                },
+                kind: ParseErrorKind::InvalidValue,
+                operation: "counted_read",
+            })
+        );
+        assert_eq!(view.position(), 1);
+        assert_eq!(
+            view.req_take_counted_child(3, 2).map(|(_, v)| bounds(v)),
+            Err(ParseError {
+                location: SourceLocation {
+                    space: SpaceId::ROOT,
+                    offset: 1,
+                },
+                kind: ParseErrorKind::UnexpectedEof { needed: 6 },
+                operation: "required_read",
+            })
+        );
+        assert_eq!(view.position(), 1);
+        let (count, child) = view
+            .req_take_counted_child(2, 2)
+            .expect("valid counted read");
+        assert_eq!(count, 2);
+        assert_eq!(bounds(child), (1, 5, 1, 4));
+        assert_eq!(view.position(), 5);
+        assert_eq!(
+            view.req_take_counted_child(0, 4)
+                .map(|(n, v)| (n, bounds(v))),
+            Ok((0, (5, 5, 5, 0)))
+        );
+        assert_eq!(view.position(), 5);
     }
 
     #[test]
@@ -695,5 +926,33 @@ mod tests {
         assert_eq!(view.u16_be(), Some(0x0304));
         assert_eq!(view.i16_be(), Some(-5));
         assert_eq!(view.f32_le(), Some(1.5));
+    }
+
+    #[test]
+    fn req_uleb128_reads_values_and_refuses_overflow() {
+        let read = |bytes: &[u8]| View::over_space(bytes, SpaceId::ROOT).req_uleb128();
+        assert_eq!(read(&[0x00]).unwrap(), 0);
+        assert_eq!(read(&[0x7f]).unwrap(), 127);
+        assert_eq!(read(&[0x80, 0x01]).unwrap(), 128);
+        assert_eq!(
+            read(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]).unwrap(),
+            u64::MAX
+        );
+        assert_eq!(
+            read(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02])
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::InvalidValue
+        );
+        assert_eq!(
+            read(&[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00])
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::InvalidValue
+        );
+        assert!(matches!(
+            read(&[0x80]).unwrap_err().kind,
+            ParseErrorKind::UnexpectedEof { needed: 1 }
+        ));
     }
 }

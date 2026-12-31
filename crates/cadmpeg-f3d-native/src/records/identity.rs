@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record primitives every design-record family states: entity identity, located values, counted runs and the shared affine transform.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::bytes::{local_reference_len, local_reference_target, reference_run};
+use crate::bytes::{local_reference_len, local_reference_target, reference_run, take_reference};
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
 use serde::{Deserialize, Deserializer, Serialize};
 pub(super) const IDENTITY_MATRIX: [[f64; 4]; 4] = [
@@ -24,19 +27,43 @@ pub struct DesignSecondaryIdentity<Id> {
     pub curve_identity: Option<Id>,
 }
 
+pub(super) fn paired_optional<A, B>(
+    first: Option<A>,
+    second: Option<B>,
+    err: impl FnOnce() -> String,
+) -> Result<Option<(A, Option<B>)>, String> {
+    match (first, second) {
+        (Some(first), second) => Ok(Some((first, second))),
+        (None, None) => Ok(None),
+        (None, Some(_)) => Err(err()),
+    }
+}
+
+pub(super) fn parse_u64_suffix(text: &str, sep: char, err: &'static str) -> Result<u64, String> {
+    text.rsplit_once(sep)
+        .and_then(|(_, suffix)| suffix.parse::<u64>().ok())
+        .ok_or_else(|| err.to_owned())
+}
+
+pub(super) fn validate_display_name(name: &str) -> bool {
+    let units = name.encode_utf16().count();
+    !name.trim().is_empty() && (1..=256).contains(&units) && !name.chars().any(char::is_control)
+}
+
 impl<Id> DesignSecondaryIdentity<Id> {
     pub(super) fn from_wire(
         identity: Option<Id>,
         curve_identity: Option<Id>,
     ) -> Result<Option<Self>, String> {
-        match (identity, curve_identity) {
-            (Some(identity), curve_identity) => Ok(Some(Self {
+        paired_optional(identity, curve_identity, || {
+            "curve_secondary_identity requires secondary_identity".into()
+        })
+        .map(|pair| {
+            pair.map(|(identity, curve_identity)| Self {
                 identity,
                 curve_identity,
-            })),
-            (None, None) => Ok(None),
-            (None, Some(_)) => Err("curve_secondary_identity requires secondary_identity".into()),
-        }
+            })
+        })
     }
 }
 
@@ -50,12 +77,7 @@ impl TryFrom<String> for DesignEntityId {
     type Error = String;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        let (_, suffix) = value
-            .rsplit_once('_')
-            .ok_or("entity_id requires a decimal suffix")?;
-        let suffix = suffix
-            .parse::<u64>()
-            .map_err(|_| "entity_id requires a decimal u64 suffix")?;
+        let suffix = parse_u64_suffix(&value, '_', "entity_id requires a decimal u64 suffix")?;
         Ok(Self {
             text: value,
             suffix,
@@ -101,7 +123,11 @@ pub fn located_references(view: &mut View<'_>, typed: bool) -> Option<Vec<Locate
         .map(|(ordinal, entry)| {
             Some(Located {
                 value: local_reference_target(entry, 0, typed)?,
-                offset: u64_from_index(first + ordinal * width + 1),
+                offset: u64_from_index(
+                    first
+                        .checked_add(ordinal.checked_mul(width)?)?
+                        .checked_add(1)?,
+                ),
             })
         })
         .collect()
@@ -193,7 +219,7 @@ impl<T, O> ReferenceRun<T, O> {
         Some(
             self.values()
                 .skip(range.start)
-                .take(range.end - range.start),
+                .take(range.end.abs_diff(range.start)),
         )
     }
 
@@ -259,17 +285,6 @@ impl<T, O> ReferenceRun<T, O> {
                 .collect(),
         ))
     }
-
-    #[cfg(test)]
-    pub(super) fn into_wire(self) -> (Vec<T>, Vec<O>) {
-        match self.0 {
-            ReferenceRunData::Unlocated(values) => (values, Vec::new()),
-            ReferenceRunData::Located(values) => values
-                .into_iter()
-                .map(|row| (row.value, row.offset))
-                .unzip(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -282,11 +297,6 @@ impl<T> NonEmptyVec<T> {
 
     pub(super) fn as_slice(&self) -> &[T] {
         &self.0
-    }
-
-    #[cfg(test)]
-    pub(super) fn into_vec(self) -> Vec<T> {
-        self.0
     }
 }
 
@@ -313,7 +323,7 @@ impl NonEmptyByteSpan {
     }
 
     pub(super) fn byte_len(&self) -> u64 {
-        self.end - self.start
+        self.end.abs_diff(self.start)
     }
 }
 
@@ -330,9 +340,9 @@ impl<T> RecordedValue<T> {
         field: &str,
     ) -> Result<Option<Self>, String> {
         match (value, offset) {
+            (None, None) => Ok(None),
             (Some(value), Some(offset)) => Ok(Some(Self { value, offset })),
             (Some(_), None) => Err(format!("{field} requires {field}_offset")),
-            (None, None) => Ok(None),
             (None, Some(_)) => Err(format!("{field}_offset requires {field}")),
         }
     }
@@ -364,22 +374,13 @@ impl<T: Copy> MaybeRecordedValue<T> {
         offset: Option<u64>,
         field: &str,
     ) -> Result<Option<Self>, String> {
-        match (value, offset) {
-            (Some(value), Some(offset)) => Ok(Some(Self::Located(RecordedValue { value, offset }))),
-            (Some(value), None) => Ok(Some(Self::Unlocated(value))),
-            (None, None) => Ok(None),
-            (None, Some(_)) => Err(format!("{field}_offset requires {field}")),
-        }
+        paired_optional(value, offset, || format!("{field}_offset requires {field}")).map(|pair| {
+            pair.map(|(value, offset)| match offset {
+                Some(offset) => Self::Located(RecordedValue { value, offset }),
+                None => Self::Unlocated(value),
+            })
+        })
     }
-}
-
-#[cfg(test)]
-#[allow(clippy::ref_option)]
-pub(super) fn serialize_absent_u64_offset<S: serde::Serializer>(
-    value: &Option<u64>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.serialize_u64(value.unwrap_or(0))
 }
 
 pub(super) fn deserialize_absent_u64_offset<'de, D: Deserializer<'de>>(
@@ -400,6 +401,9 @@ pub fn is_chainable(rows: &[[f64; 4]; 4]) -> bool {
         .all(|row| row[3].abs() <= LARGEST_CHAINED_TRANSLATION)
 }
 
+/// The largest deviation of a stored placement from a rigid one.
+pub(super) const EPS_PLACEMENT_RIGID: f64 = 1.0e-8;
+
 /// A finite, invertible row-major affine placement.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "[[f64; 4]; 4]", into = "[[f64; 4]; 4]")]
@@ -419,6 +423,27 @@ impl DesignAffineTransform {
             .ok_or_else(|| "transform must be finite, affine and invertible".into())
     }
 
+    /// The placement with another translation.
+    pub(super) fn with_translation(self, translation: [FiniteReal; 3]) -> Self {
+        let mut rows = self.0;
+        for (row, value) in rows.iter_mut().zip(translation) {
+            row[3] = value.get();
+        }
+        Self(rows)
+    }
+
+    pub(super) fn try_from_checked(
+        rows: [[f64; 4]; 4],
+        admit: impl FnOnce(Transform) -> bool,
+        message: &'static str,
+    ) -> Result<Self, &'static str> {
+        let map = Transform::from_matrix(rows).ok_or(message)?;
+        if !admit(map) {
+            return Err(message);
+        }
+        Ok(Self(rows))
+    }
+
     pub(super) fn chained(self) -> Result<Self, String> {
         is_chainable(&self.0)
             .then_some(self)
@@ -426,13 +451,18 @@ impl DesignAffineTransform {
     }
 }
 
-/// Refuses a transform that has no stored matrix and is not the identity, bit
-/// by bit.
-pub(super) fn require_identity_rows(rows: &[[f64; 4]; 4]) -> Result<(), String> {
+/// Whether `rows` equals the 4x4 identity matrix bit for bit.
+pub(super) fn is_identity_rows(rows: &[[f64; 4]; 4]) -> bool {
     rows.iter()
         .flatten()
         .zip(IDENTITY_MATRIX.iter().flatten())
         .all(|(value, identity)| value.to_bits() == identity.to_bits())
+}
+
+/// Refuses a transform that has no stored matrix and is not the identity, bit
+/// by bit.
+pub(super) fn require_identity_rows(rows: &[[f64; 4]; 4]) -> Result<(), String> {
+    is_identity_rows(rows)
         .then_some(())
         .ok_or_else(|| "transform must be identity when transform_offset is absent".into())
 }
@@ -529,5 +559,81 @@ impl NativeRecordId {
 
     pub(super) fn stream(&self) -> &str {
         &self.text[..self.stream_end]
+    }
+}
+
+/// A serialized Design reference together with its byte offset in the stream.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    try_from = "EncodedDesignReferenceWire",
+    into = "EncodedDesignReferenceWire"
+)]
+pub struct EncodedDesignReference {
+    pub offset: u64,
+    encoding: NativeBytes<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EncodedDesignReferenceWire {
+    offset: u64,
+    encoding: NativeBytes<Vec<u8>>,
+}
+
+impl EncodedDesignReference {
+    pub fn null() -> Self {
+        Self {
+            offset: 0,
+            encoding: vec![0].into(),
+        }
+    }
+
+    pub fn new(offset: u64, encoding: Vec<u8>) -> Result<Self, String> {
+        let mut cursor = 0;
+        if take_reference(&encoding, &mut cursor).is_none() || cursor != encoding.len() {
+            return Err("encoded reference requires one complete Design reference".into());
+        }
+        Ok(Self {
+            offset,
+            encoding: encoding.into(),
+        })
+    }
+
+    pub fn is_null(&self) -> bool {
+        self.encoding.as_slice() == [0]
+    }
+
+    pub fn local_target(&self) -> Option<u64> {
+        take_reference(&self.encoding, &mut 0)?
+            .local()
+            .map(|value| value.0)
+    }
+
+    pub fn target(&self) -> Option<u64> {
+        take_reference(self.encoding.as_ref(), &mut 0).and_then(|reference| reference.target())
+    }
+
+    pub(super) fn byte_len(&self) -> u64 {
+        u64_from_index(self.encoding.len())
+    }
+
+    pub(super) fn end(&self) -> Option<u64> {
+        self.offset.checked_add(self.byte_len())
+    }
+}
+
+impl TryFrom<EncodedDesignReferenceWire> for EncodedDesignReference {
+    type Error = String;
+    fn try_from(value: EncodedDesignReferenceWire) -> Result<Self, Self::Error> {
+        Self::new(value.offset, value.encoding.into_inner())
+    }
+}
+
+impl From<EncodedDesignReference> for EncodedDesignReferenceWire {
+    fn from(value: EncodedDesignReference) -> Self {
+        Self {
+            offset: value.offset,
+            encoding: value.encoding,
+        }
     }
 }

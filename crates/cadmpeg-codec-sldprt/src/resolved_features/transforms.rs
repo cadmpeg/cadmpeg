@@ -1,6 +1,8 @@
 //! Marker-to-sketch transform selection.
 
-use super::grid::{located, quantize, GridCoordinate, GridPoint};
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use super::grid::{located, native_cell, quantize, GridCoordinate, GridPoint};
 use crate::frame::Frame;
 use crate::sole::sole;
 
@@ -78,19 +80,24 @@ impl MarkerTransform {
         match self.axes {
             Axes::Affine([uu, uv, vu, vv]) => {
                 const SCALE: i128 = 1_000_000_000_000;
-                let u = i128::from(uu) * i128::from(point.0) + i128::from(uv) * i128::from(point.1);
-                let v = i128::from(vu) * i128::from(point.0) + i128::from(vv) * i128::from(point.1);
+                const HALF_SCALE: i128 = SCALE / 2;
+                let u = i128::from(uu)
+                    .checked_mul(i128::from(point.0))?
+                    .checked_add(i128::from(uv).checked_mul(i128::from(point.1))?)?;
+                let v = i128::from(vu)
+                    .checked_mul(i128::from(point.0))?
+                    .checked_add(i128::from(vv).checked_mul(i128::from(point.1))?)?;
                 let rounded = |value: i128| {
-                    let adjustment = if value < 0 { -(SCALE / 2) } else { SCALE / 2 };
-                    i64::try_from((value + adjustment) / SCALE).ok()
+                    let adjustment = if value < 0 { -HALF_SCALE } else { HALF_SCALE };
+                    i64::try_from(value.checked_add(adjustment)? / SCALE).ok()
                 };
                 Some((rounded(u)?, rounded(v)?))
             }
             Axes::Aligned { swap, u, v } => {
                 let point = if swap { (point.1, point.0) } else { point };
                 Some((
-                    i64::try_from(i128::from(point.0) * i128::from(u.value())).ok()?,
-                    i64::try_from(i128::from(point.1) * i128::from(v.value())).ok()?,
+                    i64::try_from(i128::from(point.0).checked_mul(i128::from(u.value()))?).ok()?,
+                    i64::try_from(i128::from(point.1).checked_mul(i128::from(v.value()))?).ok()?,
                 ))
             }
         }
@@ -109,6 +116,11 @@ impl MarkerTransform {
         located(self.apply(cell)?)
     }
 
+    /// Where the transform places a point stated in metres, in millimetres.
+    pub(super) fn place_native(self, position: [f64; 2]) -> Option<Point2> {
+        self.place(native_cell(position))
+    }
+
     pub(super) fn profile_axis_for_native(self, native_axis: usize) -> Option<ProfileAxis> {
         let native_axis = match native_axis {
             0 => ProfileAxis::U,
@@ -117,14 +129,14 @@ impl MarkerTransform {
         };
         match self.axes {
             Axes::Affine([uu, uv, vu, vv]) => {
-                const SCALE: i64 = 1_000_000_000_000;
+                const SCALE: u64 = 1_000_000_000_000;
                 let (u, v) = match native_axis {
                     ProfileAxis::U => (uu, vu),
                     ProfileAxis::V => (uv, vv),
                 };
                 match (u, v) {
-                    (u, 0) if u.abs() == SCALE => Some(ProfileAxis::U),
-                    (0, v) if v.abs() == SCALE => Some(ProfileAxis::V),
+                    (u, 0) if u.unsigned_abs() == SCALE => Some(ProfileAxis::U),
+                    (0, v) if v.unsigned_abs() == SCALE => Some(ProfileAxis::V),
                     _ => None,
                 }
             }
@@ -505,23 +517,7 @@ fn unique_marker_transform(
                     },
                     translation: (0, 0),
                 };
-                let transformed = marker_points
-                    .iter()
-                    .filter_map(|point| transform.apply_axes(*point))
-                    .collect::<HashSet<_>>();
-                let mut translations = HashMap::<(i64, i64), usize>::new();
-                for marker in &transformed {
-                    for locus in locus_points {
-                        let Some(translation) = locus
-                            .0
-                            .checked_sub(marker.0)
-                            .zip(locus.1.checked_sub(marker.1))
-                        else {
-                            continue;
-                        };
-                        *translations.entry(translation).or_default() += 1;
-                    }
-                }
+                let translations = translation_counts(transform, marker_points, locus_points);
                 scored.extend(translations.into_iter().map(|(translation, count)| {
                     (
                         MarkerTransform {
@@ -586,30 +582,18 @@ where
                 else {
                     continue;
                 };
-                *translations.entry(translation).or_default() += 1;
+                let count: &mut usize = translations.entry(translation).or_default();
+                if let Some(next) = count.checked_add(1) {
+                    *count = next;
+                }
             }
         }
     };
-    let identity = MarkerTransform {
-        axes: Axes::Aligned {
-            swap: false,
-            u: Sign::Positive,
-            v: Sign::Positive,
-        },
-        translation: (0, 0),
-    };
-    score(identity, &mut translations);
-    if let Some(transform) = unique_scored_transform(identity, &translations) {
-        return vec![transform];
-    }
     let mut candidates = Vec::new();
     let mut maximum = 2;
     for swap in [false, true] {
         for u_sign in [Sign::Negative, Sign::Positive] {
             for v_sign in [Sign::Negative, Sign::Positive] {
-                if !swap && u_sign == Sign::Positive && v_sign == Sign::Positive {
-                    continue;
-                }
                 let axes = MarkerTransform {
                     axes: Axes::Aligned {
                         swap,
@@ -633,14 +617,22 @@ where
                         ..axes
                     });
                 }
-                if candidates.len() > start + 1 {
+                if start
+                    .checked_add(1_usize)
+                    .is_some_and(|min_len| candidates.len() > min_len)
+                {
                     let sort_from = start.min(candidates.len());
                     candidates[sort_from..].sort_unstable_by_key(|t| t.translation);
                 }
             }
         }
     }
-    if candidates.len() > 1
+    let distinct_axes = candidates
+        .iter()
+        .enumerate()
+        .all(|(i, a)| candidates[..i].iter().all(|b| b.axes != a.axes));
+    if distinct_axes
+        && candidates.len() > 1
         && candidates
             .iter()
             .any(|transform| transform.translation == (0, 0))
@@ -650,6 +642,33 @@ where
     candidates
 }
 
+#[cfg(test)]
+fn translation_counts(
+    transform: MarkerTransform,
+    marker_points: &HashSet<(i64, i64)>,
+    locus_points: &HashSet<(i64, i64)>,
+) -> HashMap<(i64, i64), usize, FastBuildHasher> {
+    let transformed = marker_points
+        .iter()
+        .filter_map(|point| transform.apply_axes(*point))
+        .collect::<HashSet<_>>();
+    let mut translations = HashMap::<(i64, i64), usize, FastBuildHasher>::default();
+    for marker in &transformed {
+        for locus in locus_points {
+            let Some(translation) = locus
+                .0
+                .checked_sub(marker.0)
+                .zip(locus.1.checked_sub(marker.1))
+            else {
+                continue;
+            };
+            *translations.entry(translation).or_default() += 1;
+        }
+    }
+    translations
+}
+
+#[cfg(test)]
 fn unique_scored_transform(
     axes: MarkerTransform,
     translations: &HashMap<(i64, i64), usize, FastBuildHasher>,
@@ -676,23 +695,7 @@ fn unique_transform_translation(
     marker_points: &HashSet<(i64, i64)>,
     locus_points: &HashSet<(i64, i64)>,
 ) -> Option<MarkerTransform> {
-    let transformed = marker_points
-        .iter()
-        .filter_map(|point| transform.apply_axes(*point))
-        .collect::<HashSet<_>>();
-    let mut translations = HashMap::<(i64, i64), usize, FastBuildHasher>::default();
-    for marker in &transformed {
-        for locus in locus_points {
-            let Some(translation) = locus
-                .0
-                .checked_sub(marker.0)
-                .zip(locus.1.checked_sub(marker.1))
-            else {
-                continue;
-            };
-            *translations.entry(translation).or_default() += 1;
-        }
-    }
+    let translations = translation_counts(transform, marker_points, locus_points);
     unique_scored_transform(transform, &translations)
 }
 
@@ -745,11 +748,10 @@ pub(super) fn marker_entities<'a>(
         filter,
         visited: HashSet::new(),
         settled: HashMap::new(),
-        remaining: MARKER_ENTITY_WALK_EXPANSIONS,
-        exhausted: false,
+        budget: cadmpeg_core::decode::WorkBudget::new(MARKER_ENTITY_WALK_EXPANSIONS),
     };
     let found = walk.entities(marker_id)?.entities;
-    if walk.exhausted {
+    if walk.budget.exhausted() {
         return Ok(Vec::new());
     }
     let mut result = found.into_iter().cloned().collect::<Vec<_>>();
@@ -773,8 +775,7 @@ struct MarkerEntityWalk<'a, 'loci, 'm, 'f, 'c> {
     filter: MarkerEntityFilter<'f>,
     visited: HashSet<&'a str>,
     settled: HashMap<&'a str, HashSet<&'loci SketchEntityId>>,
-    remaining: usize,
-    exhausted: bool,
+    budget: cadmpeg_core::decode::WorkBudget,
 }
 
 impl<'a, 'loci> MarkerEntityWalk<'a, 'loci, '_, '_, '_> {
@@ -818,14 +819,18 @@ impl<'a, 'loci> MarkerEntityWalk<'a, 'loci, '_, '_, '_> {
                 cut_by_path: false,
             });
         }
-        self.exhausted |= self.remaining == 0;
-        if self.exhausted || !self.visited.insert(marker_id) {
+        if self.budget.exhausted() || !self.visited.insert(marker_id) {
             return Ok(MarkerEntities {
                 entities: HashSet::new(),
                 cut_by_path: true,
             });
         }
-        self.remaining -= 1;
+        if !self.budget.charge() {
+            return Ok(MarkerEntities {
+                entities: HashSet::new(),
+                cut_by_path: true,
+            });
+        }
         let result = self.linked_entities(marker_id, direct);
         self.visited.remove(marker_id);
         let result = result?;
@@ -881,6 +886,21 @@ impl<'a, 'loci> MarkerEntityWalk<'a, 'loci, '_, '_, '_> {
 pub(super) fn sort_marker_entity_ids(entities: &mut Vec<SketchEntityId>) {
     entities.sort_unstable_by(Ord::cmp);
     entities.dedup();
+}
+
+#[cfg(test)]
+mod profile_axis_tests {
+    use super::{Axes, MarkerTransform};
+
+    #[test]
+    fn profile_axis_for_native_rejects_i64_min_without_panicking() {
+        let transform = MarkerTransform {
+            axes: Axes::Affine([i64::MIN, 0, 0, i64::MIN]),
+            translation: (0, 0),
+        };
+        assert_eq!(transform.profile_axis_for_native(0), None);
+        assert_eq!(transform.profile_axis_for_native(1), None);
+    }
 }
 
 #[cfg(test)]

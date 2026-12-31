@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Targets proved from body entries, body records and ordered feature effects.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::body_count::{single_body_before, BodyEffect};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
@@ -10,9 +12,12 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::body_records::{BodyRecords, DesignBody, RecordedBody};
-use crate::feature_list::{feature_id, Kind, Listed, EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
+use crate::feature_list::{
+    feature_id, feature_indices, Kind, Listed, EXTRUDE_FUNCTION, INTERSECTION_FUNCTION,
+};
 use crate::loss::SolidEdgeLossCode;
 
+pub(crate) mod recorded;
 pub(crate) mod unrecorded;
 
 pub(crate) fn project(
@@ -29,6 +34,7 @@ pub(crate) fn project(
         vec![false; listed.len()]
     };
     let record = record.filter(|record| one_design_body && holds_one_body(listed, record));
+    let features = feature_indices(&ir.design.features);
     let mut assumed = 0_usize;
     for (position, (entry, single)) in listed.iter().zip(proved).enumerate() {
         let recorded = !single
@@ -42,15 +48,10 @@ pub(crate) fn project(
         if !(single || recorded || copied.is_some()) || entry.suppressed.is_none() {
             continue;
         }
-        let Some(feature) = ir
-            .design
-            .features
-            .iter_mut()
-            .find(|f| f.id == feature_id(entry.object))
-        else {
+        let Some(&index) = features.get(&feature_id(entry.object)) else {
             continue;
         };
-        if let Some(targets) = targets_of(&mut feature.definition.operation) {
+        if let Some(targets) = targets_of(&mut ir.design.features[index].definition.operation) {
             if let Some(copied) = copied {
                 *targets = Some(copied);
                 losses.push(SolidEdgeLossCode::FeatureBooleanTargetAssumed.note(
@@ -58,7 +59,11 @@ pub(crate) fn project(
                 ).with_entity(feature_id(entry.object).to_string()));
             } else {
                 *targets = Some(Targets::All);
-                assumed += usize::from(recorded);
+                if recorded {
+                    if let Some(next) = assumed.checked_add(1) {
+                        assumed = next;
+                    }
+                }
             }
         }
     }
@@ -111,11 +116,13 @@ fn targets_of(operation: &mut FeatureOperation) -> Option<&mut Option<Targets>> 
 
 fn holds_one_body(listed: &[Listed], record: &DesignBody) -> bool {
     effects_after_first(listed).is_some_and(|(first, effects)| {
-        listed[first].object == record.creator
-            && effects
-                .iter()
-                .skip(first + 1)
-                .all(|effect| *effect != BodyEffect::Unknown)
+        Some(listed[first].object) == record.creator
+            && first.checked_add(1).is_some_and(|start| {
+                effects
+                    .iter()
+                    .skip(start)
+                    .all(|effect| *effect != BodyEffect::Unknown)
+            })
     })
 }
 
@@ -155,8 +162,10 @@ pub(crate) fn copy_is_unchanged(
             || listed
                 .iter()
                 .any(|entry| entry.object == *object && entry.suppressed == Some(true))
-    }) && listed.iter().skip(index + 1).all(|entry| {
-        effect(entry) == BodyEffect::None || works_elsewhere(entry, made.body_id, bodies)
+    }) && index.checked_add(1).is_some_and(|start| {
+        listed.iter().skip(start).all(|entry| {
+            effect(entry) == BodyEffect::None || works_elsewhere(entry, made.body_id, bodies)
+        })
     })
 }
 
@@ -195,11 +204,12 @@ fn creates_body(entry: &Listed) -> bool {
                 | "JMLoftedProtrusionFunction"
                 | "JMBaseTabFunction"
                 | "JMBaseContourFlangeFunction"
+                | crate::sketches::LOFTED_FLANGE_FUNCTION
         ))
 }
 
 pub(crate) fn can_change_body(listed: &[Listed]) -> bool {
-    listed.iter().any(|entry| effect(entry) != BodyEffect::None)
+    !cadmpeg_core::body_count::no_body_before(listed.iter().map(effect))
 }
 
 fn effect(entry: &Listed) -> BodyEffect {
@@ -212,7 +222,12 @@ fn effect(entry: &Listed) -> BodyEffect {
     match &entry.kind {
         Kind::Folder(_) => BodyEffect::None,
         Kind::Construction(Some(name))
-            if matches!(name.as_str(), EXTRUDE_FUNCTION | INTERSECTION_FUNCTION) =>
+            if matches!(
+                name.as_str(),
+                EXTRUDE_FUNCTION
+                    | INTERSECTION_FUNCTION
+                    | crate::feature_list::LOFT_SURFACE_FUNCTION
+            ) =>
         {
             BodyEffect::None
         }
@@ -227,7 +242,9 @@ fn effect(entry: &Listed) -> BodyEffect {
             | "JMRevolvedProtrusionFunction"
             | "JMMultiSweepProtrusionFunction"
             | "JMHelixProtrusionFunction"
-            | "JMLoftedProtrusionFunction" => BodyEffect::MayMergeOrRemove,
+            | "JMLoftedProtrusionFunction"
+            | "JMMultibodyBooleanFunction"
+            | crate::sketches::LOFTED_FLANGE_FUNCTION => BodyEffect::MayMergeOrRemove,
             "JMCutoutFunction"
             | "JMRevolvedCutoutFunction"
             | crate::feature_list::SHEET_CUTOUT_FUNCTION
@@ -280,9 +297,13 @@ mod tests {
         assert_eq!(super::proofs(&cut_between), [false, true, true, true]);
         cut_between[3].kind = cut_between[2].kind.clone();
         assert_eq!(super::proofs(&cut_between), [false, true, true, false]);
-        let mut cut_first = listed;
+        let mut cut_first = listed.clone();
         cut_first.swap(0, 2);
         assert_eq!(super::proofs(&cut_first), [false; 4]);
+        let mut combine = listed;
+        combine[2].kind =
+            crate::feature_list::Kind::Function(Some("JMMultibodyBooleanFunction".to_owned()));
+        assert_eq!(super::proofs(&combine), [false, true, false, true]);
     }
 
     #[test]

@@ -11,8 +11,8 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::{NonzeroVector3, UnitVector3};
+use cadmpeg_ir::scalar::{Length, PositiveLength};
+use cadmpeg_ir::scalar::{NonzeroVector3, UnitVector3};
 
 use super::{coincident, mark_dim_bound, resolved_construction, unread, ParameterIndex, Stated};
 use crate::native::operation::{
@@ -116,6 +116,23 @@ pub(super) fn state(
             }
         };
 
+        let resolve_blind = |extent: &mut Option<Limit<Length>>,
+                             bottom: &mut Option<HoleBottom>,
+                             bound: &mut BTreeSet<String>,
+                             depth_expression: &str,
+                             tip_angle_expression: Option<&str>| {
+            if let Some(depth_dim) = parameters.positive_length_dim(depth_expression) {
+                mark_dim_bound(bound, operation, &depth_dim);
+                let len_dim = match depth_dim {
+                    Dimension::Parameter(id) => Dimension::Parameter(id),
+                    Dimension::Negated(id) => Dimension::Negated(id),
+                    Dimension::Literal(v) => Dimension::Literal(v.into()),
+                };
+                *extent = Some(Limit::Amount(len_dim));
+            }
+            resolve_bottom(bottom, bound, tip_angle_expression);
+        };
+
         match &resolved.shape {
             ResolvedHoleShape::SimpleBlind {
                 depth_expression,
@@ -125,16 +142,13 @@ pub(super) fn state(
                 if head.is_none() {
                     head = Some(HoleHead::Plain);
                 }
-                if let Some(depth_dim) = parameters.positive_length_dim(depth_expression) {
-                    mark_dim_bound(&mut bound, operation, &depth_dim);
-                    let len_dim = match depth_dim {
-                        Dimension::Parameter(id) => Dimension::Parameter(id),
-                        Dimension::Negated(id) => Dimension::Negated(id),
-                        Dimension::Literal(v) => Dimension::Literal(v.into()),
-                    };
-                    extent = Some(Limit::Amount(len_dim));
-                }
-                resolve_bottom(&mut bottom, &mut bound, tip_angle_expression.as_deref());
+                resolve_blind(
+                    &mut extent,
+                    &mut bottom,
+                    &mut bound,
+                    depth_expression,
+                    tip_angle_expression.as_deref(),
+                );
             }
             ResolvedHoleShape::SimpleOpen { through, .. } => {
                 if head.is_none() {
@@ -166,16 +180,13 @@ pub(super) fn state(
                     head_diameter_expression,
                     head_second_expression,
                 );
-                if let Some(depth_dim) = parameters.positive_length_dim(depth_expression) {
-                    mark_dim_bound(&mut bound, operation, &depth_dim);
-                    let len_dim = match depth_dim {
-                        Dimension::Parameter(id) => Dimension::Parameter(id),
-                        Dimension::Negated(id) => Dimension::Negated(id),
-                        Dimension::Literal(v) => Dimension::Literal(v.into()),
-                    };
-                    extent = Some(Limit::Amount(len_dim));
-                }
-                resolve_bottom(&mut bottom, &mut bound, tip_angle_expression.as_deref());
+                resolve_blind(
+                    &mut extent,
+                    &mut bottom,
+                    &mut bound,
+                    depth_expression,
+                    tip_angle_expression.as_deref(),
+                );
             }
             ResolvedHoleShape::HeadedOpen {
                 head_diameter_expression,

@@ -30,7 +30,7 @@ fn rational_grid() -> NurbsSurface {
     .expect("a consistent grid")
 }
 
-type Term = Option<([f64; 2], f64, crate::units::FinitePoint3)>;
+type Term = Option<([f64; 2], f64, crate::scalar::FinitePoint3)>;
 
 type Draw = ((usize, Option<usize>), Option<Term>);
 

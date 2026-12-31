@@ -18,9 +18,9 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::super::configurations::Configurations;
 use super::super::read::selections::Hops;
@@ -393,7 +393,7 @@ fn a_decoded_reference_plane_and_axis_are_typed_datums() {
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = typed.sketches.records;
-    cadmpeg_ir::design::projection::name_sketch_owners(
+    cadmpeg_ir::changes::projection::name_sketch_owners(
         &mut ir.design,
         &cadmpeg_ir::codec_id!("sldprt"),
     );
@@ -508,6 +508,19 @@ fn a_datum_whose_record_is_unread_states_an_unread_input_and_is_named() {
 }
 
 #[test]
+fn a_plane_whose_frame_readings_disagreed_reports_disagreement() {
+    let mut part = part();
+    let plane_id = part.record("Plane2");
+    part.datums.planes.entry(plane_id).or_default().frame_form =
+        crate::resolved_features::datums::PlaneDataForm::Disagreed;
+    let (_, _, typed) = part.typed();
+    let message = note(&typed, SldprtLossCode::DesignDatumUnresolved);
+    assert!(message.contains("\"Plane2\""), "{message}");
+    assert!(message.contains("disagreed"), "{message}");
+    assert!(!message.contains("state neither"), "{message}");
+}
+
+#[test]
 fn an_axis_is_coincident_with_the_two_planes_its_object_names() {
     let mut part = part();
     let axis = part.record("Axis1");
@@ -598,6 +611,7 @@ fn a_plane_that_constraints_place_states_its_references() {
         let reference = |relation, source| WalkedPlaneReference {
             relation: Some(relation),
             entity: Some(WalkedEntity::Datum(source)),
+            line: None,
         };
         let plane = WalkedPlane {
             name: "Plane5".to_owned(),
@@ -786,6 +800,7 @@ fn a_plane_through_a_sketch_point_names_the_point() {
                     slot: None,
                     held,
                 }),
+                line: None,
             }],
         };
         let mut exact = ExactProfiles::default();
@@ -806,6 +821,41 @@ fn a_plane_through_a_sketch_point_names_the_point() {
     let at = placed(8, Some([0.005, 0.007, 0.0]));
     assert_eq!(pick(&at[0]).target, PickTarget::SketchEntity(point));
     assert_unread(&placed(8, Some([0.005, 0.009, 0.0])));
+}
+
+/// An older plane at an angle stores the angle only in its dimension.
+#[test]
+fn a_plane_at_an_angle_takes_the_angle_of_its_dimension() {
+    use crate::carchive::reader::{PlaneRelation, WalkedEntity, WalkedPlane, WalkedPlaneReference};
+
+    let mut part = part();
+    let reference = |relation, source| WalkedPlaneReference {
+        relation: Some(relation),
+        entity: Some(WalkedEntity::Datum(source)),
+        line: None,
+    };
+    let plane = WalkedPlane {
+        name: "Plane5".to_owned(),
+        number: None,
+        references: vec![
+            reference(PlaneRelation::DimensionAngle, 30),
+            reference(PlaneRelation::Coincident, 31),
+        ],
+    };
+    let mut exact = ExactProfiles::default();
+    walk_of(&mut exact, &part.native.feature_input_lanes[0].id).plane_references = vec![plane];
+    part.walked = Some(exact);
+    let (timeline, _, _) = part.typed();
+    let DatumElement::Plane(plane) = element(&timeline, "Plane5") else {
+        panic!("a plane")
+    };
+    let [angle, _] = &plane.inputs[..] else {
+        panic!("two references")
+    };
+    assert!(matches!(
+        angle.value,
+        Some(ScalarDimension::Angle(Dimension::Parameter(_)))
+    ));
 }
 
 #[test]

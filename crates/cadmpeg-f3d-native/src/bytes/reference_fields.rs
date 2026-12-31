@@ -1,4 +1,4 @@
-use super::{lp_u32_bytes_at, lp_utf16_raw, push_lp_text, push_lp_utf16, Reference, Utf16View};
+use super::{lp_u32_bytes_at, lp_u32_units_at, push_lp_text, push_lp_utf16, Reference, Utf16View};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::is_guid_hyphenated;
 use serde::{Deserialize, Serialize};
@@ -215,7 +215,7 @@ fn read<'a>(
         Some((std::str::from_utf8(raw).ok()?, end))
     };
     let utf16 = |at, bounds| {
-        let (raw, end) = lp_utf16_raw(bytes, at, bounds)?;
+        let (raw, end) = lp_u32_units_at(bytes, at, bounds, 2)?;
         Some((Utf16View::new(raw)?, end))
     };
     let present = scalar!(present, bytes.get(*cursor).copied(), 1);

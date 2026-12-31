@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved reference planes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::feature_list::{feature_id, feature_indices, keep_native, Kind, Listed, ListedIndex};
+use crate::feature_list::{
+    apply, feature_id, feature_indices, keep_native, Kind, Listed, ListedIndex,
+};
 use crate::layout::{
     reference_plane, reference_plane_construction, reference_plane_construction_current,
     reference_plane_display,
@@ -10,8 +13,8 @@ use crate::loss::SolidEdgeLossCode;
 use crate::psm::TypeTable;
 use crate::psm::{Cluster, Object};
 use crate::slots::{
-    double_object, has_slot_header, is, scalar_object, typed_one_slot, unit_axes, unit_axis,
-    vec3_at, SIDE_AGAINST, SIDE_ALONG,
+    double_object, has_slot_header, is, scalar_object, single_side, typed_one_slot, unit_axes,
+    unit_axis, vec3_at,
 };
 use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
@@ -31,11 +34,13 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::reference::ReferenceRule;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::FinitePoint3;
 use std::collections::BTreeMap;
+
+mod parents;
 
 pub(crate) const REF_PLANE_CLASS: &str = "ReferencePlaneObject";
 const EPS_NORMAL_UNIT: f64 = 1e-6;
@@ -68,6 +73,18 @@ struct ConstructionOffsets {
 }
 
 fn construction_offsets(bytes: &[u8]) -> Option<ConstructionOffsets> {
+    if let Some(end) = crate::proxy::counted_name_end(bytes, b"JMCreateReferencePlane\0") {
+        use crate::layout::reference_plane_parent_slots as slots;
+        return Some(ConstructionOffsets {
+            kind: end.checked_add(slots::KIND)?,
+            first_parent: end.checked_add(slots::FIRST_PARENT)?,
+            second_parent: end.checked_add(slots::SECOND_PARENT)?,
+            third_parent: end.checked_add(slots::EDGE)?,
+            value: end.checked_add(slots::MEASURE),
+            side: end.checked_add(slots::SIDE),
+            option: end.checked_add(slots::EDGE_SENSE),
+        });
+    }
     if has_slot_header(bytes, reference_plane_construction_current::SLOT_TAG) {
         Some(ConstructionOffsets {
             kind: reference_plane_construction_current::KIND,
@@ -79,7 +96,9 @@ fn construction_offsets(bytes: &[u8]) -> Option<ConstructionOffsets> {
             option: Some(reference_plane_construction_current::OPTION),
         })
     } else if has_slot_header(bytes, OLDER_SLOT_HEADER) {
-        let has_tail = bytes.len() > OLDER_VALUE_OFFSET - SLOT_HEADER_BYTES;
+        let has_tail = OLDER_VALUE_OFFSET
+            .checked_sub(SLOT_HEADER_BYTES)
+            .is_some_and(|min| bytes.len() > min);
         Some(ConstructionOffsets {
             kind: reference_plane_construction::KIND,
             first_parent: reference_plane_construction::FIRST_PARENT,
@@ -143,14 +162,18 @@ fn display_settings(object: &Object<'_>) -> NativeOptions {
         };
         corners.push(corner);
     }
-    let closed = (corners[4] - corners[0]).norm() <= EPS_RECT_CLOSED;
+    let [c0, c1, c2, c3, c4] = corners.as_slice() else {
+        return settings;
+    };
+    let sub = |a: Vector3, b: Vector3| Vector3::new(a.x - b.x, a.y - b.y, a.z - b.z);
+    let closed = sub(*c4, *c0).norm() <= EPS_RECT_CLOSED;
     let coplanar = corners
         .iter()
-        .all(|corner| (*corner - point).dot(normal).abs() <= EPS_RECT_M);
-    let e0 = corners[1] - corners[0];
-    let e1 = corners[2] - corners[1];
-    let e2 = corners[3] - corners[2];
-    let e3 = corners[4] - corners[3];
+        .all(|corner| sub(*corner, point).dot(normal).abs() <= EPS_RECT_M);
+    let e0 = sub(*c1, *c0);
+    let e1 = sub(*c2, *c1);
+    let e2 = sub(*c3, *c2);
+    let e3 = sub(*c4, *c3);
     let width = e0.norm();
     let height = e1.norm();
     let orthogonal = width > 0.0
@@ -246,7 +269,8 @@ fn typed_parallel_offset(
     }
     let value_m = slot_scalar_at(cluster, types, object.bytes, value_offset)?;
     let side = slot_scalar_at(cluster, types, object.bytes, side_offset)?;
-    if !value_m.is_finite() || !(is(side, SIDE_ALONG) || is(side, SIDE_AGAINST)) {
+    let against = single_side(side).ok()?;
+    if !value_m.is_finite() {
         return None;
     }
     let (target, parent_plane, flipped_ref) =
@@ -264,10 +288,10 @@ fn typed_parallel_offset(
         child_o.z - parent_o.z,
     )
     .dot(parent_normal);
-    let expected_along_parent = if is(side, SIDE_ALONG) {
-        value_m * MM_PER_M
-    } else {
+    let expected_along_parent = if against {
         -value_m * MM_PER_M
+    } else {
+        value_m * MM_PER_M
     };
     if (actual_along_parent - expected_along_parent).abs() > EPS_OFFSET_MM {
         return None;
@@ -303,10 +327,8 @@ fn typed_parallel_offset(
     Some(Construction {
         inputs: vec![input],
         after,
-        solution: None,
-        mode: None,
         resolved: Some(resolved.clone()),
-        resolved_in: BTreeMap::new(),
+        ..Construction::default()
     })
 }
 
@@ -330,37 +352,68 @@ pub(crate) fn project(
             .and_then(plane);
         match result {
             Ok(plane) => {
+                let followed = object
+                    .as_ref()
+                    .filter(|object| parents::function_end(object).is_some())
+                    .and_then(|object| {
+                        plane.resolved.as_ref().map(|resolved| {
+                            parents::inputs(cluster, types, object, resolved, &listed_index, ir)
+                        })
+                    });
                 if let Some(feature) = feature_indices
                     .get(&feature_id(entry.object))
                     .and_then(|&i| ir.design.features.get_mut(i))
                 {
                     let source_settings = object.as_ref().map(display_settings).unwrap_or_default();
                     let unread = unread_construction(cluster, types, entry.object);
+                    let mut assumption = None;
+                    let mut refusal = None;
                     let typed = if unread.is_empty() {
-                        plane.resolved.as_ref().and_then(|resolved| {
-                            typed_parallel_offset(
-                                cluster,
-                                types,
-                                &listed_index,
-                                entry.object,
-                                resolved,
-                            )
-                        })
+                        match followed {
+                            Some(Ok(followed)) => {
+                                assumption = followed.assumed;
+                                Some(Construction {
+                                    inputs: followed.inputs,
+                                    after: followed.after,
+                                    ..plane.clone()
+                                })
+                            }
+                            Some(Err(reason)) => {
+                                refusal = Some(reason);
+                                None
+                            }
+                            None => plane.resolved.as_ref().and_then(|resolved| {
+                                typed_parallel_offset(
+                                    cluster,
+                                    types,
+                                    &listed_index,
+                                    entry.object,
+                                    resolved,
+                                )
+                            }),
+                        }
                     } else {
+                        refusal = Some("the construction has unread slots".to_owned());
                         None
                     };
                     let assumed = typed.is_none();
-                    feature.definition.operation = FeatureOperation::Datum(Box::new(Datum {
+                    let operation = FeatureOperation::Datum(Box::new(Datum {
                         native_options: stored_options(cluster, types, entry.object),
                         source_settings,
                         ..Datum::new(DatumElement::Plane(typed.unwrap_or(plane)))
                     }));
+                    apply(feature, Ok((operation, !unread.is_empty())), losses);
                     if !unread.is_empty() {
-                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                         losses.push(SolidEdgeLossCode::FeaturePlaneUnread.note(format!(
                             "reference-plane object {:#x}: the {} do not read; the plane is stated at its stored position without them",
                             entry.object,
                             unread.join(", ")
+                        )));
+                    }
+                    if let Some(reason) = assumption {
+                        losses.push(SolidEdgeLossCode::FeaturePlaneOriginAssumed.note(format!(
+                            "reference-plane object {:#x}: {reason}",
+                            entry.object
                         )));
                     }
                     if assumed {
@@ -369,8 +422,9 @@ pub(crate) fn project(
                             "reference-plane object {:#x}: the reference plane is stated at its stored \
                              position and orientation and does not follow its parents or construction \
                              parameters; the construction method, parent identifiers, parameter value, \
-                             side, and option remain native",
-                            entry.object
+                             side, and option remain native; {}",
+                            entry.object,
+                            refusal.as_deref().unwrap_or("the construction operands do not read")
                         )),
                         );
                     }
@@ -408,13 +462,13 @@ fn slot_scalar_at(
 }
 
 fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> NativeOptions {
-    let mut options = BTreeMap::new();
     let Some(object) = cluster.object(id) else {
-        return options;
+        return BTreeMap::new();
     };
     let Some(offsets) = construction_offsets(object.bytes) else {
-        return options;
+        return BTreeMap::new();
     };
+    let mut options = BTreeMap::new();
     let key = |name| CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name);
     let selector_id = View::u32_le_at(object.bytes, offsets.kind);
     if let (Some(id), Some(key)) = (selector_id, key("plane-construction-selector-object")) {
@@ -439,6 +493,18 @@ fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> NativeOp
         (third_parent, "plane-third-parent-object"),
     ] {
         if let (Some(value), Some(key)) = (value, key(name)) {
+            options.insert(
+                key,
+                NativeOption::Integer(Dimension::Literal(i64::from(value))),
+            );
+        }
+    }
+    if let Some(end) = parents::function_end(&object) {
+        if let (Some(value), Some(key)) = (
+            end.checked_add(crate::layout::reference_plane_parent_slots::KEY_POINT)
+                .and_then(|at| View::u32_le_at(object.bytes, at)),
+            key("plane-key-point-object"),
+        ) {
             options.insert(
                 key,
                 NativeOption::Integer(Dimension::Literal(i64::from(value))),
@@ -559,6 +625,7 @@ fn finite_point(at: Vector3) -> Result<FinitePoint3, String> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use crate::slots::{SIDE_AGAINST, SIDE_ALONG};
 
     fn write_slot(bytes: &mut [u8], header_at: usize, target: u32) {
         bytes[header_at..header_at + 4].copy_from_slice(&crate::slots::TAG_ONE.to_le_bytes());

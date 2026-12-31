@@ -3,10 +3,12 @@
 //! compact `ConsumedTimeline` / content-ordered `ConsumedRank`, aggregate-capped
 //! `DigestCache`, and scan-free `Reader::emit` fast paths (T17, T18, T23, T25).
 
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixFrame};
@@ -14,9 +16,8 @@ use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve};
 use cadmpeg_ir::ids::{CurveId, EdgeId, ProceduralCurveId, RegionId, ShellId, UnknownId};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::topology::{Edge, EdgeCarrier};
-use cadmpeg_ir::unknown::UnknownRecord;
 
 use super::super::consumed::{ConsumedRank, ConsumedTimeline, RankedWant};
 use super::super::steps::{step_with_revisions, Geometry, RevisionDiff};
@@ -642,7 +643,8 @@ fn t23_scope_current_index_built_once_and_emit_fast_paths_skip_redundant_scans()
         &[pcb_record],
     );
     let scope_id = records.design_parameter_scopes[0].id.clone();
-    let scope_histories = HashMap::from([(scope_id, stream_name)]);
+    let scope_histories =
+        crate::test_support::history::settled_histories([(scope_id, stream_name)]);
     let history_owners = HashMap::new();
     let fidelity = no_fidelity();
     let walk = Inputs {
@@ -748,7 +750,7 @@ fn t23_scope_current_index_built_once_and_emit_fast_paths_skip_redundant_scans()
         .expect("multi histories")
         .expect("ok");
     assert_eq!(multi_histories.len(), 3);
-    let empty_scopes = HashMap::new();
+    let empty_scopes = ScopeHistories::default();
     let multi_walk = Inputs {
         histories: HistorySource::Member(&multi_scan),
         scope_histories: &empty_scopes,

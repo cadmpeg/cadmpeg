@@ -58,7 +58,7 @@ fn planar_marker(id: &str, ordinal: u32, offset: u64, kind: SketchInputKind) -> 
 
 fn planar_point_marker(id: &str, ordinal: u32, coordinates_m: [f64; 2]) -> SketchInputEntity {
     let mut marker = planar_marker(id, ordinal, u64::from(ordinal), SketchInputKind::Point);
-    marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new(coordinates_m);
+    marker.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new(coordinates_m);
     marker
 }
 

@@ -12,7 +12,8 @@ use cadmpeg_ir::pmi::{
     MeasuredAlong, MeasuredIn, Placement, PmiDefinition, PmiDimensionKind, PmiQuantity, PmiTarget,
     PresentationForm,
 };
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
+use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
+use cadmpeg_ir::ExternalDocument;
 
 use crate::dialect::Grammar;
 use crate::hsf::structure::Structure;
@@ -1047,6 +1048,29 @@ fn charges_assumed_encoding_for_used_narrow_dim_option() {
 }
 
 #[test]
+fn charges_assumed_encoding_for_malformed_wide_dim_option() {
+    let mut s = Stream::new();
+    s.header(2).open("dim_annot").open("dim1").raw(&[0x16]);
+    let mut units: Vec<u16> = "entitytype=0:,annotdimcategory=2:,mbvname="
+        .encode_utf16()
+        .collect();
+    units.push(0xD800);
+    s.raw(&u16::try_from(units.len()).unwrap().to_le_bytes());
+    for unit in units {
+        s.raw(&unit.to_le_bytes());
+    }
+    s.close().close().trailer_and_end();
+
+    let (_, losses) = run_annotations(s, true);
+    assert!(
+        losses
+            .iter()
+            .any(|l| l.code == EdrawingsLossCode::PropertyEncodingAssumed.kind()),
+        "expected encoding-assumed loss for malformed UTF-16 UserOptionWide, got {losses:?}"
+    );
+}
+
+#[test]
 fn does_not_charge_assumed_encoding_for_unused_narrow_options() {
     let mut s = Stream::new();
     s.header(2).open("animations").open("animation0").raw(b"U");
@@ -1150,9 +1174,17 @@ fn uses_first_matrix_per_segment_and_reports_extra_in_dim_annot() {
 }
 
 #[test]
-fn a_text_matrix_whose_product_overflows_is_ignored_and_reported() {
+fn text_matrices_compose_past_f32_and_one_that_is_not_finite_is_ignored_and_reported() {
+    for (inner_x, expected_x, ignored) in [(3.0e38, 6.0e41, false), (f32::NAN, 3.0e41, true)] {
+        text_under_two_matrices(inner_x, expected_x, ignored);
+    }
+}
+
+fn text_under_two_matrices(inner_x: f32, expected_x: f64, ignored: bool) {
     let mut far = IDENTITY;
     far[9] = 3.0e38;
+    let mut inner = IDENTITY;
+    inner[9] = inner_x;
     let mut s = Stream::new();
     s.header(2)
         .user_option("length=3,angle=0")
@@ -1162,7 +1194,7 @@ fn a_text_matrix_whose_product_overflows_is_ignored_and_reported() {
         .open("flip1")
         .modelling_matrix(&far)
         .open("textseg0")
-        .modelling_matrix(&far)
+        .modelling_matrix(&inner)
         .v_text()
         .close()
         .slot()
@@ -1187,10 +1219,13 @@ fn a_text_matrix_whose_product_overflows_is_ignored_and_reported() {
             _ => None,
         })
         .expect("the text keeps the placement of the outer matrix");
-    assert!((x / 3.0e41 - 1.0).abs() < 1.0e-6, "got {x}");
-    assert!(losses
-        .iter()
-        .any(|l| l.code == EdrawingsLossCode::StructurePlacementIgnored.kind()));
+    assert!((x / expected_x - 1.0).abs() < 1.0e-6, "got {x}");
+    assert_eq!(
+        losses
+            .iter()
+            .any(|l| l.code == EdrawingsLossCode::StructurePlacementIgnored.kind()),
+        ignored
+    );
 }
 
 /// The row-vector turn by 30 degrees about X after 45 degrees about Z, with
@@ -1610,7 +1645,7 @@ fn projects_dim_annot_strokes_into_presentation_curves_and_layer() {
 }
 
 #[test]
-fn keeps_dim_annot_strokes_unclaimed_without_layer_or_with_marker() {
+fn keeps_dim_annot_strokes_unclaimed_without_layer_or_with_ellipse() {
     let mut s = Stream::new();
     s.header(2).camera("").user_option("length=3,angle=0");
     s.open("config0")
@@ -1637,13 +1672,13 @@ fn keeps_dim_annot_strokes_unclaimed_without_layer_or_with_marker() {
     s.separator();
     // 0: line without layer ancestor — left unclaimed
     side_line(&mut s, 0, [0.0, 0.0, 0.0], [0.01, 0.0, 0.0]);
-    // 1: reopened object mixing a line and an unsupported marker — left unclaimed
+    // 1: reopened object mixing a line and an unsupported ellipse — left unclaimed
     s.raw(b"s");
     s.raw(&1_u32.to_le_bytes());
     s.raw(b"l");
     push_f32s(&mut s, &[0.0, 0.0, 0.0, 0.01, 0.0, 0.0]);
-    s.raw(b"X");
-    push_f32s(&mut s, &[0.0, 0.0, 0.0]);
+    s.raw(b"E");
+    push_f32s(&mut s, &[0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01, 0.0]);
     s.close();
     s.separator().trailer_and_end();
 
@@ -1941,3 +1976,7 @@ fn dim_annot_non_uniform_circle_stays_unclaimed() {
     assert!(ir.geometry.curves.is_empty());
     assert_eq!(tree.annotation_object_count(&claimed.objects), 1);
 }
+
+mod perimeter_curves;
+mod styles_and_strokes;
+mod views;

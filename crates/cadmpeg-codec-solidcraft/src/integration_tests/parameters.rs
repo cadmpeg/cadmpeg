@@ -195,3 +195,109 @@ fn a_reference_with_no_place_in_the_text_is_stated_as_unplaced() {
     );
     assert_eq!(replayed(&bytes, TargetRequest::Inherit), bytes);
 }
+
+#[test]
+fn unevaluated_parameter_charges_a_loss() {
+    let mut document = box_document("solidcraft/87");
+    document["params"] = json!([
+        {"name": "bad", "expr": "missing + 1", "unit": "mm", "model": false}
+    ]);
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let decoded = SolidcraftCodec
+        .decode(&mut Cursor::new(&bytes), &full())
+        .unwrap();
+    let param = parameter(decoded.ir(), "bad");
+    assert_eq!(param.value, None);
+    assert!(
+        decoded.report().losses.iter().any(|loss| {
+            loss.code == crate::loss::SolidcraftLossCode::ParametersUndecoded.kind()
+        }),
+        "{:?}",
+        decoded.report().losses
+    );
+    assert_eq!(
+        param.kind,
+        Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+            cadmpeg_ir::design::units::Quantity::LENGTH
+        ))
+    );
+    assert_eq!(
+        param.unit,
+        Some(cadmpeg_ir::design::units::Unit::from(
+            cadmpeg_ir::design::units::UnitSymbol::Mm
+        ))
+    );
+}
+
+#[test]
+fn unit_named_parameter_reads_consistently_and_charges_assumption() {
+    let mut document = box_document("solidcraft/87");
+    document["params"] = json!([
+        {"name": "m", "expr": "5", "unit": "", "model": false},
+        {"name": "alone", "expr": "m", "unit": "", "model": false},
+        {"name": "after_num", "expr": "2 m", "unit": "", "model": false}
+    ]);
+    let decoded = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
+            &full(),
+        )
+        .unwrap();
+    let value_of = |name: &str| match &parameter(decoded.ir(), name).value {
+        Some(ParameterValue::Number(v)) => v.get(),
+        other => panic!("unexpected value for {name}: {other:?}"),
+    };
+    assert_eq!(value_of("alone"), 5.0);
+    assert_eq!(value_of("after_num"), 10.0);
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::SolidcraftLossCode::HistoryUnitParamAssumed.kind()
+    }));
+
+    document["params"] = json!([{"name": "len", "expr": "2 mm", "unit": "mm", "model": false}]);
+    let plain = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
+            &full(),
+        )
+        .unwrap();
+    assert!(plain.report().losses.iter().all(|loss| {
+        loss.code != crate::loss::SolidcraftLossCode::HistoryUnitParamAssumed.kind()
+    }));
+}
+
+#[test]
+fn unparenthesized_minus_before_power_charges_assumption() {
+    let mut document = box_document("solidcraft/87");
+    document["params"] = json!([{"name": "x", "expr": "-2^2", "unit": "", "model": false}]);
+    let decoded = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
+            &full(),
+        )
+        .unwrap();
+    assert_eq!(
+        parameter(decoded.ir(), "x").value,
+        Some(ParameterValue::Number(
+            cadmpeg_ir::scalar::FiniteReal::new(4.0).unwrap()
+        ))
+    );
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::SolidcraftLossCode::HistoryPowerSignAssumed.kind()
+    }));
+
+    for expr in ["(-2)^2", "-(2^2)"] {
+        document["params"] = json!([{"name": "x", "expr": expr, "unit": "", "model": false}]);
+        let plain = SolidcraftCodec
+            .decode(
+                &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
+                &full(),
+            )
+            .unwrap();
+        assert!(
+            plain.report().losses.iter().all(|loss| {
+                loss.code != crate::loss::SolidcraftLossCode::HistoryPowerSignAssumed.kind()
+            }),
+            "{expr}"
+        );
+    }
+}

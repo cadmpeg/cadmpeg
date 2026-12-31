@@ -1,6 +1,6 @@
 use crate::layout::b5_plane_payload;
 use crate::test_support::test_b5::append_b5_record;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{PcurveUse, Sense};
 
 use super::{assert_valid, decode};

@@ -85,45 +85,66 @@ fn a_seed_scope_that_is_no_feature_leaves_its_faces_as_seeds_with_a_loss() {
     assert_eq!(names(faces), [101]);
 }
 
+fn body_group_seeds(holder: DesignParameterScope, identities: [u64; 2]) -> PatternSeeds {
+    let stated = Document::new([holder, seed_extrude(40), seed_extrude(50)])
+        .groups([group(0, 100, &[101, 102], DesignOperandRole::BODIES_B)])
+        .entities([
+            entity(101, identities[0], None),
+            entity(102, identities[1], None),
+        ])
+        .stated();
+    let FeatureOperation::Pattern(pattern) = stated.operation else {
+        panic!("expected a pattern")
+    };
+    pattern.seeds
+}
+
+fn seed_extrude(record: u32) -> DesignParameterScope {
+    let mut seed = scope_at(DesignFeatureKind::Extrude, record);
+    seed.try_edit(|draft| draft.history_state_id = Some(i64::from(record)))
+        .unwrap();
+    seed
+}
+
+fn circular_of_seed_kind(kind: Option<u32>) -> DesignParameterScope {
+    let mut scope = circular(false);
+    let DesignScopePayloadMut::CPattern(Some(stored)) = scope.payload_mut() else {
+        panic!("circular pattern scope")
+    };
+    stored.seed_kind = kind.map(|value| Located { value, offset: 70 });
+    scope
+}
+
 #[test]
-fn a_body_seed_group_of_a_mirror_whose_members_all_name_scopes_seeds_those_features() {
-    let seed = |record| {
-        let mut seed = scope_at(DesignFeatureKind::Extrude, record);
-        seed.try_edit(|draft| draft.history_state_id = Some(i64::from(record)))
-            .unwrap();
-        seed
-    };
-    let seeds = |identities: [u64; 2]| {
-        let stated = Document::new([scope(DesignFeatureKind::Mirror), seed(40), seed(50)])
-            .groups([group(0, 100, &[101, 102], DesignOperandRole::BODIES_B)])
-            .entities([
-                entity(101, identities[0], None),
-                entity(102, identities[1], None),
-            ])
-            .stated();
-        let FeatureOperation::Pattern(pattern) = stated.operation else {
-            panic!("expected a pattern")
+fn a_body_seed_group_whose_members_all_name_scopes_seeds_those_features() {
+    for holder in [
+        scope(DesignFeatureKind::Mirror),
+        circular_of_seed_kind(None),
+        circular_of_seed_kind(Some(0)),
+        circular_of_seed_kind(Some(1)),
+    ] {
+        let PatternSeeds::Features { features, .. } = body_group_seeds(holder.clone(), [50, 40])
+        else {
+            panic!("expected feature seeds")
         };
-        pattern.seeds
-    };
-    let PatternSeeds::Features { features, .. } = seeds([50, 40]) else {
-        panic!("expected feature seeds")
-    };
-    let targets = picks(&features)
-        .iter()
-        .map(|pick| pick.target.clone())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        targets,
-        [50, 40].map(|record| {
-            PickTarget::FeatureResult(crate::record_ids::neutral_feature_id(&seed(record)))
-        })
-    );
-    // One member names no scope of the design.
-    let PatternSeeds::Bodies { bodies, .. } = seeds([50, 60]) else {
-        panic!("expected body seeds")
-    };
-    assert_eq!(names(&bodies), [101, 102]);
+        let targets = picks(&features)
+            .iter()
+            .map(|pick| pick.target.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            targets,
+            [50, 40].map(|record| {
+                PickTarget::FeatureResult(crate::record_ids::neutral_feature_id(&seed_extrude(
+                    record,
+                )))
+            })
+        );
+        // One member names no scope of the design.
+        let PatternSeeds::Bodies { bodies, .. } = body_group_seeds(holder, [50, 60]) else {
+            panic!("expected body seeds")
+        };
+        assert_eq!(names(&bodies), [101, 102]);
+    }
 }
 
 #[test]
@@ -153,4 +174,14 @@ fn a_seed_group_of_role_4_with_whole_body_operands_seeds_bodies() {
         panic!("expected face seeds")
     };
     assert_eq!(names(&faces), [101, 102]);
+}
+
+#[test]
+fn a_circular_pattern_that_stores_the_body_seed_kind_keeps_its_body_seeds() {
+    let PatternSeeds::Bodies { bodies, .. } =
+        body_group_seeds(circular_of_seed_kind(Some(2)), [50, 40])
+    else {
+        panic!("expected body seeds")
+    };
+    assert_eq!(names(&bodies), [101, 102]);
 }

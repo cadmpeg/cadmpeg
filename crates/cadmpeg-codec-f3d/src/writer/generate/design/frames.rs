@@ -3,6 +3,8 @@
 //! magic-1234 stream (f3d.md §3.1): eleven-byte indexed headers and
 //! eleven-byte same-segment references `01 + u64 + 00 00`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 
 use crate::writer::generate::native_bytes::f64_bytes;
@@ -76,7 +78,10 @@ impl DesignRecords {
             let mut value = DesignRecords::default();
             match bind {
                 Bind::Paired(class) => {
-                    self.secondaries.push((record_index, start + offset));
+                    let at = start.checked_add(*offset).ok_or_else(|| {
+                        CodecError::NotImplemented("Design record offset overflow".into())
+                    })?;
+                    self.secondaries.push((record_index, at));
                     value.indexed_header(class, record_index);
                 }
                 Bind::Ref(target) => {
@@ -137,8 +142,16 @@ impl DesignRecords {
                 value.len()
             )));
         }
-        self.bytes[start + offset..start + offset + value.len()].copy_from_slice(value);
-        Ok(())
+        let from = start
+            .checked_add(offset)
+            .ok_or_else(|| CodecError::NotImplemented("Design record offset overflow".into()))?;
+        cadmpeg_core::bytes::overwrite(&mut self.bytes, from, value).map_err(|error| match error {
+            cadmpeg_core::bytes::RangeError::Truncated => CodecError::malformed(format_args!(
+                "a {}-byte value at offset {offset} exceeds the template buffer",
+                value.len()
+            )),
+            _ => CodecError::NotImplemented("Design record offset overflow".into()),
+        })
     }
 
     pub(super) fn sorted(self) -> Result<Self, CodecError> {
@@ -148,12 +161,13 @@ impl DesignRecords {
             .iter()
             .enumerate()
             .map(|(position, &(index, start))| {
-                let end = starts
-                    .get(position + 1)
-                    .map_or(self.bytes.len(), |&(_, next)| next);
-                (index, start, end)
+                let next = position.checked_add(1).ok_or_else(|| {
+                    CodecError::NotImplemented("Design record count overflow".into())
+                })?;
+                let end = starts.get(next).map_or(self.bytes.len(), |&(_, next)| next);
+                Ok((index, start, end))
             })
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>, CodecError>>()?;
         frames.sort_unstable_by_key(|&(index, _, _)| index);
         if frames.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(CodecError::Malformed(
@@ -163,31 +177,36 @@ impl DesignRecords {
         let mut paired = std::collections::HashMap::new();
         for (record, offset) in self.secondaries {
             let n = starts.partition_point(|&(_, start)| start <= offset);
-            if n != 0 && offset < self.bytes.len() {
-                paired
-                    .entry(starts[n - 1].1)
-                    .or_insert_with(Vec::new)
-                    .push((record, offset));
+            match n.checked_sub(1).and_then(|prev| starts.get(prev)) {
+                Some(&(_, record_start)) if offset < self.bytes.len() => {
+                    paired
+                        .entry(record_start)
+                        .or_insert_with(Vec::new)
+                        .push((record, offset));
+                }
+                _ => {}
             }
         }
         let mut sorted = DesignRecords::default();
         for (index, start, end) in frames {
             let moved = sorted.bytes.len();
             sorted.primaries.push((index, moved));
-            sorted.secondaries.extend(
-                paired
-                    .remove(&start)
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|&(record, offset)| (record, offset - start + moved)),
-            );
+            for (record, offset) in paired.remove(&start).unwrap_or_default() {
+                let relocated = offset
+                    .checked_sub(start)
+                    .and_then(|rel| rel.checked_add(moved))
+                    .ok_or_else(|| {
+                        CodecError::NotImplemented("Design record offset overflow".into())
+                    })?;
+                sorted.secondaries.push((record, relocated));
+            }
             sorted.bytes.extend_from_slice(&self.bytes[start..end]);
         }
         Ok(sorted)
     }
 
     pub(in crate::writer::generate) fn zeros(&mut self, count: usize) -> &mut Self {
-        self.bytes.resize(self.bytes.len() + count, 0);
+        self.bytes.extend(std::iter::repeat_n(0_u8, count));
         self
     }
 

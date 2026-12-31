@@ -1,0 +1,242 @@
+#usda 1.0
+(
+    """
+    Component data and mates. UsdPhysics joints hold each motion that
+    UsdPhysics can state. These applied API schemas hold the rest.
+
+    SPDX-License-Identifier: Apache-2.0
+    """
+    subLayers = [
+        @usd/schema.usda@
+    ]
+)
+
+over "GLOBAL" (
+    customData = {
+        string libraryName = "cadmpegMate"
+        string libraryPath = "."
+        bool skipCodeGeneration = true
+    }
+)
+{
+}
+
+class "CadmpegComponentAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "ComponentAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    Product data and design state of a component definition or occurrence.
+    """
+)
+{
+    uniform string cadmpeg:component:partNumber (
+        doc = """
+        Part number.
+        """
+    )
+
+    uniform string cadmpeg:component:revision (
+        doc = """
+        Revision.
+        """
+    )
+
+    uniform string cadmpeg:component:title (
+        doc = """
+        Title.
+        """
+    )
+
+    uniform string cadmpeg:component:description (
+        doc = """
+        Description.
+        """
+    )
+
+    uniform token cadmpeg:component:itemType (
+        allowedTokens = [
+            "normal", "phantom", "reference", "purchased",
+            "inseparable"
+        ]
+        doc = """
+        How a bill of materials counts the component.
+        """
+    )
+
+    uniform bool cadmpeg:component:excludedFromBom (
+        doc = """
+        Whether a bill of materials leaves out the component.
+        """
+    )
+
+    bool cadmpeg:component:suppressed (
+        doc = """
+        Whether the source suppresses the occurrence. The prim is also
+        inactive or invisible.
+        """
+    )
+
+    uniform bool cadmpeg:component:grounded (
+        doc = """
+        Whether the occurrence is fixed in its parent.
+        """
+    )
+
+    uniform bool cadmpeg:component:flexible (
+        doc = """
+        Whether the occurrence has its own positions of nested
+        occurrences.
+        """
+    )
+}
+
+class "CadmpegMateAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "MateAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    The design intent of a mate. It applies to a UsdPhysics joint when the
+    stage has rigid bodies and that joint states the motion. Otherwise it
+    applies to a CadmpegFeature. A CadmpegHistory can hold either prim.
+    The two sides are in CadmpegConnectorAPI:a and CadmpegConnectorAPI:b.
+    """
+)
+{
+    uniform token cadmpeg:mate:type (
+        allowedTokens = [
+            "motion", "coincident", "concentric", "insert",
+            "distance", "angle", "parallel", "perpendicular",
+            "tangent", "pointOnAxis", "symmetric", "width",
+            "slot", "path", "coupling", "native"
+        ]
+        doc = """
+        Relation that the source states.
+        """
+    )
+
+    uniform token cadmpeg:mate:alignment (
+        allowedTokens = [
+            "aligned", "opposed", "nearest", "native"
+        ]
+        doc = """
+        Relative direction of the connectors.
+        """
+    )
+
+    uniform bool cadmpeg:mate:suppressed (
+        doc = """
+        Whether the mate is suppressed.
+        """
+    )
+
+    double cadmpeg:mate:distance (
+        doc = """
+        Distance, or offset along the connector axis.
+        """
+    )
+
+    double cadmpeg:mate:angle (
+        doc = """
+        Angle, in degrees.
+        """
+    )
+
+    uniform token cadmpeg:mate:coupling (
+        allowedTokens = [
+            "none", "gear", "belt", "rackPinion", "screw",
+            "linear", "cam", "native"
+        ]
+        doc = """
+        Coupling of two motions.
+        """
+    )
+
+    rel cadmpeg:mate:coupledJoints (
+        doc = """
+        Joints whose motions the coupling relates.
+        """
+    )
+
+    double cadmpeg:mate:ratio (
+        doc = """
+        Motion of the second joint for a unit of motion of the first.
+        """
+    )
+
+    rel cadmpeg:mate:participants (
+        doc = """
+        Occurrence prims that a group mate holds together.
+        """
+    )
+}
+
+class "CadmpegConnectorAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "ConnectorAPI"
+        token apiSchemaType = "multipleApply"
+        token propertyNamespacePrefix = "cadmpeg:connector"
+    }
+    doc = """
+    One side of a mate. The geometry that a user picked is in the
+    CadmpegSelectionAPI instance of the same name.
+    """
+)
+{
+    rel component (
+        doc = """
+        Occurrence prim that the connector moves with. With no target,
+        the connector is fixed in the component that owns the mate.
+        """
+    )
+
+    uniform token type (
+        allowedTokens = [
+            "frame", "plane", "axis", "direction", "point",
+            "entity"
+        ]
+        doc = """
+        Type of the connector.
+        """
+    )
+
+    uniform point3d origin (
+        doc = """
+        Evaluated origin, in the space of component.
+        """
+    )
+
+    uniform vector3d zAxis (
+        doc = """
+        Evaluated unit axis or normal.
+        """
+    )
+
+    uniform vector3d xAxis (
+        doc = """
+        Evaluated unit reference direction.
+        """
+    )
+}
+
+class "CadmpegJointLinkAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "JointLinkAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    A light body between two UsdPhysics joints that together state one joint
+    of the design. It is no component. A joint that slides and has one more
+    freedom is a chain of prismatic and revolute joints with a link between
+    each two, because PhysX locks each translation of a PhysicsJoint in an
+    articulation.
+    """
+)
+{
+}

@@ -1,23 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Disjoint planar face regions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::math::planar::segment::{loop_winding, PlanarSegment};
-use cadmpeg_ir::math::planar::{
-    circle_intersections, circle_touch, line_circle_intersections, line_circle_touch,
-};
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
+use cadmpeg_ir::numeric::planar::{
+    circle_intersections, circle_touch, line_circle_contacts, LineCircleContacts,
+};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
-use cadmpeg_ir::units::FinitePoint2;
 
 use crate::decode::analytic::pcurves::unique_oriented_native_pcurve;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 use super::{
     parameter_points_agree, proved_circle_loop_parameters, vectors_are_parallel, FaceBoundary,
-    NativeCurveEvidence, ProjectedRing,
+    NativeCurveEvidence, ProjectedRing, EPS_PARAMETER_AGREE,
 };
 use crate::decode::analytic::carriers::{
     polygon_strictly_contains, polygon_strictly_contains_polygon,
@@ -80,7 +82,7 @@ fn arc_side(arc: &CircularArc, point: [f64; 2]) -> PointSide {
     if orientation == 0.0 || !sine.is_finite() || !cosine.is_finite() {
         return PointSide::Inside;
     }
-    let angle = sine.atan2(cosine).rem_euclid(std::f64::consts::TAU);
+    let angle = f64::rem_euclid(sine.atan2(cosine), std::f64::consts::TAU);
     if angle > arc.span + EPS_REGION {
         PointSide::Outside
     } else if angle > EPS_REGION && angle < arc.span - EPS_REGION {
@@ -128,10 +130,11 @@ fn segment_arc_crosses(start: [f64; 2], end: [f64; 2], arc: &CircularArc) -> boo
                 .any(|allowed| parameter_points_agree(point, *allowed))
             && arc_side(arc, point) != PointSide::Outside
     };
-    line_circle_intersections(start, end, center, radius).map_or_else(
-        || line_circle_touch(start, end, center, radius, contact).is_some_and(crosses),
-        |crossings| crossings.into_iter().any(crosses),
-    )
+    match line_circle_contacts(start, end, center, radius, contact) {
+        LineCircleContacts::None => false,
+        LineCircleContacts::Touch(parameter, point) => crosses((parameter, point)),
+        LineCircleContacts::Crossings(crossings) => crossings.into_iter().any(crosses),
+    }
 }
 
 fn arcs_cross(first: &CircularArc, second: &CircularArc) -> bool {
@@ -196,6 +199,14 @@ fn coordinates(point: FinitePoint2) -> [f64; 2] {
     [u, v]
 }
 
+fn wrap_next(index: usize, len: usize) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    let next = index.checked_add(1)?;
+    Some(if next == len { 0 } else { next })
+}
+
 pub(super) fn simple_polygon(polygon: &[[f64; 2]]) -> bool {
     if polygon.len() < 3 || polygon.iter().flatten().any(|value| !value.is_finite()) {
         return false;
@@ -207,19 +218,19 @@ pub(super) fn simple_polygon(polygon: &[[f64; 2]]) -> bool {
         .fold(1.0, f64::max);
     let tolerance = EPS_REGION * scale;
     for i in 0..polygon.len() {
+        let Some(next) = wrap_next(i, polygon.len()) else {
+            return false;
+        };
+        let Some(after_next) = wrap_next(next, polygon.len()) else {
+            return false;
+        };
         let a = Point2::new(polygon[i][0], polygon[i][1]);
-        let b = Point2::new(
-            polygon[(i + 1) % polygon.len()][0],
-            polygon[(i + 1) % polygon.len()][1],
-        );
+        let b = Point2::new(polygon[next][0], polygon[next][1]);
         let length = (b.u - a.u).hypot(b.v - a.v);
         if !length.is_finite() || length <= tolerance {
             return false;
         }
-        let c = Point2::new(
-            polygon[(i + 2) % polygon.len()][0],
-            polygon[(i + 2) % polygon.len()][1],
-        );
+        let c = Point2::new(polygon[after_next][0], polygon[after_next][1]);
         let first = [b.u - a.u, b.v - a.v];
         let second = [c.u - b.u, c.v - b.v];
         let turn = first[0] * second[1] - first[1] * second[0];
@@ -231,16 +242,20 @@ pub(super) fn simple_polygon(polygon: &[[f64; 2]]) -> bool {
         {
             return false;
         }
-        for j in i + 1..polygon.len() {
-            if j == i + 1 || (i == 0 && j + 1 == polygon.len()) {
+        let Some(next_i) = i.checked_add(1) else {
+            return false;
+        };
+        for j in next_i..polygon.len() {
+            let Some(next_j) = j.checked_add(1) else {
+                return false;
+            };
+            if j == next_i || (i == 0 && next_j == polygon.len()) {
                 continue;
             }
             let c = Point2::new(polygon[j][0], polygon[j][1]);
-            let d = Point2::new(
-                polygon[(j + 1) % polygon.len()][0],
-                polygon[(j + 1) % polygon.len()][1],
-            );
-            if cadmpeg_ir::math::planar::segments_intersect(a, b, c, d, tolerance) {
+            let d_index = if next_j == polygon.len() { 0 } else { next_j };
+            let d = Point2::new(polygon[d_index][0], polygon[d_index][1]);
+            if cadmpeg_ir::numeric::planar::segments_intersect(a, b, c, d, tolerance) {
                 return false;
             }
         }
@@ -264,7 +279,7 @@ fn outer_region(
     } else {
         simple_polygon(polygon).then_some(())?;
     }
-    let mut bounds = cadmpeg_ir::math::planar::bounds(polygon);
+    let mut bounds = cadmpeg_ir::numeric::planar::bounds(polygon);
     let edge_curves: Vec<_> = lp
         .half_edges()
         .iter()
@@ -283,7 +298,7 @@ fn outer_region(
                     (delta.cross(direction).norm() <= EPS_REGION * delta.norm().max(1.0))
                         .then_some(())?;
                 }
-                let next = (index + 1) % polygon.len();
+                let next = wrap_next(index, polygon.len())?;
                 edges.push(PlanarSegment::Line {
                     start: point2(polygon[index]),
                     end: point2(polygon[next]),
@@ -302,14 +317,20 @@ fn outer_region(
                 let reference = circle.frame().reference().as_raw();
                 let transverse = circle.frame().axis().as_raw().cross(*reference);
                 let project = |angle: f64| {
-                    let radial = reference.scale(angle.cos()) + transverse.scale(angle.sin());
+                    let cos = angle.cos();
+                    let sin = angle.sin();
+                    let radial = cadmpeg_ir::math::Vector3::new(
+                        reference.x * cos + transverse.x * sin,
+                        reference.y * cos + transverse.y * sin,
+                        reference.z * cos + transverse.z * sin,
+                    );
                     let point = center.translated(radial, circle.radius().get());
                     let uv = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
                     Some([uv.u, uv.v])
                 };
                 let first = project(start)?;
                 let last = project(end)?;
-                let next = (index + 1) % polygon.len();
+                let next = wrap_next(index, polygon.len())?;
                 let runs = |from, to| {
                     parameter_points_agree(from, polygon[index])
                         && parameter_points_agree(to, polygon[next])
@@ -340,7 +361,7 @@ fn outer_region(
                     {
                         continue;
                     }
-                    let after = (other + 1) % polygon.len();
+                    let after = wrap_next(other, polygon.len())?;
                     if segment_arc_crosses(*point, polygon[after], &bounded_arc) {
                         return None;
                     }
@@ -419,13 +440,13 @@ fn region_strictly_contains_circle(region: &OuterRegion, circle: Circle) -> bool
 fn chord_arc_outer_region(polygon: &[[f64; 2]], conservative: &[[f64; 2]]) -> Option<OuterRegion> {
     crate::decode::sweep::revolution_cap::convex_polygon_contains_circles(polygon, &[])
         .then_some(())?;
-    let bounds = cadmpeg_ir::math::planar::bounds(conservative);
+    let bounds = cadmpeg_ir::numeric::planar::bounds(conservative);
     let edges = polygon
         .iter()
-        .enumerate()
-        .map(|(index, point)| PlanarSegment::Line {
-            start: point2(*point),
-            end: point2(polygon[(index + 1) % polygon.len()]),
+        .zip(polygon.iter().cycle().skip(1))
+        .map(|(start, end)| PlanarSegment::Line {
+            start: point2(*start),
+            end: point2(*end),
         })
         .collect();
     Some(OuterRegion { edges, bounds })
@@ -494,7 +515,9 @@ pub(super) fn planar_regions<'a>(
                     samples.reverse();
                 }
                 polygon.push(start);
-                polygon.extend_from_slice(&samples[1..samples.len() - 1]);
+                if let [_, middle @ .., _] = samples.as_slice() {
+                    polygon.extend_from_slice(middle);
+                }
             } else {
                 boundary.push_edge(ctx, *edge, ends, &mut polygon, start)?;
             }
@@ -527,8 +550,7 @@ fn polygon_point_side(polygon: &[[f64; 2]], point: [f64; 2]) -> PointSide {
         .map(|value| value.abs())
         .fold(1.0_f64, f64::max);
     let tolerance = EPS_REGION * scale;
-    for (index, start) in polygon.iter().enumerate() {
-        let end = polygon[(index + 1) % polygon.len()];
+    for (start, end) in polygon.iter().zip(polygon.iter().cycle().skip(1)) {
         let dx = end[0] - start[0];
         let dy = end[1] - start[1];
         let length = dx.hypot(dy);
@@ -552,23 +574,24 @@ fn polygon_point_side(polygon: &[[f64; 2]], point: [f64; 2]) -> PointSide {
 }
 
 fn shares_exact_edge(first: [f64; 2], second: [f64; 2], other: &[[f64; 2]]) -> bool {
-    other.iter().enumerate().any(|(index, start)| {
-        let end = other[(index + 1) % other.len()];
-        (parameter_points_agree(first, *start) && parameter_points_agree(second, end))
-            || (parameter_points_agree(first, end) && parameter_points_agree(second, *start))
-    })
+    other
+        .iter()
+        .zip(other.iter().cycle().skip(1))
+        .any(|(start, end)| {
+            (parameter_points_agree(first, *start) && parameter_points_agree(second, *end))
+                || (parameter_points_agree(first, *end) && parameter_points_agree(second, *start))
+        })
 }
 
 fn unshared_points_and_midpoints(polygon: &[[f64; 2]], other: &[[f64; 2]]) -> Vec<[f64; 2]> {
     let mut points = Vec::new();
-    for (index, point) in polygon.iter().enumerate() {
+    for (point, &next) in polygon.iter().zip(polygon.iter().cycle().skip(1)) {
         if !other
             .iter()
             .any(|other| parameter_points_agree(*point, *other))
         {
             points.push(*point);
         }
-        let next = polygon[(index + 1) % polygon.len()];
         if !shares_exact_edge(*point, next, other) {
             points.push([0.5 * (point[0] + next[0]), 0.5 * (point[1] + next[1])]);
         }
@@ -612,35 +635,71 @@ pub(super) enum PolygonGroupMode {
     MultiRegion,
 }
 
+/// The axis-aligned box of a polygon.
+struct PolygonExtent {
+    lower: [f64; 2],
+    upper: [f64; 2],
+}
+
+impl PolygonExtent {
+    /// `None` when the polygon has no point or a coordinate is not finite.
+    fn of(polygon: &[[f64; 2]]) -> Option<Self> {
+        let finite = polygon.iter().flatten().all(|value| value.is_finite());
+        (finite && !polygon.is_empty()).then(|| {
+            let [lower, upper] = cadmpeg_ir::numeric::planar::bounds(polygon);
+            Self { lower, upper }
+        })
+    }
+
+    /// Polygons whose boxes are farther apart than every tolerance of
+    /// [`group_polygons`] do not touch, cross or contain each other.
+    fn is_apart_from(&self, other: &Self) -> bool {
+        let scale = [self.lower, self.upper, other.lower, other.upper]
+            .into_iter()
+            .flatten()
+            .map(f64::abs)
+            .fold(1.0_f64, f64::max);
+        let gap = 2.0 * scale * EPS_REGION.max(EPS_PARAMETER_AGREE);
+        (0..2).any(|axis| {
+            other.lower[axis] - self.upper[axis] > gap || self.lower[axis] - other.upper[axis] > gap
+        })
+    }
+}
+
 pub(super) fn group_polygons(
     polygons: &[Vec<[f64; 2]>],
     mode: PolygonGroupMode,
 ) -> Option<Vec<Vec<usize>>> {
-    let signed_area = |polygon: &[[f64; 2]]| -> f64 {
-        let mut sum = 0.0;
-        for (index, point) in polygon.iter().enumerate() {
-            let next = polygon[(index + 1) % polygon.len()];
-            sum += point[0] * next[1] - point[1] * next[0];
-        }
-        0.5 * sum
-    };
-    let areas: Vec<f64> = polygons
+    let areas = polygons
         .iter()
-        .map(|polygon| signed_area(polygon))
-        .collect();
-    let outer_sign = areas
+        .map(|polygon| {
+            cadmpeg_ir::numeric::planar::polygon_area_twice(polygon.as_slice())
+                .map(|area| area.get() * 0.5)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let outer_area = areas
         .iter()
         .copied()
-        .max_by(|first, second| first.abs().total_cmp(&second.abs()))?
-        .signum();
-    if outer_sign == 0.0 {
+        .max_by(|first, second| first.abs().total_cmp(&second.abs()))?;
+    if outer_area == 0.0 {
         return None;
     }
+    let outer_sign = outer_area.signum();
     let count = polygons.len();
     let mut contains = vec![vec![false; polygons.len()]; polygons.len()];
     let mut has_containment = false;
+    let extents: Vec<_> = polygons
+        .iter()
+        .map(|polygon| PolygonExtent::of(polygon))
+        .collect();
     for (index, first) in polygons.iter().enumerate() {
-        for (other, second) in polygons.iter().enumerate().skip(index + 1) {
+        let next_index = index.checked_add(1)?;
+        for (other, second) in polygons.iter().enumerate().skip(next_index) {
+            if let (Some(first), Some(second)) = (&extents[index], &extents[other]) {
+                if first.is_apart_from(second) {
+                    continue;
+                }
+            }
             let shared_vertex = first.iter().any(|point| {
                 second
                     .iter()
@@ -679,12 +738,8 @@ pub(super) fn group_polygons(
                 .map(|value| value.abs())
                 .fold(1.0_f64, f64::max);
             let tolerance = EPS_REGION * scale;
-            for (first_index, a) in first.iter().enumerate() {
-                let a = *a;
-                let b = first[(first_index + 1) % first.len()];
-                for (second_index, c) in second.iter().enumerate() {
-                    let c = *c;
-                    let d = second[(second_index + 1) % second.len()];
+            for (&a, &b) in first.iter().zip(first.iter().cycle().skip(1)) {
+                for (&c, &d) in second.iter().zip(second.iter().cycle().skip(1)) {
                     let shared_endpoint = [a, b].iter().any(|first| {
                         parameter_points_agree(*first, c) || parameter_points_agree(*first, d)
                     }) || [c, d].iter().any(|second| {
@@ -694,7 +749,7 @@ pub(super) fn group_polygons(
                         continue;
                     }
                     let [a, b, c, d] = [a, b, c, d].map(|point| Point2::new(point[0], point[1]));
-                    if cadmpeg_ir::math::planar::segments_intersect(a, b, c, d, tolerance) {
+                    if cadmpeg_ir::numeric::planar::segments_intersect(a, b, c, d, tolerance) {
                         return None;
                     }
                 }
@@ -771,7 +826,8 @@ fn partition_circle_regions<'a>(
         if ci.iter().any(|v| !v.is_finite()) || !ri.is_finite() || ri <= 0.0 {
             return None;
         }
-        for j in (i + 1)..count {
+        let next_i = i.checked_add(1)?;
+        for j in next_i..count {
             let (cj, rj) = circles[j].1;
             let distance = (cj[0] - ci[0]).hypot(cj[1] - ci[1]);
             let scale = ri.max(rj).max(distance).max(1.0);
@@ -806,7 +862,7 @@ fn partition_circle_regions<'a>(
         let mut owner: Option<(f64, usize)> = None;
         for (group_idx, &outer) in outer_indices.iter().enumerate() {
             if contains[outer][i]
-                && depths[outer] + 1 == depths[i]
+                && depths[outer].checked_add(1) == Some(depths[i])
                 && owner.is_none_or(|(r, _)| circles[outer].1 .1 < r)
             {
                 owner = Some((circles[outer].1 .1, group_idx));
@@ -866,11 +922,11 @@ pub(super) fn partition<'a>(
             else {
                 return Ok(None);
             };
+            let Some(next) = wrap_next(index, polygon.len()) else {
+                return Ok(None);
+            };
             if !parameter_points_agree(selection.endpoints[0], polygon[index])
-                || !parameter_points_agree(
-                    selection.endpoints[1],
-                    polygon[(index + 1) % polygon.len()],
-                )
+                || !parameter_points_agree(selection.endpoints[1], polygon[next])
             {
                 return Ok(None);
             }
@@ -909,7 +965,10 @@ pub(super) fn partition<'a>(
         return Ok(partition_circle_regions(&holes));
     }
     for (index, (_, first)) in outer.iter().enumerate() {
-        for (_, second) in outer.iter().skip(index + 1) {
+        let Some(next_index) = index.checked_add(1) else {
+            return Ok(None);
+        };
+        for (_, second) in outer.iter().skip(next_index) {
             if !boxes_apart(&first.bounds, &second.bounds, &[[0.0; 2]]) {
                 return Ok(None);
             }

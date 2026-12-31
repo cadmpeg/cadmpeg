@@ -21,8 +21,9 @@ use super::selection::PrincipalEntity;
 use super::stated_relation::{EntityClass, Place, StatedRelation};
 use crate::geometry::InlineCurve;
 use crate::math::{portable::Portable, Vector3};
-use crate::topology::IncreasingParameterInterval;
-use crate::units::{FinitePoint2, Tolerances};
+use crate::scalar::FinitePoint2;
+use crate::scalar::IncreasingParameterInterval;
+use crate::units::Tolerances;
 
 /// How exact the solved coordinates of a sketch are.
 pub trait Tolerance {
@@ -659,6 +660,28 @@ impl Shape {
                     }
                     _ => None,
                 }
+            }
+            (
+                Self::Ellipse {
+                    center: first,
+                    major: first_major,
+                    radii: first_radii,
+                },
+                Self::Ellipse {
+                    center: second,
+                    major: second_major,
+                    radii: second_radii,
+                },
+            ) => {
+                let size = |axis: usize| {
+                    Residual::lengths(first_radii[axis], second_radii[axis], tolerance)
+                };
+                let vertex = first + first_major.scale(first_radii[0]);
+                let reach = second_major.scale(second_radii[0]);
+                let [near, far] = [second + reach, second - reach].map(|end| across(vertex, end));
+                let vertex = near.filter(|near| near.holds()).or(far)?;
+                let center = across(first, second)?;
+                Some(center.and(vertex).and(size(0)).and(size(1)))
             }
             _ => None,
         }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use super::dense::{DenseId, SlotId, SlotInterner};
 use super::Slots;
 use crate::history::rows::Rows;
@@ -104,7 +105,10 @@ impl<T> FamilyMap<T> {
         update: impl FnOnce(&mut Rows<T>, S),
     ) {
         if idx >= self.index.len() {
-            self.index.resize(idx + 1, u32::MAX);
+            let Some(needed) = idx.checked_add(1) else {
+                return;
+            };
+            self.index.resize(needed, u32::MAX);
         }
         let p = self.index[idx];
         if p == u32::MAX {
@@ -179,30 +183,17 @@ impl<T: Clone> FamilyMap<T> {
             self.set_slice(idx, &[]);
             return;
         }
-        let pages = rows.pages();
-        if let [flat] = pages {
-            self.set_slice(idx, &flat[start..end]);
-            return;
-        }
-        let prefix = rows.page_prefix();
-        let Some(mut page_idx) = prefix.partition_point(|&p| p <= start).checked_sub(1) else {
+        let mut first = true;
+        if !for_each_shared_chunk(rows, start, end, |chunk| {
+            if first {
+                self.set_slice(idx, chunk);
+                first = false;
+            } else {
+                self.extend_slice(idx, chunk);
+            }
+            true
+        }) {
             self.set_slice(idx, &[]);
-            return;
-        };
-        let mut offset = start - prefix[page_idx];
-        let mut remaining = end - start;
-        let first_page = &pages[page_idx];
-        let first_take = (first_page.len() - offset).min(remaining);
-        self.set_slice(idx, &first_page[offset..offset + first_take]);
-        remaining -= first_take;
-        page_idx += 1;
-        offset = 0;
-        while remaining > 0 {
-            let page = &pages[page_idx];
-            let take = (page.len() - offset).min(remaining);
-            self.extend_slice(idx, &page[offset..offset + take]);
-            remaining -= take;
-            page_idx += 1;
         }
     }
 }
@@ -271,6 +262,61 @@ fn write_family<T: Clone>(
     }
 }
 
+/// Visit contiguous page slices covering `rows[start..end]`. Stops early if
+/// `visit` returns `false`, returning whether every slice was accepted.
+#[inline]
+fn for_each_shared_chunk<T>(
+    rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
+    start: usize,
+    end: usize,
+    mut visit: impl FnMut(&[T]) -> bool,
+) -> bool {
+    if start == end {
+        return true;
+    }
+    let pages = rows.pages();
+    if let [flat] = pages {
+        return visit(&flat[start..end]);
+    }
+    let prefix = rows.page_prefix();
+    let Some(mut page_idx) = prefix.partition_point(|&p| p <= start).checked_sub(1) else {
+        return false;
+    };
+    let Some(mut offset) = start.checked_sub(prefix[page_idx]) else {
+        return false;
+    };
+    let Some(mut remaining) = end.checked_sub(start) else {
+        return false;
+    };
+    while remaining > 0 {
+        let Some(page) = pages.get(page_idx) else {
+            return false;
+        };
+        let Some(avail) = page.len().checked_sub(offset) else {
+            return false;
+        };
+        let take = avail.min(remaining);
+        let Some(chunk_end) = offset.checked_add(take) else {
+            return false;
+        };
+        if !visit(&page[offset..chunk_end]) {
+            return false;
+        }
+        let Some(next_remaining) = remaining.checked_sub(take) else {
+            return false;
+        };
+        remaining = next_remaining;
+        if remaining > 0 {
+            let Some(next_page) = page_idx.checked_add(1) else {
+                return false;
+            };
+            page_idx = next_page;
+            offset = 0;
+        }
+    }
+    true
+}
+
 /// Compare `existing` against `rows[start..end]` without cloning or allocating.
 #[inline]
 fn eq_shared_range<T: PartialEq>(
@@ -279,34 +325,18 @@ fn eq_shared_range<T: PartialEq>(
     start: usize,
     end: usize,
 ) -> bool {
-    let len = end - start;
-    if existing.len() != len {
+    if Some(existing.len()) != end.checked_sub(start) {
         return false;
     }
-    if len == 0 {
-        return true;
-    }
-    let pages = rows.pages();
-    if let [flat] = pages {
-        return existing == &flat[start..end];
-    }
-    let prefix = rows.page_prefix();
-    let Some(mut page_idx) = prefix.partition_point(|&p| p <= start).checked_sub(1) else {
-        return false;
-    };
-    let mut offset = start - prefix[page_idx];
     let mut pos = 0_usize;
-    while pos < len {
-        let page = &pages[page_idx];
-        let take = (page.len() - offset).min(len - pos);
-        if existing[pos..pos + take] != page[offset..offset + take] {
+    for_each_shared_chunk(rows, start, end, |chunk| {
+        let Some(next_pos) = pos.checked_add(chunk.len()) else {
             return false;
-        }
-        pos += take;
-        page_idx += 1;
-        offset = 0;
-    }
-    true
+        };
+        let ok = existing.get(pos..next_pos) == Some(chunk);
+        pos = next_pos;
+        ok
+    })
 }
 
 /// Extend `dst` with clones of `rows[start..end]` without an intermediate `Vec`.
@@ -317,28 +347,10 @@ fn extend_shared_range<T: Clone>(
     start: usize,
     end: usize,
 ) {
-    if start == end {
-        return;
-    }
-    let pages = rows.pages();
-    if let [flat] = pages {
-        dst.extend_from_slice(&flat[start..end]);
-        return;
-    }
-    let prefix = rows.page_prefix();
-    let Some(mut page_idx) = prefix.partition_point(|&p| p <= start).checked_sub(1) else {
-        return;
-    };
-    let mut offset = start - prefix[page_idx];
-    let mut remaining = end - start;
-    while remaining > 0 {
-        let page = &pages[page_idx];
-        let take = (page.len() - offset).min(remaining);
-        dst.extend_from_slice(&page[offset..offset + take]);
-        remaining -= take;
-        page_idx += 1;
-        offset = 0;
-    }
+    for_each_shared_chunk(rows, start, end, |chunk| {
+        dst.extend_from_slice(chunk);
+        true
+    });
 }
 
 macro_rules! indexed_topology {
@@ -361,18 +373,22 @@ macro_rules! indexed_topology {
         );
         impl From<AsmHistoricalTopology> for IndexedTopology {
             fn from(topology: AsmHistoricalTopology) -> Self {
-                let approx_keys = topology.faces.len()
-                    + topology.loops.len()
-                    + topology.coedges.len()
-                    + topology.edges.len()
-                    + topology.vertices.len()
-                    + topology.points.len()
-                    + topology.surfaces.len()
-                    + topology.curves.len()
-                    + topology.pcurves.len()
-                    + topology.bodies.len()
-                    + topology.regions.len()
-                    + topology.shells.len();
+                let approx_keys = [
+                    topology.faces.len(),
+                    topology.loops.len(),
+                    topology.coedges.len(),
+                    topology.edges.len(),
+                    topology.vertices.len(),
+                    topology.points.len(),
+                    topology.surfaces.len(),
+                    topology.curves.len(),
+                    topology.pcurves.len(),
+                    topology.bodies.len(),
+                    topology.regions.len(),
+                    topology.shells.len(),
+                ]
+                .into_iter()
+                .try_fold(0_usize, usize::checked_add);
                 let mut max_slot = 0_usize;
                 $(for row in topology.$entity.iter() {
                     if let Ok(u) = usize::try_from($ekey(row)) {
@@ -384,19 +400,21 @@ macro_rules! indexed_topology {
                         max_slot = max_slot.max(u);
                     }
                 })*
-                let direct_cap = if approx_keys > 0
-                    && approx_keys
-                        .max(1024)
-                        .checked_mul(4)
-                        .is_none_or(|limit| max_slot < limit)
-                {
-                    max_slot + 1
-                } else {
-                    0
+                let direct_cap = match (approx_keys, max_slot.checked_add(1)) {
+                    (Some(approx_keys), Some(cap))
+                        if approx_keys > 0
+                            && approx_keys
+                                .max(1024)
+                                .checked_mul(4)
+                                .is_none_or(|limit| max_slot < limit) =>
+                    {
+                        cap
+                    }
+                    _ => 0,
                 };
                 let mut slots = SlotTable::with_direct_cap(direct_cap);
-                $(let $entity = group(topology.$entity, $ekey, 1 << $ebit, &mut slots);)*
-                $(let $container = group(topology.$container, $ckey, 1 << $cbit, &mut slots);)*
+                $(let $entity = group(topology.$entity, $ekey, { const BIT: Families = 1 << $ebit; BIT }, &mut slots);)*
+                $(let $container = group(topology.$container, $ckey, { const BIT: Families = 1 << $cbit; BIT }, &mut slots);)*
                 Self { slots, $($entity),*, $($container),* }
             }
         }
@@ -426,7 +444,7 @@ macro_rules! indexed_topology {
                     if masked == 0 {
                         return;
                     }
-                    $(if masked & (1 << $cbit) != 0 {
+                    $(if masked & { const BIT: Families = 1 << $cbit; BIT } != 0 {
                         if let Some(rows) = self.$container.get(idx) {
                             out.$container.extend_from_slice(rows);
                         }
@@ -436,7 +454,7 @@ macro_rules! indexed_topology {
                     if masked == 0 {
                         return;
                     }
-                    $(if masked & (1 << $ebit) != 0 {
+                    $(if masked & { const BIT: Families = 1 << $ebit; BIT } != 0 {
                         if let Some(rows) = self.$entity.get(idx) {
                             out.$entity.extend_from_slice(rows);
                         }
@@ -513,14 +531,14 @@ macro_rules! indexed_topology {
                         continue;
                     }
                     if containers {
-                        $(if present & (1 << $cbit) != 0 {
+                        $(if present & { const BIT: Families = 1 << $cbit; BIT } != 0 {
                             if let Some(rows) = self.$container.get(idx) {
                                 prior.$container.extend_from_slice(rows);
                                 older.$container.extend_from_slice(rows);
                             }
                         })*
                     } else {
-                        $(if present & (1 << $ebit) != 0 {
+                        $(if present & { const BIT: Families = 1 << $ebit; BIT } != 0 {
                             if let Some(rows) = self.$entity.get(idx) {
                                 prior.$entity.extend_from_slice(rows);
                                 older.$entity.extend_from_slice(rows);
@@ -553,9 +571,9 @@ macro_rules! indexed_topology {
                     }
                 }
                 if containers {
-                    $(write_family(&mut self.$container, &mut self.slots, gen, &part.$container, $ckey, 1 << $cbit);)*
+                    $(write_family(&mut self.$container, &mut self.slots, gen, &part.$container, $ckey, { const BIT: Families = 1 << $cbit; BIT });)*
                 } else {
-                    $(write_family(&mut self.$entity, &mut self.slots, gen, &part.$entity, $ekey, 1 << $ebit);)*
+                    $(write_family(&mut self.$entity, &mut self.slots, gen, &part.$entity, $ekey, { const BIT: Families = 1 << $ebit; BIT });)*
                 }
                 for idx in unique {
                     let old_present = self.slots.families[idx];
@@ -563,11 +581,11 @@ macro_rules! indexed_topology {
                     let stale = old_present & half & !written;
                     if stale != 0 {
                         if containers {
-                            $(if stale & (1 << $cbit) != 0 {
+                            $(if stale & { const BIT: Families = 1 << $cbit; BIT } != 0 {
                                 self.$container.remove(idx);
                             })*
                         } else {
-                            $(if stale & (1 << $ebit) != 0 {
+                            $(if stale & { const BIT: Families = 1 << $ebit; BIT } != 0 {
                                 self.$entity.remove(idx);
                             })*
                         }
@@ -600,7 +618,10 @@ macro_rules! indexed_topology {
                     || !strictly_sorted_slice(restamped)
                     || !strictly_sorted_slice(changed)
                 {
-                    let mut merged: Vec<i64> = Vec::with_capacity(keys.len() + restamped.len());
+                    let mut merged: Vec<i64> = Vec::new();
+                    if let Some(cap) = keys.len().checked_add(restamped.len()) {
+                        merged.reserve(cap);
+                    }
                     merged.extend_from_slice(keys);
                     merged.extend_from_slice(restamped);
                     merged.sort_unstable();
@@ -625,273 +646,196 @@ macro_rules! indexed_topology {
                 let mut ki = 0_usize;
                 let mut ri = 0_usize;
                 if containers {
-                    let mut part_mask: Families = 0;
-                    $(if !part.$container.is_empty() {
-                        part_mask |= 1 << $cbit;
-                    })*
-                    $(let mut $container = 0_usize;)*
-                    while ki < keys.len() || ri < restamped.len() {
-                        let (key, in_keys, in_restamped) = match (keys.get(ki), restamped.get(ri)) {
-                            (Some(&k), Some(&r)) => match k.cmp(&r) {
-                                std::cmp::Ordering::Less => {
-                                    ki += 1;
-                                    (k, true, false)
-                                }
-                                std::cmp::Ordering::Greater => {
-                                    ri += 1;
-                                    (r, false, true)
-                                }
-                                std::cmp::Ordering::Equal => {
-                                    ki += 1;
-                                    ri += 1;
-                                    (k, true, true)
-                                }
-                            },
-                            (Some(&k), None) => {
-                                ki += 1;
-                                (k, true, false)
-                            }
-                            (None, Some(&r)) => {
-                                ri += 1;
-                                (r, false, true)
-                            }
-                            (None, None) => break,
-                        };
-                        while changed_iter.peek().is_some_and(|&c| c < key) {
-                            changed_iter.next();
-                        }
-                        let is_changed = in_restamped || changed_iter.peek() == Some(&key);
-                        if !in_keys {
-                            if let Some(idx) = self.slots.get(key) {
-                                let present = self.slots.families[idx] & Self::CONTAINERS;
-                                if present != 0 {
-                                    $(if present & (1 << $cbit) != 0 {
-                                        if let Some(rows) = self.$container.get(idx) {
-                                            prior.$container.extend_from_slice(rows);
-                                            older.$container.extend_from_slice(rows);
-                                        }
-                                    })*
-                                }
-                            }
-                            continue;
-                        }
-                        let Some(idx) = self.slots.intern(key) else {
-                            continue;
-                        };
-                        let present = self.slots.families[idx] & Self::CONTAINERS;
-                        if (part_mask | present) == 0 {
-                            continue;
-                        }
-                        let mut written: Families = 0;
-                        let mut diff_mask: Families = 0;
-                        $(
-                            let $container = if part_mask & (1 << $cbit) != 0 {
-                                let len = part.$container.len();
-                                while $container < len && $ckey(&part.$container[$container]) < key {
-                                    $container += 1;
-                                }
-                                let c_start = $container;
-                                while $container < len && $ckey(&part.$container[$container]) == key {
-                                    $container += 1;
-                                }
-                                let c_end = $container;
-                                if c_start != c_end {
-                                    let bit = 1 << $cbit;
-                                    written |= bit;
-                                    if present & bit == 0
-                                        || self.$container.get(idx).is_none_or(|existing| {
-                                            !eq_shared_range(
-                                                existing,
-                                                &part.$container,
-                                                c_start,
-                                                c_end,
-                                            )
-                                        })
-                                    {
-                                        diff_mask |= bit;
-                                    }
-                                }
-                                (c_start, c_end)
-                            } else {
-                                (0, 0)
-                            };
-                        )*
-                        let stale = present & !written;
-                        diff_mask |= stale;
-                        if diff_mask == 0 && !is_changed {
-                            continue;
-                        }
-                        if present != 0 {
-                            $(if present & (1 << $cbit) != 0 {
-                                if let Some(rows) = self.$container.get(idx) {
-                                    prior.$container.extend_from_slice(rows);
-                                }
-                            })*
-                        }
-                        if stale != 0 {
-                            $(if stale & (1 << $cbit) != 0 {
-                                self.$container.remove(idx);
-                            })*
-                        }
-                        if written != 0 {
-                            $(if written & (1 << $cbit) != 0 {
-                                extend_shared_range(
-                                    &mut older.$container,
-                                    &part.$container,
-                                    $container.0,
-                                    $container.1,
-                                );
-                                if diff_mask & (1 << $cbit) != 0 {
-                                    self.$container.set_shared_range(
-                                        idx,
-                                        &part.$container,
-                                        $container.0,
-                                        $container.1,
-                                    );
-                                }
-                            })*
-                        }
-                        if diff_mask != 0 {
-                            self.slots.families[idx] =
-                                (self.slots.families[idx] & !Self::CONTAINERS) | written;
-                        }
-                    }
+                    replace_diff_half!(
+                        self, part, keys, restamped, &mut changed_iter, &mut ki, &mut ri,
+                        prior, older, Self::CONTAINERS, $(($container, $cbit, $ckey)),*
+                    );
                 } else {
-                    let mut part_mask: Families = 0;
-                    $(if !part.$entity.is_empty() {
-                        part_mask |= 1 << $ebit;
-                    })*
-                    $(let mut $entity = 0_usize;)*
-                    while ki < keys.len() || ri < restamped.len() {
-                        let (key, in_keys, in_restamped) = match (keys.get(ki), restamped.get(ri)) {
-                            (Some(&k), Some(&r)) => match k.cmp(&r) {
-                                std::cmp::Ordering::Less => {
-                                    ki += 1;
-                                    (k, true, false)
-                                }
-                                std::cmp::Ordering::Greater => {
-                                    ri += 1;
-                                    (r, false, true)
-                                }
-                                std::cmp::Ordering::Equal => {
-                                    ki += 1;
-                                    ri += 1;
-                                    (k, true, true)
-                                }
-                            },
-                            (Some(&k), None) => {
-                                ki += 1;
-                                (k, true, false)
-                            }
-                            (None, Some(&r)) => {
-                                ri += 1;
-                                (r, false, true)
-                            }
-                            (None, None) => break,
-                        };
-                        while changed_iter.peek().is_some_and(|&c| c < key) {
-                            changed_iter.next();
-                        }
-                        let is_changed = in_restamped || changed_iter.peek() == Some(&key);
-                        if !in_keys {
-                            if let Some(idx) = self.slots.get(key) {
-                                let present = self.slots.families[idx] & Self::ENTITIES;
-                                if present != 0 {
-                                    $(if present & (1 << $ebit) != 0 {
-                                        if let Some(rows) = self.$entity.get(idx) {
-                                            prior.$entity.extend_from_slice(rows);
-                                            older.$entity.extend_from_slice(rows);
-                                        }
-                                    })*
-                                }
-                            }
-                            continue;
-                        }
-                        let Some(idx) = self.slots.intern(key) else {
-                            continue;
-                        };
-                        let present = self.slots.families[idx] & Self::ENTITIES;
-                        if (part_mask | present) == 0 {
-                            continue;
-                        }
-                        let mut written: Families = 0;
-                        let mut diff_mask: Families = 0;
-                        $(
-                            let $entity = if part_mask & (1 << $ebit) != 0 {
-                                let len = part.$entity.len();
-                                while $entity < len && $ekey(&part.$entity[$entity]) < key {
-                                    $entity += 1;
-                                }
-                                let e_start = $entity;
-                                while $entity < len && $ekey(&part.$entity[$entity]) == key {
-                                    $entity += 1;
-                                }
-                                let e_end = $entity;
-                                if e_start != e_end {
-                                    let bit = 1 << $ebit;
-                                    written |= bit;
-                                    if present & bit == 0
-                                        || self.$entity.get(idx).is_none_or(|existing| {
-                                            !eq_shared_range(
-                                                existing,
-                                                &part.$entity,
-                                                e_start,
-                                                e_end,
-                                            )
-                                        })
-                                    {
-                                        diff_mask |= bit;
-                                    }
-                                }
-                                (e_start, e_end)
-                            } else {
-                                (0, 0)
-                            };
-                        )*
-                        let stale = present & !written;
-                        diff_mask |= stale;
-                        if diff_mask == 0 && !is_changed {
-                            continue;
-                        }
-                        if present != 0 {
-                            $(if present & (1 << $ebit) != 0 {
-                                if let Some(rows) = self.$entity.get(idx) {
-                                    prior.$entity.extend_from_slice(rows);
-                                }
-                            })*
-                        }
-                        if stale != 0 {
-                            $(if stale & (1 << $ebit) != 0 {
-                                self.$entity.remove(idx);
-                            })*
-                        }
-                        if written != 0 {
-                            $(if written & (1 << $ebit) != 0 {
-                                extend_shared_range(
-                                    &mut older.$entity,
-                                    &part.$entity,
-                                    $entity.0,
-                                    $entity.1,
-                                );
-                                if diff_mask & (1 << $ebit) != 0 {
-                                    self.$entity.set_shared_range(
-                                        idx,
-                                        &part.$entity,
-                                        $entity.0,
-                                        $entity.1,
-                                    );
-                                }
-                            })*
-                        }
-                        if diff_mask != 0 {
-                            self.slots.families[idx] =
-                                (self.slots.families[idx] & !Self::ENTITIES) | written;
-                        }
-                    }
+                    replace_diff_half!(
+                        self, part, keys, restamped, &mut changed_iter, &mut ki, &mut ri,
+                        prior, older, Self::ENTITIES, $(($entity, $ebit, $ekey)),*
+                    );
                 }
             }
         }
     };
+}
+
+macro_rules! replace_diff_half {
+    (
+        $self:ident, $part:ident, $keys:ident, $restamped:ident,
+        $changed_iter:expr, $ki:expr, $ri:expr,
+        $prior:ident, $older:ident, $half:expr,
+        $(($field:ident, $bit:expr, $key:expr)),* $(,)?
+    ) => {{
+        let mut part_mask: Families = 0;
+        $(if !$part.$field.is_empty() {
+            const BIT: Families = 1 << $bit;
+            part_mask |= BIT;
+        })*
+        $(let mut $field = 0_usize;)*
+        while let Some((key, in_keys, in_restamped)) =
+            next_merged_key($keys, $restamped, $ki, $ri)
+        {
+            while $changed_iter.peek().is_some_and(|&c| c < key) {
+                $changed_iter.next();
+            }
+            let is_changed = in_restamped || $changed_iter.peek() == Some(&key);
+            if !in_keys {
+                if let Some(idx) = $self.slots.get(key) {
+                    let present = $self.slots.families[idx] & $half;
+                    if present != 0 {
+                        $(if present & { const BIT: Families = 1 << $bit; BIT } != 0 {
+                            if let Some(rows) = $self.$field.get(idx) {
+                                $prior.$field.extend_from_slice(rows);
+                                $older.$field.extend_from_slice(rows);
+                            }
+                        })*
+                    }
+                }
+                continue;
+            }
+            let existing_idx = $self.slots.get(key);
+            if part_mask == 0 {
+                let Some(idx) = existing_idx else {
+                    continue;
+                };
+                let present = $self.slots.families[idx] & $half;
+                if present == 0 {
+                    continue;
+                }
+                $(if present & { const BIT: Families = 1 << $bit; BIT } != 0 {
+                    if let Some(rows) = $self.$field.get(idx) {
+                        $prior.$field.extend_from_slice(rows);
+                    }
+                    $self.$field.remove(idx);
+                })*
+                $self.slots.families[idx] &= !$half;
+                continue;
+            }
+            let present = existing_idx.map_or(0, |idx| $self.slots.families[idx] & $half);
+            let mut written: Families = 0;
+            let mut diff_mask: Families = 0;
+            $(
+                let $field = if part_mask & { const BIT: Families = 1 << $bit; BIT } != 0 {
+                    let len = $part.$field.len();
+                    while $field < len && $key(&$part.$field[$field]) < key {
+                        let Some(next) = $field.checked_add(1) else {
+                            break;
+                        };
+                        $field = next;
+                    }
+                    let start = $field;
+                    while $field < len && $key(&$part.$field[$field]) == key {
+                        let Some(next) = $field.checked_add(1) else {
+                            break;
+                        };
+                        $field = next;
+                    }
+                    let end = $field;
+                    if start != end {
+                        const BIT: Families = 1 << $bit;
+                        written |= BIT;
+                        if present & BIT == 0
+                            || existing_idx
+                                .and_then(|idx| $self.$field.get(idx))
+                                .is_none_or(|existing| {
+                                    !eq_shared_range(existing, &$part.$field, start, end)
+                                })
+                        {
+                            diff_mask |= BIT;
+                        }
+                    }
+                    (start, end)
+                } else {
+                    (0, 0)
+                };
+            )*
+            let stale = present & !written;
+            diff_mask |= stale;
+            if (present | written) == 0 || (diff_mask == 0 && !is_changed) {
+                continue;
+            }
+            let Some(idx) = (match existing_idx {
+                Some(idx) => Some(idx),
+                None => $self.slots.intern(key),
+            }) else {
+                continue;
+            };
+            if present != 0 {
+                $(if present & { const BIT: Families = 1 << $bit; BIT } != 0 {
+                    if let Some(rows) = $self.$field.get(idx) {
+                        $prior.$field.extend_from_slice(rows);
+                    }
+                })*
+            }
+            if stale != 0 {
+                $(if stale & { const BIT: Families = 1 << $bit; BIT } != 0 {
+                    $self.$field.remove(idx);
+                })*
+            }
+            if written != 0 {
+                $(if written & { const BIT: Families = 1 << $bit; BIT } != 0 {
+                    extend_shared_range(
+                        &mut $older.$field,
+                        &$part.$field,
+                        $field.0,
+                        $field.1,
+                    );
+                    if diff_mask & { const BIT: Families = 1 << $bit; BIT } != 0 {
+                        $self.$field.set_shared_range(
+                            idx,
+                            &$part.$field,
+                            $field.0,
+                            $field.1,
+                        );
+                    }
+                })*
+            }
+            if diff_mask != 0 {
+                $self.slots.families[idx] =
+                    ($self.slots.families[idx] & !$half) | written;
+            }
+        }
+    }};
+}
+
+fn next_merged_key(
+    keys: &[i64],
+    restamped: &[i64],
+    ki: &mut usize,
+    ri: &mut usize,
+) -> Option<(i64, bool, bool)> {
+    let step = |idx: &mut usize| -> Option<()> {
+        *idx = idx.checked_add(1)?;
+        Some(())
+    };
+    match (keys.get(*ki), restamped.get(*ri)) {
+        (Some(&k), Some(&r)) => match k.cmp(&r) {
+            std::cmp::Ordering::Less => {
+                step(ki)?;
+                Some((k, true, false))
+            }
+            std::cmp::Ordering::Greater => {
+                step(ri)?;
+                Some((r, false, true))
+            }
+            std::cmp::Ordering::Equal => {
+                step(ki)?;
+                step(ri)?;
+                Some((k, true, true))
+            }
+        },
+        (Some(&k), None) => {
+            step(ki)?;
+            Some((k, true, false))
+        }
+        (None, Some(&r)) => {
+            step(ri)?;
+            Some((r, false, true))
+        }
+        (None, None) => None,
+    }
 }
 
 indexed_topology! {

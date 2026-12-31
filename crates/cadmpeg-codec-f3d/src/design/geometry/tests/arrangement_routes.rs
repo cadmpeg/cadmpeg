@@ -70,7 +70,7 @@ fn every_curve_arrangement_joins_collinear_runs_and_t_junctions() {
     let mut areas: Vec<f64> = regions
         .iter()
         .map(|region| {
-            cadmpeg_ir::math::planar::polygon_area_twice(&region.polyline)
+            cadmpeg_ir::numeric::planar::polygon_area_twice(&region.polyline)
                 .unwrap()
                 .get()
                 .abs()

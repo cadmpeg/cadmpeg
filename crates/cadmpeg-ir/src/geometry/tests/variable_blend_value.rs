@@ -89,3 +89,39 @@ fn variable_blend_edge_offset_rejects_wrong_arity_and_discriminators() {
         assert!(json::from_value::<VariableBlendValue>(invalid).is_err());
     }
 }
+
+fn nested_constant_value(depth: usize) -> VariableBlendValue {
+    use crate::geometry::variable_blends::VariableBlendValuePayload;
+
+    let mut value = VariableBlendValue {
+        modern_flag: false,
+        calibrated: 0,
+        payload: VariableBlendValuePayload::TwoEnds {
+            discriminator: 0,
+            parameters: [0.0, 1.0],
+            radii: [1.0, 1.0],
+        },
+    };
+    for _ in 0..depth {
+        value = VariableBlendValue {
+            modern_flag: false,
+            calibrated: 0,
+            payload: VariableBlendValuePayload::Constant {
+                discriminator: 0,
+                parameters: [0.0, 1.0],
+                radius: 1.0,
+                variable_chamfer: 0,
+                chamfer_type: 0,
+                nested: Box::new(value),
+            },
+        };
+    }
+    value
+}
+
+#[test]
+fn variable_blend_constant_nesting_past_depth_limit_is_refused() {
+    const LIMIT: usize = 64;
+    assert!(nested_constant_value(LIMIT).admit().is_some());
+    assert!(nested_constant_value(LIMIT + 1).admit().is_none());
+}

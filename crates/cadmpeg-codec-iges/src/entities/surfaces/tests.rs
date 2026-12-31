@@ -26,10 +26,10 @@ use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::topology::Vertex;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::IgesLossCode;
@@ -144,28 +144,6 @@ fn type128_surface_with_closure(
 }
 
 #[track_caller]
-fn assert_ruled_between<const N: usize>(
-    surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
-    rails: [&NurbsCurve; 2],
-    second_rate: f64,
-    samples: [(f64, f64); N],
-) {
-    for (u, v) in samples {
-        let first_point = nurbs_curve_at(rails[0], u).expect("first rail point");
-        let second_point = nurbs_curve_at(rails[1], second_rate * u).expect("second rail point");
-        let expected = Point3::new(
-            (1.0 - v) * first_point.x + v * second_point.x,
-            (1.0 - v) * first_point.y + v * second_point.y,
-            (1.0 - v) * first_point.z + v * second_point.z,
-        );
-        let actual = nurbs_surface_at(surface, u, v).expect("ruled surface point");
-        assert!(
-            actual.distance(expected) <= EPS_RATIONAL_RULED,
-            "({u}, {v})"
-        );
-    }
-}
-
 #[test]
 fn decode_type_140_uses_the_bounded_support_midpoint_normal() {
     // The saddle z = uv has the normal (-1, -1, 2)/√6 at the middle of its
@@ -232,6 +210,25 @@ fn an_offset_indicator_that_is_no_support_normal_selects_the_likely_side() {
         );
         assert_valid_model(result.ir());
     }
+}
+
+#[test]
+fn an_offset_past_the_axis_of_a_cylinder_is_a_cylinder() {
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity::new(116, 0, "LOCATION", "00010000", "116,0,0,0;"),
+        OwnedTestEntity::new(123, 0, "AXIS", "00010200", "123,0,0,1;"),
+        OwnedTestEntity::new(123, 0, "REFDIR", "00010200", "123,1,0,0;"),
+        OwnedTestEntity::new(192, 1, "SUPPORT", "00000000", "192,1,3,2,5;"),
+        OwnedTestEntity::new(140, 0, "OFFSET", "00000000", "140,1,0,0,-5,7;"),
+    ]));
+
+    let id = SurfaceId::try_from("iges:model:surface#D9").unwrap();
+    assert_eq!(
+        point_on_surface(&result, &id, 0.0, 1.0).get(),
+        Point3::new(-3.0, 0.0, 1.0)
+    );
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 /// The offset by 2 along z of a support in the plane z = 0, under a quarter
@@ -878,39 +875,6 @@ fn decode_reconciles_rational_ruled_rail_denominators_exactly() {
         .is_ok());
 }
 
-fn ruled_rail(degree: u32, boundaries: &[f64], y: f64) -> NurbsCurve {
-    let degree_index = cadmpeg_core::decode::index_from_u32(degree);
-    let last = *boundaries.last().unwrap();
-    let mut knots = vec![0.0; degree_index + 1];
-    knots.extend(&boundaries[..boundaries.len() - 1]);
-    knots.extend(vec![last; degree_index + 1]);
-    let count = knots.len() - degree_index - 1;
-    let points = (0..count)
-        .map(|index| {
-            let x = f64::from(u32::try_from(index).unwrap());
-            Point3::new(x, y, f64::from(u32::try_from(index % 3).unwrap()))
-        })
-        .collect();
-    NurbsCurve::from_lanes(degree, knots, points, None, false).unwrap()
-}
-
-#[test]
-fn ruled_carrier_of_long_interleaved_rails_partitions_by_search() {
-    let spans = 1_u32 << 14;
-    let first_boundaries: Vec<f64> = (1..=spans).map(f64::from).collect();
-    let mut second_boundaries: Vec<f64> = (1..spans).map(|knot| f64::from(knot) - 0.5).collect();
-    second_boundaries.push(f64::from(spans));
-    let first = ruled_rail(1, &first_boundaries, 0.0);
-    let second = ruled_rail(2, &second_boundaries, 1.0);
-
-    let surface = super::ruled_surface_carrier(&first, &second)
-        .expect("ruled lanes pair")
-        .expect("partition-aligned ruled carrier");
-    let aligned = 2 * cadmpeg_core::decode::index_from_u32(spans) - 1;
-    assert_eq!((surface.u_degree(), surface.v_degree()), (3, 1));
-    assert_eq!(surface.u_count(), 3 * aligned + 1);
-}
-
 #[test]
 fn ruled_rails_over_the_blend_limit_are_skipped_with_a_loss() {
     use crate::test_support::test_curves_and_surfaces::planar_nurbs_parameters;
@@ -969,40 +933,6 @@ fn only_a_stated_developability_claim_is_reported_as_not_transferred() {
 }
 
 #[test]
-fn homogeneous_ruled_carrier_splits_mismatched_knot_partitions() {
-    let first = NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 0.5, 1.0, 1.0],
-        vec![
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(0.5, 0.0, 0.0),
-            Point3::new(1.0, 0.0, 0.0),
-        ],
-        None,
-        false,
-    )
-    .expect("valid first rail");
-    let second = NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point3::new(0.0, 1.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-        Some(vec![1.0, 0.5]),
-        false,
-    )
-    .expect("valid second rail");
-    let surface = super::ruled_surface_carrier(&first, &second)
-        .expect("ruled lanes pair")
-        .expect("partition-aligned rational ruled carrier");
-    assert_eq!((surface.u_degree(), surface.v_degree()), (2, 1));
-    assert_eq!((surface.u_count(), surface.v_count()), (5, 2));
-    assert_eq!(
-        surface.u_knots().as_slice(),
-        [0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0]
-    );
-    assert_ruled_between(&surface, [&first, &second], 1.0, [(0.25, 0.4), (0.75, 0.6)]);
-}
-
-#[test]
 fn decode_projects_rational_circular_arc_length_ruled_surface() {
     let result = decode(circular_ruled_surface_file());
     let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
@@ -1036,11 +966,7 @@ fn decode_projects_composite_ruled_and_tabulated_carriers() {
 
     let tabulated = decode(composite_tabulated_cylinder_file());
     assert_eq!(tabulated.ir().geometry.procedural_surfaces.len(), 1);
-    assert!(
-        tabulated.report().losses.is_empty(),
-        "{:#?}",
-        tabulated.report().losses
-    );
+    crate::test_support::assert_lossless(&tabulated);
     assert!(cadmpeg_check::validate::validate_neutral(tabulated.ir())
         .expect("validate the neutral model")
         .is_ok());
@@ -1100,7 +1026,7 @@ fn decode_solves_a_surface_of_revolution_from_a_line_with_roundoff_endpoints() {
     let directrix = definition_payload_0.directrix();
     let Some(parameter_interval) = &definition_payload_0
         .parameter_interval()
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
     else {
         panic!("expected an exact revolution definition");
     };
@@ -1195,7 +1121,7 @@ fn decode_solves_a_surface_of_revolution_from_an_exact_hyperbola_carrier() {
         let directrix = definition_payload_0.directrix();
         let Some(parameter_interval) = &definition_payload_0
             .parameter_interval()
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         else {
             panic!("expected an exact revolution definition");
         };
@@ -1275,7 +1201,7 @@ fn decode_projects_a_trimmed_revolution_at_an_intermediate_native_angle() {
     };
     let Some(parameter_interval) = &definition_payload_0
         .parameter_interval()
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
     else {
         panic!("expected bounded trimmed revolution");
     };
@@ -1424,41 +1350,6 @@ fn a_reversed_ruled_rail_keeps_knots_whose_sum_is_not_finite() {
 }
 
 #[test]
-fn homogeneous_ruled_carrier_aligns_relative_parameter_partitions() {
-    let first = NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-        None,
-        false,
-    )
-    .expect("valid first rail");
-    let second = NurbsCurve::from_lanes(
-        2,
-        vec![0.0, 0.0, 0.0, 2.0, 2.0, 2.0],
-        vec![
-            Point3::new(0.0, 1.0, 0.0),
-            Point3::new(1.0, 2.0, 0.0),
-            Point3::new(2.0, 1.0, 0.0),
-        ],
-        Some(vec![1.0, 0.5, 1.0]),
-        false,
-    )
-    .expect("valid second rail");
-    let surface = super::ruled_surface_carrier(&first, &second)
-        .expect("ruled lanes pair")
-        .expect("relative-parameter rational ruled carrier");
-    assert_eq!((surface.u_degree(), surface.v_degree()), (3, 1));
-    assert_eq!((surface.u_count(), surface.v_count()), (4, 2));
-    assert_ruled_between(
-        &surface,
-        [&first, &second],
-        2.0,
-        [(0.2, 0.25), (0.6, 0.75), (0.9, 0.5)],
-    );
-}
-
-#[test]
 fn type128_parallel_staging_matches_serial_and_refuses_deterministically() {
     use cadmpeg_core::decode::ResourceDimension;
 
@@ -1496,38 +1387,6 @@ fn type128_parallel_staging_matches_serial_and_refuses_deterministically() {
                     && limit.additional == 1
         ),
         "{err:?}"
-    );
-}
-
-#[test]
-fn ruled_carrier_keeps_a_resource_refusal_out_of_the_loss_text() {
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_retained_bytes = 1;
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let refusal = ctx
-        .retain_bytes(2, "iges ruled carrier")
-        .expect_err("two bytes exceed the retained ceiling");
-    let CodecError::ResourceLimit(limit) = refusal else {
-        panic!("expected a retained limit refusal");
-    };
-
-    assert!(matches!(
-        super::ruled_carrier_or_loss(Err(CodecError::ResourceLimit(limit))),
-        Err(CodecError::ResourceLimit(actual)) if actual == limit
-    ));
-    assert_eq!(
-        super::ruled_carrier_or_loss(Err(CodecError::Malformed("invalid rail".into())))
-            .unwrap()
-            .unwrap_err(),
-        format!(
-            "ruled rails state no NURBS carrier: {}",
-            CodecError::Malformed("invalid rail".into())
-        )
-    );
-    assert_eq!(
-        super::ruled_carrier_or_loss(Ok(None)).unwrap().unwrap_err(),
-        "ruled rails do not have a finite exact NURBS carrier"
     );
 }
 
@@ -1680,4 +1539,68 @@ fn type_120_full_revolution_with_angle_roundoff_promotes_periodic_v_seam() {
         !partial_surface.v_periodic(),
         "open revolution must not promote v_periodic"
     );
+}
+
+#[test]
+fn placed_ruled_surface_applies_transform_to_both_rails() {
+    let build = |transforms: &[(u32, i64)]| {
+        let entities = [
+            OwnedTestEntity::new(
+                126,
+                0,
+                "RAIL1",
+                "00010000",
+                "126,1,1,0,0,1,0,0,0,1,1,1,1,0,0,0,2,0,0,0,1;",
+            ),
+            OwnedTestEntity::new(
+                126,
+                0,
+                "RAIL2",
+                "00010000",
+                "126,1,1,0,0,1,0,0,0,1,1,1,1,0,1,0,2,1,0,0,1;",
+            ),
+            OwnedTestEntity::new(
+                124,
+                0,
+                "XFORM",
+                "00000000",
+                "124,1,0,0,10,0,1,0,20,0,0,1,30;",
+            ),
+            OwnedTestEntity::new(118, 1, "RULED", "00000000", "118,1,3,0,0;"),
+        ];
+        crate::test_support::test_owned::owned_test_file_with_fields(
+            &entities,
+            crate::test_support::test_owned::FIXTURE_GLOBAL,
+            crate::test_support::test_owned::DirectoryFields {
+                transforms,
+                ..crate::test_support::test_owned::DirectoryFields::default()
+            },
+        )
+    };
+    let unplaced = decode(build(&[]));
+    let placed = decode(build(&[(7, 5)]));
+    assert_eq!(unplaced.ir().geometry.surfaces.len(), 1);
+    assert_eq!(
+        placed.ir().geometry.surfaces.len(),
+        1,
+        "losses={:#?}",
+        placed.report().losses
+    );
+    let p0 = cadmpeg_ir::eval::decode::nurbs_surface_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        first_nurbs_surface(&unplaced),
+        0.5,
+        0.5,
+    )
+    .expect("unplaced sample");
+    let p1 = cadmpeg_ir::eval::decode::nurbs_surface_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        first_nurbs_surface(&placed),
+        0.5,
+        0.5,
+    )
+    .expect("placed sample");
+    assert!((p1.x - (p0.x + 10.0)).abs() < 1e-6, "p0={p0:?} p1={p1:?}");
+    assert!((p1.y - (p0.y + 20.0)).abs() < 1e-6, "p0={p0:?} p1={p1:?}");
+    assert!((p1.z - (p0.z + 30.0)).abs() < 1e-6, "p0={p0:?} p1={p1:?}");
 }

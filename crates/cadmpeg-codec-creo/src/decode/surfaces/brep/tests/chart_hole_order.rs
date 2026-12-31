@@ -38,7 +38,7 @@ fn line_curve(id: u32, start: [f64; 2], end: [f64; 2]) -> Curve {
 fn half_circle_curve(id: u32, center: [f64; 2], radius: f64, reference: f64) -> Curve {
     Curve {
         parameter_range: Some(
-            cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, std::f64::consts::PI])
+            cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, std::f64::consts::PI])
                 .expect("half turn"),
         ),
         ..circle_curve(

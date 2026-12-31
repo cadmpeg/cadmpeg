@@ -2,6 +2,7 @@
 //! Body, transform, boolean, pattern, and swept history operation readers:
 //! `Align`, `Rotate`, `Loft`, `Boolean`, `Union`, `Subtract`, `Split`,
 //! `Revolve`, `Scale`, `LinearPattern`, `Sweep`, `Mirror`, and `ProjectEdge`.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::convert::truncate_f64_to_u32;
 use cadmpeg_ir::design::construction::{
@@ -19,11 +20,11 @@ use cadmpeg_ir::design::ops::shared::{
 };
 use cadmpeg_ir::design::ops::surface::{CurveDefinition, CurveFeature};
 use cadmpeg_ir::design::ops::swept::{
-    Loft, LoftShape, Revolve, Section, SectionForm, SpineLimits, Sweep, SweepControls, SweepSection,
+    Loft, LoftShape, Revolve, Section, SpineLimits, Sweep, SweepControls, SweepSection,
 };
 use cadmpeg_ir::design::options::{BooleanOp, NativeOptions, SolidOutput};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroReal};
-use cadmpeg_ir::units::UnitVector3;
 
 use crate::loss::Shapr3dLossCode;
 
@@ -127,7 +128,7 @@ pub(crate) fn read_rotate(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
     }
 
     let mut dropped_losses = Vec::new();
-    let (operation, mut unresolved) = if body_ids.is_empty() {
+    let (operation, unresolved) = if body_ids.is_empty() {
         let (faces, u) = ctx.select(&face_ids, TargetKind::Face);
         if !edge_ids.is_empty() {
             retain_non_unset(ctx, step, 2, "rotate_edges", &mut native_options);
@@ -180,10 +181,12 @@ pub(crate) fn read_rotate(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
             u,
         )
     };
-    unresolved += axis_unres;
+    let Some(total_unresolved) = unresolved.checked_add(axis_unres) else {
+        return emit_native_step(ctx, step, "unresolved reference count overflow");
+    };
     StepOutcome::new(operation)
         .with_losses(dropped_losses)
-        .with_unresolved(step, unresolved, "reference")
+        .with_unresolved(step, total_unresolved, "reference")
 }
 
 /// Reader for `Loft` (`n=8`).
@@ -191,12 +194,15 @@ pub(crate) fn read_loft(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepOu
     let Some(profile_ids) = ctx.names_at(step, 0) else {
         return emit_native_step(ctx, step, "Loft missing profile list");
     };
-    let mut unresolved = 0;
+    let mut unresolved = 0_usize;
     let mut sections = Vec::with_capacity(profile_ids.len());
     for &pid in &profile_ids {
         let (sel, u) = ctx.select(&[pid], TargetKind::Any);
-        unresolved += u;
-        sections.push(Section::new(SectionForm::Profile(sel)));
+        let Some(next) = unresolved.checked_add(u) else {
+            return emit_native_step(ctx, step, "unresolved reference count overflow");
+        };
+        unresolved = next;
+        sections.push(Section::of(sel));
     }
     let mut native_options = NativeOptions::new();
     for (index, key) in [
@@ -284,7 +290,10 @@ pub(crate) fn read_boolean(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
             format!("mode {mode} operation semantics and flag tuple are not established"),
         ));
     }
-    outcome.with_unresolved(step, u_t + u_tools, "body reference")
+    let Some(unresolved) = u_t.checked_add(u_tools) else {
+        return emit_native_step(ctx, step, "unresolved reference count overflow");
+    };
+    outcome.with_unresolved(step, unresolved, "body reference")
 }
 
 /// Reader for `Union` (`n=8`).
@@ -311,6 +320,9 @@ pub(crate) fn read_union(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
         retain_non_unset(ctx, step, index, key, &mut native_options);
     }
 
+    let Some(unresolved) = u_t.checked_add(u_tools) else {
+        return emit_native_step(ctx, step, "unresolved reference count overflow");
+    };
     StepOutcome::new(FeatureOperation::Combine(Box::new(Combine {
         target: (!target_ids.is_empty()).then_some(target),
         op: Some(BooleanOp::Join),
@@ -319,7 +331,7 @@ pub(crate) fn read_union(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
         ..Combine::new(tools)
     })))
     .with_open_layout(step)
-    .with_unresolved(step, u_t + u_tools, "body reference")
+    .with_unresolved(step, unresolved, "body reference")
 }
 
 /// Reader for `Subtract` (`n=6`).
@@ -339,6 +351,9 @@ pub(crate) fn read_subtract(ctx: &mut HistoryContext<'_>, step: &StepNode) -> St
             &mut native_options,
         );
     }
+    let Some(unresolved) = u_t.checked_add(u_tools) else {
+        return emit_native_step(ctx, step, "unresolved reference count overflow");
+    };
     StepOutcome::new(FeatureOperation::Combine(Box::new(Combine {
         target: (!target_ids.is_empty()).then_some(target),
         op: Some(BooleanOp::Cut),
@@ -347,7 +362,7 @@ pub(crate) fn read_subtract(ctx: &mut HistoryContext<'_>, step: &StepNode) -> St
         ..Combine::new(tools)
     })))
     .with_open_layout(step)
-    .with_unresolved(step, u_t + u_tools, "body reference")
+    .with_unresolved(step, unresolved, "body reference")
 }
 
 /// Reader for `Split` (`n=3`).
@@ -359,20 +374,20 @@ pub(crate) fn read_split(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
     let (tools, u_tools) = ctx.select(&tool_ids, TargetKind::Any);
     let mut native_options = NativeOptions::new();
     retain_non_unset(ctx, step, 2, "split_keep_tools", &mut native_options);
+    let Some(unresolved) = u_t.checked_add(u_tools) else {
+        return emit_native_step(ctx, step, "unresolved reference count overflow");
+    };
     StepOutcome::new(FeatureOperation::Split(Box::new(Split {
         native_options,
         ..Split::new(SplitMode::ByTools {
             targets: (!target_ids.is_empty()).then_some(targets),
-            tools: SplitTool::Geometry {
-                tools,
-                extend: None,
-            },
+            tools: SplitTool::of(tools, None),
             method: None,
             kept: None,
         })
     })))
     .with_open_layout(step)
-    .with_unresolved(step, u_t + u_tools, "reference")
+    .with_unresolved(step, unresolved, "reference")
 }
 
 /// Reader for `Revolve` (`n=4`).
@@ -390,6 +405,9 @@ pub(crate) fn read_revolve(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
     let mut native_options = NativeOptions::new();
     retain_non_unset(ctx, step, 3, "revolve_offset", &mut native_options);
     let span = Angle::new(angle_rad).map(|a| Span::one_side(Limit::Amount(Dimension::Literal(a))));
+    let Some(unresolved) = u_p.checked_add(u_a) else {
+        return emit_native_step(ctx, step, "unresolved reference count overflow");
+    };
     StepOutcome::new(FeatureOperation::Revolve(Box::new(Revolve {
         axis: Some(Construction::on_pick(
             Some(Relation::Coincident),
@@ -401,7 +419,7 @@ pub(crate) fn read_revolve(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
         ..Revolve::new(profile, SolidOutput::new())
     })))
     .with_open_layout(step)
-    .with_unresolved(step, u_p + u_a, "reference")
+    .with_unresolved(step, unresolved, "reference")
 }
 
 /// Reader for `Scale` (`n=9`).
@@ -494,15 +512,16 @@ pub(crate) fn read_scale(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
 
 /// Reader for `LinearPattern` (`n=15`).
 pub(crate) fn read_linear_pattern(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepOutcome {
+    const LINEAR_PATTERN_AXES: [(usize, usize, usize); 3] = [(3, 5, 6), (7, 9, 10), (11, 13, 14)];
     let body_ids = ctx.names_at(step, 0).unwrap_or_default();
     let face_ids = ctx.names_at(step, 1).unwrap_or_default();
     let mut active_runs = Vec::new();
     let mut skipped_axes = Vec::new();
-    for axis_idx in 0..3 {
-        let base = 3 + axis_idx * 4;
-        let raw_dir = ctx.param_literal(step, base);
-        let raw_count = ctx.param_literal(step, base + 2);
-        let raw_spacing = ctx.param_literal(step, base + 3);
+    for (axis_idx, (dir_idx, count_idx, spacing_idx)) in LINEAR_PATTERN_AXES.into_iter().enumerate()
+    {
+        let raw_dir = ctx.param_literal(step, dir_idx);
+        let raw_count = ctx.param_literal(step, count_idx);
+        let raw_spacing = ctx.param_literal(step, spacing_idx);
         let dir = raw_dir
             .and_then(TypedValue::as_map)
             .and_then(|map| map.get("coordinates"))
@@ -587,25 +606,27 @@ pub(crate) fn read_linear_pattern(ctx: &mut HistoryContext<'_>, step: &StepNode)
         (PatternSeeds::Bodies { bodies, join: None }, u)
     };
     for axis_idx in skipped_axes {
-        let base = 3 + axis_idx * 4;
+        let Some(&(dir_idx, count_idx, spacing_idx)) = LINEAR_PATTERN_AXES.get(axis_idx) else {
+            continue;
+        };
         retain_non_unset(
             ctx,
             step,
-            base,
+            dir_idx,
             &format!("pattern_axis{axis_idx}_dir"),
             &mut native_options,
         );
         retain_non_unset(
             ctx,
             step,
-            base + 2,
+            count_idx,
             &format!("pattern_axis{axis_idx}_count"),
             &mut native_options,
         );
         retain_non_unset(
             ctx,
             step,
-            base + 3,
+            spacing_idx,
             &format!("pattern_axis{axis_idx}_spacing"),
             &mut native_options,
         );
@@ -631,6 +652,9 @@ pub(crate) fn read_sweep(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
     };
     let (profile, u_p) = ctx.select(&profile_ids, TargetKind::Any);
     let (path, u_path) = ctx.select(&path_ids, TargetKind::Edge);
+    let Some(unresolved) = u_p.checked_add(u_path) else {
+        return emit_native_step(ctx, step, "unresolved reference count overflow");
+    };
     StepOutcome::new(FeatureOperation::Sweep(Box::new(Sweep::new(
         SweepSection::Profile(profile),
         path,
@@ -639,7 +663,7 @@ pub(crate) fn read_sweep(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
         SolidOutput::new(),
     ))))
     .with_open_layout(step)
-    .with_unresolved(step, u_p + u_path, "reference")
+    .with_unresolved(step, unresolved, "reference")
 }
 
 /// Reader for `Mirror` (`n=5`).
@@ -699,7 +723,10 @@ pub(crate) fn read_mirror(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
             "drops secondary face selection retained in native_options",
         ));
     }
-    outcome.with_unresolved(step, u_plane + u_seeds, "reference")
+    let Some(unresolved) = u_plane.checked_add(u_seeds) else {
+        return emit_native_step(ctx, step, "unresolved reference count overflow");
+    };
+    outcome.with_unresolved(step, unresolved, "reference")
 }
 
 /// Reader for `ProjectEdge` (`n=2`).
@@ -709,6 +736,9 @@ pub(crate) fn read_project_edge(ctx: &mut HistoryContext<'_>, step: &StepNode) -
     };
     let (source, u_s) = ctx.select(&source_ids, TargetKind::Edge);
     let (onto, u_o) = ctx.select(&onto_ids, TargetKind::Any);
+    let Some(unresolved) = u_s.checked_add(u_o) else {
+        return emit_native_step(ctx, step, "unresolved reference count overflow");
+    };
     StepOutcome::new(FeatureOperation::Curve(Box::new(CurveFeature::new(
         CurveDefinition::Projection {
             source,
@@ -717,5 +747,5 @@ pub(crate) fn read_project_edge(ctx: &mut HistoryContext<'_>, step: &StepNode) -
         },
     ))))
     .with_open_layout(step)
-    .with_unresolved(step, u_s + u_o, "reference")
+    .with_unresolved(step, unresolved, "reference")
 }

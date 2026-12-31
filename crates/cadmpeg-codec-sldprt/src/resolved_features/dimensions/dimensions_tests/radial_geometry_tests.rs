@@ -18,7 +18,7 @@ fn arc_dimension_center_requires_one_matching_radial_witness() {
         constructed_marker.feature_ref = Some("feature".into());
         constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
         constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
+            coordinates_m.and_then(cadmpeg_ir::scalar::FiniteVector::new);
         constructed_marker.links = None;
         constructed_marker
     };
@@ -76,7 +76,7 @@ fn arc_dimension_uses_two_endpoint_markers_for_a_bounded_arc() {
         );
         constructed_marker.feature_ref = Some("feature".into());
         constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new(coordinates_m);
+        constructed_marker.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new(coordinates_m);
         constructed_marker.links = None;
         constructed_marker
     };
@@ -87,7 +87,7 @@ fn arc_dimension_uses_two_endpoint_markers_for_a_bounded_arc() {
             SketchInputEntity::new(marker_id, marker_parent, 1, 10, SketchInputKind::Arc);
         constructed_marker.feature_ref = Some("feature".into());
         constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new([0.0, 0.0]);
+        constructed_marker.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new([0.0, 0.0]);
         constructed_marker.links = crate::records::SketchInputLinks::new(
             0,
             vec![
@@ -133,7 +133,7 @@ fn arc_dimension_uses_two_endpoint_markers_for_a_bounded_arc() {
     assert_eq!(arc.endpoints, Some(["start".into(), "end".into()]));
 
     let mut invalid_end = lane.sketch_entities[2].clone();
-    invalid_end.coordinates_m = cadmpeg_ir::units::FiniteVector::new([0.0, 0.004]);
+    invalid_end.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new([0.0, 0.004]);
     let invalid_lane = FeatureInputLane {
         sketch_entities: vec![center, lane.sketch_entities[1].clone(), invalid_end],
         ..lane
@@ -161,7 +161,7 @@ fn terminal_radial_address_resolves_every_consecutive_equal_radius_pair() {
         constructed_marker.feature_ref = Some("feature".into());
         constructed_marker = constructed_marker.with_test_identity(Some(object_index), None);
         constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new(coordinates_m);
+        constructed_marker.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new(coordinates_m);
         constructed_marker.links = None;
         constructed_marker
     };
@@ -196,4 +196,62 @@ fn terminal_radial_address_resolves_every_consecutive_equal_radius_pair() {
     );
     assert!(terminal_repeated_radial_circle_pairs(roster.len() - 1, &roster, 0.0025).is_none());
     assert!(terminal_repeated_radial_circle_pairs(roster.len(), &roster, 0.003).is_none());
+}
+
+#[test]
+fn radial_construction_state_indexes_the_coordinate_bearing_marker_roster() {
+    use super::super::fold_radial_construction_state;
+    use crate::records::{SketchInputEntity, SketchInputKind};
+    use cadmpeg_ir::scalar::FiniteVector;
+
+    let mut unplaced = SketchInputEntity::new(
+        "p0".to_owned(),
+        "lane".to_owned(),
+        0,
+        10,
+        SketchInputKind::Point,
+    );
+    unplaced.feature_ref = Some("sk".into());
+    let mut wrong_rim = SketchInputEntity::new(
+        "p1".to_owned(),
+        "lane".to_owned(),
+        1,
+        20,
+        SketchInputKind::Point,
+    );
+    wrong_rim.feature_ref = Some("sk".into());
+    wrong_rim.coordinates_m = FiniteVector::new([0.005, 0.0]);
+    let mut other_point = SketchInputEntity::new(
+        "p2".to_owned(),
+        "lane".to_owned(),
+        2,
+        30,
+        SketchInputKind::Point,
+    );
+    other_point.feature_ref = Some("sk".into());
+    other_point.coordinates_m = FiniteVector::new([0.020, 0.0]);
+
+    let markers = [&unplaced, &wrong_rim, &other_point];
+    // Radial index 0 skips unplaced `p0` and names `wrong_rim` at 5 mm (`sldprt.md:673`).
+    let mut state = None;
+    fold_radial_construction_state(
+        &mut state,
+        [0.0, 0.0],
+        5.0,
+        markers.into_iter(),
+        &[(100, 0, true)],
+    )
+    .expect("fold");
+    assert_eq!(state, Some(true));
+    // Radial index 1 names `other_point` at 20 mm, not 5 mm.
+    let mut state = None;
+    fold_radial_construction_state(
+        &mut state,
+        [0.0, 0.0],
+        5.0,
+        markers.into_iter(),
+        &[(100, 1, true)],
+    )
+    .expect("fold");
+    assert_eq!(state, None);
 }

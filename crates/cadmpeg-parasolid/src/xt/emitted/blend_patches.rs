@@ -15,6 +15,7 @@ use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::NonZeroReal;
 
+pub(super) const CONTACT_RADIUS_RELATIVE: f64 = 1.0e-6;
 const MIN_HALF_TURN_GAP: f64 = 1.0e-6;
 const RING_GAP_SHARE: f64 = 0.125;
 const EXTENT_MARGIN: f64 = 0.05;

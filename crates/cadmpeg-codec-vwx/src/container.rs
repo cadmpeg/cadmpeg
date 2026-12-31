@@ -323,7 +323,7 @@ pub(crate) fn summary(
         ));
     }
 
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         dialect::layers(declared),
         ContainerKind::Binary,
         entries,

@@ -3,8 +3,8 @@
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, NonZeroLength, PositiveLength, SlopeAngle};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::operand::{Links, ReadEdges, ReadFaces, ReadSelection};
 use super::{
@@ -12,8 +12,8 @@ use super::{
     plane_reference, scalar_named, scalar_value, DesignReferenceGraph, PropertyRecord,
     MAX_SKETCH_RECORDS,
 };
-use crate::layout::fillet_edge_item;
 use crate::native::property;
+use crate::real_list;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadFillet {
@@ -114,11 +114,11 @@ pub(super) fn read_fillet(
     if kind != "Part::Fillet" {
         let edges = required!(design_edges(ctx, kind, properties, links)?);
         let radius = required!(PositiveLength::from_assigned_real(required!(scalar_named(
-            ctx, properties, "Radius"
-        )?)));
+            properties, "Radius"
+        ))));
         return Ok(Some(ReadFillet { edges, radius }));
     }
-    let (edges, values) = required!(part_edges(ctx, properties, entries, links)?);
+    let (edges, values) = required!(part_edges(properties, entries, links)?);
     let [first, _] = required!(values.first()).values;
     let radius = required!(PositiveLength::new(first));
     if !values
@@ -140,13 +140,15 @@ pub(super) fn read_chamfer(
 ) -> Result<Option<ReadChamfer>, CodecError> {
     if kind != "Part::Chamfer" {
         let edges = required!(design_edges(ctx, kind, properties, links)?);
-        let size = required!(chamfer_size(ctx, properties)?);
+        let size = required!(chamfer_size(properties));
         let flip = kind == "PartDesign::Chamfer"
             && required!(bool_selector(ctx, properties, "FlipDirection", false)?);
         // A restore exchanges the two sides of a file older than version 1.
         let legacy_flip = kind == "PartDesign::Chamfer"
-            && program_version.is_some_and(|version| version.starts_with('0'))
-            && scalar_named(ctx, properties, "ChamferType")?
+            && program_version
+                .and_then(crate::native::freecad_program_version)
+                .is_some_and(|version| version < (1, 0))
+            && scalar_named(properties, "ChamferType")
                 .is_some_and(|value| value.get() == 1.0 || value.get() == 2.0);
         return Ok(Some(ReadChamfer {
             edges,
@@ -155,7 +157,7 @@ pub(super) fn read_chamfer(
             against: None,
         }));
     }
-    let (edges, values) = required!(part_edges(ctx, properties, entries, links)?);
+    let (edges, values) = required!(part_edges(properties, entries, links)?);
     let [first_raw, second_raw] = required!(values.first()).values;
     let first = required!(PositiveLength::new(first_raw));
     let second = required!(PositiveLength::new(second_raw));
@@ -178,37 +180,32 @@ pub(super) fn read_chamfer(
     }))
 }
 
-fn chamfer_size(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<Option<ReadChamferSize>, CodecError> {
+fn chamfer_size(properties: &[&PropertyRecord]) -> Option<ReadChamferSize> {
     let mode = match property(properties, "ChamferType") {
         None => 0,
-        Some(property) => match required!(scalar_value(ctx, property)?).get() {
+        Some(property) => match scalar_value(property)?.get() {
             value if value > -1.0 && value < 1.0 => 0,
             value if (1.0..2.0).contains(&value) => 1,
             value if (2.0..3.0).contains(&value) => 2,
-            _ => return Ok(None),
+            _ => return None,
         },
     };
-    let length = |name| -> Result<_, CodecError> {
-        Ok(scalar_named(ctx, properties, name)?.and_then(PositiveLength::from_assigned_real))
-    };
-    let first = required!(length("Size")?);
-    Ok(Some(match mode {
+    let length = |name| scalar_named(properties, name).and_then(PositiveLength::from_assigned_real);
+    let first = length("Size")?;
+    Some(match mode {
         0 => ReadChamferSize::Distance(first),
         1 => ReadChamferSize::Distances {
             first,
-            second: required!(length("Size2")?),
+            second: length("Size2")?,
         },
         _ => ReadChamferSize::DistanceAngle {
             distance: first,
-            angle: required!(scalar_named(ctx, properties, "Angle")?
+            angle: scalar_named(properties, "Angle")
                 .map(FiniteReal::get)
                 .filter(|angle| *angle > 0.0 && *angle < 180.0)
-                .and_then(|angle| InteriorAngle::new(angle.to_radians()))),
+                .and_then(|angle| InteriorAngle::new(angle.to_radians()))?,
         },
-    }))
+    })
 }
 
 fn design_edges(
@@ -231,14 +228,13 @@ fn design_edges(
 }
 
 pub(super) fn part_edges(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     entries: &std::collections::HashMap<&str, &[u8]>,
     links: &Links<'_>,
 ) -> Result<Option<(ReadEdges, Vec<PartFilletEdge>)>, CodecError> {
     let base = links.selection(required!(property(properties, "Base")));
     let edges = required!(property(properties, "Edges"));
-    let values = required!(part_fillet_edge_values(ctx, edges, entries)?);
+    let values = required!(part_fillet_edge_values(edges, entries));
     let numbers = values.iter().map(|edge| edge.index).collect();
     Ok(Some((
         ReadEdges::Named {
@@ -257,7 +253,7 @@ pub(super) fn read_thickness(
     links: &Links<'_>,
 ) -> Result<Option<ReadThickness>, CodecError> {
     let value = required!(NonZeroLength::new(
-        required!(scalar_named(ctx, properties, "Value")?).get()
+        required!(scalar_named(properties, "Value")).get()
     ));
     let part = kind == "Part::Thickness";
     let selection = required!(property(properties, if part { "Faces" } else { "Base" }));
@@ -273,7 +269,7 @@ pub(super) fn read_thickness(
             ThicknessClass::Part
         } else {
             ThicknessClass::PartDesign {
-                reversed: bool_property(ctx, properties, "Reversed")?.unwrap_or(false),
+                reversed: required!(bool_selector(ctx, properties, "Reversed", false)?),
             }
         },
         faces: ReadFaces::unresolved(links.selection(selection)),
@@ -346,7 +342,7 @@ pub(super) fn read_draft(
             neutral_plane.map(|(_, direction)| direction),
         ),
     };
-    let angle = required!(scalar_named(ctx, properties, "Angle")?);
+    let angle = required!(scalar_named(properties, "Angle"));
     Ok(Some(ReadDraft {
         faces: ReadFaces::unresolved(links.selection(faces)),
         neutral: links.selection(neutral),
@@ -354,7 +350,7 @@ pub(super) fn read_draft(
             .and_then(|(origin, normal)| Some((FinitePoint3::new(origin)?, normal))),
         pull_source,
         pull,
-        reversed: bool_property(ctx, properties, "Reversed")?.unwrap_or(false),
+        reversed: required!(bool_selector(ctx, properties, "Reversed", false)?),
         angle: required!(SlopeAngle::new(angle.get().to_radians())),
     }))
 }
@@ -366,49 +362,22 @@ pub(super) struct PartFilletEdge {
 }
 
 fn part_fillet_edge_values(
-    ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
     entries: &std::collections::HashMap<&str, &[u8]>,
-) -> Result<Option<Vec<PartFilletEdge>>, CodecError> {
-    let Some(entry_name) = property.side_entries().first() else {
-        return Ok(None);
-    };
-    let Some(data) = entries.get(entry_name.as_str()).copied() else {
-        return Ok(None);
-    };
-    let mut view = View::over_retained(data);
-    let Some(count) = view.u32_le() else {
-        return Ok(None);
-    };
-    let count_usize = usize::try_from(count)
-        .map_err(|_| CodecError::malformed(format_args!("FreeCAD count {count} exceeds usize")))?;
-    if count_usize > MAX_SKETCH_RECORDS {
-        return Ok(None);
-    }
-    if view
-        .counted(u64::from(count), fillet_edge_item::LEN)
-        .is_none()
-    {
-        return Ok(None);
-    }
-    let mut values = ctx.alloc_filled(
-        count_usize,
-        PartFilletEdge {
-            index: 0,
-            values: [0.0; 2],
+) -> Option<Vec<PartFilletEdge>> {
+    let entry_name = property.side_entries().first()?;
+    let data = entries.get(entry_name.as_str()).copied()?;
+    let mut values = Vec::new();
+    real_list::parse_fillet_edges(
+        View::over_retained(data),
+        Some(MAX_SKETCH_RECORDS),
+        |index, pair| {
+            values.push(PartFilletEdge {
+                index,
+                values: pair,
+            });
         },
-        "freecad fillet edges",
-    )?;
-    for value in &mut values {
-        let Some((index, first, second)) =
-            (|| Some((view.i32_le()?, view.f64_le()?, view.f64_le()?)))()
-        else {
-            return Ok(None);
-        };
-        *value = PartFilletEdge {
-            index,
-            values: [first, second],
-        };
-    }
-    Ok(view.is_empty().then_some(values))
+    )
+    .ok()
+    .map(|()| values)
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded cylinders with complete rotation frames.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod complete_rows;
 
 use super::{
@@ -8,6 +10,7 @@ use super::{
     SurfacePrototypeRecord, SurfaceRow, EPS_INLINE_WITNESS,
 };
 use crate::scalar::revolution_frames;
+use crate::vecmath::{dot, local_system_columns};
 use crate::{psb, scalar};
 
 const EPS_ROTATION_DOT_ROUNDOFF: f64 = 8.0 * f64::EPSILON;
@@ -59,30 +62,25 @@ fn envelope(body: &[u8], cache: &scalar::ScalarCache) -> Option<Envelope> {
             };
             parameter_literal |= decoded.is_some();
             let (value, count, end) = decoded.or_else(|| {
-                if rotation_lane {
-                    revolution_frames::run_rotation(
-                        body,
-                        cursor,
-                        slot.checked_sub(1).map(|i| values[i]),
-                        cache,
-                    )
+                let kind = if rotation_lane {
+                    scalar::StatefulScalarKind::CylinderRotation
                 } else {
-                    revolution_frames::run(
-                        body,
-                        cursor,
-                        slot.checked_sub(1).map(|i| values[i]),
-                        cache,
-                    )
-                }
+                    scalar::StatefulScalarKind::Plane
+                };
+                revolution_frames::run(
+                    body,
+                    cursor,
+                    slot.checked_sub(1).map(|i| values[i]),
+                    cache,
+                    kind,
+                )
             })?;
             let next = slot.checked_add(count)?;
             values.get_mut(slot..next)?.fill(value);
             cursor = end;
             slot = next;
         }
-        if body.get(cursor) == Some(&psb::token::ENTITY_REF) {
-            cursor = psb::reference_id(body, cursor + 1).ok()?.1;
-        }
+        cursor = psb::skip_entity_ref(body, cursor)?;
         Some((
             Envelope {
                 bounds: [[values[0], values[2]], [values[1], values[3]]],
@@ -106,31 +104,22 @@ fn envelope(body: &[u8], cache: &scalar::ScalarCache) -> Option<Envelope> {
         .or_else(|| decode(body, cache, false).map(|(envelope, _)| envelope))
 }
 
-fn angular_interval_valid(bounds: [f64; 2]) -> bool {
-    let span = bounds[1] - bounds[0];
-    span > 0.0 && span <= std::f64::consts::TAU + EPS_INLINE_WITNESS
-}
-
 pub(super) fn has_invalid_inline_angular_domain(body: &[u8], cache: &scalar::ScalarCache) -> bool {
     envelope(body, cache).is_some_and(|envelope| {
-        envelope.parameter_literal && !angular_interval_valid(envelope.bounds[0])
+        envelope.parameter_literal && !super::angular_interval_valid(envelope.bounds[0])
     })
 }
 
 fn bounded_frame(
     envelope: Envelope,
-    slots: cadmpeg_ir::units::FiniteVector<12>,
+    slots: cadmpeg_ir::scalar::FiniteVector<12>,
     radius: f64,
 ) -> Option<PositionalCylinderFrame> {
-    angular_interval_valid(envelope.bounds[0]).then_some(())?;
-    let m = slots.get();
-    let columns = [[m[0], m[3], m[6]], [m[1], m[4], m[7]], [m[2], m[5], m[8]]];
-    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    super::angular_interval_valid(envelope.bounds[0]).then_some(())?;
+    let [reference, second, axis, origin] = local_system_columns(slots.get());
+    let columns = [reference, second, axis];
     (dot(columns[0], columns[1]) == 0.0 && dot(columns[0], columns[2]) == 0.0).then_some(())?;
     (dot(columns[1], columns[2]).abs() <= EPS_ROTATION_DOT_ROUNDOFF).then_some(())?;
-    let origin = [m[9], m[10], m[11]];
-    let axis = [m[2], m[5], m[8]];
-    let reference = [m[0], m[3], m[6]];
     let mut frame = PositionalCylinderFrame::new(
         origin,
         axis,
@@ -152,42 +141,29 @@ fn agrees(envelope: Envelope, frame: PositionalCylinderFrame, exact: bool) -> bo
         .chain(frame.frame().origin())
         .map(f64::abs)
         .fold(frame.radius().get().max(1.0), f64::max);
-    for (coordinate, computed) in frame.patch_box(envelope.bounds).into_iter().enumerate() {
-        let stored = [
-            envelope.corners[0][coordinate].min(envelope.corners[1][coordinate]),
-            envelope.corners[0][coordinate].max(envelope.corners[1][coordinate]),
-        ];
-        if computed.into_iter().any(|value| !value.is_finite()) {
-            return false;
-        }
-        let tolerance = EPS_INLINE_WITNESS * scale;
-        let extent_tolerance = ENVELOPE_EXTENT_TOLERANCE * scale;
-        let axial_coordinate = axis[coordinate].abs() >= 1.0 - super::EPS_INLINE_FRAME;
-        if stored[0] < computed[0] - extent_tolerance
-            || stored[1] > computed[1] + extent_tolerance
-            || ((exact || axial_coordinate)
-                && computed
-                    .into_iter()
-                    .zip(stored)
-                    .any(|(a, b)| (a - b).abs() > tolerance))
-        {
-            return false;
-        }
-    }
-    true
+    let Some(axes) = frame.patch_box_intervals(envelope.bounds, envelope.corners) else {
+        return false;
+    };
+    axes.into_iter().enumerate().all(|(i, [stored, computed])| {
+        let ext = ENVELOPE_EXTENT_TOLERANCE * scale;
+        let tol = EPS_INLINE_WITNESS * scale;
+        let equal = exact || axis[i].abs() >= 1.0 - super::EPS_INLINE_FRAME;
+        super::box_interval_excess(stored, computed, ext).is_some()
+            && (!equal
+                || ((stored[0] - computed[0]).abs() <= tol
+                    && (stored[1] - computed[1]).abs() <= tol))
+    })
 }
 
 pub(super) fn named_boundary(body: &[u8], cache: &scalar::ScalarCache) -> Option<usize> {
     let envelope = envelope(body, cache)?;
-    body.get(envelope.end..)?
-        .starts_with(b"\xe0\0srf_prim_ptr(cylinder)\0")
-        .then_some(envelope.end)
+    super::starts_with_cylinder_prototype(body, envelope.end).then_some(envelope.end)
 }
 
 fn inline_matrix<'a>(body: &'a [u8], cache: &scalar::ScalarCache) -> Option<&'a [u8]> {
     let envelope = envelope(body, cache)?;
     (body.get(envelope.end) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
-    body.get(envelope.end + 1..)
+    body.get(envelope.end.checked_add(1_usize)?..)
 }
 
 pub(super) fn has_inline_rotation_prefix(body: &[u8], cache: &scalar::ScalarCache) -> bool {
@@ -209,9 +185,9 @@ fn cylinder_radius(
     cache: &scalar::ScalarCache,
 ) -> Option<(f64, usize)> {
     let (value, end) = match *body.get(offset)? {
-        0x0e => (0.5, offset + 1),
-        0x0f => (1.0, offset + 1),
-        0x18 => (0.0, offset + 1),
+        0x0e => (0.5, offset.checked_add(1_usize)?),
+        0x0f => (1.0, offset.checked_add(1_usize)?),
+        0x18 => (0.0, offset.checked_add(1_usize)?),
         0x2d => scalar::ieee8(body, offset, 0x40)?,
         _ => {
             if let Some(decoded) = scalar::decode_inline_surface_suffix_scalar(body, offset, cache)
@@ -232,7 +208,7 @@ fn cylinder_radius(
 pub(super) fn inline_body(body: &[u8], cache: &scalar::ScalarCache) -> Option<InlineSurfaceBody> {
     let envelope = envelope(body, cache)?;
     (body.get(envelope.end) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
-    let start = envelope.end + 1;
+    let start = envelope.end.checked_add(1_usize)?;
     let matrix = body.get(start..)?;
     let floating_prefix = revolution_frames::cylinder_rotation_prefix(matrix, cache);
     let floating = floating_prefix.is_some();
@@ -247,7 +223,7 @@ pub(super) fn inline_body(body: &[u8], cache: &scalar::ScalarCache) -> Option<In
             (*frames.first()?, end, Some(frames))
         }
     };
-    let (radius, mut close) = cylinder_radius(body, start + end, cache)?;
+    let (radius, mut close) = cylinder_radius(body, start.checked_add(end)?, cache)?;
     if !matches!(body.get(close), Some(&psb::token::COMPOUND_CLOSE | &0xe1)) {
         let (repeated_radius, end) = cylinder_radius(body, close, cache)?;
         (radius == repeated_radius).then_some(())?;
@@ -255,9 +231,7 @@ pub(super) fn inline_body(body: &[u8], cache: &scalar::ScalarCache) -> Option<In
     }
     if body.get(close) == Some(&0xe1) {
         close = close.checked_add(1)?;
-        if body.get(close) == Some(&psb::token::ENTITY_REF) {
-            close = psb::reference_id(body, close + 1).ok()?.1;
-        }
+        close = psb::skip_entity_ref(body, close)?;
     }
     (body.get(close) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
     let frame = match plane_frames {
@@ -298,6 +272,7 @@ pub(super) fn inline_body(body: &[u8], cache: &scalar::ScalarCache) -> Option<In
         withheld_cone_origin_start: None,
         rotation_frame: true,
         matrix_frame: false,
+        ruled: None,
         carrier: frame.map(|frame| InlineSurfaceCarrier::Cylinder {
             frame,
             split_bounds: None,
@@ -329,7 +304,8 @@ pub(super) fn named_frame(
     let envelope = envelope(&parameter.body, cache)?;
     (envelope.end == parameter.body.len()).then_some(())?;
     let (_, own) = super::row_spans(row, rows, frames)?;
-    let prototype = crate::uniqueness::exactly_one(super::cylinder_prototypes_in(prototypes, own))?;
+    let prototype =
+        cadmpeg_core::decode::exactly_one(super::cylinder_prototypes_in(prototypes, own))?;
     let field = prototype.field("local_sys")?;
     let body = field.body.strip_prefix(&psb::token::LOCAL_SYSTEM_PREFIX)?;
     let decoded = revolution_frames::cylinder_prefix(body, cache)?;
@@ -377,14 +353,14 @@ mod tests {
         ];
         assert!(bounded_frame(
             envelope,
-            cadmpeg_ir::units::FiniteVector::new(values).expect("finite rotation"),
+            cadmpeg_ir::scalar::FiniteVector::new(values).expect("finite rotation"),
             1.0
         )
         .is_some());
         values[1] = 0.5 + 1.0e-10;
         assert!(bounded_frame(
             envelope,
-            cadmpeg_ir::units::FiniteVector::new(values).expect("finite rotation"),
+            cadmpeg_ir::scalar::FiniteVector::new(values).expect("finite rotation"),
             1.0
         )
         .is_none());
@@ -392,7 +368,7 @@ mod tests {
         values[8] = 1.0e-17;
         assert!(bounded_frame(
             envelope,
-            cadmpeg_ir::units::FiniteVector::new(values).expect("finite rotation"),
+            cadmpeg_ir::scalar::FiniteVector::new(values).expect("finite rotation"),
             1.0
         )
         .is_none());

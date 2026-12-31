@@ -4,20 +4,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane};
 use cadmpeg_ir::design::options::{state_option, NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::transform::Transform;
 
-use super::Source;
-use crate::attachment::SUPPORT_NAMES;
+use super::{Document, Source};
 use crate::design::feature::ReadFeature;
-use crate::design::stored::StoredParameter;
 use crate::facts::{codec_name, option};
 use crate::loss::FreecadLossCode;
+use crate::native::SUPPORT_NAMES;
 use crate::native::{PropertyBody, PropertyRecord};
 use crate::placement::placement_matrix_unreported;
 
@@ -26,10 +27,12 @@ pub(super) fn project(
     sketches: &mut [Sketch],
     read: &BTreeMap<&FeatureId, &ReadFeature>,
     parameters: &[DesignParameter],
-    stored_parameters: &[StoredParameter],
+    document: &Document<'_>,
     source: &Source<'_>,
     losses: &mut Vec<LossNote>,
 ) {
+    let entries = document.entries;
+    let stored_parameters = &document.read.parameters;
     let mut by_owner = BTreeMap::<(&FeatureId, &str), Option<&DesignParameter>>::new();
     for parameter in parameters {
         let (Some(ParameterOwner::Feature(owner)), Some(name)) =
@@ -87,19 +90,13 @@ pub(super) fn project(
                     || codec_name(name).is_some_and(|key| settings.contains_key(&key))
             }
         };
-        if let Some(proxy) = source.property(&source_feature.object, "Proxy") {
-            for value in proxy.values() {
-                for (name, value) in &value.attributes {
-                    let key = match name.as_str() {
-                        "class" => cadmpeg_ir::codec_name!("fcstd:Proxy.class"),
-                        "module" => cadmpeg_ir::codec_name!("fcstd:Proxy.module"),
-                        _ => continue,
-                    };
-                    native_options.insert(key, NativeOption::text(value.as_str()));
-                }
-            }
-        }
-        let literal = |name: &str| option(source.property(&source_feature.object, name)?);
+        let proxy_held = source
+            .property(&source_feature.object, "Proxy")
+            .is_some_and(|proxy| project_proxy(proxy, native_options));
+        let literal = |name: &str| {
+            let property = source.property(&source_feature.object, name)?;
+            option(property).or_else(|| vector_list_option(property, entries))
+        };
         let mut omitted = Vec::new();
         if let Some(parameters) = source_feature.operation.native_parameters() {
             for name in parameters.keys() {
@@ -154,12 +151,12 @@ pub(super) fn project(
                 if parameters.contains_key(name)
                     || source_feature.state.contains_key(name)
                     || is_stated(name)
-                    || held_elsewhere(property)
+                    || held_elsewhere(property, proxy_held)
                 {
                     continue;
                 }
                 let stated = codec_name(name)
-                    .zip(option(property))
+                    .zip(option(property).or_else(|| vector_list_option(property, entries)))
                     .is_some_and(|(key, value)| state_option(native_options, key, value));
                 if !stated {
                     omitted.push(property.name.clone());
@@ -176,7 +173,64 @@ pub(super) fn project(
     }
 }
 
-fn held_elsewhere(property: &PropertyRecord) -> bool {
+fn project_proxy(property: &PropertyRecord, options: &mut NativeOptions) -> bool {
+    let mut held = property.name == "Proxy"
+        && property.type_name == "App::PropertyPythonObject"
+        && matches!(property.body, PropertyBody::Persisted { .. })
+        && !property.values().is_empty();
+    for value in property.values() {
+        if value.tag != "Python" {
+            held = false;
+            continue;
+        }
+        let has_state = value
+            .attributes
+            .get("value")
+            .is_some_and(|state| !state.is_empty() && state != NO_PROXY_STATE);
+        for (name, value) in &value.attributes {
+            let key = match name.as_str() {
+                "class" => cadmpeg_ir::codec_name!("fcstd:Proxy.class"),
+                "module" => cadmpeg_ir::codec_name!("fcstd:Proxy.module"),
+                "value" if has_state => cadmpeg_ir::codec_name!("fcstd:Proxy.value"),
+                "encoded" if has_state => cadmpeg_ir::codec_name!("fcstd:Proxy.encoded"),
+                "value" | "encoded" => continue,
+                _ => {
+                    held = false;
+                    continue;
+                }
+            };
+            if !state_option(options, key, NativeOption::text(value.as_str())) {
+                held = false;
+            }
+        }
+    }
+    held
+}
+
+fn vector_list_option(
+    property: &PropertyRecord,
+    entries: &BTreeMap<String, View<'_>>,
+) -> Option<NativeOption> {
+    if property.type_name != "App::PropertyVectorList"
+        || property.sole_value("VectorList").is_none()
+        || property.side_entries().is_empty()
+    {
+        return None;
+    }
+    let vectors =
+        crate::real_list::read_property_list::<3>(property, |entry| entries.get(entry).copied())
+            .ok()?;
+    let items = vectors
+        .into_iter()
+        .map(|vector| {
+            let [x, y, z] = vector.get();
+            FiniteVector3::new(cadmpeg_ir::math::Vector3 { x, y, z }).map(NativeOption::Vector)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(NativeOption::List(items))
+}
+
+fn held_elsewhere(property: &PropertyRecord, proxy_held: bool) -> bool {
     match property.type_name.as_str() {
         "Part::PropertyPartShape" | "Mesh::PropertyMeshKernel" | "Points::PropertyPointKernel" => {
             true
@@ -186,16 +240,7 @@ fn held_elsewhere(property: &PropertyRecord) -> bool {
         }
         "App::PropertyPlacement" => placement_matrix_unreported(property)
             .is_some_and(|frame| frame.transform() == Transform::identity()),
-        "App::PropertyPythonObject" => {
-            property.name == "Proxy"
-                && matches!(property.body, PropertyBody::Persisted { .. })
-                && property.values().iter().all(|value| {
-                    value
-                        .attributes
-                        .get("value")
-                        .is_none_or(|state| state.is_empty() || state == NO_PROXY_STATE)
-                })
-        }
+        "App::PropertyPythonObject" => property.name == "Proxy" && proxy_held,
         _ => false,
     }
 }
@@ -226,3 +271,6 @@ fn insert(
     let Some(value) = value else { return false };
     state_option(options, key, value)
 }
+
+#[cfg(test)]
+mod tests;

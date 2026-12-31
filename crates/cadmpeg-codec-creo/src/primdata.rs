@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed geometry arrays from expanded `SolidPrimdata` sections.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::{psb, scalar};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PrimitiveArrayField {
@@ -108,16 +110,18 @@ impl PrimitiveTriangleStrip {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct PrimitiveTriangleStripScan {
     pub(crate) strips: Vec<PrimitiveTriangleStrip>,
     /// The offsets of the records whose complete position representations disagree.
     pub(crate) conflicting: Vec<usize>,
+    /// The offsets of the records whose strip lengths or positions do not read.
+    pub(crate) unread: Vec<usize>,
 }
 
 #[derive(Debug)]
-enum TriangleStripGeometryError {
-    Missing,
+enum TriangleStripError {
+    Unread,
     Conflicting,
 }
 
@@ -130,9 +134,8 @@ struct TriangleStripGeometry {
 fn triangle_strip_geometry(
     arrays: &[PrimitiveScalarArray],
     vertex_count: u32,
-) -> Result<TriangleStripGeometry, TriangleStripGeometryError> {
-    let vertex_count =
-        usize::try_from(vertex_count).map_err(|_| TriangleStripGeometryError::Missing)?;
+) -> Result<TriangleStripGeometry, TriangleStripError> {
+    let vertex_count = usize::try_from(vertex_count).map_err(|_| TriangleStripError::Unread)?;
     let mut positions = None::<Vec<FiniteVector<3>>>;
     let mut normals = None::<Vec<FiniteVector<3>>>;
     for array in arrays {
@@ -142,7 +145,7 @@ fn triangle_strip_geometry(
                     if array.values.len()
                         != vertex_count
                             .checked_mul(3)
-                            .ok_or(TriangleStripGeometryError::Missing)?
+                            .ok_or(TriangleStripError::Unread)?
                     {
                         continue;
                     }
@@ -163,7 +166,7 @@ fn triangle_strip_geometry(
                     if array.values.len()
                         != vertex_count
                             .checked_mul(6)
-                            .ok_or(TriangleStripGeometryError::Missing)?
+                            .ok_or(TriangleStripError::Unread)?
                     {
                         continue;
                     }
@@ -196,7 +199,7 @@ fn triangle_strip_geometry(
             .as_ref()
             .is_some_and(|selected| *selected != candidate_positions)
         {
-            return Err(TriangleStripGeometryError::Conflicting);
+            return Err(TriangleStripError::Conflicting);
         }
         positions.get_or_insert(candidate_positions);
         if let Some(candidate_normals) = candidate_normals {
@@ -204,83 +207,63 @@ fn triangle_strip_geometry(
                 .as_ref()
                 .is_some_and(|selected| *selected != candidate_normals)
             {
-                return Err(TriangleStripGeometryError::Conflicting);
+                return Err(TriangleStripError::Conflicting);
             }
             normals.get_or_insert(candidate_normals);
         }
     }
     Ok(TriangleStripGeometry {
-        positions: positions.ok_or(TriangleStripGeometryError::Missing)?,
+        positions: positions.ok_or(TriangleStripError::Unread)?,
         normals,
     })
 }
 
+/// Read one triangle-strip record, or `None` when it declares no strip.
+fn triangle_strip(
+    record: &[u8],
+    offset: usize,
+) -> Result<Option<PrimitiveTriangleStrip>, TriangleStripError> {
+    const ACCUM: &[u8] = b"\xe0\x01p_accum_set_size\0";
+    let strip_lengths = || {
+        let opener = cadmpeg_core::bytes::find(record, ACCUM)?.checked_add(ACCUM.len())?;
+        let (count, start) = psb::array_count_at(record, opener)?;
+        let mut cursor = psb::Cursor::at(record, start);
+        let mut previous = 0;
+        (0..count)
+            .map(|_| {
+                let end = cursor.take_with(psb::compact_int)?;
+                let length = end.checked_sub(previous).filter(|length| *length >= 3)?;
+                previous = end;
+                Some(length)
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(|lengths| (lengths, previous))
+    };
+    let (strip_lengths, vertex_count) = strip_lengths().ok_or(TriangleStripError::Unread)?;
+    if strip_lengths.is_empty() {
+        return Ok(None);
+    }
+    let geometry = triangle_strip_geometry(&scalar_arrays(record), vertex_count)?;
+    PrimitiveTriangleStrip::new(offset, geometry.positions, geometry.normals, strip_lengths)
+        .map(Some)
+        .ok_or(TriangleStripError::Unread)
+}
+
 pub(crate) fn triangle_strips(data: &[u8]) -> PrimitiveTriangleStripScan {
     const RECORD: &[u8] = b"value(prim_tristripsetwithatt)\0";
-    const ACCUM: &[u8] = b"\xe0\x01p_accum_set_size\0";
-    let mut strips = Vec::new();
-    let mut conflicting = Vec::new();
+    let mut scan = PrimitiveTriangleStripScan::default();
     for offset in cadmpeg_core::bytes::find_iter(data, RECORD) {
-        let end = cadmpeg_core::bytes::find_from(data, b"\xe0\x00value(", offset + RECORD.len())
+        let end = offset
+            .checked_add(RECORD.len())
+            .and_then(|start| cadmpeg_core::bytes::find_from(data, b"\xe0\x00value(", start))
             .unwrap_or(data.len());
-        let record = &data[offset..end];
-        let Some(accum) =
-            cadmpeg_core::bytes::find(record, ACCUM).map(|relative| relative + ACCUM.len())
-        else {
-            continue;
-        };
-        if record.get(accum) != Some(&psb::token::ARRAY_OPEN) {
-            continue;
-        }
-        let (count, mut cursor) = psb::compact_int(record, accum + 1);
-        if cadmpeg_core::decode::bounded_len(u64::from(count), 1, record.len() - cursor).is_none() {
-            continue;
-        }
-        let mut cumulative = Vec::new();
-        for _ in 0..count {
-            let (value, next) = psb::compact_int(record, cursor);
-            if next == cursor {
-                cumulative.clear();
-                break;
-            }
-            cumulative.push(value);
-            cursor = next;
-        }
-        let Some(vertex_count) = cumulative.last().copied() else {
-            continue;
-        };
-        let mut previous = 0;
-        let mut strip_lengths = Vec::new();
-        for current in cumulative {
-            let Some(length) = current.checked_sub(previous).filter(|length| *length >= 3) else {
-                strip_lengths.clear();
-                break;
-            };
-            strip_lengths.push(length);
-            previous = current;
-        }
-        if strip_lengths.is_empty() {
-            continue;
-        }
-        let arrays = scalar_arrays(record);
-        let geometry = match triangle_strip_geometry(&arrays, vertex_count) {
-            Ok(geometry) => geometry,
-            Err(TriangleStripGeometryError::Missing) => continue,
-            Err(TriangleStripGeometryError::Conflicting) => {
-                conflicting.push(offset);
-                continue;
-            }
-        };
-        if let Some(strip) =
-            PrimitiveTriangleStrip::new(offset, geometry.positions, geometry.normals, strip_lengths)
-        {
-            strips.push(strip);
+        match triangle_strip(&data[offset..end], offset) {
+            Ok(strip) => scan.strips.extend(strip),
+            Err(TriangleStripError::Unread) => scan.unread.push(offset),
+            Err(TriangleStripError::Conflicting) => scan.conflicting.push(offset),
         }
     }
-    PrimitiveTriangleStripScan {
-        strips,
-        conflicting,
-    }
+    scan
 }
 
 /// Decode model-space scalar arrays from an expanded primitive-data section.
@@ -301,30 +284,47 @@ pub(crate) fn scalar_arrays(data: &[u8]) -> Vec<PrimitiveScalarArray> {
     let mut arrays = Vec::new();
     for field in FIELDS {
         let name = field.as_str().as_bytes();
-        let marker_len = name.len() + 3;
+        let Some(marker_len) = name.len().checked_add(3) else {
+            continue;
+        };
+        let Some(last) = marker_len.checked_sub(1) else {
+            continue;
+        };
         let mut marker = [0u8; 40];
-        marker[0] = psb::token::NAMED_RECORD;
-        marker[1] = 0x06;
-        marker[2..2 + name.len()].copy_from_slice(name);
-        marker[marker_len - 1] = 0;
-        for offset in cadmpeg_core::bytes::find_iter(data, &marker[..marker_len]) {
-            let opener = offset + marker_len;
-            if data.get(opener) != Some(&psb::token::ARRAY_OPEN) {
+        let Some(marker_slice) = marker.get_mut(..marker_len) else {
+            continue;
+        };
+        if cadmpeg_core::bytes::overwrite(marker_slice, 2, name).is_err() {
+            continue;
+        }
+        marker_slice[0] = psb::token::NAMED_RECORD;
+        marker_slice[1] = 0x06;
+        let Some(last_dst) = marker_slice.get_mut(last) else {
+            continue;
+        };
+        *last_dst = 0;
+        for offset in cadmpeg_core::bytes::find_iter(data, marker_slice) {
+            let Some(opener) = offset.checked_add(marker_len) else {
                 continue;
-            }
-            let (count, start) = psb::compact_int(data, opener + 1);
-            if start == opener + 1 {
+            };
+            let Some((count, start)) = psb::array_count_at(data, opener) else {
                 continue;
-            }
-            let Some(capacity) =
-                cadmpeg_core::decode::bounded_len(u64::from(count), 1, data.len() - start)
+            };
+            let Some(remaining) = data.len().checked_sub(start) else {
+                continue;
+            };
+            let Some(capacity) = cadmpeg_core::decode::bounded_len(u64::from(count), 1, remaining)
             else {
                 continue;
             };
             let mut values = Vec::new();
             let mut cursor = psb::Cursor::at(data, start);
             while values.len() < capacity {
-                if capacity - values.len() >= 3 && cursor.take_slice_if(&[0x00, 0x28, 0x00]) {
+                if capacity
+                    .checked_sub(values.len())
+                    .is_some_and(|left| left >= 3)
+                    && cursor.take_slice_if(&[0x00, 0x28, 0x00])
+                {
                     values.extend([FiniteReal::ZERO, FiniteReal::ONE, FiniteReal::ZERO]);
                     continue;
                 }
@@ -351,7 +351,7 @@ pub(crate) fn scalar_arrays(data: &[u8]) -> Vec<PrimitiveScalarArray> {
 
 fn primitive_scalar(data: &[u8], offset: usize) -> Option<(f64, usize)> {
     match data.get(offset..)? {
-        [0x00, ..] => Some((0.0, offset + 1)),
+        [0x00, ..] => Some((0.0, offset.checked_add(1)?)),
         [head @ (0x36..=0x3d | 0x46..=0x4d), b1, b2, b3, ..] => {
             let ieee_high = if *head >= 0x46 {
                 head.checked_sub(7)?
@@ -361,7 +361,7 @@ fn primitive_scalar(data: &[u8], offset: usize) -> Option<(f64, usize)> {
             // Compact exponent byte is remapped into the IEEE high byte; the
             // four-byte argument is assembled, not a contiguous in-order window.
             let value = f64::from(scalar::be_f32([ieee_high, *b1, *b2, *b3]));
-            Some((value, offset + 4))
+            Some((value, offset.checked_add(4)?))
         }
         _ => None,
     }
@@ -371,10 +371,10 @@ fn primitive_scalar(data: &[u8], offset: usize) -> Option<(f64, usize)> {
 mod tests {
     use super::{
         scalar_arrays, triangle_strip_geometry, triangle_strips, PrimitiveArrayField,
-        PrimitiveScalarArray, TriangleStripGeometry, TriangleStripGeometryError,
+        PrimitiveScalarArray, TriangleStripError, TriangleStripGeometry,
     };
     use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::FiniteVector;
+    use cadmpeg_ir::scalar::FiniteVector;
 
     fn finite_values(values: Vec<f64>) -> Vec<FiniteReal> {
         values
@@ -477,7 +477,7 @@ mod tests {
 
         assert!(matches!(
             triangle_strip_geometry(&[xyz, conflicting_xyz], 3),
-            Err(TriangleStripGeometryError::Conflicting)
+            Err(TriangleStripError::Conflicting)
         ));
 
         let mut bytes =
@@ -509,11 +509,24 @@ mod tests {
         );
         assert!(matches!(
             triangle_strip_geometry(&arrays, 3),
-            Err(TriangleStripGeometryError::Conflicting)
+            Err(TriangleStripError::Conflicting)
         ));
         let scan = triangle_strips(&bytes);
         assert!(scan.strips.is_empty());
         assert_eq!(scan.conflicting, [0]);
+    }
+
+    #[test]
+    fn a_triangle_strip_record_that_does_not_read_is_named() {
+        const HEAD: &[u8] = b"value(prim_tristripsetwithatt)\0\xe0\x01p_accum_set_size\0";
+        // No positions, a strip of two vertices, and a control byte in place of a count.
+        for accum in [&b"\xf8\x01\x03"[..], b"\xf8\x01\x02", b"\xf8\x01\xe2"] {
+            let scan = triangle_strips(&[HEAD, accum].concat());
+            assert!(scan.strips.is_empty());
+            assert_eq!(scan.unread, [0]);
+        }
+        let empty = triangle_strips(&[HEAD, b"\xf8\x00"].concat());
+        assert!(empty.strips.is_empty() && empty.unread.is_empty());
     }
 
     #[test]

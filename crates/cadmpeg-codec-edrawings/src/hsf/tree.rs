@@ -8,11 +8,13 @@
 //! `&`) and reopened side-object scopes (`s`) sit beside the tree keyed by
 //! object id, and every `q` slot records the sequential object id it claims.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
-use cadmpeg_core::decode::{u64_from_index, utf16le, utf16le_lossy, DecodeContext, View};
+use cadmpeg_core::decode::{u64_from_index, utf16le, utf16le_checked, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::pmi::TextStyle;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -23,8 +25,6 @@ use crate::dialect::Grammar;
 
 const FONT_SIZE_UNIT_OBJECT: u8 = 0;
 const FONT_SIZE_UNIT_OBJECT_METRES: u8 = 6;
-const JPEG_MAGIC: [u8; 3] = [0xff, 0xd8, 0xff];
-const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 
 #[derive(Debug, Default)]
 pub(super) struct ClaimedSide {
@@ -123,7 +123,7 @@ pub(super) struct SegmentRecord<'a> {
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum RecordKind<'a> {
-    ViewCamera,
+    ViewCamera(Span),
     Include {
         path: &'a [u8],
     },
@@ -310,16 +310,6 @@ pub(super) fn apply_text_font(
     }
 }
 
-pub(super) fn image_media_type(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(&JPEG_MAGIC) {
-        Some("image/jpeg")
-    } else if bytes.starts_with(&PNG_MAGIC) {
-        Some("image/png")
-    } else {
-        None
-    }
-}
-
 /// Parses an RGB colour map (`0x0c`) payload when `format == 0`.
 pub(super) fn decode_colour_map(format: u8, count: u32, colours: &[u8]) -> Option<Vec<[u8; 3]>> {
     if format != 0 {
@@ -355,6 +345,33 @@ pub(super) fn parse_unit_float(value: &str) -> Option<f64> {
         .map(|v| v.clamp(0.0, 1.0))
 }
 
+/// Returns the authored display name of a `layer*` segment from its
+/// `layername=` user option (narrow `U` or wide UTF-16LE `0x16`), falling back
+/// to the segment name when absent or blank. The boolean reports whether a
+/// narrow non-ASCII value assumed Latin-1 decoding.
+pub(super) fn layer_display_name(tree: &SegmentTree<'_>, seg_id: SegmentId) -> (String, bool) {
+    let Some(segment) = tree.segment(seg_id) else {
+        return (String::new(), false);
+    };
+    let mut from_option = None;
+    let mut option_assumed = false;
+    for record in &segment.records {
+        for_each_option(record.kind, |key, value, assumed| {
+            if from_option.is_none() && key == "layername" {
+                let trimmed = value.trim();
+                if !trimmed.is_empty() {
+                    from_option = Some(trimmed.to_owned());
+                    option_assumed = assumed && !trimmed.is_ascii();
+                }
+            }
+        });
+        if let Some(name) = from_option {
+            return (name, option_assumed);
+        }
+    }
+    (segment.name.clone(), false)
+}
+
 pub(super) fn segment_path(tree: &SegmentTree<'_>, seg_id: SegmentId) -> String {
     let mut parts = Vec::new();
     let mut cursor = Some(seg_id);
@@ -383,7 +400,10 @@ fn decode_option(kind: RecordKind<'_>) -> Option<(Cow<'_, str>, bool)> {
                 Some((Cow::Owned(latin1(bytes)), true))
             }
         }
-        RecordKind::UserOptionWide(bytes) => Some((Cow::Owned(utf16le_lossy(bytes)), false)),
+        RecordKind::UserOptionWide(bytes) => {
+            let (text, assumed) = utf16le_checked(bytes);
+            Some((Cow::Owned(text), assumed))
+        }
         _ => None,
     }
 }
@@ -668,7 +688,13 @@ impl<'a> TreeBuilder<'a, '_, '_> {
             self.charge(std::mem::size_of::<(u32, Span)>())?;
             self.tree.duplicate_objects.push((id, span));
         } else {
-            self.tree.duplicate_object_overflow += 1;
+            self.tree.duplicate_object_overflow = self
+                .tree
+                .duplicate_object_overflow
+                .checked_add(1)
+                .ok_or_else(|| {
+                    CodecError::malformed("duplicate object overflow counter overflowed")
+                })?;
         }
         Ok(())
     }
@@ -685,7 +711,10 @@ impl<'a> TreeBuilder<'a, '_, '_> {
             if self.tree.objects.len() >= MAX_OBJECTS {
                 return Ok(Err("object count exceeds the cap"));
             }
-            self.charge(std::mem::size_of::<StoredObject<'a>>() + BTREE_ENTRY_OVERHEAD)?;
+            let charge = std::mem::size_of::<StoredObject<'a>>()
+                .checked_add(BTREE_ENTRY_OVERHEAD)
+                .ok_or_else(|| CodecError::malformed("segment tree charge overflows"))?;
+            self.charge(charge)?;
             self.tree.objects.insert(id, StoredObject { object, span });
         }
         Ok(Ok(()))
@@ -703,18 +732,22 @@ impl<'a> TreeBuilder<'a, '_, '_> {
                 if self.tree.segments.len() >= MAX_SEGMENTS {
                     return Ok(Err("segment count exceeds the cap"));
                 }
-                self.charge(
-                    std::mem::size_of::<Segment<'a>>()
-                        + std::mem::size_of::<SegmentId>()
-                        + utf8_len_latin1(name),
-                )?;
+                let charge = std::mem::size_of::<Segment<'a>>()
+                    .checked_add(std::mem::size_of::<SegmentId>())
+                    .and_then(|n| n.checked_add(utf8_len_latin1(name)))
+                    .ok_or_else(|| CodecError::malformed("segment tree charge overflows"))?;
+                self.charge(charge)?;
                 let parent = self.stack.iter().rev().find_map(|frame| match frame {
                     Frame::Segment(id) => Some(*id),
                     Frame::Reopen(_) | Frame::DuplicateReopen => None,
                 });
-                let depth = parent
-                    .and_then(|id| self.tree.segments.get(id.0))
-                    .map_or(1, |s| s.depth + 1);
+                let depth = match parent.and_then(|id| self.tree.segments.get(id.0)) {
+                    Some(s) => s
+                        .depth
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("segment depth overflows"))?,
+                    None => 1,
+                };
                 let id = SegmentId(self.tree.segments.len());
                 self.tree.segments.push(Segment {
                     name: latin1(name),
@@ -753,7 +786,10 @@ impl<'a> TreeBuilder<'a, '_, '_> {
                     if self.tree.reopened.len() >= MAX_OBJECTS {
                         return Ok(Err("reopened object count exceeds the cap"));
                     }
-                    self.charge(std::mem::size_of::<ReopenedObject<'a>>() + BTREE_ENTRY_OVERHEAD)?;
+                    let charge = std::mem::size_of::<ReopenedObject<'a>>()
+                        .checked_add(BTREE_ENTRY_OVERHEAD)
+                        .ok_or_else(|| CodecError::malformed("segment tree charge overflows"))?;
+                    self.charge(charge)?;
                     self.tree.reopened.insert(
                         id,
                         ReopenedObject {
@@ -771,7 +807,9 @@ impl<'a> TreeBuilder<'a, '_, '_> {
                 if !matches!(usize::try_from(id), Ok(count) if count < MAX_SLOTS) {
                     return Ok(Err("object slot count exceeds the cap"));
                 }
-                self.next_slot = id + 1;
+                self.next_slot = id
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("object slot id overflows"))?;
                 self.push_record(RecordKind::Slot {
                     id,
                     kind: self.previous_slot,
@@ -812,11 +850,13 @@ impl<'a> TreeBuilder<'a, '_, '_> {
                     if !self.tree.objects.contains_key(&id) && !self.tree.texts.contains_key(&id) {
                         if let Some(decoded) = decode_text(encoding, text) {
                             if self.tree.texts.len() < MAX_OBJECTS {
-                                self.charge(
-                                    std::mem::size_of::<String>()
-                                        + decoded.len()
-                                        + BTREE_ENTRY_OVERHEAD,
-                                )?;
+                                let charge = std::mem::size_of::<String>()
+                                    .checked_add(decoded.len())
+                                    .and_then(|bytes| bytes.checked_add(BTREE_ENTRY_OVERHEAD))
+                                    .ok_or_else(|| {
+                                        CodecError::malformed("segment tree charge overflows")
+                                    })?;
+                                self.charge(charge)?;
                                 self.tree.texts.insert(id, decoded);
                             } else {
                                 return Ok(Err("text object count exceeds the cap"));
@@ -840,7 +880,7 @@ impl<'a> TreeBuilder<'a, '_, '_> {
                     }
                 }
             }
-            Record::ViewCamera => self.push_record(RecordKind::ViewCamera)?,
+            Record::ViewCamera(_) => self.push_record(RecordKind::ViewCamera(span))?,
             Record::Include { path } => self.push_record(RecordKind::Include { path })?,
             Record::Style { path } => self.push_record(RecordKind::Style { path })?,
             Record::UserOption(bytes) => self.push_record(RecordKind::UserOption(bytes))?,

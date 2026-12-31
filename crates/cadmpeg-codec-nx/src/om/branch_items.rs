@@ -1,49 +1,56 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit entries of a byte-counted branch lane with one implicit slot.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use serde::{Deserialize, Deserializer, Serialize};
 
+use super::compact::CountedIndexMembers;
 use super::reference_index::PayloadIndexToken;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(transparent)]
-pub(crate) struct BranchItems<T>(Vec<T>, #[serde(skip)] u8);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BranchItems<T>(CountedIndexMembers<T, 1>);
+
+impl<T: Serialize> Serialize for BranchItems<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.as_slice().serialize(serializer)
+    }
+}
 
 impl<T> BranchItems<T> {
     pub(crate) fn new(items: Vec<T>) -> Result<Self, &'static str> {
-        if !(1..=254).contains(&items.len()) {
-            return Err("branch items must contain 1 through 254 entries");
-        }
-        let count = u8::try_from(items.len() + 1)
-            .map_err(|_| "branch items must contain 1 through 254 entries")?;
-        Ok(Self(items, count))
+        CountedIndexMembers::new(items)
+            .map(Self)
+            .map_err(|_| "branch items must contain 1 through 254 entries")
     }
 
     pub(crate) fn declared_count(&self) -> u8 {
-        self.1
+        self.0.declared_count()
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.0.len()
+        self.0.as_slice().len()
     }
 
     pub(crate) fn as_slice(&self) -> &[T] {
-        &self.0
+        self.0.as_slice()
     }
 
     pub(crate) fn into_vec(self) -> Vec<T> {
-        self.0
+        self.0.into_iter().collect()
     }
 
-    pub(crate) fn map_indexed<U>(self, mut f: impl FnMut(usize, T) -> U) -> BranchItems<U> {
-        BranchItems(
-            self.0
-                .into_iter()
-                .enumerate()
-                .map(|(i, item)| f(i, item))
-                .collect(),
-            self.1,
-        )
+    pub(crate) fn map_indexed<U>(self, f: impl FnMut(usize, T) -> U) -> BranchItems<U> {
+        BranchItems(self.0.map_indexed(f))
+    }
+}
+
+impl BranchItems<(PayloadIndexToken, ())> {
+    pub(crate) fn resolve_tokens<B>(
+        self,
+        mut target: impl FnMut(PayloadIndexToken) -> B,
+    ) -> BranchItems<(PayloadIndexToken, B)> {
+        BranchItems(self.0.map(|(token, ())| (token, target(token))))
     }
 }
 
@@ -57,7 +64,10 @@ impl BranchItems<PayloadIndexToken> {
             unread = unread.get(token.raw().len()..)?;
             items.push(token);
         }
-        Some((Self::new(items).ok()?, payload.len() - unread.len()))
+        Some((
+            Self::new(items).ok()?,
+            payload.len().checked_sub(unread.len())?,
+        ))
     }
 }
 
@@ -65,7 +75,29 @@ pub(crate) fn read_terminal(payload: &[u8], at: usize) -> Option<(PayloadIndexTo
     let unread = payload.get(at..)?.strip_prefix(&[0xff, 0x01, 0x02])?;
     let terminal = PayloadIndexToken::read(unread)?;
     let unread = unread.get(terminal.raw().len()..)?.strip_prefix(&[0x00])?;
-    Some((terminal, payload.len() - unread.len()))
+    Some((terminal, payload.len().checked_sub(unread.len())?))
+}
+
+pub(crate) fn read_state_lane(payload: &[u8], at: usize) -> Option<(Option<u8>, &[u8], usize)> {
+    let (witnessed, start) = match payload.get(at) {
+        Some(&0x01) => (
+            Some(
+                payload
+                    .get(at.checked_add(1_usize)?)
+                    .copied()
+                    .filter(|&c| c >= 2)?,
+            ),
+            at.checked_add(2_usize)?,
+        ),
+        Some(_) => (None, at),
+        None => return None,
+    };
+    let lane_len = match witnessed {
+        Some(count) => usize::from(count).checked_add(3_usize)?,
+        None => 5_usize,
+    };
+    let end = start.checked_add(lane_len)?;
+    Some((witnessed, payload.get(start..end)?, end))
 }
 
 pub(crate) struct BranchFrame<L> {
@@ -82,7 +114,7 @@ pub(crate) fn read_branch_frame<'a, L>(
     read_lane: impl FnOnce(&'a [u8], usize, u8) -> Option<(L, usize)>,
 ) -> Option<BranchFrame<L>> {
     let mode = *payload.get(at)?;
-    let (members, cursor) = BranchItems::read(payload, at + 1)?;
+    let (members, cursor) = BranchItems::read(payload, at.checked_add(1_usize)?)?;
     let (lane, cursor) = read_lane(payload, cursor, members.declared_count())?;
     let (terminal, end) = read_terminal(payload, cursor)?;
     Some(BranchFrame {
@@ -109,7 +141,11 @@ impl<T> TryFrom<Vec<T>> for BranchItems<T> {
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for BranchItems<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::new(Vec::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_validated::<_, Vec<T>, _>(
+            deserializer,
+            |items| Self::new(items).ok(),
+            "branch items must contain 1 through 254 entries",
+        )
     }
 }
 

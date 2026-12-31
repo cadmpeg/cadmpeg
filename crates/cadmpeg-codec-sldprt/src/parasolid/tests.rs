@@ -141,14 +141,19 @@ fn zlib_probe_work_cap_ends_the_probe_without_fusing_the_session() {
     assert_eq!(streams.len(), 1);
     assert_eq!(streams[0].payload, stream);
 
-    let beyond = zlib_probe_payload(&stream, 200);
+    let cheap_decoys = zlib_probe_payload(&stream, 200);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    assert!(
-        crate::parasolid::extract_streams_with_offsets(&beyond, &ctx)
-            .unwrap()
-            .streams
-            .is_empty()
-    );
+    let found = crate::parasolid::extract_streams_with_offsets(&cheap_decoys, &ctx).unwrap();
+    assert!(!found.probe_capped);
+    assert_eq!(found.streams.len(), 1);
+    assert_eq!(found.streams[0].payload, stream);
+    assert!(ctx.finish_session().is_ok());
+
+    let beyond = crate::test_support::parasolid::legacy_quadratic_probe_payload();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let capped = crate::parasolid::extract_streams_with_offsets(&beyond, &ctx).unwrap();
+    assert!(capped.probe_capped);
+    assert!(capped.streams.is_empty());
     assert!(ctx.finish_session().is_ok());
 }
 
@@ -204,24 +209,30 @@ fn chained_parasolid_concatenation_refuses_retained_limit() {
 }
 
 #[test]
-fn legacy_zlib_probe_reports_its_work_cap() {
+fn legacy_zlib_probe_keeps_a_stream_behind_cheap_decoys() {
     use crate::parasolid::PROBE_WORK_PER_PAYLOAD_BYTE;
     use crate::test_support::parasolid::legacy_probe_payload;
 
     let stream = parasolid_with_body("partition body", "SCH_SW_33103_11000", &vec![0x31; 5000]);
+    let payload = legacy_probe_payload(&stream, PROBE_WORK_PER_PAYLOAD_BYTE + 1);
     let arena = DecodeArena::new();
-    let within = legacy_probe_payload(&stream, PROBE_WORK_PER_PAYLOAD_BYTE - 1);
     let (ctx, _) =
-        DecodeContext::from_root_bytes(&within, &arena, &DecodePolicy::service()).unwrap();
-    let extracted = crate::parasolid::extract_streams_with_offsets(&within, &ctx).unwrap();
+        DecodeContext::from_root_bytes(&payload, &arena, &DecodePolicy::service()).unwrap();
+    let extracted = crate::parasolid::extract_streams_with_offsets(&payload, &ctx).unwrap();
     assert!(!extracted.probe_capped);
     assert_eq!(extracted.streams.len(), 1);
     assert_eq!(extracted.streams[0].payload, stream);
+}
 
-    let beyond = legacy_probe_payload(&stream, PROBE_WORK_PER_PAYLOAD_BYTE + 1);
+#[test]
+fn legacy_zlib_probe_reports_its_work_cap() {
+    use crate::test_support::parasolid::legacy_quadratic_probe_payload;
+
+    let payload = legacy_quadratic_probe_payload();
+    let arena = DecodeArena::new();
     let (ctx, _) =
-        DecodeContext::from_root_bytes(&beyond, &arena, &DecodePolicy::service()).unwrap();
-    let extracted = crate::parasolid::extract_streams_with_offsets(&beyond, &ctx).unwrap();
+        DecodeContext::from_root_bytes(&payload, &arena, &DecodePolicy::service()).unwrap();
+    let extracted = crate::parasolid::extract_streams_with_offsets(&payload, &ctx).unwrap();
     assert!(extracted.probe_capped);
     assert!(extracted.streams.is_empty());
 }
@@ -646,4 +657,41 @@ fn multi_frame_chained_wrapped_stream_is_deterministic_serial_vs_parallel() {
     assert_eq!(par_streams, vec![stream]);
     assert_eq!(par_unread, serial_unread);
     assert_eq!(par_usage, serial_usage);
+}
+
+#[test]
+fn a_truncated_single_wrapped_stream_reports_unread() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let stream = parasolid_payload("partition body", "SCH_SW_33103_11000");
+    let member = zlib_member(&stream);
+    let mut payload = wrapped_frame(&stream, &member);
+    payload.truncate(payload.len() - 4);
+
+    let extracted = crate::parasolid::extract_streams_with_offsets(&payload, &ctx).unwrap();
+    assert!(extracted.streams.is_empty());
+    assert_eq!(extracted.unread, std::slice::from_ref(&(0..payload.len())));
+}
+
+#[test]
+fn single_wrapped_stream_with_truncated_header_reports_unread() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let mut payload = crate::parasolid::WRAPPED_PAYLOAD_MAGIC.to_vec();
+    payload.extend_from_slice(&[0x04, 0x00, 0x00]);
+    let extracted = crate::parasolid::extract_streams_with_offsets(&payload, &ctx).unwrap();
+    assert!(extracted.streams.is_empty());
+    assert_eq!(extracted.unread, std::slice::from_ref(&(0..payload.len())));
+}
+
+#[test]
+fn chained_wrapped_stream_past_payload_end_reports_unread() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let mut payload = 100_u32.to_le_bytes().to_vec();
+    payload.extend_from_slice(&crate::parasolid::WRAPPED_PAYLOAD_MAGIC);
+    payload.extend_from_slice(&[0x01; 16]);
+    let extracted = crate::parasolid::extract_streams_with_offsets(&payload, &ctx).unwrap();
+    assert!(extracted.streams.is_empty());
+    assert_eq!(extracted.unread, std::slice::from_ref(&(0..payload.len())));
 }

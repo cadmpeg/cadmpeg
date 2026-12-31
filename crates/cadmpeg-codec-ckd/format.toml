@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "ckd"
+name = "Kubotek KeyCreator / CADKEY"
+scopes = ["ckd"]
+codec = "CkdCodec"
+extensions = ["ckd"]

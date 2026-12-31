@@ -43,6 +43,11 @@ impl BinaryHeader {
             return None;
         }
         let start = self.record_stream_start(bytes)?;
-        crate::sab::scan_history_boundary(bytes, start, self.width)
+        crate::sab::scan_history_boundary(
+            bytes,
+            start,
+            self.width,
+            self.metadata.has_extended_records(),
+        )
     }
 }

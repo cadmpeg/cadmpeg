@@ -73,7 +73,7 @@ pub enum PresentationItem {
     /// Tessellation identity.
     Tessellation {
         /// Assigned tessellation identity.
-        tessellation: crate::tessellation::TessellationId,
+        tessellation: crate::ids::TessellationId,
     },
     /// Point cloud.
     PointCloud {

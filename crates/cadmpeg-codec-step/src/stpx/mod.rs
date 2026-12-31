@@ -3,6 +3,8 @@
 //! (ISO/TS 10303-3001) and Domain Model XML (ISO/TS 10303-4442) documents
 //! (`.stpx` and compressed `.stpxZ` / `.stpA`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
@@ -14,16 +16,16 @@ use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::units::UnitSystem;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{AttributeId, IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{ContainerKind, ContainerSummary, SourceFidelity};
 use roxmltree::{Document, Node, ParsingOptions};
 
@@ -34,7 +36,11 @@ use crate::loss::StepLossCode;
 use crate::reader::product::{document_definition_id, MAX_OCCURRENCES};
 
 mod pmi;
-mod xml;
+mod schema;
+mod write;
+pub(crate) mod xml;
+
+pub(crate) use write::{write_stpx_package, StpxWriteProfile, WrittenPartMember};
 
 const DEFAULT_XML_NODES_LIMIT: u32 = 2_000_000;
 
@@ -138,6 +144,8 @@ pub(crate) fn inspect(
     let matched = classify_stpx(bytes);
     let doc = parse_document(bytes, ctx)?;
     let root_el = doc.root_element();
+    let fallback_root_ns = matched.declared().get("xml_root_namespace").cloned();
+    let root_ns = xml::root_ap242_namespace(root_el).or(fallback_root_ns.as_deref());
 
     let mut entries = Vec::new();
     let mut losses = Vec::new();
@@ -157,8 +165,19 @@ pub(crate) fn inspect(
     let mut file_count = 0usize;
     let mut unknown_counts: BTreeMap<&str, usize> = BTreeMap::new();
     for container in xml::children(root_el, "DataContainer") {
-        container_count += 1;
-        let container_type = xml::xsi_type_local(container);
+        container_count = container_count
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("AP242 XML container count overflow"))?;
+        let container_type = match xml::resolve_ap242_xsi_type(container, root_ns) {
+            Ok(t) => t,
+            Err(foreign) => {
+                losses.push(StepLossCode::OpaqueRecordPreserved.note(format!(
+                    "AP242 XML DataContainer has foreign or unbound xsi:type '{}' (namespace {:?}); not decoded",
+                    foreign.raw, foreign.namespace
+                )));
+                continue;
+            }
+        };
         if container_type.is_some_and(|t| t != "AP242DataContainer") {
             let label = container_type.unwrap_or("unspecified");
             losses.push(StepLossCode::OpaqueRecordPreserved.note(format!(
@@ -169,10 +188,21 @@ pub(crate) fn inspect(
         for el in container.children().filter(Node::is_element) {
             let name = xml::local_name(el);
             match name {
-                "Part" => part_count += 1,
-                "File" => file_count += 1,
+                "Part" => {
+                    part_count = part_count
+                        .checked_add(1_usize)
+                        .ok_or_else(|| CodecError::malformed("AP242 XML part count overflow"))?;
+                }
+                "File" => {
+                    file_count = file_count
+                        .checked_add(1_usize)
+                        .ok_or_else(|| CodecError::malformed("AP242 XML file count overflow"))?;
+                }
                 _ if !is_supported_or_benign_root(name) => {
-                    *unknown_counts.entry(name).or_default() += 1;
+                    let count = unknown_counts.entry(name).or_default();
+                    *count = count
+                        .checked_add(1_usize)
+                        .ok_or_else(|| CodecError::malformed("AP242 XML element count overflow"))?;
                 }
                 _ => {}
             }
@@ -223,7 +253,7 @@ pub(crate) fn inspect(
             notes.insert(0, format!("root {}", zip.root_name));
             losses.extend(archive::recovery::losses(&zip.archive));
             losses.extend(archive::excluded_root_losses(zip));
-            return Ok(ContainerSummary::classified(
+            return Ok(ContainerSummary::new(
                 DialectLayers::of(matched),
                 ContainerKind::Zip,
                 zip_entries,
@@ -233,7 +263,7 @@ pub(crate) fn inspect(
         }
     };
 
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         DialectLayers::of(matched),
         kind,
         entries,
@@ -305,15 +335,30 @@ pub(crate) fn decode(
 
     let doc = parse_document(bytes, ctx)?;
     let root_el = doc.root_element();
+    let fallback_root_ns = matched.declared().get("xml_root_namespace").cloned();
+    let root_ns = xml::root_ap242_namespace(root_el).or(fallback_root_ns.as_deref());
     extract_header_attributes(root_el, &mut source_attributes, &mut body.losses);
 
-    let mut index = XmlIndex::default();
+    let mut index = XmlIndex {
+        root_ns,
+        ..XmlIndex::default()
+    };
     let mut pmi_collector = pmi::PmiCollector::default();
+    pmi_collector.set_root_namespace(root_ns);
     let mut parts: Vec<Node<'_, '_>> = Vec::new();
     let mut unsupported_counts: BTreeMap<&str, usize> = BTreeMap::new();
 
     for container in xml::children(root_el, "DataContainer") {
-        let container_type = xml::xsi_type_local(container);
+        let container_type = match xml::resolve_ap242_xsi_type(container, root_ns) {
+            Ok(t) => t,
+            Err(foreign) => {
+                body.losses.push(StepLossCode::OpaqueRecordPreserved.note(format!(
+                    "AP242 XML DataContainer has foreign or unbound xsi:type '{}' (namespace {:?}); refusing to decode as AP242DataContainer",
+                    foreign.raw, foreign.namespace
+                )));
+                continue;
+            }
+        };
         if container_type.is_some_and(|t| t != "AP242DataContainer") {
             let label = container_type.unwrap_or("unspecified");
             body.losses
@@ -336,7 +381,10 @@ pub(crate) fn decode(
                     pmi_collector.visit_container_child(el);
                 }
                 _ if !SUPPORTED_OR_BENIGN_ROOTS.contains(&name) => {
-                    *unsupported_counts.entry(name).or_default() += 1;
+                    let count = unsupported_counts.entry(name).or_default();
+                    *count = count.checked_add(1_usize).ok_or_else(|| {
+                        CodecError::malformed("AP242 XML unsupported element count overflow")
+                    })?;
                 }
                 _ => {}
             }
@@ -379,17 +427,36 @@ pub(crate) fn decode(
                     let v_uid = xml::uid(view);
                     let v_id = xml::read_id(view).map(str::to_owned);
                     let v_desc = xml::child(view, "Description").and_then(xml::read_text_select);
-                    let is_assembly_type = xml::xsi_type_local(view) == Some("AssemblyDefinition");
+                    let is_assembly_type = match xml::resolve_ap242_xsi_type(view, root_ns) {
+                        Ok(Some("AssemblyDefinition")) => true,
+                        Ok(_) => false,
+                        Err(foreign) => {
+                            body.losses.push(StepLossCode::OpaqueRecordPreserved.note(format!(
+                                "AP242 XML PartView '{}' has foreign or unbound xsi:type '{}' (namespace {:?})",
+                                v_uid.unwrap_or("<unnamed>"),
+                                foreign.raw,
+                                foreign.namespace
+                            )));
+                            false
+                        }
+                    };
                     let def_id = allocate_def_id(v_uid, view_counter, &mut used_def_ids);
-                    view_counter += 1;
+                    view_counter = view_counter
+                        .checked_add(1_usize)
+                        .ok_or_else(|| CodecError::malformed("AP242 XML view counter overflow"))?;
                     if let Some(u) = v_uid {
-                        view_by_uid.insert(u, idx);
+                        if index.record_uid(u, view) {
+                            view_by_uid.insert(u, idx);
+                        } else {
+                            view_by_uid.remove(u);
+                        }
                     }
                     let mut single_occ_geoms = Vec::new();
                     for occ in xml::children(view, "Occurrence") {
                         register_occurrence(
                             occ,
                             idx,
+                            &mut index,
                             &mut occ_owner,
                             &mut occ_defining_geom,
                             &mut single_occ_geoms,
@@ -430,7 +497,9 @@ pub(crate) fn decode(
         }
         if !had_view {
             let def_id = allocate_def_id(part_uid, view_counter, &mut used_def_ids);
-            view_counter += 1;
+            view_counter = view_counter
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("AP242 XML view counter overflow"))?;
             let mut bom_properties = BTreeMap::new();
             if let Some(pt) = &part_type {
                 insert_bom(&mut bom_properties, "part_type", pt);
@@ -463,7 +532,18 @@ pub(crate) fn decode(
     for (parent_idx, view) in views.iter().enumerate() {
         for rel in &view.usages {
             let rel_uid = xml::uid(*rel);
-            let rel_type = xml::xsi_type_local(*rel);
+            let rel_type = match xml::resolve_ap242_xsi_type(*rel, root_ns) {
+                Ok(t) => t,
+                Err(foreign) => {
+                    body.losses.push(StepLossCode::OpaqueRecordPreserved.note(format!(
+                        "AP242 XML ViewOccurrenceRelationship '{}' has foreign or unbound xsi:type '{}' (namespace {:?}); not decoded",
+                        rel_uid.unwrap_or("<unnamed>"),
+                        foreign.raw,
+                        foreign.namespace
+                    )));
+                    continue;
+                }
+            };
             let rel_kind_str = xml::child(*rel, "RelationType").and_then(xml::read_class_select);
             let is_supported = match rel_type {
                 Some("NextAssemblyOccurrenceUsage" | "PromissoryUsage") => true,
@@ -490,6 +570,13 @@ pub(crate) fn decode(
                 );
                 continue;
             };
+            if index.duplicate_uids.contains(related_uid) {
+                body.losses
+                    .push(StepLossCode::OccurrenceNoLocalProduct.note(format!(
+                        "AP242 XML usage relationship references duplicate uid {related_uid:?}"
+                    )));
+                continue;
+            }
             let Some(&child_idx) = occ_owner
                 .get(related_uid)
                 .or_else(|| view_by_uid.get(related_uid))
@@ -501,7 +588,7 @@ pub(crate) fn decode(
                 continue;
             };
             let occ_name = xml::read_id(*rel).map(str::to_owned);
-            let placement = resolve_usage_placement(
+            let (placement, placement_diagnosed) = resolve_usage_placement(
                 *rel,
                 related_uid,
                 view.uid,
@@ -520,6 +607,7 @@ pub(crate) fn decode(
                 name: occ_name,
                 child_idx,
                 transform: placement,
+                placement_diagnosed,
             });
             referenced_as_child.insert(child_idx);
         }
@@ -554,14 +642,18 @@ pub(crate) fn decode(
                     doc.path.as_ref().map_or("", NonBlankString::as_str)
                 )));
                 extra_attributes.push(make_document_attribute(&view.def_id, &doc, attr_counter));
-                attr_counter += 1;
+                attr_counter = attr_counter
+                    .checked_add(1_usize)
+                    .ok_or_else(|| CodecError::malformed("AP242 XML attribute counter overflow"))?;
             } else {
                 storage = Storage::External(doc);
                 view.has_external_storage = true;
             }
             for sec in secondary_docs {
                 extra_attributes.push(make_document_attribute(&view.def_id, &sec, attr_counter));
-                attr_counter += 1;
+                attr_counter = attr_counter
+                    .checked_add(1_usize)
+                    .ok_or_else(|| CodecError::malformed("AP242 XML attribute counter overflow"))?;
             }
         }
         let mut def = ProductDefinition::new(view.def_id.clone(), storage);
@@ -609,7 +701,9 @@ pub(crate) fn decode(
                 break;
             }
             let occ_id = allocate_occ_id(None, occ_counter, &mut used_occ_ids);
-            occ_counter += 1;
+            occ_counter = occ_counter
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("AP242 XML occurrence counter overflow"))?;
             let proto = views[root_idx].def_id.clone();
             ir.model.occurrences.push(Occurrence::new(
                 occ_id.clone(),
@@ -648,11 +742,15 @@ pub(crate) fn decode(
             match walk.enter(edge.child_idx) {
                 Ok(()) => {}
                 Err(Refusal::Depth) => {
-                    depth_truncated += 1;
+                    depth_truncated = depth_truncated.checked_add(1_usize).ok_or_else(|| {
+                        CodecError::malformed("AP242 XML depth truncation counter overflow")
+                    })?;
                     continue;
                 }
                 Err(Refusal::Cycle) => {
-                    cycle_count += 1;
+                    cycle_count = cycle_count
+                        .checked_add(1_usize)
+                        .ok_or_else(|| CodecError::malformed("AP242 XML cycle counter overflow"))?;
                     continue;
                 }
             }
@@ -661,9 +759,11 @@ pub(crate) fn decode(
                 break 'roots;
             }
             let occ_id = allocate_occ_id(edge.rel_uid, occ_counter, &mut used_occ_ids);
-            occ_counter += 1;
+            occ_counter = occ_counter
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("AP242 XML occurrence counter overflow"))?;
             let proto = views[edge.child_idx].def_id.clone();
-            if edge.transform.is_none() {
+            if edge.transform.is_none() && !edge.placement_diagnosed {
                 body.losses
                     .push(StepLossCode::NauoPlacementUnresolved.note(format!(
                         "AP242 XML occurrence '{occ_id}' has no resolved placement transform"
@@ -728,7 +828,11 @@ pub(crate) fn decode(
 
     let view_def_by_uid: HashMap<&str, ProductDefinitionId> = views
         .iter()
-        .filter_map(|v| v.uid.map(|u| (u, v.def_id.clone())))
+        .filter_map(|v| {
+            v.uid
+                .filter(|u| !index.duplicate_uids.contains(u))
+                .map(|u| (u, v.def_id.clone()))
+        })
         .collect();
     let pmi_ctx = pmi::PmiDecodeContext {
         collector: &pmi_collector,
@@ -736,6 +840,7 @@ pub(crate) fn decode(
         package: &opened.package,
         targets: &target_registry,
         view_def_by_uid: &view_def_by_uid,
+        external_duplicate_uids: &index.duplicate_uids,
         default_scale_to_mm,
         default_unit_stated: unit_stated,
     };
@@ -788,6 +893,7 @@ struct UsageEdge<'a> {
     name: Option<String>,
     child_idx: usize,
     transform: Option<Transform>,
+    placement_diagnosed: bool,
 }
 
 struct DocAssignment<'a> {
@@ -797,6 +903,9 @@ struct DocAssignment<'a> {
 
 #[derive(Default)]
 struct XmlIndex<'a> {
+    root_ns: Option<&'a str>,
+    seen_uids: HashMap<&'a str, roxmltree::NodeId>,
+    duplicate_uids: BTreeSet<&'a str>,
     units: HashMap<&'a str, xml::ParsedUnit>,
     default_unit_uid: Option<&'a str>,
     files: HashMap<&'a str, FileInfo>,
@@ -804,7 +913,7 @@ struct XmlIndex<'a> {
     external_models: HashMap<&'a str, ExternalModelInfo<'a>>,
     rep_rels: HashMap<&'a str, RepRelInfo<'a>>,
     cartesians: HashMap<&'a str, xml::ParsedCartesian>,
-    axis_placements: HashMap<&'a str, xml::ParsedAxisPlacement>,
+    axis_placements: HashMap<&'a str, Result<xml::ParsedAxisPlacement, xml::AxisPlacementError>>,
     component_placements: Vec<ComponentPlacementInfo<'a>>,
 }
 
@@ -840,9 +949,36 @@ struct ComponentPlacementInfo<'a> {
 }
 
 impl<'a> XmlIndex<'a> {
+    fn record_uid(&mut self, uid: &'a str, node: Node<'a, 'a>) -> bool {
+        if self.duplicate_uids.contains(uid) {
+            return false;
+        }
+        if let Some(&existing_id) = self.seen_uids.get(uid) {
+            if existing_id == node.id() {
+                return true;
+            }
+            self.duplicate_uids.insert(uid);
+            self.units.remove(uid);
+            self.files.remove(uid);
+            self.documents.remove(uid);
+            self.external_models.remove(uid);
+            self.rep_rels.remove(uid);
+            self.cartesians.remove(uid);
+            self.axis_placements.remove(uid);
+            return false;
+        }
+        self.seen_uids.insert(uid, node.id());
+        true
+    }
+
     fn add_unit(&mut self, el: Node<'a, 'a>) {
-        if let (Some(u), Some(unit)) = (xml::uid(el), xml::parse_unit(el)) {
-            self.units.insert(u, unit);
+        if let Some(u) = xml::uid(el) {
+            if !self.record_uid(u, el) {
+                return;
+            }
+            if let Some(unit) = xml::parse_unit(el) {
+                self.units.insert(u, unit);
+            }
         }
     }
 
@@ -880,6 +1016,9 @@ impl<'a> XmlIndex<'a> {
 
     fn add_file(&mut self, el: Node<'a, 'a>) {
         let Some(u) = xml::uid(el) else { return };
+        if !self.record_uid(u, el) {
+            return;
+        }
         let file_id = xml::read_id(el).map(str::to_owned);
         let version = xml::child(el, "VersionId")
             .and_then(|v| {
@@ -953,62 +1092,73 @@ impl<'a> XmlIndex<'a> {
 
     fn add_document(&mut self, el: Node<'a, 'a>) {
         let Some(u) = xml::uid(el) else { return };
+        if !self.record_uid(u, el) {
+            return;
+        }
         let doc_id = xml::read_id(el).map(str::to_owned);
         let mut version = None;
         if let Some(vers) = xml::child(el, "Versions") {
             if let Some(ver) = xml::child(vers, "DocumentVersion") {
                 version = xml::read_id(ver).map(str::to_owned);
                 if let Some(v_uid) = xml::uid(ver) {
-                    self.documents.insert(
-                        v_uid,
-                        DocumentInfo {
-                            path: doc_id.clone(),
-                            document_id: doc_id.clone(),
-                            version: version.clone(),
-                        },
-                    );
+                    if self.record_uid(v_uid, ver) {
+                        self.documents.insert(
+                            v_uid,
+                            DocumentInfo {
+                                path: doc_id.clone(),
+                                document_id: doc_id.clone(),
+                                version: version.clone(),
+                            },
+                        );
+                    }
                 }
                 if let Some(views) = xml::child(ver, "Views") {
                     for dv in xml::children(views, "DocumentDefinition") {
                         if let Some(dv_uid) = xml::uid(dv) {
-                            let dv_id = xml::read_id(dv).map(str::to_owned);
-                            self.documents.insert(
-                                dv_uid,
-                                DocumentInfo {
-                                    path: dv_id.clone().or_else(|| doc_id.clone()),
-                                    document_id: doc_id.clone(),
-                                    version: version.clone(),
-                                },
-                            );
+                            if self.record_uid(dv_uid, dv) {
+                                let dv_id = xml::read_id(dv).map(str::to_owned);
+                                self.documents.insert(
+                                    dv_uid,
+                                    DocumentInfo {
+                                        path: dv_id.clone().or_else(|| doc_id.clone()),
+                                        document_id: doc_id.clone(),
+                                        version: version.clone(),
+                                    },
+                                );
+                            }
                         }
                     }
                 }
             }
         }
-        self.documents.insert(
-            u,
-            DocumentInfo {
-                path: doc_id.clone(),
-                document_id: doc_id,
-                version,
-            },
-        );
+        if !self.duplicate_uids.contains(u) {
+            self.documents.insert(
+                u,
+                DocumentInfo {
+                    path: doc_id.clone(),
+                    document_id: doc_id,
+                    version,
+                },
+            );
+        }
     }
 
     fn add_representation_context(&mut self, el: Node<'a, 'a>) {
         if let Some(items) = xml::child(el, "Items") {
             for item in xml::children(items, "RepresentationItem") {
                 let Some(u) = xml::uid(item) else { continue };
-                match xml::xsi_type_local(item) {
-                    Some("CartesianTransformation") => {
+                if !self.record_uid(u, item) {
+                    continue;
+                }
+                match xml::resolve_ap242_xsi_type(item, self.root_ns) {
+                    Ok(Some("CartesianTransformation")) => {
                         if let Some(ct) = xml::parse_cartesian_transformation(item) {
                             self.cartesians.insert(u, ct);
                         }
                     }
-                    Some("AxisPlacement") => {
-                        if let Some(ap) = xml::parse_axis_placement(item) {
-                            self.axis_placements.insert(u, ap);
-                        }
+                    Ok(Some("AxisPlacement")) => {
+                        self.axis_placements
+                            .insert(u, xml::parse_axis_placement(item));
                     }
                     _ => {}
                 }
@@ -1017,8 +1167,11 @@ impl<'a> XmlIndex<'a> {
         if let Some(reps) = xml::child(el, "Representations") {
             for rep in xml::children(reps, "Representation") {
                 if let Some(u) = xml::uid(rep) {
-                    let xtype = xml::xsi_type_local(rep).unwrap_or("");
-                    if xtype.starts_with("External") {
+                    let xtype = xml::resolve_ap242_xsi_type(rep, self.root_ns)
+                        .ok()
+                        .flatten()
+                        .unwrap_or("");
+                    if xtype.starts_with("External") && self.record_uid(u, rep) {
                         let external_file_uid =
                             xml::child(rep, "ExternalFile").and_then(xml::uid_ref);
                         let inline_item_path = xml::child(rep, "ExternalItem")
@@ -1037,20 +1190,29 @@ impl<'a> XmlIndex<'a> {
                 }
                 for rr in xml::children(rep, "RepresentationRelationship") {
                     let Some(u) = xml::uid(rr) else { continue };
-                    match xml::xsi_type_local(rr) {
-                        Some("GeometricRepresentationRelationshipWithCartesianTransformation") => {
+                    if !self.record_uid(u, rr) {
+                        continue;
+                    }
+                    match xml::resolve_ap242_xsi_type(rr, self.root_ns) {
+                        Ok(Some(
+                            "GeometricRepresentationRelationshipWithCartesianTransformation",
+                        )) => {
                             if let Some(t_el) = xml::child(rr, "Transformation") {
                                 if let Some(t_ref) = xml::uid_ref(t_el) {
                                     self.rep_rels.insert(u, RepRelInfo::CartesianRef(t_ref));
                                 } else if let Some(ct) = xml::parse_cartesian_transformation(t_el) {
                                     if let Some(t_uid) = xml::uid(t_el) {
-                                        self.cartesians.insert(t_uid, ct);
+                                        if self.record_uid(t_uid, t_el) {
+                                            self.cartesians.insert(t_uid, ct);
+                                        }
                                     }
                                     self.rep_rels.insert(u, RepRelInfo::CartesianInline(ct));
                                 }
                             }
                         }
-                        Some("GeometricRepresentationRelationshipWithPlacementTransformation") => {
+                        Ok(Some(
+                            "GeometricRepresentationRelationshipWithPlacementTransformation",
+                        )) => {
                             if let (Some(origin), Some(target)) = (
                                 xml::child(rr, "Origin").and_then(xml::uid_ref),
                                 xml::child(rr, "Target").and_then(xml::uid_ref),
@@ -1088,22 +1250,82 @@ impl<'a> XmlIndex<'a> {
         });
     }
 
-    fn resolve_rep_rel(&self, uid: &str, length_scale_to_mm: f64) -> Option<(Transform, bool)> {
-        match self.rep_rels.get(uid)? {
+    fn resolve_rep_rel(
+        &self,
+        uid: &str,
+        length_scale_to_mm: f64,
+    ) -> Result<(Transform, bool), String> {
+        if self.duplicate_uids.contains(uid) {
+            return Err(format!("duplicate placement relationship uid '{uid}'"));
+        }
+        let Some(rel) = self.rep_rels.get(uid) else {
+            return Err(format!("placement relationship '{uid}' was not found"));
+        };
+        match rel {
             RepRelInfo::CartesianInline(ct) => {
-                let t = ct.to_transform(length_scale_to_mm)?;
-                Some((t, !t.is_proper_rigid()))
+                let t = ct.to_transform(length_scale_to_mm).ok_or_else(|| {
+                    "CartesianTransformation produced a non-finite transform".to_owned()
+                })?;
+                Ok((t, !t.is_proper_rigid()))
             }
             RepRelInfo::CartesianRef(t_ref) => {
-                let ct = self.cartesians.get(t_ref)?;
-                let t = ct.to_transform(length_scale_to_mm)?;
-                Some((t, !t.is_proper_rigid()))
+                if self.duplicate_uids.contains(t_ref) {
+                    return Err(format!("duplicate CartesianTransformation uid '{t_ref}'"));
+                }
+                let ct = self
+                    .cartesians
+                    .get(t_ref)
+                    .ok_or_else(|| format!("CartesianTransformation '{t_ref}' was not found"))?;
+                let t = ct.to_transform(length_scale_to_mm).ok_or_else(|| {
+                    format!("CartesianTransformation '{t_ref}' produced a non-finite transform")
+                })?;
+                Ok((t, !t.is_proper_rigid()))
             }
             RepRelInfo::PlacementPair { origin, target } => {
-                let o = self.axis_placements.get(origin)?;
-                let tgt = self.axis_placements.get(target)?;
-                let t = xml::placement_pair_transform(*o, *tgt, length_scale_to_mm)?;
-                Some((t, false))
+                let o = match self.axis_placements.get(origin) {
+                    Some(Ok(ap)) => *ap,
+                    Some(Err(err)) => {
+                        return Err(format!(
+                            "origin AxisPlacement '{origin}' field '{}' is invalid: {}",
+                            err.field, err.reason
+                        ));
+                    }
+                    None if self.duplicate_uids.contains(origin) => {
+                        return Err(format!("origin AxisPlacement uid '{origin}' is duplicated"));
+                    }
+                    None => {
+                        return Err(format!("origin AxisPlacement '{origin}' was not found"));
+                    }
+                };
+                let tgt = match self.axis_placements.get(target) {
+                    Some(Ok(ap)) => *ap,
+                    Some(Err(err)) => {
+                        return Err(format!(
+                            "target AxisPlacement '{target}' field '{}' is invalid: {}",
+                            err.field, err.reason
+                        ));
+                    }
+                    None if self.duplicate_uids.contains(target) => {
+                        return Err(format!("target AxisPlacement uid '{target}' is duplicated"));
+                    }
+                    None => {
+                        return Err(format!("target AxisPlacement '{target}' was not found"));
+                    }
+                };
+                let t = xml::placement_pair_transform(o, tgt, length_scale_to_mm).map_err(
+                    |(role, err)| {
+                        let ap_uid = match role {
+                            "origin" => *origin,
+                            "target" => *target,
+                            _ => uid,
+                        };
+                        format!(
+                            "{role} AxisPlacement '{ap_uid}' field '{}' is invalid: {}",
+                            err.field, err.reason
+                        )
+                    },
+                )?;
+                Ok((t, false))
             }
         }
     }
@@ -1112,21 +1334,28 @@ impl<'a> XmlIndex<'a> {
 fn register_occurrence<'a>(
     occ: Node<'a, 'a>,
     owner_idx: usize,
+    index: &mut XmlIndex<'a>,
     occ_owner: &mut HashMap<&'a str, usize>,
     occ_defining_geom: &mut HashMap<&'a str, &'a str>,
     single_occ_geoms: &mut Vec<&'a str>,
 ) {
     if let Some(u) = xml::uid(occ) {
-        occ_owner.insert(u, owner_idx);
-        if let Some(dg) = xml::child(occ, "DefiningGeometry").and_then(xml::uid_ref) {
-            occ_defining_geom.insert(u, dg);
-            single_occ_geoms.push(dg);
+        if index.record_uid(u, occ) {
+            occ_owner.insert(u, owner_idx);
+            if let Some(dg) = xml::child(occ, "DefiningGeometry").and_then(xml::uid_ref) {
+                occ_defining_geom.insert(u, dg);
+                single_occ_geoms.push(dg);
+            }
+        } else {
+            occ_owner.remove(u);
+            occ_defining_geom.remove(u);
         }
     }
     for nested in xml::children(occ, "Occurrence") {
         register_occurrence(
             nested,
             owner_idx,
+            index,
             occ_owner,
             occ_defining_geom,
             single_occ_geoms,
@@ -1244,7 +1473,10 @@ fn resolve_usage_placement(
     index: &XmlIndex<'_>,
     length_scale_to_mm: f64,
     losses: &mut Vec<LossNote>,
-) -> Option<Transform> {
+) -> (Option<Transform>, bool) {
+    let occ_label = xml::uid(rel)
+        .or_else(|| xml::read_id(rel))
+        .unwrap_or(related_uid);
     if let Some(placement) = xml::child(rel, "Placement") {
         if let Some(ct_el) = xml::child(placement, "CartesianTransformation") {
             let Some(ct) = xml::parse_cartesian_transformation(ct_el) else {
@@ -1252,33 +1484,40 @@ fn resolve_usage_placement(
                     StepLossCode::DecodeWarning
                         .note("AP242 XML CartesianTransformation has invalid numeric values"),
                 );
-                return None;
+                return (None, false);
             };
             let Some(transform) = ct.to_transform(length_scale_to_mm) else {
                 losses.push(
                     StepLossCode::DecodeWarning
                         .note("AP242 XML CartesianTransformation produced a non-finite transform"),
                 );
-                return None;
+                return (None, false);
             };
             if !transform.is_proper_rigid() {
                 losses.push(StepLossCode::DecodeWarning.note(
                     "AP242 XML occurrence placement is non-rigid; affine matrix retained as stated",
                 ));
             }
-            return Some(transform);
+            return (Some(transform), false);
         }
         if let Some(rr_ref) =
             xml::child(placement, "GeometricRepresentationRelationship").and_then(xml::uid_ref)
         {
-            if let Some((transform, non_rigid)) = index.resolve_rep_rel(rr_ref, length_scale_to_mm)
-            {
-                if non_rigid {
-                    losses.push(StepLossCode::DecodeWarning.note(
-                        "AP242 XML occurrence placement is non-rigid; affine matrix retained as stated",
-                    ));
+            match index.resolve_rep_rel(rr_ref, length_scale_to_mm) {
+                Ok((transform, non_rigid)) => {
+                    if non_rigid {
+                        losses.push(StepLossCode::DecodeWarning.note(
+                            "AP242 XML occurrence placement is non-rigid; affine matrix retained as stated",
+                        ));
+                    }
+                    return (Some(transform), false);
                 }
-                return Some(transform);
+                Err(reason) => {
+                    losses.push(StepLossCode::NauoPlacementUnresolved.note(format!(
+                        "AP242 XML occurrence '{occ_label}' placement relationship '{rr_ref}' is unresolved: {reason}"
+                    )));
+                    return (None, true);
+                }
             }
         }
     }
@@ -1289,16 +1528,22 @@ fn resolve_usage_placement(
             .find(|cp| cp.placed == related_uid && cp.reference == parent_uid)
         {
             if let Some(ct) = cp.cartesian {
-                return ct.to_transform(length_scale_to_mm);
+                return (ct.to_transform(length_scale_to_mm), false);
             }
             if let Some(rr_ref) = cp.rep_rel_ref {
-                return index
-                    .resolve_rep_rel(rr_ref, length_scale_to_mm)
-                    .map(|(t, _)| t);
+                return match index.resolve_rep_rel(rr_ref, length_scale_to_mm) {
+                    Ok((t, _)) => (Some(t), false),
+                    Err(reason) => {
+                        losses.push(StepLossCode::NauoPlacementUnresolved.note(format!(
+                            "AP242 XML occurrence '{occ_label}' component placement '{rr_ref}' is unresolved: {reason}"
+                        )));
+                        (None, true)
+                    }
+                };
             }
         }
     }
-    None
+    (None, false)
 }
 
 fn extract_header_attributes(
@@ -1454,7 +1699,8 @@ enum ResolvedMember {
 
 fn prefix_identity_scope(id: &str, prefix: &str) -> Option<String> {
     let (format, rest) = id.split_once(':')?;
-    let mut out = String::with_capacity(id.len() + prefix.len());
+    let cap = id.len().checked_add(prefix.len())?;
+    let mut out = String::with_capacity(cap);
     out.push_str(format);
     out.push(':');
     out.push_str(prefix);
@@ -1696,4 +1942,8 @@ fn resolve_external_part21_members(
 #[cfg(test)]
 mod pmi_tests;
 #[cfg(test)]
+mod schema_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod write_tests;

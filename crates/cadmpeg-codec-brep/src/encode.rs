@@ -8,7 +8,7 @@ use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
     EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
-use cadmpeg_ir::codec::FormatId;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 
 use crate::dialect::registry_ids::{BREP_TEXT_V3, FORMAT};

@@ -3,8 +3,8 @@
 
 use crate::ids::{IdentityError, PointId, RegionId, ShellId, VertexId};
 use crate::math::Point3;
+use crate::scalar::FinitePoint3;
 use crate::topology::{Point, Shell, Vertex};
-use crate::units::FinitePoint3;
 use crate::CadIr;
 
 pub fn accepted_empty() -> CadIr {

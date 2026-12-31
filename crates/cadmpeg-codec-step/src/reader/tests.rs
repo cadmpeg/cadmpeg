@@ -101,25 +101,44 @@ fn an_anchor_whose_name_holds_a_space_drops_with_its_bounded_part() {
 }
 
 #[test]
+fn a_record_that_needs_two_unreadable_records_drops_with_the_earlier_one() {
+    let source = "ISO-10303-21;HEADER;FILE_SCHEMA(('AP242'));ENDSEC;DATA;\
+         #1=ITEM(#9);#2=ITEM(#8);#3=ITEM(#1,#2);ENDSEC;END-ISO-10303-21;";
+    let decoded = decode_source(source);
+    let charges = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
+        .map(|loss| loss.message.clone())
+        .collect::<Vec<_>>();
+    let charge_at = |text: &str| {
+        let offset = source.find(text).expect(text);
+        let head = format!(
+            "part data_record stream=\"\" offset={offset} length={} record=",
+            text.len()
+        );
+        charges
+            .iter()
+            .find(|charge| charge.starts_with(&head))
+            .unwrap_or_else(|| panic!("no charge for {text}: {charges:?}"))
+    };
+    let earlier = charge_at("#1=ITEM(#9);");
+    let later = charge_at("#2=ITEM(#8);");
+    let dependent = source.find("#3=ITEM(#1,#2);").expect("the dependent");
+    let dropped = format!("step:file:omitted#{dependent}");
+    assert!(earlier.contains(&dropped), "{earlier}");
+    assert!(later.contains("dropped=[]"), "{later}");
+}
+
+#[test]
 fn orphan_point_keeps_its_exact_record_when_no_carrier_owns_it() {
     let source = b"ISO-10303-21;HEADER;FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=CARTESIAN_POINT('',(1.,2.,3.));ENDSEC;END-ISO-10303-21;";
     let decoded = EditableDecodeResult::from(decode_source(source));
     assert!(decoded.ir().geometry.points.is_empty());
-    let unknowns = decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("retained source");
-    let point = unknowns
-        .iter()
-        .find(|record| record.id.as_str() == "step:data:cartesian_point#1")
-        .expect("orphan point source");
-    assert_eq!(
-        decoded
-            .source_fidelity()
-            .retained_record(point.id.as_str())
-            .expect("exact point source")
-            .data(),
-        Some(b"#1=CARTESIAN_POINT('',(1.,2.,3.));".as_slice())
+    assert_retains_source(
+        &decoded,
+        &[b"#1=CARTESIAN_POINT('',(1.,2.,3.));".as_slice()],
     );
     assert!(decoded
         .report()
@@ -263,9 +282,11 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::ids::CurveId;
 
-use crate::test_support::exchange::decode_inline;
-use crate::test_support::exchange::decode_source;
-use crate::test_support::{assert_carrier_reachable, assert_valid, reports_loss, retains_record};
+use crate::test_support::exchange::{decode_inline, decode_patched, decode_sheet, decode_source};
+use crate::test_support::{
+    assert_carrier_reachable, assert_retains, assert_retains_source, assert_valid, reports_loss,
+    retains_record,
+};
 use crate::StepCodec;
 
 #[test]
@@ -565,24 +586,21 @@ fn every_repository_step_fixture_has_complete_byte_accounting() {
 
 #[test]
 fn unowned_pcurve_dependencies_are_retained_as_one_opaque_closure() {
-    let source = include_str!("../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#69=PCURVE('',#28,#70);\n#70=DEFINITIONAL_REPRESENTATION('',(#71),#50);\n#71=LINE('',#51,#53);\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let decoded = EditableDecodeResult::from(decode_source(source));
-    let unknowns = decoded
+    let decoded = EditableDecodeResult::from(decode_patched(
+        include_str!("../../tests/fixtures/ap214_sheet.p21"),
+        &[],
+        "#69=PCURVE('',#28,#70);\n#70=DEFINITIONAL_REPRESENTATION('',(#71),#50);\n#71=LINE('',#51,#53);",
+    ));
+    assert!(retains_record(decoded.ir(), "step:data:pcurve#69"));
+    assert!(retains_record(
+        decoded.ir(),
+        "step:data:definitional_representation#70"
+    ));
+    let line = decoded
         .ir()
         .native_unknowns("step")
-        .expect("STEP unknown arena");
-    assert!(unknowns
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:pcurve#69"));
-    assert!(unknowns
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:definitional_representation#70"));
-    let line = unknowns
-        .iter()
+        .expect("STEP unknown arena")
+        .into_iter()
         .find(|record| record.id.as_str() == "step:data:line#71")
         .expect("unowned pcurve line is retained");
     assert!(decoded
@@ -601,16 +619,14 @@ fn unowned_pcurve_dependencies_are_retained_as_one_opaque_closure() {
 
 #[test]
 fn a_protected_unowned_pcurve_stays_opaque() {
-    let source = include_str!("../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let decoded = decode_patched(
+        include_str!("../../tests/fixtures/ap214_sheet.p21"),
+        &[(
             "#19=EDGE_CURVE('',#6,#7,#57,.T.);",
             "#19=EDGE_CURVE('',#6,#7,#72,.T.);",
-        )
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#69=PCURVE('',#28,#55);\n#72=TRIMMED_CURVE('',#16,(#69,0.),(#69,10.),.T.,.PARAMETER.);\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let decoded = decode_source(source);
+        )],
+        "#69=PCURVE('',#28,#55);\n#72=TRIMMED_CURVE('',#16,(#69,0.),(#69,10.),.T.,.PARAMETER.);",
+    );
     assert!(decoded
         .ir()
         .geometry
@@ -618,34 +634,24 @@ fn a_protected_unowned_pcurve_stays_opaque() {
         .iter()
         .all(|pcurve| { pcurve.id.as_str() != "step:data:pcurve#69" }));
     assert!(reports_loss(decoded.report(), "protected_pcurves=1"));
-    let unknowns = decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena");
-    assert!(unknowns
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:pcurve#69"));
+    assert_retains(decoded.ir(), &["step:data:pcurve#69"]);
 }
 
 #[test]
 fn failed_mandatory_point_root_remains_opaque_and_unbound() {
-    let source = include_str!("../../tests/fixtures/ap214_sheet.p21").replace(
+    let decoded = decode_sheet(&[(
         "#3=CARTESIAN_POINT('',(0.,0.,0.));",
         "#3=UNSUPPORTED_POINT('',(0.,0.,0.));",
-    );
-    let decoded = decode_source(source);
+    )]);
 
     assert!(decoded.ir().geometry.bodies.is_empty());
-    let unknowns = decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena");
-    assert!(unknowns
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:unsupported_point#3"));
-    assert!(unknowns
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:shell_based_surface_model#31"));
+    assert_retains(
+        decoded.ir(),
+        &[
+            "step:data:unsupported_point#3",
+            "step:data:shell_based_surface_model#31",
+        ],
+    );
     assert!(reports_loss(
         decoded.report(),
         "STEP topology root #31 rejected: vertex point #3"
@@ -669,12 +675,11 @@ fn unsupported_invisibility_relation_is_retained_as_opaque() {
 
 #[test]
 fn retention_reports_every_deleted_carrier_category() {
-    let source = include_str!("../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#69=PCURVE('',#78,#70);\n#70=DEFINITIONAL_REPRESENTATION('',(#71,#84),#50);\n#71=LINE('',#51,#53);\n#74=CARTESIAN_POINT('',(20.,20.,0.));\n#75=DIRECTION('',(0.,0.,1.));\n#76=DIRECTION('',(1.,0.,0.));\n#77=AXIS2_PLACEMENT_3D('',#74,#75,#76);\n#78=PLANE('',#77);\n#79=DIRECTION('',(1.,0.,0.));\n#80=VECTOR('',#79,1.);\n#83=LINE('',#74,#80);\n#84=OPAQUE_REFERENCE(#83,#86);\n#86=POLY_LOOP('',(#74));\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let decoded = decode_source(source);
+    let decoded = decode_patched(
+        include_str!("../../tests/fixtures/ap214_sheet.p21"),
+        &[],
+        "#69=PCURVE('',#78,#70);\n#70=DEFINITIONAL_REPRESENTATION('',(#71,#84),#50);\n#71=LINE('',#51,#53);\n#74=CARTESIAN_POINT('',(20.,20.,0.));\n#75=DIRECTION('',(0.,0.,1.));\n#76=DIRECTION('',(1.,0.,0.));\n#77=AXIS2_PLACEMENT_3D('',#74,#75,#76);\n#78=PLANE('',#77);\n#79=DIRECTION('',(1.,0.,0.));\n#80=VECTOR('',#79,1.);\n#83=LINE('',#74,#80);\n#84=OPAQUE_REFERENCE(#83,#86);\n#86=POLY_LOOP('',(#74));",
+    );
     let message = decoded
         .report()
         .losses
@@ -846,20 +851,20 @@ fn strict_decode_rejects_omitted_entity_name_recovery() {
 
 #[test]
 fn omitted_geometry_names_preserve_intersection_curve_topology() {
-    let mut source =
-        include_str!("../../tests/fixtures/ap214_sheet.p21")
-            .replace(
+    let mut source = crate::test_support::exchange::patch_p21(
+        include_str!("../../tests/fixtures/ap214_sheet.p21"),
+        &[
+            (
                 "#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));",
                 "#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#69)) REPRESENTATION_CONTEXT('model','3D'));",
-            )
-            .replace(
+            ),
+            (
                 "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
                 "#57=INTERSECTION_CURVE(#16,(#56),.PCURVE_S1.);",
-            )
-            .replace(
-                "ENDSEC;\nEND-ISO-10303-21;",
-                "#69=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\nENDSEC;\nEND-ISO-10303-21;",
-            );
+            ),
+        ],
+        "#69=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));",
+    );
     for (id, entity) in [
         ("3", "CARTESIAN_POINT"),
         ("4", "CARTESIAN_POINT"),

@@ -7,6 +7,8 @@
 //! row), its connectors are the joint's solved frames, and the limits and
 //! rest are the motion record's lanes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -57,7 +59,7 @@ mod geometric_relationship;
 
 pub(in crate::design_v11) use geometric_relationship::GeometricInputs;
 
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 const UNRESOLVED_MEMBER_OPTION: &str = "f3d:unresolved_member.";
 
 #[derive(Clone, Copy, Default)]
@@ -97,9 +99,10 @@ fn insert_state(source: &Source<'_>, native_options: &mut NativeOptions) {
 pub(super) struct Places<'a> {
     pub(super) occurrences: &'a [Occurrence],
     pub(super) parents: BTreeMap<OccurrenceId, OccurrenceId>,
-    pub(super) owners: HashMap<&'a OccurrenceId, &'a ProductDefinitionId>,
+    placements: cadmpeg_ir::products::Placements<'a>,
     by_parent: KeyedOccurrences<'a>,
     by_definition: KeyedChildren<&'a ProductDefinitionId, usize>,
+    settled: KeyedChildren<&'a ProductDefinitionId, usize>,
 }
 
 pub(super) struct NamedPlace<'a> {
@@ -136,26 +139,42 @@ impl<'a> Places<'a> {
         keys: &OperandKeys<'_>,
     ) -> Self {
         let parents = crate::tree::parent_ids(definitions, occurrences);
-        let owners = definitions
-            .iter()
-            .flat_map(|definition| {
-                definition
-                    .occurrences
-                    .iter()
-                    .map(move |occurrence| (occurrence, &definition.id))
-            })
-            .collect::<HashMap<_, _>>();
+        let placements = cadmpeg_ir::products::Placements::new(definitions, occurrences);
+        let owned = || {
+            occurrences
+                .iter()
+                .enumerate()
+                .filter_map(|(at, child)| Some((&placements.owner(&child.id)?.id, at, child)))
+        };
+        let (by_definition, settled) = (keys.index(owned()), keys.settled_index(owned()));
         Self {
             occurrences,
             by_parent: keys.children(occurrences, &parents),
-            by_definition: keys.index(
-                occurrences
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(at, child)| Some((*owners.get(&child.id)?, at, child))),
-            ),
+            by_definition,
+            settled,
             parents,
-            owners,
+            placements,
+        }
+    }
+
+    pub(super) fn owner(&self, occurrence: &OccurrenceId) -> Option<&'a ProductDefinitionId> {
+        self.placements.owner(occurrence).map(|def| &def.id)
+    }
+
+    pub(super) fn pick_context(
+        &self,
+        owner: &ProductDefinitionId,
+        context_owner: Option<&ProductDefinitionId>,
+        path: Option<OccurrencePath>,
+    ) -> Option<PickContext> {
+        if let Some(component) = context_owner {
+            Some(PickContext::InContext {
+                assembly: DefinitionRef::new(owner.clone()),
+                own: self.placement(component, owner).ok().flatten(),
+                target: path,
+            })
+        } else {
+            path.map(PickContext::Occurrence)
         }
     }
 
@@ -166,7 +185,7 @@ impl<'a> Places<'a> {
     ) -> Option<OccurrencePath> {
         let mut chain = vec![occurrence.clone()];
         let mut at = occurrence;
-        while self.owners.get(at) != Some(&owner) {
+        while self.owner(at) != Some(owner) {
             if chain.len() > self.occurrences.len() {
                 return None;
             }
@@ -187,7 +206,7 @@ impl<'a> Places<'a> {
         let mut paths = Vec::new();
         let mut open = vec![vec![occurrence]];
         while let Some(chain) = open.pop() {
-            let holder = *self.owners.get(*chain.last()?)?;
+            let holder = self.owner(chain.last()?)?;
             if holder == owner {
                 paths.push(chain.into_iter().rev().cloned().collect::<OccurrencePath>());
             } else {
@@ -211,21 +230,28 @@ impl<'a> Places<'a> {
         Some(paths)
     }
 
+    pub(super) fn named_checked(
+        &self,
+        keys: &[DesignOccurrenceKey],
+        owner: &'a ProductDefinitionId,
+    ) -> Result<Option<NamedPlace<'a>>, &'a str> {
+        let mut named = NamedPlace::at(owner);
+        for key in keys {
+            match self.by_definition.step(&named.definition, key.as_str()) {
+                Some(Named::Child(child)) => named.enter(&self.occurrences[child]),
+                Some(Named::Shared) => return Err("ambiguous occurrence key"),
+                None => return Ok(None),
+            }
+        }
+        Ok(Some(named))
+    }
+
     pub(super) fn named(
         &self,
         keys: &[DesignOccurrenceKey],
         owner: &'a ProductDefinitionId,
     ) -> Option<NamedPlace<'a>> {
-        let mut named = NamedPlace::at(owner);
-        for key in keys {
-            let Some(Named::Child(child)) =
-                self.by_definition.step(&named.definition, key.as_str())
-            else {
-                return None;
-            };
-            named.enter(&self.occurrences[child]);
-        }
-        Some(named)
+        self.named_checked(keys, owner).ok().flatten()
     }
 
     pub(super) fn named_since(
@@ -233,20 +259,27 @@ impl<'a> Places<'a> {
         keys: &[DesignOccurrenceKey],
         owner: &'a ProductDefinitionId,
     ) -> Option<NamedPlace<'a>> {
-        if let Some(named) = self.named(keys, owner) {
-            return Some(named);
+        match self.named_checked(keys, owner) {
+            Ok(Some(named)) => return Some(named),
+            Err(_) => return None,
+            Ok(None) => {}
         }
-        let Some(Named::Child(last)) = self.by_definition.anywhere(keys.last()?.as_str()) else {
+        let key = keys.last()?.as_str();
+        let named = self.settled.anywhere(key);
+        let Some(Named::Child(last)) = named.or_else(|| self.by_definition.anywhere(key)) else {
             return None;
         };
         self.reached(&self.occurrences[last].id, owner)
     }
 
-    fn reached(
+    fn reached<'o>(
         &self,
         occurrence: &OccurrenceId,
-        owner: &'a ProductDefinitionId,
-    ) -> Option<NamedPlace<'a>> {
+        owner: &'o ProductDefinitionId,
+    ) -> Option<NamedPlace<'o>>
+    where
+        'a: 'o,
+    {
         let mut named = NamedPlace::at(owner);
         for step in self.path(occurrence, owner)?.0 {
             let StepRef::Occurrence(id) = &step.occurrence else {
@@ -255,6 +288,19 @@ impl<'a> Places<'a> {
             named.enter(self.occurrences.iter().find(|held| held.id == *id)?);
         }
         Some(named)
+    }
+
+    /// The placement in `owner` of the component that contains `occurrence`.
+    pub(super) fn holder_placement(
+        &self,
+        occurrence: &OccurrenceId,
+        owner: &'a ProductDefinitionId,
+    ) -> Option<Transform> {
+        if self.owner(occurrence) == Some(owner) {
+            return Some(Transform::identity());
+        }
+        self.reached(self.parents.get(occurrence)?, owner)?
+            .placement
     }
 
     pub(super) fn present_placements(
@@ -276,13 +322,14 @@ impl<'a> Places<'a> {
         if let Some(stated) = stated {
             if stated == owner {
                 placements.push(Transform::identity());
-            }
-            for occurrence in self
-                .occurrences
-                .iter()
-                .filter(|occurrence| &occurrence.prototype == stated)
-            {
-                placements.push(self.reached(&occurrence.id, owner)?.placement?);
+            } else {
+                for occurrence in self
+                    .occurrences
+                    .iter()
+                    .filter(|occurrence| &occurrence.prototype == stated)
+                {
+                    placements.push(self.reached(&occurrence.id, owner)?.placement?);
+                }
             }
         }
         (!placements.is_empty()).then_some(placements)
@@ -297,14 +344,61 @@ impl<'a> Places<'a> {
             return Ok(None);
         }
         let mut paths = self
-            .occurrences
+            .placements
+            .of(home)
             .iter()
-            .filter(|occurrence| &occurrence.prototype == home)
             .filter_map(|occurrence| self.path(&occurrence.id, owner));
         match (paths.next(), paths.next()) {
             (Some(path), None) => Ok(Some(path)),
             _ => Err(()),
         }
+    }
+
+    /// The one place of `home` below `owner`. An occurrence that is out of the
+    /// product counts only where `home` has no other one below `owner`.
+    fn present_place(
+        &self,
+        home: &ProductDefinitionId,
+        owner: &ProductDefinitionId,
+    ) -> Option<OccurrencePath> {
+        let mut paths = self
+            .placements
+            .of(home)
+            .iter()
+            .filter(|occurrence| occurrence.suppressed != Some(true))
+            .filter_map(|occurrence| self.path(&occurrence.id, owner));
+        match (paths.next(), paths.next()) {
+            (Some(path), None) => Some(path),
+            (None, _) => self.placement(home, owner).ok()?,
+            _ => None,
+        }
+    }
+
+    /// The transform from the frame of `home` to the frame of `own`, where each
+    /// of them has one place: `home` below `own`, or both below `assembly`.
+    pub(super) fn between(
+        &self,
+        home: &ProductDefinitionId,
+        own: &ProductDefinitionId,
+        assembly: &ProductDefinitionId,
+    ) -> Option<Transform> {
+        let place = |held, owner| {
+            if held == owner {
+                return Some(Transform::identity());
+            }
+            let path = self.present_place(held, owner)?;
+            let StepRef::Occurrence(last) = &path.0.last()?.occurrence else {
+                return None;
+            };
+            self.reached(last, owner)?.placement
+        };
+        place(home, own).or_else(|| {
+            place(own, assembly)?
+                .try_inverse_affine()
+                .ok()?
+                .compose(place(home, assembly)?)
+                .ok()
+        })
     }
 
     fn reach(&self, operand: &Operand) -> Option<(OccurrenceId, Vec<String>)> {
@@ -321,22 +415,29 @@ impl<'a> Places<'a> {
         Some((descent.occurrence.clone(), rest))
     }
 
-    pub(super) fn below(
+    pub(super) fn below_in<'k>(
         &self,
+        index: &KeyedChildren<&'a ProductDefinitionId, usize>,
         start: &'a Occurrence,
-        keys: &[impl AsRef<str>],
-    ) -> Vec<&'a Occurrence> {
+        keys: &'k [impl AsRef<str>],
+    ) -> (Vec<&'a Occurrence>, Option<&'k str>) {
         let mut at = start;
         let mut below = Vec::new();
+        let mut ambiguous = None;
         for key in keys {
-            let Some(Named::Child(child)) = self.by_definition.step(&&at.prototype, key.as_ref())
-            else {
-                break;
-            };
-            at = &self.occurrences[child];
-            below.push(at);
+            match index.step(&&at.prototype, key.as_ref()) {
+                Some(Named::Child(child)) => {
+                    at = &self.occurrences[child];
+                    below.push(at);
+                }
+                Some(Named::Shared) => {
+                    ambiguous = Some(key.as_ref());
+                    break;
+                }
+                None => break,
+            }
         }
-        below
+        (below, ambiguous)
     }
 
     fn member_path(
@@ -411,15 +512,15 @@ impl<'a> Places<'a> {
             .occurrences
             .iter()
             .find(|occurrence| occurrence.id == *start)?;
-        let named = self.below(start_at, &keys);
-        if named.len() != keys.len() {
+        let (named, ambiguous) = self.below_in(&self.by_definition, start_at, &keys);
+        if ambiguous.is_some() || named.len() != keys.len() {
             return None;
         }
         let mut chain = vec![start_at];
         chain.extend(named);
         let listed = chain
             .iter()
-            .rposition(|occurrence| self.owners.get(&occurrence.id) == Some(&owner));
+            .rposition(|occurrence| self.owner(&occurrence.id) == Some(owner));
         let mut path = match listed {
             Some(_) => OccurrencePath(Vec::new()),
             None => self.path(start, owner)?,
@@ -715,146 +816,32 @@ pub(super) fn project(
         }
         feature.definition.operation = operation;
     }
-    if !unprojected.is_empty() {
-        losses.push(F3dLossCode::AssemblyDesignJointUnprojected.note(format!(
-            "{} Fusion joint feature(s) keep an unresolved operation: {}",
-            unprojected.len(),
-            unprojected.join(", ")
-        )));
-    }
-    if !unplaced_owners.is_empty() {
-        losses.push(F3dLossCode::AssemblyOperandDescentUnresolved.note(format!(
-            "{} Fusion joint feature(s) pick through an assembly that does not place their own component exactly once; the picks do not state that place: {}",
-            unplaced_owners.len(),
-            unplaced_owners.join(", ")
-        )));
-    }
-    if !unframed.is_empty() {
-        losses.push(F3dLossCode::AssemblyDesignJointUnprojected.note(format!(
-            "{} Fusion joint feature(s) have a connector without a frame value: {}",
-            unframed.len(),
-            unframed.join(", ")
-        )));
-    }
-    if !rigid_joints.is_empty() {
-        losses.push(F3dLossCode::AssemblyRigidJointAssumed.note(format!(
-            "{} Fusion feature(s) of two members are stated as rigid as-built joints: the kind code 0 of their version-3 joint record is read as in a version-4 record: {}",
-            rigid_joints.len(),
-            rigid_joints.join(", ")
-        )));
-    }
-    if !rigid_pairs.is_empty() {
-        losses.push(F3dLossCode::AssemblyRigidGroupAssumed.note(format!(
-            "{} Fusion feature(s) of two members are stated as rigid groups: their joint record holds no known kind code that tells a rigid group from a rigid as-built joint: {}",
-            rigid_pairs.len(),
-            rigid_pairs.join(", ")
-        )));
-    }
-    if !rigid_groups.is_empty() {
-        losses.push(F3dLossCode::AssemblyRigidGroupAssumed.note(format!(
-            "{} Fusion feature(s) of more than two members are stated as rigid groups: the kind code of their joint record is not the code of a rigid group and stays native: {}",
-            rigid_groups.len(),
-            rigid_groups.join(", ")
-        )));
-    }
-    if !omitted.is_empty() {
-        losses.push(F3dLossCode::AssemblyRigidGroupComponentOmitted.note(format!(
-            "{} Fusion rigid group(s) leave out the component that owns them, because it has no path to each of their members: {}",
-            omitted.len(),
-            omitted.join(", ")
-        )));
-    }
-    if !unplaced_origins.is_empty() {
-        losses.push(F3dLossCode::AssemblyRigidGroupOriginUnplaced.note(format!(
-            "{} Fusion rigid group(s) connect the origin of a component that no known occurrence places; the origin of the definition that holds the group is assumed: {}",
-            unplaced_origins.len(),
-            unplaced_origins.join(", ")
-        )));
-    }
-    if !unresolved_members.is_empty() {
-        losses.push(F3dLossCode::AssemblyOperandDescentUnresolved.note(format!(
-            "{} Fusion rigid group(s) have members that resolve to no occurrence, which they keep as native options: {}",
-            unresolved_members.len(),
-            unresolved_members.join(", ")
-        )));
-    }
-    if !native_ranges.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointAngularLimitsNative.note(format!(
-            "{} Fusion ball joint feature(s) keep the ranges and the rests of their rotations as native options, because the joint record does not state the pitch and yaw directions: {}",
-            native_ranges.len(),
-            native_ranges.join(", ")
-        )));
-    }
-    if !unread_ranges.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointLimitsUnread.note(format!(
-            "{} Fusion joint feature(s) have a range that is not stated, because the lane of its freedom in the joint record is absent, holds a refused flag or value, sets one of its two limit flags, or has a minimum above its maximum, or because the range of the scope fits no freedom: {}",
-            unread_ranges.len(),
-            unread_ranges.join(", ")
-        )));
-    }
-    if !assumed_senses.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointOffsetAssumed.note(format!(
-            "{} Fusion joint feature(s) state their offset for aligned frames, because neither their scope nor the placed frames state the sense: {}",
-            assumed_senses.len(),
-            assumed_senses.join(", ")
-        )));
-    }
-    if !assumed_ranges.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointLimitsAssumed.note(format!(
-            "{} Fusion joint feature(s) state one of two stored ranges that differ: the range of the joint record, where a motion record stores another maximum or the scope stores another range, or the range of the scope, where the joint record gives none: {}",
-            assumed_ranges.len(),
-            assumed_ranges.join(", ")
-        )));
-    }
-    if !dependent_ranges.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointLimitsAssumed.note(format!(
-            "{} Fusion joint feature(s) state a range or a rest as stored, because its coordinate in the frame of the first connector depends on the angle offset or on another freedom: {}",
-            dependent_ranges.len(),
-            dependent_ranges.join(", ")
-        )));
-    }
-    if !unsigned_ranges.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointLimitsAssumed.note(format!(
-            "{} Fusion joint feature(s) state a range or a rest for aligned frames, because neither their scope nor the placed frames state the sense: {}",
-            unsigned_ranges.len(),
-            unsigned_ranges.join(", ")
-        )));
-    }
-    if !opposed_ranges.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointLimitsAssumed.note(format!(
-            "{} Fusion joint feature(s) with opposed frames state a range or a rest of a translation, or of a rotation about x or y, in the sense that the mate equation gives for aligned frames (DR-4684): {}",
-            opposed_ranges.len(),
-            opposed_ranges.join(", ")
-        )));
-    }
-    if !driven.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointDriveNative.note(format!(
-            "{} Fusion joint feature(s) have a freedom that an expression drives to a value; the value of the joint's own motion record is a native option, and the expression stays in that record: {}",
-            driven.len(),
-            driven.join(", ")
-        )));
-    }
-    if !native_states.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointStateNative.note(format!(
-            "{} Fusion joint feature(s) are locked or have their light bulb off; both states are native options: {}",
-            native_states.len(),
-            native_states.join(", ")
-        )));
-    }
-    if !assumed_bulbs.is_empty() {
-        losses.push(F3dLossCode::AssemblyRigidGroupLightBulbAssumed.note(format!(
-            "{} Fusion rigid group feature(s) store the light-bulb byte 0 in their motion record; it is assumed to be the light bulb of the group, as in the motion record of a joint: {}",
-            assumed_bulbs.len(),
-            assumed_bulbs.join(", ")
-        )));
-    }
-    if !assumed.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointMotionAssumedRigid.note(format!(
-            "{} Fusion joint feature(s) are stated rigid: two or more motion records bind to their scope: {}",
-            assumed.len(),
-            assumed.join(", ")
-        )));
-    }
+    losses.extend(F3dLossCode::AssemblyDesignJointUnprojected.note_named_list(
+        &unprojected,
+        "Fusion joint feature(s) keep an unresolved operation",
+    ));
+    losses.extend(F3dLossCode::AssemblyOperandDescentUnresolved.note_named_list(&unplaced_owners, "Fusion joint feature(s) pick through an assembly that does not place their own component exactly once; the picks do not state that place"));
+    losses.extend(F3dLossCode::AssemblyDesignJointUnprojected.note_named_list(
+        &unframed,
+        "Fusion joint feature(s) have a connector without a frame value",
+    ));
+    losses.extend(F3dLossCode::AssemblyRigidJointAssumed.note_named_list(&rigid_joints, "Fusion feature(s) of two members are stated as rigid as-built joints: the kind code 0 of their version-3 joint record is read as in a version-4 record"));
+    losses.extend(F3dLossCode::AssemblyRigidGroupAssumed.note_named_list(&rigid_pairs, "Fusion feature(s) of two members are stated as rigid groups: their joint record holds no known kind code that tells a rigid group from a rigid as-built joint"));
+    losses.extend(F3dLossCode::AssemblyRigidGroupAssumed.note_named_list(&rigid_groups, "Fusion feature(s) of more than two members are stated as rigid groups: the kind code of their joint record is not the code of a rigid group and stays native"));
+    losses.extend(F3dLossCode::AssemblyRigidGroupComponentOmitted.note_named_list(&omitted, "Fusion rigid group(s) leave out the component that owns them, because it has no path to each of their members"));
+    losses.extend(F3dLossCode::AssemblyRigidGroupOriginUnplaced.note_named_list(&unplaced_origins, "Fusion rigid group(s) connect the origin of a component that no known occurrence places; the origin of the definition that holds the group is assumed"));
+    losses.extend(F3dLossCode::AssemblyOperandDescentUnresolved.note_named_list(&unresolved_members, "Fusion rigid group(s) have members that resolve to no occurrence, which they keep as native options"));
+    losses.extend(F3dLossCode::AssemblyJointAngularLimitsNative.note_named_list(&native_ranges, "Fusion ball joint feature(s) keep the ranges and the rests of their rotations as native options, because the joint record does not state the pitch and yaw directions"));
+    losses.extend(F3dLossCode::AssemblyJointLimitsUnread.note_named_list(&unread_ranges, "Fusion joint feature(s) have a range that is not stated, because the lane of its freedom in the joint record is absent, holds a refused flag or value, sets one of its two limit flags, or has a minimum above its maximum, or because the range of the scope fits no freedom"));
+    losses.extend(F3dLossCode::AssemblyJointOffsetAssumed.note_named_list(&assumed_senses, "Fusion joint feature(s) state their offset for aligned frames, because neither their scope nor the placed frames state the sense"));
+    losses.extend(F3dLossCode::AssemblyJointLimitsAssumed.note_named_list(&assumed_ranges, "Fusion joint feature(s) state one of two stored ranges that differ: the range of the joint record, where a motion record stores another maximum or the scope stores another range, or the range of the scope, where the joint record gives none"));
+    losses.extend(F3dLossCode::AssemblyJointLimitsAssumed.note_named_list(&dependent_ranges, "Fusion joint feature(s) state a range or a rest as stored, because its coordinate in the frame of the first connector depends on the angle offset or on another freedom"));
+    losses.extend(F3dLossCode::AssemblyJointLimitsAssumed.note_named_list(&unsigned_ranges, "Fusion joint feature(s) state a range or a rest for aligned frames, because neither their scope nor the placed frames state the sense"));
+    losses.extend(F3dLossCode::AssemblyJointLimitsAssumed.note_named_list(&opposed_ranges, "Fusion joint feature(s) with opposed frames state a range or a rest of a translation, or of a rotation about x or y, in the sense that the mate equation gives for aligned frames (DR-4684)"));
+    losses.extend(F3dLossCode::AssemblyJointDriveNative.note_named_list(&driven, "Fusion joint feature(s) have a freedom that an expression drives to a value; the value of the joint's own motion record is a native option, and the expression stays in that record"));
+    losses.extend(F3dLossCode::AssemblyJointStateNative.note_named_list(&native_states, "Fusion joint feature(s) are locked or have their light bulb off; both states are native options"));
+    losses.extend(F3dLossCode::AssemblyRigidGroupLightBulbAssumed.note_named_list(&assumed_bulbs, "Fusion rigid group feature(s) store the light-bulb byte 0 in their motion record; it is assumed to be the light bulb of the group, as in the motion record of a joint"));
+    losses.extend(F3dLossCode::AssemblyJointMotionAssumedRigid.note_named_list(&assumed, "Fusion joint feature(s) are stated rigid: two or more motion records bind to their scope"));
 }
 
 pub(super) fn motion_suppression(
@@ -985,20 +972,9 @@ impl<'a> Site<'_, 'a> {
     }
 
     fn through(&self, path: Option<OccurrencePath>) -> Option<PickContext> {
-        if let Some(owner) = self.context_owner {
-            Some(PickContext::InContext {
-                assembly: DefinitionRef::new(self.owner.clone()),
-                own: self
-                    .inputs
-                    .places
-                    .placement(owner, self.owner)
-                    .ok()
-                    .flatten(),
-                target: path,
-            })
-        } else {
-            path.map(PickContext::Occurrence)
-        }
+        self.inputs
+            .places
+            .pick_context(self.owner, self.context_owner, path)
     }
 
     fn root<'r>(&'r self, member: Option<&'r ProductDefinitionId>) -> &'r ProductDefinitionId {
@@ -1209,6 +1185,9 @@ impl<'a> Site<'_, 'a> {
                     Ok(path) => self.through(path),
                     Err(()) => Some(PickContext::Definition(DefinitionRef::new(home.clone()))),
                 };
+                if datum.is_none() && context.is_none() && connector.names_origin() {
+                    return Some(JointConnector::on_component(None, Anchor::Current, *frame));
+                }
                 (pick(target, context, native), Vec::new(), true)
             }
             (OperandContainer::Occurrence { .. }, None) => {
@@ -1257,6 +1236,9 @@ impl<'a> Site<'_, 'a> {
         let source = self.inputs.source(joint);
         insert_state(&source, &mut native_options);
         let additional = source.additional_members;
+        let member_end = 2_usize
+            .checked_add(additional.len())
+            .ok_or("too many rigid-group members")?;
         let mut seen = BTreeSet::new();
         for (index, (member_joint, connector)) in connectors.into_iter().enumerate() {
             let ordinal = if index < 2 || additional.is_empty() {
@@ -1264,7 +1246,7 @@ impl<'a> Site<'_, 'a> {
             } else {
                 let Some(ordinal) =
                     cadmpeg_f3d_native::ids::assembly_group_member(&joint.id, &member_joint.id)
-                        .filter(|ordinal| (2..2 + additional.len()).contains(ordinal))
+                        .filter(|ordinal| (2..member_end).contains(ordinal))
                 else {
                     continue;
                 };
@@ -1306,7 +1288,9 @@ impl<'a> Site<'_, 'a> {
             return Err("no rigid-group members resolve; locators stay native");
         }
         for (index, locator) in additional.iter().enumerate() {
-            let ordinal = index + 2;
+            let ordinal = index
+                .checked_add(2)
+                .ok_or("rigid-group member ordinal overflows usize")?;
             if seen.contains(&ordinal) {
                 continue;
             }
@@ -1419,8 +1403,6 @@ fn native_limits(
     )
 }
 
-const EPS_SAME_LIMIT_RELATIVE: f64 = 1.0e-9;
-
 /// Whether `entry` states the stored range of the scope, in the coordinate that
 /// `place_limits` gives it.
 fn states_range(entry: &AxisLimits, stated: &ScopeMotion, opposed: bool) -> bool {
@@ -1440,8 +1422,7 @@ fn states_range(entry: &AxisLimits, stated: &ScopeMotion, opposed: bool) -> bool
         return false;
     };
     place_limits(std::slice::from_mut(&mut placed), stated, opposed);
-    let same =
-        |a: f64, b: f64| (a - b).abs() <= EPS_SAME_LIMIT_RELATIVE * a.abs().max(b.abs()).max(1.0);
+    let same = crate::design::constraints::scalar_close;
     matches!(
         (stated_range(entry), stated_range(&placed)),
         (Some((minimum, maximum)), Some((low, high))) if same(minimum, low) && same(maximum, high)
@@ -1887,7 +1868,7 @@ fn axis_limits(
     }
 }
 
-fn axis_bounds<Q: PartialOrd>(
+fn axis_bounds<Q: Copy + PartialOrd>(
     (min, max): (f64, f64),
     value: impl Fn(f64) -> Option<Q>,
 ) -> Option<Bounds<Q>> {

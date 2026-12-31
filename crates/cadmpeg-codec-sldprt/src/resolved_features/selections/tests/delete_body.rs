@@ -103,6 +103,7 @@ fn decode_and_validate_compact_delete_body_selection() {
         native.store(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &mut cadmpeg_ir::NativeNamespace::default(),
+            cadmpeg_ir::units::Tolerances::default().linear,
         )
     };
     stored(&native).unwrap();

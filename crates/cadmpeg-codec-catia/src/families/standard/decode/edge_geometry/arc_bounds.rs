@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Conic branch admission from face-local spatial bounds.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::eval::edge_range::conic_angle_within;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use crate::families::standard::records::{StandardCurveSupport, StandardFaceBounds};
 
@@ -41,13 +43,13 @@ pub(in crate::families::standard::decode) fn bounded_circle_branch(
     }
     let mut candidates = [None, None];
     for (slot, axis) in [axis, axis.reversed()].into_iter().enumerate() {
-        let reference = cadmpeg_ir::geometry::derive_reference_direction(*axis.as_raw());
+        let reference = cadmpeg_ir::scalar::reference::derive_reference_direction(*axis.as_raw());
         let tangent = axis.as_raw().cross(reference);
         let circle = CircleCurve::try_new(center, *axis.as_raw(), reference, radius).ok()?;
         let circle = SolvedCurveGeometry::Circle(circle);
         let angle = |point| conic_angle_within(&circle, point, ANALYTIC_CURVE_ENDPOINT_TOLERANCE);
         let start = angle(endpoints[0])?;
-        let sweep = (angle(endpoints[1])? - start).rem_euclid(std::f64::consts::TAU);
+        let sweep = f64::rem_euclid(angle(endpoints[1])? - start, std::f64::consts::TAU);
         if sweep <= 0.0 {
             continue;
         }
@@ -119,7 +121,7 @@ pub(in crate::families::standard::decode) fn branch_bounds_gap(
         let mut upper = ends[0].max(ends[1]);
         let phase = sine[i].atan2(cosine[i]);
         for extremum in [phase, phase + std::f64::consts::PI] {
-            if (extremum - range[0]).rem_euclid(std::f64::consts::TAU) <= range[1] - range[0] {
+            if f64::rem_euclid(extremum - range[0], std::f64::consts::TAU) <= range[1] - range[0] {
                 let value = point(extremum);
                 lower = lower.min(value);
                 upper = upper.max(value);
@@ -163,7 +165,7 @@ pub(in crate::families::standard::decode) fn bounded_ellipse_branch(
         let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(candidate));
         let start = super::standard_analytic_curve_angle(&geometry, endpoints[0])?;
         let end = super::standard_analytic_curve_angle(&geometry, endpoints[1])?;
-        let sweep = (end - start).rem_euclid(std::f64::consts::TAU);
+        let sweep = f64::rem_euclid(end - start, std::f64::consts::TAU);
         if sweep <= 0.0 {
             continue;
         }
@@ -191,6 +193,41 @@ pub(in crate::families::standard::decode) fn bounded_ellipse_branch(
 #[cfg(test)]
 mod tests;
 
+/// Project `witness` radially onto `cylinder`, then axially onto the plane of `ellipse`.
+pub(super) fn project_witness_to_cylinder_ellipse(
+    witness: Point3,
+    cylinder: &cadmpeg_ir::geometry::analytic::CylinderSurface,
+    ellipse: &cadmpeg_ir::geometry::analytic::EllipseCurve,
+    min_radial_norm: f64,
+) -> Option<Point3> {
+    let axis = *cylinder.frame().axis().as_raw();
+    let normal = *ellipse.frame().axis().as_raw();
+    let axis_dot_normal = axis.dot(normal);
+    if !axis_dot_normal.is_finite()
+        || axis_dot_normal.abs() <= super::CYLINDER_PLANE_CONIC_TOLERANCE
+    {
+        return None;
+    }
+    let origin = cylinder.origin().get();
+    let offset = witness.vector_from(origin);
+    let axial_part = axis.scale(offset.dot(axis));
+    let radial = Vector3::new(
+        offset.x - axial_part.x,
+        offset.y - axial_part.y,
+        offset.z - axial_part.z,
+    );
+    let norm = radial.norm();
+    if !norm.is_finite() || norm <= min_radial_norm {
+        return None;
+    }
+    let radial_point = origin.translated(radial.scale(cylinder.radius().get() / norm), 1.0);
+    let axial = ellipse.center().get().vector_from(radial_point).dot(normal) / axis_dot_normal;
+    if !axial.is_finite() {
+        return None;
+    }
+    Some(radial_point.translated(axis, axial))
+}
+
 pub(in crate::families::standard::decode) fn witnessed_cylinder_ellipse_branch(
     ellipse: cadmpeg_ir::geometry::analytic::EllipseCurve,
     cylinder: &cadmpeg_ir::geometry::analytic::CylinderSurface,
@@ -199,27 +236,7 @@ pub(in crate::families::standard::decode) fn witnessed_cylinder_ellipse_branch(
     bounds: &[Option<StandardFaceBounds>; 2],
 ) -> Option<(cadmpeg_ir::geometry::analytic::EllipseCurve, [f64; 2], f64)> {
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-    let axis = *cylinder.frame().axis().as_raw();
-    let normal = *ellipse.frame().axis().as_raw();
-    let axis_dot_normal = axis.dot(normal);
-    if axis_dot_normal.abs() <= super::CYLINDER_PLANE_CONIC_TOLERANCE {
-        return None;
-    }
-    let origin = cylinder.origin().get();
-    let offset = witness.vector_from(origin);
-    let radial = offset - axis.scale(offset.dot(axis));
-    let norm = radial.norm();
-    if !norm.is_finite() || norm == 0.0 {
-        return None;
-    }
-    let direction = radial.scale(cylinder.radius().get() / norm);
-    let radial_point = Point3::new(
-        origin.x + direction.x,
-        origin.y + direction.y,
-        origin.z + direction.z,
-    );
-    let axial = ellipse.center().get().vector_from(radial_point).dot(normal) / axis_dot_normal;
-    let point = radial_point.translated(axis, axial);
+    let point = project_witness_to_cylinder_ellipse(witness, cylinder, &ellipse, 0.0)?;
     let mut geometry = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse));
     let range = super::standard_oriented_analytic_curve_parameter_range(
         &mut geometry,

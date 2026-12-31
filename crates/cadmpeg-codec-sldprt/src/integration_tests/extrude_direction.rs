@@ -143,8 +143,13 @@ fn stale_evaluation(
 #[test]
 fn decoded_opposite_cap_retains_travel_with_a_mirrored_cap_control() {
     for side in [-1.0, 1.0] {
-        let (direction, _) = cap_pair(side, "Join", "");
-        assert_eq!(direction.is_none(), side < 0.0, "side={side}");
+        let (direction, losses) = cap_pair(side, "Join", "");
+        assert_eq!(direction, Some(normal(side < 0.0)), "side={side}");
+        assert_eq!(
+            has(&losses, SldprtLossCode::FeatureExtrudeReversalContradicted),
+            side < 0.0,
+            "side={side}: {losses:?}"
+        );
     }
 }
 
@@ -539,7 +544,7 @@ fn a_depth_edited_off_its_stored_caps_is_written() {
         }
     };
     let decoded = decode(cap_part(-1.0, "Join", r#" DissectableChildren="1""#));
-    assert_eq!(travel(decoded.ir()), None);
+    assert_eq!(travel(decoded.ir()), Some(normal(true)));
     let mut parameters = decoded.ir().design.parameters.iter();
     let depth = parameters.find(|parameter| {
         let name = parameter.name.as_ref();

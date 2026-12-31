@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source-scoped inline geometric tolerances and datum systems.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View};
@@ -44,6 +46,20 @@ const TOLERANCE_ROLE: &str = "geometric-tolerance";
 /// The most annotations of one source tolerance beside its datums: two
 /// tolerances, two datum systems, and the texts above and below the frame.
 const TOLERANCE_ANNOTATIONS: usize = 6;
+
+fn add_to(dst: &mut usize, delta: usize, label: &'static str) -> Result<(), CodecError> {
+    *dst = dst
+        .checked_add(delta)
+        .ok_or_else(|| CodecError::malformed(label))?;
+    Ok(())
+}
+
+fn sub_from(dst: &mut usize, delta: usize, label: &'static str) -> Result<(), CodecError> {
+    *dst = dst
+        .checked_sub(delta)
+        .ok_or_else(|| CodecError::malformed(label))?;
+    Ok(())
+}
 
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Transfer {
@@ -209,7 +225,8 @@ fn field<'a>(body: &'a [u8], catalog: &CatiaCatalog, names: [&str; 2]) -> Option
         let parameters = group(&mut view)?;
         let roles = view.u8()?;
         fields_read = fields_read.checked_add(1)?;
-        let populated = u8::from(references.count > 0) * 2 + u8::from(parameters.count > 0) * 4;
+        let populated = if references.count > 0 { 2_u8 } else { 0_u8 }
+            | if parameters.count > 0 { 4_u8 } else { 0_u8 };
         if !matches!(roles, 0 | 2 | 4 | 6) || populated & roles != populated {
             return None;
         }
@@ -268,7 +285,9 @@ fn scalar_declaration(entity: &CatiaEntityRecord, selected: &Field<'_>) -> Optio
                 .unread()
                 .first()?;
             if opaque.u8()? == 0x84 {
-                at = at.checked_add(3 + usize::from(code - 0xe7))?;
+                at = at
+                    .checked_add(3)?
+                    .checked_add(usize::from(code.checked_sub(0xe7)?))?;
                 if at > body.end() {
                     return None;
                 }
@@ -315,11 +334,12 @@ fn scalar_declaration(entity: &CatiaEntityRecord, selected: &Field<'_>) -> Optio
                 0x80 => Some(candidate.u32_le()?),
                 _ => return None,
             };
-            if selected.schema_position + 1 < selected.schema_count {
+            let next_schema = selected.schema_position.checked_add(1)?;
+            if next_schema < selected.schema_count {
                 if [
                     read_catalog_entry(&mut candidate)?,
                     read_catalog_entry(&mut candidate)?,
-                ] != selected.schemas[selected.schema_position + 1]
+                ] != *selected.schemas.get(next_schema)?
                 {
                     return None;
                 }
@@ -404,7 +424,7 @@ impl<'a> Graph<'a, '_> {
         else {
             return Ok((targets, 1));
         };
-        let mut unresolved = 0;
+        let mut unresolved = 0_usize;
         for at in 0..field.references.count {
             let aspect = field
                 .references
@@ -415,7 +435,11 @@ impl<'a> Graph<'a, '_> {
                 .filter(|(target, _)| inline_type(target, self.catalog) == Some(aspect::ASPECT))
             {
                 Some((target, _)) => self.aspect(ctx, target, &mut targets)?,
-                None => unresolved += 1,
+                None => add_to(
+                    &mut unresolved,
+                    1,
+                    "PMI unresolved target roster count overflow",
+                )?,
             }
         }
         Ok((targets, unresolved))
@@ -467,11 +491,11 @@ impl<'a> Graph<'a, '_> {
             return None;
         }
         let suffix = View::over_retained(definition_suffix);
-        let mut classes = 0;
+        let mut classes = 0_usize;
         for offset in suffix.end().checked_sub(6)?..suffix.end() {
             let mut tail = suffix.child(offset, suffix.end())?;
             if tail.u8()? == 3 && compact(&mut tail) == Some(class) && tail.is_empty() {
-                classes += 1;
+                classes = classes.checked_add(1)?;
             }
         }
         (classes == 1).then_some(entity)
@@ -512,7 +536,7 @@ impl<'a> Graph<'a, '_> {
                 0xe8 => (0.0, Exactness::Derived),
                 _ => return None,
             };
-            if !matches!(suffix.unread(), [0x81, 0x92 | 0x93 | 0x9b | 0xdb]) {
+            if !matches!(suffix.unread(), [0x81, 0x92 | 0x93 | 0x9a | 0x9b | 0xdb]) {
                 return None;
             }
             let magnitude = PmiMagnitude::new(PmiValue::new(value, PmiQuantity::Length)?)?;
@@ -556,7 +580,7 @@ impl<'a> Graph<'a, '_> {
             }
             _ => return None,
         }
-        matches!(suffix.unread(), [0x81, 0x92 | 0x93 | 0x9b | 0xdb]).then_some(())
+        matches!(suffix.unread(), [0x81, 0x92 | 0x93 | 0x9a | 0x9b | 0xdb]).then_some(())
     }
 
     fn parameter_key(&self, id: u32, expected: Option<u32>) -> Option<()> {
@@ -564,9 +588,8 @@ impl<'a> Graph<'a, '_> {
             return Some(());
         };
         let (entity, _) = self.record(id)?;
-        let (_, keys) = entity.definition_class_and_keys()?;
-        let matches = keys.iter().filter(|key| **key == Some(expected));
-        (matches.count() == 1).then_some(())
+        let (_, key) = entity.definition_class_and_key()?;
+        (key == expected).then_some(())
     }
 
     fn members_key(&self, groups: &[Group<'_>], expected: Option<u32>) -> bool {
@@ -631,8 +654,9 @@ impl<'a> Graph<'a, '_> {
             return None;
         }
         let label = entry(self.catalog, read_catalog_entry(&mut suffix)?)?;
-        (!label.trim().is_empty() && matches!(suffix.unread(), [0x81, 0x92 | 0x93 | 0x9b | 0xdb]))
-            .then_some(label)
+        (!label.trim().is_empty()
+            && matches!(suffix.unread(), [0x81, 0x92 | 0x93 | 0x9a | 0x9b | 0xdb]))
+        .then_some(label)
     }
 }
 
@@ -677,13 +701,15 @@ struct Frame<'a> {
 
 impl Frame<'_> {
     fn admitted_prefix(&self, count: usize) -> Option<(&Self, usize)> {
-        if count == 0
-            || count > self.count
-            || self.datums[..count].iter().any(Option::is_none)
-            || self.transitions[..count - 1]
+        let transitions = count.checked_sub(1)?;
+        if count > self.count
+            || self.datums.get(..count)?.iter().any(Option::is_none)
+            || self
+                .transitions
+                .get(..transitions)?
                 .iter()
                 .any(|v| !matches!(v, 1 | 2))
-            || (count < self.count && self.transitions[count - 1] != 1)
+            || (count < self.count && self.transitions.get(transitions).copied() != Some(1))
         {
             return None;
         }
@@ -699,7 +725,15 @@ fn labels<'a>(frame: Option<(&Frame<'a>, usize)>) -> Vec<Vec<&'a str>> {
     };
     for (at, datum) in frame.datums[..count].iter().flatten().enumerate() {
         match labels.last_mut() {
-            Some(common) if frame.transitions[at - 1] != 1 => common.push(datum.label),
+            Some(common)
+                if at
+                    .checked_sub(1)
+                    .and_then(|prev| frame.transitions.get(prev))
+                    .copied()
+                    != Some(1) =>
+            {
+                common.push(datum.label);
+            }
             _ => labels.push(vec![datum.label]),
         }
     }
@@ -825,8 +859,8 @@ impl Prepared<'_> {
             offset,
             magnitude_exactness,
         });
-        self.used += 1;
-        stats.annotations += 1;
+        add_to(&mut self.used, 1, "PMI staged record count overflow")?;
+        add_to(&mut stats.annotations, 1, "PMI annotation count overflow")?;
         Ok(Some(true))
     }
 }
@@ -854,7 +888,10 @@ fn emit_frame(
     )?;
     let mut precedence = 1_u32;
     for (at, reference) in references.iter_mut().enumerate() {
-        if at > 0 && frame.transitions[at - 1] == 1 {
+        if at
+            .checked_sub(1)
+            .is_some_and(|prev| frame.transitions[prev] == 1)
+        {
             precedence = precedence
                 .checked_add(1)
                 .ok_or_else(|| CodecError::malformed("datum precedence exceeds its lane"))?;
@@ -881,8 +918,16 @@ fn emit_frame(
             return Ok(None);
         };
         if admitted {
-            stats.unresolved_bindings += unbound;
-            stats.unresolved_target_bindings += unresolved_targets;
+            add_to(
+                &mut stats.unresolved_bindings,
+                unbound,
+                "PMI unresolved binding count overflow",
+            )?;
+            add_to(
+                &mut stats.unresolved_target_bindings,
+                unresolved_targets,
+                "PMI unresolved target binding count overflow",
+            )?;
         }
         *reference = DatumReference {
             modifiers: modifiers.get(at).cloned().unwrap_or_default(),
@@ -953,7 +998,11 @@ fn emit_tolerance(
             None => {
                 prepared.rollback(saved_length);
                 *stats = saved_stats;
-                stats.unresolved_identity_collisions += 1;
+                add_to(
+                    &mut stats.unresolved_identity_collisions,
+                    1,
+                    "PMI identity collision count overflow",
+                )?;
                 unresolved_datum_system = true;
                 None
             }
@@ -996,15 +1045,39 @@ fn emit_tolerance(
     let Some(emitted) = emitted else {
         prepared.rollback(saved_length);
         *stats = saved_stats;
-        stats.unresolved_identity_collisions += 1;
+        add_to(
+            &mut stats.unresolved_identity_collisions,
+            1,
+            "PMI identity collision count overflow",
+        )?;
         return Ok(Admission::Collision);
     };
     if emitted {
-        stats.unresolved_bindings += unbound;
-        stats.unresolved_target_bindings += unresolved_targets;
-        stats.unresolved_datum_systems += usize::from(unresolved_datum_system);
-        stats.unresolved_magnitudes += usize::from(unresolved_magnitude);
-        stats.unresolved_semantics += usize::from(semantics_unresolved);
+        add_to(
+            &mut stats.unresolved_bindings,
+            unbound,
+            "PMI unresolved binding count overflow",
+        )?;
+        add_to(
+            &mut stats.unresolved_target_bindings,
+            unresolved_targets,
+            "PMI unresolved target binding count overflow",
+        )?;
+        add_to(
+            &mut stats.unresolved_datum_systems,
+            usize::from(unresolved_datum_system),
+            "PMI unresolved datum system count overflow",
+        )?;
+        add_to(
+            &mut stats.unresolved_magnitudes,
+            usize::from(unresolved_magnitude),
+            "PMI unresolved magnitude count overflow",
+        )?;
+        add_to(
+            &mut stats.unresolved_semantics,
+            usize::from(semantics_unresolved),
+            "PMI unresolved semantics count overflow",
+        )?;
         Ok(Admission::New)
     } else {
         Ok(Admission::Existing)
@@ -1029,7 +1102,11 @@ fn emit_notes(
             PmiDefinition::Presentation(note),
         );
         let added = prepared.append(ctx, note, offset, Exactness::Derived, stats)?;
-        stats.unresolved_identity_collisions += usize::from(added.is_none());
+        add_to(
+            &mut stats.unresolved_identity_collisions,
+            usize::from(added.is_none()),
+            "PMI identity collision count overflow",
+        )?;
     }
     Ok(())
 }
@@ -1088,7 +1165,9 @@ fn retained_size(annotation: &PmiAnnotation) -> Result<usize, CodecError> {
     )>())?;
     add(annotation.id.as_str().len())?;
     add(std::mem::size_of::<cadmpeg_ir::StreamName>())?;
-    add(std::mem::size_of::<usize>() * 2)?;
+    add(std::mem::size_of::<usize>()
+        .checked_mul(2)
+        .ok_or_else(|| CodecError::malformed("PMI retention exceeds its size lane"))?)?;
     add(PROVENANCE_STREAM.len())?;
     add(PROVENANCE_TAG.len())?;
     add(std::mem::size_of::<(
@@ -1124,7 +1203,8 @@ fn exact_fields(annotation: &PmiAnnotation) -> &'static [(&'static str, Exactnes
                 ("targets", Exactness::Derived),
                 ("definition.datum_system", Exactness::Derived),
             ];
-            &FIELDS[usize::from(magnitude.is_none())..3 + usize::from(datum_system.is_some())]
+            let end = if datum_system.is_some() { 4 } else { 3 };
+            &FIELDS[usize::from(magnitude.is_none())..end]
         }
         _ => &[],
     }
@@ -1233,8 +1313,9 @@ pub(crate) fn transfer(
     if candidate_count == 0 {
         return Ok(stats);
     }
-    let limit = candidate_count
-        .checked_mul(MAX_INLINE_VALUES + TOLERANCE_ANNOTATIONS)
+    let limit = MAX_INLINE_VALUES
+        .checked_add(TOLERANCE_ANNOTATIONS)
+        .and_then(|per_candidate| candidate_count.checked_mul(per_candidate))
         .ok_or_else(|| CodecError::malformed("PMI output bound exceeds its lane"))?;
     let control_frames = ControlFrames::new(named);
     let (records, used) = {
@@ -1290,7 +1371,11 @@ pub(crate) fn transfer(
                 ) {
                     continue;
                 }
-                stats.unresolved_candidates += 1;
+                add_to(
+                    &mut stats.unresolved_candidates,
+                    1,
+                    "PMI unresolved candidate count overflow",
+                )?;
                 let Some(field) =
                     graph.selected(entity.entity_id, ["TolBloc", "CATTPSToleranceData"])
                 else {
@@ -1331,7 +1416,7 @@ pub(crate) fn transfer(
                     .and_then(|field| scalar_declaration(entity, &field))
                     .filter(|declaration| declaration.count == 4);
                 let segments = match (with_drf, &secondary) {
-                    (_, Some(secondary)) => Some(1 + usize::from(secondary.values[1] > 0)),
+                    (_, Some(secondary)) => Some(if secondary.values[1] > 0 { 2 } else { 1 }),
                     (None, None) => Some(1),
                     (Some(_), None) => None,
                 };
@@ -1382,8 +1467,16 @@ pub(crate) fn transfer(
                         &mut stats,
                     )?;
                     if !matches!(admission, Admission::Collision) {
-                        stats.unresolved_candidates -= 1;
-                        stats.main_tolerances += usize::from(matches!(admission, Admission::New));
+                        sub_from(
+                            &mut stats.unresolved_candidates,
+                            1,
+                            "PMI unresolved candidate count underflow",
+                        )?;
+                        add_to(
+                            &mut stats.main_tolerances,
+                            usize::from(matches!(admission, Admission::New)),
+                            "PMI main tolerance count overflow",
+                        )?;
                         let id = identifier(entity.byte_offset, TOLERANCE_ROLE, 0)?;
                         displayed.push(id.clone());
                         upper_segment = Some(id);
@@ -1394,7 +1487,11 @@ pub(crate) fn transfer(
                         break 'secondary;
                     }
                     let (Some(with_drf), Some(secondary)) = (with_drf, secondary) else {
-                        stats.unresolved_secondaries += 1;
+                        add_to(
+                            &mut stats.unresolved_secondaries,
+                            1,
+                            "PMI unresolved secondary count overflow",
+                        )?;
                         break 'secondary;
                     };
                     let datum_count = index_from_u32(secondary.values[1]);
@@ -1413,7 +1510,11 @@ pub(crate) fn transfer(
                         Some((number, magnitude))
                     })();
                     let Some((number, magnitude)) = staged else {
-                        stats.unresolved_secondaries += 1;
+                        add_to(
+                            &mut stats.unresolved_secondaries,
+                            1,
+                            "PMI unresolved secondary count overflow",
+                        )?;
                         break 'secondary;
                     };
                     let members = [with_drf.references, with_drf.parameters];
@@ -1446,9 +1547,21 @@ pub(crate) fn transfer(
                         &mut stats,
                     )?;
                     if matches!(admission, Admission::New) {
-                        stats.secondary_tolerances += 1;
-                        stats.unresolved_composite_links += usize::from(!composite);
-                        stats.unresolved_field_keys += usize::from(!field_key_resolved);
+                        add_to(
+                            &mut stats.secondary_tolerances,
+                            1,
+                            "PMI secondary tolerance count overflow",
+                        )?;
+                        add_to(
+                            &mut stats.unresolved_composite_links,
+                            usize::from(!composite),
+                            "PMI unresolved composite link count overflow",
+                        )?;
+                        add_to(
+                            &mut stats.unresolved_field_keys,
+                            usize::from(!field_key_resolved),
+                            "PMI unresolved field key count overflow",
+                        )?;
                     }
                     if !matches!(admission, Admission::Collision) {
                         displayed.push(identifier(number.byte_offset, TOLERANCE_ROLE, 0)?);

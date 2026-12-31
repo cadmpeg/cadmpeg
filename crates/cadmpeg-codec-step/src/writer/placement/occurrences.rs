@@ -27,13 +27,13 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition, PmiTarget};
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::queries::body_reach::BodyIndex;
 use cadmpeg_ir::queries::carrier_use::{reach_bodies, BodyPart};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
-use cadmpeg_ir::topology::body_reach::BodyIndex;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::CadIr;
 
 use crate::dialect::StepSchema;

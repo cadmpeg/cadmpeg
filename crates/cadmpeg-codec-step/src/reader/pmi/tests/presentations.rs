@@ -618,3 +618,26 @@ fn the_text_of_a_symbol_is_the_text_of_its_presentation() {
         ([13., 24., 35.], None)
     );
 }
+
+#[test]
+fn conflicting_carrier_placements_report_ambiguity_even_with_annotation_plane() {
+    let result = decode(
+        "#50=AXIS2_PLACEMENT_3D('',#11,#5,#6);
+#51=TEXT_STRING_REPRESENTATION('',(#20,#55),#2);
+#52=REPRESENTATION_MAP(#16,#51);
+#53=ANNOTATION_TEXT('',#52,#50);
+#54=ANNOTATION_TEXT_OCCURRENCE('',(),#53);
+#55=TEXT_LITERAL('','dia 6',#56,'',.RIGHT.,#19);
+#56=AXIS2_PLACEMENT_3D('',#14,#5,#6);
+#57=PLANE('',#50);
+#58=ANNOTATION_PLANE('',(),#57,(#54));",
+    );
+    assert!(
+        charged(
+            &result,
+            StepLossCode::PresentationAnnotationPlacementAmbiguous
+        ),
+        "conflicting carrier placements with a plane should report ambiguity"
+    );
+    assert_eq!(presentation(&result, 54).placement, None);
+}

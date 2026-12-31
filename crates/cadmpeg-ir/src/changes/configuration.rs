@@ -35,6 +35,7 @@ struct Exchange {
     index: usize,
     outgoing: State,
     incoming: Option<(EvaluationId, ResolvedState)>,
+    incoming_status: Option<EvaluationStatus>,
 }
 
 struct StateMove {
@@ -157,26 +158,42 @@ impl CadIr {
         for container in &self.design.containers {
             containers.entry(container.id()).or_insert(container);
         }
-        let mut stored: HashMap<&Evaluated, &EvaluationId> = HashMap::new();
-        for evaluation in &self.design.evaluations {
-            if &evaluation.scope == scope
-                && evaluation.configuration.as_ref() == Some(configuration)
-                && evaluation.content.is_some()
-            {
-                stored.entry(&evaluation.of).or_insert(&evaluation.id);
+        // The evaluation that the incoming configuration holds for a
+        // position: its id where it has a state, else its status where that
+        // says why it has none.
+        let held = |of: &Evaluated| {
+            let evaluation = self
+                .design
+                .evaluation_of(Some(scope), Some(configuration), of)?;
+            if evaluation.content.is_some() {
+                return Some(Ok(&evaluation.id));
             }
-        }
+            matches!(
+                evaluation.status,
+                EvaluationStatus::Stale | EvaluationStatus::Failed
+            )
+            .then_some(Err(evaluation.status))
+        };
         let mut states = self.evaluation_resolver();
         let mut exchanges = Vec::new();
+        let mut consumed_status: Vec<Evaluated> = Vec::new();
         for (index, current) in record.current.iter().enumerate() {
-            let incoming = stored
-                .get(&Evaluated::State(current.at.clone()))
+            let exact = Evaluated::State(current.at.clone());
+            let fallback = Self::unstated_end(&containers, &current.at).map(Evaluated::State);
+            let found = held(&exact)
+                .map(|found| (exact.clone(), found))
                 .or_else(|| {
-                    let end = Self::unstated_end(&containers, &current.at)?;
-                    stored.get(&Evaluated::State(end))
-                })
-                .copied()
-                .cloned();
+                    let end = fallback.as_ref()?;
+                    Some((end.clone(), held(end)?))
+                });
+            let (incoming, incoming_status) = match found {
+                Some((_, Ok(id))) => (Some(id.clone()), None),
+                Some((position, Err(status))) => {
+                    consumed_status.push(position);
+                    (None, Some(status))
+                }
+                None => (None, None),
+            };
             let incoming = match incoming {
                 Some(id) => {
                     let state = states.resolve(&id, &ADMITTED_CHAINS)?;
@@ -188,6 +205,7 @@ impl CadIr {
                 index,
                 outgoing: self.extent(scope, current)?,
                 incoming,
+                incoming_status,
             });
         }
         let leaving: BTreeSet<BodyId> = exchanges
@@ -227,8 +245,20 @@ impl CadIr {
             }
             if exchange.incoming.is_none() {
                 self.design.scopes[scope_at].current[exchange.index].status =
-                    EvaluationStatus::Stale;
+                    exchange.incoming_status.unwrap_or(EvaluationStatus::Stale);
             }
+        }
+        if !consumed_status.is_empty() {
+            self.design.evaluations.retain(|evaluation| {
+                !(&evaluation.scope == scope
+                    && evaluation.configuration.as_ref() == Some(configuration)
+                    && evaluation.content.is_none()
+                    && matches!(
+                        evaluation.status,
+                        EvaluationStatus::Stale | EvaluationStatus::Failed
+                    )
+                    && consumed_status.contains(&evaluation.of))
+            });
         }
         self.drop_current_records(&leaving);
         for exchange in exchanges {
@@ -612,6 +642,54 @@ impl CadIr {
                 .sheet_metal_rules
                 .iter_mut()
                 .filter(|rule| &rule.scope == scope),
+            outgoing,
+            incoming,
+        )?;
+        all(
+            design
+                .welds
+                .iter_mut()
+                .filter(|record| &record.scope == scope),
+            outgoing,
+            incoming,
+        )?;
+        all(
+            design
+                .cable_routes
+                .iter_mut()
+                .filter(|record| &record.scope == scope),
+            outgoing,
+            incoming,
+        )?;
+        all(
+            design
+                .motion_studies
+                .iter_mut()
+                .filter(|record| &record.scope == scope),
+            outgoing,
+            incoming,
+        )?;
+        all(
+            design
+                .motion_traces
+                .iter_mut()
+                .filter(|record| &record.scope == scope),
+            outgoing,
+            incoming,
+        )?;
+        all(
+            design
+                .contact_sets
+                .iter_mut()
+                .filter(|record| &record.scope == scope),
+            outgoing,
+            incoming,
+        )?;
+        all(
+            design
+                .configuration_rules
+                .iter_mut()
+                .filter(|record| &record.scope == scope),
             outgoing,
             incoming,
         )?;

@@ -390,6 +390,49 @@ fn edge_picks_preserve_matching_monikers_verbatim() {
     assert_eq!(stored, vec![m0, m1]);
 }
 
+/// Replace the variant byte of the node that starts at `at`.
+fn with_variant(mut node: Vec<u8>, at: usize, variant: u8) -> Vec<u8> {
+    node[at + 1] = variant;
+    node
+}
+
+#[test]
+fn moniker_nodes_frame_for_every_variant_with_the_high_bit() {
+    let g0 = [0x11_u8; 16];
+    let framed = |list_variant: u8, leaf_variant: u8| {
+        let leaf = with_variant(
+            edge_moniker(0x42, &[g0], &[(0, 3)], &[(0, 4)]),
+            0,
+            leaf_variant,
+        );
+        let mut seq = vec![0x08, list_variant, 0x20, 0x00];
+        seq.extend(with_variant(
+            wrap_list(std::slice::from_ref(&leaf)),
+            0,
+            list_variant,
+        ));
+        let geometry = proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010)[104..].to_vec();
+        (framed_edge_proxy(false, &seq, 1, &geometry), leaf)
+    };
+    for (list_variant, leaf_variant) in [(0x80, 0x80), (0x80, 0x81), (0x8f, 0x8f), (0x93, 0x93)] {
+        let (bytes, leaf) = framed(list_variant, leaf_variant);
+        let (picks, read) = picks_of(&bytes);
+        assert!(read);
+        assert_eq!(
+            picks[0].native.as_ref().unwrap().value,
+            cadmpeg_ir::design::names::NativeNameValue::Bytes(
+                cadmpeg_ir::design::names::Base64Bytes(leaf.clone())
+            )
+        );
+        let parsed = super::monikers::parse_edge_moniker(&leaf).unwrap();
+        assert_eq!(parsed.sides, [vec![(0, 3)], vec![(0, 4)]]);
+    }
+    for (list_variant, leaf_variant) in [(0x02, 0x93), (0x93, 0x02)] {
+        let (bytes, _) = framed(list_variant, leaf_variant);
+        assert!(picks_of(&bytes).0.iter().all(|pick| pick.native.is_none()));
+    }
+}
+
 #[test]
 fn edge_picks_omit_monikers_when_counts_tags_or_indices_disagree() {
     let g0 = [0x33_u8; 16];
@@ -619,6 +662,40 @@ fn dressup_edge_selection_emits_g1_rule_for_smooth_edge_seq_and_keeps_others_nam
     }
 }
 
+#[test]
+fn whole_body_lists_refuse_bad_counts_members_and_repeated_identifiers() {
+    use crate::test_support::bodies::body_proxy;
+
+    for ids in [&[1][..], &[101, 1][..]] {
+        assert_eq!(
+            super::picked_bodies(&body_proxy(ids)),
+            Some(ids.iter().copied().collect())
+        );
+    }
+    let good = body_proxy(&[1, 101]);
+    for length in 0..good.len() {
+        assert_eq!(super::picked_bodies(&good[..length]), None);
+    }
+    for (at, value) in [(16, 0), (17, 2), (29, 1), (46, 2)] {
+        let mut bytes = good.clone();
+        bytes[at] = value;
+        assert_eq!(super::picked_bodies(&bytes), None);
+    }
+    for count in [0_u32, 1, 3, u32::MAX] {
+        let mut bytes = good.clone();
+        bytes[25..29].copy_from_slice(&count.to_le_bytes());
+        if count == 1 {
+            assert_eq!(super::picked_bodies(&bytes), Some([1].into()));
+        } else {
+            assert_eq!(super::picked_bodies(&bytes), None);
+        }
+    }
+    assert_eq!(super::picked_bodies(&body_proxy(&[1, 1])), None);
+    let mut named_face = body_proxy(&[1]);
+    named_face[30..34].copy_from_slice(&1_u32.to_le_bytes());
+    assert_eq!(super::picked_bodies(&named_face), None);
+}
+
 /// A `SEGetSmoothEdgeSeq` proxy with one start edge and two straight edges,
 /// where the second has the length `second` in metres.
 fn smooth_edge_seq_proxy(second: f64) -> Vec<u8> {
@@ -716,4 +793,158 @@ fn edge_selection_checks_stated_record_count() {
         !complete,
         "edge selection with stated count 2 and 1 parsed record must not be complete"
     );
+}
+
+fn vertex_proxy(class: [u8; 6], stated: u32, coords: &[[f64; 3]]) -> Vec<u8> {
+    const IDENTIFIER_AT: usize = 104;
+    let mut bytes = vec![0_u8; IDENTIFIER_AT];
+    bytes[IDENTIFIER_AT - 9..IDENTIFIER_AT - 5].copy_from_slice(&stated.to_le_bytes());
+    for point in coords {
+        bytes.extend_from_slice(&class);
+        bytes.extend_from_slice(&super::GEOMETRY_TAIL);
+        for value in point {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    bytes
+}
+
+#[test]
+fn vertex_and_key_point_require_one_record() {
+    let key_class = [0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a];
+    let first = [0.001, 0.002, 0.003];
+    let second = [0.010, 0.020, 0.030];
+
+    let single = vertex_proxy(key_class, 1, &[first]);
+    assert!(super::vertex_point(&single).is_some());
+    assert!(super::key_point(&single).is_some());
+
+    let stated_two_one_present = vertex_proxy(key_class, 2, &[first]);
+    assert!(super::vertex_point(&stated_two_one_present).is_none());
+    assert!(super::key_point(&stated_two_one_present).is_none());
+
+    let two_present = vertex_proxy(key_class, 2, &[first, second]);
+    assert!(super::vertex_point(&two_present).is_none());
+    assert!(super::key_point(&two_present).is_none());
+
+    let stated_one_two_present = vertex_proxy(key_class, 1, &[first, second]);
+    assert!(super::vertex_point(&stated_one_two_present).is_none());
+    assert!(super::key_point(&stated_one_two_present).is_none());
+}
+
+mod shared_records {
+    use super::super::*;
+
+    #[test]
+    fn indexed_edge_picks_keep_order_and_merge_both_zeros() {
+        let line = |x: f64| {
+            let mut bytes = vec![0; GEOMETRY_CLASS_BYTES + LINE_LENGTH + REAL];
+            bytes[GEOMETRY_CLASS_BYTES - GEOMETRY_TAIL.len()..GEOMETRY_CLASS_BYTES]
+                .copy_from_slice(&GEOMETRY_TAIL);
+            let at = GEOMETRY_CLASS_BYTES;
+            bytes[at] = GEOMETRY_LINE;
+            for (offset, value) in [(LINE_START, x), (LINE_DIRECTION, 1.0), (LINE_LENGTH, 0.01)] {
+                bytes[at + offset..at + offset + REAL].copy_from_slice(&value.to_le_bytes());
+            }
+            bytes
+        };
+        let records = [line(0.0), line(0.02), line(-0.0)].concat();
+        let bytes = crate::test_support::topology_proxy(6, 1, 3, &records);
+        let object = Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            bytes: &bytes,
+        };
+        let (selection, complete) =
+            edge_selection::<cadmpeg_ir::design::selection::Ordered>(&object);
+        assert!(complete);
+        let Picks::Named(picks) = selection.picks else {
+            panic!("named edge picks");
+        };
+        assert_eq!(picks.as_slice().len(), 2);
+        for (pick, x) in picks.as_slice().iter().zip([0.0, 20.0]) {
+            let start = pick.witness.as_ref().unwrap().endpoints.unwrap()[0].get();
+            assert_eq!(start.x, x);
+        }
+    }
+
+    #[test]
+    fn picked_body_reads_standard_and_extended_headers() {
+        let make = |extended: bool, kind: u8, key: u32, face_count: u32| {
+            let mut bytes = [0_u8; 44];
+            let flags: u32 = if extended { 0x8002_0001 } else { 0x0002_0001 };
+            bytes[8..12].copy_from_slice(&flags.to_le_bytes());
+            let shift = if extended { 4 } else { 0 };
+            bytes[topology_proxy::MARKER + shift] = topology_proxy::MARKER_VALUE;
+            bytes[topology_proxy::ENTITY_KIND + shift] = kind;
+            bytes[topology_proxy::BODY_KEY + shift..topology_proxy::BODY_KEY + shift + 4]
+                .copy_from_slice(&key.to_le_bytes());
+            bytes[topology_proxy::FACE_NAME_COUNT + shift
+                ..topology_proxy::FACE_NAME_COUNT + shift + 4]
+                .copy_from_slice(&face_count.to_le_bytes());
+            bytes
+        };
+        assert_eq!(picked_body(&make(false, ENTITY_BODY, 0x85, 0)), Some(0x85));
+        assert_eq!(picked_body(&make(true, ENTITY_BODY, 0x69, 0)), Some(0x69));
+        assert_eq!(picked_body(&make(true, 1, 0x69, 0)), None);
+        assert_eq!(picked_body(&make(true, ENTITY_BODY, 0x69, 1)), None);
+        assert_eq!(picked_body(&make(false, ENTITY_BODY, 0x69, 1)), None);
+    }
+
+    fn conic_record(kind: u8, ratio: f64, start: f64, end: f64) -> Vec<u8> {
+        let mut bytes = vec![0_u8; GEOMETRY_CLASS_BYTES + 105];
+        let class = if kind == GEOMETRY_CIRCLE {
+            CIRCLE_CLASS
+        } else {
+            ARC_CLASS
+        };
+        bytes[..class.len()].copy_from_slice(&class);
+        bytes[class.len()..GEOMETRY_CLASS_BYTES].copy_from_slice(&GEOMETRY_TAIL);
+        let at = GEOMETRY_CLASS_BYTES;
+        bytes[at] = kind;
+        for (offset, value) in [
+            (bend_arc::NORMAL + 2 * REAL, 1.0_f64),
+            (bend_arc::RADIUS_VECTOR, 0.010_f64),
+            (bend_arc::ONE, ratio),
+        ] {
+            bytes[at + offset..at + offset + REAL].copy_from_slice(&value.to_le_bytes());
+        }
+        if kind == GEOMETRY_ARC {
+            bytes[at + bend_arc::START_ANGLE..at + bend_arc::START_ANGLE + REAL]
+                .copy_from_slice(&start.to_le_bytes());
+            bytes[at + bend_arc::END_ANGLE..at + bend_arc::END_ANGLE + REAL]
+                .copy_from_slice(&end.to_le_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn elliptic_arc_record_reads_axes_and_endpoints() {
+        let record = conic_record(GEOMETRY_ARC, 0.8, 0.0, std::f64::consts::FRAC_PI_2);
+        let witness = edge_witness(&record, GEOMETRY_CLASS_BYTES).expect("elliptic arc witness");
+        let [InlineCurve::Ellipse(ellipse)] = witness.curves.as_slice() else {
+            panic!("expected ellipse curve, got {:?}", witness.curves);
+        };
+        assert!((ellipse.major_radius().get() - 10.0).abs() < 1e-12);
+        assert!((ellipse.minor_radius().get() - 8.0).abs() < 1e-12);
+        let [start, end] = witness.endpoints.expect("arc endpoints");
+        let s = start.get();
+        let e = end.get();
+        assert!((s.x - 10.0).abs() < 1e-12 && s.y.abs() < 1e-12 && s.z.abs() < 1e-12);
+        assert!(e.x.abs() < 1e-12 && (e.y - 8.0).abs() < 1e-12 && e.z.abs() < 1e-12);
+    }
+
+    #[test]
+    fn arc_rejects_invalid_axis_ratio_and_circle_requires_one() {
+        for bad_ratio in [0.0, -0.5, 1.2, f64::NAN, f64::INFINITY] {
+            let record = conic_record(GEOMETRY_ARC, bad_ratio, 0.0, 1.0);
+            assert!(
+                edge_witness(&record, GEOMETRY_CLASS_BYTES).is_none(),
+                "ratio {bad_ratio} should be rejected"
+            );
+        }
+        let circle = conic_record(GEOMETRY_CIRCLE, 0.8, 0.0, 0.0);
+        assert!(edge_witness(&circle, GEOMETRY_CLASS_BYTES).is_none());
+    }
 }

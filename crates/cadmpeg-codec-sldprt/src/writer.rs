@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic SLDPRT writer for analytic B-reps.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use crate::metadata::{
+    BOUNDING_ENVELOPE_CLASS, DEFAULT_REFERENCE_PLANE_CLASS, DOCUMENT_METADATA_SECTION,
+};
 use crate::parasolid::XT_PRODUCT_LABEL;
 use cadmpeg_core::error::readable;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -63,7 +68,6 @@ use crate::SourceRecord;
 
 use cadmpeg_parasolid::xt::encode::{
     writable_model, write_transmit_header, write_transmit_stream, EmitterProfile, PartStructure,
-    SchemaDiscriminant,
 };
 
 use self::body_records::BodyRecords;
@@ -79,35 +83,18 @@ const BASE_11000_MAXIMUM_NODE_TYPE: u16 = 183;
 
 pub(crate) const DERIVED_SEAM_CURVE_PREFIX: &str = "sldprt:brep:curve#sphere-seam-face:";
 
-pub(crate) fn emitter_profile(schema: SchemaDiscriminant) -> EmitterProfile<'static> {
+pub(crate) fn emitter_profile() -> EmitterProfile<'static> {
     EmitterProfile {
-        schema,
         length_scale: IR_TO_NATIVE,
         body_resolution_size: TYPED_BODY_RESOLUTION_SIZE,
         body_linear_resolution: TYPED_BODY_LINEAR_RESOLUTION,
-        first_use_marker: Some(0xff),
-        terminator: None,
         refused_body_kinds: &[BodyKind::Wire, BodyKind::General],
         color_attribute_family: "SDL/TYSA_COLOUR",
         color_attribute_code: 8001,
         inherited_face_colours: false,
         product_label: XT_PRODUCT_LABEL,
-        derived_seam_curve_prefix: Some(DERIVED_SEAM_CURVE_PREFIX),
         line_edge_trims: false,
         exact_edge_pcurves: true,
-    }
-}
-
-fn schema_discriminant(ir: &CadIr) -> SchemaDiscriminant {
-    if ir
-        .geometry
-        .bodies
-        .iter()
-        .any(|body| body.kind == BodyKind::Sheet)
-    {
-        SchemaDiscriminant::SchSw32001
-    } else {
-        SchemaDiscriminant::SchSw33103
     }
 }
 
@@ -308,7 +295,7 @@ pub(crate) fn write_semantic_with_records(
         let (placed, restated) = baked.partitions;
         normalized = placed;
         fit_tolerances = restated.fit_tolerances;
-        content_losses.extend(cadmpeg_ir::codec::write::value_unwritable(
+        content_losses.extend(cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
             "SLDPRT",
             "writes these coedges of placed bodies without their own curve, which has no solved \
              form to place",
@@ -445,12 +432,14 @@ pub(crate) fn write_semantic_with_records(
             linear_resolution,
         ));
     }
-    losses.extend(cadmpeg_ir::codec::write::record_residual_unavailable(
-        "SLDPRT",
-        "writes each of these partitions, which hold no body, as a partition and a deltas \
+    losses.extend(
+        cadmpeg_ir::codec::write::ListedExportLoss::RecordResidualUnavailable.note(
+            "SLDPRT",
+            "writes each of these partitions, which hold no body, as a partition and a deltas \
          stream of the schema header alone; sldprt.md states no form for a partition with no body",
-        bodiless_partitions,
-    ));
+            bodiless_partitions,
+        ),
+    );
     let mut generated_partition_sections = partition_sections
         .iter()
         .map(|(section, _)| section.clone())
@@ -524,7 +513,7 @@ pub(crate) fn write_semantic_with_records(
         losses.extend(materials.omitted);
         losses.extend(materials.opaque);
         if !objects.is_empty() {
-            sections.push(("SWObjects/DocumentMetadata".into(), objects));
+            sections.push((DOCUMENT_METADATA_SECTION.into(), objects));
         }
     }
     if let Some(units) = units {
@@ -584,14 +573,16 @@ pub(crate) fn write_semantic_with_records(
                         ),
                     ));
                 } else {
-                    losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-                        "SLDPRT",
-                        &format!(
-                            "leaves these tessellations out of the display-list table, which \
+                    losses.extend(
+                        cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                            "SLDPRT",
+                            &format!(
+                                "leaves these tessellations out of the display-list table, which \
                              cannot hold them ({error})"
+                            ),
+                            ids,
                         ),
-                        ids,
-                    ));
+                    );
                 }
             }
             if !omitted.is_empty() {
@@ -698,7 +689,10 @@ pub(crate) fn write_semantic_with_records(
     }
     let mut emitted_sections = HashMap::<String, usize>::new();
     for (name, _) in &sections {
-        *emitted_sections.entry(name.clone()).or_default() += 1;
+        let count = emitted_sections.entry(name.clone()).or_default();
+        *count = count
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("section count overflow"))?;
     }
     let opaque = opaque_blocks(
         ir,
@@ -769,11 +763,18 @@ pub(crate) fn write_semantic_with_records(
     }
     losses.extend(stale.losses(&marked));
     if let Some(name) = envelope_configuration {
+        let (xml, dropped) = generated_solidworks_xml(ir, &name);
+        if dropped {
+            losses.push(
+                crate::loss::SldprtLossCode::WriterKeywordsCharactersReplaced
+                    .note("Contents/SolidWorks: characters XML 1.0 cannot hold were left out"),
+            );
+        }
         members.push(
             &mut sections,
             &mut unwritten,
             "Contents/SolidWorks".into(),
-            generated_solidworks_xml(ir, &name),
+            xml,
         );
     }
     for (section, payload) in opaque.blocks {
@@ -811,11 +812,13 @@ pub(crate) fn write_semantic_with_records(
             })
             .map(|record| record.id.as_str()),
     ));
-    losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-        "SLDPRT",
-        "cuts these texts at a character boundary to their field's width",
-        cut,
-    ));
+    losses.extend(
+        cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+            "SLDPRT",
+            "cuts these texts at a character boundary to their field's width",
+            cut,
+        ),
+    );
     losses.extend(cadmpeg_ir::codec::write::native_records_omitted(
         "SLDPRT",
         "because the write generates fewer members of their stream than the source stores",
@@ -872,7 +875,7 @@ fn native_skeleton(
             native::Body::numbered(&name, &numbering, index, body.kind == BodyKind::Sheet)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let streams = native::skeleton(&native::Facts {
+    let (streams, dropped_streams) = native::skeleton(&native::Facts {
         numbering,
         name: &name,
         active: &plan.configuration,
@@ -889,7 +892,14 @@ fn native_skeleton(
             _ => None,
         })
         .collect::<Vec<_>>();
-    let losses = native_skeleton_losses(!features.is_empty(), &origin_relations, extruded);
+    let mut losses = native_skeleton_losses(!features.is_empty(), &origin_relations, extruded);
+    for stream in dropped_streams {
+        losses.push(
+            crate::loss::SldprtLossCode::WriterKeywordsCharactersReplaced.note(format!(
+                "{stream}: characters XML 1.0 cannot hold were left out"
+            )),
+        );
+    }
     Ok(NativeSkeleton {
         streams,
         stored_bodies: bodies
@@ -992,6 +1002,7 @@ fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
         drawings: Omitted,
         tessellations: Reported,
         point_clouds: Omitted,
+        saved_views: Omitted,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Reported,
@@ -1052,6 +1063,7 @@ pub(crate) fn stored_part_coverage() -> ArenaDispositions {
         drawings: Reported,
         tessellations: Reported,
         point_clouds: Reported,
+        saved_views: Reported,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Reported,
@@ -1081,14 +1093,19 @@ fn assign_configuration_indices(
             .name
             .clone()
             .filter(|name| !name.trim().is_empty());
-        let base = stated
-            .clone()
-            .unwrap_or_else(|| format!("Configuration {}", position + 1));
+        let base = stated.clone().unwrap_or(format!(
+            "Configuration {}",
+            position
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("configuration index overflow".into()))?
+        ));
         let mut name = base.clone();
         let mut copy = 2_usize;
         while names.contains(&name) {
             name = format!("{base} ({copy})");
-            copy += 1;
+            copy = copy
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("configuration copy index overflow".into()))?;
         }
         if stated.as_deref() != Some(name.as_str()) {
             assigned.push(format!(
@@ -1131,18 +1148,18 @@ fn active_configuration_name(ir: &CadIr, configurations: &[Configuration]) -> St
         .unwrap_or_else(|| native::plan::configuration_name(ir))
 }
 
-fn generated_solidworks_xml(ir: &CadIr, active: &str) -> Vec<u8> {
+fn generated_solidworks_xml(ir: &CadIr, active: &str) -> (Vec<u8>, bool) {
     let model = ir
         .source
         .as_ref()
         .and_then(|source| source.attributes.get("sw_name"))
         .map_or("", String::as_str);
     let mut output = String::from("<?xml version=\"1.0\"?><swSolidWorks><swModel swName=\"");
-    push_xml(&mut output, model, XmlPlace::Attribute);
+    let mut dropped = push_xml(&mut output, model, XmlPlace::Attribute);
     output.push_str("\" swConfigurationName=\"");
-    push_xml(&mut output, active, XmlPlace::Attribute);
+    dropped |= push_xml(&mut output, active, XmlPlace::Attribute);
     output.push_str("\"/></swSolidWorks>");
-    output.into_bytes()
+    (output.into_bytes(), dropped)
 }
 
 pub(crate) fn sort_arenas(ir: &mut CadIr) {
@@ -1196,7 +1213,10 @@ fn member_records<'a>(
         .filter(|record| !member_ids.contains(record.id.as_str()))
     {
         if let Some(provenance) = annotations.provenance.get(record.id.as_str()) {
-            *unplaced.entry(provenance.stream()).or_default() += 1;
+            let count = unplaced.entry(provenance.stream()).or_default();
+            *count = count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("unplaced annotation count overflow"))?;
         }
     }
     let mut unrecorded = Vec::new();
@@ -1205,7 +1225,11 @@ fn member_records<'a>(
             continue;
         }
         match unplaced.get_mut(member.source_stream().as_str()) {
-            Some(count) if *count > 0 => *count -= 1,
+            Some(count) if *count > 0 => {
+                *count = count
+                    .checked_sub(1)
+                    .ok_or_else(|| CodecError::malformed("unplaced annotation count underflow"))?;
+            }
             _ => unrecorded.push((id, member)),
         }
     }
@@ -1326,7 +1350,11 @@ fn linear_tolerance_unstated(
             )
         }
     };
-    cadmpeg_ir::codec::write::value_unwritable("SLDPRT", &reason, ["tolerances.linear"])
+    cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+        "SLDPRT",
+        &reason,
+        ["tolerances.linear"],
+    )
 }
 
 fn generated_partitions(
@@ -1368,19 +1396,19 @@ fn push_partition(
             "SLDPRT has no record for the surface of any face of body {body}"
         )));
     }
-    let mut profile = emitter_profile(schema_discriminant(&writable.ir));
+    let mut profile = emitter_profile();
     profile.body_linear_resolution = linear_resolution;
     let stream = writable.transmit_stream(&profile, &PartStructure::default())?;
     generated
         .losses
         .extend(reduce::restated_carriers(&writable));
-    generated
-        .losses
-        .extend(cadmpeg_ir::codec::write::value_unwritable(
+    generated.losses.extend(
+        cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
             "SLDPRT",
             "states a face colour as red, green and blue and writes each of these faces opaque",
             profile.faces_without_opacity(&writable.ir),
-        ));
+        ),
+    );
     generated
         .sections
         .push((format!("Contents/Config-{index}-Partition"), stream));
@@ -1577,7 +1605,7 @@ fn bodiless_partition(
     bodiless: &mut Vec<String>,
 ) -> Result<(String, Vec<u8>), CodecError> {
     let section = format!("Contents/Config-{index}-Partition");
-    let profile = emitter_profile(SchemaDiscriminant::SchSw33103);
+    let profile = emitter_profile();
     let mut payload = write_transmit_stream(&CadIr::empty(), &profile)?;
     payload.extend(write_transmit_header(
         "deltas body",
@@ -1767,7 +1795,18 @@ fn opaque_blocks(
         if let Some(active_name) = active_name {
             let patched = patch_active_configuration_xml(patches.ctx, &payload, active_name)?;
             let patched = patched.map_err(|why| CodecError::NotImplemented(why.into()))?;
-            payload = patched.unwrap_or(payload);
+            if let Some((bytes, dropped)) = patched {
+                if dropped {
+                    kept_edits.push(
+                        crate::loss::SldprtLossCode::WriterKeywordsCharactersReplaced.note(
+                            format!(
+                                "{section}: characters XML 1.0 cannot hold were left out of the active configuration name"
+                            ),
+                        ),
+                    );
+                }
+                payload = bytes;
+            }
         }
         if !patches.stale.is_empty() {
             if let Some((patched, names)) = stale::mark(patches.ctx, &payload, patches.stale)? {
@@ -1952,14 +1991,11 @@ fn patch_retained_record(
                 return Err(Unwritten::Unrepresentable);
             };
             let current = current.iter().map(|value| value.get()).collect::<Vec<_>>();
-            patch_retained_metadata_reals(
-                payload,
-                offset + BOUNDING_ENVELOPE_TOKEN.len() + 4,
-                &values,
-                &current,
-                4,
-            )
-            .map_err(mismatch)
+            let start = offset
+                .checked_add(BOUNDING_ENVELOPE_TOKEN.len())
+                .and_then(|n| n.checked_add(4))
+                .ok_or(Unwritten::NoSerializer)?;
+            patch_retained_metadata_reals(payload, start, &values, &current, 4).map_err(mismatch)
         }
         MetadataRecord::DefaultReferencePlane { origin, frame } => {
             let [Some(AttributeValue::Vector(current_origin)), Some(AttributeValue::Vector(current_frame))] =
@@ -1973,14 +2009,10 @@ fn patch_retained_record(
                 .map(|value| value.get())
                 .collect::<Vec<_>>();
             let values = origin.into_iter().chain(frame).collect::<Vec<_>>();
-            patch_retained_metadata_reals(
-                payload,
-                offset + DEFAULT_REFERENCE_PLANE_TOKEN.len(),
-                &values,
-                &current,
-                3,
-            )
-            .map_err(mismatch)
+            let start = offset
+                .checked_add(DEFAULT_REFERENCE_PLANE_TOKEN.len())
+                .ok_or(Unwritten::NoSerializer)?;
+            patch_retained_metadata_reals(payload, start, &values, &current, 3).map_err(mismatch)
         }
         MetadataRecord::TransformedReferenceEnclosure {
             center,
@@ -2011,14 +2043,17 @@ fn patch_retained_record(
                 };
                 bytes.extend(value.to_le_bytes());
             }
-            overwrite_bytes(
-                payload,
-                offset
-                    + TRANSFORMED_REFERENCE_PLANE_TOKEN.len()
-                    + crate::layout::transformed_reference_plane_metadata::LEN,
-                &bytes,
-            )
-            .map_err(mismatch)
+            let start = offset
+                .checked_add(TRANSFORMED_REFERENCE_PLANE_TOKEN.len())
+                .and_then(|at| {
+                    at.checked_add(crate::layout::transformed_reference_plane_metadata::LEN)
+                })
+                .ok_or_else(|| {
+                    mismatch(CodecError::Malformed(
+                        "retained metadata offset overflow".into(),
+                    ))
+                })?;
+            overwrite_bytes(payload, start, &bytes).map_err(mismatch)
         }
         MetadataRecord::PartRecord {
             first_word,
@@ -2035,12 +2070,15 @@ fn patch_retained_record(
                 return Err(Unwritten::NoSerializer);
             }
             if let Some(word) = trailing_word {
-                overwrite_bytes(
-                    payload,
-                    resident.body_offset + crate::layout::part_root_long::TRAILING_WORD,
-                    &word.to_le_bytes(),
-                )
-                .map_err(mismatch)?;
+                let at = resident
+                    .body_offset
+                    .checked_add(crate::layout::part_root_long::TRAILING_WORD)
+                    .ok_or_else(|| {
+                        mismatch(CodecError::Malformed(
+                            "retained metadata offset overflow".into(),
+                        ))
+                    })?;
+                overwrite_bytes(payload, at, &word.to_le_bytes()).map_err(mismatch)?;
             }
             overwrite_bytes(payload, resident.body_offset, &first_word.to_le_bytes())
                 .map_err(mismatch)
@@ -2085,7 +2123,11 @@ fn patch_retained_metadata_reals(
 }
 
 fn require_token(payload: &[u8], offset: usize, token: &[u8]) -> Result<(), CodecError> {
-    if payload.get(offset..offset + token.len()) == Some(token) {
+    if payload
+        .get(offset..)
+        .and_then(|tail| tail.get(..token.len()))
+        == Some(token)
+    {
         Ok(())
     } else {
         Err(CodecError::Malformed(
@@ -2095,20 +2137,17 @@ fn require_token(payload: &[u8], offset: usize, token: &[u8]) -> Result<(), Code
 }
 
 fn overwrite_bytes(payload: &mut [u8], offset: usize, bytes: &[u8]) -> Result<(), CodecError> {
-    let target = payload
-        .get_mut(offset..offset + bytes.len())
-        .ok_or_else(|| {
-            CodecError::Malformed("retained SLDPRT metadata field is truncated".into())
-        })?;
-    target.copy_from_slice(bytes);
-    Ok(())
+    cadmpeg_core::bytes::overwrite(payload, offset, bytes)
+        .map_err(|_| CodecError::Malformed("retained SLDPRT metadata field is truncated".into()))
 }
+
+type PatchedXml = Result<Option<(Vec<u8>, bool)>, &'static str>;
 
 fn patch_active_configuration_xml(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
     name: &str,
-) -> Result<Result<Option<Vec<u8>>, &'static str>, CodecError> {
+) -> Result<PatchedXml, CodecError> {
     let Some(text) = crate::container::xml_text(payload) else {
         return Ok(Ok(None));
     };
@@ -2116,15 +2155,18 @@ fn patch_active_configuration_xml(
     else {
         return Ok(Ok(None));
     };
-    Ok(active_configuration_patched(&document, &text, name)
-        .map(|patched| patched.map(|text| crate::container::xml_bytes(payload, &text))))
+    Ok(
+        active_configuration_patched(&document, &text, name).map(|patched| {
+            patched.map(|(text, dropped)| (crate::container::xml_bytes(payload, &text), dropped))
+        }),
+    )
 }
 
 fn active_configuration_patched(
     document: &XmlDocument<'_>,
     text: &str,
     name: &str,
-) -> Result<Option<String>, &'static str> {
+) -> Result<Option<(String, bool)>, &'static str> {
     if document.root_element().tag_name().name() != "swSolidWorks" {
         return Ok(None);
     }
@@ -2146,13 +2188,17 @@ fn active_configuration_patched(
         .find(|attribute| attribute.name() == "swConfigurationName")
         .ok_or("the model record names no active configuration")?;
     let range = document.source_range(attribute.range());
-    let mut output = String::with_capacity(text.len() + name.len());
+    let capacity = text
+        .len()
+        .checked_add(name.len())
+        .ok_or("active configuration XML output capacity overflow")?;
+    let mut output = String::with_capacity(capacity);
     output.push_str(&text[..range.start]);
     output.push_str("swConfigurationName=\"");
-    push_xml(&mut output, name, XmlPlace::Attribute);
+    let dropped = push_xml(&mut output, name, XmlPlace::Attribute);
     output.push('"');
     output.push_str(&text[range.end..]);
-    Ok(Some(output))
+    Ok(Some((output, dropped)))
 }
 
 /// A feature-input object name: a `CString` whose u8 count counts UTF-16
@@ -2278,6 +2324,10 @@ fn resolved_feature_payload(
         beside,
         linear,
     )?;
+    if crate::resolved_features::assembly::is_supplemental_config_lane(lane) {
+        lanes::take_owners(&mut expected_lane, lane);
+        crate::resolved_features::bindings::rebind_lane(histories, &mut expected_lane, linear)?;
+    }
     if let Some(difference) = lanes::derived_difference(lane, &expected_lane) {
         return Err(edited(difference));
     }
@@ -2298,14 +2348,18 @@ fn resolved_feature_payload(
             || entity.offset() != expected_entity.offset()
             || entity.object_index() != expected_entity.object_index()
             || entity.local_id() != expected_entity.local_id()
-            || entity.feature_ref != expected_entity.feature_ref
-            || entity.links != expected_entity.links
         {
             return Err(CodecError::malformed(format_args!(
                 "feature-input lane {} has inconsistent marker identity or ownership",
                 lane.id
             )));
         }
+    }
+    if lanes::marker_faults(lane, &expected_lane).next().is_some() {
+        return Err(CodecError::malformed(format_args!(
+            "feature-input lane {} has inconsistent marker identity or ownership",
+            lane.id
+        )));
     }
     let mut payload = lane.native_payload.clone();
     let mut scanned = None;
@@ -2335,7 +2389,10 @@ fn resolved_feature_payload(
                 "editing this feature-input marker layout is not implemented".into(),
             ));
         }
-        let field = marker_field(&mut payload, offset + marker::NATIVE_KIND, 4)?;
+        let native_kind_at = offset
+            .checked_add(marker::NATIVE_KIND)
+            .ok_or_else(|| CodecError::Malformed("feature-input marker offset overflow".into()))?;
+        let field = marker_field(&mut payload, native_kind_at, 4)?;
         let code = entity.kind().native_code().to_le_bytes();
         if field != code {
             let scanned = match &mut scanned {
@@ -2358,7 +2415,10 @@ fn resolved_feature_payload(
             }
         }
         if let Some(value) = entity.state_value {
-            let state = marker_field(&mut payload, offset + marker::STATE_VALUE, 8)?;
+            let state_at = offset.checked_add(marker::STATE_VALUE).ok_or_else(|| {
+                CodecError::Malformed("feature-input marker state offset overflow".into())
+            })?;
+            let state = marker_field(&mut payload, state_at, 8)?;
             state.copy_from_slice(&value.get().to_le_bytes());
         }
         if let Some(coordinates) = entity.coordinates_m {
@@ -2375,8 +2435,15 @@ fn resolved_feature_payload(
             if stored == coordinates {
                 continue;
             }
-            let pair = offset + marker::COORDINATE_FIRST;
-            let held = [pair, pair + 8]
+            let pair = offset
+                .checked_add(marker::COORDINATE_FIRST)
+                .ok_or_else(|| {
+                    CodecError::Malformed("feature-input marker coordinate offset overflow".into())
+                })?;
+            let second = pair.checked_add(8).ok_or_else(|| {
+                CodecError::Malformed("feature-input marker coordinate offset overflow".into())
+            })?;
+            let held = [pair, second]
                 .map(|at| cadmpeg_core::decode::View::f64_le_at(&lane.native_payload, at));
             if held != stored.get().map(Some) {
                 return Err(CodecError::NotImplemented(format!(
@@ -2385,7 +2452,7 @@ fn resolved_feature_payload(
                     entity.id()
                 )));
             }
-            for (at, value) in [pair, pair + 8].into_iter().zip(coordinates.get()) {
+            for (at, value) in [pair, second].into_iter().zip(coordinates.get()) {
                 marker_field(&mut payload, at, 8)?.copy_from_slice(&value.to_le_bytes());
             }
         }
@@ -2396,7 +2463,7 @@ fn resolved_feature_payload(
 }
 
 fn marker_field(payload: &mut [u8], at: usize, length: usize) -> Result<&mut [u8], CodecError> {
-    payload.get_mut(at..at + length).ok_or_else(|| {
+    cadmpeg_core::bytes::slot_mut(payload, at, length).map_err(|_| {
         CodecError::Malformed("feature-input marker field exceeds retained payload".into())
     })
 }
@@ -2406,22 +2473,15 @@ fn splice_renamed_names(
     payload: &mut Vec<u8>,
     renames: &[patch::FeatureInputRename],
 ) -> Result<(), CodecError> {
-    let mut lane_renames = renames
-        .iter()
-        .filter(|rename| rename.lane == lane.id)
-        .map(|rename| {
-            let name = lane.names.get(rename.name_index).ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "feature-input lane {} has no object name {}",
-                    lane.id, rename.name_index
-                ))
-            })?;
-            Ok((name, rename))
-        })
-        .collect::<Result<Vec<_>, CodecError>>()?;
-    lane_renames.sort_by_key(|(name, _)| std::cmp::Reverse(name.offset));
     let name_marker = crate::resolved_features::names::name_marker(&lane.native_payload);
-    for (name, rename) in lane_renames {
+    let mut splices = Vec::new();
+    for rename in renames.iter().filter(|rename| rename.lane == lane.id) {
+        let name = lane.names.get(rename.name_index).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "feature-input lane {} has no object name {}",
+                lane.id, rename.name_index
+            ))
+        })?;
         let utf16 = rename.value.as_str().encode_utf16().collect::<Vec<_>>();
         let length = u8::try_from(utf16.len()).map_err(|_| {
             CodecError::NotImplemented("feature-input object name exceeds 255 UTF-16 units".into())
@@ -2429,10 +2489,13 @@ fn splice_renamed_names(
         let start = usize::try_from(name.offset).map_err(|_| {
             CodecError::Malformed("feature-input name offset exceeds address space".into())
         })?;
-        let end = start
-            .checked_add(6 + name.value.encode_utf16().count() * 2)
+        let end = name
+            .end()
             .ok_or_else(|| CodecError::Malformed("feature-input name range overflow".into()))?;
-        if payload.get(start..start + name_marker.len()) != Some(name_marker.as_slice()) {
+        if payload
+            .get(start..)
+            .is_none_or(|tail| !tail.starts_with(name_marker.as_slice()))
+        {
             return Err(CodecError::Malformed(
                 "feature-input name marker does not match retained payload".into(),
             ));
@@ -2442,7 +2505,15 @@ fn splice_renamed_names(
         for unit in utf16 {
             replacement.extend_from_slice(&unit.to_le_bytes());
         }
-        payload.splice(start..end, replacement);
+        splices.push(cadmpeg_core::bytes::Splice {
+            range: start..end,
+            with: std::borrow::Cow::Owned(replacement),
+        });
+    }
+    if !splices.is_empty() {
+        *payload = cadmpeg_core::bytes::splice(payload, &mut splices).map_err(|_| {
+            CodecError::Malformed("feature-input name ranges overlap or leave their payload".into())
+        })?;
     }
     Ok(())
 }
@@ -2462,8 +2533,8 @@ fn metadata_source_position(id: &str) -> Option<(u64, u64)> {
     Some((section.parse().ok()?, offset.parse().ok()?))
 }
 
-const BOUNDING_ENVELOPE_TOKEN: &[u8] = b"moBBoxCenterData_c";
-const DEFAULT_REFERENCE_PLANE_TOKEN: &[u8] = b"moDefaultRefPlnData_c";
+const BOUNDING_ENVELOPE_TOKEN: &[u8] = BOUNDING_ENVELOPE_CLASS.as_bytes();
+const DEFAULT_REFERENCE_PLANE_TOKEN: &[u8] = DEFAULT_REFERENCE_PLANE_CLASS.as_bytes();
 const TRANSFORMED_REFERENCE_PLANE_TOKEN: &[u8] = b"moTransRefPlaneData_c";
 const PART_RECORD_TOKEN: &[u8] = b"moPart_c";
 
@@ -2629,14 +2700,28 @@ fn metadata_payloads(
         }
         match MetadataRecord::project(attribute, |_| Ok(())) {
             Ok(MetadataRecord::BoundingEnvelope(values)) => {
-                objects.extend_from_slice(BOUNDING_ENVELOPE_TOKEN);
+                if crate::declaration::push_declaration(&mut objects, 1, BOUNDING_ENVELOPE_CLASS)
+                    .is_err()
+                {
+                    unwritten.record(id, Unwritten::NoSerializer, Held::Nothing);
+                    continue;
+                }
                 objects.extend_from_slice(&1u32.to_le_bytes());
                 for value in values {
                     objects.extend_from_slice(&value.to_le_bytes());
                 }
             }
             Ok(MetadataRecord::DefaultReferencePlane { origin, frame }) => {
-                objects.extend_from_slice(DEFAULT_REFERENCE_PLANE_TOKEN);
+                if crate::declaration::push_declaration(
+                    &mut objects,
+                    1,
+                    DEFAULT_REFERENCE_PLANE_CLASS,
+                )
+                .is_err()
+                {
+                    unwritten.record(id, Unwritten::NoSerializer, Held::Nothing);
+                    continue;
+                }
                 for value in origin.into_iter().chain(frame) {
                     objects.extend_from_slice(&value.to_le_bytes());
                 }
@@ -2811,7 +2896,10 @@ fn display_list_table(
         .flat_map(|run| run.to_le_bytes())
         .collect::<Vec<_>>();
     descriptor(out, 4, 8, 2, mesh.strip_lengths().len(), &strips)?;
-    let mut positions = Vec::with_capacity(mesh.vertex_count() * 12);
+    let position_bytes = mesh.vertex_count().checked_mul(12).ok_or_else(|| {
+        CodecError::Malformed("tessellation position buffer size overflow".into())
+    })?;
+    let mut positions = Vec::with_capacity(position_bytes);
     for point in mesh.vertices() {
         for value in [point.x, point.y, point.z] {
             positions.extend_from_slice(
@@ -2820,14 +2908,22 @@ fn display_list_table(
         }
     }
     descriptor(out, 12, 100, 2, mesh.vertex_count(), &positions)?;
-    let mut normals = Vec::with_capacity(mesh.vertex_normals().len() * 12);
+    let normal_bytes =
+        mesh.vertex_normals().len().checked_mul(12).ok_or_else(|| {
+            CodecError::Malformed("tessellation normal buffer size overflow".into())
+        })?;
+    let mut normals = Vec::with_capacity(normal_bytes);
     for normal in mesh.vertex_normals() {
         for value in [normal.x, normal.y, normal.z] {
             normals.extend_from_slice(&tessellation_f32(value, "normal")?.to_le_bytes());
         }
     }
     descriptor(out, 12, 100, 2, mesh.vertex_normals().len(), &normals)?;
-    let auxiliary_start = usize::from(has_core_tessellation_channels(mesh.channels())) * 3;
+    let auxiliary_start = if has_core_tessellation_channels(mesh.channels()) {
+        3
+    } else {
+        0
+    };
     let auxiliary = &mesh.channels()[auxiliary_start..];
     let strip_lengths = mesh
         .strip_lengths()
@@ -2953,13 +3049,22 @@ fn sequential_tessellation(
         }
         let item_size = usize::try_from(channel.item_size())
             .map_err(|_| CodecError::Malformed("tessellation channel item size overflow".into()))?;
-        let data = indices
-            .iter()
-            .flat_map(|index| {
-                let start = index * item_size;
-                channel.data()[start..start + item_size].iter().copied()
-            })
-            .collect();
+        let data_bytes = indices.len().checked_mul(item_size).ok_or_else(|| {
+            CodecError::Malformed("tessellation channel data size overflow".into())
+        })?;
+        let mut data = Vec::with_capacity(data_bytes);
+        for &index in &indices {
+            let start = index.checked_mul(item_size).ok_or_else(|| {
+                CodecError::Malformed("tessellation channel offset overflow".into())
+            })?;
+            let end = start.checked_add(item_size).ok_or_else(|| {
+                CodecError::Malformed("tessellation channel offset overflow".into())
+            })?;
+            let slice = channel.data().get(start..end).ok_or_else(|| {
+                CodecError::Malformed("tessellation channel index exceeds data length".into())
+            })?;
+            data.extend_from_slice(slice);
+        }
         channels.push(
             cadmpeg_ir::tessellation::TessellationChannel::new(
                 channel.addressing().clone(),
@@ -3012,7 +3117,7 @@ fn sequential_tessellation(
 fn strip_rows<V: Clone>(
     vertices: &[V],
 ) -> Result<Option<cadmpeg_ir::tessellation::Strips<V>>, CodecError> {
-    let mut strips = Vec::with_capacity(vertices.len() / 3);
+    let mut strips = Vec::with_capacity(vertices.chunks(3).len());
     for corners in vertices.chunks(3) {
         strips.push(
             cadmpeg_ir::tessellation::Strip::new(corners.to_vec()).ok_or_else(|| {
@@ -3183,6 +3288,14 @@ mod conversion_correction_tests {
         );
         assert!(tessellation_f32(f64::NAN, "position").is_err());
         assert!(tessellation_f32(f64::INFINITY, "position").is_err());
+    }
+
+    #[test]
+    fn overwrite_bytes_refuses_overflowing_offset_without_panicking() {
+        let mut payload = [0_u8; 8];
+        let error = super::overwrite_bytes(&mut payload, usize::MAX, &[1, 2])
+            .expect_err("overflowing offset must fail");
+        assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
     }
 }
 

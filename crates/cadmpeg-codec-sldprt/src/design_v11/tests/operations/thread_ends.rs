@@ -34,6 +34,7 @@ fn a_modeled_thread_ends_at_the_edge_that_its_reference_names() {
             name: "Thread1".to_owned(),
             size: "M4x0.7".to_owned(),
             profile: "Metric Die.sldlfp".to_owned(),
+            pitch: Some(0.0007),
             axis: [0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
             start: None,
             end: WalkedThreadEnd::Edge(lists),
@@ -52,6 +53,10 @@ fn a_modeled_thread_ends_at_the_edge_that_its_reference_names() {
             if matches!(&element.picks, Picks::Named(picks)
                 if matches!(picks.as_slice()[0].target, PickTarget::Entity(TopoName::Bounded { .. }))));
         assert_eq!(named, known);
+        assert!(matches!(
+            thread.spec.pitch,
+            Some(Dimension::Literal(value)) if (value.get() - 0.7).abs() < 1e-12
+        ));
         let note = noted(&typed.operations, SldprtLossCode::DesignOperandUnread).unwrap();
         assert_eq!(
             note.message.contains("the length of a modeled thread"),

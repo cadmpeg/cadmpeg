@@ -13,769 +13,270 @@
 //! leaves only the per-instance message to the caller.
 //!
 use cadmpeg_ir::report::{
-    loss::{LossKind, LossNote, LossTaxonomy, NamespacedLossKind},
+    loss::{LossKind, LossNote, NamespacedLossKind},
     Severity,
 };
 
 cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum CreoLossCode {
-    ContainerCensus,
+    ContainerCensus => ("container.census", Info, CarrierSummary),
     /// A byte-bounded compressed section has invalid or incomplete LZW data.
-    CompressedSectionUnexpanded,
-    PhysicalGeometryOwnerUnresolved,
-    SurfaceRowRepeated,
-    ConstructionPlaneUnread,
-    ConstructionPlaneEnvelopeAssumed,
-    ReferenceConicPrefixUnresolved,
-    SourceDialectUnverified,
-    HeaderControlsOmitted,
+    CompressedSectionUnexpanded => ("container.compressed-section-unexpanded", Warning, RecordNotTyped),
+    PhysicalGeometryOwnerUnresolved => ("container.physical-geometry-owner-unresolved", Warning, RecordNotTyped),
+    SurfaceRowRepeated => ("container.surface-row-repeated", Warning, RecordNotTyped),
+    /// A counted `srf_array` frame holds more rows than it declares, so its rows are withheld.
+    SurfaceArrayOverfull => ("container.surface-array-overfull", Warning, RecordNotTyped),
+    /// A counted `lo_array` frame holds more rows than it declares, so its rows are withheld.
+    LoopArrayOverfull => ("container.loop-array-overfull", Warning, RecordNotTyped),
+    /// A `dim_array` table could not be read completely, so its rows are withheld.
+    DimensionTableUnread => ("feature.dimension-table-unread", Warning, FeatureHistoryRetained),
+    SurfaceContourChainUnresolved => ("geometry.surface-contour-chain-unresolved", Warning, GeometryNotTransferred),
+    TabulatedCylinderReplayUnresolved => ("geometry.tabulated-cylinder-replay-unresolved", Warning, GeometryNotTransferred),
+    ConstructionPlaneUnread => ("geometry.construction-plane-unread", Warning, RecordNotTyped),
+    ConstructionPlaneEnvelopeAssumed => ("geometry.construction-plane-envelope-assumed", Warning, DecodeDiagnostic),
+    ReferenceConicPrefixUnresolved => ("reference.conic-prefix-unresolved", Warning, RecordNotTyped),
+    /// A row of a reference list states no curve.
+    ReferenceRowUnread => ("reference.row-unread", Warning, GeometryNotTransferred),
+    /// A conic row reads, and its fields give no curve.
+    ReferenceConicWithoutCurve => ("reference.conic-without-curve", Warning, GeometryNotTransferred),
+    SourceDialectUnverified => ("source.dialect-unverified", Warning, SourceDialectUnverified),
+    HeaderControlsOmitted => ("metadata.header-controls-omitted", Warning, MetadataNotTransferred),
+    MetadataUnread => ("metadata.record-unresolved", Warning, MetadataNotTransferred),
+    MetadataUnitUnresolved => ("metadata.unit-unresolved", Warning, MetadataNotTransferred),
+    MetadataDensityFlagAssumed => ("metadata.density-flag-assumed", Warning, DecodeDiagnostic),
+    /// The program's own symbols are told from a person's by table, class, and attribute bits.
+    MetadataParameterOriginAssumed => ("metadata.parameter-origin-assumed", Warning, DecodeDiagnostic),
+    /// A parameter unit identifier has no stored unit name.
+    MetadataParameterUnitAssumed => ("metadata.parameter-unit-assumed", Warning, DecodeDiagnostic),
     /// Legacy type-3 or type-4 byte-string retains non-UTF-8 source bytes.
-    LegacyByteStringEncodingRetained,
+    LegacyByteStringEncodingRetained => ("legacy.byte-string-encoding-retained", Warning, AttributesNotTransferred),
     /// Legacy type-0 object array element count differs from declared extents.
-    LegacyObjectArrayIncomplete,
+    LegacyObjectArrayIncomplete => ("legacy.object-array-incomplete", Warning, RecordNotTyped),
     /// Legacy type-0 value row uses an undefined object payload form.
-    LegacyObjectPayloadUndefined,
+    LegacyObjectPayloadUndefined => ("legacy.object-payload-undefined", Warning, RecordNotTyped),
     /// Legacy type-10 string array element count differs from its first extent.
-    LegacyStringArrayIncomplete,
+    LegacyStringArrayIncomplete => ("legacy.string-array-incomplete", Warning, RecordNotTyped),
     /// Legacy type-10 value row uses an undefined continuation form.
-    LegacyStringContinuationUndefined,
+    LegacyStringContinuationUndefined => ("legacy.string-continuation-undefined", Warning, RecordNotTyped),
     /// Legacy type-10 string element retains non-UTF-8 source bytes.
-    LegacyStringEncodingRetained,
-    GeometryLengthUnitAssumed,
-    RevolvedRowExtentAssumed,
-    PmiAssociationsUnresolved,
-    PmiRecordUnresolved,
-    PmiModifiersUnresolved,
-    PmiLengthUnitAssumed,
-    PmiAttributeUnitAssumed,
-    PmiTextMagnitudeInferred,
-    PmiDatumIdentityInferred,
-    PmiDatumLabelUnresolved,
-    PmiFirstAttributeAssumed,
-    PmiDatumTargetInferred,
-    PmiToleranceTargetInferred,
-    PmiDimensionTargetInferred,
-    PmiTargetNamespaceAmbiguous,
-    PmiDatumTargetUnresolved,
-    PmiDatumTagBoundaryAssumed,
-    PmiDatumDefinitionSlotAssumed,
-    PmiDimensionKindInferred,
-    PmiAngularUnitAssumed,
-    PmiDimensionLimitFormAssumed,
-    TriangleStripRepresentationConflict,
-    BrepTransferIncomplete,
-    BrepCompactFrameComponentUnresolved,
-    BrepCompactFrameBoundaryUnresolved,
-    SectionSplineUnresolved,
-    SplineRowExtentsAssumed,
-    SurfacePrototypeFieldRetained,
-    PlaneCompactFrameUnresolved,
-    PlaneAngularFrameUnresolved,
-    AngularEndpointLiteralUnresolved,
-    CylinderRotationEnvelopeUnresolved,
-    CylinderPointOutlineAssumed,
-    PlaneOutlineAssumed,
-    CylinderPositionAssumed,
-    ActiveBoundaryPlaneUnresolved,
-    RevolutionCarrierUnresolved,
-    RevolutionBoundaryIntervalUnresolved,
-    ExtrusionBodyRejected,
-    GeometryInstanceCarriersGated,
-    VisibGeomSurfaceUntransferred,
-    PlaneLocalSystemUnresolved,
-    PlaneEnvelopeUnresolved,
-    PlaneCarrierUnresolved,
-    PrototypeLocalSystemUnresolved,
-    CylinderRotationFrameUnresolved,
-    TwoChartScalarFrameUnresolved,
-    PcurveScalarFrameUnresolved,
-    PcurveChartUnresolved,
-    SampledPcurveCarrierUnresolved,
-    CylinderIntersectionPcurveUnresolved,
-    CountFramedCurveCarrierUnverified,
-    HoleCircleIntervalUnresolved,
-    HoleGeneratorUnresolved,
-    SweepEnvelopeReplayUnresolved,
-    PcurveSampleCoordinatesDropped,
-    AngularPcurvePairUnresolved,
-    SampledPcurveEvaluationUnresolved,
-    VisibGeomCurveUntransferred,
-    CrossSectionCurveBodyOpaque,
-    RoundCarrierOwnerUnresolved,
-    PeriodicTwinCarrierAssumed,
-    NonVisibleCarrierVisibilityNotStated,
-    GeneralToleranceUnresolved,
-    LegacySurfaceCarrierUnresolved,
-    NurbsBoundaryCarrierUnresolved,
-    VisibGeomSurfaceAmbiguous,
-    SurfaceRowPackedReading,
-    SurfaceRowCompactReading,
-    VisibGeomCurveAmbiguous,
-    SectionSegmentGeometryUnresolved,
-    CarrierVisibGeomPlanes,
-    CarrierTopologyBoundPlanes,
-    CarrierTopologyBoundCylinders,
-    CarrierFirstInstancePrototypes,
-    CarrierPairedEnvelopeSpheres,
-    CarrierPositionalTori,
-    CarrierSweepEnvelopeReplays,
-    CarrierSampledSweepCircles,
-    CarrierPositionalCylinders,
-    CarrierPositionalCones,
-    CarrierLineExtrusionPlanes,
-    CarrierTabulatedCylinderExtrusions,
-    CarrierDatumPlanes,
-    CarrierReferenceLines,
-    CarrierReferenceCircles,
-    CarrierReferenceEllipses,
-    CarrierTopologicalPoints,
-    CarrierTopologicalEdges,
-    CarrierAnalyticPcurves,
-    CarrierExtrusionBoundaryCurves,
-    CarrierExtrusionSectionGenerators,
-    CarrierSharedExtrusionGenerators,
-    CarrierTorusParameterRetention,
-    TopologyIncompleteComponents,
-    TopologyUnownedComponent,
-    TopologyNonBodyComponent,
-    TopologyExplicitUnownedSurface,
-    TopologyRowOwnersInferred,
-    TopologyVertexIdentifierUnstatable,
-    TopologyFaceBoundaryUnstated,
-    FeatureNeutralSemanticsIncomplete,
-    FeatureSweepIncomplete,
-    FeatureDatumPlaneUnplaced,
-    ExtrudeDirectionUnresolved,
-    ExtrudeStartUnresolved,
-    ExtrudeExtentUnresolved,
-    FeatureSurfaceOperationIncomplete,
-    FeatureConstructionIncomplete,
-    FeatureRecognizedIncomplete,
-    FeatureChamferDistanceAssumed,
-    FeatureHoleDirectionAssumed,
-    FeatureShellDirectionInferred,
-    FeatureSweepProfileInferred,
-    FeatureShellRemovedFaceAssumed,
-    FeatureShellDefinitionIncomplete,
-    FeatureNativeSemantics,
-    FeatureStateSelectionUnresolved,
-    FeatureConstructionUnresolved,
-    FeatureWallOperandsUnresolved,
-    FeatureFlangeOperandsUnresolved,
+    LegacyStringEncodingRetained => ("legacy.string-encoding-retained", Warning, AttributesNotTransferred),
+    GeometryLengthUnitAssumed => ("geometry.length-unit-assumed", Warning, DecodeDiagnostic),
+    GeometryLengthScaleOverflow => ("geometry.length-scale-overflow", Warning, DecodeDiagnostic),
+    SurfaceCarrierConflict => ("geometry.surface-carrier-conflict", Warning, DecodeDiagnostic),
+    RevolvedRowExtentAssumed => ("geometry.revolved-row-extent-assumed", Warning, DecodeDiagnostic),
+    RuledArcEndBoundAssumed => ("geometry.ruled-arc-end-bound-assumed", Warning, DecodeDiagnostic),
+    PmiAssociationsUnresolved => ("pmi.associations-unresolved", Warning, PmiOmitted),
+    PmiRecordUnresolved => ("pmi.record-unresolved", Warning, PmiOmitted),
+    PmiModifiersUnresolved => ("pmi.modifiers-unresolved", Warning, PmiOmitted),
+    PmiLengthUnitAssumed => ("pmi.length-unit-assumed", Warning, DecodeDiagnostic),
+    PmiAttributeUnitAssumed => ("pmi.attribute-unit-assumed", Warning, DecodeDiagnostic),
+    PmiTextMagnitudeInferred => ("pmi.text-magnitude-inferred", Warning, DecodeDiagnostic),
+    PmiTextLengthUnitAssumed => ("pmi.text-length-unit-assumed", Warning, DecodeDiagnostic),
+    PmiTangentPlaneDisplayAssumed => ("pmi.tangent-plane-display-assumed", Warning, DecodeDiagnostic),
+    PmiNoteTextUnresolved => ("pmi.note-text-unresolved", Warning, PmiOmitted),
+    PmiNoteTextAssumed => ("pmi.note-text-assumed", Warning, DecodeDiagnostic),
+    PmiNoteOwnerUnresolved => ("pmi.note-owner-unresolved", Warning, PmiOmitted),
+    PmiNoteTargetUnresolved => ("pmi.note-target-unresolved", Warning, PmiOmitted),
+    PmiNoteTargetInferred => ("pmi.note-target-inferred", Warning, DecodeDiagnostic),
+    PmiSymbolUnresolved => ("pmi.symbol-unresolved", Warning, PmiOmitted),
+    PmiDatumIdentityInferred => ("pmi.datum-identity-inferred", Warning, DecodeDiagnostic),
+    PmiDatumLabelUnresolved => ("pmi.datum-label-unresolved", Warning, PmiOmitted),
+    PmiFirstAttributeAssumed => ("pmi.first-attribute-assumed", Warning, DecodeDiagnostic),
+    PmiDatumTargetInferred => ("pmi.datum-target-inferred", Warning, DecodeDiagnostic),
+    PmiToleranceTargetInferred => ("pmi.tolerance-target-inferred", Warning, DecodeDiagnostic),
+    PmiDimensionTargetInferred => ("pmi.dimension-target-inferred", Warning, DecodeDiagnostic),
+    PmiTargetNamespaceAmbiguous => ("pmi.target-namespace-ambiguous", Warning, PmiOmitted),
+    PmiDatumTargetUnresolved => ("pmi.datum-target-unresolved", Warning, PmiOmitted),
+    PmiDatumTagBoundaryAssumed => ("pmi.datum-tag-boundary-assumed", Warning, DecodeDiagnostic),
+    PmiDatumDefinitionSlotAssumed => ("pmi.datum-definition-slot-assumed", Warning, DecodeDiagnostic),
+    PmiDimensionKindInferred => ("pmi.dimension-kind-inferred", Warning, DecodeDiagnostic),
+    PmiAngularUnitAssumed => ("pmi.angular-unit-assumed", Warning, DecodeDiagnostic),
+    PmiDimensionLimitFormAssumed => ("pmi.dimension-limit-form-assumed", Warning, DecodeDiagnostic),
+    /// A legacy surface or curve row, or the array that holds the rows, does not read.
+    LegacyGeometryUnread => ("geometry.legacy-row-unread", Warning, GeometryNotTransferred),
+    /// Two legacy round features state one feature identity.
+    LegacyRoundRepeated => ("feature.legacy-round-repeated", Warning, FeatureHistoryRetained),
+    TriangleStripRepresentationConflict => ("geometry.triangle-strip-conflict", Warning, GeometryNotTransferred),
+    TriangleStripUnread => ("geometry.triangle-strip-unread", Warning, GeometryNotTransferred),
+    BrepTransferIncomplete => ("geometry.brep-incomplete", Blocking, GeometryNotTransferred),
+    BrepCompactFrameComponentUnresolved => ("geometry.brep-compact-frame-component-unresolved", Blocking, GeometryNotTransferred),
+    BrepCompactFrameBoundaryUnresolved => ("geometry.brep-compact-frame-boundary-unresolved", Blocking, GeometryNotTransferred),
+    SectionSplineUnresolved => ("geometry.section-spline-unresolved", Warning, GeometryNotTransferred),
+    SplineRowExtentsAssumed => ("geometry.spline-row-extents-assumed", Warning, CarrierAxisInferred),
+    SurfacePrototypeFieldRetained => ("geometry.surface-prototype-field-retained", Warning, GeometryNotTransferred),
+    PlaneCompactFrameUnresolved => ("geometry.plane-compact-frame-unresolved", Warning, GeometryNotTransferred),
+    PlaneAngularFrameUnresolved => ("geometry.plane-angular-frame-unresolved", Warning, GeometryNotTransferred),
+    AngularEndpointLiteralUnresolved => ("geometry.angular-endpoint-literal-unresolved", Warning, GeometryNotTransferred),
+    CylinderRotationEnvelopeUnresolved => ("geometry.cylinder-rotation-envelope-unresolved", Warning, GeometryNotTransferred),
+    CylinderPointOutlineAssumed => ("geometry.cylinder-point-outline-assumed", Warning, CarrierAxisInferred),
+    PlaneOutlineAssumed => ("geometry.plane-outline-assumed", Warning, CarrierAxisInferred),
+    CylinderPositionAssumed => ("geometry.cylinder-position-assumed", Warning, CarrierAxisInferred),
+    ActiveBoundaryPlaneUnresolved => ("geometry.active-boundary-plane-unresolved", Warning, GeometryNotTransferred),
+    RevolutionCarrierUnresolved => ("geometry.revolution-carrier-unresolved", Warning, GeometryNotTransferred),
+    RevolutionBoundaryIntervalUnresolved => ("geometry.revolution-boundary-interval-unresolved", Warning, GeometryNotTransferred),
+    ExtrusionBodyRejected => ("topology.extrusion-body-rejected", Blocking, TopologyNotTransferred),
+    GeometryInstanceCarriersGated => ("geometry.instance-carriers-gated", Blocking, GeometryNotTransferred),
+    VisibGeomSurfaceUntransferred => ("geometry.visibgeom-surface-untransferred", Warning, GeometryNotTransferred),
+    PlaneLocalSystemUnresolved => ("geometry.plane-local-system-unresolved", Warning, GeometryNotTransferred),
+    PlaneEnvelopeUnresolved => ("geometry.plane-envelope-unresolved", Warning, GeometryNotTransferred),
+    PlaneCarrierUnresolved => ("geometry.plane-carrier-unresolved", Warning, GeometryNotTransferred),
+    PrototypeLocalSystemUnresolved => ("geometry.prototype-local-system-unresolved", Warning, GeometryNotTransferred),
+    CylinderRotationFrameUnresolved => ("geometry.cylinder-rotation-frame-unresolved", Warning, GeometryNotTransferred),
+    TwoChartScalarFrameUnresolved => ("geometry.two-chart-scalar-frame-unresolved", Warning, GeometryNotTransferred),
+    PcurveScalarFrameUnresolved => ("geometry.pcurve-scalar-frame-unresolved", Warning, GeometryNotTransferred),
+    PcurveChartUnresolved => ("geometry.pcurve-chart-unresolved", Warning, GeometryNotTransferred),
+    SampledPcurveCarrierUnresolved => ("geometry.sampled-pcurve-carrier-unresolved", Warning, GeometryNotTransferred),
+    CylinderIntersectionPcurveUnresolved => ("geometry.cylinder-intersection-pcurve-unresolved", Warning, GeometryNotTransferred),
+    CountFramedCurveCarrierUnverified => ("geometry.count-framed-curve-carrier-unverified", Warning, CarrierAxisInferred),
+    HoleCircleIntervalUnresolved => ("geometry.hole-circle-interval-unresolved", Warning, GeometryNotTransferred),
+    ConicIntervalUnresolved => ("geometry.conic-interval-unresolved", Warning, GeometryNotTransferred),
+    ConicIntervalSingleChart => ("geometry.conic-interval-single-chart", Warning, CarrierAxisInferred),
+    HoleGeneratorUnresolved => ("geometry.hole-generator-unresolved", Warning, GeometryNotTransferred),
+    SweepEnvelopeReplayUnresolved => ("geometry.sweep-envelope-replay-unresolved", Warning, GeometryNotTransferred),
+    PcurveSampleCoordinatesDropped => ("geometry.pcurve-sample-coordinates-dropped", Warning, GeometryNotTransferred),
+    AngularPcurvePairUnresolved => ("geometry.angular-pcurve-pair-unresolved", Warning, GeometryNotTransferred),
+    SampledPcurveEvaluationUnresolved => ("geometry.sampled-pcurve-evaluation-unresolved", Warning, GeometryNotTransferred),
+    VisibGeomCurveUntransferred => ("geometry.visibgeom-curve-untransferred", Warning, GeometryNotTransferred),
+    NovisGeomCurveUntransferred => ("geometry.novisgeom-curve-untransferred", Warning, GeometryNotTransferred),
+    CrossSectionCurveBodyOpaque => ("curve.cross-section-body-opaque", Warning, GeometryNotTransferred),
+    RoundCarrierOwnerUnresolved => ("geometry.round-carrier-owner-unresolved", Warning, GeometryNotTransferred),
+    PeriodicTwinCarrierAssumed => ("geometry.periodic-twin-carrier-assumed", Warning, CarrierAxisInferred),
+    NonVisibleCarrierVisibilityNotStated => ("presentation.non-visible-carrier-visibility-not-stated", Warning, MetadataNotTransferred),
+    GeneralToleranceUnresolved => ("product.general-tolerance-unresolved", Warning, MetadataNotTransferred),
+    AppearanceTableUnread => ("appearance.table-unread", Warning, MetadataNotTransferred),
+    AppearanceElementUnresolved => ("appearance.element-unresolved", Warning, MetadataNotTransferred),
+    AppearanceComponentUnresolved => ("appearance.component-unresolved", Warning, MetadataNotTransferred),
+    AppearanceNameUnresolved => ("appearance.name-unresolved", Warning, MetadataNotTransferred),
+    AppearanceNameInferred => ("appearance.name-inferred", Warning, MetadataNotTransferred),
+    AppearancePartOwnerAssumed => ("appearance.part-owner-assumed", Warning, MetadataNotTransferred),
+    AppearanceColorUnbound => ("appearance.color-unbound", Warning, MetadataNotTransferred),
+    LegacySurfaceCarrierUnresolved => ("geometry.legacy-surface-carrier-unresolved", Warning, GeometryNotTransferred),
+    NurbsBoundaryCarrierUnresolved => ("geometry.nurbs-boundary-carrier-unresolved", Warning, GeometryNotTransferred),
+    VisibGeomSurfaceAmbiguous => ("geometry.visibgeom-surface-ambiguous", Info, GeometryNotTransferred),
+    SurfaceRowPackedReading => ("geometry.surface-row-packed-reading", Info, DecodeDiagnostic),
+    SurfaceRowCompactReading => ("geometry.surface-row-compact-reading", Info, DecodeDiagnostic),
+    VisibGeomCurveAmbiguous => ("geometry.visibgeom-curve-ambiguous", Info, GeometryNotTransferred),
+    SectionSegmentGeometryUnresolved => ("geometry.section-segment-unresolved", Warning, GeometryNotTransferred),
+    CarrierVisibGeomPlanes => ("carrier.visibgeom-planes", Info, CarrierSummary),
+    CarrierTopologyBoundPlanes => ("carrier.topology-bound-planes", Info, CarrierSummary),
+    CarrierTopologyBoundCylinders => ("carrier.topology-bound-cylinders", Info, CarrierSummary),
+    CarrierFirstInstancePrototypes => ("carrier.first-instance-prototypes", Info, CarrierSummary),
+    CarrierPairedEnvelopeSpheres => ("carrier.paired-envelope-spheres", Info, CarrierSummary),
+    CarrierPositionalTori => ("carrier.positional-tori", Info, CarrierSummary),
+    CarrierSweepEnvelopeReplays => ("carrier.sweep-envelope-replays", Info, CarrierSummary),
+    CarrierSampledSweepCircles => ("carrier.sampled-sweep-circles", Info, CarrierSummary),
+    CarrierPositionalCylinders => ("carrier.positional-cylinders", Info, CarrierSummary),
+    CarrierPositionalCones => ("carrier.positional-cones", Info, CarrierSummary),
+    CarrierLineExtrusionPlanes => ("carrier.line-extrusion-planes", Info, CarrierSummary),
+    CarrierTabulatedCylinderExtrusions => ("carrier.tabulated-cylinder-extrusions", Info, CarrierSummary),
+    CarrierDatumPlanes => ("carrier.datum-planes", Info, CarrierSummary),
+    CarrierReferenceLines => ("carrier.reference-lines", Info, CarrierSummary),
+    CarrierReferenceCircles => ("carrier.reference-circles", Info, CarrierSummary),
+    CarrierReferenceEllipses => ("carrier.reference-ellipses", Info, CarrierSummary),
+    CarrierTopologicalPoints => ("carrier.topological-points", Info, CarrierSummary),
+    CarrierTopologicalEdges => ("carrier.topological-edges", Info, CarrierSummary),
+    CarrierAnalyticPcurves => ("carrier.analytic-pcurves", Info, CarrierSummary),
+    CarrierExtrusionBoundaryCurves => ("carrier.extrusion-boundary-curves", Info, CarrierSummary),
+    CarrierExtrusionSectionGenerators => ("carrier.extrusion-section-generators", Info, CarrierSummary),
+    CarrierSharedExtrusionGenerators => ("carrier.shared-extrusion-generators", Info, CarrierSummary),
+    CarrierTorusParameterRetention => ("carrier.torus-parameter-retention", Info, CarrierSummary),
+    TopologyIncompleteComponents => ("topology.incomplete-components", Blocking, TopologyNotTransferred),
+    TopologyUnownedComponent => ("topology.unowned-component", Blocking, TopologyNotTransferred),
+    TopologyNonBodyComponent => ("topology.non-body-component", Blocking, TopologyNotTransferred),
+    TopologyExplicitUnownedSurface => ("topology.explicit-unowned-surface", Blocking, TopologyNotTransferred),
+    TopologyRowOwnersInferred => ("topology.row-owners-inferred", Warning, DecodeDiagnostic),
+    TopologyVertexIdentifierUnstatable => ("topology.vertex-identifier-unstatable", Blocking, TopologyNotTransferred),
+    TopologyFaceBoundaryUnstated => ("topology.face-boundary-unstated", Warning, TopologyNotTransferred),
+    TopologyRulingSlitNative => ("topology.ruling-slit-native", Warning, TopologyNotTransferred),
+    FeatureNeutralSemanticsIncomplete => ("feature.neutral-semantics-incomplete", Warning, FeatureHistoryRetained),
+    FeatureSweepIncomplete => ("feature.sweep-incomplete", Warning, FeatureHistoryRetained),
+    FeatureDatumPlaneUnplaced => ("feature.datum-plane-unplaced", Warning, FeatureHistoryRetained),
+    DatumRecordUnread => ("feature.datum-record-unread", Warning, FeatureHistoryRetained),
+    DatumRecordBoundaryAssumed => ("feature.datum-record-boundary-assumed", Warning, FeatureHistoryRetained),
+    FeatureDatumDefinitionUnread => ("feature.datum-definition-unread", Warning, FeatureHistoryRetained),
+    FeatureDatumSourcesDiffer => ("feature.datum-sources-differ", Warning, FeatureHistoryRetained),
+    FeatureCoordinateSystemAxesAssumed => ("feature.coordinate-system-axes-assumed", Warning, FeatureHistoryRetained),
+    ExtrudeDirectionUnresolved => ("feature.extrude-direction-unresolved", Warning, FeatureHistoryRetained),
+    ExtrudeStartUnresolved => ("feature.extrude-start-unresolved", Warning, FeatureHistoryRetained),
+    ExtrudeExtentUnresolved => ("feature.extrude-extent-unresolved", Warning, FeatureHistoryRetained),
+    FeatureSurfaceOperationIncomplete => ("feature.surface-operation-incomplete", Warning, FeatureHistoryRetained),
+    FeatureConstructionIncomplete => ("feature.construction-incomplete", Warning, FeatureHistoryRetained),
+    FeatureRecognizedIncomplete => ("feature.recognized-incomplete", Warning, FeatureHistoryRetained),
+    FeatureBlendEdgesUnresolved => ("feature.blend-edges-unresolved", Warning, FeatureHistoryRetained),
+    FeatureBlendEdgesInferred => ("feature.blend-edges-inferred", Warning, FeatureHistoryRetained),
+    FeatureBlendEdgesConflict => ("feature.blend-edges-conflict", Warning, FeatureHistoryRetained),
+    FeatureBlendSizeUnresolved => ("feature.blend-size-unresolved", Warning, FeatureHistoryRetained),
+    FeatureChamferDistanceAssumed => ("feature.chamfer-distance-assumed", Warning, FeatureHistoryRetained),
+    FeatureRoundRadiusAssumed => ("feature.round-radius-assumed", Warning, FeatureHistoryRetained),
+    FeatureHoleDirectionAssumed => ("feature.hole-direction-assumed", Warning, FeatureHistoryRetained),
+    FeatureHolePlacementConflict => ("feature.hole-placement-conflict", Warning, FeatureHistoryRetained),
+    FeatureHoleStartOperandsUnread => ("feature.hole-start-operands-unread", Warning, FeatureHistoryRetained),
+    FeatureHoleDepthComputed => ("feature.hole-depth-computed", Warning, FeatureHistoryRetained),
+    FeatureHoleLengthInferred => ("feature.hole-length-inferred", Warning, FeatureHistoryRetained),
+    FeatureHoleSectionUnresolved => ("feature.hole-section-unresolved", Warning, FeatureHistoryRetained),
+    FeatureShellDirectionInferred => ("feature.shell-direction-inferred", Warning, FeatureHistoryRetained),
+    FeatureSweepProfileInferred => ("feature.sweep-profile-inferred", Warning, FeatureHistoryRetained),
+    FeatureSectionConstructionInferred => ("feature.section-construction-inferred", Warning, DecodeDiagnostic),
+    FeatureShellRemovedFaceAssumed => ("feature.shell-removed-face-assumed", Warning, FeatureHistoryRetained),
+    FeatureShellDefinitionIncomplete => ("feature.shell-definition-incomplete", Warning, FeatureHistoryRetained),
+    FeatureNativeSemantics => ("feature.native-semantics", Warning, FeatureHistoryRetained),
+    FeatureStateSelectionUnresolved => ("feature.state-selection-unresolved", Warning, FeatureHistoryRetained),
+    FeatureConstructionUnresolved => ("feature.construction-unresolved", Warning, FeatureHistoryRetained),
+    FeatureWallOperandsUnresolved => ("feature.wall-operands-unresolved", Warning, FeatureHistoryRetained),
+    FeatureClassOperandsUnresolved => ("feature.class-operands-unresolved", Warning, FeatureHistoryRetained),
+    FeatureDivideToolInferred => ("feature.divide-tool-inferred", Warning, FeatureHistoryRetained),
+    FeatureThreadFacesInferred => ("feature.thread-faces-inferred", Warning, FeatureHistoryRetained),
+    FeatureFlangeOperandsUnresolved => ("feature.flange-operands-unresolved", Warning, FeatureHistoryRetained),
     /// An owner-bound type-10 dimension supplies the assumed flange sweep.
-    FeatureFlangeAngleAssumed,
-    DesignParameterReferenceAsText,
-    DesignParameterKindUnresolved,
-    SectionSegmentMissing,
-    SectionRelationMissing,
-    SectionRelationTableMalformed,
-    SectionIncidenceMissing,
-    SectionRelationJoinMissing,
-    SectionIncidenceNative,
-    SectionRelationNative,
-    SectionRelationLocusUnplaced,
-    SectionRelationSinglePoint,
-    SectionRelationValueUnread,
-    SectionVariableScalarOpaque,
-    SectionSolverVariableMissing,
-    SectionDimensionValueUnresolved,
-    SectionDiameterValueUnresolved,
-    SectionDimensionBindingContradiction,
-    ConfigurationDriverUnresolved,
-    CurveExpressionProhibited,
-    CurveExpressionSolveUnresolved,
-    CurveExpressionSolveControlUnresolved,
-    CurveExpressionKindProhibited,
-    PlaneSupportVariantsCapped,
-    InlineFrameReadingsCapped,
-    SectionSignBranchesCapped,
-    CurveExpressionTextCapped,
-    CurveExpressionTextNotUnicode,
-    TocScanCapped,
-    AssemblyComponentsExternal,
-    AssemblyConfigurationNameAssumed,
-    AssemblyMemberTableIncomplete,
-    AssemblyMemberTableUnread,
-    AssemblyMemberReferenceUnresolved,
-    AssemblyConstraintsNotTransferred,
-    DrawingContentNotTransferred,
-    DrawingReferencedModelsExternal,
-    DrawingViewsNotTransferred,
-    DrawingSheetSizeUnresolved,
+    FeatureFlangeAngleAssumed => ("feature.flange-angle-assumed", Warning, FeatureHistoryRetained),
+    DesignParameterReferenceAsText => ("design.parameter-reference-as-text", Warning, ParametricRecordOmitted),
+    DesignParameterKindUnresolved => ("design.parameter-kind-unresolved", Warning, ParametricRecordOmitted),
+    SectionSegmentMissing => ("section.segment-missing", Warning, FeatureHistoryRetained),
+    SectionRelationMissing => ("section.relation-missing", Warning, FeatureHistoryRetained),
+    SectionRelationTableMalformed => ("section.relation-table-malformed", Warning, FeatureHistoryRetained),
+    SectionIncidenceMissing => ("section.incidence-missing", Warning, FeatureHistoryRetained),
+    SectionRelationJoinMissing => ("section.relation-join-missing", Warning, FeatureHistoryRetained),
+    SectionIncidenceNative => ("section.incidence-native", Warning, FeatureHistoryRetained),
+    SectionRelationNative => ("section.relation-native", Warning, FeatureHistoryRetained),
+    SectionFrameUnresolved => ("section.frame-unresolved", Warning, FeatureHistoryRetained),
+    SectionOwnerInferred => ("section.owner-inferred", Warning, FeatureHistoryRetained),
+    SectionRelationLocusUnplaced => ("section.relation-locus-unplaced", Warning, FeatureHistoryRetained),
+    SectionRelationSinglePoint => ("section.relation-single-point", Warning, FeatureHistoryRetained),
+    SectionRelationValueUnread => ("section.relation-value-unread", Warning, FeatureHistoryRetained),
+    SectionEndpointUnjoined => ("section.endpoint-unjoined", Warning, FeatureHistoryRetained),
+    SectionVariableScalarOpaque => ("section.variable-scalar-opaque", Warning, FeatureHistoryRetained),
+    SectionSolverVariableMissing => ("section.solver-variable-missing", Warning, FeatureHistoryRetained),
+    SectionSolverVariableCountExceeded => ("section.solver-variable-count-exceeded", Warning, FeatureHistoryRetained),
+    SectionDimensionValueUnresolved => ("section.dimension-value-unresolved", Warning, FeatureHistoryRetained),
+    SectionDiameterValueUnresolved => ("section.diameter-value-unresolved", Warning, FeatureHistoryRetained),
+    SectionDimensionBindingContradiction => ("section.dimension-binding-contradiction", Warning, FeatureHistoryRetained),
+    SectionConstraintDropped => ("section.constraint-dropped", Warning, FeatureHistoryRetained),
+    ConfigurationDriverUnresolved => ("configuration.driver-unresolved", Warning, FeatureHistoryRetained),
+    CurveExpressionProhibited => ("curve-expression.prohibited", Warning, FeatureHistoryRetained),
+    CurveExpressionSolveUnresolved => ("curve-expression.solve-unresolved", Warning, FeatureHistoryRetained),
+    CurveExpressionSolveControlUnresolved => ("curve-expression.solve-control-unresolved", Warning, FeatureHistoryRetained),
+    CurveExpressionKindProhibited => ("curve-expression.kind-prohibited", Warning, FeatureHistoryRetained),
+    PlaneSupportVariantsCapped => ("geometry.plane-support-variants-capped", Warning, GeometryNotTransferred),
+    InlineFrameReadingsCapped => ("geometry.inline-frame-readings-capped", Warning, GeometryNotTransferred),
+    SectionSignBranchesCapped => ("section.sign-branches-capped", Warning, FeatureHistoryRetained),
+    CurveExpressionTextCapped => ("curve-expression.text-capped", Warning, FeatureHistoryRetained),
+    CurveExpressionTextNotUnicode => ("curve-expression.text-not-unicode", Warning, FeatureHistoryRetained),
+    TocScanCapped => ("container.toc-scan-capped", Warning, RecordNotTyped),
+    AssemblyComponentsExternal => ("assembly.components-external", Info, AssemblyComponentsExternal),
+    AssemblyConfigurationNameAssumed => ("assembly.configuration-name-assumed", Warning, MetadataNotTransferred),
+    AssemblyMemberTableIncomplete => ("assembly.member-table-incomplete", Warning, AssemblyPlacementsNotTransferred),
+    AssemblyMemberTableUnread => ("assembly.member-table-unread", Warning, AssemblyPlacementsNotTransferred),
+    AssemblyMemberReferenceUnresolved => ("assembly.member-reference-unresolved", Warning, AssemblyComponentsExternal),
+    AssemblyConstraintsNotTransferred => ("assembly.constraints-not-transferred", Warning, AssemblyPlacementsNotTransferred),
+    DrawingContentNotTransferred => ("drawing.content-not-transferred", Warning, MetadataNotTransferred),
+    DrawingReferencedModelsExternal => ("drawing.referenced-models-external", Info, MetadataNotTransferred),
+    DrawingViewsNotTransferred => ("drawing.views-not-transferred", Warning, MetadataNotTransferred),
+    DrawingSheetSizeUnresolved => ("drawing.sheet-size-unresolved", Warning, MetadataNotTransferred),
 }
 }
 
 impl CreoLossCode {
-    #[must_use]
-    const fn code(self) -> &'static str {
-        match self {
-            Self::ContainerCensus => "container.census",
-            Self::CompressedSectionUnexpanded => "container.compressed-section-unexpanded",
-            Self::PhysicalGeometryOwnerUnresolved => "container.physical-geometry-owner-unresolved",
-            Self::ConstructionPlaneUnread => "geometry.construction-plane-unread",
-            Self::ConstructionPlaneEnvelopeAssumed => {
-                "geometry.construction-plane-envelope-assumed"
-            }
-            Self::SurfaceRowRepeated => "container.surface-row-repeated",
-            Self::ReferenceConicPrefixUnresolved => "reference.conic-prefix-unresolved",
-            Self::SourceDialectUnverified => "source.dialect-unverified",
-            Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
-            Self::LegacyByteStringEncodingRetained => "legacy.byte-string-encoding-retained",
-            Self::LegacyObjectArrayIncomplete => "legacy.object-array-incomplete",
-            Self::LegacyObjectPayloadUndefined => "legacy.object-payload-undefined",
-            Self::LegacyStringArrayIncomplete => "legacy.string-array-incomplete",
-            Self::LegacyStringContinuationUndefined => "legacy.string-continuation-undefined",
-            Self::LegacyStringEncodingRetained => "legacy.string-encoding-retained",
-            Self::GeometryLengthUnitAssumed => "geometry.length-unit-assumed",
-            Self::RevolvedRowExtentAssumed => "geometry.revolved-row-extent-assumed",
-            Self::PmiAssociationsUnresolved => "pmi.associations-unresolved",
-            Self::PmiRecordUnresolved => "pmi.record-unresolved",
-            Self::PmiModifiersUnresolved => "pmi.modifiers-unresolved",
-            Self::PmiLengthUnitAssumed => "pmi.length-unit-assumed",
-            Self::PmiAttributeUnitAssumed => "pmi.attribute-unit-assumed",
-            Self::PmiTextMagnitudeInferred => "pmi.text-magnitude-inferred",
-            Self::PmiDatumIdentityInferred => "pmi.datum-identity-inferred",
-            Self::PmiDatumLabelUnresolved => "pmi.datum-label-unresolved",
-            Self::PmiFirstAttributeAssumed => "pmi.first-attribute-assumed",
-            Self::PmiDatumTargetInferred => "pmi.datum-target-inferred",
-            Self::PmiToleranceTargetInferred => "pmi.tolerance-target-inferred",
-            Self::PmiDimensionTargetInferred => "pmi.dimension-target-inferred",
-            Self::PmiTargetNamespaceAmbiguous => "pmi.target-namespace-ambiguous",
-            Self::PmiDatumTargetUnresolved => "pmi.datum-target-unresolved",
-            Self::PmiDatumTagBoundaryAssumed => "pmi.datum-tag-boundary-assumed",
-            Self::PmiDatumDefinitionSlotAssumed => "pmi.datum-definition-slot-assumed",
-            Self::PmiDimensionKindInferred => "pmi.dimension-kind-inferred",
-            Self::PmiAngularUnitAssumed => "pmi.angular-unit-assumed",
-            Self::PmiDimensionLimitFormAssumed => "pmi.dimension-limit-form-assumed",
-            Self::TriangleStripRepresentationConflict => "geometry.triangle-strip-conflict",
-            Self::BrepTransferIncomplete => "geometry.brep-incomplete",
-            Self::BrepCompactFrameComponentUnresolved => {
-                "geometry.brep-compact-frame-component-unresolved"
-            }
-            Self::BrepCompactFrameBoundaryUnresolved => {
-                "geometry.brep-compact-frame-boundary-unresolved"
-            }
-            Self::SplineRowExtentsAssumed => "geometry.spline-row-extents-assumed",
-            Self::SectionSplineUnresolved => "geometry.section-spline-unresolved",
-            Self::SurfacePrototypeFieldRetained => "geometry.surface-prototype-field-retained",
-            Self::SweepEnvelopeReplayUnresolved => "geometry.sweep-envelope-replay-unresolved",
-            Self::PcurveSampleCoordinatesDropped => "geometry.pcurve-sample-coordinates-dropped",
-            Self::AngularPcurvePairUnresolved => "geometry.angular-pcurve-pair-unresolved",
-            Self::PlaneCompactFrameUnresolved => "geometry.plane-compact-frame-unresolved",
-            Self::PlaneAngularFrameUnresolved => "geometry.plane-angular-frame-unresolved",
-            Self::AngularEndpointLiteralUnresolved => {
-                "geometry.angular-endpoint-literal-unresolved"
-            }
-            Self::CylinderRotationEnvelopeUnresolved => {
-                "geometry.cylinder-rotation-envelope-unresolved"
-            }
-            Self::ActiveBoundaryPlaneUnresolved => "geometry.active-boundary-plane-unresolved",
-            Self::RevolutionCarrierUnresolved => "geometry.revolution-carrier-unresolved",
-            Self::RevolutionBoundaryIntervalUnresolved => {
-                "geometry.revolution-boundary-interval-unresolved"
-            }
-            Self::ExtrusionBodyRejected => "topology.extrusion-body-rejected",
-            Self::GeometryInstanceCarriersGated => "geometry.instance-carriers-gated",
-            Self::VisibGeomSurfaceUntransferred => "geometry.visibgeom-surface-untransferred",
-            Self::PlaneLocalSystemUnresolved => "geometry.plane-local-system-unresolved",
-            Self::PlaneEnvelopeUnresolved => "geometry.plane-envelope-unresolved",
-            Self::PlaneCarrierUnresolved => "geometry.plane-carrier-unresolved",
-            Self::PrototypeLocalSystemUnresolved => "geometry.prototype-local-system-unresolved",
-            Self::CylinderPointOutlineAssumed => "geometry.cylinder-point-outline-assumed",
-            Self::PlaneOutlineAssumed => "geometry.plane-outline-assumed",
-            Self::CylinderPositionAssumed => "geometry.cylinder-position-assumed",
-            Self::CylinderRotationFrameUnresolved => "geometry.cylinder-rotation-frame-unresolved",
-            Self::TwoChartScalarFrameUnresolved => "geometry.two-chart-scalar-frame-unresolved",
-            Self::PcurveScalarFrameUnresolved => "geometry.pcurve-scalar-frame-unresolved",
-            Self::PcurveChartUnresolved => "geometry.pcurve-chart-unresolved",
-            Self::SampledPcurveCarrierUnresolved => "geometry.sampled-pcurve-carrier-unresolved",
-            Self::CylinderIntersectionPcurveUnresolved => {
-                "geometry.cylinder-intersection-pcurve-unresolved"
-            }
-            Self::CountFramedCurveCarrierUnverified => {
-                "geometry.count-framed-curve-carrier-unverified"
-            }
-            Self::HoleCircleIntervalUnresolved => "geometry.hole-circle-interval-unresolved",
-            Self::HoleGeneratorUnresolved => "geometry.hole-generator-unresolved",
-            Self::SampledPcurveEvaluationUnresolved => {
-                "geometry.sampled-pcurve-evaluation-unresolved"
-            }
-            Self::VisibGeomCurveUntransferred => "geometry.visibgeom-curve-untransferred",
-            Self::CrossSectionCurveBodyOpaque => "curve.cross-section-body-opaque",
-            Self::RoundCarrierOwnerUnresolved => "geometry.round-carrier-owner-unresolved",
-            Self::PeriodicTwinCarrierAssumed => "geometry.periodic-twin-carrier-assumed",
-            Self::GeneralToleranceUnresolved => "product.general-tolerance-unresolved",
-            Self::NonVisibleCarrierVisibilityNotStated => {
-                "presentation.non-visible-carrier-visibility-not-stated"
-            }
-            Self::LegacySurfaceCarrierUnresolved => "geometry.legacy-surface-carrier-unresolved",
-            Self::NurbsBoundaryCarrierUnresolved => "geometry.nurbs-boundary-carrier-unresolved",
-            Self::VisibGeomSurfaceAmbiguous => "geometry.visibgeom-surface-ambiguous",
-            Self::SurfaceRowPackedReading => "geometry.surface-row-packed-reading",
-            Self::SurfaceRowCompactReading => "geometry.surface-row-compact-reading",
-            Self::VisibGeomCurveAmbiguous => "geometry.visibgeom-curve-ambiguous",
-            Self::SectionSegmentGeometryUnresolved => "geometry.section-segment-unresolved",
-            Self::CarrierVisibGeomPlanes => "carrier.visibgeom-planes",
-            Self::CarrierTopologyBoundPlanes => "carrier.topology-bound-planes",
-            Self::CarrierTopologyBoundCylinders => "carrier.topology-bound-cylinders",
-            Self::CarrierFirstInstancePrototypes => "carrier.first-instance-prototypes",
-            Self::CarrierPairedEnvelopeSpheres => "carrier.paired-envelope-spheres",
-            Self::CarrierSweepEnvelopeReplays => "carrier.sweep-envelope-replays",
-            Self::CarrierSampledSweepCircles => "carrier.sampled-sweep-circles",
-            Self::CarrierPositionalTori => "carrier.positional-tori",
-            Self::CarrierPositionalCylinders => "carrier.positional-cylinders",
-            Self::CarrierPositionalCones => "carrier.positional-cones",
-            Self::CarrierLineExtrusionPlanes => "carrier.line-extrusion-planes",
-            Self::CarrierTabulatedCylinderExtrusions => "carrier.tabulated-cylinder-extrusions",
-            Self::CarrierDatumPlanes => "carrier.datum-planes",
-            Self::CarrierReferenceLines => "carrier.reference-lines",
-            Self::CarrierReferenceCircles => "carrier.reference-circles",
-            Self::CarrierReferenceEllipses => "carrier.reference-ellipses",
-            Self::CarrierTopologicalPoints => "carrier.topological-points",
-            Self::CarrierTopologicalEdges => "carrier.topological-edges",
-            Self::CarrierAnalyticPcurves => "carrier.analytic-pcurves",
-            Self::CarrierExtrusionBoundaryCurves => "carrier.extrusion-boundary-curves",
-            Self::CarrierExtrusionSectionGenerators => "carrier.extrusion-section-generators",
-            Self::CarrierSharedExtrusionGenerators => "carrier.shared-extrusion-generators",
-            Self::CarrierTorusParameterRetention => "carrier.torus-parameter-retention",
-            Self::TopologyIncompleteComponents => "topology.incomplete-components",
-            Self::TopologyUnownedComponent => "topology.unowned-component",
-            Self::TopologyNonBodyComponent => "topology.non-body-component",
-            Self::TopologyExplicitUnownedSurface => "topology.explicit-unowned-surface",
-            Self::TopologyRowOwnersInferred => "topology.row-owners-inferred",
-            Self::TopologyVertexIdentifierUnstatable => "topology.vertex-identifier-unstatable",
-            Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
-            Self::FeatureNeutralSemanticsIncomplete => "feature.neutral-semantics-incomplete",
-            Self::FeatureSweepIncomplete => "feature.sweep-incomplete",
-            Self::FeatureDatumPlaneUnplaced => "feature.datum-plane-unplaced",
-            Self::ExtrudeDirectionUnresolved => "feature.extrude-direction-unresolved",
-            Self::ExtrudeStartUnresolved => "feature.extrude-start-unresolved",
-            Self::ExtrudeExtentUnresolved => "feature.extrude-extent-unresolved",
-            Self::FeatureSurfaceOperationIncomplete => "feature.surface-operation-incomplete",
-            Self::FeatureConstructionIncomplete => "feature.construction-incomplete",
-            Self::FeatureRecognizedIncomplete => "feature.recognized-incomplete",
-            Self::FeatureChamferDistanceAssumed => "feature.chamfer-distance-assumed",
-            Self::FeatureHoleDirectionAssumed => "feature.hole-direction-assumed",
-            Self::FeatureShellDirectionInferred => "feature.shell-direction-inferred",
-            Self::FeatureSweepProfileInferred => "feature.sweep-profile-inferred",
-            Self::FeatureShellRemovedFaceAssumed => "feature.shell-removed-face-assumed",
-            Self::FeatureShellDefinitionIncomplete => "feature.shell-definition-incomplete",
-            Self::FeatureNativeSemantics => "feature.native-semantics",
-            Self::FeatureStateSelectionUnresolved => "feature.state-selection-unresolved",
-            Self::FeatureConstructionUnresolved => "feature.construction-unresolved",
-            Self::FeatureWallOperandsUnresolved => "feature.wall-operands-unresolved",
-            Self::FeatureFlangeOperandsUnresolved => "feature.flange-operands-unresolved",
-            Self::FeatureFlangeAngleAssumed => "feature.flange-angle-assumed",
-            Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
-            Self::DesignParameterKindUnresolved => "design.parameter-kind-unresolved",
-            Self::SectionSegmentMissing => "section.segment-missing",
-            Self::SectionRelationMissing => "section.relation-missing",
-            Self::SectionRelationTableMalformed => "section.relation-table-malformed",
-            Self::SectionIncidenceMissing => "section.incidence-missing",
-            Self::SectionRelationJoinMissing => "section.relation-join-missing",
-            Self::SectionIncidenceNative => "section.incidence-native",
-            Self::SectionRelationNative => "section.relation-native",
-            Self::SectionRelationLocusUnplaced => "section.relation-locus-unplaced",
-            Self::SectionRelationSinglePoint => "section.relation-single-point",
-            Self::SectionRelationValueUnread => "section.relation-value-unread",
-            Self::SectionVariableScalarOpaque => "section.variable-scalar-opaque",
-            Self::SectionSolverVariableMissing => "section.solver-variable-missing",
-            Self::SectionDimensionValueUnresolved => "section.dimension-value-unresolved",
-            Self::SectionDimensionBindingContradiction => "section.dimension-binding-contradiction",
-            Self::SectionDiameterValueUnresolved => "section.diameter-value-unresolved",
-            Self::ConfigurationDriverUnresolved => "configuration.driver-unresolved",
-            Self::CurveExpressionProhibited => "curve-expression.prohibited",
-            Self::CurveExpressionSolveUnresolved => "curve-expression.solve-unresolved",
-            Self::CurveExpressionSolveControlUnresolved => {
-                "curve-expression.solve-control-unresolved"
-            }
-            Self::CurveExpressionKindProhibited => "curve-expression.kind-prohibited",
-            Self::PlaneSupportVariantsCapped => "geometry.plane-support-variants-capped",
-            Self::InlineFrameReadingsCapped => "geometry.inline-frame-readings-capped",
-            Self::SectionSignBranchesCapped => "section.sign-branches-capped",
-            Self::CurveExpressionTextCapped => "curve-expression.text-capped",
-            Self::CurveExpressionTextNotUnicode => "curve-expression.text-not-unicode",
-            Self::TocScanCapped => "container.toc-scan-capped",
-            Self::AssemblyComponentsExternal => "assembly.components-external",
-            Self::AssemblyConfigurationNameAssumed => "assembly.configuration-name-assumed",
-            Self::AssemblyMemberTableIncomplete => "assembly.member-table-incomplete",
-            Self::AssemblyMemberTableUnread => "assembly.member-table-unread",
-            Self::AssemblyMemberReferenceUnresolved => "assembly.member-reference-unresolved",
-            Self::AssemblyConstraintsNotTransferred => "assembly.constraints-not-transferred",
-            Self::DrawingContentNotTransferred => "drawing.content-not-transferred",
-            Self::DrawingReferencedModelsExternal => "drawing.referenced-models-external",
-            Self::DrawingViewsNotTransferred => "drawing.views-not-transferred",
-            Self::DrawingSheetSizeUnresolved => "drawing.sheet-size-unresolved",
-        }
-    }
-
-    #[must_use]
-    const fn severity(self) -> Severity {
-        match self {
-            Self::ContainerCensus
-            | Self::VisibGeomSurfaceAmbiguous
-            | Self::SurfaceRowPackedReading
-            | Self::SurfaceRowCompactReading
-            | Self::VisibGeomCurveAmbiguous
-            | Self::CarrierVisibGeomPlanes
-            | Self::CarrierTopologyBoundPlanes
-            | Self::CarrierTopologyBoundCylinders
-            | Self::CarrierFirstInstancePrototypes
-            | Self::CarrierPairedEnvelopeSpheres
-            | Self::CarrierSweepEnvelopeReplays
-            | Self::CarrierSampledSweepCircles
-            | Self::CarrierPositionalTori
-            | Self::CarrierPositionalCylinders
-            | Self::CarrierPositionalCones
-            | Self::CarrierLineExtrusionPlanes
-            | Self::CarrierTabulatedCylinderExtrusions
-            | Self::CarrierDatumPlanes
-            | Self::CarrierReferenceLines
-            | Self::CarrierReferenceCircles
-            | Self::CarrierReferenceEllipses
-            | Self::CarrierTopologicalPoints
-            | Self::CarrierTopologicalEdges
-            | Self::CarrierAnalyticPcurves
-            | Self::CarrierExtrusionBoundaryCurves
-            | Self::CarrierExtrusionSectionGenerators
-            | Self::CarrierSharedExtrusionGenerators
-            | Self::CarrierTorusParameterRetention
-            | Self::AssemblyComponentsExternal
-            | Self::DrawingReferencedModelsExternal => Severity::Info,
-            Self::BrepTransferIncomplete
-            | Self::BrepCompactFrameComponentUnresolved
-            | Self::BrepCompactFrameBoundaryUnresolved
-            | Self::GeometryInstanceCarriersGated
-            | Self::TopologyIncompleteComponents
-            | Self::TopologyUnownedComponent
-            | Self::TopologyNonBodyComponent
-            | Self::TopologyExplicitUnownedSurface
-            | Self::TopologyVertexIdentifierUnstatable
-            | Self::ExtrusionBodyRejected => Severity::Blocking,
-            Self::ConstructionPlaneEnvelopeAssumed
-            | Self::GeometryLengthUnitAssumed
-            | Self::TopologyRowOwnersInferred
-            | Self::RevolvedRowExtentAssumed
-            | Self::PmiAssociationsUnresolved
-            | Self::PmiRecordUnresolved
-            | Self::PmiModifiersUnresolved
-            | Self::PmiLengthUnitAssumed
-            | Self::PmiAttributeUnitAssumed
-            | Self::PmiTextMagnitudeInferred
-            | Self::PmiDatumIdentityInferred
-            | Self::PmiDatumLabelUnresolved
-            | Self::PmiFirstAttributeAssumed
-            | Self::PmiDatumTargetInferred
-            | Self::PmiToleranceTargetInferred
-            | Self::PmiDimensionTargetInferred
-            | Self::PmiTargetNamespaceAmbiguous
-            | Self::PmiDatumTargetUnresolved
-            | Self::PmiDatumTagBoundaryAssumed
-            | Self::PmiDatumDefinitionSlotAssumed
-            | Self::PmiDimensionKindInferred
-            | Self::PmiAngularUnitAssumed
-            | Self::PmiDimensionLimitFormAssumed
-            | Self::SectionSplineUnresolved
-            | Self::SplineRowExtentsAssumed
-            | Self::CompressedSectionUnexpanded
-            | Self::PhysicalGeometryOwnerUnresolved
-            | Self::ConstructionPlaneUnread
-            | Self::SurfaceRowRepeated
-            | Self::ReferenceConicPrefixUnresolved
-            | Self::SurfacePrototypeFieldRetained
-            | Self::SweepEnvelopeReplayUnresolved
-            | Self::PcurveSampleCoordinatesDropped
-            | Self::AngularPcurvePairUnresolved
-            | Self::PlaneCompactFrameUnresolved
-            | Self::PlaneAngularFrameUnresolved
-            | Self::AngularEndpointLiteralUnresolved
-            | Self::CylinderRotationEnvelopeUnresolved
-            | Self::CylinderPointOutlineAssumed
-            | Self::PlaneOutlineAssumed
-            | Self::CylinderPositionAssumed
-            | Self::ActiveBoundaryPlaneUnresolved
-            | Self::RevolutionCarrierUnresolved
-            | Self::RevolutionBoundaryIntervalUnresolved
-            | Self::SourceDialectUnverified
-            | Self::HeaderControlsOmitted
-            | Self::LegacyByteStringEncodingRetained
-            | Self::LegacyObjectArrayIncomplete
-            | Self::LegacyObjectPayloadUndefined
-            | Self::LegacyStringArrayIncomplete
-            | Self::LegacyStringContinuationUndefined
-            | Self::LegacyStringEncodingRetained
-            | Self::TriangleStripRepresentationConflict
-            | Self::VisibGeomSurfaceUntransferred
-            | Self::PlaneLocalSystemUnresolved
-            | Self::PlaneEnvelopeUnresolved
-            | Self::PlaneCarrierUnresolved
-            | Self::PrototypeLocalSystemUnresolved
-            | Self::CylinderRotationFrameUnresolved
-            | Self::TwoChartScalarFrameUnresolved
-            | Self::PcurveScalarFrameUnresolved
-            | Self::PcurveChartUnresolved
-            | Self::SampledPcurveCarrierUnresolved
-            | Self::CylinderIntersectionPcurveUnresolved
-            | Self::CountFramedCurveCarrierUnverified
-            | Self::HoleCircleIntervalUnresolved
-            | Self::HoleGeneratorUnresolved
-            | Self::SampledPcurveEvaluationUnresolved
-            | Self::VisibGeomCurveUntransferred
-            | Self::CrossSectionCurveBodyOpaque
-            | Self::RoundCarrierOwnerUnresolved
-            | Self::PeriodicTwinCarrierAssumed
-            | Self::LegacySurfaceCarrierUnresolved
-            | Self::NurbsBoundaryCarrierUnresolved
-            | Self::SectionSegmentGeometryUnresolved
-            | Self::FeatureNeutralSemanticsIncomplete
-            | Self::FeatureSweepIncomplete
-            | Self::FeatureDatumPlaneUnplaced
-            | Self::ExtrudeDirectionUnresolved
-            | Self::ExtrudeStartUnresolved
-            | Self::ExtrudeExtentUnresolved
-            | Self::FeatureSurfaceOperationIncomplete
-            | Self::FeatureConstructionIncomplete
-            | Self::FeatureRecognizedIncomplete
-            | Self::FeatureChamferDistanceAssumed
-            | Self::FeatureHoleDirectionAssumed
-            | Self::FeatureShellDirectionInferred
-            | Self::FeatureSweepProfileInferred
-            | Self::FeatureShellRemovedFaceAssumed
-            | Self::FeatureShellDefinitionIncomplete
-            | Self::FeatureNativeSemantics
-            | Self::FeatureStateSelectionUnresolved
-            | Self::FeatureWallOperandsUnresolved
-            | Self::FeatureFlangeOperandsUnresolved
-            | Self::FeatureFlangeAngleAssumed
-            | Self::FeatureConstructionUnresolved
-            | Self::SectionSegmentMissing
-            | Self::SectionRelationMissing
-            | Self::SectionRelationTableMalformed
-            | Self::SectionIncidenceMissing
-            | Self::SectionRelationJoinMissing
-            | Self::SectionIncidenceNative
-            | Self::SectionRelationNative
-            | Self::SectionRelationLocusUnplaced
-            | Self::SectionRelationSinglePoint
-            | Self::SectionRelationValueUnread
-            | Self::SectionVariableScalarOpaque
-            | Self::SectionSolverVariableMissing
-            | Self::SectionDimensionValueUnresolved
-            | Self::SectionDimensionBindingContradiction
-            | Self::SectionDiameterValueUnresolved
-            | Self::ConfigurationDriverUnresolved
-            | Self::CurveExpressionProhibited
-            | Self::CurveExpressionSolveUnresolved
-            | Self::CurveExpressionSolveControlUnresolved
-            | Self::CurveExpressionKindProhibited
-            | Self::PlaneSupportVariantsCapped
-            | Self::InlineFrameReadingsCapped
-            | Self::SectionSignBranchesCapped
-            | Self::CurveExpressionTextCapped
-            | Self::CurveExpressionTextNotUnicode
-            | Self::TocScanCapped
-            | Self::AssemblyMemberTableIncomplete
-            | Self::AssemblyMemberTableUnread
-            | Self::AssemblyMemberReferenceUnresolved
-            | Self::AssemblyConstraintsNotTransferred
-            | Self::AssemblyConfigurationNameAssumed
-            | Self::DrawingContentNotTransferred
-            | Self::DrawingViewsNotTransferred
-            | Self::DrawingSheetSizeUnresolved
-            | Self::DesignParameterReferenceAsText
-            | Self::DesignParameterKindUnresolved
-            | Self::TopologyFaceBoundaryUnstated
-            | Self::NonVisibleCarrierVisibilityNotStated
-            | Self::GeneralToleranceUnresolved => Severity::Warning,
-        }
-    }
-
-    const fn shared_taxonomy(self) -> LossTaxonomy {
-        match self {
-            Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
-            Self::ContainerCensus
-            | Self::CarrierVisibGeomPlanes
-            | Self::CarrierTopologyBoundPlanes
-            | Self::CarrierTopologyBoundCylinders
-            | Self::CarrierFirstInstancePrototypes
-            | Self::CarrierPairedEnvelopeSpheres
-            | Self::CarrierSweepEnvelopeReplays
-            | Self::CarrierSampledSweepCircles
-            | Self::CarrierPositionalTori
-            | Self::CarrierPositionalCylinders
-            | Self::CarrierPositionalCones
-            | Self::CarrierLineExtrusionPlanes
-            | Self::CarrierTabulatedCylinderExtrusions
-            | Self::CarrierDatumPlanes
-            | Self::CarrierReferenceLines
-            | Self::CarrierReferenceCircles
-            | Self::CarrierReferenceEllipses
-            | Self::CarrierTopologicalPoints
-            | Self::CarrierTopologicalEdges
-            | Self::CarrierAnalyticPcurves
-            | Self::CarrierExtrusionBoundaryCurves
-            | Self::CarrierExtrusionSectionGenerators
-            | Self::CarrierSharedExtrusionGenerators
-            | Self::CarrierTorusParameterRetention => LossTaxonomy::CarrierSummary,
-            Self::PmiAssociationsUnresolved
-            | Self::PmiRecordUnresolved
-            | Self::PmiModifiersUnresolved
-            | Self::PmiDatumLabelUnresolved
-            | Self::PmiDatumTargetUnresolved
-            | Self::PmiTargetNamespaceAmbiguous => LossTaxonomy::PmiOmitted,
-            Self::ConstructionPlaneEnvelopeAssumed
-            | Self::GeometryLengthUnitAssumed
-            | Self::TopologyRowOwnersInferred
-            | Self::RevolvedRowExtentAssumed
-            | Self::PmiDimensionLimitFormAssumed
-            | Self::PmiLengthUnitAssumed
-            | Self::PmiAttributeUnitAssumed
-            | Self::PmiTextMagnitudeInferred
-            | Self::PmiDatumIdentityInferred
-            | Self::PmiFirstAttributeAssumed
-            | Self::PmiDatumTargetInferred
-            | Self::PmiToleranceTargetInferred
-            | Self::PmiDimensionTargetInferred
-            | Self::PmiDatumTagBoundaryAssumed
-            | Self::PmiDatumDefinitionSlotAssumed
-            | Self::PmiDimensionKindInferred
-            | Self::PmiAngularUnitAssumed
-            | Self::SurfaceRowPackedReading
-            | Self::SurfaceRowCompactReading => LossTaxonomy::DecodeDiagnostic,
-            Self::CompressedSectionUnexpanded
-            | Self::PhysicalGeometryOwnerUnresolved
-            | Self::ConstructionPlaneUnread
-            | Self::SurfaceRowRepeated
-            | Self::ReferenceConicPrefixUnresolved
-            | Self::TocScanCapped
-            | Self::LegacyObjectArrayIncomplete
-            | Self::LegacyObjectPayloadUndefined
-            | Self::LegacyStringArrayIncomplete
-            | Self::LegacyStringContinuationUndefined => LossTaxonomy::RecordNotTyped,
-            Self::LegacyByteStringEncodingRetained | Self::LegacyStringEncodingRetained => {
-                LossTaxonomy::AttributesNotTransferred
-            }
-            Self::TriangleStripRepresentationConflict
-            | Self::BrepTransferIncomplete
-            | Self::BrepCompactFrameComponentUnresolved
-            | Self::BrepCompactFrameBoundaryUnresolved
-            | Self::GeometryInstanceCarriersGated
-            | Self::VisibGeomSurfaceUntransferred
-            | Self::PlaneLocalSystemUnresolved
-            | Self::PlaneEnvelopeUnresolved
-            | Self::PlaneCarrierUnresolved
-            | Self::PrototypeLocalSystemUnresolved
-            | Self::CylinderRotationFrameUnresolved
-            | Self::TwoChartScalarFrameUnresolved
-            | Self::PcurveScalarFrameUnresolved
-            | Self::PcurveChartUnresolved
-            | Self::SampledPcurveCarrierUnresolved
-            | Self::CylinderIntersectionPcurveUnresolved
-            | Self::HoleCircleIntervalUnresolved
-            | Self::HoleGeneratorUnresolved
-            | Self::SampledPcurveEvaluationUnresolved
-            | Self::VisibGeomCurveUntransferred
-            | Self::CrossSectionCurveBodyOpaque
-            | Self::RoundCarrierOwnerUnresolved
-            | Self::LegacySurfaceCarrierUnresolved
-            | Self::NurbsBoundaryCarrierUnresolved
-            | Self::VisibGeomSurfaceAmbiguous
-            | Self::VisibGeomCurveAmbiguous
-            | Self::SectionSegmentGeometryUnresolved
-            | Self::SectionSplineUnresolved
-            | Self::SurfacePrototypeFieldRetained
-            | Self::SweepEnvelopeReplayUnresolved
-            | Self::PcurveSampleCoordinatesDropped
-            | Self::AngularPcurvePairUnresolved
-            | Self::PlaneCompactFrameUnresolved
-            | Self::PlaneAngularFrameUnresolved
-            | Self::AngularEndpointLiteralUnresolved
-            | Self::CylinderRotationEnvelopeUnresolved
-            | Self::ActiveBoundaryPlaneUnresolved
-            | Self::RevolutionCarrierUnresolved
-            | Self::RevolutionBoundaryIntervalUnresolved
-            | Self::PlaneSupportVariantsCapped
-            | Self::InlineFrameReadingsCapped => LossTaxonomy::GeometryNotTransferred,
-            Self::CountFramedCurveCarrierUnverified
-            | Self::PeriodicTwinCarrierAssumed
-            | Self::CylinderPointOutlineAssumed
-            | Self::PlaneOutlineAssumed
-            | Self::CylinderPositionAssumed
-            | Self::SplineRowExtentsAssumed => LossTaxonomy::CarrierAxisInferred,
-            Self::TopologyIncompleteComponents
-            | Self::TopologyUnownedComponent
-            | Self::TopologyNonBodyComponent
-            | Self::TopologyExplicitUnownedSurface
-            | Self::TopologyVertexIdentifierUnstatable
-            | Self::TopologyFaceBoundaryUnstated
-            | Self::ExtrusionBodyRejected => LossTaxonomy::TopologyNotTransferred,
-            Self::FeatureNeutralSemanticsIncomplete
-            | Self::FeatureSweepIncomplete
-            | Self::FeatureDatumPlaneUnplaced
-            | Self::ExtrudeDirectionUnresolved
-            | Self::ExtrudeStartUnresolved
-            | Self::ExtrudeExtentUnresolved
-            | Self::FeatureSurfaceOperationIncomplete
-            | Self::FeatureConstructionIncomplete
-            | Self::FeatureRecognizedIncomplete
-            | Self::FeatureChamferDistanceAssumed
-            | Self::FeatureHoleDirectionAssumed
-            | Self::FeatureShellDirectionInferred
-            | Self::FeatureSweepProfileInferred
-            | Self::FeatureShellRemovedFaceAssumed
-            | Self::FeatureShellDefinitionIncomplete
-            | Self::FeatureNativeSemantics
-            | Self::FeatureStateSelectionUnresolved
-            | Self::FeatureWallOperandsUnresolved
-            | Self::FeatureFlangeOperandsUnresolved
-            | Self::FeatureFlangeAngleAssumed
-            | Self::FeatureConstructionUnresolved
-            | Self::SectionSegmentMissing
-            | Self::SectionRelationMissing
-            | Self::SectionRelationTableMalformed
-            | Self::SectionIncidenceMissing
-            | Self::SectionRelationJoinMissing
-            | Self::SectionIncidenceNative
-            | Self::SectionRelationNative
-            | Self::SectionRelationLocusUnplaced
-            | Self::SectionRelationSinglePoint
-            | Self::SectionRelationValueUnread
-            | Self::SectionVariableScalarOpaque
-            | Self::SectionSolverVariableMissing
-            | Self::SectionDimensionValueUnresolved
-            | Self::SectionDimensionBindingContradiction
-            | Self::SectionDiameterValueUnresolved
-            | Self::ConfigurationDriverUnresolved
-            | Self::CurveExpressionProhibited
-            | Self::CurveExpressionSolveUnresolved
-            | Self::CurveExpressionSolveControlUnresolved
-            | Self::CurveExpressionKindProhibited
-            | Self::SectionSignBranchesCapped
-            | Self::CurveExpressionTextCapped
-            | Self::CurveExpressionTextNotUnicode => LossTaxonomy::FeatureHistoryRetained,
-            Self::AssemblyComponentsExternal | Self::AssemblyMemberReferenceUnresolved => {
-                LossTaxonomy::AssemblyComponentsExternal
-            }
-            Self::DesignParameterReferenceAsText | Self::DesignParameterKindUnresolved => {
-                LossTaxonomy::ParametricRecordOmitted
-            }
-            Self::NonVisibleCarrierVisibilityNotStated
-            | Self::GeneralToleranceUnresolved
-            | Self::HeaderControlsOmitted
-            | Self::AssemblyConfigurationNameAssumed
-            | Self::DrawingContentNotTransferred
-            | Self::DrawingReferencedModelsExternal
-            | Self::DrawingViewsNotTransferred
-            | Self::DrawingSheetSizeUnresolved => LossTaxonomy::MetadataNotTransferred,
-            Self::AssemblyMemberTableIncomplete
-            | Self::AssemblyMemberTableUnread
-            | Self::AssemblyConstraintsNotTransferred => {
-                LossTaxonomy::AssemblyPlacementsNotTransferred
-            }
-        }
-    }
-
     /// The strict floor `creo_prt.md` §10 states: a legacy array or a
     /// component table whose element or row count breaks its stated count,
     /// which the decoder reads past, pins Warning.
@@ -802,6 +303,10 @@ impl CreoLossCode {
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
+    }
+
+    pub(crate) fn push(self, losses: &mut Vec<LossNote>, message: impl std::fmt::Display) {
+        losses.push(self.note(message.to_string()));
     }
 
     /// The notes that say `text` of `names` and name each of them, eight in
@@ -831,11 +336,23 @@ mod tests {
                 "container.compressed-section-unexpanded",
                 "container.physical-geometry-owner-unresolved",
                 "container.surface-row-repeated",
+                "container.surface-array-overfull",
+                "container.loop-array-overfull",
+                "feature.dimension-table-unread",
+                "geometry.surface-contour-chain-unresolved",
+                "geometry.tabulated-cylinder-replay-unresolved",
                 "geometry.construction-plane-unread",
                 "geometry.construction-plane-envelope-assumed",
                 "reference.conic-prefix-unresolved",
+                "reference.row-unread",
+                "reference.conic-without-curve",
                 "source.dialect-unverified",
                 "metadata.header-controls-omitted",
+                "metadata.record-unresolved",
+                "metadata.unit-unresolved",
+                "metadata.density-flag-assumed",
+                "metadata.parameter-origin-assumed",
+                "metadata.parameter-unit-assumed",
                 "legacy.byte-string-encoding-retained",
                 "legacy.object-array-incomplete",
                 "legacy.object-payload-undefined",
@@ -843,13 +360,24 @@ mod tests {
                 "legacy.string-continuation-undefined",
                 "legacy.string-encoding-retained",
                 "geometry.length-unit-assumed",
+                "geometry.length-scale-overflow",
+                "geometry.surface-carrier-conflict",
                 "geometry.revolved-row-extent-assumed",
+                "geometry.ruled-arc-end-bound-assumed",
                 "pmi.associations-unresolved",
                 "pmi.record-unresolved",
                 "pmi.modifiers-unresolved",
                 "pmi.length-unit-assumed",
                 "pmi.attribute-unit-assumed",
                 "pmi.text-magnitude-inferred",
+                "pmi.text-length-unit-assumed",
+                "pmi.tangent-plane-display-assumed",
+                "pmi.note-text-unresolved",
+                "pmi.note-text-assumed",
+                "pmi.note-owner-unresolved",
+                "pmi.note-target-unresolved",
+                "pmi.note-target-inferred",
+                "pmi.symbol-unresolved",
                 "pmi.datum-identity-inferred",
                 "pmi.datum-label-unresolved",
                 "pmi.first-attribute-assumed",
@@ -863,7 +391,10 @@ mod tests {
                 "pmi.dimension-kind-inferred",
                 "pmi.angular-unit-assumed",
                 "pmi.dimension-limit-form-assumed",
+                "geometry.legacy-row-unread",
+                "feature.legacy-round-repeated",
                 "geometry.triangle-strip-conflict",
+                "geometry.triangle-strip-unread",
                 "geometry.brep-incomplete",
                 "geometry.brep-compact-frame-component-unresolved",
                 "geometry.brep-compact-frame-boundary-unresolved",
@@ -895,17 +426,27 @@ mod tests {
                 "geometry.cylinder-intersection-pcurve-unresolved",
                 "geometry.count-framed-curve-carrier-unverified",
                 "geometry.hole-circle-interval-unresolved",
+                "geometry.conic-interval-unresolved",
+                "geometry.conic-interval-single-chart",
                 "geometry.hole-generator-unresolved",
                 "geometry.sweep-envelope-replay-unresolved",
                 "geometry.pcurve-sample-coordinates-dropped",
                 "geometry.angular-pcurve-pair-unresolved",
                 "geometry.sampled-pcurve-evaluation-unresolved",
                 "geometry.visibgeom-curve-untransferred",
+                "geometry.novisgeom-curve-untransferred",
                 "curve.cross-section-body-opaque",
                 "geometry.round-carrier-owner-unresolved",
                 "geometry.periodic-twin-carrier-assumed",
                 "presentation.non-visible-carrier-visibility-not-stated",
                 "product.general-tolerance-unresolved",
+                "appearance.table-unread",
+                "appearance.element-unresolved",
+                "appearance.component-unresolved",
+                "appearance.name-unresolved",
+                "appearance.name-inferred",
+                "appearance.part-owner-assumed",
+                "appearance.color-unbound",
                 "geometry.legacy-surface-carrier-unresolved",
                 "geometry.nurbs-boundary-carrier-unresolved",
                 "geometry.visibgeom-surface-ambiguous",
@@ -943,25 +484,45 @@ mod tests {
                 "topology.row-owners-inferred",
                 "topology.vertex-identifier-unstatable",
                 "topology.face-boundary-unstated",
+                "topology.ruling-slit-native",
                 "feature.neutral-semantics-incomplete",
                 "feature.sweep-incomplete",
                 "feature.datum-plane-unplaced",
+                "feature.datum-record-unread",
+                "feature.datum-record-boundary-assumed",
+                "feature.datum-definition-unread",
+                "feature.datum-sources-differ",
+                "feature.coordinate-system-axes-assumed",
                 "feature.extrude-direction-unresolved",
                 "feature.extrude-start-unresolved",
                 "feature.extrude-extent-unresolved",
                 "feature.surface-operation-incomplete",
                 "feature.construction-incomplete",
                 "feature.recognized-incomplete",
+                "feature.blend-edges-unresolved",
+                "feature.blend-edges-inferred",
+                "feature.blend-edges-conflict",
+                "feature.blend-size-unresolved",
                 "feature.chamfer-distance-assumed",
+                "feature.round-radius-assumed",
                 "feature.hole-direction-assumed",
+                "feature.hole-placement-conflict",
+                "feature.hole-start-operands-unread",
+                "feature.hole-depth-computed",
+                "feature.hole-length-inferred",
+                "feature.hole-section-unresolved",
                 "feature.shell-direction-inferred",
                 "feature.sweep-profile-inferred",
+                "feature.section-construction-inferred",
                 "feature.shell-removed-face-assumed",
                 "feature.shell-definition-incomplete",
                 "feature.native-semantics",
                 "feature.state-selection-unresolved",
                 "feature.construction-unresolved",
                 "feature.wall-operands-unresolved",
+                "feature.class-operands-unresolved",
+                "feature.divide-tool-inferred",
+                "feature.thread-faces-inferred",
                 "feature.flange-operands-unresolved",
                 "feature.flange-angle-assumed",
                 "design.parameter-reference-as-text",
@@ -973,14 +534,19 @@ mod tests {
                 "section.relation-join-missing",
                 "section.incidence-native",
                 "section.relation-native",
+                "section.frame-unresolved",
+                "section.owner-inferred",
                 "section.relation-locus-unplaced",
                 "section.relation-single-point",
                 "section.relation-value-unread",
+                "section.endpoint-unjoined",
                 "section.variable-scalar-opaque",
                 "section.solver-variable-missing",
+                "section.solver-variable-count-exceeded",
                 "section.dimension-value-unresolved",
                 "section.diameter-value-unresolved",
                 "section.dimension-binding-contradiction",
+                "section.constraint-dropped",
                 "configuration.driver-unresolved",
                 "curve-expression.prohibited",
                 "curve-expression.solve-unresolved",

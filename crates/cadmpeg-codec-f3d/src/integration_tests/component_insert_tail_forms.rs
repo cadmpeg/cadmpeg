@@ -49,7 +49,9 @@ fn paired_frame_rejected(
     });
     findings.iter().any(|finding| {
         finding.entity.as_deref() == Some(scope_id.as_str())
-            && finding.message == "Fusion Design parameter scope has an invalid paired frame"
+            && finding
+                .message
+                .starts_with("Fusion Design parameter scope has an invalid paired frame")
     })
 }
 
@@ -228,6 +230,79 @@ fn each_tail_form_refuses_another_head_and_another_placement() {
             );
         }
         assert!(paired_frame_rejected(scope, construction, relation_at));
+    }
+}
+
+#[test]
+fn each_carrier_with_an_occurrence_key_gives_the_key_and_its_offset() {
+    use crate::loss::F3dLossCode;
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
+    const PLACED: &str = "66666666-7777-8888-9999-aaaaaaaaaaaa";
+    const REPEATED: &str = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff";
+    let (compact, compact_scope, _) = fixture(&compact_carrier(2, TRANSFORM), 57, SHIFTED_MATRIX);
+    let (identity, identity_scope, _) = fixture(
+        &crate::test_support::component_insert_fixture::identity_insert_carrier(ROLE, 10),
+        58,
+        Form {
+            matrix: false,
+            tail: 78,
+            ..SHIFTED_MATRIX
+        },
+    );
+    let (generic, generic_scope, _) = fixture(
+        &generic_carrier(),
+        57,
+        Form {
+            head: Head::TenZero,
+            tail: 76,
+            ..SHIFTED_MATRIX
+        },
+    );
+    let (typed, typed_scope) = typed_fixture(true, true, Some(TRANSFORM), 30);
+    let (unposed, unposed_scope) = typed_fixture(true, true, None, 30);
+    let mut elsewhere = TRANSFORM;
+    elsewhere[0][3] += 1.0;
+    let (differing, differing_scope) = typed_fixture(true, true, Some(elsewhere), 30);
+    for (bytes, mut scope, expected, assumed) in [
+        (compact, Box::new(compact_scope), Some(PLACED), false),
+        (identity, Box::new(identity_scope), Some(PLACED), true),
+        (generic, Box::new(generic_scope), None, false),
+        (typed, Box::new(typed_scope), Some(REPEATED), false),
+        (unposed, Box::new(unposed_scope), Some(REPEATED), false),
+        (differing, Box::new(differing_scope), Some(REPEATED), false),
+    ] {
+        let (construction, _) = tail_form(&bytes, &scope).unwrap();
+        assert!(!construction.carrier_moved);
+        assert_eq!(construction.key_yields, expected.is_some());
+        assert_eq!(
+            construction
+                .occurrence_key
+                .as_ref()
+                .map(|key| key.value.as_str()),
+            expected
+        );
+        if let Some(key) = &construction.occurrence_key {
+            let at = usize::try_from(key.offset).unwrap();
+            let text = key
+                .value
+                .as_str()
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>();
+            assert_eq!(&bytes[at..at + text.len()], text);
+        }
+        if let DesignScopePayloadMut::ComponentInsert(slot) = scope.payload_mut() {
+            slot.construction = Some(construction);
+        }
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+        let loss = crate::design::decode::scopes::component_constructions::assumed_occurrence_key(
+            &bytes, &records, &scope,
+        )
+        .unwrap();
+        assert_eq!(
+            loss.map(|loss| loss.code),
+            assumed.then(|| F3dLossCode::FeatureComponentInsertKeyAssumed.kind())
+        );
     }
 }
 

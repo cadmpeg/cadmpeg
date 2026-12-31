@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sheet-metal features: base flange, edge flange and hem, with the bend and width forms they state.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::records::serde_column::SliceColumn;
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 
@@ -345,24 +347,24 @@ cadmpeg_core::named_optional_field!(
 /// A group record index with a representable recipe index three records later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u32", into = "u32")]
-pub struct DesignRecipeGroupIndex(u32);
+pub struct DesignRecipeGroupIndex(u32, u32);
 
 impl DesignRecipeGroupIndex {
     pub fn get(self) -> u32 {
         self.0
     }
     fn operand(self) -> u32 {
-        self.0 + 3
+        self.1
     }
 }
 
 impl TryFrom<u32> for DesignRecipeGroupIndex {
     type Error = String;
     fn try_from(value: u32) -> Result<Self, Self::Error> {
-        value
+        let operand = value
             .checked_add(3)
             .ok_or("group_record_index + 3 overflows")?;
-        Ok(Self(value))
+        Ok(Self(value, operand))
     }
 }
 
@@ -471,39 +473,12 @@ impl Serialize for FlangeOwnerColumn<'_> {
 
 impl Serialize for DesignEdgeFlangeOperation {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct BorrowedWire<'a> {
-            edge_wrapper_record_indices: FlangeEdgeColumn<'a, u32>,
-            edge_group_record_indices: FlangeEdgeColumn<'a, u32>,
-            edge_operand_record_indices: FlangeEdgeColumn<'a, u32>,
-            aggregate_group_record_index: u32,
-            aggregate_operand_record_indices: FlangeEdgeColumn<'a, u32>,
-            height_owner_record_index: u32,
-            height_extent: DesignEdgeFlangeHeightExtent,
-            angle_owner_record_index: u32,
-            width_mode: Option<DesignEdgeWidthMode>,
-            width_distance_owner_record_indices: FlangeOwnerColumn<'a>,
-            #[serde(skip_serializing_if = "SliceColumn::is_empty")]
-            width_distance_owner_record_indices_by_edge:
-                SliceColumn<'a, DesignFlangeEdgeWidth<[u32; 2]>, [u32; 2]>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            auxiliary_reference_record_indices: &'a Vec<u32>,
-            width_parameter_source: DesignEdgeFlangeWidthParameterSource,
-            settings_record_index: u32,
-            thickness_copy: f64,
-            thickness_copy_offset: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            resolved_bend_radius: Option<PositiveLength>,
-            reference_side_code: u32,
-            height_datum: DesignSheetMetalHeightDatum,
-            bend_position: DesignBendPosition,
-        }
         let shape = self.selection.shape();
         let per_edge = match shape {
             DesignEdgeFlangeShape::TwoSidesPerEdge { edges, .. } => edges.as_slice(),
             _ => &[],
         };
-        BorrowedWire {
+        DesignEdgeFlangeOperationSerdeRef {
             edge_wrapper_record_indices: FlangeEdgeColumn {
                 shape,
                 value: |edge| edge.wrapper,
@@ -579,38 +554,39 @@ impl DesignEdgeFlangeSelection {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(super) struct DesignEdgeFlangeOperationSerde {
-    pub(super) edge_wrapper_record_indices: Vec<u32>,
-    pub(super) edge_group_record_indices: Vec<u32>,
-    pub(super) edge_operand_record_indices: Vec<u32>,
-    pub(super) aggregate_group_record_index: u32,
-    pub(super) aggregate_operand_record_indices: Vec<u32>,
-    pub(super) height_owner_record_index: u32,
-    #[serde(default)]
-    pub(super) height_extent: DesignEdgeFlangeHeightExtent,
-    pub(super) angle_owner_record_index: u32,
-    #[serde(deserialize_with = "cadmpeg_core::absent_key::nullable")]
-    pub(super) width_mode: Option<DesignEdgeWidthMode>,
-    pub(super) width_distance_owner_record_indices: Vec<u32>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) width_distance_owner_record_indices_by_edge: Vec<[u32; 2]>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) auxiliary_reference_record_indices: Vec<u32>,
-    #[serde(default)]
-    pub(super) width_parameter_source: DesignEdgeFlangeWidthParameterSource,
-    pub(super) settings_record_index: u32,
-    pub(super) thickness_copy: f64,
-    pub(super) thickness_copy_offset: u64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_resolved_bend_radius"
-    )]
-    pub(super) resolved_bend_radius: Option<PositiveLength>,
-    pub(super) reference_side_code: u32,
-    pub(super) height_datum: DesignSheetMetalHeightDatum,
-    pub(super) bend_position: DesignBendPosition,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    pub(super) struct DesignEdgeFlangeOperationSerde;
+    #[derive(Serialize)]
+    struct DesignEdgeFlangeOperationSerdeRef<'a>;
+    {
+        pub(super) edge_wrapper_record_indices: Vec<u32> => FlangeEdgeColumn<'a, u32>,
+        pub(super) edge_group_record_indices: Vec<u32> => FlangeEdgeColumn<'a, u32>,
+        pub(super) edge_operand_record_indices: Vec<u32> => FlangeEdgeColumn<'a, u32>,
+        pub(super) aggregate_group_record_index: u32,
+        pub(super) aggregate_operand_record_indices: Vec<u32> => FlangeEdgeColumn<'a, u32>,
+        pub(super) height_owner_record_index: u32,
+        #[serde(default)]
+        pub(super) height_extent: DesignEdgeFlangeHeightExtent,
+        pub(super) angle_owner_record_index: u32,
+        #[serde(deserialize_with = "cadmpeg_core::absent_key::nullable")]
+        pub(super) width_mode: Option<DesignEdgeWidthMode>,
+        pub(super) width_distance_owner_record_indices: Vec<u32> => FlangeOwnerColumn<'a>,
+        #[serde(default, skip_serializing_if = "SliceColumn::is_empty")]
+        pub(super) width_distance_owner_record_indices_by_edge: Vec<[u32; 2]> => SliceColumn<'a, DesignFlangeEdgeWidth<[u32; 2]>, [u32; 2]>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub(super) auxiliary_reference_record_indices: Vec<u32> => &'a Vec<u32>,
+        #[serde(default)]
+        pub(super) width_parameter_source: DesignEdgeFlangeWidthParameterSource,
+        pub(super) settings_record_index: u32,
+        pub(super) thickness_copy: f64,
+        pub(super) thickness_copy_offset: u64,
+        #[serde(default, deserialize_with = "deserialize_resolved_bend_radius", skip_serializing_if = "Option::is_none")]
+        pub(super) resolved_bend_radius: Option<PositiveLength>,
+        pub(super) reference_side_code: u32,
+        pub(super) height_datum: DesignSheetMetalHeightDatum,
+        pub(super) bend_position: DesignBendPosition,
+    }
 }
 
 impl TryFrom<DesignEdgeFlangeOperationSerde> for DesignEdgeFlangeOperation {
@@ -649,67 +625,6 @@ impl TryFrom<DesignEdgeFlangeOperationSerde> for DesignEdgeFlangeOperation {
             height_datum: wire.height_datum,
             bend_position: wire.bend_position,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignEdgeFlangeOperation> for DesignEdgeFlangeOperationSerde {
-    fn from(operation: DesignEdgeFlangeOperation) -> Self {
-        let width_mode = Some(operation.selection.shape().mode());
-        let width_distance_owner_record_indices = operation
-            .selection
-            .shape()
-            .owner_indices()
-            .copied()
-            .collect();
-        let width_distance_owner_record_indices_by_edge = match operation.selection.shape() {
-            DesignEdgeFlangeShape::TwoSidesPerEdge { edges, .. } => {
-                edges.iter().map(|row| row.owners).collect()
-            }
-            _ => Vec::new(),
-        };
-        Self {
-            edge_wrapper_record_indices: operation
-                .selection
-                .shape()
-                .edges()
-                .map(|edge| edge.wrapper)
-                .collect(),
-            edge_group_record_indices: operation
-                .selection
-                .shape()
-                .edges()
-                .map(|edge| edge.group_record_index.get())
-                .collect(),
-            edge_operand_record_indices: operation
-                .selection
-                .shape()
-                .edges()
-                .map(DesignEdgeFlangeEdge::operand_record_index)
-                .collect(),
-            aggregate_group_record_index: operation.selection.aggregate_group_record_index(),
-            aggregate_operand_record_indices: operation
-                .selection
-                .shape()
-                .edges()
-                .map(|edge| edge.aggregate_operand_record_index)
-                .collect(),
-            height_owner_record_index: operation.height_owner_record_index,
-            height_extent: operation.selection.shape().height(),
-            angle_owner_record_index: operation.angle_owner_record_index,
-            width_mode,
-            width_distance_owner_record_indices,
-            width_distance_owner_record_indices_by_edge,
-            auxiliary_reference_record_indices: operation.auxiliary_reference_record_indices,
-            width_parameter_source: operation.selection.shape().source(),
-            settings_record_index: operation.settings_record_index,
-            thickness_copy: operation.thickness_copy.get(),
-            thickness_copy_offset: operation.thickness_copy_offset,
-            resolved_bend_radius: operation.resolved_bend_radius,
-            reference_side_code: 4,
-            height_datum: operation.height_datum,
-            bend_position: operation.bend_position,
-        }
     }
 }
 

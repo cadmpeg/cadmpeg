@@ -1,8 +1,8 @@
 # cadmpeg-codec-ironcad
 
-`cadmpeg-codec-ironcad` decodes IronCAD scene files (`.ics`) into [`cadmpeg-ir`][ir] (read-only).
+`cadmpeg-codec-ironcad` decodes IronCAD scene files (`.ics`) and inspects IronCAD 2D drawing files (`.icd`) into [`cadmpeg-ir`][ir] (read-only).
 
-The codec detects IronCAD `.ics` compound containers, enumerates streams, inflates framed payloads, extracts ACIS and Parasolid kernel records from `Brep Data`, decodes part bodies into neutral B-rep topology and geometry, places parts into the scene as product occurrences, and states the shapes of each part as a feature history.
+The codec detects IronCAD `.ics` and `.icd` compound containers, enumerates streams, inflates framed payloads, extracts ACIS and Parasolid kernel records from `Brep Data`, decodes part bodies into neutral B-rep topology and geometry, places parts into the scene as product occurrences, and states the shapes of each part as a feature history. For `.icd` 2D drawings, it extracts container summaries, OLE2 document/summary metadata, previews, and sheet/view/referenced-scene metadata while recording explicit typed losses for unmodeled 2D drawing sheets, views, dimensions, and annotations.
 
 <!-- generated: capability ironcad -->
 

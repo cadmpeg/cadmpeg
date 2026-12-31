@@ -193,7 +193,7 @@ fn general_harmonic_pcurves_evaluate_their_vector_coefficients() {
             &harmonic,
             angle
         )
-        .map(crate::units::FinitePoint2::get),
+        .map(crate::scalar::FinitePoint2::get),
         Ok(Point2::new(
             2.0 + 4.0 * angle.portable_cos() + 2.0 * angle.portable_sin(),
             3.0 - angle.portable_cos() + 5.0 * angle.portable_sin(),
@@ -206,7 +206,7 @@ fn general_harmonic_pcurves_evaluate_their_vector_coefficients() {
             &hyperbolic,
             parameter
         )
-        .map(crate::units::FinitePoint2::get),
+        .map(crate::scalar::FinitePoint2::get),
         Ok(Point2::new(
             -3.0 + 2.5 * parameter.portable_cosh() + 1.5 * parameter.portable_sinh(),
             7.0 - 4.0 * parameter.portable_cosh() + 0.75 * parameter.portable_sinh(),
@@ -240,7 +240,7 @@ fn transformed_pcurves_apply_the_map_to_all_differential_orders() {
                 &geometry,
                 2.0
             )
-            .map(crate::units::FinitePoint2::get),
+            .map(crate::scalar::FinitePoint2::get),
             Ok(Point2::new(2.0, 26.0))
         );
         assert_eq!(
@@ -249,7 +249,7 @@ fn transformed_pcurves_apply_the_map_to_all_differential_orders() {
                 &geometry,
                 2.0
             )
-            .map(crate::units::FinitePoint2::get),
+            .map(crate::scalar::FinitePoint2::get),
             Ok(Point2::new(-2.0, 4.0))
         );
         let differential = pcurve_uv_differential(
@@ -262,7 +262,7 @@ fn transformed_pcurves_apply_the_map_to_all_differential_orders() {
         assert_eq!(
             differential
                 .acceleration
-                .map(crate::units::FinitePoint2::get),
+                .map(crate::scalar::FinitePoint2::get),
             Some(Point2::new(0.0, 2.0))
         );
     });
@@ -312,7 +312,7 @@ fn signed_offset_pcurves_use_the_exact_left_normal() {
             &circle,
             0.0
         )
-        .map(crate::units::FinitePoint2::get),
+        .map(crate::scalar::FinitePoint2::get),
         Ok(Point2::new(3.0, 0.0))
     );
     assert_eq!(
@@ -321,7 +321,7 @@ fn signed_offset_pcurves_use_the_exact_left_normal() {
             &line,
             0.5
         )
-        .map(crate::units::FinitePoint2::get),
+        .map(crate::scalar::FinitePoint2::get),
         Ok(Point2::new(3.0, 4.0))
     );
     assert_eq!(
@@ -330,7 +330,7 @@ fn signed_offset_pcurves_use_the_exact_left_normal() {
             &circle,
             0.0
         )
-        .map(crate::units::FinitePoint2::get),
+        .map(crate::scalar::FinitePoint2::get),
         Ok(Point2::new(0.0, 3.0))
     );
 
@@ -419,7 +419,7 @@ fn evaluation_extrapolates_past_a_declared_domain_for_every_carrier() {
             &nurbs,
             0.5
         )
-        .map(crate::units::FinitePoint2::get),
+        .map(crate::scalar::FinitePoint2::get),
         Ok(Point2::new(0.5, 1.0))
     );
     assert_eq!(
@@ -428,7 +428,7 @@ fn evaluation_extrapolates_past_a_declared_domain_for_every_carrier() {
             &nurbs,
             2.0
         )
-        .map(crate::units::FinitePoint2::get),
+        .map(crate::scalar::FinitePoint2::get),
         Ok(Point2::new(2.0, 4.0))
     );
     assert_eq!(
@@ -437,7 +437,7 @@ fn evaluation_extrapolates_past_a_declared_domain_for_every_carrier() {
             &nurbs,
             -1.0
         )
-        .map(crate::units::FinitePoint2::get),
+        .map(crate::scalar::FinitePoint2::get),
         Ok(Point2::new(-1.0, -2.0))
     );
     assert_eq!(
@@ -446,7 +446,7 @@ fn evaluation_extrapolates_past_a_declared_domain_for_every_carrier() {
             &nurbs,
             2.0
         )
-        .map(crate::units::FinitePoint2::get),
+        .map(crate::scalar::FinitePoint2::get),
         Ok(Point2::new(1.0, 2.0))
     );
 
@@ -512,7 +512,7 @@ fn an_offset_pcurve_whose_point_overflows_reports_the_non_finite_point() {
             &offset(f64::MAX),
             0.0
         )
-        .map(crate::units::FinitePoint2::get),
+        .map(crate::scalar::FinitePoint2::get),
         Ok(Point2::new(0.0, 0.0))
     );
     assert_eq!(
@@ -521,7 +521,7 @@ fn an_offset_pcurve_whose_point_overflows_reports_the_non_finite_point() {
             &offset(f64::MAX),
             0.0
         )
-        .map(crate::units::FinitePoint2::get),
+        .map(crate::scalar::FinitePoint2::get),
         Ok(Point2::new(0.0, 1.0))
     );
 }
@@ -631,7 +631,7 @@ fn deeply_nested_pcurves_evaluate_on_a_small_stack_and_keep_the_depth_limit() {
 fn a_nurbs_pcurve_point_alone_is_the_full_evaluations_point() {
     use crate::eval::admission::EvaluationAdmission;
     use crate::geometry::pcurve::{PcurveNurbs, TrimmedPcurve};
-    use crate::units::FinitePoint2;
+    use crate::scalar::FinitePoint2;
     use cadmpeg_core::decode::DecodePolicy;
 
     let nurbs = |degree, knots: Vec<f64>, points: Vec<Point2>, weights: Option<Vec<f64>>| {
@@ -776,7 +776,7 @@ fn a_fused_point_and_tangent_are_the_separate_evaluations() {
     use crate::eval::admission::EvaluationAdmission;
     use crate::eval::pcurve_point_and_tangent;
     use crate::geometry::pcurve::{OffsetPcurve, PcurveNurbs, PlacedPcurve, TrimmedPcurve};
-    use crate::units::FinitePoint2;
+    use crate::scalar::FinitePoint2;
     use cadmpeg_core::decode::WorkBudget;
 
     let nurbs = |degree, knots: Vec<f64>, points: Vec<Point2>, weights: Option<Vec<f64>>| {

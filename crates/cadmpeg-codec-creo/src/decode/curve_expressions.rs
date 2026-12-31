@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Curve-from-equation feature transfer and assignment parameters.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::graph::cycles;
@@ -39,9 +41,9 @@ const EPS_HELIX_UV_ORTHO: f64 = 1.0e-9;
 fn curve_expression_frame(
     record: &crate::curve::CurveExpressionRecord,
 ) -> Option<([Vector3; 3], Point3)> {
-    let slots = record.local_system.as_ref()?.explicit_slots?.get();
-    let u = Vector3::new(slots[0], slots[1], slots[2]);
-    let v = Vector3::new(slots[6], slots[7], slots[8]);
+    let [u, middle, v, origin] =
+        crate::vecmath::local_system_lanes(record.local_system.as_ref()?.explicit_slots?.get());
+    let [u, v] = [u, v].map(Vector3::from);
     let u_norm = u.norm();
     let v_norm = v.norm();
     let scale = u_norm.max(v_norm).max(1.0);
@@ -50,8 +52,8 @@ fn curve_expression_frame(
         || u_norm <= EPS_HELIX_BASIS_LENGTH
         || v_norm <= EPS_HELIX_BASIS_LENGTH
         || (u_norm - v_norm).abs() > EPS_HELIX_UV_EQUAL * scale
-        || (u.x * v.x + u.y * v.y + u.z * v.z).abs() > EPS_HELIX_UV_ORTHO * u_norm * v_norm
-        || slots[3..6]
+        || crate::vecmath::dot(u.into(), v.into()).abs() > EPS_HELIX_UV_ORTHO * u_norm * v_norm
+        || middle
             .iter()
             .any(|value| value.abs() > EPS_HELIX_BASIS_ORIGIN)
     {
@@ -59,12 +61,8 @@ fn curve_expression_frame(
     }
     let u = Vector3::new(u.x / u_norm, u.y / u_norm, u.z / u_norm);
     let v = Vector3::new(v.x / v_norm, v.y / v_norm, v.z / v_norm);
-    let axis = Vector3::new(
-        u.y * v.z - u.z * v.y,
-        u.z * v.x - u.x * v.z,
-        u.x * v.y - u.y * v.x,
-    );
-    Some(([u, v, axis], Point3::new(slots[9], slots[10], slots[11])))
+    let axis = Vector3::from(crate::vecmath::cross(u.into(), v.into()));
+    Some(([u, v, axis], Point3::from(origin)))
 }
 
 fn curve_expression_helix_definition(
@@ -135,12 +133,12 @@ fn curve_expression_helix_operation(
     let pitch = helix_payload.pitch();
     let axis = helix_payload.axis();
 
-    let axial_pitch = pitch.x * axis.x + pitch.y * axis.y + pitch.z * axis.z;
+    let axial_pitch = crate::vecmath::dot(pitch.get().into(), axis.get().into());
     Some(Operation::Helix(Helix {
         axis: HelixAxis::Placed {
             origin: *helix_payload.center(),
-            direction: cadmpeg_ir::units::NonzeroVector3::new(axis.get())?,
-            reference: cadmpeg_ir::units::NonzeroVector3::new(reference)?,
+            direction: cadmpeg_ir::scalar::NonzeroVector3::new(axis.get())?,
+            reference: cadmpeg_ir::scalar::NonzeroVector3::new(reference)?,
             radius: helix.radius,
             pitch: cadmpeg_ir::scalar::NonZeroLength::new(axial_pitch)?,
         },
@@ -182,7 +180,7 @@ fn curve_expression_parameter_names(
             .iter()
             .filter_map(|assignment| Some(assignment.parameter_target()?.0.to_ascii_lowercase())),
     );
-    let mut occurrences = BTreeMap::new();
+    let mut occurrences = BTreeMap::<String, usize>::new();
     let mut names = Vec::new();
     for assignment in assignments {
         let name = if let Some((name, _)) = assignment.parameter_target() {
@@ -192,29 +190,44 @@ fn curve_expression_parameter_names(
                 Some(name.to_owned())
             } else {
                 let occurrence = match occurrences.entry(key) {
-                    std::collections::btree_map::Entry::Vacant(entry) => entry.insert(0usize),
+                    std::collections::btree_map::Entry::Vacant(entry) => entry.insert(0_usize),
                     std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
                 };
-                *occurrence += 1;
+                *occurrence = occurrence.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Creo curve expression parameter occurrence overflows")
+                })?;
                 let mut output = name.to_owned();
-                let mut digits = [0u8; 20];
+                let mut digits = [0_u8; 20];
                 let mut value = *occurrence;
-                let mut width = 0;
+                let mut width = 0_usize;
                 loop {
-                    digits[width] = u8::try_from(value % 10).map_err(|_| {
+                    let digit = value
+                        .checked_rem(10)
+                        .ok_or_else(|| CodecError::malformed("Creo occurrence digit rem failed"))?;
+                    let slot = digits.get_mut(width).ok_or_else(|| {
+                        CodecError::malformed("Creo occurrence decimal width exceeds buffer")
+                    })?;
+                    *slot = u8::try_from(digit).map_err(|_| {
                         cadmpeg_core::CodecError::malformed(
                             "Creo occurrence decimal digit exceeds u8",
                         )
                     })?;
-                    width += 1;
-                    value /= 10;
+                    width = width.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("Creo occurrence decimal width overflows")
+                    })?;
+                    value = value
+                        .checked_div(10)
+                        .ok_or_else(|| CodecError::malformed("Creo occurrence digit div failed"))?;
                     if value == 0 {
                         break;
                     }
                 }
                 output.push('#');
                 for &digit in digits[..width].iter().rev() {
-                    output.push(char::from(b'0' + digit));
+                    let ascii = b'0'.checked_add(digit).ok_or_else(|| {
+                        CodecError::malformed("Creo occurrence ASCII digit overflows u8")
+                    })?;
+                    output.push(char::from(ascii));
                 }
                 Some(output)
             }
@@ -335,7 +348,7 @@ pub(super) fn transfer_curve_expression_features(
     dimension_parameters: &BTreeMap<String, ParameterId>,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
-    let mut transferred_parameter_count = 0;
+    let mut transferred_parameter_count = 0_usize;
     for record in scan
         .curves
         .expressions
@@ -423,8 +436,11 @@ pub(super) fn transfer_curve_expression_features(
                 },
                 dependencies,
                 native_ref: curve_expression_record_id(record),
-            })?;
-            transferred_parameter_count += 1;
+            });
+            transferred_parameter_count =
+                transferred_parameter_count.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Creo transferred parameter count overflows")
+                })?;
         }
         let helix = crate::curve::expression_helix(ctx, record)?;
         let frame = curve_expression_frame(record);
@@ -472,7 +488,7 @@ pub(super) fn transfer_curve_expression_features(
                     CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
                 ),
             )?;
-            source_carriers.admit_procedural_curve(
+            source_carriers.admit_procedural(
                 ir,
                 &curve_id,
                 ProceduralCurve::new(procedural_id, procedural_definition),
@@ -512,7 +528,7 @@ pub(super) fn transfer_curve_expression_features(
         source_carriers.admit_feature(FeatureRecord {
             native_ref: Some(curve_expression_record_id(record)),
             ..FeatureRecord::new(feature_id, operation)
-        })?;
+        });
     }
     Ok(transferred_parameter_count)
 }

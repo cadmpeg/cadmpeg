@@ -12,6 +12,7 @@ use super::treatment_candidates::shared_support_edges;
 use crate::design::edge_resolve::group_edges::{
     GroupEdges, Treatment, TreatmentSet, TreatmentSize,
 };
+use crate::design::scope_histories::HistoryDraft;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -426,7 +427,7 @@ fn transition_blends(
                 )
             }
         };
-        if !rows.deleted.contains(&edge) || !replaced.insert(edge) {
+        if !take_deleted_edge(edge, &rows.deleted, &mut replaced) {
             return None;
         }
         blends.push(Blend {
@@ -494,6 +495,14 @@ pub(super) fn agrees(edges: &GroupEdges, previous_state_id: i64, slots: &[i64]) 
         }
         GroupEdges::Current(_) => false,
     }
+}
+
+pub(super) fn take_deleted_edge(
+    edge: i64,
+    deleted: &FastSet<i64>,
+    replaced: &mut FastSet<i64>,
+) -> bool {
+    deleted.contains(&edge) && replaced.insert(edge)
 }
 
 pub(super) fn replaceable<'a>(
@@ -737,7 +746,7 @@ pub(crate) struct TreatmentBlendBindings {
 pub(crate) fn bind_treatment_edges(
     treatments: &mut [Treatment<'_>],
     histories: &mut [AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> TreatmentBlendBindings {
     let partial_groups = treatments
         .iter()
@@ -755,7 +764,7 @@ pub(crate) fn bind_treatment_edges(
         .map(|treatment| {
             super::face_selections::scope_selection_state(
                 treatment.scope,
-                scope_histories,
+                scope_histories.of(&treatment.scope.id),
                 histories,
                 |_, _| false,
             )
@@ -768,7 +777,7 @@ pub(crate) fn bind_treatment_edges(
             if state.is_none() {
                 super::face_selections::unbound_selection_candidates(
                     treatment.scope,
-                    scope_histories,
+                    scope_histories.of(&treatment.scope.id),
                     histories,
                 )
             } else {
@@ -947,7 +956,7 @@ pub(crate) fn bind_treatment_edges(
                     candidates.len(),
                     if covering_only == 1 { "history" } else { "histories" },
                 ),
-            }));
+            }).with_entity(treatment.feature.as_str()));
             if let Some(history) = histories.get(*history) {
                 inferred_scope_histories.push((treatment.scope.id.clone(), history.id.clone()));
             }

@@ -178,9 +178,9 @@ fn a_full_turn_wire_is_a_closed_edge_without_vertices() {
             curve_id.clone(),
             CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                 cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+                    cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
                         .expect("finite"),
-                    cadmpeg_ir::units::OrthonormalFrame3::new(
+                    cadmpeg_ir::scalar::OrthonormalFrame3::new(
                         Vector3::new(0.0, 0.0, 1.0),
                         Vector3::new(1.0, 0.0, 0.0),
                     )
@@ -246,9 +246,12 @@ fn rejected_later_wire_leaves_all_topology_arenas_unchanged() {
 fn consolidated_line_profile_retains_its_stored_wire_interval() {
     let mut ir = CadIr::empty();
     let bytes = crate::test_support::test_b2::b2_line_profile_stream();
-    let profiles =
-        consolidated_line_profiles(&bytes, &crate::wire::records::consolidated_records(&bytes))
-            .expect("compute the consolidated line profiles");
+    let profiles = consolidated_line_profiles(
+        &bytes,
+        &crate::wire::records::consolidated_records(&bytes),
+        &mut crate::nurbs::LaneRefusals::new(),
+    )
+    .expect("compute the consolidated line profiles");
     let wires = profiles
         .iter()
         .map(|profile| (profile.curve.id.clone(), profile.range, profile.pos))
@@ -273,7 +276,7 @@ fn consolidated_line_profile_retains_its_stored_wire_interval() {
     assert_eq!(
         ir.geometry.edges[0]
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([-4.0, 9.0])
     );
     let expected_start = Point3::new(1.0, -0.4, -0.2);

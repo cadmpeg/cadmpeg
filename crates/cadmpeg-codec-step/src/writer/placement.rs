@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::value_unwritable;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::declared_measures::{DeclaredMeasure, DeclaredTarget};
 use cadmpeg_ir::geometry::placement::image::Linear;
 use cadmpeg_ir::report::loss::LossNote;
@@ -57,7 +57,7 @@ pub(crate) fn placed_bodies<'ir>(
             ))
         }));
     }
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "STEP",
         "drops the tolerance of these records, which the scale of their body moves out of the \
          finite range",

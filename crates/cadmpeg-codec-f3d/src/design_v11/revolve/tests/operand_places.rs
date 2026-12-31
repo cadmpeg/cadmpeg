@@ -46,7 +46,7 @@ fn places(group: u32, source: DesignOccurrencePlace) -> DesignProfilePlaces {
     }
 }
 
-fn of_root_sketch(z: f64) -> Document {
+pub(super) fn of_root_sketch(z: f64) -> Document {
     let mut document = Document::new([revolution(&turn())])
         .groups(groups())
         .entities([axis_selection()])
@@ -190,4 +190,87 @@ fn a_target_in_a_component_that_moved_is_charged_beside_the_placement() {
     let stated = document.stated();
     assert!(option(&stated).is_some());
     assert!(stated.lost(STORED) && stated.lost(HOLDER));
+}
+
+/// [`of_root_sketch`] as a member of an archive.
+fn of_member(z: f64) -> Document {
+    let mut document = of_root_sketch(z).in_archive();
+    let sketch = add_sketch(&mut document);
+    document
+        .sketch_components
+        .insert(sketch.clone(), crate::tree::file_root_id());
+    document.records.design_parameter_scopes[0]
+        .swept_selection
+        .as_mut()
+        .unwrap()
+        .profile = Some(DesignSelectedProfile::Sketch(sketch));
+    document
+}
+
+#[test]
+fn a_revolution_of_an_archive_member_places_the_profile_and_the_axis() {
+    for z in [10.0, 30.0] {
+        let stated = of_member(z).stated();
+        assert_eq!(contexts(&stated), [None, None], "{z}");
+        let Some(NativeOption::Frame(frame)) = option(&stated) else {
+            panic!("a frame: {:?}", option(&stated))
+        };
+        assert_eq!(frame.origin.get(), Point3::new(0.0, 0.0, -10.0));
+        assert!(stated.lost(STORED) && !stated.lost(HOLDER), "{z}");
+    }
+}
+
+#[test]
+fn a_member_revolution_that_states_its_component_keeps_the_placement_only_where_it_moved() {
+    for (z, moved) in [(10.0, false), (30.0, true)] {
+        let stated = of_member(z).stating_component().stated();
+        assert_eq!(option(&stated).is_some(), moved, "{z}");
+        assert_eq!(stated.lost(STORED), moved, "{z}");
+        assert!(contexts(&stated).iter().all(|held| held.is_some() == moved));
+        assert!(!stated.lost(HOLDER), "{z}: {:?}", stated.losses);
+    }
+}
+
+#[test]
+fn a_target_of_a_member_revolution_that_states_its_component_is_charged_in_another_frame() {
+    for (source, charged) in [(0.0, true), (1.0, false)] {
+        let mut document = of_member(10.0).stating_component();
+        document.records.design_parameter_scopes[0]
+            .operand_places
+            .push(places(120, place(&[], source)));
+        let stated = document.stated();
+        assert_eq!(
+            stated.lost(HOLDER),
+            charged,
+            "{source}: {:?}",
+            stated.losses
+        );
+    }
+}
+
+#[test]
+fn a_member_operand_that_no_placement_covers_is_charged() {
+    let target: Change = |document| {
+        document.records.design_parameter_scopes[0]
+            .operand_places
+            .push(places(120, place(&[], 0.5)));
+    };
+    let target_in_the_same_frame: Change = |document| {
+        document.records.design_parameter_scopes[0]
+            .operand_places
+            .push(places(120, place(&[], 0.0)));
+    };
+    let unread: Change = |document| document.member_owner = None;
+    for change in [target, target_in_the_same_frame, unread] {
+        let mut document = of_member(10.0);
+        change(&mut document);
+        let stated = document.stated();
+        assert!(option(&stated).is_some());
+        assert!(stated.lost(HOLDER), "{:?}", stated.losses);
+    }
+    let mut document = of_member(10.0);
+    document.records.design_parameter_scopes[0]
+        .operand_places
+        .truncate(1);
+    assert_charged_alone(&document.stated(), true);
 }

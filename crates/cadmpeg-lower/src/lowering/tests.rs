@@ -25,6 +25,7 @@ fn design() -> CadIr {
             FeatureOperation::Native {
                 kind: CodecName::new(&cadmpeg_ir::codec_id!("test"), "step").unwrap(),
                 marker: None,
+                geometry: None,
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
             },

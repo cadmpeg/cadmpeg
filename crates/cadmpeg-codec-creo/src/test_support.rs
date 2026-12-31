@@ -4,9 +4,12 @@
 //! Helpers hand-build `.prt` byte images. They construct raw bytes only;
 //! decode and owner tests own the assertions.
 
+pub(crate) mod appearance;
+pub(crate) mod datum_steps;
 pub(crate) mod general_tolerance;
 pub(crate) mod legacy_assembly;
 pub(crate) mod revolved_rows;
+pub(crate) mod ruled_rows;
 pub(crate) mod spline_rows;
 pub(crate) mod test_design;
 
@@ -52,7 +55,7 @@ use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::Exactness;
 use std::num::NonZeroU32;
 
@@ -155,8 +158,10 @@ pub(crate) fn visibgeom_payload(srf: u8, crv: u8) -> Vec<u8> {
     p.extend_from_slice(b"srf_array\0");
     p.extend_from_slice(&[0xf8, srf]);
     p.extend_from_slice(&[0xe0, 0x22, b'p', 0]);
-    p.extend_from_slice(b"crv_array\0");
-    p.extend_from_slice(&[0xf3, 0xf8, crv]);
+    if crv != 0 {
+        p.extend_from_slice(b"crv_array\0");
+        p.extend_from_slice(&[0xf3, 0xf8, crv]);
+    }
     p
 }
 
@@ -204,7 +209,6 @@ pub(crate) fn legacy_persistence(data: &[u8]) -> Persistence {
 pub(crate) fn segment_table(segments: Vec<FeatureSegment>) -> FeatureSegmentTable {
     FeatureSegmentTable {
         declared_count: u32::try_from(segments.len()).expect("segment count"),
-        has_elided_prototype: false,
         entity_ref: None,
         rows: segments.into_iter().map(SegmentRow::Ordinary).collect(),
         offset: 0,
@@ -214,7 +218,6 @@ pub(crate) fn segment_table(segments: Vec<FeatureSegment>) -> FeatureSegmentTabl
 pub(crate) fn order_table(rows: Vec<FeatureOrderRow>) -> FeatureOrderTable {
     FeatureOrderTable {
         declared_count: u32::try_from(rows.len()).expect("order row count"),
-        has_prototype: false,
         entity_ref: None,
         rows,
         offset: 0,
@@ -393,6 +396,7 @@ pub(crate) fn feature_segment(
     offset: usize,
 ) -> FeatureSegment {
     FeatureSegment {
+        construction: false,
         kind,
         directions: [None; 3],
         center_id: None,
@@ -525,7 +529,6 @@ pub(crate) fn trimmed_line_definition(
     FeatureDefinition {
         segments: Some(FeatureSegmentTable {
             declared_count: 2,
-            has_elided_prototype: false,
             entity_ref: None,
             rows: std::iter::once(SegmentRow::Ordinary(segment.clone())).collect(),
             offset: 0,
@@ -640,7 +643,7 @@ pub(crate) fn diameter_relation_table(
             operands: Vec::new(),
             operand_vectors: Some(operand_vectors),
             sign: 1,
-            dimension_id: 0,
+            dimension_id: Some(0),
             relation_type,
             body: Vec::new(),
             offset: 0,
@@ -1097,16 +1100,7 @@ pub(crate) fn closed_loop(
     face_id: Option<std::num::NonZeroU32>,
     half_edges: Vec<crate::topology::HalfEdgeId>,
 ) -> crate::topology::Loop {
-    let graph = half_edges
-        .iter()
-        .zip(half_edges.iter().cycle().skip(1))
-        .map(|(id, next)| crate::topology::HalfEdge {
-            id: *id,
-            face_id,
-            next: Some(*next),
-        })
-        .collect::<Vec<_>>();
-    { crate::topology::Loop::new(face_id, half_edges, &graph) }.expect("ring admission")
+    crate::topology::Loop::from_test_ring(face_id, half_edges).expect("ring admission")
 }
 
 pub(crate) fn empty_container_scan() -> crate::container::ContainerScan<'static> {

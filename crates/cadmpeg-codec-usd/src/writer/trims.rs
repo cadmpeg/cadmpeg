@@ -53,7 +53,7 @@ pub(super) fn trim_loops(
             let edge_range = edge
                 .carrier
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get);
+                .map(cadmpeg_ir::scalar::FiniteVector::get);
             let [use_] = coedge.pcurves.as_slice() else {
                 return None;
             };
@@ -79,7 +79,7 @@ pub(super) fn trim_loops(
     Some(loops)
 }
 
-impl Writer<'_, '_> {
+impl Writer<'_> {
     pub(super) fn trim_attributes(&mut self, loops: &[Vec<Nurbs<2>>]) {
         let mut counts = Vec::new();
         let mut orders = Vec::new();

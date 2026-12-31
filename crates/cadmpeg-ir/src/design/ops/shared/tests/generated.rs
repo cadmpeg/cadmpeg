@@ -2,17 +2,14 @@
 //! Samples whose picks are generated entities, for the assembly, body, and
 //! dress-up operation tests.
 
-use std::collections::BTreeMap;
-
 use super::fixtures::{named, point, text};
 use crate::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, ConstructionKind, FrameAxis, FrameValue,
-    InputReference, InputRole, PlaneValue, Relation, Subject,
+    kinds, AxisValue, Construction, ConstructionKind, FrameAxis, FrameValue, PlaneValue,
 };
 use crate::design::names::{NameKind, TopoName};
 use crate::design::ops::shared::{InstanceOrientation, PathReference};
 use crate::design::selection::{MemberOrder, PickTarget, Picked, Selection};
-use crate::units::UnitVector3;
+use crate::scalar::UnitVector3;
 
 fn picked(kind: NameKind, key: u32) -> Picked {
     Picked::new(PickTarget::Entity(TopoName::Generated {
@@ -36,21 +33,12 @@ pub(in crate::design::ops) fn construction<K: ConstructionKind>(
     input: NameKind,
     resolved: Option<K::Value>,
 ) -> Construction<K> {
-    Construction {
-        inputs: vec![ConstructionInput {
-            role: Some(InputRole {
-                subject: Subject::Whole,
-                relation: Relation::Coincident,
-            }),
-            reference: Some(InputReference::Picks(named(picked(input, 90)))),
-            ..ConstructionInput::new()
-        }],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
+    Construction::new(
+        vec![crate::test_support::design::coincident_input(named(
+            picked(input, 90),
+        ))],
         resolved,
-        resolved_in: BTreeMap::new(),
-    }
+    )
 }
 
 pub(in crate::design::ops) fn point_construction(input: NameKind) -> Construction<kinds::Point> {

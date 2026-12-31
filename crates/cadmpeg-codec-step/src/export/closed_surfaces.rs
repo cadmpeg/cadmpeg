@@ -44,9 +44,10 @@ impl Builder<'_> {
                 return Ok(None);
             }
         }
-        let revolved = super::sphere_frame::revolved_sphere(&self.tables, face)
-            .and_then(Result::ok)
-            .map(|sphere| SolvedSurfaceGeometry::Sphere(sphere.sphere));
+        let revolved = match self.tables.revolved_spheres.get(face.id.as_str()) {
+            Some(Ok(sphere)) => Some(SolvedSurfaceGeometry::Sphere(sphere.sphere)),
+            Some(Err(_)) | None => None,
+        };
         let Some(surface) = revolved.as_ref().or_else(|| {
             self.surfaces
                 .get(face.surface.as_str())

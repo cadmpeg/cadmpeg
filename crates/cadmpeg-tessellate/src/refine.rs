@@ -7,6 +7,8 @@
 //! is worse or every edge is a face boundary. Boundary edges never split, so
 //! the faces on both sides of an edge keep the same boundary points.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::portable::Portable;
 use std::collections::{HashMap, VecDeque};
@@ -56,7 +58,12 @@ impl Side {
         usize::try_from(self.0 & 3).unwrap_or_default()
     }
     fn next(self) -> Self {
-        Self((self.0 & !3) | (((self.0 & 3) + 1) % 3))
+        let slot: u32 = match self.0 & 3 {
+            0 => 1,
+            1 => 2,
+            _ => 0,
+        };
+        Self((self.0 & !3) | slot)
     }
     fn prev(self) -> Self {
         self.next().next()
@@ -105,11 +112,36 @@ impl Tri {
     }
 
     fn fixed(self, k: usize) -> bool {
-        self.fixed & (1 << k) != 0 || self.adj[k] == NON_MANIFOLD
+        self.fixed & bit(k) != 0 || self.adj[k] == NON_MANIFOLD
     }
 
     fn twin(self, k: usize) -> Option<Side> {
         (self.adj[k] < NON_MANIFOLD).then_some(Side(self.adj[k]))
+    }
+}
+
+const fn bit(k: usize) -> u8 {
+    match k {
+        0 => 1,
+        1 => 2,
+        2 => 4,
+        _ => 0,
+    }
+}
+
+const fn next_slot(k: usize) -> usize {
+    match k {
+        0 => 1,
+        1 => 2,
+        _ => 0,
+    }
+}
+
+const fn prev_slot(k: usize) -> usize {
+    match k {
+        0 => 2,
+        1 => 0,
+        _ => 1,
     }
 }
 
@@ -129,7 +161,7 @@ pub(crate) fn adjacency(
         for (from, to) in [(a, b), (b, c), (c, a)] {
             let k = side.slot();
             if fixed[from] == Some(to) || fixed[to] == Some(from) {
-                tri.fixed |= 1 << k;
+                tri.fixed |= bit(k);
             }
             let first = *sides.entry(key(from, to)).or_insert(side);
             if first != side {
@@ -294,7 +326,7 @@ impl Mesh {
             let mut missing = 0_u8;
             if !short {
                 for (k, (from, to)) in sides.into_iter().enumerate() {
-                    if tri.fixed(k) || tri.passed & (1 << k) != 0 {
+                    if tri.fixed(k) || tri.passed & bit(k) != 0 {
                         continue;
                     }
                     if turned(from, to)
@@ -304,11 +336,11 @@ impl Mesh {
                                 dist_sq(point, mid3(self.points[from], self.points[to])) > limit_sq
                             })
                     {
-                        missing |= 1 << k;
+                        missing |= bit(k);
                     } else {
-                        self.triangles[at].passed |= 1 << k;
+                        self.triangles[at].passed |= bit(k);
                         if let Some(twin) = tri.twin(k) {
-                            self.triangles[twin.at()].passed |= 1 << twin.slot();
+                            self.triangles[twin.at()].passed |= bit(twin.slot());
                         }
                     }
                 }
@@ -334,7 +366,7 @@ impl Mesh {
                 let Some(k) = self.pole_diameter(tri) else {
                     continue;
                 };
-                missing = 1 << k;
+                missing = bit(k);
             } else if !self.stretched() {
                 missing = 0;
             }
@@ -346,7 +378,7 @@ impl Mesh {
                 continue;
             }
             let longest = (0..3)
-                .filter(|&k| !tri.fixed(k) && (missing == 0 || missing & (1 << k) != 0))
+                .filter(|&k| !tri.fixed(k) && (missing == 0 || missing & bit(k) != 0))
                 .max_by(|&i, &j| {
                     let (first_side, second_side) = (sides[i], sides[j]);
                     if self.stretched() {
@@ -380,7 +412,7 @@ impl Mesh {
     fn pole_diameter(&self, tri: Tri) -> Option<usize> {
         let v = tri.corners();
         (0..3).find(|&k| {
-            let [a, b, c] = [v[k], v[(k + 1) % 3], v[(k + 2) % 3]];
+            let [a, b, c] = [v[k], v[next_slot(k)], v[prev_slot(k)]];
             !tri.fixed(k)
                 && self.scales[c][0] <= METRIC_FLOOR * self.scales[c][1]
                 && cadmpeg_ir::compare::floats_agree(
@@ -396,9 +428,9 @@ impl Mesh {
             let tri = &mut tris[side.at()];
             if !tri.fixed(side.slot())
                 && tri.twin(side.slot()).is_some()
-                && tri.queued & (1 << side.slot()) == 0
+                && tri.queued & bit(side.slot()) == 0
             {
-                tri.queued |= 1 << side.slot();
+                tri.queued |= bit(side.slot());
                 queue.push_back(side);
             }
         };
@@ -410,11 +442,14 @@ impl Mesh {
                 }
             }
         }
-        for _ in 0..FLIP_PASSES * queue.len() {
+        let max_steps = FLIP_PASSES
+            .checked_mul(queue.len())
+            .ok_or_else(|| Refusal::new("flip queue overflow"))?;
+        for _ in 0..max_steps {
             let Some(side) = queue.pop_front() else {
                 break;
             };
-            self.triangles[side.at()].queued &= !(1 << side.slot());
+            self.triangles[side.at()].queued &= !bit(side.slot());
             if let Some([a, b]) = self.try_flip(side, false) {
                 for outer in [a, a.next(), b.next(), b.prev()] {
                     enqueue(&mut self.triangles, &mut queue, outer);
@@ -499,15 +534,19 @@ impl Mesh {
     fn transfer(&mut self, to: Side, old: Tri, from: Side) {
         let tri = &mut self.triangles[to.at()];
         tri.adj[to.slot()] = old.adj[from.slot()];
-        tri.fixed |= ((old.fixed >> from.slot()) & 1) << to.slot();
-        tri.passed |= ((old.passed >> from.slot()) & 1) << to.slot();
+        if old.fixed & bit(from.slot()) != 0 {
+            tri.fixed |= bit(to.slot());
+        }
+        if old.passed & bit(from.slot()) != 0 {
+            tri.passed |= bit(to.slot());
+        }
         if let Some(twin) = old.twin(from.slot()) {
             self.triangles[twin.at()].adj[twin.slot()] = to.0;
         }
     }
 
     fn legalize(&mut self, stack: &mut Vec<Side>, queue: &mut Vec<usize>) {
-        let mut steps = 0;
+        let mut steps: usize = 0;
         while let Some(side) = stack.pop() {
             let tri = &mut self.triangles[side.at()];
             if !tri.pending {
@@ -519,7 +558,9 @@ impl Mesh {
                     stack.extend([first_side.next(), second_side.next()]);
                 }
             }
-            steps += 1;
+            if let Some(next) = steps.checked_add(1) {
+                steps = next;
+            }
         }
     }
 
@@ -549,7 +590,7 @@ impl Mesh {
                 if !tri.fixed(k) {
                     continue;
                 }
-                let (first, second) = (corners[k], corners[(k + 1) % 3]);
+                let (first, second) = (corners[k], corners[next_slot(k)]);
                 let facing = crate::plane::cross(
                     sub(self.points[second], self.points[first]),
                     sub(sample.point, self.points[first]),
@@ -600,7 +641,12 @@ impl Mesh {
         let tri = self.triangles[at.at()];
         let [a, b, c] = tri.v;
         let second_side = Side::first(self.triangles.len())?;
-        let third_side = Side::first(self.triangles.len() + 1)?;
+        let third_side = Side::first(
+            self.triangles
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| Refusal::new("too many triangles for mesh adjacency"))?,
+        )?;
         self.replace(at, [a, b, centre]);
         self.triangles.push(Tri::new([b, c, centre]));
         self.triangles.push(Tri::new([c, a, centre]));
@@ -624,7 +670,7 @@ impl Mesh {
         if carrier.planar() || self.uv.is_empty() {
             return Ok(None);
         }
-        let [low, high] = cadmpeg_ir::math::planar::bounds(&self.uv);
+        let [low, high] = cadmpeg_ir::numeric::planar::bounds(&self.uv);
         let span_within = |curvature: f64, extent: f64| {
             if curvature > 0.0 {
                 (8.0 * limits.chord / curvature)
@@ -684,7 +730,13 @@ impl Mesh {
             1.0
         };
         let spans = [0, 1].map(|i| ceil_count(diagonal * needed[i]).unwrap_or(1).max(1));
-        let lines = spans.map(|count| count - 1);
+        let Some(lines0) = spans[0].checked_sub(1) else {
+            return Ok(None);
+        };
+        let Some(lines1) = spans[1].checked_sub(1) else {
+            return Ok(None);
+        };
+        let lines = [lines0, lines1];
         if lines.contains(&0)
             || lines[0]
                 .checked_mul(lines[1])
@@ -749,7 +801,7 @@ impl Mesh {
             let mut exit = None;
             let mut worst = 0.0;
             for k in 0..3 {
-                let side = cross2(self.uv[corners[k]], self.uv[corners[(k + 1) % 3]], uv);
+                let side = cross2(self.uv[corners[k]], self.uv[corners[next_slot(k)]], uv);
                 if side <= worst {
                     exit = Some((k, side));
                     worst = side;

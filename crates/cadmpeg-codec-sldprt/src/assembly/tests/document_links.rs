@@ -6,7 +6,7 @@ use super::{
 };
 use crate::assembly::project;
 use crate::loss::SldprtLossCode;
-use cadmpeg_ir::products::ExternalDocument;
+use cadmpeg_ir::ExternalDocument;
 
 #[test]
 fn subassembly_link_keeps_path_configuration_and_children() {

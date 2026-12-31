@@ -205,20 +205,15 @@ pub(super) const fn boolean(effect: Effect, place: Place<'_>) -> Boolean {
 }
 
 pub(super) fn inferred_boolean(operation: &FeatureOperation) -> Option<&'static str> {
-    const OUTPUT: &str = "definition.operation.value.output.boolean";
-    const RIB: &str = "definition.operation.value.boolean";
-
-    let solid = |output: &SolidOutput| {
-        let sheet = matches!(output.body, Some(BodyForm::Sheet));
-        (!sheet && output.boolean == Some(Boolean::NewBody)).then_some(OUTPUT)
-    };
     match operation {
-        FeatureOperation::Extrude(extrude) => solid(&extrude.output),
-        FeatureOperation::Revolve(revolve) => solid(&revolve.output),
-        FeatureOperation::Sweep(sweep) => solid(&sweep.output),
-        FeatureOperation::Loft(loft) => solid(&loft.output),
-        FeatureOperation::Rib(rib) => (rib.boolean == Some(Boolean::NewBody)).then_some(RIB),
-        _ => None,
+        FeatureOperation::Rib(rib) => {
+            (rib.boolean == Some(Boolean::NewBody)).then_some("definition.operation.value.boolean")
+        }
+        _ => {
+            let output = operation.solid_output()?;
+            (output.body != Some(BodyForm::Sheet) && output.boolean == Some(Boolean::NewBody))
+                .then_some("definition.operation.value.output.boolean")
+        }
     }
 }
 
@@ -276,14 +271,7 @@ fn curve(kind: Curve, place: Place<'_>) -> FeatureOperation {
 }
 
 fn fillet(set: FilletSet) -> FeatureOperation {
-    FeatureOperation::Fillet(Box::new(Fillet {
-        sets: vec![set],
-        ..Fillet::new(BlendControls::default())
-    }))
-}
-
-pub(super) const fn blend_controls() -> BlendControls {
-    BlendControls::new()
+    FeatureOperation::Fillet(Box::new(Fillet::single_set(set)))
 }
 fn offset(result: OffsetResult, place: Place<'_>) -> FeatureOperation {
     FeatureOperation::Offset(Box::new(Offset {

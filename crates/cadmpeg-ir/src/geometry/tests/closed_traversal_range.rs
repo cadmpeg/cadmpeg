@@ -12,7 +12,7 @@ use crate::transform::Transform;
 fn endpoints(geometry: &SolvedCurveGeometry) -> Option<[f64; 2]> {
     geometry
         .closed_traversal_range()
-        .map(crate::topology::IncreasingParameterInterval::endpoints)
+        .map(crate::scalar::IncreasingParameterInterval::endpoints)
 }
 
 fn clamped_square() -> NurbsCurve {

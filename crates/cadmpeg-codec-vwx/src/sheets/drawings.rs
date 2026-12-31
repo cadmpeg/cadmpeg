@@ -2,6 +2,8 @@
 //! Projection of Vectorworks sheet layers (`type 31`, `layer_type == 2`) and
 //! viewports (`type 122`) into CADIR [`Drawing`] records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{utf16le_units, DecodeContext, View as ByteView, WorkBudget};
@@ -12,14 +14,15 @@ use cadmpeg_ir::design::names::{CodecId, CodecName};
 use cadmpeg_ir::design::options::{state_option, NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::{
-    Drawing, DrawingCurve, DrawingDefinition, DrawingId, Placed, ScaleFrom, Sheet, View,
+    Drawing, DrawingCurve, DrawingDefinition, Placed, ScaleFrom, Sheet, View,
 };
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::pmi::Placement;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 
 use crate::curves::{self, Shape2d};
 use crate::loss::VwxLossCode;
@@ -224,6 +227,20 @@ fn rotation_from_sheet_matrix(m: [f64; 9]) -> Option<Angle> {
     Angle::new(angle)
 }
 
+fn inc_u64(counter: &mut u64, label: &'static str) -> Result<(), CodecError> {
+    *counter = counter
+        .checked_add(1)
+        .ok_or_else(|| CodecError::Malformed(format!("{label} counter overflow")))?;
+    Ok(())
+}
+
+fn inc_usize(counter: &mut usize, label: &'static str) -> Result<(), CodecError> {
+    *counter = counter
+        .checked_add(1)
+        .ok_or_else(|| CodecError::Malformed(format!("{label} counter overflow")))?;
+    Ok(())
+}
+
 /// Emit CADIR sheet and viewport drawings for all sheet layers in `tables`.
 pub(super) fn emit_drawings(
     ctx: &DecodeContext<'_>,
@@ -260,7 +277,7 @@ pub(super) fn emit_drawings(
         }
         let (vis_label, vis_bool) = visibility_label(layer.visibility);
         if layer.visibility == Visibility::Greyed {
-            greyed_sheets = greyed_sheets.checked_add(1).unwrap_or(greyed_sheets);
+            inc_u64(&mut greyed_sheets, "greyed_sheets")?;
         }
         sheet_drawing.visible = vis_bool;
         set_text_setting(&mut sheet_drawing.source_settings, "visibility", vis_label);
@@ -396,9 +413,12 @@ fn read_visibility_lists(
     tables: &DocumentTables,
     settings: &mut NativeOptions,
 ) -> Result<bool, CodecError> {
+    let Some(class_count_off) = vis_counts_off.checked_add(2) else {
+        return Ok(false);
+    };
     let (Some(layer_count), Some(class_count)) = (
         ByteView::u16_le_at(payload, vis_counts_off),
-        ByteView::u16_le_at(payload, vis_counts_off + 2),
+        ByteView::u16_le_at(payload, class_count_off),
     ) else {
         return Ok(false);
     };
@@ -425,10 +445,18 @@ fn read_visibility_lists(
         if !work.charge() {
             return Ok(false);
         }
-        let entry = vis_counts_off + 4 + i * 8;
+        let Some(entry) = vis_counts_off
+            .checked_add(4)
+            .and_then(|base| base.checked_add(i.checked_mul(8)?))
+        else {
+            return Ok(false);
+        };
+        let Some(vis_off) = entry.checked_add(4) else {
+            return Ok(false);
+        };
         let (Some(target_ref), Some(vis_code)) = (
             ByteView::u32_le_at(payload, entry),
-            ByteView::i16_le_at(payload, entry + 4),
+            ByteView::i16_le_at(payload, vis_off),
         ) else {
             return Ok(false);
         };
@@ -507,9 +535,9 @@ fn append_shape_curves(
     shape: &Shape2d,
     curves_out: &mut Vec<DrawingCurve>,
     stats: &mut GroupCurveStats,
-) {
+) -> Result<(), CodecError> {
     if shape.is_closed {
-        stats.closed_shapes += 1;
+        inc_usize(&mut stats.closed_shapes, "closed_shapes")?;
     }
     if shape.segments.is_empty() && shape.point.is_none() && shape.raw_vertex_count > 0 {
         stats.had_pending = true;
@@ -525,21 +553,22 @@ fn append_shape_curves(
         };
         if curve.is_valid() {
             curves_out.push(curve);
-            stats.added += 1;
+            inc_usize(&mut stats.added, "viewport_curve")?;
         } else {
             stats.had_pending = true;
         }
     }
     for hole in &shape.holes {
-        append_shape_curves(hole, curves_out, stats);
+        append_shape_curves(hole, curves_out, stats)?;
     }
+    Ok(())
 }
 
 fn collect_group_curves(
     env: &ViewportEnv<'_, '_>,
     group_idx: u32,
     curves_out: &mut Vec<DrawingCurve>,
-) -> GroupCurveStats {
+) -> Result<GroupCurveStats, CodecError> {
     let mut stack = vec![group_idx];
     let mut child_count = 0_usize;
     let mut stats = GroupCurveStats {
@@ -554,7 +583,7 @@ fn collect_group_curves(
             if !env.work.charge() {
                 stats.had_pending = true;
                 stats.child_count = i64::try_from(child_count).unwrap_or(0);
-                return stats;
+                return Ok(stats);
             }
             let Some(rec) = env.tree.get(gc) else {
                 continue;
@@ -567,14 +596,14 @@ fn collect_group_curves(
                 stack.push(gc);
                 continue;
             }
-            child_count += 1;
+            inc_usize(&mut child_count, "crop_child_count")?;
             if env.format_version < 195 || !curves::is_shape_2d(rt) {
                 stats.had_pending = true;
                 continue;
             }
             match curves::read_shape_2d(env.tree, rec, env.format_version, env.work) {
                 Ok(Some(shape)) => {
-                    append_shape_curves(&shape, curves_out, &mut stats);
+                    append_shape_curves(&shape, curves_out, &mut stats)?;
                 }
                 Ok(None) | Err(_) => {
                     stats.had_pending = true;
@@ -583,7 +612,7 @@ fn collect_group_curves(
         }
     }
     stats.child_count = i64::try_from(child_count).unwrap_or(0);
-    stats
+    Ok(stats)
 }
 
 fn classify_viewport_groups(
@@ -594,7 +623,7 @@ fn classify_viewport_groups(
     settings: &mut NativeOptions,
     view: &mut View,
     vp_notes: &mut ViewportNotes,
-) -> bool {
+) -> Result<bool, CodecError> {
     let mut saw_pending = false;
     for child_idx in env.tree.children(vp_idx) {
         let Some(child) = env.tree.get(child_idx) else {
@@ -622,12 +651,9 @@ fn classify_viewport_groups(
                     origin: None,
                     normal: None,
                 });
-                vp_notes.unverified_section = vp_notes
-                    .unverified_section
-                    .checked_add(1)
-                    .unwrap_or(vp_notes.unverified_section);
+                inc_u64(&mut vp_notes.unverified_section, "unverified_section")?;
             }
-            let stats = collect_group_curves(env, child_idx, &mut view.curves);
+            let stats = collect_group_curves(env, child_idx, &mut view.curves)?;
             let (child_key, curve_key) = if tag == TAG_CROP_REV {
                 ("crop_child_count", "crop_curve_count")
             } else if tag == TAG_CACH_REV {
@@ -651,7 +677,7 @@ fn classify_viewport_groups(
             }
         }
     }
-    saw_pending
+    Ok(saw_pending)
 }
 
 fn decode_viewport(
@@ -669,22 +695,19 @@ fn decode_viewport(
         return Ok(None);
     };
     let payload = rec.payload();
-    if payload.len() < vl.vis_counts + 4 {
+    let Some(min_len) = vl.vis_counts.checked_add(4) else {
+        return Ok(None);
+    };
+    if payload.len() < min_len {
         return Ok(None);
     }
     let Some(vp_id) = viewport_drawing_id(rec.ref_num(), vp_idx) else {
         return Ok(None);
     };
     if env.format_version == 220 {
-        vp_notes.unverified_v220 = vp_notes
-            .unverified_v220
-            .checked_add(1)
-            .unwrap_or(vp_notes.unverified_v220);
+        inc_u64(&mut vp_notes.unverified_v220, "unverified_v220")?;
     } else if env.format_version == 223 {
-        vp_notes.unverified_v223 = vp_notes
-            .unverified_v223
-            .checked_add(1)
-            .unwrap_or(vp_notes.unverified_v223);
+        inc_u64(&mut vp_notes.unverified_v223, "unverified_v223")?;
     }
     let mut view = View::default();
     let mut drawing = Drawing::new(vp_id.clone(), DrawingDefinition::View(Box::default()));
@@ -727,12 +750,13 @@ fn decode_viewport(
         let bad_ctrl = units().any(|unit| unit < 0x20 && unit != 0x07);
         let is_empty_sentinel = units().eq([0x07]);
         if units_len > 64 || bad_ctrl {
-            vp_notes.bad_title = vp_notes
-                .bad_title
-                .checked_add(1)
-                .unwrap_or(vp_notes.bad_title);
+            inc_u64(&mut vp_notes.bad_title, "bad_title")?;
         } else if !is_empty_sentinel && units_len > 0 {
-            if let Some(title) = decode_utf16le_cstr_printable(&slot[..units_len * 2]) {
+            if let Some(title) = units_len
+                .checked_mul(2)
+                .and_then(|end| slot.get(..end))
+                .and_then(decode_utf16le_cstr_printable)
+            {
                 view.caption = NonBlankString::new(&title);
             }
         }
@@ -766,16 +790,16 @@ fn decode_viewport(
         })
         .or_else(|| {
             let y = ByteView::f64_le_at(payload, vl.offset_yx)?;
-            let x = ByteView::f64_le_at(payload, vl.offset_yx + 8)?;
+            let x = ByteView::f64_le_at(payload, vl.offset_yx.checked_add(8)?)?;
             (x.is_finite() && y.is_finite()).then_some([x, y])
         })
         .and_then(FiniteVector::new);
     let rotation = matrix3_at(payload, vl.sheet_matrix).and_then(rotation_from_sheet_matrix);
     if rotation.is_some() {
-        vp_notes.unverified_sheet_rotation = vp_notes
-            .unverified_sheet_rotation
-            .checked_add(1)
-            .unwrap_or(vp_notes.unverified_sheet_rotation);
+        inc_u64(
+            &mut vp_notes.unverified_sheet_rotation,
+            "unverified_sheet_rotation",
+        )?;
     }
 
     // Record child viewport groups tagged by grandchild type 76 raw 4-byte reversed tags.
@@ -787,8 +811,8 @@ fn decode_viewport(
         &mut drawing.source_settings,
         &mut view,
         vp_notes,
-    ) {
-        *crop_or_cache_vp_count += 1;
+    )? {
+        inc_u64(crop_or_cache_vp_count, "crop_or_cache_vp_count")?;
     }
 
     drawing.definition = DrawingDefinition::View(Box::new(view));

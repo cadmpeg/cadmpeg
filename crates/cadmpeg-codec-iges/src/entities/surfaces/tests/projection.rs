@@ -69,11 +69,7 @@ fn decode_retains_nurbs_surface_parameter_subranges() {
         cadmpeg_ir::scalar::FiniteReal::raw_grid(ranges),
         [[0.2, 0.8], [-1.0, 1.0]]
     );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    crate::test_support::assert_lossless(&result);
     let validation =
         cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
@@ -196,11 +192,10 @@ fn decode_recovers_type128_closure_claims_in_iges_4_and_5_0() {
                     "0,0,0,1,0,0,0,1,0,1,0,0",
                 ));
         assert_eq!(invalid.ir().geometry.surfaces.len(), 1);
-        assert!(invalid
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("U-closed surface flag")));
+        assert!(crate::test_support::mentions(
+            invalid.report(),
+            "U-closed surface flag",
+        ));
 
         for (closed_u, closed_v, poles) in [
             (1, 0, "0,0,0,0,0,0,0,1,0,0,1,0"),
@@ -210,11 +205,10 @@ fn decode_recovers_type128_closure_claims_in_iges_4_and_5_0() {
                         global, closed_u, closed_v, poles,
                     ));
             assert_eq!(valid.ir().geometry.surfaces.len(), 1);
-            assert!(!valid
-                .report()
-                .losses
-                .iter()
-                .any(|loss| loss.message.contains("closed surface")));
+            assert!(!crate::test_support::mentions(
+                valid.report(),
+                "closed surface",
+            ));
         }
     }
 }
@@ -254,11 +248,10 @@ fn decode_applies_rational_surface_weight_declaration_in_iges_4_and_5_0() {
                     Some(vec![1.0, 1.0, 0.99, 1.0])
                 );
             } else {
-                assert!(result
-                    .report()
-                    .losses
-                    .iter()
-                    .any(|loss| loss.message.contains(expected_message)));
+                assert!(crate::test_support::mentions(
+                    result.report(),
+                    expected_message,
+                ));
             }
         }
     }
@@ -329,50 +322,6 @@ fn numerical_followup_closure_uses_every_span_control_and_weight_scale() {
                 homogeneous_curve_boundary_matches(&a, &a, [0., 1.], 0.,),
                 Some(true)
             );
-        }
-    });
-}
-
-#[test]
-fn numerical_followup_ruled_rails_align_across_overflowing_knot_domains() {
-    ({
-        use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-        use cadmpeg_ir::math::Point3;
-        let line = |domain: [f64; 2], y| {
-            NurbsCurve::from_lanes(
-                1,
-                vec![domain[0], domain[0], domain[1], domain[1]],
-                vec![Point3::new(0., y, 0.), Point3::new(1., y, 0.)],
-                None,
-                false,
-            )
-            .unwrap()
-        };
-        let first = line([-1e308, 1e308], 0.);
-        let second = NurbsCurve::from_lanes(
-            1,
-            vec![0., 0., 0.5, 1., 1.],
-            vec![
-                Point3::new(0., 1., 0.),
-                Point3::new(0.5, 1., 0.),
-                Point3::new(1., 1., 0.),
-            ],
-            None,
-            false,
-        )
-        .unwrap();
-        let pairs = super::super::aligned_homogeneous_spans(&first, &second).unwrap();
-        assert_eq!(pairs.len(), 2);
-        for (index, (a, b)) in pairs.into_iter().enumerate() {
-            assert_eq!(a.controls.len(), 2);
-            assert_eq!(b.controls.len(), 2);
-            for (pole, expected) in a.controls.iter().zip([
-                0.5 * cadmpeg_core::convert::f64_from_index(index).expect("test index is exact"),
-                0.5 * cadmpeg_core::convert::f64_from_index(index + 1)
-                    .expect("test next index is exact"),
-            ]) {
-                assert!((pole[0] / pole[3] - expected).abs() < 16. * f64::EPSILON);
-            }
         }
     });
 }
@@ -539,4 +488,95 @@ fn transformed_line_revolution_and_extrusion_keep_placed_nurbs_parameter_bounds(
     let validation =
         cadmpeg_check::validate::validate_neutral(ext.ir()).expect("validate neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
+}
+
+#[test]
+fn ruled_surface_joins_reversed_composite_rail_within_file_resolution() {
+    let build = |gap: &str| {
+        owned_test_file_with_global(
+            &[
+                OwnedTestEntity::new(110, 0, "A1", "00010000", "110,0,0,0,1,0,0;"),
+                OwnedTestEntity::new(110, 0, "A2", "00010000", format!("110,2,{gap},0,1,{gap},0;")),
+                OwnedTestEntity::new(102, 0, "RAIL1", "00010000", "102,2,1,3;"),
+                OwnedTestEntity::new(110, 0, "RAIL2", "00010000", "110,0,0,1,2,0,1;"),
+                OwnedTestEntity::new(118, 1, "RULED", "00000000", "118,5,7,0,0;"),
+            ],
+            b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.0001,1000.0,6Hauthor,3Horg,11,0;",
+        )
+    };
+    let exact = decode(build("0"));
+    assert_eq!(
+        exact.ir().geometry.surfaces.len(),
+        1,
+        "losses={:#?}",
+        exact.report().losses
+    );
+
+    let within = decode(build("0.000001"));
+    assert_eq!(
+        within.ir().geometry.surfaces.len(),
+        1,
+        "losses={:#?}",
+        within.report().losses
+    );
+}
+
+#[test]
+fn decode_clamps_type128_parameter_range_by_combined_uncertainty() {
+    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,15H20260714.000000,0.00000001,1000.0,6Hauthor,3Horg,11,0,15H20260714.000000;";
+    for (u_start, expect_extended) in [("0.1234562", false), ("0.1234555", true)] {
+        let parameters = format!(
+            "128,1,1,1,1,0,0,1,0,0,0.123457,0.123457,1,1,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,1,0,1,1,0,{u_start},1,0,1;"
+        );
+        let result = decode(owned_test_file_with_global(
+            &[OwnedTestEntity::new(128, 0, "SURF", "00000000", parameters)],
+            global,
+        ));
+        assert_eq!(
+            result.ir().geometry.surfaces.len(),
+            1,
+            "{u_start}: losses={:#?}",
+            result.report().losses
+        );
+        let extended = result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == IgesLossCode::SplineDomainExtended.kind());
+        assert_eq!(
+            extended,
+            expect_extended,
+            "{u_start}: losses={:#?}",
+            result.report().losses
+        );
+    }
+}
+
+#[test]
+fn decode_recognizes_high_precision_type128_rational_weight_claim() {
+    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,15H20260714.000000;";
+    for (weights, expect_loss) in [
+        ("1.00000339027301,0.999998869909,1.,1.", false),
+        ("1.,0.999999999999998,1.,1.", true),
+    ] {
+        let parameters = format!(
+            "128,1,1,1,1,0,0,0,0,0,0,0,1,1,0,0,1,1,{weights},0,0,0,1,0,0,1,0,1,1,0,1,0,1,0,1;"
+        );
+        let result = decode(owned_test_file_with_global(
+            &[OwnedTestEntity::new(128, 0, "SURF", "00000000", parameters)],
+            global,
+        ));
+        assert_eq!(result.ir().geometry.surfaces.len(), 1, "{weights}");
+        let claimed = crate::test_support::code_has_text(
+            result.report(),
+            IgesLossCode::SplineClaimRecovered,
+            "PROP3",
+        );
+        assert_eq!(
+            claimed,
+            expect_loss,
+            "{weights}: losses={:#?}",
+            result.report().losses
+        );
+    }
 }

@@ -16,7 +16,7 @@ use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::{Edit, Patcher, Unwritable};
 use crate::design_read::sketches::{EllipseRadii, SketchGeometry, SketchGeometryDefinition};
@@ -53,7 +53,11 @@ trait PatchedSpace: SketchSpace<Sketch: Ord, Entity: Eq + Hash + AsRef<Identity>
     /// Whether an entity that no record holds follows from the entities it
     /// bounds.
     fn follows(id: &Self::Entity, curve: &Self::Curve, read: &Entities<'_, Self>) -> bool;
-    fn write(patcher: &mut Patcher<'_>, sketch: &Self::Sketch) -> Result<(), CodecError>;
+    fn write(
+        patcher: &mut Patcher<'_>,
+        sketch: &Self::Sketch,
+        previous: &[(usize, Self::Geometry)],
+    ) -> Result<(), CodecError>;
 }
 
 /// The parts of [`PatchedSpace`] that name the arena alone.
@@ -109,9 +113,14 @@ impl PatchedSpace for Planar {
             })
     }
 
-    fn write(patcher: &mut Patcher<'_>, sketch: &SketchId) -> Result<(), CodecError> {
+    fn write(
+        patcher: &mut Patcher<'_>,
+        sketch: &SketchId,
+        previous: &[(usize, SketchGeometry)],
+    ) -> Result<(), CodecError> {
         patch_line_profile(
             &patcher.source,
+            previous,
             sketch,
             &mut patcher.native,
             patcher.ctx,
@@ -135,7 +144,11 @@ impl PatchedSpace for Spatial {
         false
     }
 
-    fn write(patcher: &mut Patcher<'_>, sketch: &SpatialSketchId) -> Result<(), CodecError> {
+    fn write(
+        patcher: &mut Patcher<'_>,
+        sketch: &SpatialSketchId,
+        _previous: &[(usize, SpatialSketchGeometry)],
+    ) -> Result<(), CodecError> {
         patch_spatial_sketch(&patcher.source, sketch, &mut patcher.native)
     }
 }
@@ -212,7 +225,7 @@ impl Patcher<'_> {
         for (at, geometry) in &mut changes {
             std::mem::swap(S::slot(&mut self.source, *at), geometry);
         }
-        let result = S::write(self, sketch);
+        let result = S::write(self, sketch, &changes);
         for (at, geometry) in changes.into_iter().rev() {
             *S::slot(&mut self.source, at) = geometry;
         }

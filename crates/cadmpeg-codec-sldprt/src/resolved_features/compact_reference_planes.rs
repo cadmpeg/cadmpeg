@@ -1,21 +1,25 @@
 //! Compact reference plane record index.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::curves::SketchPlaneFrame;
+use crate::carchive::rules::frame::{
+    plane_trailer, stored_frame, StoredFrame, PLANE_TRAILER_LEADS, SECOND_FRAME_LEAD,
+};
 use crate::classification::PrincipalPlane;
 use crate::layout::compact_component_plane_frame as component_frame;
 use crate::layout::compact_component_plane_second_rotation as second_rotation;
 use crate::layout::compact_component_plane_second_translation as second_translation;
 use crate::layout::compact_offset_front_plane_component as offset_front;
 use crate::layout::compact_principal_plane_component as principal_component;
-use crate::layout::compact_principal_plane_component_second_rotation as principal_second_rotation;
-use crate::layout::compact_principal_plane_component_second_translation as principal_second_translation;
 use crate::sole::{sole, unanimous};
 use crate::stored::NATIVE_TO_IR;
+use crate::word::CLASS_TAG_BIT;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::{write_separated, NamedCount};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector3;
 use std::collections::HashMap;
 
 const COMPACT_REFERENCE_PLANE_CLASS: &[u8] = b"moCompRefPlane_c";
@@ -115,7 +119,7 @@ pub(super) enum SourceRoute {
 impl CompactReferencePlaneIndex {
     pub(crate) fn new(payload: &[u8]) -> Self {
         let class_end = memchr::memmem::find(payload, COMPACT_REFERENCE_PLANE_CLASS)
-            .map(|offset| offset + COMPACT_REFERENCE_PLANE_CLASS.len());
+            .and_then(|offset| offset.checked_add(COMPACT_REFERENCE_PLANE_CLASS.len()));
         let mut declared = Vec::new();
         let mut component_frames = Vec::new();
         for offset in memchr::memchr_iter(0x3f, payload) {
@@ -234,7 +238,10 @@ impl CompactReferencePlaneIndex {
         let first = self.frame_heads.partition_point(|head| *head < start);
         self.frame_heads[first..]
             .iter()
-            .take_while(|head| **head + component_frame::SCALE + 8 <= end)
+            .take_while(|head| {
+                head.checked_add(component_frame::SCALE + 8)
+                    .is_some_and(|at| at <= end)
+            })
             .any(|&head| {
                 !self
                     .component_frames
@@ -483,153 +490,54 @@ fn agreed_source(
     )
 }
 
-/// Where the second frame of a record with `00 01 00` after its first frame
-/// lies, by its flag byte: flag `0` (`translation`) or flag `1` (`rotation`).
-struct SecondFrameLayout {
-    marker: std::ops::Range<usize>,
-    flag: usize,
-    translation: SecondFormLayout,
-    rotation: SecondFormLayout,
-}
-
-/// The fields of one second-frame form: the record length, the rotation (or
-/// none), the translation and whether it can move the origin within the
-/// sketch plane, the scale, the zero byte, the trailer-kind word and the
-/// sentinel.
-struct SecondFormLayout {
-    len: usize,
-    basis: Option<usize>,
-    translation: usize,
-    in_plane_translation: bool,
-    scale: usize,
-    reserved: usize,
-    kind: usize,
-    sentinel: usize,
-}
-
-const COMPONENT_SECOND_FRAME: SecondFrameLayout = SecondFrameLayout {
-    marker: second_translation::SECOND_MARKER..second_translation::SECOND_FLAG,
-    flag: second_translation::SECOND_FLAG,
-    translation: SecondFormLayout {
-        len: second_translation::LEN,
-        basis: None,
-        translation: second_translation::SECOND_TRANSLATION,
-        in_plane_translation: false,
-        scale: second_translation::SECOND_SCALE,
-        reserved: second_translation::TRAILER_RESERVED,
-        kind: second_translation::TRAILER_KIND,
-        sentinel: second_translation::TRAILER_SENTINEL,
-    },
-    rotation: SecondFormLayout {
-        len: second_rotation::LEN,
-        basis: Some(second_rotation::SECOND_BASIS),
-        translation: second_rotation::SECOND_TRANSLATION,
-        in_plane_translation: true,
-        scale: second_rotation::SECOND_SCALE,
-        reserved: second_rotation::TRAILER_RESERVED,
-        kind: second_rotation::TRAILER_KIND,
-        sentinel: second_rotation::TRAILER_SENTINEL,
-    },
-};
-
-const PRINCIPAL_SECOND_FRAME: SecondFrameLayout = SecondFrameLayout {
-    marker: principal_second_translation::SECOND_MARKER..principal_second_translation::SECOND_FLAG,
-    flag: principal_second_translation::SECOND_FLAG,
-    translation: SecondFormLayout {
-        len: principal_second_translation::LEN,
-        basis: None,
-        translation: principal_second_translation::SECOND_TRANSLATION,
-        in_plane_translation: false,
-        scale: principal_second_translation::SECOND_SCALE,
-        reserved: principal_second_translation::TRAILER_RESERVED,
-        kind: principal_second_translation::TRAILER_KIND,
-        sentinel: principal_second_translation::TRAILER_SENTINEL,
-    },
-    rotation: SecondFormLayout {
-        len: principal_second_rotation::LEN,
-        basis: Some(principal_second_rotation::SECOND_BASIS),
-        translation: principal_second_rotation::SECOND_TRANSLATION,
-        in_plane_translation: false,
-        scale: principal_second_rotation::SECOND_SCALE,
-        reserved: principal_second_rotation::TRAILER_RESERVED,
-        kind: principal_second_rotation::TRAILER_KIND,
-        sentinel: principal_second_rotation::TRAILER_SENTINEL,
-    },
-};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SecondRotation {
-    IdentityOrHalfTurn,
-    AlsoAboutNormal,
-}
-
 const COMPONENT_TRAILER_KINDS: &[u32] = &[3, 4];
 const PRINCIPAL_TRAILER_KINDS: &[u32] = &[2, 3, 4];
 
-/// Whether `bytes` holds zero bytes over `reserved`, a trailer-kind word of
-/// `kinds` at `kind` and the sentinel `0xffffffff` at `sentinel`.
-fn trailer_reads(
-    bytes: &[u8],
-    reserved: std::ops::Range<usize>,
-    kind: usize,
-    sentinel: usize,
-    kinds: &[u32],
-) -> bool {
-    bytes
-        .get(reserved)
-        .is_some_and(|zeros| zeros.iter().all(|byte| *byte == 0))
-        && View::u32_le_at(bytes, kind).is_some_and(|word| kinds.contains(&word))
-        && View::u32_le_at(bytes, sentinel) == Some(u32::MAX)
-}
-
 const SECOND_TRANSLATION_NORMAL_EPS_M: f64 = 1e-9;
 
-/// The length and the inward mark of a record whose first frame is followed
-/// by `00 01 00` and a second frame (`layout`): flag `0` with no rotation, or
-/// flag `1` with a rotation that `rule` admits; then a zero translation, or
-/// one within the sketch plane where the form admits it, the scale `1`, one
-/// zero byte and a trailer of `kinds`. `None` where the marker is absent or
-/// the second frame does not read. The mark is whether the rotation is a
-/// half turn about the u-axis or the v-axis: one that negates the normal.
-fn second_frame(
+/// What follows the first frame of a plane record.
+struct PlaneRecordTail {
+    end: usize,
+    /// Whether a second frame turns the first by a half turn about its u-axis or its v-axis: a
+    /// turn that negates the normal.
+    inward: bool,
+    /// Whether the record holds one frame and the trailer kind `3`.
+    kind_three: bool,
+}
+
+/// The rest of the plane record whose first frame ends at `at`: `00 01 00` and a second frame that
+/// `admits` takes, or none, then zero bytes, a trailer of `kinds` and the sentinel `0xffffffff`.
+/// `None` where one of them does not read.
+fn plane_record_tail(
     bytes: &[u8],
-    layout: &SecondFrameLayout,
-    rule: SecondRotation,
+    at: usize,
     kinds: &[u32],
-) -> Option<(usize, bool)> {
-    if bytes.get(layout.marker.clone()) != Some(&[0, 1, 0]) {
-        return None;
-    }
-    let (form, inward) = match bytes.get(layout.flag)? {
-        0 => (&layout.translation, false),
-        1 => {
-            let rotation = View::finite_f64s_le_at::<9>(bytes, layout.rotation.basis?)?;
-            let admitted = identity_or_half_turn(rotation)
-                || (rule == SecondRotation::AlsoAboutNormal && turn_about_normal(rotation));
-            if !admitted {
-                return None;
-            }
-            (&layout.rotation, rotation[8] < 0.0)
-        }
-        _ => return None,
-    };
-    let bytes = bytes.get(..form.len)?;
-    let translation = View::finite_f64s_le_at::<3>(bytes, form.translation)?;
-    let translation_reads = if form.in_plane_translation {
-        translation[2].abs() <= SECOND_TRANSLATION_NORMAL_EPS_M
+    admits: impl Fn(&StoredFrame) -> bool,
+) -> Option<PlaneRecordTail> {
+    let [single_lead, second_lead] = PLANE_TRAILER_LEADS;
+    let second_at = at.checked_add(SECOND_FRAME_LEAD.len())?;
+    let second = if bytes.get(at..second_at)? == SECOND_FRAME_LEAD {
+        Some(stored_frame(bytes, second_at).filter(admits)?)
     } else {
-        translation == [0.0; 3]
+        None
     };
-    (translation_reads
-        && View::f64_le_at(bytes, form.scale) == Some(1.0)
-        && trailer_reads(
-            bytes,
-            form.reserved..form.kind,
-            form.kind,
-            form.sentinel,
-            kinds,
-        ))
-    .then_some((form.len, inward))
+    let (kind, kind_end) = match &second {
+        Some(second) => plane_trailer(bytes, second.end, second_lead)?,
+        None => plane_trailer(bytes, at, single_lead)?,
+    };
+    let end = match second {
+        Some(_) => kind_end.checked_add(4)?,
+        None => COMPACT_COMPONENT_PLANE_RECORD_LEN,
+    };
+    let reads = kinds.contains(&kind)
+        && View::u32_le_at(bytes, kind_end) == Some(u32::MAX)
+        && bytes.len() >= end;
+    let rotation = second.as_ref().and_then(|second| second.rotation);
+    reads.then_some(PlaneRecordTail {
+        end,
+        inward: rotation.is_some_and(|rotation| rotation[8] < 0.0),
+        kind_three: second.is_none() && kind == 3,
+    })
 }
 
 fn turn_about_normal(rotation: [f64; 9]) -> bool {
@@ -657,43 +565,29 @@ fn principal_record(payload: &[u8], start: usize) -> Option<PrincipalRecord> {
     };
     if View::u32_le_at(bytes, principal_component::SOURCE)? == 0
         || bytes.get(principal_component::RESERVED..principal_component::SELECTOR) != Some(&[0; 2])
-        || bytes.get(principal_component::MATRIX_PRESENT) != Some(&1)
-        || View::finite_f64s_le_at::<3>(bytes, principal_component::TRANSLATION)? != [0.0; 3]
-        || View::f64_le_at(bytes, principal_component::SCALE) != Some(1.0)
     {
         return None;
     }
+    let first = stored_frame(bytes, principal_component::MATRIX_PRESENT)?;
+    if first.translation != [0.0; 3] {
+        return None;
+    }
     let (origin, normal, _) = principal_sketch_frame(plane);
-    let (_, stored_normal, u_axis) = axes_frame(
-        View::finite_f64s_le_at::<9>(bytes, principal_component::BASIS)?,
-        [0.0; 3],
-    )?;
+    let (_, stored_normal, u_axis) = axes_frame(first.rotation?, [0.0; 3])?;
     if stored_normal != normal {
         return None;
     }
-    let (len, inward) = if bytes.get(PRINCIPAL_SECOND_FRAME.marker.clone()) == Some(&[0, 1, 0]) {
-        second_frame(
-            bytes,
-            &PRINCIPAL_SECOND_FRAME,
-            SecondRotation::AlsoAboutNormal,
-            PRINCIPAL_TRAILER_KINDS,
-        )?
-    } else {
-        let bytes = bytes.get(..principal_component::LEN)?;
-        trailer_reads(
-            bytes,
-            principal_component::TRAILER_RESERVED..principal_component::TRAILER_KIND,
-            principal_component::TRAILER_KIND,
-            principal_component::TRAILER_SENTINEL,
-            PRINCIPAL_TRAILER_KINDS,
-        )
-        .then_some((principal_component::LEN, false))?
-    };
+    let tail = plane_record_tail(bytes, first.end, PRINCIPAL_TRAILER_KINDS, |second| {
+        second.translation == [0.0; 3]
+            && second.rotation.is_none_or(|rotation| {
+                identity_or_half_turn(rotation) || turn_about_normal(rotation)
+            })
+    })?;
     Some(PrincipalRecord {
         plane,
         frame: (origin, normal, u_axis),
-        inward,
-        end: start + len,
+        inward: tail.inward,
+        end: start.checked_add(tail.end)?,
     })
 }
 
@@ -713,14 +607,13 @@ fn declared_record(
     start: usize,
     class_end: Option<usize>,
 ) -> Option<(usize, DeclaredRecord)> {
-    let bytes = payload.get(start..start + COMPACT_REFERENCE_PLANE_RECORD_LEN)?;
+    let end = start.checked_add(COMPACT_REFERENCE_PLANE_RECORD_LEN)?;
+    let bytes = payload.get(start..end)?;
     let first = View::u32_le_at(bytes, 0)?;
     let trailer = bytes.get(47..63)?;
     let common = bytes.get(12..39)?.iter().all(|byte| *byte == 0)
         && bytes.get(39..47) == Some(&1.0f64.to_le_bytes())
-        && trailer[..3] == [0; 3]
-        && matches!(trailer[3], 2..=4)
-        && trailer[4..7] == [0; 3]
+        && plane_trailer(trailer, 0, PLANE_TRAILER_LEADS[0]).is_some()
         && matches!(trailer[7], 0xf9 | 0xfb | 0xff)
         && trailer[8..11] == [0xff; 3]
         && trailer[11..15] == [0; 4]
@@ -728,7 +621,6 @@ fn declared_record(
     if !common || first == 0 || bytes.get(8..10) != Some(&[0, 0]) {
         return None;
     }
-    let end = start + COMPACT_REFERENCE_PLANE_RECORD_LEN;
     if bytes.get(4..8) != Some(&[0; 4]) {
         return (bytes.get(10..12) == Some(&[3, 0])).then_some((
             start,
@@ -772,42 +664,32 @@ fn declared_record(
 fn component_frame_record(payload: &[u8], start: usize) -> Option<ComponentFrame> {
     let bytes = payload.get(start..)?;
     let source = View::u32_le_at(bytes, component_frame::SOURCE)?;
-    let (len, frame, inward, kind_three) = if bytes.get(component_frame::MATRIX_PRESENT)? == &1 {
-        matrix_frame_record(bytes)?
+    let (frame, tail) = if bytes.get(component_frame::MATRIX_PRESENT)? == &1 {
+        let (frame, end) = first_frame(bytes)?;
+        let tail = plane_record_tail(bytes, end, COMPONENT_TRAILER_KINDS, |second| {
+            match second.rotation {
+                Some(rotation) => {
+                    identity_or_half_turn(rotation)
+                        && second.translation[2].abs() <= SECOND_TRANSLATION_NORMAL_EPS_M
+                }
+                None => second.translation == [0.0; 3],
+            }
+        })?;
+        (frame, tail)
     } else {
-        (offset_front::LEN, offset_front_frame(bytes)?, false, false)
+        let tail = PlaneRecordTail {
+            end: offset_front::LEN,
+            inward: false,
+            kind_three: false,
+        };
+        (offset_front_frame(bytes)?, tail)
     };
     Some(ComponentFrame {
         source,
-        end: start + len,
+        end: start.checked_add(tail.end)?,
         frame,
-        inward,
-        kind_three,
-    })
-}
-
-fn matrix_frame_record(bytes: &[u8]) -> Option<(usize, PlaneFrame, bool, bool)> {
-    let frame = first_frame(bytes)?;
-    if bytes.get(COMPONENT_SECOND_FRAME.marker.clone()) == Some(&[0, 1, 0]) {
-        let (len, inward) = second_frame(
-            bytes,
-            &COMPONENT_SECOND_FRAME,
-            SecondRotation::IdentityOrHalfTurn,
-            COMPONENT_TRAILER_KINDS,
-        )?;
-        return Some((len, frame, inward, false));
-    }
-    let trailer = bytes.get(..component_frame::LEN)?;
-    trailer_reads(
-        trailer,
-        component_frame::TRAILER_RESERVED..component_frame::TRAILER_KIND,
-        component_frame::TRAILER_KIND,
-        component_frame::TRAILER_SENTINEL,
-        COMPONENT_TRAILER_KINDS,
-    )
-    .then(|| {
-        let kind_three = View::u32_le_at(trailer, component_frame::TRAILER_KIND) == Some(3);
-        (component_frame::LEN, frame, false, kind_three)
+        inward: tail.inward,
+        kind_three: tail.kind_three,
     })
 }
 
@@ -815,25 +697,21 @@ fn matrix_frame_record(bytes: &[u8]) -> Option<(usize, PlaneFrame, bool, bool)> 
 /// or the handle of an object that the stream wrote before: the plane that the
 /// feature number names. A handle has bit 15 clear.
 fn plane_handle(bytes: &[u8]) -> bool {
-    const TAG: u16 = 0x8000;
     let word = View::u16_le_at(bytes, component_frame::RESERVED);
     let source = View::u32_le_at(bytes, component_frame::SOURCE);
-    word.is_some_and(|word| word == 0 || (word & TAG == 0 && source != Some(0)))
+    word.is_some_and(|word| word == 0 || (word & CLASS_TAG_BIT == 0 && source != Some(0)))
 }
 
-fn first_frame(bytes: &[u8]) -> Option<PlaneFrame> {
+/// The first frame of a component frame record, and where it ends.
+fn first_frame(bytes: &[u8]) -> Option<(PlaneFrame, usize)> {
     if !plane_handle(bytes)
         || bytes.get(component_frame::RESERVED + 2..component_frame::MATRIX_PRESENT)
             != Some(&[0; 4])
-        || bytes.get(component_frame::MATRIX_PRESENT) != Some(&1)
-        || View::f64_le_at(bytes, component_frame::SCALE) != Some(1.0)
     {
         return None;
     }
-    axes_frame(
-        View::finite_f64s_le_at::<9>(bytes, component_frame::BASIS)?,
-        View::finite_f64s_le_at::<3>(bytes, component_frame::TRANSLATION)?,
-    )
+    let first = stored_frame(bytes, component_frame::MATRIX_PRESENT)?;
+    Some((axes_frame(first.rotation?, first.translation)?, first.end))
 }
 
 fn identity_or_half_turn(rotation: [f64; 9]) -> bool {
@@ -847,12 +725,15 @@ fn identity_or_half_turn(rotation: [f64; 9]) -> bool {
 
 fn axes_frame(matrix: [f64; 9], translation: [f64; 3]) -> Option<PlaneFrame> {
     let [x, y, z] = translation;
-    let row = |axis: usize| {
-        let at = |column: usize| matrix[axis * 3 + column];
-        let origin = -(at(0) * x + at(1) * y + at(2) * z) * NATIVE_TO_IR;
-        [at(0), at(1), at(2), origin]
+    let row = |axis: usize| -> Option<[f64; 4]> {
+        let base = axis.checked_mul(3)?;
+        let c0 = matrix[base];
+        let c1 = matrix[base.checked_add(1)?];
+        let c2 = matrix[base.checked_add(2)?];
+        let origin = -(c0 * x + c1 * y + c2 * z) * NATIVE_TO_IR;
+        Some([c0, c1, c2, origin])
     };
-    let placement = Transform::affine([row(0), row(1), row(2)])?;
+    let placement = Transform::affine([row(0)?, row(1)?, row(2)?])?;
     if !placement.is_proper_rigid() {
         return None;
     }
@@ -875,11 +756,12 @@ fn offset_front_frame(bytes: &[u8]) -> Option<PlaneFrame> {
     let sentinel = bytes.get(offset_front::TRAILER_SENTINEL..offset_front::TRAILER_ZERO)?;
     let translation = View::finite_f64s_le_at::<3>(bytes, offset_front::TRANSLATION)?;
     if translation == [0.0; 3]
-        || bytes.get(offset_front::TRAILER_RESERVED..offset_front::TRAILER_KIND) != Some(&[0; 3])
-        || !matches!(
-            View::u32_le_at(bytes, offset_front::TRAILER_KIND),
-            Some(2..=4)
+        || plane_trailer(
+            bytes,
+            offset_front::TRAILER_RESERVED,
+            PLANE_TRAILER_LEADS[0],
         )
+        .is_none()
         || !matches!(sentinel[0], 0xf9 | 0xfb | 0xff)
         || sentinel[1..] != [0xff; 3]
         || bytes.get(offset_front::TRAILER_ZERO..offset_front::OBJECT_KIND) != Some(&[0; 4])
@@ -1165,17 +1047,21 @@ impl PlaneBindings {
                 kind_three.count(),
             ));
         }
-        let total = borrowed.count()
-            + borrowed_over_own.count()
-            + lane_default.count()
-            + lane_default_over_own.count()
-            + top_reference.count()
-            + lane_frame.count()
-            + front_fallback.count()
-            + face_class.count()
-            + axes_assumed.count()
-            + padded.count()
-            + kind_three.count();
+        let total = [
+            borrowed.count(),
+            borrowed_over_own.count(),
+            lane_default.count(),
+            lane_default_over_own.count(),
+            top_reference.count(),
+            lane_frame.count(),
+            front_fallback.count(),
+            face_class.count(),
+            axes_assumed.count(),
+            padded.count(),
+            kind_three.count(),
+        ]
+        .into_iter()
+        .try_fold(0_usize, usize::checked_add)?;
         (total > 0).then(|| {
             crate::loss::SldprtLossCode::SketchPlaneBindingAssumed.note(format!(
                 "{total} profile sketch(es) lie on a plane the decoder assumes \

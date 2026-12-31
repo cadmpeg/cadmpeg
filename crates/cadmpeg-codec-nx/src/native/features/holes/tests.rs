@@ -328,6 +328,82 @@ fn nx_hole_package_group_uses_require_one_exact_lane_and_group() {
 }
 
 #[test]
+fn simple_hole_construction_groups_follow_chain_order_over_offset() {
+    let label = |id: &str, ordinal: u32, source_offset: u64, chain_place: u32| {
+        crate::native::features::FeatureOperationLabel {
+            id: id.into(),
+            section_link: "section#1".into(),
+            ordinal,
+            value: "SIMPLE HOLE".into(),
+            objects: crate::om::header_references::HeaderReferences([None; 4]),
+            stable_identity: None,
+            chain_place: Some(chain_place),
+            source_offset,
+        }
+    };
+    let lane = |operation: &str| FeatureSimpleHoleRepeatedScalarLane {
+        id: format!("lane-{operation}"),
+        operation_label: operation.into(),
+        values: cadmpeg_core::nonempty::NonEmpty::new([crate::om::scalar::RepeatedScalar {
+            scalar: {
+                let mut raw = 10.0_f64.to_be_bytes();
+                raw[0] -= 0x10;
+                crate::om::scalar::ShiftedBinary64::read(&raw).unwrap()
+            },
+            witness_offsets: [1, 2],
+        }])
+        .unwrap(),
+    };
+    let reference = |operation: &str| FeatureSimpleHoleRepeatedScalarLaneBlockReferences {
+        id: format!("reference-{operation}"),
+        operation_label: operation.into(),
+        first: super::SimpleHoleReferencePair {
+            references: [
+                super::SimpleHoleBlockReference {
+                    data_block: "block-1".into(),
+                    source_offset: 3,
+                },
+                super::SimpleHoleBlockReference {
+                    data_block: "block-2".into(),
+                    source_offset: 4,
+                },
+            ],
+            wrapped: false,
+        },
+        second: super::SimpleHoleReferencePair {
+            references: [
+                super::SimpleHoleBlockReference {
+                    data_block: "block-3".into(),
+                    source_offset: 5,
+                },
+                super::SimpleHoleBlockReference {
+                    data_block: "block-4".into(),
+                    source_offset: 6,
+                },
+            ],
+            wrapped: false,
+        },
+    };
+    // Lower offset has the earlier chain place; chain order must win over descending offset.
+    let labels = [
+        label("operation#1-2", 2, 100, 5),
+        label("operation#1-3", 3, 200, 6),
+    ];
+    let lanes = [lane("operation#1-2"), lane("operation#1-3")];
+    let references = [reference("operation#1-3"), reference("operation#1-2")];
+    let groups = simple_hole_construction_groups(&labels, &lanes, &references);
+    assert_eq!(groups.len(), 1);
+    assert_eq!(
+        groups[0]
+            .members
+            .iter()
+            .map(|member| member.operation_label.as_str())
+            .collect::<Vec<_>>(),
+        ["operation#1-2", "operation#1-3"]
+    );
+}
+
+#[test]
 fn simple_hole_reference_pairs_preserve_wire_and_reject_wrong_witness_wrappers() {
     use crate::om::simple_hole_references::{FIRST_PREFIX, SECOND_PREFIX};
     let json = r#"{"id":"references","operation_label":"operation","first_data_blocks":["a","b"],"second_data_blocks":["c","d"],"first_reference_offsets":[10,13],"second_reference_offsets":[30,32]}"#;
@@ -363,4 +439,16 @@ fn simple_hole_reference_pairs_preserve_wire_and_reject_wrong_witness_wrappers()
             .unwrap_err();
         assert!(error.to_string().contains(field));
     }
+}
+
+#[test]
+fn plain_simple_through_hole_template_is_refused_by_spec() {
+    assert_eq!(
+        super::parse_simple_hole_template("Hole_GeneralHole_Simple_Through"),
+        None
+    );
+    assert!(super::parse_simple_hole_template(
+        "Hole_GeneralHole_Simple_Through_StartChamfer_EndChamfer"
+    )
+    .is_some());
 }

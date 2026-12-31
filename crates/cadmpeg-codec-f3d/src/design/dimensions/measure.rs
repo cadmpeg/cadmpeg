@@ -2,6 +2,8 @@
 //! What a dimension measures on the points and the lines of a solved sketch,
 //! in the plane or in space, and the search for those that have its value.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
 use cadmpeg_ir::math::Vector3;
@@ -64,10 +66,20 @@ pub(super) fn angle_matches(
     expected: f64,
     linear_tolerance: f64,
 ) -> bool {
-    let angle = first.angle(second);
-    let supplement = std::f64::consts::PI - angle;
+    struct AngleLimit(f64);
+    impl cadmpeg_ir::design::sketch_measure::Tolerance for AngleLimit {
+        fn length(&self, _: f64) -> f64 {
+            0.0
+        }
+
+        fn angle(&self, _: f64) -> f64 {
+            self.0
+        }
+    }
     let tolerance = angle_tolerance(first, second, expected, linear_tolerance);
-    (angle - expected).abs() <= tolerance || (supplement - expected).abs() <= tolerance
+    first
+        .at_angle(second, expected, &AngleLimit(tolerance))
+        .holds()
 }
 
 /// The largest difference of the angle of two solved lines from `expected`
@@ -90,33 +102,61 @@ pub(super) fn angle_tolerance(
     (EPS_EQUAL_ANGLE * (1.0 + expected.abs())).max(of_ends)
 }
 
-pub(super) fn lines<T>(shapes: impl Iterator<Item = (T, Shape)>) -> Vec<(T, Straight)> {
-    shapes
-        .filter_map(|(item, shape)| match shape {
-            Shape::Line(line) => Some((item, line)),
-            _ => None,
-        })
-        .collect()
+pub(super) struct SketchShapes<T> {
+    pub(super) points: Vec<(T, Vector3)>,
+    pub(super) lines: Vec<(T, Straight)>,
 }
 
-pub(super) fn points<T>(shapes: impl Iterator<Item = (T, Shape)>) -> Vec<(T, Vector3)> {
-    shapes
-        .filter_map(|(item, shape)| match shape {
-            Shape::Point(point) => Some((item, point)),
-            _ => None,
+impl<T: Copy> SketchShapes<T> {
+    pub(super) fn lines_of_length(&self, expected: f64, linear_tolerance: f64) -> Vec<T> {
+        lines_of_length(&self.lines, |measured| {
+            linear_measurement_matches(measured, expected, linear_tolerance)
         })
-        .collect()
+    }
+
+    pub(super) fn only_parallel_lines(
+        &self,
+        expected: f64,
+        linear_tolerance: f64,
+    ) -> Option<[T; 2]> {
+        only_line_pair(&self.lines, |first, second| {
+            separated_by(
+                Shape::Line(first),
+                Shape::Line(second),
+                expected,
+                linear_tolerance,
+            )
+        })
+    }
+
+    pub(super) fn only_line_carrier_pair(
+        &self,
+        expected: f64,
+        linear_tolerance: f64,
+    ) -> Option<[Vec<T>; 2]> {
+        only_line_carrier_pair(&self.lines, linear_tolerance, |measured| {
+            linear_measurement_matches(measured, expected, linear_tolerance)
+        })
+    }
+
+    pub(super) fn only_point_and_line(&self, expected: f64, linear_tolerance: f64) -> Option<[T; 2]>
+    where
+        T: PartialEq,
+    {
+        only_point_and_line(&self.points, &self.lines, linear_tolerance, |measured| {
+            linear_measurement_matches(measured, expected, linear_tolerance)
+        })
+    }
 }
 
 pub(super) fn unordered_pairs<T: Copy>(
-    items: impl Iterator<Item = T> + Clone,
+    mut items: impl Iterator<Item = T> + Clone,
 ) -> impl Iterator<Item = (T, T)> {
-    items.clone().enumerate().flat_map(move |(ordinal, first)| {
-        items
-            .clone()
-            .skip(ordinal + 1)
-            .map(move |second| (first, second))
+    std::iter::from_fn(move || {
+        let first = items.next()?;
+        Some(items.clone().map(move |second| (first, second)))
     })
+    .flatten()
 }
 
 pub(super) fn lines_of_length<T: Copy>(
@@ -161,7 +201,8 @@ fn at_one_place(first: Vector3, second: Vector3, linear_tolerance: f64) -> bool 
     let size = Shape::Point(first)
         .reach()
         .max(Shape::Point(second).reach());
-    (second - first).norm() <= length_tolerance(size, linear_tolerance)
+    Vector3::new(second.x - first.x, second.y - first.y, second.z - first.z).norm()
+        <= length_tolerance(size, linear_tolerance)
 }
 
 pub(super) fn places<T: Copy>(

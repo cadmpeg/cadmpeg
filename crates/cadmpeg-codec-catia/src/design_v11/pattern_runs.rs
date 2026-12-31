@@ -5,20 +5,22 @@
 //! face states the steps from the seed to the copy, so each pair of a face and
 //! its copy measures the direction against the stored pitch.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{NameTable, TopoName};
 use cadmpeg_ir::design::ops::shared::{PatternRun, Spacing};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::refs::EntityRef;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::analytic::ConeSurface;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::dimensions::FeatureFacts;
 use crate::operation::{DirectedRun, Layout};
@@ -387,7 +389,8 @@ fn measure_direction(
         let mut value = component.offset / component.reach;
         for (known, along) in &measured {
             let part = component.normal.dot(*known);
-            normal = normal - known.scale(part);
+            let proj = known.scale(part);
+            normal = Vector3::new(normal.x - proj.x, normal.y - proj.y, normal.z - proj.z);
             value -= along * part;
         }
         let part = normal.norm();
@@ -403,7 +406,8 @@ fn measure_direction(
     let direction = measured
         .iter()
         .fold(Vector3::new(0.0, 0.0, 0.0), |sum, (normal, along)| {
-            sum + normal.scale(*along)
+            let term = normal.scale(*along);
+            Vector3::new(sum.x + term.x, sum.y + term.y, sum.z + term.z)
         });
     let unit = UnitVector3::normalized(direction)?;
     if !stationary_allows(plain, &blend_stationary, Some(Vector3::from(unit))) {

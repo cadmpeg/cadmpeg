@@ -53,7 +53,8 @@ fn b2_30_skips_05_result_lead_and_avoids_double_offset_via_0x31_cache() {
     stream_no_cache.extend_from_slice(&p30);
     let recs1 = crate::wire::records::consolidated_records(&stream_no_cache);
     let journal1 = AllocationJournal::new(&recs1);
-    let plane1 = resolve_b2_plane(&stream_no_cache, &[], &journal1, &recs1[1], 0)
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let plane1 = resolve_b2_plane(&stream_no_cache, &[], &journal1, &recs1[1], 0, &mut refusal)
         .expect("b2 03 30 resolves plane skipping 0x05");
     assert!((plane1.origin().get().z - 5.0).abs() < 1.0e-9);
 
@@ -81,8 +82,15 @@ fn b2_30_skips_05_result_lead_and_avoids_double_offset_via_0x31_cache() {
     stream_with_cache.extend_from_slice(&p31);
     let recs2 = crate::wire::records::consolidated_records(&stream_with_cache);
     let journal2 = AllocationJournal::new(&recs2);
-    let plane2 = resolve_b2_plane(&stream_with_cache, &[], &journal2, &recs2[1], 0)
-        .expect("b2 03 30 with 0x31 cache");
+    let plane2 = resolve_b2_plane(
+        &stream_with_cache,
+        &[],
+        &journal2,
+        &recs2[1],
+        0,
+        &mut refusal,
+    )
+    .expect("b2 03 30 with 0x31 cache");
     assert!((plane2.origin().get().z - 5.0).abs() < 1.0e-9);
 }
 
@@ -369,7 +377,7 @@ fn winding_ball(
     };
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
     const FREQUENCY: f64 = 0.02;
     const OPENING: f64 = 1.6;
@@ -442,4 +450,254 @@ fn rolling_balls_with_few_and_many_stations_have_a_fitted_surface() {
             }
         }
     }
+}
+
+#[test]
+fn u32_a34_non_positive_weight_and_closed_axis_are_reported() {
+    let build = |rational_weight: Option<f64>, tail_end: [u8; 4]| {
+        let mut payload = Vec::new();
+        for word in [1_u32, 2] {
+            payload.extend_from_slice(&word.to_le_bytes());
+        }
+        payload.push(0x04);
+        for k in [0.0_f64, 1.0] {
+            payload.extend_from_slice(&k.to_le_bytes());
+        }
+        payload.push(0x01);
+        for word in [1_u32, 2] {
+            payload.extend_from_slice(&word.to_le_bytes());
+        }
+        payload.push(0x04);
+        for k in [0.0_f64, 1.0] {
+            payload.extend_from_slice(&k.to_le_bytes());
+        }
+        payload.push(0x01);
+        payload.extend_from_slice(if rational_weight.is_some() {
+            &[0x01, 0x00]
+        } else {
+            &[0x00, 0x00]
+        });
+        for i in 0..4 {
+            for v in [f64::from(i / 2), f64::from(i % 2), 0.0] {
+                payload.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        if let Some(weight) = rational_weight {
+            for w in [1.0_f64, weight, 1.0, 1.0] {
+                payload.extend_from_slice(&w.to_le_bytes());
+            }
+        }
+        for o in [1_u16, 1, 1, 1] {
+            payload.extend_from_slice(&o.to_le_bytes());
+        }
+        for v in [0.0_f64, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0] {
+            payload.extend_from_slice(&v.to_le_bytes());
+        }
+        payload.extend_from_slice(&[0x00; 76]);
+        payload.extend_from_slice(&tail_end);
+        let mut record = vec![0xa5, 0x03, 0x34];
+        record.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
+        record.push(0x05);
+        record.extend_from_slice(&payload);
+        record
+    };
+    for bad in [0.0, -1.0, f64::NAN] {
+        let bytes = build(Some(bad), [0xfe, 0xff, 0xfe, 0xff]);
+        let records = crate::wire::records::consolidated_records(&bytes);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy::service();
+        let (ctx, _) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
+                .expect("ctx");
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        let surface =
+            super::super::decode_u32_nurbs_surface(&ctx, &bytes, &[], &records[0], &mut refusal)
+                .expect("ok");
+        assert!(surface.is_none());
+        assert!(
+            refusal.note_count() > 0,
+            "non-positive or non-finite weight {bad} must record a refusal"
+        );
+    }
+    let closed_bytes = build(None, [0x00, 0x00, 0xfe, 0xff]);
+    let records = crate::wire::records::consolidated_records(&closed_bytes);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&closed_bytes, &arena, &policy)
+            .expect("ctx");
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let surface =
+        super::super::decode_u32_nurbs_surface(&ctx, &closed_bytes, &[], &records[0], &mut refusal)
+            .expect("ok")
+            .expect("surface");
+    assert!(
+        surface.u_periodic() || refusal.note_count() > 0,
+        "closed-axis marker [0x00, 0x00] must be kept or reported"
+    );
+}
+
+#[test]
+fn u32_a34_refuses_a_non_finite_pole_with_a_loss() {
+    let mut payload = Vec::new();
+    for (degree, knots) in [(1_u32, [0.0_f64, 1.0]), (1_u32, [0.0_f64, 1.0])] {
+        payload.extend_from_slice(&degree.to_le_bytes());
+        payload.extend_from_slice(&2_u32.to_le_bytes());
+        payload.push(0x04);
+        for knot in knots {
+            payload.extend_from_slice(&knot.to_le_bytes());
+        }
+        payload.push(0x01);
+    }
+    payload.extend_from_slice(&[0x00, 0x00]);
+    for index in 0..4 {
+        let x = if index == 0 { f64::NAN } else { 1.0 };
+        for value in [x, 0.0_f64, 0.0_f64] {
+            payload.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    for ordinal in [1_u16, 1, 1, 1] {
+        payload.extend_from_slice(&ordinal.to_le_bytes());
+    }
+    for value in [0.0_f64, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0] {
+        payload.extend_from_slice(&value.to_le_bytes());
+    }
+    payload.extend_from_slice(&[0x00; 76]);
+    payload.extend_from_slice(&[0xfe, 0xff, 0xfe, 0xff]);
+    let mut record = vec![0xa5, 0x03, 0x34];
+    record.extend_from_slice(&u32::try_from(payload.len()).expect("len").to_le_bytes());
+    record.push(0x05);
+    record.extend_from_slice(&payload);
+    let records = crate::wire::records::consolidated_records(&record);
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let surface = crate::test_support::with_service_context(|ctx| {
+        super::super::decode_u32_nurbs_surface(ctx, &record, &[], &records[0], &mut refusal)
+    })
+    .expect("ok");
+    assert!(surface.is_none());
+    assert!(refusal.note_count() > 0);
+}
+
+#[test]
+fn lift_pcurve_on_cylinder_constant_v_is_exact_circle() {
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    use cadmpeg_ir::geometry::pcurve::LinePcurve;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::scalar::PositiveLength;
+    let cylinder = CylinderSurface::new(
+        FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("origin"),
+        OrthonormalFrame3::completing(
+            UnitVector3::new(Vector3::new(1.0, 0.0, 0.0)).expect("x"),
+            UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).expect("y"),
+        )
+        .expect("frame"),
+        PositiveLength::new(10.0).expect("radius"),
+    );
+    let surface = SolvedSurfaceGeometry::Cylinder(cylinder);
+    let line = LinePcurve::try_new(Point2::new(0.0, 3.0), Point2::new(1.0, 0.0)).expect("line");
+    let pcurve = PcurveGeometry::Line(line);
+    let range = [0.0, std::f64::consts::FRAC_PI_2];
+    let interior = 0.127 * std::f64::consts::FRAC_PI_2;
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let (curve, fit_tolerance) = crate::test_support::with_service_context(|ctx| {
+        super::super::lift_pcurve_to_3d(
+            ctx,
+            &pcurve,
+            &surface,
+            &ConsolidatedCarrierChart::Identity,
+            range,
+            &mut refusal,
+        )
+    })
+    .expect("ok")
+    .expect("lifted");
+    assert!(
+        fit_tolerance.is_some(),
+        "conic NURBS lift must report fit tolerance rather than claiming exact angle preservation"
+    );
+    let lifted_at = eval::decode::curve_point(
+        EvaluationAdmission::Standard,
+        &CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+        interior,
+    )
+    .expect("lifted interior")
+    .get();
+    let expected_at =
+        eval::decode::surface_point(EvaluationAdmission::Standard, &surface, interior, 3.0)
+            .expect("surface interior")
+            .get();
+    assert!(
+        lifted_at.distance(expected_at) < 1.0e-3,
+        "fitted NURBS lift diverged at interior parameter: {}",
+        lifted_at.distance(expected_at)
+    );
+
+    for reversed in [false, true] {
+        let spec = super::super::exact_analytic_conic_isoline(
+            &pcurve,
+            &surface,
+            &ConsolidatedCarrierChart::Identity,
+            range,
+        )
+        .expect("conic isoline");
+        let (geom, iso_range, iso_pcurve) = spec
+            .into_curve_and_pcurve(reversed)
+            .expect("exact circle and pcurve");
+        assert!(matches!(geom, SolvedCurveGeometry::Circle(_)));
+        let s = iso_range[0] + 0.127 * (iso_range[1] - iso_range[0]);
+        let curve_pt = eval::decode::curve_point(
+            EvaluationAdmission::Standard,
+            &CurveGeometry::Solved(geom),
+            s,
+        )
+        .expect("circle interior")
+        .get();
+        let uv = eval::decode::pcurve_uv(EvaluationAdmission::Standard, &iso_pcurve, s)
+            .expect("pcurve interior")
+            .get();
+        let surf_pt =
+            eval::decode::surface_point(EvaluationAdmission::Standard, &surface, uv.u, uv.v)
+                .expect("surface at pcurve interior")
+                .get();
+        assert!(
+            curve_pt.distance(surf_pt) < 1.0e-10,
+            "exact conic isoline and pcurve disagreed at interior s={s} (reversed={reversed}): {}",
+            curve_pt.distance(surf_pt)
+        );
+    }
+}
+
+#[test]
+fn lift_chart_curve_to_3d_falls_back_to_one_micron_tolerance() {
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    let plane = PlaneSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .expect("plane");
+    let surface = SolvedSurfaceGeometry::Plane(plane);
+    let (curve, fit_tolerance) = crate::test_support::with_service_context(|ctx| {
+        super::super::lift_chart_curve_to_3d(
+            ctx,
+            [0.0, 1.0],
+            &[],
+            |t| {
+                // High-frequency 0.00075 mm ripple fails 0.0005 mm within span cap, passes 0.001 mm.
+                let y = 0.00075 * (std::f64::consts::TAU * 600.0 * t).sin();
+                Ok(Some([t, y]))
+            },
+            &surface,
+            &ConsolidatedCarrierChart::Identity,
+        )
+    })
+    .expect("ok")
+    .expect("fallback fit succeeded");
+    let err = fit_tolerance.expect("reported fit tolerance");
+    assert!(
+        err > super::super::DIRECTRIX_FIT_TOLERANCE_MM && err <= 0.001,
+        "expected fallback fit error in (0.0005, 0.001], got {err}"
+    );
+    assert!(curve.degree() >= 1);
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::extrude_travel::TravelSides;
+use crate::design::scope_histories::ScopeHistories;
+use crate::design::scope_members::Operands;
 use crate::design::sketches::{
     SpatialSketch, SpatialSketchEntity, SpatialSketchEntityUse, SpatialSketchGeometry,
     SpatialSketchProfile,
@@ -15,7 +17,7 @@ use super::{
     certified_profiles, distinct_profiles, stored_region_profiles, SpatialFrame,
     SpatialFrameProfiles,
 };
-use cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id;
+use cadmpeg_f3d_native::ids::neutral_sketch_curve_id;
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 use cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand;
 use cadmpeg_f3d_native::records::topology::extrude_selection::{
@@ -81,7 +83,7 @@ fn fixture_of(
     let mut identities = Vec::new();
     for ((primary, secondary), geometry) in curves {
         entities.push(SpatialSketchEntity::new(
-            neutral_spatial_sketch_curve_id(id, primary, secondary),
+            neutral_sketch_curve_id(id, primary, secondary),
             id.clone(),
             geometry,
         ));
@@ -111,7 +113,7 @@ fn fixture_of(
             primaries
                 .iter()
                 .map(|primary| SpatialSketchEntityUse {
-                    entity: neutral_spatial_sketch_curve_id(id, *primary, 0),
+                    entity: neutral_sketch_curve_id(id, *primary, 0),
                     reversed: false,
                 })
                 .collect(),
@@ -241,14 +243,8 @@ fn a_member_names_a_curve_by_its_primary_and_secondary_identity() {
         .map(|entity| entity.id().clone())
     };
     assert_eq!(named(0), None);
-    assert_eq!(
-        named(1),
-        Some(neutral_spatial_sketch_curve_id(&sketch.id, 8, 80))
-    );
-    assert_eq!(
-        named(2),
-        Some(neutral_spatial_sketch_curve_id(&sketch.id, 9, 90))
-    );
+    assert_eq!(named(1), Some(neutral_sketch_curve_id(&sketch.id, 8, 80)));
+    assert_eq!(named(2), Some(neutral_sketch_curve_id(&sketch.id, 9, 90)));
 }
 
 #[test]
@@ -271,7 +267,7 @@ fn profiles_are_one_only_when_their_curves_follow_each_other_alike() {
             primaries
                 .iter()
                 .map(|primary| SpatialSketchEntityUse {
-                    entity: neutral_spatial_sketch_curve_id(&sketch.id, *primary, 0),
+                    entity: neutral_sketch_curve_id(&sketch.id, *primary, 0),
                     reversed: false,
                 })
                 .collect(),
@@ -345,9 +341,9 @@ fn bound_at(
 ) {
     let (mut sketch, mut entities, identities) = fixture();
     for profile in &mut sketch.profiles {
-        profile.normal = cadmpeg_ir::units::UnitVector3::normalized(normal).unwrap();
+        profile.normal = cadmpeg_ir::scalar::UnitVector3::normalized(normal).unwrap();
         profile.origin =
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, height)).unwrap();
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, height)).unwrap();
     }
     for entity in &mut entities {
         entity.geometry = lifted(&entity.geometry, height);
@@ -414,7 +410,7 @@ fn bound_in(
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &[],
                     paths: EntitySelectionPathResolution {
-                        operands: &[],
+                        operands: Operands::held(&[]),
                         profile_curves: &[],
                         placements: &placements,
                         curve_identities: &identities,
@@ -429,7 +425,7 @@ fn bound_in(
                     spatial_sketches: &spatial_sketches,
                     spatial_entities: &entities,
                     histories: &[],
-                    scope_histories: &std::collections::HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance: TOLERANCE,
                     angular_tolerance: 1.0e-9,
                     profile_work: &work,
@@ -490,7 +486,7 @@ fn a_profile_inside_another_selected_profile_leaves_the_pick_native() {
     let mut inner = sketch.profiles[0].clone();
     inner.boundary = [(7, 70), (8, 80), (9, 90), (10, 100)]
         .map(|(primary, secondary)| SpatialSketchEntityUse {
-            entity: neutral_spatial_sketch_curve_id(&sketch.id, primary, secondary),
+            entity: neutral_sketch_curve_id(&sketch.id, primary, secondary),
             reversed: false,
         })
         .to_vec();

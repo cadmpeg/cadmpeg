@@ -7,6 +7,8 @@
 //! its body records and, for each feature source index, the oldest state whose
 //! live naming attributes list it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
@@ -113,14 +115,17 @@ pub(crate) fn naming_tag(record: &Record) -> Option<(i64, Vec<u32>)> {
         return None;
     }
     let naming = NamingAttribute::of_record(record)?;
-    if naming.custom && !SCHEMA_44_FAMILIES.contains(&naming.family) {
+    if naming.custom
+        && !SCHEMA_44_FAMILIES.contains(&naming.family)
+        && !super::edge_selection::SPLIT_NAME_FAMILIES.contains(&naming.family)
+    {
         return None;
     }
     Some((naming.schema, naming.sources()?))
 }
 
 fn classify(record: &Record) -> Option<Class> {
-    if record.head() == "body" {
+    if super::naming_attribute::record_head(record) == "body" {
         return Some(Class::Body(long(record, 1).filter(|key| *key >= 0)?));
     }
     naming_tag(record).map(|(schema, sources)| Class::Naming(schema, sources))
@@ -160,15 +165,15 @@ pub(crate) fn prepare<'a>(
 ) -> Result<Prepared<'a>, CodecError> {
     let views = chain.views(bytes);
     let mut preframed = chain.preframed.borrow_mut();
-    let Some(frames) = decode_record_archive_with_frames(
+    let frames = decode_record_archive_with_frames(
         ctx,
         &views,
         bytes,
         width,
         active,
         Some(&mut *preframed),
-    )?
-    else {
+    )?;
+    let Some(frames) = frames else {
         return Ok(Prepared::Unread(Unread::Unclosed));
     };
     let archived_ids = views
@@ -250,19 +255,30 @@ impl LiveClasses {
         class: &Class,
         schema: u32,
         schema_mismatch: &mut BTreeSet<u32>,
-    ) {
+    ) -> bool {
         self.slots.insert(slot, revision);
         match class {
-            Class::Body(key) => *self.bodies.entry(*key).or_default() += 1,
+            Class::Body(key) => {
+                let count = self.bodies.entry(*key).or_default();
+                let Some(next) = count.checked_add(1) else {
+                    return false;
+                };
+                *count = next;
+            }
             Class::Naming(stored, sources) => {
                 for &source in sources {
-                    *self.sources.entry(source).or_default() += 1;
+                    let count = self.sources.entry(source).or_default();
+                    let Some(next) = count.checked_add(1) else {
+                        return false;
+                    };
+                    *count = next;
                     if *stored != i64::from(schema) {
                         schema_mismatch.insert(source);
                     }
                 }
             }
         }
+        true
     }
 
     fn remove(&mut self, slot: i64, classes: &HashMap<i64, Class>, released: &mut Vec<u32>) {
@@ -292,8 +308,11 @@ fn release<K: Ord>(counts: &mut BTreeMap<K, usize>, key: K) -> bool {
     let std::collections::btree_map::Entry::Occupied(mut entry) = counts.entry(key) else {
         return false;
     };
-    *entry.get_mut() -= 1;
-    if *entry.get() == 0 {
+    let Some(next) = entry.get().checked_sub(1) else {
+        return false;
+    };
+    *entry.get_mut() = next;
+    if next == 0 {
         entry.remove();
         return true;
     }
@@ -327,12 +346,13 @@ pub(crate) fn index_chain(chain: &Chain<'_>, schema: u32, limit: usize) -> Readi
     let mut latest = HashMap::<u32, usize>::new();
     let mut schema_mismatch = BTreeSet::new();
     let mut bounded = false;
+    let mut unclosed = false;
     let mut live = LiveClasses::default();
     let mut previous: Option<usize> = None;
     let mut touched = Vec::<i64>::new();
     let mut released = Vec::new();
     let closed = walk_entity_versions(views, active_count, archived_ids, |ordinal, versions| {
-        if bounded {
+        if bounded || unclosed {
             return;
         }
         let records = previous.map_or(versions.len(), |previous| views[previous].changes.len());
@@ -341,15 +361,19 @@ pub(crate) fn index_chain(chain: &Chain<'_>, schema: u32, limit: usize) -> Readi
             return;
         }
         let visit = scanned.len();
-        let mut admit = |live: &mut LiveClasses, slot, revision| {
+        let mut admit = |live: &mut LiveClasses, slot, revision| -> bool {
             if let Some(class) = classes.get(&revision) {
-                live.add(slot, revision, class, schema, &mut schema_mismatch);
+                return live.add(slot, revision, class, schema, &mut schema_mismatch);
             }
+            true
         };
         match previous {
             None => {
                 for (&slot, &revision) in versions {
-                    admit(&mut live, slot, revision);
+                    if !admit(&mut live, slot, revision) {
+                        bounded = true;
+                        return;
+                    }
                 }
             }
             Some(previous) => {
@@ -366,12 +390,19 @@ pub(crate) fn index_chain(chain: &Chain<'_>, schema: u32, limit: usize) -> Readi
                 }
                 for &slot in &touched {
                     if let Some(&revision) = versions.get(&slot) {
-                        admit(&mut live, slot, revision);
+                        if !admit(&mut live, slot, revision) {
+                            bounded = true;
+                            return;
+                        }
                     }
                 }
                 for &source in &released {
                     if !live.sources.contains_key(&source) {
-                        latest.insert(source, visit - 1);
+                        let Some(prev_visit) = visit.checked_sub(1) else {
+                            unclosed = true;
+                            return;
+                        };
+                        latest.insert(source, prev_visit);
                     }
                 }
             }
@@ -393,16 +424,21 @@ pub(crate) fn index_chain(chain: &Chain<'_>, schema: u32, limit: usize) -> Readi
     if bounded {
         return Reading::Unread(Unread::Bounded);
     }
-    if !closed || scanned.len() != views.len() {
+    if !closed || unclosed || scanned.len() != views.len() {
         return Reading::Unread(Unread::Unclosed);
     }
-    let last = scanned.len() - 1;
+    let Some(last) = scanned.len().checked_sub(1) else {
+        return Reading::Unread(Unread::Unclosed);
+    };
     for &source in live.sources.keys() {
         latest.insert(source, last);
     }
     let mut first = HashMap::with_capacity(latest.len());
     for (source, visit) in latest {
-        let Ok(ordinal) = u32::try_from(last - visit) else {
+        let Some(ordinal) = last
+            .checked_sub(visit)
+            .and_then(|diff| u32::try_from(diff).ok())
+        else {
             return Reading::Unread(Unread::Unclosed);
         };
         first.insert(source, ordinal);
@@ -640,10 +676,7 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
         records.push(bind(
             index,
             FeatureHistoryState {
-                id: format!(
-                    "inventor:pmdc:feature-history-state#{}-{}",
-                    feature.identity.segment_token, feature.identity.record_ordinal
-                ),
+                id: feature.identity.id("feature-history-state"),
                 feature: native.to_owned(),
                 source_index,
                 kind,
@@ -896,6 +929,7 @@ pub(crate) struct History<'a> {
     carrier: Option<&'a crate::kernel::ActiveCarrier<'a>>,
     framing: &'a OnceCell<Framing>,
     read: OnceCell<Read<'a>>,
+    selectors: OnceCell<HashMap<String, Vec<super::edge_selection::historical::StoredSelector>>>,
 }
 
 impl<'a> History<'a> {
@@ -910,7 +944,23 @@ impl<'a> History<'a> {
             },
             framing,
             read: OnceCell::new(),
+            selectors: OnceCell::new(),
         }
+    }
+
+    pub(in crate::feature) fn selectors_or_init(
+        &self,
+        init: impl FnOnce() -> Result<
+            HashMap<String, Vec<super::edge_selection::historical::StoredSelector>>,
+            CodecError,
+        >,
+    ) -> Result<&HashMap<String, Vec<super::edge_selection::historical::StoredSelector>>, CodecError>
+    {
+        if let Some(selectors) = self.selectors.get() {
+            return Ok(selectors);
+        }
+        let parsed = init()?;
+        Ok(self.selectors.get_or_init(|| parsed))
     }
 
     pub(crate) fn read(
@@ -937,9 +987,6 @@ fn frame_carrier(
     ctx: &DecodeContext<'_>,
     carrier: &crate::kernel::ActiveCarrier<'_>,
 ) -> Result<Framing, CodecError> {
-    if carrier.family != cadmpeg_asm::kernel_header::KernelFamily::Asm {
-        return Ok(Framing::Absent);
-    }
     let Ok(header) = carrier.header.as_ref() else {
         return Ok(Framing::Absent);
     };
@@ -1072,28 +1119,57 @@ pub(crate) fn losses(projection: &Projection) -> Vec<LossNote> {
         .map(|&(reader, features)| reader.loss(features))
         .collect::<Vec<_>>();
     notes.extend(InventorLossCode::KernelHistoryTagSchemaAssumed.counted(projection.schema_assumed, |count| format!("{count} feature(s) retain a history state from a naming tag whose stored schema differs from the carrier schema, including features that the body check leaves unbound; the state assumes that the tag still names the feature.")));
-    let mut counts = [0_usize; 4];
-    for record in &projection.records {
-        if !body_checked(&record.kind) {
-            continue;
-        }
-        if let Binding::Unbound { reason } = record.binding {
-            let slot = match reason {
-                UnboundReason::NoTag => 0,
-                UnboundReason::NoPredecessor => 1,
-                UnboundReason::BodyKeyUnresolved => 2,
-                UnboundReason::BodyKeyMismatch => 3,
-            };
-            counts[slot] += 1;
-        }
-    }
-    let [no_tag, no_predecessor, unresolved, mismatch] = counts;
-    if counts.iter().sum::<usize>() > 0 {
+    let count_unbound = |expected| {
+        projection
+            .records
+            .iter()
+            .filter(|record| {
+                body_checked(&record.kind)
+                    && matches!(
+                        record.binding,
+                        Binding::Unbound { reason } if reason == expected
+                    )
+            })
+            .count()
+    };
+    let no_tag = count_unbound(UnboundReason::NoTag);
+    let no_predecessor = count_unbound(UnboundReason::NoPredecessor);
+    let unresolved = count_unbound(UnboundReason::BodyKeyUnresolved);
+    let mismatch = count_unbound(UnboundReason::BodyKeyMismatch);
+    if [no_tag, no_predecessor, unresolved, mismatch]
+        .into_iter()
+        .any(|count| count > 0)
+    {
         notes.push(InventorLossCode::FeatureHistoryStateUnbound.note(format!(
             "Split and Base features have no bound history state: {no_tag} without a naming tag, {no_predecessor} at the oldest state, {unresolved} with an unresolved body key, {mismatch} with a body key that does not change as the feature requires."
         )));
     }
-    notes.extend(body_losses(&projection.bodies.outcome));
+    let unbuilt_undecoded = projection
+        .bodies
+        .unbuilt
+        .iter()
+        .filter(|(_, why, _)| {
+            matches!(
+                why,
+                super::history_bodies::Unbuilt::Undecoded
+                    | super::history_bodies::Unbuilt::Unsolved
+                    | super::history_bodies::Unbuilt::Ambiguous
+            )
+        })
+        .count();
+    if let Some(absent_undecoded) = projection
+        .bodies
+        .outcome
+        .undecoded
+        .checked_sub(unbuilt_undecoded)
+    {
+        notes.extend(InventorLossCode::FeatureHistoryBodyUndecoded.counted(
+            absent_undecoded,
+            |count| {
+                format!("{count} history state(s) did not materialize or decode to the body of the feature; those bodies have no history body.")
+            },
+        ));
+    }
     for (body, why, feature) in &projection.bodies.unbuilt {
         notes.push(body_given_up(body, *why, feature));
     }
@@ -1141,46 +1217,21 @@ fn body_given_up(
             "the feature of the body is not projected",
         ),
         Unbuilt::ResourceBounded(limit) => {
-            let code = InventorLossCode::FeatureHistoryBodyBounded;
-            return cadmpeg_ir::unknown::part::GivenUpRecord::new(
-                body,
-                cadmpeg_ir::unknown::part::Cause::Undecoded,
-                format_args!(
-                    "{}: {feature} history body: {} during {}",
-                    code.kind(),
+            return InventorLossCode::FeatureHistoryBodyBounded
+                .note(format!(
+                    "record {body} given up: {feature} history body: {} during {}",
                     CodecError::ResourceLimit(limit),
                     limit.operation
-                ),
-            )
-            .loss();
+                ))
+                .with_entity(body.as_str());
         }
         Unbuilt::Bounded => (
             InventorLossCode::FeatureHistoryBodyBounded,
             "the body reached a history body resource limit",
         ),
     };
-    cadmpeg_ir::unknown::part::GivenUpRecord::new(
-        body,
-        cadmpeg_ir::unknown::part::Cause::Undecoded,
-        format_args!("{}: {detail}", code.kind()),
-    )
-    .loss()
-}
-
-fn body_losses(outcome: &super::history_bodies::Outcome) -> Vec<LossNote> {
-    use crate::loss::InventorLossCode;
-    let mut notes = Vec::new();
-    notes.extend(InventorLossCode::FeatureHistoryBodyUndecoded.counted(outcome.undecoded, |count| format!("{count} history state(s) of Split and Base features did not materialize or decode to the body of the feature; those bodies have no history body.")));
-    if outcome.not_closed() > 0 {
-        let [reference, kind, edge, rule] = outcome.open;
-        notes.push(InventorLossCode::FeatureHistoryBodyNotClosed.note(format!(
-            "{} body(ies) of Split and Base features are not closed solids or sheets in their history state ({reference} with a reference outside the body, {kind} not a solid or sheet body with a face, {edge} with an edge whose coedges do not close a solid or a sheet, {rule} with a record that breaks a rule of a closed topology); those bodies have no history body.",
-            outcome.not_closed()
-        )));
-    }
-    notes.extend(InventorLossCode::FeatureHistoryBodyUnlinked.counted(outcome.unlinked, |count| format!("{count} decoded body(ies) of Split and Base features belong to a feature that is not projected; those bodies have no history body.")));
-    notes.extend(InventorLossCode::FeatureHistoryBodyBounded.counted(outcome.bounded, |count| format!("{count} body(ies) of Split and Base features reached a history body resource limit; those bodies have no history body.")));
-    notes
+    code.note(format!("record {body} given up: {detail}"))
+        .with_entity(body.as_str())
 }
 
 pub(crate) fn validate(

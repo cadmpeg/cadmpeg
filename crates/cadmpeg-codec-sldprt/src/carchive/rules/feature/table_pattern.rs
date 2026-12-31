@@ -3,10 +3,16 @@
 //! (`moCoordSys_c`, `moCoordSysRef_w`, `moCompCoordSys_c`), row dimensions
 //! (`moAllRangeDim_c`), and skipped instance items (`moTablePatternItemId_c`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::frame::frame;
-use super::{feature, is_handle_block_version, objat, M12345, PATTERN_INSTANCE_LIMIT, UCS};
+use super::super::sketch::three_sentinel_head_at;
+use super::{feature, objat, PATTERN_INSTANCE_LIMIT, UCS};
 use crate::brep::feature_source::FeatureSourceId;
-use crate::carchive::reader::{bad, Ptr, Reader, Res, TablePatternData, TablePatternSkipped, V};
+use crate::carchive::reader::{
+    bad, Ptr, Reader, Res, TablePatternData, TablePatternSkipped, TableReference, WalkedEntity, V,
+};
+use crate::layout::three_sentinel_box_block as sentinel_box;
 
 /// Leading zero bytes of a numerical `moCoordSys_c` body before its first `u32 1`.
 const COORDSYS_HEAD_ZEROS_1: usize = 34;
@@ -83,13 +89,14 @@ pub(crate) fn compcoordsys(r: &mut Reader<'_>) -> Res<V> {
     r.expect_bytes(&[1, 0, 0, 0, 0, 0, 0, 0], "compcoordsys handle head")?;
     let oid = r.u32()?;
     r.expect_zeros(12, "compcoordsys handle zeros")?;
-    r.expect_bytes(&M12345, "compcoordsys handle sentinels")?;
-    r.expect_zeros(4, "compcoordsys handle u32 0")?;
-    if !is_handle_block_version(r, r.p) {
-        return Err(bad("compcoordsys handle version"));
+    if !three_sentinel_head_at(r, r.p) {
+        return Err(bad(format!("compcoordsys handle block at +{}", r.p)));
     }
-    let version = r.u32()?;
-    r.expect_zeros(12, "compcoordsys handle tail zeros")?;
+    let version_at =
+        r.p.checked_add(sentinel_box::VERSION)
+            .ok_or_else(|| bad("compcoordsys handle version"))?;
+    let version = r.pu32(version_at)?;
+    r.skip(sentinel_box::BOX);
     r.expect_bytes(&[0xff; 4], "compcoordsys handle -1")?;
     let transform = frame(r, "coordinate system component frame")?;
     r.expect_bytes(&[0], "compcoordsys closing zero")?;
@@ -204,8 +211,28 @@ pub(super) fn table_pattern_fields(
 ) -> Res<V> {
     let csys = reader.ptr(Some(&["moCoordSysRef_w"]))?;
     let coordinate_system = coord_sys_feature_id(&csys);
-    let ref_point_ref = reader.ptr(None)?;
-    let has_selected_reference_point = !ref_point_ref.is_null();
+    let start = reader.p;
+    let objects = reader.trace.len();
+    let pointer = reader.ptr(None)?;
+    let end = reader.p;
+    let reference = if pointer.is_null() {
+        TableReference::Centroid
+    } else if pointer.obj_class() == Some("moPointRef_w")
+        && !reader.trace[objects..]
+            .iter()
+            .any(|object| &*object.class == "moContextChainComponent_c")
+    {
+        match reader.entity_in(start..end) {
+            Some(WalkedEntity::SketchPoint {
+                sketch,
+                slot: Some(slot),
+                ..
+            }) => TableReference::SketchPoint { sketch, slot },
+            _ => TableReference::Unread,
+        }
+    } else {
+        TableReference::Unread
+    };
     reader.expect_bytes(&1_u32.to_le_bytes(), "table pattern flag u32 1")?;
     let row_count = reader.u16()?;
     if u32::from(row_count) > PATTERN_INSTANCE_LIMIT {
@@ -225,18 +252,26 @@ pub(super) fn table_pattern_fields(
         let (Some(x), Some(y)) = (row_cell_length(x_entry), row_cell_length(y_entry)) else {
             return Err(bad("table pattern row coordinate parameters"));
         };
-        if reader.parameters.len() != param_from + 2 {
+        if reader.parameters.len().checked_sub(param_from) != Some(2) {
             return Err(bad("table pattern row coordinate parameters"));
         }
         points.push([x, y]);
     }
     let reference_point = finite_triple(reader, "table pattern reference point")?;
     reader.expect_zeros(4, "table pattern tail u32 0")?;
+    let reference = match reference {
+        TableReference::SketchPoint { .. }
+            if super::super::endspec::held_point(reader, start..end) != Some(reference_point) =>
+        {
+            TableReference::Unread
+        }
+        other => other,
+    };
     reader.note_table_pattern(TablePatternData {
         points,
         coordinate_system,
         reference_point,
-        has_selected_reference_point,
+        reference,
         skipped_instances,
     });
     Ok(count)

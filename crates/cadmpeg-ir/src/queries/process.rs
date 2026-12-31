@@ -78,30 +78,23 @@ impl<'a> OwnerKey<'a> {
 
 pub(crate) fn step_operations(steps: &[Step]) -> Vec<&str> {
     let mut found = Vec::new();
-    let mut pending: Vec<&Step> = steps.iter().rev().collect();
-    while let Some(step) = pending.pop() {
-        match step {
-            Step::Operation(operation) => found.push(operation.as_str()),
-            Step::Folder { steps, .. } => pending.extend(steps.iter().rev()),
-            Step::Function(_) => {}
+    Step::visit_all(steps, |step| {
+        if let Step::Operation(operation) = step {
+            found.push(operation.as_str());
         }
-    }
+    });
     found
 }
 
 pub fn program_targets(steps: &[ProgramStep]) -> Vec<ProgramTarget<'_>> {
     let mut found = Vec::new();
-    let mut pending: Vec<&ProgramStep> = steps.iter().rev().collect();
-    while let Some(step) = pending.pop() {
-        match step {
-            ProgramStep::Setup(setup) => found.push(ProgramTarget::Setup(setup)),
-            ProgramStep::Operation(operation) => {
-                found.push(ProgramTarget::Operation(operation.as_str()));
-            }
-            ProgramStep::Group { steps, .. } => pending.extend(steps.iter().rev()),
-            ProgramStep::Function(_) => {}
+    ProgramStep::visit_all(steps, |step| match step {
+        ProgramStep::Setup(setup) => found.push(ProgramTarget::Setup(setup)),
+        ProgramStep::Operation(operation) => {
+            found.push(ProgramTarget::Operation(operation.as_str()));
         }
-    }
+        ProgramStep::Group { .. } | ProgramStep::Function(_) => {}
+    });
     found
 }
 

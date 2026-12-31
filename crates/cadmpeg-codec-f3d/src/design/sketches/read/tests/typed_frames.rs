@@ -7,8 +7,14 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{line, placement, read, Sources};
-use crate::design::sketches::{SketchConstraint, SketchConstraintDefinition as Definition};
-use crate::design::test_support::{annotation_frame, typed_annotation_of, AnnotationFrameSpec};
+use crate::design::dimensions::TypedFrameConflicts;
+use crate::design::sketches::{
+    SketchConstraint, SketchConstraintDefinition as Definition,
+    SpatialSketchConstraintDefinition as SpatialDefinition,
+};
+use crate::design::test_support::{
+    annotation_frame, annotation_frame_of, typed_annotation_of, AnnotationFrameSpec,
+};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionRecipeRecord,
@@ -298,17 +304,11 @@ fn a_typed_frame_of_lines_of_another_sketch_keeps_the_repeated_length() {
     );
 }
 
-#[test]
-fn a_typed_frame_of_a_sketch_with_a_spatial_sketch_keeps_the_companion_relation() {
-    let curves = [
-        horizontal(40, 0.0, 2.0),
-        horizontal(41, 2.0, 2.0),
-        horizontal(42, 9.0, 2.0),
-    ];
-    let surface = SketchSurface {
+fn surface(owner: u32) -> SketchSurface {
+    SketchSurface {
         id: format!("{STREAM}:sketch-surface#60"),
         record_index: 60,
-        owner_reference: Some(SKETCH_ENTITY),
+        owner_reference: Some(owner),
         class_tag: class_tag("376"),
         byte_offset: 0,
         entity_genesis: None,
@@ -324,16 +324,76 @@ fn a_typed_frame_of_a_sketch_with_a_spatial_sketch_keeps_the_companion_relation(
             ],
         )
         .unwrap(),
-    };
+    }
+}
+
+#[test]
+fn a_typed_frame_of_a_spatial_sketch_replaces_the_companion_relation() {
+    let curves = [
+        horizontal(40, 0.0, 2.0),
+        horizontal(41, 2.0, 2.0),
+        horizontal(42, 9.0, 2.0),
+    ];
     let frame = typed_annotation_of(STREAM, vec![0; 148]);
-    let surfaces = std::slice::from_ref(&surface);
+    let surfaces = &[surface(SKETCH_ENTITY)];
     let (unread, losses) = sketches(&curves, surfaces, &[], &[]);
     assert_eq!(unread.spatial.len(), 1);
     assert_eq!(unread.spatial_constraints.len(), 1);
     assert!(losses.is_empty());
     let (read, losses) = sketches(&curves, surfaces, std::slice::from_ref(&frame), &[]);
     assert!(read.constraints.is_empty());
-    assert_eq!(read.spatial_constraints, unread.spatial_constraints);
+    let [relation] = read.spatial_constraints.as_slice() else {
+        panic!("one relation: {:?}", read.spatial_constraints);
+    };
+    assert_eq!(relation.native_ref.as_ref(), Some(&frame.id));
+    assert!(matches!(
+        relation.definition,
+        SpatialDefinition::ParallelLineDistance { .. }
+    ));
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}");
+    };
+    assert_eq!(loss.code, F3dLossCode::DimensionFrameRelationAssumed.kind());
+    assert_eq!(relation.driving, None);
+
+    let mut annotation = vec![0; 148];
+    annotation[97..105].copy_from_slice(&0.2_f64.to_le_bytes());
+    annotation[129] = 1;
+    annotation[146] = 1;
+    let driven = typed_annotation_of(STREAM, annotation);
+    let (read, _) = sketches(&curves, surfaces, &[driven], &[]);
+    let [relation] = read.spatial_constraints.as_slice() else {
+        panic!("one relation: {:?}", read.spatial_constraints);
+    };
+    assert_eq!(relation.driving, Some(false));
+}
+
+#[test]
+fn a_typed_frame_of_a_spatial_sketch_keeps_the_repeated_length_of_another_sketch() {
+    let other = |record_index, v| SketchCurveIdentity {
+        owner_reference: Some(OTHER_SKETCH_ENTITY),
+        ..horizontal(record_index, v, 4.0)
+    };
+    let curves = [
+        other(40, 0.0),
+        other(41, 2.0),
+        horizontal(42, 0.0, 2.0),
+        horizontal(43, 7.0, 2.0),
+    ];
+    let surfaces = &[surface(OTHER_SKETCH_ENTITY)];
+    let mut frame = typed_annotation_of(STREAM, vec![0; 148]);
+    frame.owner_reference = OTHER_SKETCH_ENTITY;
+    let (unread, _) = sketches(&curves, surfaces, &[], &[]);
+    assert!(matches!(
+        unread.constraints.as_slice(),
+        [SketchConstraint {
+            definition: Definition::RepeatedLength { .. },
+            ..
+        }]
+    ));
+    let (read, losses) = sketches(&curves, surfaces, std::slice::from_ref(&frame), &[]);
+    assert_eq!(read.constraints, unread.constraints);
+    assert!(read.spatial_constraints.is_empty());
     let [loss] = losses.as_slice() else {
         panic!("one loss: {losses:?}");
     };
@@ -343,16 +403,18 @@ fn a_typed_frame_of_a_sketch_with_a_spatial_sketch_keeps_the_companion_relation(
     );
 }
 
+const ONE_LINE: AnnotationFrameSpec<'_> = AnnotationFrameSpec {
+    stream: STREAM,
+    typed: true,
+    container: 31,
+    governed_companion: COMPANION,
+    governing_owner: 21,
+    sketch: SKETCH_ENTITY,
+    member: 40,
+};
+
 fn one_line_frame() -> DesignDimensionAnnotationFrame {
-    annotation_frame(&AnnotationFrameSpec {
-        stream: STREAM,
-        typed: true,
-        container: 31,
-        governed_companion: COMPANION,
-        governing_owner: 21,
-        sketch: SKETCH_ENTITY,
-        member: 40,
-    })
+    annotation_frame(&ONE_LINE)
 }
 
 #[test]
@@ -434,4 +496,133 @@ fn a_typed_frame_of_one_line_keeps_the_repeated_length() {
         F3dLossCode::DimensionCompanionRelationAssumed.kind()
     );
     assert!(loss.message.contains(&format!("frame {} ", frame.id)));
+}
+
+/// The relations of a document stay when it stores a frame outside the payloads;
+/// a native constraint and a repeated measure can yield.
+#[test]
+fn a_frame_outside_the_payloads_keeps_each_linear_relation_of_the_document() {
+    let other = |record_index, v| SketchCurveIdentity {
+        owner_reference: Some(OTHER_SKETCH_ENTITY),
+        ..horizontal(record_index, v, 4.0)
+    };
+    let documents = [
+        vec![horizontal(40, 0.0, 2.0), horizontal(41, 2.0, 2.0)],
+        vec![horizontal(40, 0.0, 4.0), horizontal(41, 2.0, 4.0)],
+        vec![horizontal(40, 0.0, 2.0), horizontal(41, 7.0, 2.0)],
+        vec![horizontal(40, 0.0, 4.0), horizontal(42, 2.0, 4.0)],
+        vec![other(40, 0.0), other(41, 2.0), horizontal(42, 0.0, 2.0)],
+        vec![
+            horizontal(40, 0.0, 4.0),
+            other(41, 2.0),
+            horizontal(42, 2.0, 4.0),
+        ],
+        vec![
+            horizontal(40, 0.0, 4.0),
+            horizontal(41, 2.0, 4.0),
+            horizontal(42, 20.0, 5.0),
+            horizontal(43, 22.0, 5.0),
+        ],
+    ];
+    let outside = [typed_annotation_of(STREAM, vec![0; 148]), one_line_frame()].map(|mut frame| {
+        frame.companion_record_index = None;
+        frame
+    });
+    let mut read = 0;
+    for curves in &documents {
+        for recipes in [vec![], vec![recipe()]] {
+            let (settled, _) = dimensions(curves, &[], &recipes);
+            for frame in &outside {
+                let (found, _) = dimensions(curves, std::slice::from_ref(frame), &recipes);
+                let added = found
+                    .iter()
+                    .filter(|constraint| constraint.native_ref.as_ref() == Some(&frame.id))
+                    .count();
+                for constraint in &settled {
+                    let yields = matches!(
+                        constraint.definition,
+                        Definition::Native { .. }
+                            | Definition::RepeatedLength { .. }
+                            | Definition::RepeatedDistance { .. }
+                            | Definition::ParallelLineSetDistance { .. }
+                    );
+                    assert!(
+                        yields && added > 0 || found.contains(constraint),
+                        "{constraint:#?} {found:#?}"
+                    );
+                }
+                read += added;
+            }
+        }
+    }
+    assert!(read > 0);
+}
+
+#[test]
+fn a_searched_offset_of_a_frame_outside_the_payloads_keeps_the_repeated_length() {
+    let mut curves = [horizontal(40, 0.0, 2.0), horizontal(41, 2.0, 2.0)];
+    curves[1].secondary_id = 7;
+    let mut frame = one_line_frame();
+    frame.companion_record_index = None;
+    let (unread, _) = dimensions(&curves, &[], &[]);
+    let (constraints, losses) = dimensions(&curves, std::slice::from_ref(&frame), &[]);
+    assert_eq!(constraints, unread);
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}");
+    };
+    assert_eq!(
+        loss.code,
+        F3dLossCode::DimensionCompanionRelationAssumed.kind()
+    );
+}
+
+#[test]
+fn a_driven_frame_outside_the_payloads_reports_a_value_that_the_kept_relation_does_not_measure() {
+    let mut curves = [horizontal(40, 0.0, 2.0), horizontal(41, 5.0, 2.0)];
+    curves[1].secondary_id = 7;
+    let (unread, _) = dimensions(&curves, &[], &[]);
+    for (measured, reported) in [(0.3_f64, true), (0.2, false)] {
+        let mut annotation = vec![0; 148];
+        annotation[97..105].copy_from_slice(&measured.to_le_bytes());
+        annotation[129] = 1;
+        annotation[146] = 1;
+        let mut frame = annotation_frame_of(&ONE_LINE, &[ONE_LINE.member], annotation);
+        frame.companion_record_index = None;
+        // No line lies 2 mm from the line of the frame, so it states no relation.
+        let (constraints, losses) = dimensions(&curves, std::slice::from_ref(&frame), &[]);
+        assert_eq!(constraints.len(), 1);
+        assert_eq!(constraints[0].definition, unread[0].definition);
+        let codes = losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>();
+        let expected = reported.then(|| F3dLossCode::DimensionCompanionRelationAssumed.kind());
+        assert_eq!(codes, expected.into_iter().collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn each_conflict_of_a_typed_frame_charges_its_loss() {
+    let frames = vec!["frame".to_owned()];
+    for conflicts in [
+        TypedFrameConflicts {
+            kept: frames.clone(),
+            ..TypedFrameConflicts::default()
+        },
+        TypedFrameConflicts {
+            other_values: frames.clone(),
+            ..TypedFrameConflicts::default()
+        },
+        TypedFrameConflicts {
+            unused_sectors: frames.clone(),
+            ..TypedFrameConflicts::default()
+        },
+    ] {
+        let mut losses = Vec::new();
+        super::super::charge_typed_frame_conflicts(&conflicts, &mut losses);
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}");
+        };
+        assert_eq!(
+            loss.code,
+            F3dLossCode::DimensionCompanionRelationAssumed.kind()
+        );
+    }
 }

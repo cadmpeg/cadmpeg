@@ -120,16 +120,100 @@ fn swift_measurement_depth_cap_reports_the_unknown() {
     let within = chain_with_cylinder_at(MAX_DEPTH - 1);
     let index = feature_index(&within);
     assert!(matches!(
-        crate::swift::measurement_for_feature(&ctx, "F0", &index, measure).unwrap(),
+        crate::swift::measure_feature_with(&ctx, "F0", &index, measure).unwrap(),
         Walk::Done(Some(_))
     ));
     let beyond = chain_with_cylinder_at(MAX_DEPTH);
     let index = feature_index(&beyond);
     assert_eq!(
-        crate::swift::measurement_for_feature(&ctx, "F0", &index, measure).unwrap(),
+        crate::swift::measure_feature_with(&ctx, "F0", &index, measure).unwrap(),
         Walk::Capped
     );
     assert_eq!(index.caps(), DEPTH_CAPPED);
+    assert!(ctx.finish_session().is_ok());
+}
+
+#[test]
+fn measure_walk_reuses_shallower_shared_composite_node() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let measure = |feature: &Entity| {
+        (!feature.related.is_empty()).then(|| cadmpeg_ir::scalar::PositiveReal::new(3.0).unwrap())
+    };
+    let leaf = Entity {
+        class: "Leaf".into(),
+        related: vec![RelatedObject {
+            name: "Mark".into(),
+            class: "Mark".into(),
+            entity: Entity::default(),
+        }],
+        ..Default::default()
+    };
+    let mut shared = entity("Composite");
+    shared.features.references.push(reference("L", "Leaf"));
+    let mut middle = entity("Middle");
+    middle.features.references.push(reference("C", "Composite"));
+    let mut root = entity("Root");
+    root.features.references.push(reference("C", "Composite"));
+    root.features.references.push(reference("M", "Middle"));
+    let features = vec![
+        ("R".to_owned(), root),
+        ("M".to_owned(), middle),
+        ("C".to_owned(), shared),
+        ("L".to_owned(), leaf),
+    ];
+    let index = feature_index(&features);
+    let mut walk = crate::swift::MeasureWalk::default();
+    let expected = Walk::Done(Some(cadmpeg_ir::scalar::PositiveReal::new(3.0).unwrap()));
+    assert_eq!(
+        crate::swift::measure_feature(&ctx, "C", &index, &mut walk, 1, measure).unwrap(),
+        expected
+    );
+    assert_eq!(
+        crate::swift::measure_feature(&ctx, "C", &index, &mut walk, 2, measure).unwrap(),
+        expected
+    );
+    assert_eq!(
+        crate::swift::measure_feature_with(&ctx, "R", &index, measure).unwrap(),
+        expected
+    );
+    assert!(ctx.finish_session().is_ok());
+}
+
+#[test]
+fn measure_walk_shared_revisit_after_truncated_branch_is_not_capped() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let measure = |feature: &Entity| {
+        (!feature.related.is_empty()).then(|| cadmpeg_ir::scalar::PositiveReal::new(3.0).unwrap())
+    };
+    let leaf = Entity {
+        class: "Leaf".into(),
+        related: vec![RelatedObject {
+            name: "Mark".into(),
+            class: "Mark".into(),
+            entity: Entity::default(),
+        }],
+        ..Default::default()
+    };
+    let mut shared = entity("Composite");
+    shared.features.references.push(reference("L", "Leaf"));
+    let mut features = chain_with_cylinder_at(MAX_DEPTH);
+    features.push(("C".to_owned(), shared));
+    features.push(("L".to_owned(), leaf));
+    let index = feature_index(&features);
+    let mut walk = crate::swift::MeasureWalk::default();
+    let expected = Walk::Done(Some(cadmpeg_ir::scalar::PositiveReal::new(3.0).unwrap()));
+    assert_eq!(
+        crate::swift::measure_feature(&ctx, "C", &index, &mut walk, 1, measure).unwrap(),
+        expected
+    );
+    assert_eq!(
+        crate::swift::measure_feature(&ctx, "F0", &index, &mut walk, 0, measure).unwrap(),
+        Walk::Capped
+    );
+    assert_eq!(
+        crate::swift::measure_feature(&ctx, "C", &index, &mut walk, 2, measure).unwrap(),
+        expected
+    );
     assert!(ctx.finish_session().is_ok());
 }
 
@@ -167,7 +251,15 @@ fn swift_pattern_depth_cap_drops_the_targets() {
         .references
         .push(reference("F0", "GdtPattern"));
     assert_eq!(
-        crate::swift::targets(&ctx, &annotation, &index, None).unwrap(),
+        crate::swift::target_walk(
+            &ctx,
+            &annotation,
+            &index,
+            None,
+            crate::swift::TargetWalkMode::Standard,
+        )
+        .unwrap()
+        .map(|selection| selection.targets),
         None
     );
     assert_eq!(index.caps(), DEPTH_CAPPED);

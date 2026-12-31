@@ -12,6 +12,8 @@
 //! checkpoint, so the caller's context is never charged; the recorded
 //! [`DecodeTrace`] replays the framing admission where the caller accepts it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -50,25 +52,33 @@ const SUMMARY_HEADS: [&str; 13] = [
     "subshell", "lump", "wire",
 ];
 
-/// Compact `start..start + len` range into one of the archive's flat tables.
+/// Compact `start..end` range into one of the archive's flat tables.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Span {
     start: u32,
-    len: u32,
+    end: u32,
 }
 
 impl Span {
     fn between(start: usize, end: usize) -> Option<Self> {
+        if end < start {
+            return None;
+        }
         Some(Self {
             start: u32::try_from(start).ok()?,
-            len: u32::try_from(end.checked_sub(start)?).ok()?,
+            end: u32::try_from(end).ok()?,
+        })
+    }
+
+    fn shift(self, offset: u32) -> Option<Self> {
+        Some(Self {
+            start: self.start.checked_add(offset)?,
+            end: self.end.checked_add(offset)?,
         })
     }
 
     fn range(self) -> Range<usize> {
-        let start = index_from_u32(self.start);
-        let end = start.checked_add(index_from_u32(self.len)).unwrap_or(start);
-        start..end
+        index_from_u32(self.start)..index_from_u32(self.end)
     }
 }
 
@@ -209,8 +219,13 @@ impl RevisionMeta {
     /// owned strings.
     #[must_use]
     pub fn materialization_bytes(&self) -> u64 {
-        u64::from(self.token_count) * u64_from_index(std::mem::size_of::<Token>())
-            + u64::from(self.estimated_string_bytes)
+        let Some(total) = u64::from(self.token_count)
+            .checked_mul(u64_from_index(std::mem::size_of::<Token>()))
+            .and_then(|bytes| bytes.checked_add(u64::from(self.estimated_string_bytes)))
+        else {
+            return u64::MAX;
+        };
+        total
     }
 }
 
@@ -298,7 +313,9 @@ impl RawSabArchive {
         bytes: &[u8],
         width: RefWidth,
     ) -> Result<ArchiveOutcome, CodecError> {
-        let boundary = crate::asm_header::solved_record_limit(bytes).unwrap_or(0);
+        let boundary = crate::kernel_header::BinaryHeader::parse(bytes)
+            .and_then(|header| header.solved_record_limit(bytes))
+            .unwrap_or(0);
         Self::build_from_boundary(ctx, key, bytes, width, boundary)
     }
 
@@ -655,21 +672,38 @@ impl RawSabArchive {
     /// and the stream bytes.
     #[must_use]
     pub fn resident_bytes(&self) -> u64 {
-        let bytes = std::mem::size_of_val(&*self.rev_to_slot)
-            + std::mem::size_of_val(&*self.meta)
-            + std::mem::size_of_val(&*self.chunks)
-            + std::mem::size_of_val(&*self.refs)
-            + std::mem::size_of_val(&*self.geometry_refs)
-            + std::mem::size_of_val(&*self.binder_defs)
-            + std::mem::size_of_val(&*self.binder_refs)
-            + self.kinds.iter().map(|name| name.len()).sum::<usize>()
-            + std::mem::size_of_val(&*self.states)
-            + std::mem::size_of_val(&*self.changes)
-            + std::mem::size_of_val(&*self.rows)
-            + self.slots_keyed_earlier.capacity() * std::mem::size_of::<SlotId>();
-        u64_from_index(bytes)
+        let mut bytes = 0_u64;
+        let mut add = |term: usize| {
+            if let Some(next) = bytes.checked_add(u64_from_index(term)) {
+                bytes = next;
+            } else {
+                bytes = u64::MAX;
+            }
+        };
+        add(std::mem::size_of_val(&*self.rev_to_slot));
+        add(std::mem::size_of_val(&*self.meta));
+        add(std::mem::size_of_val(&*self.chunks));
+        add(std::mem::size_of_val(&*self.refs));
+        add(std::mem::size_of_val(&*self.geometry_refs));
+        add(std::mem::size_of_val(&*self.binder_defs));
+        add(std::mem::size_of_val(&*self.binder_refs));
+        for name in &self.kinds {
+            add(name.len());
+        }
+        add(std::mem::size_of_val(&*self.states));
+        add(std::mem::size_of_val(&*self.changes));
+        add(std::mem::size_of_val(&*self.rows));
+        let Some(total) = self
+            .slots_keyed_earlier
+            .capacity()
+            .checked_mul(std::mem::size_of::<SlotId>())
+            .and_then(|term| bytes.checked_add(u64_from_index(term)))
+        else {
+            return u64::MAX;
+        };
+        total
             .checked_add(self.unbound_parse_trace.retained_bytes_estimate())
-            .unwrap_or_else(|| u64_from_index(bytes))
+            .unwrap_or(total)
     }
 }
 
@@ -687,11 +721,16 @@ pub(super) fn fingerprint(bytes: &[u8]) -> u64 {
         mix(byte);
     }
     let edge = bytes.len().min(256);
-    bytes[..edge].iter().copied().for_each(&mut mix);
-    bytes[bytes.len() - edge..]
-        .iter()
-        .copied()
-        .for_each(&mut mix);
+    if let Some(head) = bytes.get(..edge) {
+        head.iter().copied().for_each(&mut mix);
+    }
+    if let Some(tail) = bytes
+        .len()
+        .checked_sub(edge)
+        .and_then(|start| bytes.get(start..))
+    {
+        tail.iter().copied().for_each(&mut mix);
+    }
     let step = (bytes.len() / 64).max(1);
     bytes.iter().step_by(step).copied().for_each(&mut mix);
     hash
@@ -778,8 +817,8 @@ const IDX_CHUNK4_LONG: u8 = 1 << 5;
 
 /// The streaming per-record index sink, and the framing nesting guards of the
 /// span it frames.
-struct RecordIndexer<'t, 'g, 'c, 'a> {
-    gate: &'g mut SessionGate<'c, 'a>,
+struct RecordIndexer<'t, 'g, G> {
+    gate: &'g mut G,
     tables: Option<&'t mut Tables>,
     embedded: EmbeddedNameState,
     token_count: u64,
@@ -795,8 +834,8 @@ struct RecordIndexer<'t, 'g, 'c, 'a> {
     starts: [usize; 5],
 }
 
-impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
-    fn new(gate: &'g mut SessionGate<'c, 'a>, tables: Option<&'t mut Tables>) -> Self {
+impl<'t, 'g, G: FrameGate<Refusal = StreamFailure>> RecordIndexer<'t, 'g, G> {
+    fn new(gate: &'g mut G, tables: Option<&'t mut Tables>) -> Self {
         let starts = tables.as_deref().map_or([0; 5], Tables::checkpoint);
         Self {
             gate,
@@ -988,7 +1027,7 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
     }
 }
 
-impl<'b> RecordSink<'b> for RecordIndexer<'_, '_, '_, '_> {
+impl<'b, G: FrameGate<Refusal = StreamFailure>> RecordSink<'b> for RecordIndexer<'_, '_, G> {
     type Refusal = StreamFailure;
 
     fn begin_payload(&mut self, parts: &[&'b str]) {
@@ -1008,7 +1047,10 @@ impl<'b> RecordSink<'b> for RecordIndexer<'_, '_, '_, '_> {
 
     fn token(&mut self, token: ScanToken<'b>) {
         let position = self.token_count;
-        self.token_count += 1;
+        match self.token_count.checked_add(1) {
+            Some(next) => self.token_count = next,
+            None => self.state_bits |= IDX_OVERFLOW,
+        }
         if self.tables.is_none() {
             return;
         }
@@ -1023,9 +1065,17 @@ impl<'b> RecordSink<'b> for RecordIndexer<'_, '_, '_, '_> {
             }
         }
         match &token {
-            ScanToken::Str(value) => self.string_bytes += u64_from_index(value.len()),
+            ScanToken::Str(value) => {
+                match self.string_bytes.checked_add(u64_from_index(value.len())) {
+                    Some(next) => self.string_bytes = next,
+                    None => self.state_bits |= IDX_OVERFLOW,
+                }
+            }
             ScanToken::Ident(name) | ScanToken::SubIdent(name) => {
-                self.string_bytes += u64_from_index(name.len());
+                match self.string_bytes.checked_add(u64_from_index(name.len())) {
+                    Some(next) => self.string_bytes = next,
+                    None => self.state_bits |= IDX_OVERFLOW,
+                }
             }
             ScanToken::Value(_) => {}
         }
@@ -1044,7 +1094,10 @@ impl<'b> RecordSink<'b> for RecordIndexer<'_, '_, '_, '_> {
         };
         if let Some(value) = chunk {
             let index = self.chunk_index;
-            self.chunk_index += 1;
+            match self.chunk_index.checked_add(1) {
+                Some(next) => self.chunk_index = next,
+                None => self.state_bits |= IDX_OVERFLOW,
+            }
             if let Some(slot) = usize::try_from(index).ok().filter(|&slot| slot < 5) {
                 self.head[slot] = value.map_or(ChunkClass::Other, ChunkClass::of);
                 if let Some(Token::Ref(reference)) = value {
@@ -1125,7 +1178,7 @@ impl Parts {
             width,
             byte_len: u64_from_index(bytes.len()),
             fingerprint: fingerprint(bytes),
-            save_format_version: crate::asm_header::parse(bytes)
+            save_format_version: crate::kernel_header::BinaryHeader::parse(bytes)
                 .and_then(|header| header.metadata.save_format_version)
                 .map(i64::from),
             active_count: self.active_count,
@@ -1180,21 +1233,34 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         span: Range<usize>,
         extent: Extent,
         indexed: usize,
+        each: impl FnMut(&mut Tables, &str, Range<usize>, Option<RevisionMeta>) -> bool,
+    ) -> Result<usize, StreamFailure> {
+        let mut gate = SessionGate::new(self.ctx);
+        self.frame_span_with_gate(span, extent, indexed, &mut gate, each)
+    }
+
+    fn frame_span_with_gate<G: FrameGate<Refusal = StreamFailure>>(
+        &mut self,
+        span: Range<usize>,
+        extent: Extent,
+        indexed: usize,
+        gate: &mut G,
         mut each: impl FnMut(&mut Tables, &str, Range<usize>, Option<RevisionMeta>) -> bool,
     ) -> Result<usize, StreamFailure> {
         let mut scanner = RecordScanner::new(self.bytes, span.clone(), self.width, extent)?;
-        let mut gate = SessionGate::new(self.ctx);
         let mut pos = span.start;
         let mut count = 0_usize;
         while pos < span.end {
             let mark = self.tables.checkpoint();
             let tables = (count < indexed).then_some(&mut self.tables);
-            let mut sink = RecordIndexer::new(&mut gate, tables);
+            let mut sink = RecordIndexer::new(gate, tables);
             let RecordScan::Record { end } = scanner.scan(pos, &mut sink)? else {
                 break;
             };
             let meta = sink.finish(scanner.name(), pos, end, scanner.header_len());
-            count += 1;
+            count = count.checked_add(1).ok_or_else(|| {
+                StreamFailure::from_operation(CodecError::malformed("record count overflow"))
+            })?;
             gate.admit(count)?;
             if !each(&mut self.tables, scanner.name(), pos..end, meta) {
                 self.tables.rollback(mark);
@@ -1204,23 +1270,17 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         Ok(count)
     }
 
-    fn run(mut self) -> Result<Option<Parts>, StreamFailure> {
+    fn frame_delta_states_serial(
+        &mut self,
+        offsets: &[usize],
+        census: &mut SnapshotCensus,
+    ) -> Result<Option<DeltaStateParts>, StreamFailure> {
         let bytes = self.bytes;
         let width = self.width;
-        let scan_start = if self.history_boundary > 0 {
-            (self.history_boundary - 1).min(bytes.len())
-        } else {
-            0
-        };
-        let offsets: Vec<usize> = delta_state_offsets(&bytes[scan_start..])
-            .into_iter()
-            .map(|offset| scan_start + offset)
-            .collect();
         let mut states = Vec::with_capacity(offsets.len());
         let mut changes = Vec::new();
         let mut rows: Vec<Row> = Vec::new();
         let mut snapshots: Vec<(Option<RevisionMeta>, bool)> = Vec::new();
-        let mut census = SnapshotCensus::default();
         for (ordinal, &offset) in offsets.iter().enumerate() {
             let first_change = changes.len();
             let read = read_delta_state(bytes, offset, width, |item| {
@@ -1238,9 +1298,13 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
             };
             let first_row = rows.len();
             let start = state_records_start(bytes, body_end, width);
-            let limit = offsets
-                .get(ordinal + 1)
-                .map_or(bytes.len(), |next| next + 1);
+            let limit = match ordinal.checked_add(1).and_then(|next| offsets.get(next)) {
+                Some(&next) => match next.checked_add(1) {
+                    Some(end) => end,
+                    None => return Ok(None),
+                },
+                None => bytes.len(),
+            };
             if start < limit {
                 self.frame_span(
                     start..limit,
@@ -1248,10 +1312,13 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                     usize::MAX,
                     |tables, name, row, meta| {
                         let keep = census.count(name);
-                        let snapshot = keep.then(|| {
+                        let snapshot = if keep {
+                            let at = snapshots.len();
                             snapshots.push((meta, ends_at_terminator(bytes, &row)));
-                            snapshots.len() - 1
-                        });
+                            Some(at)
+                        } else {
+                            None
+                        };
                         rows.push(Row {
                             start: row.start,
                             end: row.end,
@@ -1274,6 +1341,386 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                 rows: row_span,
             });
         }
+        Ok(Some(DeltaStateParts {
+            states,
+            changes,
+            rows,
+            snapshots,
+        }))
+    }
+
+    fn frame_delta_states_parallel(
+        &mut self,
+        offsets: &[usize],
+        scan_start: usize,
+        avail_helpers: usize,
+    ) -> Option<(DeltaStateParts, SnapshotCensus)> {
+        let workers = cadmpeg_core::parallelism()
+            .min(avail_helpers.checked_add(1).unwrap_or(avail_helpers))
+            .min(8)
+            .min(offsets.len());
+        self.frame_delta_states_parallel_with_workers(offsets, scan_start, workers)
+    }
+
+    fn frame_delta_states_parallel_with_workers(
+        &mut self,
+        offsets: &[usize],
+        scan_start: usize,
+        workers: usize,
+    ) -> Option<(DeltaStateParts, SnapshotCensus)> {
+        let bytes = self.bytes;
+        let width = self.width;
+        let headroom = usize::try_from(self.ctx.nesting_headroom()).ok();
+        let entity_cap = usize::try_from(self.ctx.policy().limits.max_entities).ok()?;
+        let workers = workers.min(8).min(offsets.len());
+        if workers < 2 {
+            return None;
+        }
+        let ranges = partition_delta_offsets(offsets, scan_start, bytes.len(), workers);
+        if ranges.len() < 2 {
+            return None;
+        }
+        let remaining = std::sync::atomic::AtomicUsize::new(entity_cap);
+        let chunks: Vec<Option<DeltaStateChunk>> =
+            cadmpeg_core::parallelism::Schedule::at_once(workers).map(ranges.len(), |idx| {
+                let range = &ranges[idx];
+                let mut tables = Tables::default();
+                let mut states = Vec::with_capacity(range.len());
+                let mut changes = Vec::new();
+                let mut rows: Vec<Row> = Vec::new();
+                let mut snapshots: Vec<(Option<RevisionMeta>, bool)> = Vec::new();
+                let mut local_census = SnapshotCensus::default();
+                let mut max_depth = 0_usize;
+                let mut admitted = 0_usize;
+                let mut quota = 0_usize;
+                let result = (|| {
+                    for ordinal in range.clone() {
+                        let offset = offsets[ordinal];
+                        let first_change = changes.len();
+                        let read = read_delta_state(bytes, offset, width, |item| {
+                            if let BulletinBoardItem::Change { kind, .. } = item {
+                                changes.push(kind);
+                            }
+                        });
+                        let (header, body_end) = match read {
+                            Ok(Some(state)) => state,
+                            Ok(None) => {
+                                changes.truncate(first_change);
+                                continue;
+                            }
+                            Err(_) => return None,
+                        };
+                        let first_row = rows.len();
+                        let start = state_records_start(bytes, body_end, width);
+                        let limit = match ordinal.checked_add(1).and_then(|next| offsets.get(next))
+                        {
+                            Some(&next) => next.checked_add(1)?,
+                            None => bytes.len(),
+                        };
+                        if start < limit {
+                            let mut gate = ChunkDepthGate {
+                                depth_cap: headroom,
+                                max_depth: 0,
+                                remaining: &remaining,
+                                quota,
+                            };
+                            let span_res = (|| {
+                                let mut scanner =
+                                    RecordScanner::new(bytes, start..limit, width, Extent::OpenEnd)
+                                        .ok()?;
+                                let mut pos = start;
+                                let mut count = 0_usize;
+                                while pos < limit {
+                                    let mark = tables.checkpoint();
+                                    let mut sink = RecordIndexer::new(&mut gate, Some(&mut tables));
+                                    let RecordScan::Record { end } =
+                                        scanner.scan(pos, &mut sink).ok()?
+                                    else {
+                                        break;
+                                    };
+                                    let name = scanner.name();
+                                    let meta = sink.finish(name, pos, end, scanner.header_len());
+                                    count = count.checked_add(1)?;
+                                    gate.admit(count).ok()?;
+                                    let keep = local_census.count(name);
+                                    let row_range = pos..end;
+                                    let snapshot = if keep {
+                                        let at = snapshots.len();
+                                        snapshots
+                                            .push((meta, ends_at_terminator(bytes, &row_range)));
+                                        Some(at)
+                                    } else {
+                                        None
+                                    };
+                                    rows.push(Row {
+                                        start: row_range.start,
+                                        end: row_range.end,
+                                        kind: tables
+                                            .intern(name)
+                                            .unwrap_or(RecordKindTag(u32::MAX)),
+                                        snapshot,
+                                    });
+                                    if !keep {
+                                        tables.rollback(mark);
+                                    }
+                                    pos = end;
+                                }
+                                Some(count)
+                            })();
+                            quota = gate.quota;
+                            let count = span_res?;
+                            max_depth = max_depth.max(gate.max_depth);
+                            admitted = admitted.checked_add(count)?;
+                        }
+                        let (Some(change_span), Some(row_span)) = (
+                            Span::between(first_change, changes.len()),
+                            Span::between(first_row, rows.len()),
+                        ) else {
+                            return None;
+                        };
+                        states.push(ArchiveState {
+                            header,
+                            changes: change_span,
+                            rows: row_span,
+                        });
+                    }
+                    Some(DeltaStateChunk {
+                        tables,
+                        states,
+                        changes,
+                        rows,
+                        snapshots,
+                        max_depth,
+                        admitted,
+                    })
+                })();
+                if quota > 0 {
+                    remaining.fetch_add(quota, std::sync::atomic::Ordering::Relaxed);
+                }
+                result
+            });
+
+        // Pre-validate every chunk and all merged index bounds before mutating
+        // `self.ctx` or `self.tables` so any refusal falls back cleanly.
+        let mut total_chunks = self.tables.chunks.len();
+        let mut total_refs = self.tables.refs.len();
+        let mut total_geom = self.tables.geometry.len();
+        let mut total_bdefs = self.tables.binder_defs.len();
+        let mut total_brefs = self.tables.binder_refs.len();
+        let mut total_kinds = self.tables.kind_names.len();
+        let mut total_states = 0_usize;
+        let mut total_changes = 0_usize;
+        let mut total_rows = 0_usize;
+        let mut total_snapshots = 0_usize;
+        let mut total_admitted = 0_usize;
+        let mut max_depth = 0_usize;
+        let mut ready = Vec::with_capacity(chunks.len());
+        for chunk_opt in chunks {
+            let chunk = chunk_opt?;
+            let table_offsets = [
+                u32::try_from(total_chunks).ok()?,
+                u32::try_from(total_refs).ok()?,
+                u32::try_from(total_geom).ok()?,
+                u32::try_from(total_bdefs).ok()?,
+                u32::try_from(total_brefs).ok()?,
+            ];
+            let change_offset = u32::try_from(total_changes).ok()?;
+            let row_offset = u32::try_from(total_rows).ok()?;
+            total_chunks = total_chunks.checked_add(chunk.tables.chunks.len())?;
+            total_refs = total_refs.checked_add(chunk.tables.refs.len())?;
+            total_geom = total_geom.checked_add(chunk.tables.geometry.len())?;
+            total_bdefs = total_bdefs.checked_add(chunk.tables.binder_defs.len())?;
+            total_brefs = total_brefs.checked_add(chunk.tables.binder_refs.len())?;
+            total_kinds = total_kinds.checked_add(chunk.tables.kind_names.len())?;
+            total_states = total_states.checked_add(chunk.states.len())?;
+            total_changes = total_changes.checked_add(chunk.changes.len())?;
+            total_rows = total_rows.checked_add(chunk.rows.len())?;
+            total_snapshots = total_snapshots.checked_add(chunk.snapshots.len())?;
+            total_admitted = total_admitted.checked_add(chunk.admitted)?;
+            max_depth = max_depth.max(chunk.max_depth);
+            for (meta, _) in &chunk.snapshots {
+                if let Some(meta) = meta {
+                    let kind_idx = usize::try_from(meta.kind.0).ok()?;
+                    if kind_idx >= chunk.tables.kind_names.len() {
+                        return None;
+                    }
+                    if meta.chunks.shift(table_offsets[0]).is_none()
+                        || meta.refs.shift(table_offsets[1]).is_none()
+                        || meta.geometry.shift(table_offsets[2]).is_none()
+                        || meta.binder_defs.shift(table_offsets[3]).is_none()
+                        || meta.binder_refs.shift(table_offsets[4]).is_none()
+                    {
+                        return None;
+                    }
+                }
+            }
+            for row in &chunk.rows {
+                if row.kind.0 != u32::MAX {
+                    let kind_idx = usize::try_from(row.kind.0).ok()?;
+                    if kind_idx >= chunk.tables.kind_names.len() {
+                        return None;
+                    }
+                }
+            }
+            for state in &chunk.states {
+                if state.changes.shift(change_offset).is_none()
+                    || state.rows.shift(row_offset).is_none()
+                {
+                    return None;
+                }
+            }
+            ready.push(chunk);
+        }
+        if u32::try_from(total_chunks).is_err()
+            || u32::try_from(total_refs).is_err()
+            || u32::try_from(total_geom).is_err()
+            || u32::try_from(total_bdefs).is_err()
+            || u32::try_from(total_brefs).is_err()
+            || u32::try_from(total_kinds).is_err()
+            || u32::try_from(total_changes).is_err()
+            || u32::try_from(total_rows).is_err()
+        {
+            return None;
+        }
+        if headroom.is_some_and(|cap| max_depth > cap) {
+            return None;
+        }
+
+        // Probe nesting and entity admission on an isolated checkpoint before
+        // committing any mutation, so refusal falls back to the serial loop.
+        let probe_arena = cadmpeg_core::decode::DecodeArena::new();
+        let probe_ctx = self.ctx.checkpoint().resume(&probe_arena);
+        {
+            let mut probe_gate = SessionGate::new(&probe_ctx);
+            if probe_gate.nest(max_depth).is_err() || probe_gate.admit(total_admitted).is_err() {
+                return None;
+            }
+        }
+        if !self.ctx.accept_trace(&probe_ctx.take_trace()) {
+            return None;
+        }
+
+        let mut states = Vec::with_capacity(total_states);
+        let mut changes = Vec::with_capacity(total_changes);
+        let mut rows = Vec::with_capacity(total_rows);
+        let mut snapshots = Vec::with_capacity(total_snapshots);
+        let mut census = SnapshotCensus::default();
+        for chunk in ready {
+            let table_offsets = [
+                u32::try_from(self.tables.chunks.len()).ok()?,
+                u32::try_from(self.tables.refs.len()).ok()?,
+                u32::try_from(self.tables.geometry.len()).ok()?,
+                u32::try_from(self.tables.binder_defs.len()).ok()?,
+                u32::try_from(self.tables.binder_refs.len()).ok()?,
+            ];
+            let change_offset = u32::try_from(changes.len()).ok()?;
+            let row_offset = u32::try_from(rows.len()).ok()?;
+            let snapshot_offset = snapshots.len();
+            let mut kind_remap = Vec::with_capacity(chunk.tables.kind_names.len());
+            for name in chunk.tables.kind_names {
+                kind_remap.push(self.tables.intern(&name)?);
+            }
+            self.tables.chunks.extend(chunk.tables.chunks);
+            self.tables.refs.extend(chunk.tables.refs);
+            self.tables.geometry.extend(chunk.tables.geometry);
+            self.tables.binder_defs.extend(chunk.tables.binder_defs);
+            self.tables.binder_refs.extend(chunk.tables.binder_refs);
+            for mut state in chunk.states {
+                state.changes = state.changes.shift(change_offset)?;
+                state.rows = state.rows.shift(row_offset)?;
+                states.push(state);
+            }
+            changes.extend(chunk.changes);
+            for mut row in chunk.rows {
+                if row.kind.0 != u32::MAX {
+                    let kind_idx = usize::try_from(row.kind.0).ok()?;
+                    row.kind = *kind_remap.get(kind_idx)?;
+                    if let Some(name) = self
+                        .tables
+                        .kind_names
+                        .get(usize::try_from(row.kind.0).ok()?)
+                    {
+                        // discarded-value: row snapshot membership was already recorded by each chunk
+                        let _ = census.count(name);
+                    }
+                }
+                row.snapshot = row.snapshot.and_then(|at| snapshot_offset.checked_add(at));
+                rows.push(row);
+            }
+            for (meta_opt, terminated) in chunk.snapshots {
+                let rebased = match meta_opt {
+                    Some(mut meta) => {
+                        let kind_idx = usize::try_from(meta.kind.0).ok()?;
+                        meta.kind = *kind_remap.get(kind_idx)?;
+                        meta.chunks = meta.chunks.shift(table_offsets[0])?;
+                        meta.refs = meta.refs.shift(table_offsets[1])?;
+                        meta.geometry = meta.geometry.shift(table_offsets[2])?;
+                        meta.binder_defs = meta.binder_defs.shift(table_offsets[3])?;
+                        meta.binder_refs = meta.binder_refs.shift(table_offsets[4])?;
+                        Some(meta)
+                    }
+                    None => None,
+                };
+                snapshots.push((rebased, terminated));
+            }
+        }
+        Some((
+            DeltaStateParts {
+                states,
+                changes,
+                rows,
+                snapshots,
+            },
+            census,
+        ))
+    }
+
+    fn run(mut self) -> Result<Option<Parts>, StreamFailure> {
+        let bytes = self.bytes;
+        let width = self.width;
+        let scan_start = self
+            .history_boundary
+            .checked_sub(1)
+            .map_or(0, |boundary| boundary.min(bytes.len()));
+        let Some(offsets): Option<Vec<usize>> = delta_state_offsets(&bytes[scan_start..], width)
+            .into_iter()
+            .map(|offset| scan_start.checked_add(offset))
+            .collect()
+        else {
+            return Ok(None);
+        };
+        let avail = cadmpeg_core::parallelism::available_helpers();
+        let (delta_parts, census) = if offsets.len() >= PARALLEL_DELTA_MIN_STATES
+            && bytes
+                .len()
+                .checked_sub(scan_start)
+                .is_some_and(|span| span >= PARALLEL_DELTA_MIN_BYTES)
+            && cadmpeg_core::parallelism() >= 2
+            && avail >= 2
+            && self.ctx.resource_refusal().is_none()
+        {
+            if let Some(parallel) = self.frame_delta_states_parallel(&offsets, scan_start, avail) {
+                parallel
+            } else {
+                let mut census = SnapshotCensus::default();
+                let Some(serial) = self.frame_delta_states_serial(&offsets, &mut census)? else {
+                    return Ok(None);
+                };
+                (serial, census)
+            }
+        } else {
+            let mut census = SnapshotCensus::default();
+            let Some(serial) = self.frame_delta_states_serial(&offsets, &mut census)? else {
+                return Ok(None);
+            };
+            (serial, census)
+        };
+        let DeltaStateParts {
+            states,
+            changes,
+            rows,
+            snapshots,
+        } = delta_parts;
         if states.is_empty() {
             return Ok(None);
         }
@@ -1302,22 +1749,22 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                 meta.push(row_meta);
             }
         }
-        if meta.len() != active + archived || u32::try_from(meta.len()).is_err() {
+        if active.checked_add(archived) != Some(meta.len()) || u32::try_from(meta.len()).is_err() {
             return Ok(None);
         }
         let state_rows = rows
             .iter()
             .map(|row| {
                 let revision = match row.snapshot {
-                    Some(at) if archived != 0 => {
-                        Some(RevisionId::from_index(u32::try_from(active + at).ok()?))
-                    }
+                    Some(at) if archived != 0 => Some(RevisionId::from_index(
+                        u32::try_from(active.checked_add(at)?).ok()?,
+                    )),
                     _ => None,
                 };
                 Some(StateRow {
                     revision,
                     byte_start: u64_from_index(row.start),
-                    byte_len: u64_from_index(row.end - row.start),
+                    byte_len: u64_from_index(row.end.checked_sub(row.start)?),
                     kind: row.kind,
                 })
             })
@@ -1349,6 +1796,21 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         let Some(span) = active_span(self.bytes) else {
             return Ok(None);
         };
+        let workers = cadmpeg_core::parallelism();
+        let avail = cadmpeg_core::parallelism::available_helpers();
+        if let Some(active_count) = active {
+            if self.bytes.len() >= PARALLEL_PREFIX_MIN_BYTES
+                && active_count >= PARALLEL_PREFIX_MIN_ACTIVE
+                && workers >= 2
+                && avail >= 2
+                && self.ctx.resource_refusal().is_none()
+            {
+                if let Some(result) = self.frame_prefix_parallel(span.clone(), active_count, avail)
+                {
+                    return Ok(Some(result));
+                }
+            }
+        }
         let mut metas = Vec::new();
         let count =
             self.frame_span(span, Extent::Exact, active.unwrap_or(0), |_, _, _, meta| {
@@ -1358,6 +1820,757 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         // Records past the active count frame and charge, and are dropped.
         Ok((metas.len() == active.unwrap_or(0).min(count)).then_some((metas, count)))
     }
+
+    fn frame_prefix_parallel(
+        &mut self,
+        span: Range<usize>,
+        active: usize,
+        avail_helpers: usize,
+    ) -> Option<(Vec<RevisionMeta>, usize)> {
+        let bytes = self.bytes;
+        let width = self.width;
+        let limit = span.end;
+        let headroom = usize::try_from(self.ctx.nesting_headroom()).ok();
+        let entity_cap = usize::try_from(self.ctx.policy().limits.max_entities).ok()?;
+        if active > entity_cap {
+            return None;
+        }
+        let k = avail_helpers.checked_add(1)?.min(8);
+        let mut starts = vec![span.start];
+        for i in 1..k {
+            let offset = span.len().checked_mul(i)?.checked_div(k)?;
+            let target = span.start.checked_add(offset)?;
+            if let Some(cand) = find_candidate_prefix_start(bytes, target, limit, width) {
+                if let Some(after_start) = span.start.checked_add(1) {
+                    if (after_start..limit).contains(&cand) {
+                        starts.push(cand);
+                    }
+                }
+            }
+        }
+        starts.sort_unstable();
+        starts.dedup();
+        if starts.len() < 2 {
+            return None;
+        }
+
+        let depth_cap = headroom.map_or(SPECULATIVE_PREFIX_MAX_DEPTH, |cap| {
+            cap.min(SPECULATIVE_PREFIX_MAX_DEPTH)
+        });
+        let remaining = std::sync::atomic::AtomicUsize::new(entity_cap);
+        let chunks: Vec<Option<PrefixChunk>> =
+            cadmpeg_core::parallelism::Schedule::at_once(k).map(starts.len(), |idx| {
+                let start = starts[idx];
+                let end = idx
+                    .checked_add(1)
+                    .and_then(|next| starts.get(next))
+                    .copied()
+                    .unwrap_or(limit);
+                let cap = if idx == 0 { headroom } else { Some(depth_cap) };
+                frame_prefix_chunk(bytes, start..end, limit, width, cap, &remaining)
+            });
+
+        let mut chunk_iter = starts.into_iter().zip(chunks).peekable();
+        let (_, first_opt) = chunk_iter.next()?;
+        let first = first_opt?;
+        let mut stitched = vec![first];
+        let mut cur_pos = stitched[0].end_pos;
+        let mut total_count = stitched[0].metas.len();
+        let mut max_depth = stitched[0].max_depth;
+
+        while cur_pos < limit {
+            while chunk_iter.next_if(|(start, _)| *start < cur_pos).is_some() {}
+            let next_chunk = match chunk_iter
+                .next_if(|(start, _)| *start == cur_pos)
+                .and_then(|(_, ch)| ch)
+            {
+                Some(ch) => ch,
+                None => {
+                    let gap_end = chunk_iter.peek().map_or(limit, |(start, _)| *start);
+                    let gap_budget =
+                        std::sync::atomic::AtomicUsize::new(entity_cap.checked_sub(total_count)?);
+                    frame_prefix_chunk(
+                        bytes,
+                        cur_pos..gap_end,
+                        limit,
+                        width,
+                        headroom,
+                        &gap_budget,
+                    )?
+                }
+            };
+            total_count = total_count.checked_add(next_chunk.metas.len())?;
+            if total_count > active {
+                return None;
+            }
+            max_depth = max_depth.max(next_chunk.max_depth);
+            cur_pos = next_chunk.end_pos;
+            stitched.push(next_chunk);
+        }
+
+        if cur_pos != limit || total_count != active {
+            return None;
+        }
+        if headroom.is_some_and(|cap| max_depth > cap) {
+            return None;
+        }
+
+        let mut total_chunks = self.tables.chunks.len();
+        let mut total_refs = self.tables.refs.len();
+        let mut total_geom = self.tables.geometry.len();
+        let mut total_bdefs = self.tables.binder_defs.len();
+        let mut total_brefs = self.tables.binder_refs.len();
+        let mut total_kinds = self.tables.kind_names.len();
+        for chunk in &stitched {
+            let chunk_offsets = [
+                u32::try_from(total_chunks).ok()?,
+                u32::try_from(total_refs).ok()?,
+                u32::try_from(total_geom).ok()?,
+                u32::try_from(total_bdefs).ok()?,
+                u32::try_from(total_brefs).ok()?,
+            ];
+            total_chunks = total_chunks.checked_add(chunk.tables.chunks.len())?;
+            total_refs = total_refs.checked_add(chunk.tables.refs.len())?;
+            total_geom = total_geom.checked_add(chunk.tables.geometry.len())?;
+            total_bdefs = total_bdefs.checked_add(chunk.tables.binder_defs.len())?;
+            total_brefs = total_brefs.checked_add(chunk.tables.binder_refs.len())?;
+            total_kinds = total_kinds.checked_add(chunk.tables.kind_names.len())?;
+            for meta in &chunk.metas {
+                let kind_idx = usize::try_from(meta.kind.0).ok()?;
+                if kind_idx >= chunk.tables.kind_names.len() {
+                    return None;
+                }
+                if meta.chunks.shift(chunk_offsets[0]).is_none()
+                    || meta.refs.shift(chunk_offsets[1]).is_none()
+                    || meta.geometry.shift(chunk_offsets[2]).is_none()
+                    || meta.binder_defs.shift(chunk_offsets[3]).is_none()
+                    || meta.binder_refs.shift(chunk_offsets[4]).is_none()
+                {
+                    return None;
+                }
+            }
+        }
+        if u32::try_from(total_chunks).is_err()
+            || u32::try_from(total_refs).is_err()
+            || u32::try_from(total_geom).is_err()
+            || u32::try_from(total_bdefs).is_err()
+            || u32::try_from(total_brefs).is_err()
+            || u32::try_from(total_kinds).is_err()
+        {
+            return None;
+        }
+
+        // Probe nesting and entity admission on an isolated checkpoint before
+        // touching `self.ctx` or `self.tables`, so any refusal falls back to
+        // serial `frame_span` with zero mutation or double-charge.
+        let probe_arena = cadmpeg_core::decode::DecodeArena::new();
+        let probe_ctx = self.ctx.checkpoint().resume(&probe_arena);
+        {
+            let mut probe_gate = SessionGate::new(&probe_ctx);
+            if probe_gate.nest(max_depth).is_err() || probe_gate.admit(total_count).is_err() {
+                return None;
+            }
+        }
+        if !self.ctx.accept_trace(&probe_ctx.take_trace()) {
+            return None;
+        }
+
+        let mut metas = Vec::with_capacity(active);
+        for chunk in stitched {
+            let offsets = [
+                u32::try_from(self.tables.chunks.len()).ok()?,
+                u32::try_from(self.tables.refs.len()).ok()?,
+                u32::try_from(self.tables.geometry.len()).ok()?,
+                u32::try_from(self.tables.binder_defs.len()).ok()?,
+                u32::try_from(self.tables.binder_refs.len()).ok()?,
+            ];
+            let mut kind_remap = Vec::with_capacity(chunk.tables.kind_names.len());
+            for name in chunk.tables.kind_names {
+                kind_remap.push(self.tables.intern(&name)?);
+            }
+            self.tables.chunks.extend(chunk.tables.chunks);
+            self.tables.refs.extend(chunk.tables.refs);
+            self.tables.geometry.extend(chunk.tables.geometry);
+            self.tables.binder_defs.extend(chunk.tables.binder_defs);
+            self.tables.binder_refs.extend(chunk.tables.binder_refs);
+            for mut meta in chunk.metas {
+                let kind_idx = usize::try_from(meta.kind.0).ok()?;
+                meta.kind = *kind_remap.get(kind_idx)?;
+                meta.chunks = meta.chunks.shift(offsets[0])?;
+                meta.refs = meta.refs.shift(offsets[1])?;
+                meta.geometry = meta.geometry.shift(offsets[2])?;
+                meta.binder_defs = meta.binder_defs.shift(offsets[3])?;
+                meta.binder_refs = meta.binder_refs.shift(offsets[4])?;
+                metas.push(meta);
+            }
+        }
+        Some((metas, total_count))
+    }
+}
+
+const PARALLEL_PREFIX_MIN_BYTES: usize = 8 << 20;
+const PARALLEL_PREFIX_MIN_ACTIVE: usize = 4_096;
+const PARALLEL_PREFIX_SCAN_BYTES: usize = 64 << 10;
+const SPECULATIVE_PREFIX_MAX_DEPTH: usize = 256;
+const PARALLEL_PREFIX_ENTITY_BATCH: usize = 512;
+const PARALLEL_DELTA_MIN_STATES: usize = 8;
+const PARALLEL_DELTA_MIN_BYTES: usize = 256 * 1024;
+
+struct DeltaStateParts {
+    states: Vec<ArchiveState>,
+    changes: Vec<EntityChange>,
+    rows: Vec<Row>,
+    snapshots: Vec<(Option<RevisionMeta>, bool)>,
+}
+
+struct DeltaStateChunk {
+    tables: Tables,
+    states: Vec<ArchiveState>,
+    changes: Vec<EntityChange>,
+    rows: Vec<Row>,
+    snapshots: Vec<(Option<RevisionMeta>, bool)>,
+    max_depth: usize,
+    admitted: usize,
+}
+
+fn partition_delta_offsets(
+    offsets: &[usize],
+    scan_start: usize,
+    bytes_len: usize,
+    workers: usize,
+) -> Vec<Range<usize>> {
+    let chunk_count = workers.min(offsets.len());
+    if chunk_count < 2 {
+        let mut single = Vec::new();
+        if !offsets.is_empty() {
+            single.push(0..offsets.len());
+        }
+        return single;
+    }
+    let Some(total_bytes) = bytes_len.checked_sub(scan_start) else {
+        return Vec::new();
+    };
+    let mut ranges = Vec::with_capacity(chunk_count);
+    let mut start = 0_usize;
+    for idx in 1..chunk_count {
+        if start >= offsets.len() {
+            break;
+        }
+        let target = total_bytes
+            .checked_mul(idx)
+            .and_then(|num| num.checked_div(chunk_count))
+            .and_then(|delta| scan_start.checked_add(delta))
+            .unwrap_or(bytes_len);
+        let mut end = start;
+        while end < offsets.len() && offsets[end] < target {
+            let Some(next) = end.checked_add(1) else {
+                break;
+            };
+            end = next;
+        }
+        if end == start {
+            let Some(next) = end.checked_add(1) else {
+                break;
+            };
+            end = next;
+        }
+        ranges.push(start..end);
+        start = end;
+    }
+    if start < offsets.len() {
+        ranges.push(start..offsets.len());
+    }
+    ranges
+}
+
+fn draw_prefix_entity_quota(remaining: &std::sync::atomic::AtomicUsize) -> usize {
+    let mut current = remaining.load(std::sync::atomic::Ordering::Relaxed);
+    loop {
+        if current == 0 {
+            return 0;
+        }
+        let take = current.min(PARALLEL_PREFIX_ENTITY_BATCH);
+        let Some(next) = current.checked_sub(take) else {
+            return 0;
+        };
+        match remaining.compare_exchange_weak(
+            current,
+            next,
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+        ) {
+            Ok(_) => return take,
+            Err(observed) => current = observed,
+        }
+    }
+}
+
+struct PrefixChunk {
+    tables: Tables,
+    metas: Vec<RevisionMeta>,
+    end_pos: usize,
+    max_depth: usize,
+}
+
+struct ChunkDepthGate<'q> {
+    depth_cap: Option<usize>,
+    max_depth: usize,
+    remaining: &'q std::sync::atomic::AtomicUsize,
+    quota: usize,
+}
+
+impl FrameGate for ChunkDepthGate<'_> {
+    type Refusal = StreamFailure;
+
+    fn nest(&mut self, depth: usize) -> Result<(), StreamFailure> {
+        self.max_depth = self.max_depth.max(depth);
+        if self.depth_cap.is_some_and(|cap| depth > cap) {
+            return Err(StreamFailure::from_operation(CodecError::malformed(
+                "speculative prefix chunk exceeded depth cap",
+            )));
+        }
+        Ok(())
+    }
+
+    fn admit(&mut self, _records: usize) -> Result<(), StreamFailure> {
+        if self.quota == 0 {
+            self.quota = draw_prefix_entity_quota(self.remaining);
+        }
+        self.quota = self.quota.checked_sub(1).ok_or_else(|| {
+            StreamFailure::from_operation(CodecError::malformed(
+                "speculative prefix chunk exceeded entity quota",
+            ))
+        })?;
+        Ok(())
+    }
+}
+
+struct ProbeSink {
+    depth_ok: bool,
+}
+
+impl<'b> RecordSink<'b> for ProbeSink {
+    type Refusal = StreamFailure;
+
+    fn token(&mut self, _token: ScanToken<'b>) {}
+
+    fn subtype_depth(&mut self, depth: usize) -> Result<(), StreamFailure> {
+        if depth > SPECULATIVE_PREFIX_MAX_DEPTH {
+            self.depth_ok = false;
+            return Err(StreamFailure::from_operation(CodecError::malformed(
+                "probe exceeded depth",
+            )));
+        }
+        Ok(())
+    }
+}
+
+fn find_candidate_prefix_start(
+    bytes: &[u8],
+    target: usize,
+    limit: usize,
+    width: RefWidth,
+) -> Option<usize> {
+    let scan_start = target.max(1);
+    let scan_end = target
+        .checked_add(PARALLEL_PREFIX_SCAN_BYTES)
+        .map_or(limit, |end| end.min(limit));
+    let mut pos = scan_start;
+    while let Some(probe_end) = pos.checked_add(2) {
+        if probe_end >= scan_end {
+            break;
+        }
+        if let Some(prev) = pos.checked_sub(1) {
+            if bytes[prev] == 0x11 && matches!(bytes[pos], 0x0d | 0x0e) {
+                let len = usize::from(bytes[pos.checked_add(1)?]);
+                if (1..=64).contains(&len) {
+                    if let Some(word_end) = probe_end.checked_add(len) {
+                        if word_end <= limit
+                            && bytes[probe_end..word_end]
+                                .iter()
+                                .all(|&b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                            && probe_prefix_records(bytes, pos, limit, width)
+                        {
+                            return Some(pos);
+                        }
+                    }
+                }
+            }
+        }
+        pos = pos.checked_add(1)?;
+    }
+    None
+}
+
+fn probe_prefix_records(bytes: &[u8], start: usize, limit: usize, width: RefWidth) -> bool {
+    let Ok(mut scanner) = RecordScanner::new(bytes, start..limit, width, Extent::Exact) else {
+        return false;
+    };
+    let mut pos = start;
+    for _ in 0..3 {
+        if pos >= limit {
+            return true;
+        }
+        let mut sink = ProbeSink { depth_ok: true };
+        match scanner.scan(pos, &mut sink) {
+            Ok(RecordScan::Record { end }) if sink.depth_ok && end > pos => {
+                pos = end;
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+struct ChunkIndexer<'t, 'g, 'q> {
+    gate: &'g mut ChunkDepthGate<'q>,
+    tables: &'t mut Tables,
+    embedded: EmbeddedNameState,
+    token_count: u64,
+    string_bytes: u64,
+    chunk_index: u64,
+    head: [ChunkClass; 5],
+    head_refs: [Option<i64>; 5],
+    tol_doubles: [Option<f64>; 4],
+    state_bits: u8,
+    geometry: GeometryRefState,
+    binder: BinderRefState,
+    starts: [usize; 5],
+}
+
+impl<'t, 'g, 'q> ChunkIndexer<'t, 'g, 'q> {
+    fn new(gate: &'g mut ChunkDepthGate<'q>, tables: &'t mut Tables) -> Self {
+        let starts = tables.checkpoint();
+        Self {
+            gate,
+            tables,
+            embedded: EmbeddedNameState::Inactive,
+            token_count: 0,
+            string_bytes: 0,
+            chunk_index: 0,
+            head: [ChunkClass::Absent; 5],
+            head_refs: [None; 5],
+            tol_doubles: [None; 4],
+            state_bits: 0,
+            geometry: GeometryRefState::Idle,
+            binder: BinderRefState::Idle,
+            starts,
+        }
+    }
+
+    fn classify_name_part(&mut self, part: &str, terminal: bool) {
+        if matches!(self.embedded, EmbeddedNameState::AwaitingHead) {
+            self.embedded = EmbeddedNameState::AwaitingTail;
+            if SUMMARY_HEADS.contains(&record_head(part)) {
+                self.state_bits |= IDX_COLLECT_CHUNKS;
+            }
+        }
+        if terminal && is_attribute_name(part) {
+            self.state_bits |= IDX_COLLECT_CHUNKS;
+        }
+    }
+
+    fn geometry_step(&mut self, token: &ScanToken<'_>) {
+        let previous = std::mem::replace(&mut self.geometry, GeometryRefState::Idle);
+        let emitted = match (previous, token) {
+            (GeometryRefState::Open, ScanToken::Ident(name)) if *name == "ref" => {
+                self.geometry = GeometryRefState::RefIdent;
+                None
+            }
+            (GeometryRefState::Open, ScanToken::Value(Token::Long(index))) => {
+                self.geometry = GeometryRefState::OpenLong(*index);
+                None
+            }
+            (GeometryRefState::RefIdent, ScanToken::Value(Token::Long(index))) => {
+                u64::try_from(*index).ok()
+            }
+            (GeometryRefState::OpenLong(index), ScanToken::Value(Token::SubtypeClose)) => {
+                u64::try_from(index).ok()
+            }
+            _ => None,
+        };
+        if let Some(index) = emitted {
+            self.tables.geometry.push(index);
+        }
+        if matches!(token, ScanToken::Value(Token::SubtypeOpen)) {
+            self.geometry = GeometryRefState::Open;
+        }
+    }
+
+    fn binder_step(&mut self, token: &ScanToken<'_>, position: Option<u32>) {
+        let previous = std::mem::replace(&mut self.binder, BinderRefState::Idle);
+        match (previous, token) {
+            (BinderRefState::Open(at), ScanToken::Ident(name) | ScanToken::SubIdent(name)) => {
+                if *name == "ref" {
+                    self.binder = BinderRefState::Ref;
+                } else {
+                    self.tables.binder_defs.push(at);
+                }
+            }
+            (BinderRefState::Open(_), ScanToken::Value(Token::Long(index))) => {
+                self.tables.binder_refs.push(u64::try_from(*index).ok());
+            }
+            (BinderRefState::Ref, ScanToken::Value(Token::Long(index))) => {
+                self.tables.binder_refs.push(u64::try_from(*index).ok());
+            }
+            (BinderRefState::Ref, _) => self.tables.binder_refs.push(None),
+            _ => {}
+        }
+        if matches!(token, ScanToken::Value(Token::SubtypeOpen)) {
+            match position {
+                Some(at) => self.binder = BinderRefState::Open(at),
+                None => self.state_bits |= IDX_OVERFLOW,
+            }
+        }
+    }
+
+    fn finish(
+        self,
+        name: &str,
+        byte_start: usize,
+        byte_end: usize,
+        header_len: u16,
+    ) -> Option<RevisionMeta> {
+        if matches!(self.binder, BinderRefState::Ref) {
+            self.tables.binder_refs.push(None);
+        }
+        let byte_len = u64_from_index(byte_end.checked_sub(byte_start)?);
+        let head = record_head(name);
+        let attribute = is_attribute_name(name);
+        let mut flags = 0_u16;
+        if head.is_empty() {
+            flags |= RevisionMeta::EMPTY_HEAD;
+        }
+        if self.state_bits & IDX_SUBTYPE_OPEN != 0 {
+            flags |= RevisionMeta::HAS_SUBTYPE_OPEN;
+        }
+        if self.state_bits & IDX_RAW8_NEGATIVE != 0 {
+            flags |= RevisionMeta::RAW_TOKEN8_NEG_REF;
+        }
+        if self.state_bits & IDX_KEYED != 0 {
+            flags |= RevisionMeta::KEYED_CHUNK1;
+        }
+        if attribute {
+            flags |= RevisionMeta::IS_ATTRIBUTE;
+        }
+        let oversized = byte_len > MAX_RECORD_DESCRIPTOR_BYTES;
+        let summarized = (self.state_bits & IDX_COLLECT_CHUNKS != 0) && !oversized;
+        if !summarized {
+            self.tables.chunks.truncate(self.starts[0]);
+        }
+        if oversized {
+            flags |= RevisionMeta::OVERSIZED_STREAMING;
+        } else if summarized {
+            flags |= RevisionMeta::SUMMARIZED;
+        }
+        let stored = |chunk| {
+            let slot = TOLERANCE_CHUNKS.iter().position(|&at| at == chunk)?;
+            self.tol_doubles[slot]
+        };
+        if head == "tvertex" {
+            let long_fifth = self.state_bits & IDX_CHUNK4_LONG != 0;
+            if vertex_tolerance(long_fifth, stored).is_some_and(is_invalid_vertex_tolerance) {
+                flags |= RevisionMeta::INVALID_TVERTEX_TOL;
+            }
+        } else if head == "tedge"
+            && edge_tolerance(stored).is_some_and(|value| tolerance_length(value).is_none())
+        {
+            flags |= RevisionMeta::INVALID_TEDGE_TOL;
+        }
+        let layout = attribute
+            .then(|| AttributeBase::classify(self.head))
+            .flatten();
+        let raw_ref = |chunk: usize| {
+            self.head_refs
+                .get(chunk)
+                .copied()
+                .flatten()
+                .filter(|&value| value >= 0)
+                .and_then(SlotId::new)
+        };
+        let attr_next = layout.and_then(|layout| raw_ref(layout.next_chunk()));
+        let attr_owner = layout
+            .and_then(AttributeBase::owner_chunk)
+            .and_then(raw_ref);
+        let chunk0 = self.head_refs[0].map(|value| match SlotId::new(value) {
+            Some(raw) => ChunkRef::Resolved(raw),
+            None => ChunkRef::Negative(value),
+        });
+        let string_bytes = self.string_bytes.checked_add(u64_from_index(name.len()))?;
+        if self.state_bits & IDX_OVERFLOW != 0 {
+            return None;
+        }
+        Some(RevisionMeta {
+            byte_start: u64_from_index(byte_start),
+            byte_len,
+            resolved_slot: SlotId::ZERO,
+            kind: self.tables.intern(name)?,
+            token_count: u32::try_from(self.token_count).ok()?,
+            estimated_string_bytes: u32::try_from(string_bytes).ok()?,
+            chunk_count: u32::try_from(self.chunk_index).ok()?,
+            flags,
+            header_len,
+            attr_layout: layout,
+            attr_next,
+            attr_owner,
+            chunk0,
+            chunks: Span::between(self.starts[0], self.tables.chunks.len())?,
+            refs: Span::between(self.starts[1], self.tables.refs.len())?,
+            geometry: Span::between(self.starts[2], self.tables.geometry.len())?,
+            binder_defs: Span::between(self.starts[3], self.tables.binder_defs.len())?,
+            binder_refs: Span::between(self.starts[4], self.tables.binder_refs.len())?,
+        })
+    }
+}
+
+impl<'b> RecordSink<'b> for ChunkIndexer<'_, '_, '_> {
+    type Refusal = StreamFailure;
+
+    fn begin_payload(&mut self, parts: &[&'b str]) {
+        if history_section_chain(parts) {
+            self.embedded = EmbeddedNameState::AwaitingHead;
+            return;
+        }
+        let head = parts.first().map_or("", |part| record_head(part));
+        if SUMMARY_HEADS.contains(&head) || parts.last().is_some_and(|part| is_attribute_name(part))
+        {
+            self.state_bits |= IDX_COLLECT_CHUNKS;
+        }
+    }
+
+    fn token(&mut self, token: ScanToken<'b>) {
+        let position = self.token_count;
+        match self.token_count.checked_add(1) {
+            Some(next) => self.token_count = next,
+            None => self.state_bits |= IDX_OVERFLOW,
+        }
+        if !matches!(self.embedded, EmbeddedNameState::Inactive) {
+            match &token {
+                ScanToken::SubIdent(part) => self.classify_name_part(part, false),
+                ScanToken::Ident(part) => {
+                    self.classify_name_part(part, true);
+                    self.embedded = EmbeddedNameState::Inactive;
+                }
+                _ => self.embedded = EmbeddedNameState::Inactive,
+            }
+        }
+        match &token {
+            ScanToken::Str(value) => {
+                match self.string_bytes.checked_add(u64_from_index(value.len())) {
+                    Some(next) => self.string_bytes = next,
+                    None => self.state_bits |= IDX_OVERFLOW,
+                }
+            }
+            ScanToken::Ident(name) | ScanToken::SubIdent(name) => {
+                match self.string_bytes.checked_add(u64_from_index(name.len())) {
+                    Some(next) => self.string_bytes = next,
+                    None => self.state_bits |= IDX_OVERFLOW,
+                }
+            }
+            ScanToken::Value(_) => {}
+        }
+        if position == 8 && matches!(token, ScanToken::Value(Token::Ref(value)) if value < 0) {
+            self.state_bits |= IDX_RAW8_NEGATIVE;
+        }
+        if matches!(token, ScanToken::Value(Token::SubtypeOpen)) {
+            self.state_bits |= IDX_SUBTYPE_OPEN;
+        }
+        self.geometry_step(&token);
+        self.binder_step(&token, u32::try_from(position).ok());
+        let chunk = match &token {
+            ScanToken::Value(value) => Some(Some(value)),
+            ScanToken::Str(_) => Some(None),
+            ScanToken::Ident(_) | ScanToken::SubIdent(_) => None,
+        };
+        if let Some(value) = chunk {
+            let index = self.chunk_index;
+            match self.chunk_index.checked_add(1) {
+                Some(next) => self.chunk_index = next,
+                None => self.state_bits |= IDX_OVERFLOW,
+            }
+            if let Some(slot) = usize::try_from(index).ok().filter(|&slot| slot < 5) {
+                self.head[slot] = value.map_or(ChunkClass::Other, ChunkClass::of);
+                if let Some(Token::Ref(reference)) = value {
+                    self.head_refs[slot] = Some(*reference);
+                }
+            }
+            if index == 1 && matches!(value, Some(Token::Long(key)) if *key >= 0) {
+                self.state_bits |= IDX_KEYED;
+            }
+            if index == 4 && matches!(value, Some(Token::Long(_))) {
+                self.state_bits |= IDX_CHUNK4_LONG;
+            }
+            if let Some(Token::Double(tol)) = value {
+                if let Some(slot) = TOLERANCE_CHUNKS
+                    .iter()
+                    .position(|&at| u64_from_index(at) == index)
+                {
+                    self.tol_doubles[slot] = Some(*tol);
+                }
+            }
+            if let Some(Token::Ref(reference)) = value {
+                if *reference >= 0 {
+                    self.tables.refs.push(*reference);
+                }
+            }
+            if self.state_bits & IDX_COLLECT_CHUNKS != 0 {
+                let summary = value.map_or(ChunkSummary::Other, ChunkSummary::of_raw);
+                if !matches!(summary, ChunkSummary::Other) {
+                    match u32::try_from(index) {
+                        Ok(chunk_index) => self.tables.chunks.push(SparseChunk {
+                            chunk_index,
+                            value: summary,
+                        }),
+                        Err(_) => self.state_bits |= IDX_OVERFLOW,
+                    }
+                }
+            }
+        }
+    }
+
+    fn subtype_depth(&mut self, depth: usize) -> Result<(), StreamFailure> {
+        self.gate.nest(depth)
+    }
+}
+
+fn frame_prefix_chunk(
+    bytes: &[u8],
+    span: Range<usize>,
+    limit: usize,
+    width: RefWidth,
+    depth_cap: Option<usize>,
+    remaining: &std::sync::atomic::AtomicUsize,
+) -> Option<PrefixChunk> {
+    let mut scanner = RecordScanner::new(bytes, span.start..limit, width, Extent::Exact).ok()?;
+    let mut gate = ChunkDepthGate {
+        depth_cap,
+        max_depth: 0,
+        remaining,
+        quota: 0,
+    };
+    let result = (|| {
+        let mut tables = Tables::default();
+        let mut metas = Vec::new();
+        let mut pos = span.start;
+        while pos < span.end {
+            let mut sink = ChunkIndexer::new(&mut gate, &mut tables);
+            let RecordScan::Record { end } = scanner.scan(pos, &mut sink).ok()? else {
+                return None;
+            };
+            let meta = sink.finish(scanner.name(), pos, end, scanner.header_len())?;
+            metas.push(meta);
+            gate.admit(metas.len()).ok()?;
+            pos = end;
+        }
+        Some(PrefixChunk {
+            tables,
+            metas,
+            end_pos: pos,
+            max_depth: gate.max_depth,
+        })
+    })();
+    remaining.fetch_add(gate.quota, std::sync::atomic::Ordering::Relaxed);
+    result
 }
 
 type Resolved = (
@@ -1423,4 +2636,147 @@ fn resolve(
         refs,
         keyed,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{partition_delta_offsets, Builder, Span};
+    use crate::history::SnapshotCensus;
+    use crate::kernel_header::RefWidth;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
+
+    #[test]
+    fn span_shift_advances_both_bounds_and_rejects_end_overflow() {
+        let span = Span::between(3, 8).expect("valid span");
+        assert_eq!(span.range(), 3..8);
+        let shifted = span.shift(10).expect("shift fits in u32");
+        assert_eq!(shifted.range(), 13..18);
+
+        let start = usize::try_from(u32::MAX - 4).expect("u32 fits in usize");
+        let end = usize::try_from(u32::MAX - 1).expect("u32 fits in usize");
+        let near_max = Span::between(start, end).expect("valid span near u32::MAX");
+        let shifted_start = usize::try_from(u32::MAX - 3).expect("u32 fits in usize");
+        let shifted_end = usize::try_from(u32::MAX).expect("u32 fits in usize");
+        assert_eq!(
+            near_max.shift(1).map(Span::range),
+            Some(shifted_start..shifted_end)
+        );
+        // `start + 2` still fits in u32, while `end + 2` overflows u32.
+        assert!(near_max.shift(2).is_none());
+        assert!(Span::between(8, 3).is_none());
+    }
+
+    #[test]
+    fn partition_delta_offsets_is_contiguous_and_non_empty() {
+        let offsets = vec![100, 120, 140, 500, 510, 900, 910, 950];
+        for workers in 1..=10 {
+            let ranges = partition_delta_offsets(&offsets, 0, 1000, workers);
+            assert!(!ranges.is_empty());
+            let mut next = 0_usize;
+            for r in &ranges {
+                assert!(!r.is_empty());
+                assert_eq!(r.start, next);
+                next = r.end;
+            }
+            assert_eq!(next, offsets.len());
+        }
+    }
+
+    fn synthetic_delta_stream(count: usize) -> (Vec<u8>, Vec<usize>) {
+        let mut bytes = Vec::new();
+        let mut offsets = Vec::with_capacity(count);
+        for idx in 0..count {
+            offsets.push(bytes.len());
+            // Marker: 0x11 0x0d 0x0b "delta_state"
+            bytes.extend_from_slice(b"\x11\x0d\x0bdelta_state");
+            // HEADER_TAGS: [0x04, 0x04, 0x04, 0x0c, 0x0c, 0x0c, 0x0c, 0x0c]
+            let state_id = i32::try_from(idx).expect("idx fits in i32");
+            for (tag, val) in [
+                (0x04_u8, state_id),
+                (0x04, 0),
+                (0x04, 0),
+                (0x0c, -1),
+                (0x0c, -1),
+                (0x0c, state_id),
+                (0x0c, -1),
+                (0x0c, -1),
+            ] {
+                bytes.push(tag);
+                bytes.extend_from_slice(&val.to_le_bytes());
+            }
+            // Body open (0x0b), empty bulletin boards terminator (0x11),
+            // and state separator (0x04 0 0x11).
+            bytes.push(0x0b);
+            bytes.push(0x11);
+            bytes.push(0x04);
+            bytes.extend_from_slice(&0_i32.to_le_bytes());
+            bytes.push(0x11);
+            // One small "point" record after each state
+            bytes.extend_from_slice(b"\x0d\x05point");
+            bytes.push(0x0c);
+            bytes.extend_from_slice(&(-1_i32).to_le_bytes());
+            bytes.push(0x11);
+        }
+        (bytes, offsets)
+    }
+
+    #[test]
+    fn parallel_delta_framing_matches_serial_and_falls_back_on_refusal() {
+        let (bytes, offsets) = synthetic_delta_stream(12);
+        let policy = DecodePolicy::desktop();
+
+        let serial_arena = DecodeArena::new();
+        let (serial_ctx, _) =
+            DecodeContext::from_root_bytes(&bytes, &serial_arena, &policy).expect("serial ctx");
+        let mut serial_builder = Builder::new(&serial_ctx, &bytes, RefWidth::Four, 0);
+        let mut serial_census = SnapshotCensus::default();
+        let serial_parts = serial_builder
+            .frame_delta_states_serial(&offsets, &mut serial_census)
+            .expect("serial framing ok")
+            .expect("serial parts");
+
+        let par_arena = DecodeArena::new();
+        let (par_ctx, _) =
+            DecodeContext::from_root_bytes(&bytes, &par_arena, &policy).expect("parallel ctx");
+        let mut par_builder = Builder::new(&par_ctx, &bytes, RefWidth::Four, 0);
+        let (par_parts, par_census) = par_builder
+            .frame_delta_states_parallel_with_workers(&offsets, 0, 4)
+            .expect("parallel parts");
+
+        assert_eq!(par_parts.states.len(), 12);
+        assert!(!par_parts.rows.is_empty());
+        assert_eq!(par_parts.states.len(), serial_parts.states.len());
+        assert_eq!(par_parts.rows.len(), serial_parts.rows.len());
+        assert_eq!(par_parts.changes.len(), serial_parts.changes.len());
+        assert_eq!(par_parts.snapshots.len(), serial_parts.snapshots.len());
+        assert_eq!(par_census.snapshots(), serial_census.snapshots());
+        assert_eq!(
+            par_builder.tables.kind_names,
+            serial_builder.tables.kind_names
+        );
+        for (a, b) in par_parts.rows.iter().zip(serial_parts.rows.iter()) {
+            assert_eq!(
+                (a.start, a.end, a.kind, a.snapshot),
+                (b.start, b.end, b.kind, b.snapshot)
+            );
+        }
+
+        // Tight entity budget must force parallel refusal without mutating builder tables.
+        let tight = DecodePolicy {
+            limits: ResourceLimits {
+                max_entities: 2,
+                ..policy.limits
+            },
+            ..policy
+        };
+        let tight_arena = DecodeArena::new();
+        let (tight_ctx, _) =
+            DecodeContext::from_root_bytes(&bytes, &tight_arena, &tight).expect("tight ctx");
+        let mut tight_builder = Builder::new(&tight_ctx, &bytes, RefWidth::Four, 0);
+        assert!(tight_builder
+            .frame_delta_states_parallel_with_workers(&offsets, 0, 4)
+            .is_none());
+        assert!(tight_builder.tables.kind_names.is_empty());
+        assert!(tight_ctx.resource_refusal().is_none());
+    }
 }

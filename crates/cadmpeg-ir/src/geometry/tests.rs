@@ -6,13 +6,13 @@ use cadmpeg_core::serde_erase::json;
 use crate::examples::unit_cube;
 use crate::geometry::SurfaceGeometry;
 use crate::ids::UnknownId;
+use crate::native::unknown::NativeUnknownRecord;
 use crate::test_support::make_first_face_surface_unknown;
-use crate::unknown::NativeUnknownRecord;
 
 #[test]
 fn numerical_audit_large_finite_axis_keeps_an_orthogonal_reference() {
     let axis = crate::math::Vector3::new(f64::MAX, f64::MAX, 0.0);
-    let reference = crate::geometry::derive_reference_direction(axis);
+    let reference = crate::scalar::reference::derive_reference_direction(axis);
     assert_eq!(reference, crate::math::Vector3::new(0.0, 0.0, 1.0));
     assert_eq!(axis.dot(reference), 0.0);
 }
@@ -297,8 +297,9 @@ mod variable_blend_value;
 #[test]
 fn support_context_admission_preserves_mapping_and_numeric_invariants() {
     use super::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-    use super::procedural_curves::{DirectedParameterRange, SupportPcurve};
+    use super::procedural_curves::SupportPcurve;
     use crate::geometry::pcurve::{LinePcurve, PcurveGeometry};
+    use crate::scalar::DirectedParameterRange;
     let sides = [
         IntcurveSupportSide {
             pcurve: Some(SupportPcurve::new(

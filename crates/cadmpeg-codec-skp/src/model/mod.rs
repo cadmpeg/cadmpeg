@@ -7,6 +7,8 @@
 //! compact `u32` indices and contiguous [`Span`] slices into per-definition
 //! arenas so large models avoid per-face heap allocations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU64;
 use std::ops::Range;
@@ -413,7 +415,7 @@ pub(crate) struct Loop {
 }
 
 /// Exact millimetre length of one international inch.
-pub(crate) const MM_PER_INCH: f64 = 25.4;
+pub(crate) const MM_PER_INCH: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
 
 /// Formats a 16-byte `SketchUp` GUID in mixed-endian field order
 /// (`Data1: u32 LE`, `Data2: u16 LE`, `Data3: u16 LE`, `Data4: 8 bytes`).
@@ -1192,13 +1194,24 @@ impl SkpModel {
             for (key, value) in entries {
                 self.attr_entries.push(AttrEntry { key, value });
             }
-            let entry_span = Span::from_usize(entry_start, entry_count).unwrap_or(Span::EMPTY);
+            let Some(entry_span) = Span::from_usize(entry_start, entry_count) else {
+                self.attr_entries.truncate(entry_base);
+                self.attr_dicts.truncate(dict_start);
+                return Span::EMPTY;
+            };
             self.attr_dicts.push(AttrDict {
                 name,
                 entries: entry_span,
             });
         }
-        Span::from_usize(dict_start, dict_count).unwrap_or(Span::EMPTY)
+        match Span::from_usize(dict_start, dict_count) {
+            Some(span) => span,
+            None => {
+                self.attr_entries.truncate(entry_base);
+                self.attr_dicts.truncate(dict_start);
+                Span::EMPTY
+            }
+        }
     }
 
     /// Appends array items into [`Self::attr_array_items`] and returns their

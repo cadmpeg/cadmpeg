@@ -115,3 +115,39 @@ fn two_samples_with_a_revolution_literal_keep_the_signed_chart_coordinates() {
     );
     assert!(samples(&body[..body.len() - 1]).is_empty());
 }
+
+#[test]
+fn five_sample_world_openers_retain_an_arc_only_chart_reading() {
+    let mut body = vec![0xfc, 5];
+    body.extend_from_slice(&[0x2d, 0x24, 0, 0, 0, 0, 0, 0]);
+    body.extend_from_slice(&[0xe7, 19]);
+    for complete in [true, false] {
+        let bounded = if complete {
+            &body[..]
+        } else {
+            &body[..body.len() - 1]
+        };
+        let bytes = row(bounded, &[10]);
+        let faces = BTreeSet::from([10, 11]);
+        crate::decode::with_service_context(|ctx| {
+            let cache = ScalarCache::default();
+            let section = CurveSection::new(&bytes, &cache, Some(&faces));
+            let (ordinary, ..) =
+                curve::two_chart_pcurve_samples_from_section(ctx, &section, &mut Vec::new())?;
+            assert!(ordinary.is_empty());
+            let paths = curve::cap_chart_pcurve_samples_from_section(ctx, &section)?;
+            if complete {
+                let [path] = paths.as_slice() else {
+                    panic!("complete five-row path");
+                };
+                assert_eq!(path.curve_id, 7);
+                assert_eq!(path.faces, [10, 11]);
+                assert_eq!(path.samples, vec![[[10.0; 2]; 2]; 5]);
+            } else {
+                assert!(paths.is_empty());
+            }
+            Ok::<(), cadmpeg_core::CodecError>(())
+        })
+        .expect("bounded samples");
+    }
+}

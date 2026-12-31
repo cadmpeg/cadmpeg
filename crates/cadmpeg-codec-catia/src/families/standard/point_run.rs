@@ -8,6 +8,8 @@
 //! two-face bind, and the face loops close. When the display triangles name
 //! the two faces of every edge, they give the loops of each run instead.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -16,17 +18,18 @@ use cadmpeg_core::decode::{DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
-use cadmpeg_ir::geometry::{derive_reference_direction, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::point_plane::PointPlane;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::reference::derive_reference_direction;
 use cadmpeg_ir::{AnnotationBuilder, CadIr, Exactness};
 
 use crate::closed_shell::Triangle;
 use crate::face_family::FaceFamilies;
-use crate::families::standard::fbb::{self, FbbFaceRun, EDGE_DELIMITER};
+use crate::families::standard::fbb::{self, FbbFaceRun};
 use crate::families::standard::records::{surface_prefixes, AnalyticSurfaceKind};
 use crate::families::FamilyOutput;
 use crate::layout::analytic_surface_cone as analytic_cone;
@@ -54,7 +57,6 @@ const COLLINEAR_CROSS: f64 = 1.0e-8;
 const NEWELL_PARALLEL: f64 = 1.0e-6;
 /// `03 <n> 01` plus two binary32 points. Shorter rows are not edges.
 pub(super) const MIN_ROW_BYTES: usize = 3 + 2 * 12;
-const VERTEX_RECORD_BYTES: usize = 15;
 const POINT_BYTES: usize = 12;
 
 pub(crate) struct Plane {
@@ -71,7 +73,6 @@ struct Spine {
 
 pub(crate) struct DisplaySpine {
     pub(crate) face_start: usize,
-    pub(crate) face_count: usize,
     pub(crate) vertices: Vec<[f64; 3]>,
 }
 
@@ -79,18 +80,32 @@ pub(crate) fn display_spine(main: &[u8]) -> Option<DisplaySpine> {
     if let Some(spine) = parse_spine(main) {
         return Some(DisplaySpine {
             face_start: spine.face_start,
-            face_count: spine.face_count,
             vertices: spine.vertices,
         });
     }
     analytic::display_spine(main)
 }
 
+/// The point-run tables of one face run. `display_spine` still names the single largest run.
+pub(crate) fn display_run(
+    main: &[u8],
+    face_start: usize,
+    face_count: usize,
+) -> Option<DisplaySpine> {
+    let run = FbbFaceRun::try_new(face_start, face_count)?;
+    let tables = analytic::parse_tables_with_mode(main, &run, true)
+        .or_else(|| analytic::parse_tables(main, &run))?;
+    Some(DisplaySpine {
+        face_start: tables.face_start,
+        vertices: tables.vertices,
+    })
+}
+
 pub(crate) fn stored_vertices(main: &[u8]) -> Vec<[f64; 3]> {
     crate::container::fbb_run_ranges(main)
         .into_iter()
         .filter_map(|range| {
-            let run = FbbFaceRun::try_new(range.start, range.len() / fbb_row::LEN)?;
+            let run = FbbFaceRun::try_new(range.start, range.len().checked_div(fbb_row::LEN)?)?;
             analytic::parse_tables(main, &run)
         })
         .flat_map(|tables| tables.vertices)
@@ -219,50 +234,12 @@ fn assemble(main: &[u8], surfaces: &[u8]) -> Option<ClosedSolid> {
 }
 
 fn parse_spine(main: &[u8]) -> Option<Spine> {
-    let run = fbb::largest_fbb_run(main)?;
-    let face_count = run.face_count();
-    if face_count == 0 {
-        return None;
-    }
-    let mut position = run.after_faces();
-    if main.get(position..position.checked_add(2)?) != Some(&[0x01, 0x01]) {
-        return None;
-    }
-    position = position.checked_add(2)?;
-    let count = parse_count(main, &mut position)?;
-    let rest = main.get(position..)?;
-    if count == 0 || count > rest.len() / MIN_ROW_BYTES || rest.first() != Some(&0x03) {
-        return None;
-    }
-    let mut rows = Vec::with_capacity(count);
-    for _ in 0..count {
-        let (points, next) = parse_point_row(main, position)?;
-        rows.push(points);
-        position = next;
-    }
-    let mut delimiters = 0usize;
-    while main.get(position..)?.starts_with(&EDGE_DELIMITER) {
-        position = position.checked_add(EDGE_DELIMITER.len())?;
-        delimiters = delimiters.checked_add(1)?;
-    }
-    if delimiters == 0 || main.get(position..position.checked_add(2)?) != Some(&[0x01, 0x06]) {
-        return None;
-    }
-    let (vertices, next) = parse_vertices(main, position)?;
-    if vertices.is_empty() {
-        return None;
-    }
-    if matches!(
-        main.get(next..next.checked_add(2)?),
-        Some(&[0x01, 0x01] | &[0x01, 0x02])
-    ) {
-        return None;
-    }
+    let tables = analytic::parse_tables_with_mode(main, &fbb::largest_fbb_run(main)?, true)?;
     Some(Spine {
-        face_start: run.face_start(),
-        face_count,
-        rows,
-        vertices,
+        face_start: tables.face_start,
+        face_count: tables.face_count,
+        rows: tables.rows,
+        vertices: tables.vertices,
     })
 }
 
@@ -277,28 +254,6 @@ pub(super) fn parse_point_row(bytes: &[u8], mut position: usize) -> Option<(Vec<
     position = position.checked_add(3)?;
     let mut points = Vec::with_capacity(count);
     for _ in 0..count {
-        points.push(read_point(bytes, position)?);
-        position = position.checked_add(POINT_BYTES)?;
-    }
-    Some((points, position))
-}
-
-pub(super) fn parse_vertices(bytes: &[u8], mut position: usize) -> Option<(Vec<[f64; 3]>, usize)> {
-    if bytes.get(position..position.checked_add(2)?) != Some(&[0x01, 0x06]) {
-        return None;
-    }
-    position = position.checked_add(2)?;
-    let count = parse_count(bytes, &mut position)?;
-    let rest = bytes.get(position..)?;
-    if count == 0 || count > rest.len() / VERTEX_RECORD_BYTES {
-        return None;
-    }
-    let mut points = Vec::with_capacity(count);
-    for _ in 0..count {
-        if bytes.get(position..position.checked_add(3)?) != Some(&[0x05, 0x08, 0x01]) {
-            return None;
-        }
-        position = position.checked_add(3)?;
         points.push(read_point(bytes, position)?);
         position = position.checked_add(POINT_BYTES)?;
     }
@@ -363,7 +318,10 @@ fn planes_from_frames(
     let mut planes = Vec::with_capacity(trims.len());
     for (trim, &start) in trims.iter().zip(chain) {
         let frame = trim.frame_vector?.get();
-        let origin = read_point(surfaces, start.checked_add(analytic_plane::BOUNDS + 24)?)?;
+        let origin = read_point(
+            surfaces,
+            start.checked_add(analytic_plane::BOUNDS)?.checked_add(24)?,
+        )?;
         planes.push(Plane {
             origin,
             normal: unit(frame)?,
@@ -415,6 +373,16 @@ fn close(spine: &Spine, mut planes: Vec<Plane>) -> Option<ClosedSolid> {
         }
         incident.push(common_planes(row, &planes)?);
         ends.push((start, end));
+    }
+    let components = cadmpeg_ir::disjoint_set::labels(
+        planes.len(),
+        incident
+            .iter()
+            .enumerate()
+            .flat_map(|(edge, faces)| [(faces[0], edge), (faces[1], edge)]),
+    );
+    if components.iter().any(|&group| group != 0) {
+        return None;
     }
     orient_outward(&spine.vertices, &mut planes)?;
     let rings = face_rings(&ends, &incident, &spine.vertices, &planes)?;
@@ -481,8 +449,7 @@ fn orient_outward(vertices: &[[f64; 3]], planes: &mut [Plane]) -> Option<()> {
     let center = centroid(vertices)?;
     for plane in planes {
         let toward = sub(center, plane.origin);
-        let gap =
-            toward[0] * plane.normal[0] + toward[1] * plane.normal[1] + toward[2] * plane.normal[2];
+        let gap = cadmpeg_ir::math::array::dot(toward, plane.normal);
         if !gap.is_finite() || ulps(gap.abs(), center, plane.origin) <= COPLANAR_ULPS {
             return None;
         }
@@ -545,8 +512,7 @@ fn face_rings(
         }
         let newell = polygon_normal(&polygon)?;
         let length = distance(newell, [0.0, 0.0, 0.0]);
-        let alignment =
-            newell[0] * plane.normal[0] + newell[1] * plane.normal[1] + newell[2] * plane.normal[2];
+        let alignment = cadmpeg_ir::math::array::dot(newell, plane.normal);
         if !alignment.is_finite() || alignment.abs() <= NEWELL_PARALLEL * length {
             return None;
         }
@@ -576,10 +542,11 @@ pub(super) fn polygon_normal(ring: &[[f64; 3]]) -> Option<[f64; 3]> {
     }
     let mut normal = [0.0; 3];
     for (index, current) in ring.iter().enumerate() {
-        let next = if index + 1 == ring.len() {
+        let next_index = index.checked_add(1)?;
+        let next = if next_index == ring.len() {
             ring.first()?
         } else {
-            ring.get(index.checked_add(1)?)?
+            ring.get(next_index)?
         };
         normal[0] += (current[1] - next[1]) * (current[2] + next[2]);
         normal[1] += (current[2] - next[2]) * (current[0] + next[0]);
@@ -665,15 +632,7 @@ pub(super) fn unit(value: [f64; 3]) -> Option<[f64; 3]> {
     Some([raw.x, raw.y, raw.z])
 }
 
-pub(super) fn sub(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {
-    [left[0] - right[0], left[1] - right[1], left[2] - right[2]]
-}
-
-pub(super) use cadmpeg_ir::math::array::cross;
-
-pub(super) fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
-    left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
-}
+use cadmpeg_ir::math::array::{cross, sub};
 
 fn area_vector([a, b, c]: &Triangle) -> [f64; 3] {
     cross(sub(*b, *a), sub(*c, *a))
@@ -689,7 +648,7 @@ pub(super) fn point_run_id<T>(kind: &str, key: impl std::fmt::Display) -> Result
 where
     T: TryFrom<String, Error = cadmpeg_ir::ids::IdentityError>,
 {
-    T::try_from(format!("catia:point_run:{kind}#{key}")).map_err(CodecError::malformed)
+    crate::ids::scoped_id("point_run", kind, key, T::try_from)
 }
 
 #[cfg(test)]
@@ -816,7 +775,10 @@ mod tests {
         ];
         let mut bytes = Vec::new();
         for (index, center) in centers.into_iter().take(count).enumerate() {
-            let tag = u32::try_from(index).unwrap_or(0).saturating_add(1);
+            let tag = u32::try_from(index)
+                .expect("plane index fits u32")
+                .checked_add(1)
+                .expect("plane tag does not overflow u32");
             bytes.extend(plane_record(tag, center));
         }
         bytes
@@ -985,7 +947,7 @@ mod tests {
                 last
             } else {
                 let t = f32::from(u8::try_from(index).expect("sample index"))
-                    / f32::from(n.saturating_sub(1));
+                    / f32::from(n.checked_sub(1).expect("sample count at least two"));
                 let angle = start + (end - start) * t;
                 [10.0 * angle.cos(), 10.0 * angle.sin(), z]
             };
@@ -1054,5 +1016,63 @@ mod tests {
         }
         let (main, surfaces) = store(&trims, 6, false);
         assert!(decode_tables(&main, &surfaces).expect("decode").is_none());
+    }
+
+    #[test]
+    fn a_cube_with_a_closed_void_does_not_close_as_one_shell() {
+        let cube_vertices = |lo: f64, hi: f64| -> Vec<[f64; 3]> {
+            vec![
+                [lo, lo, lo],
+                [hi, lo, lo],
+                [hi, hi, lo],
+                [lo, hi, lo],
+                [lo, lo, hi],
+                [hi, lo, hi],
+                [hi, hi, hi],
+                [lo, hi, hi],
+            ]
+        };
+        let cube_edges = [
+            (0, 1),
+            (1, 2),
+            (2, 3),
+            (3, 0),
+            (4, 5),
+            (5, 6),
+            (6, 7),
+            (7, 4),
+            (0, 4),
+            (1, 5),
+            (2, 6),
+            (3, 7),
+        ];
+        let cube_planes = [
+            ([0.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
+            ([0.0, 0.0, 1.0], [0.0, 0.0, 1.0]),
+            ([0.0, 0.0, 0.0], [0.0, -1.0, 0.0]),
+            ([1.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+            ([0.0, 1.0, 0.0], [0.0, 1.0, 0.0]),
+            ([0.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
+        ];
+        let mut vertices = cube_vertices(0.0, 10.0);
+        vertices.extend(cube_vertices(3.0, 7.0));
+        let mut rows = Vec::new();
+        let mut planes = Vec::new();
+        for (base, (lo, hi)) in [(0usize, (0.0, 10.0)), (8usize, (3.0, 7.0))] {
+            for (a, b) in cube_edges {
+                rows.push(vec![vertices[base + a], vertices[base + b]]);
+            }
+            for (unit_origin, normal) in cube_planes {
+                let origin = unit_origin.map(|c| if c == 0.0 { lo } else { hi });
+                planes.push(super::Plane { origin, normal });
+            }
+        }
+        let spine = super::Spine {
+            face_start: 0,
+            face_count: planes.len(),
+            rows,
+            vertices,
+        };
+        assert!(super::close(&spine, planes).is_none());
     }
 }

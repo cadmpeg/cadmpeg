@@ -1,5 +1,7 @@
 //! Native Split surface-reference prefixes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -12,6 +14,8 @@ use crate::layout::split_surface_prefix as prefix;
 use crate::layout::split_surface_wide_prefix as wide;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
+use crate::word::{class_tag_at, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
+use cadmpeg_core::mfc_string::text_range;
 
 #[derive(Debug, PartialEq, Eq)]
 struct SurfacePrefix<'a> {
@@ -42,12 +46,12 @@ impl<'a> From<SurfacePrefix<'a>> for PrefixValues<'a> {
 
 fn reference_tag(bytes: &[u8], at: usize, token: u16) -> Option<(u32, usize, bool)> {
     let short_end = at.checked_add(std::mem::size_of::<u16>())?;
-    if token == 0x7fff {
+    if token == LONG_TAG_WORD {
         let value = View::u32_le_at(bytes, short_end)?;
         let end = short_end.checked_add(std::mem::size_of::<u32>())?;
-        Some((value, end, value & 0x8000_0000 != 0))
+        Some((value, end, value & LONG_CLASS_TAG_BIT != 0))
     } else {
-        Some((u32::from(token), short_end, token & 0x8000 != 0))
+        Some((u32::from(token), short_end, token & CLASS_TAG_BIT != 0))
     }
 }
 
@@ -55,10 +59,9 @@ fn class_body(bytes: &[u8], reference: usize, token: u16, class: &str) -> Option
     if token == u16::MAX {
         declaration_at(bytes, reference)
             .filter(|declaration| declaration.name == class)
-            .map(|declaration| declaration.body())
+            .and_then(|declaration| declaration.body())
     } else {
-        let (_, after, is_class) = reference_tag(bytes, reference, token)?;
-        is_class.then_some(after)
+        class_tag_at(bytes, reference).map(|(_, end)| end)
     }
 }
 
@@ -69,10 +72,10 @@ fn identity_words(
     class: Option<&str>,
 ) -> Option<Vec<u32>> {
     let class = class?;
-    let own_count = match class {
-        "moEndFace3IntSurfIdRep_c" => 3,
-        "moSimpleSurfIdRep_c" => 1,
-        _ => return None,
+    let own_count = if matches!(class, "moEndFace3IntSurfIdRep_c" | "moSimpleSurfIdRep_c") {
+        crate::word::identity_own_words(class)?
+    } else {
+        return None;
     };
     let body = class_body(bytes, reference, token, class)?;
     let word = View::u16_le_at(bytes, body.checked_add(identity::WORD)?)?;
@@ -110,7 +113,7 @@ fn identity_words(
         identity::OWN_WORD_2,
     ]
     .into_iter()
-    .take(2 + own_count)
+    .take(2_usize.checked_add(own_count)?)
     {
         let relative = offset.checked_sub(identity::FEATURE_ID)?;
         let Some(value) = View::u32_le_at(producer_body, relative) else {
@@ -147,11 +150,9 @@ fn read_prefix<'a>(
     let bytes = payload.get(..end)?;
     let mut found = None;
     for string in start..end {
-        if bytes.get(string..string.checked_add(3)?) != Some(&[0xff, 0xfe, 0xff]) {
+        let Some(tail) = text_range(bytes, string).map(|text| text.end) else {
             continue;
-        }
-        let length = usize::from(*bytes.get(string + 3)?);
-        let tail = string.checked_add(4 + 2 * length)?;
+        };
         if !bytes
             .get(tail.checked_add(block_tail::MARKER)?..tail.checked_add(block_tail::SLOT)?)
             .is_some_and(opens_with_tail_marker)

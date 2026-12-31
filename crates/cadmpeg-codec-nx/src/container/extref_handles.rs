@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Ordered EXTREFSTREAM handle tokens and their derived prefix fields.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use serde::{Deserialize, Serialize};
 
+use super::extref_entries::count_token_len;
 use crate::layout::extrefstream_handle_set_record;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -30,8 +33,8 @@ impl Serialize for ExtrefHandles {
 
 impl ExtrefHandles {
     pub(crate) fn new(tokens: Vec<u32>) -> Result<Self, &'static str> {
-        if !(1..=254).contains(&tokens.len()) {
-            return Err("handles: encoded token count must be in 1..=254");
+        if count_token_len(tokens.len()).is_none() {
+            return Err("handles: encoded token count must be in 1..=4095");
         }
         if !tokens.windows(2).all(|pair| pair[0] <= pair[1]) {
             return Err("handles: must be non-decreasing");
@@ -44,15 +47,31 @@ impl ExtrefHandles {
     }
 
     pub(super) fn closing_duplicate(&self) -> bool {
-        self.0.len() >= 2 && self.0[self.0.len() - 1] == self.0[self.0.len() - 2]
+        matches!(self.0.as_slice(), [.., a, b] if a == b)
     }
 
     pub(super) fn values(&self) -> &[u32] {
-        &self.0[..self.0.len() - usize::from(self.closing_duplicate())]
+        if self.closing_duplicate() {
+            self.0.split_last().map_or(&self.0, |(_, head)| head)
+        } else {
+            &self.0
+        }
     }
 
     pub(crate) fn prefix_byte_len(&self) -> usize {
-        extrefstream_handle_set_record::LEN + self.0.len() * 5 + 1
+        // The second byte of a longer count stands before the handles and behind them.
+        // ExtrefHandles::new bounds token count to 1..=4095, so the byte sum always fits.
+        let longer: usize = match count_token_len(self.0.len()) {
+            Some(2) => 2,
+            _ => 0,
+        };
+        self.0
+            .len()
+            .checked_mul(5_usize)
+            .and_then(|bytes| bytes.checked_add(extrefstream_handle_set_record::LEN))
+            .and_then(|bytes| bytes.checked_add(1_usize))
+            .and_then(|bytes| bytes.checked_add(longer))
+            .unwrap_or(extrefstream_handle_set_record::LEN)
     }
 }
 
@@ -110,7 +129,9 @@ mod tests {
             (vec![7, 7], vec![7], true, 36),
             (vec![7, 7, 7], vec![7, 7], true, 41),
             (vec![7, 7, 9], vec![7, 7, 9], false, 41),
-            (vec![7; 254], vec![7; 253], true, 1296),
+            (vec![7; 126], vec![7; 125], true, 656),
+            (vec![7; 127], vec![7; 126], true, 663),
+            (vec![7; 4095], vec![7; 4094], true, 20503),
         ] {
             let value = ExtrefHandles::new(tokens.clone()).unwrap();
             assert_eq!(value.serialized(), tokens);
@@ -125,14 +146,14 @@ mod tests {
 
     #[test]
     fn construction_rejects_inconsistent_prefixes() {
-        for tokens in [vec![], vec![7; 255], vec![9, 7]] {
+        for tokens in [vec![], vec![7; 4096], vec![9, 7]] {
             assert!(ExtrefHandles::new(tokens).is_err());
         }
         for (handles, closing, length, field) in [
             (vec![], true, 26, "closing_duplicate"),
             (vec![7, 7], false, 36, "closing_duplicate"),
             (vec![7], false, 36, "prefix_byte_len"),
-            (vec![7; 254], true, 1301, "handles"),
+            (vec![9, 7], false, 36, "handles"),
         ] {
             let error = json::from_value::<ExtrefHandles>(cadmpeg_core::json!({
                 "handles": handles, "closing_duplicate": closing, "prefix_byte_len": length,

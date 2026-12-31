@@ -77,14 +77,11 @@ fn real_text(
         .into_iter()
         .find(|candidate| candidate.dimension() == dimension)?;
     let radians = if dim.degrees {
-        std::f64::consts::PI / 180.0
+        cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0
     } else {
         1.0
     };
-    let scene = value / dimension.factor(length, 1.0, radians, 1.0);
-    if !scene.is_finite() {
-        return None;
-    }
+    let scene = crate::joint::to_scene(value, dimension.factor(length, 1.0, radians, 1.0))?;
     Some(if attribute.usd_type.starts_with("double") {
         real(scene)
     } else {

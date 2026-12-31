@@ -2,6 +2,8 @@
 //! The curve of an edge, from its 3D curve or from the parameter curves of a
 //! use: its points, its samples and the feet of points on it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -11,8 +13,8 @@ use cadmpeg_ir::eval::{finite_or_refusal, ModelSurfaceEvaluator};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint3;
 use std::borrow::Cow;
 
 use super::EPS_PCURVE_SPAN_COMPARE;
@@ -206,7 +208,12 @@ impl EdgeTrack<'_, '_> {
             } => {
                 let passed = along(*reversed, parameter) * count;
                 let index = parts.partition_point(|part| part.start <= passed);
-                let part = &parts[index.max(1) - 1];
+                let part_idx = index.max(1).checked_sub(1).ok_or_else(|| {
+                    CodecError::malformed("lifted edge part index underflows usize")
+                })?;
+                let part = parts
+                    .get(part_idx)
+                    .ok_or_else(|| CodecError::malformed("lifted edge part index out of bounds"))?;
                 carrier.lifted(ctx, part.pcurve, part.parameter(passed))
             }
         }
@@ -214,12 +221,10 @@ impl EdgeTrack<'_, '_> {
 
     fn turns(&self) -> Cow<'_, [f64]> {
         match self {
-            Self::Curve { geometry, .. } => {
-                match geometry.solved().map(SolvedCurveGeometry::unplaced) {
-                    Some(SolvedCurveGeometry::Nurbs(nurbs)) => Cow::Borrowed(nurbs.knots()),
-                    _ => Cow::Borrowed(&[]),
-                }
-            }
+            Self::Curve { geometry, .. } => geometry
+                .solved()
+                .and_then(super::super::winding::underlying_nurbs)
+                .map_or(Cow::Borrowed(&[]), |nurbs| Cow::Borrowed(nurbs.knots())),
             Self::Lifted {
                 parts,
                 count,
@@ -351,7 +356,9 @@ fn scan(
         let length = span[1] - span[0];
         let mut count = steps.span.min(SPAN_PROBE_STEPS);
         while length / count_to_f64(count)? > longest {
-            count *= 2;
+            count = count
+                .checked_mul(2)
+                .ok_or_else(|| CodecError::malformed("curve scan sample count overflows usize"))?;
         }
         let before = samples.len();
         loop {
@@ -366,7 +373,17 @@ fn scan(
                 };
                 samples.push((parameter, point));
             }
-            let [from, middle, to] = [0, count / 2, count].map(|step| samples[before - 1 + step].1);
+            let base = before
+                .checked_sub(1)
+                .ok_or_else(|| CodecError::malformed("curve scan sample buffer is empty"))?;
+            let mid_step = count / 2;
+            let sample_at = |step: usize| -> Result<Point3, CodecError> {
+                base.checked_add(step)
+                    .and_then(|idx| samples.get(idx))
+                    .map(|&(_, point)| point)
+                    .ok_or_else(|| CodecError::malformed("curve scan sample index out of bounds"))
+            };
+            let [from, middle, to] = [sample_at(0)?, sample_at(mid_step)?, sample_at(count)?];
             let bulge = point_segment_distance(middle, from, to);
             if count >= steps.span || bulge < SPAN_TURN_BULGE * from.distance(to) {
                 break;
@@ -443,7 +460,9 @@ impl Polyline {
     }
 
     pub(super) fn ends(&self) -> [Point3; 2] {
-        [self.samples[0].1, self.samples[self.samples.len() - 1].1]
+        let first = self.samples[0].1;
+        let last = self.samples.last().map_or(first, |&(_, point)| point);
+        [first, last]
     }
 
     pub(super) fn length(&self) -> f64 {
@@ -485,5 +504,5 @@ pub(super) fn nearest_on_segment(p: Point3, a: Point3, b: Point3) -> (f64, Point
 }
 
 pub(super) fn point_segment_distance(p: Point3, a: Point3, b: Point3) -> f64 {
-    p.distance(nearest_on_segment(p, a, b).1)
+    p.segment_distance(a, b)
 }

@@ -169,7 +169,7 @@ fn a_face_whose_only_loop_is_one_point_meshes_its_whole_surface() {
     ));
     ir.geometry.points.push(Point::new(
         point.clone(),
-        cadmpeg_ir::units::FinitePoint3::new(pole).unwrap(),
+        cadmpeg_ir::scalar::FinitePoint3::new(pole).unwrap(),
         None,
     ));
     ir.geometry

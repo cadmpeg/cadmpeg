@@ -5,8 +5,9 @@ use super::{
 };
 use crate::document::CadIr;
 use crate::ids::Identity;
+use crate::scalar::ParameterInterval;
 use crate::test_support::with_depth_limit;
-use crate::topology::{CoedgeUseCurve, ParameterInterval};
+use crate::topology::CoedgeUseCurve;
 
 const DEPTH: u64 = 64;
 
@@ -114,4 +115,56 @@ fn a_parameter_curve_reaches_its_support_and_what_that_is_built_from() {
         .chain([pcurve.as_str()])
         .collect();
     assert_eq!(reached, beside);
+}
+
+#[test]
+fn unreached_keeps_the_support_surface_of_a_used_pcurve() {
+    use crate::geometry::analytic::PlaneSurface;
+    use crate::geometry::pcurve::{
+        LinePcurve, Pcurve, PcurveGeneralForm, PcurveGeometry, PcurveMetadata,
+    };
+    use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use crate::math::{Point2, Point3, Vector3};
+    use crate::topology::PcurveUse;
+
+    let mut ir = crate::examples::unit_cube().expect("the example builds");
+    let support = crate::ids::SurfaceId::mint("test:model:surface#support").expect("surface id");
+    ir.geometry.surfaces.push(Surface::new(
+        support.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("plane"),
+        )),
+    ));
+    let pcurve = crate::ids::PcurveId::mint("test:model:pcurve#support-user").expect("pcurve id");
+    let mut form = PcurveGeneralForm::new(None, None, None);
+    form.support_surface = Some(support.clone());
+    ir.geometry.pcurves.push(Pcurve {
+        id: pcurve.clone(),
+        geometry: PcurveGeometry::Line(
+            LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).expect("line"),
+        ),
+        metadata: PcurveMetadata::General { form },
+    });
+    ir.geometry.coedges[0]
+        .pcurves
+        .push(PcurveUse::over(pcurve, [0.0, 1.0], false).expect("interval"));
+    let unreached = with_depth_limit(DEPTH, |ctx| {
+        super::unreached(
+            ctx,
+            crate::document::native_view::NativeView::new(&ir, None),
+            &ir.geometry,
+        )
+    })
+    .expect("unreached succeeds");
+    assert!(
+        unreached.iter().all(
+            |carrier| !matches!(carrier, super::CarrierUse::Surface(id) if *id == support.as_str())
+        ),
+        "support surface reported as orphan"
+    );
 }

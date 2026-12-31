@@ -21,6 +21,7 @@ use super::surface_curves::{
 };
 use crate::ids::{CurveId, SurfaceId, UnknownId};
 use crate::math::{Point3, Vector3};
+use crate::scalar::DirectedParameterRange;
 use crate::scalar::FiniteReal;
 use crate::transform::Transform;
 #[cfg(feature = "schema")]
@@ -32,7 +33,7 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "CompoundComponent_{T}"))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct CompoundComponent<T, R = f64> {
     /// Scalar paired with this component.
     pub parameter: R,
@@ -93,7 +94,7 @@ impl CompoundCurveConstruction {
         if components.is_empty() {
             return Err("compound curve components must not be empty");
         }
-        let [parameters] = FiniteReal::lanes([parameters]).ok_or(INVALID)?;
+        let [parameters] = FiniteReal::admit([parameters]).ok_or(INVALID)?;
         let components = components
             .into_iter()
             .map(CompoundComponent::admit)
@@ -143,64 +144,18 @@ impl ProceduralCurveDefinition {
         }
     }
 
-    /// Solved-cache fit contract this construction states outside a
-    /// revision-gated cache form.
-    #[must_use]
-    pub fn legacy_cache(&self) -> Option<LegacyCache> {
-        match self {
-            Self::Compound(construction) => construction.legacy_cache(),
-            Self::Helix(construction) => construction.legacy_cache(),
-            Self::Subset(payload) => payload.legacy_cache(),
-            Self::VectorOffset(payload) => payload.legacy_cache(),
-            Self::TwoSidedOffset(payload) => payload.legacy_cache(),
-            Self::ThreeSurfaceIntersection(payload) => payload.legacy_cache(),
-            Self::Silhouette(payload) => payload.legacy_cache(),
-            Self::Projection(payload) => payload.legacy_cache(),
-            Self::SpatialOffset(payload) => payload.legacy_cache(),
-            Self::Spring(payload) => payload.legacy_cache(),
-            Self::SurfaceOffset(payload) => payload.legacy_cache(),
-            Self::Exact { cache }
-            | Self::Law { cache, .. }
-            | Self::Intersection { cache, .. }
-            | Self::TolerantIntersection { cache, .. }
-            | Self::Unknown { cache, .. } => *cache,
-            Self::SurfaceCurve { fit_tolerance, .. } => fit_tolerance.map(LegacyCache::new),
-            Self::Deformable(_)
-            | Self::Offset(_)
-            | Self::Replica { .. }
-            | Self::BlendSpine { .. } => None,
-        }
-    }
-
-    pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<&mut dyn LegacyCacheHome> {
-        match self {
-            Self::Compound(construction) => Some(construction.legacy_cache_slot_mut()),
-            Self::Helix(construction) => Some(construction.legacy_cache_slot_mut()),
-            Self::Subset(payload) => Some(payload.legacy_cache_slot_mut()),
-            Self::VectorOffset(payload) => Some(payload.legacy_cache_slot_mut()),
-            Self::TwoSidedOffset(payload) => Some(payload.legacy_cache_slot_mut()),
-            Self::ThreeSurfaceIntersection(payload) => Some(payload.legacy_cache_slot_mut()),
-            Self::Silhouette(payload) => Some(payload.legacy_cache_slot_mut()),
-            Self::Projection(payload) => Some(payload.legacy_cache_slot_mut()),
-            Self::SpatialOffset(payload) => Some(payload.legacy_cache_slot_mut()),
-            Self::Spring(payload) => payload.legacy_cache_slot_mut(),
-            Self::SurfaceOffset(payload) => payload.legacy_cache_slot_mut(),
-            Self::Intersection {
-                asm: Some(IntersectionAsm::CacheFirst(_)),
-                ..
-            } => None,
-            Self::Exact { cache }
-            | Self::Law { cache, .. }
-            | Self::Intersection { cache, .. }
-            | Self::TolerantIntersection { cache, .. }
-            | Self::Unknown { cache, .. } => Some(cache),
-            Self::SurfaceCurve { .. }
-            | Self::Deformable(_)
-            | Self::Offset(_)
-            | Self::Replica { .. }
-            | Self::BlendSpine { .. } => None,
-        }
-    }
+    super::legacy_cache::dispatch_legacy_cache!(
+        home;
+        direct: [
+            Compound, Helix, Subset, VectorOffset, TwoSidedOffset,
+            ThreeSurfaceIntersection, Silhouette, Projection, SpatialOffset,
+        ];
+        optional: [Spring, SurfaceOffset];
+        inline: [Exact, Law, Intersection, TolerantIntersection, Unknown];
+        write_none: [Self::Intersection { asm: Some(IntersectionAsm::CacheFirst(_)), .. }];
+        read_only: [SurfaceCurve { fit_tolerance, .. } => fit_tolerance.map(LegacyCache::new)];
+        none: [Self::Deformable(_) | Self::Offset(_) | Self::Replica { .. } | Self::BlendSpine { .. }];
+    );
 
     /// State the legacy solved-cache fit contract. A construction whose
     /// layout states none refuses a contract.
@@ -247,18 +202,20 @@ impl ProceduralCurveDefinition {
     /// Effective fit tolerance of the solved cache.
     #[must_use]
     pub fn cache_fit_tolerance(&self) -> Option<FitTolerance> {
-        self.revision_cache().map_or_else(
-            || self.legacy_cache().map(|cache| cache.fit_tolerance()),
-            RevisionCacheForm::fit_tolerance,
+        super::legacy_cache::resolve_fit_tolerance(
+            self.revision_cache(),
+            self.legacy_cache(),
+            |cache| cache.fit_tolerance(),
         )
     }
 
     /// Fit tolerance of the solved cache as the source record states it.
     #[must_use]
     pub fn stated_cache_fit_tolerance(&self) -> Option<FitTolerance> {
-        self.revision_cache().map_or_else(
-            || self.legacy_cache().map(|cache| cache.stated()),
-            RevisionCacheForm::fit_tolerance,
+        super::legacy_cache::resolve_fit_tolerance(
+            self.revision_cache(),
+            self.legacy_cache(),
+            |cache| cache.stated(),
         )
     }
 
@@ -391,98 +348,9 @@ impl From<PcurveGeometry> for SupportPcurve {
     }
 }
 
-/// A finite, non-zero-width directed parameter interval.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(transparent)]
-#[derive(cadmpeg_derive::Identities)]
-#[identities(none)]
-pub struct DirectedParameterRange([f64; 2]);
-
-one_zero_wrapper!(DirectedParameterRange);
-
-/// Error returned when a directed parameter range cannot be admitted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ParameterRangeError;
-
-impl std::fmt::Display for ParameterRangeError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("parameter range endpoints must be finite and distinct")
-    }
-}
-
-impl std::error::Error for ParameterRangeError {}
-
-mod sealed {
-    pub trait FiniteEndpoint {}
-}
-
-/// A scalar endpoint accepted by [`DirectedParameterRange::from_finite_endpoints`].
-pub trait FiniteEndpoint: sealed::FiniteEndpoint + Copy + PartialEq {
-    #[doc(hidden)]
-    fn get(self) -> f64;
-}
-
-impl sealed::FiniteEndpoint for FiniteReal {}
-impl FiniteEndpoint for FiniteReal {
-    fn get(self) -> f64 {
-        Self::get(self)
-    }
-}
-
-impl sealed::FiniteEndpoint for crate::scalar::Angle {}
-impl FiniteEndpoint for crate::scalar::Angle {
-    fn get(self) -> f64 {
-        Self::get(self)
-    }
-}
-
-impl DirectedParameterRange {
-    /// Build from finite endpoints (either [`FiniteReal`] or
-    /// [`Angle`](crate::scalar::Angle)), checking only that they differ.
-    pub fn from_finite_endpoints<T: FiniteEndpoint>(
-        values: [T; 2],
-    ) -> Result<Self, ParameterRangeError> {
-        (values[0] != values[1])
-            .then_some(Self(values.map(FiniteEndpoint::get)))
-            .ok_or(ParameterRangeError)
-    }
-
-    /// Construct an interval. Either ascending or descending direction is valid.
-    pub fn new(values: [f64; 2]) -> Result<Self, ParameterRangeError> {
-        let [first, second] = values.map(FiniteReal::new);
-        let [Some(first), Some(second)] = [first, second] else {
-            return Err(ParameterRangeError);
-        };
-        Self::from_finite_endpoints([first, second])
-    }
-
-    /// The interval from the end to the start.
-    #[must_use]
-    pub const fn reversed(self) -> Self {
-        let [start, end] = self.0;
-        Self([end, start])
-    }
-
-    /// Return the directed endpoints.
-    #[must_use]
-    pub const fn endpoints(self) -> [f64; 2] {
-        self.0
-    }
-}
-
-impl<'de> Deserialize<'de> for DirectedParameterRange {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        Self::new(<[f64; 2]>::deserialize(deserializer)?).map_err(serde::de::Error::custom)
-    }
-}
-
 pub(super) fn require_mapped_interval(
     sides: &[IntcurveSupportSide; 2],
-    parameter_range: crate::topology::ParameterInterval,
+    parameter_range: crate::scalar::ParameterInterval,
 ) -> Result<(), &'static str> {
     let [start, end] = parameter_range.endpoints();
     if start == end
@@ -511,7 +379,7 @@ pub(super) fn require_mapped_interval(
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum DeformableCurveData<R = f64, V = Vector3, P = Point3> {
     /// Mode 8 vector field followed by ordered scalar pairs.
     VectorField {
@@ -981,6 +849,28 @@ impl ProceduralCurveDefinition {
     #[must_use]
     pub fn owns_revision_cache(&self) -> bool {
         self.revision_cache().is_some()
+    }
+
+    /// The support context (and optional third support side for a
+    /// three-surface intersection) carried by this definition, if any.
+    #[must_use]
+    pub fn support_context(
+        &self,
+    ) -> Option<(&IntcurveSupportContext, Option<&IntcurveSupportSide>)> {
+        match self {
+            Self::Law { context, .. } | Self::Intersection { context, .. } => Some((context, None)),
+            Self::Silhouette(payload) => Some((payload.context(), None)),
+            Self::Projection(payload) => Some((payload.context(), None)),
+            Self::TwoSidedOffset(payload) => Some((payload.context(), None)),
+            Self::SurfaceCurve { family, .. } => Some((family.context(), None)),
+            Self::Spring(payload) => Some((payload.support_context(), None)),
+            Self::SurfaceOffset(payload) => Some((payload.context(), None)),
+            Self::Deformable(payload) => Some((payload.context(), None)),
+            Self::ThreeSurfaceIntersection(payload) => {
+                Some((payload.context(), Some(payload.third())))
+            }
+            _ => None,
+        }
     }
 }
 

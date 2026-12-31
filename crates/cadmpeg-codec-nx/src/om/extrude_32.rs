@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Structured extrusion branch with three byte-counted reference lanes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::branch_items::BranchItems;
 use super::compact::{CompactIndexAtom, WrappedCompactIndex};
 use super::operation_record::OperationBodyInput;
@@ -11,6 +13,9 @@ use cadmpeg_core::decode::View;
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Extrude32Frame<B> {
     origin: u64,
+    first_offset: u64,
+    second_offset: u64,
+    terminal_offset: u64,
     scalar: ShiftedBinary64,
     atoms: BranchItems<(WrappedCompactIndex, B)>,
     first: BranchItems<(CompactIndexAtom, B)>,
@@ -27,22 +32,39 @@ impl<B> Extrude32Frame<B> {
         second: BranchItems<(CompactIndexAtom, B)>,
         terminal: FeatureReferenceToken,
     ) -> Result<Self, &'static str> {
-        let frame = Self {
+        let atoms_len = 4_u64
+            .checked_mul(cadmpeg_core::decode::u64_from_index(atoms.len()))
+            .ok_or("source_offset: extrusion branch end overflows")?;
+        let first_offset = origin
+            .checked_add(15_u64)
+            .and_then(|at| at.checked_add(atoms_len))
+            .ok_or("source_offset: extrusion branch end overflows")?;
+        let second_offset = first_offset
+            .checked_add(super::compact::byte_len_sum(first.as_slice(), |(t, _)| {
+                t.raw().len()
+            }))
+            .and_then(|at| at.checked_add(2_u64))
+            .ok_or("source_offset: extrusion branch end overflows")?;
+        let terminal_offset = second_offset
+            .checked_add(super::compact::byte_len_sum(second.as_slice(), |(t, _)| {
+                t.raw().len()
+            }))
+            .and_then(|at| at.checked_add(2_u64))
+            .ok_or("source_offset: extrusion branch end overflows")?;
+        super::checked_relocate(terminal_offset, terminal.raw().len())
+            .and_then(|at| at.checked_add(2_u64))
+            .ok_or("source_offset: extrusion branch end overflows")?;
+        Ok(Self {
             origin,
+            first_offset,
+            second_offset,
+            terminal_offset,
             scalar,
             atoms,
             first,
             second,
             terminal,
-        };
-        origin
-            .checked_add(
-                frame.terminal_position()
-                    + cadmpeg_core::decode::u64_from_index(frame.terminal.raw().len())
-                    + 2,
-            )
-            .ok_or("source_offset: extrusion branch end overflows")?;
-        Ok(frame)
+        })
     }
     pub(crate) fn origin(&self) -> u64 {
         self.origin
@@ -54,7 +76,7 @@ impl<B> Extrude32Frame<B> {
         self.terminal
     }
     pub(crate) fn terminal_offset(&self) -> u64 {
-        self.origin + self.terminal_position()
+        self.terminal_offset
     }
     pub(crate) fn atom_members(&self) -> &BranchItems<(WrappedCompactIndex, B)> {
         &self.atoms
@@ -66,52 +88,27 @@ impl<B> Extrude32Frame<B> {
         &self.second
     }
 
-    fn first_position(&self) -> u64 {
-        15 + 4 * cadmpeg_core::decode::u64_from_index(self.atoms.len())
-    }
-    fn second_position(&self) -> u64 {
-        self.first_position()
-            + self
-                .first
-                .as_slice()
-                .iter()
-                .map(|(token, _)| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-                .sum::<u64>()
-            + 2
-    }
-    fn terminal_position(&self) -> u64 {
-        self.second_position()
-            + self
-                .second
-                .as_slice()
-                .iter()
-                .map(|(token, _)| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-                .sum::<u64>()
-            + 2
-    }
-
     pub(crate) fn atoms(&self) -> impl Iterator<Item = (WrappedCompactIndex, &B, u64)> + Clone {
+        let base = self.origin.checked_add(13_u64);
         self.atoms
             .as_slice()
             .iter()
             .enumerate()
-            .map(|(slot, (token, binding))| {
-                (
-                    *token,
-                    binding,
-                    self.origin + 13 + 4 * cadmpeg_core::decode::u64_from_index(slot),
-                )
+            .scan(base, |base, (slot, (token, binding))| {
+                let start = (*base)?;
+                let delta = 4_u64.checked_mul(cadmpeg_core::decode::u64_from_index(slot))?;
+                Some((*token, binding, start.checked_add(delta)?))
             })
     }
     pub(crate) fn first_indices(
         &self,
     ) -> impl Iterator<Item = (CompactIndexAtom, &B, u64)> + Clone {
-        compact_positions(&self.first, self.origin + self.first_position())
+        compact_positions(&self.first, self.first_offset)
     }
     pub(crate) fn second_indices(
         &self,
     ) -> impl Iterator<Item = (CompactIndexAtom, &B, u64)> + Clone {
-        compact_positions(&self.second, self.origin + self.second_position())
+        compact_positions(&self.second, self.second_offset)
     }
     pub(crate) fn relocate(self, base: u64) -> Option<Self> {
         Self::new(
@@ -127,6 +124,9 @@ impl<B> Extrude32Frame<B> {
     pub(crate) fn map_bindings<C>(self, mut map: impl FnMut(u32, B) -> C) -> Extrude32Frame<C> {
         Extrude32Frame {
             origin: self.origin,
+            first_offset: self.first_offset,
+            second_offset: self.second_offset,
+            terminal_offset: self.terminal_offset,
             scalar: self.scalar,
             atoms: self
                 .atoms
@@ -144,13 +144,11 @@ impl<B> Extrude32Frame<B> {
 
 fn compact_positions<B>(
     members: &BranchItems<(CompactIndexAtom, B)>,
-    mut at: u64,
+    at: u64,
 ) -> impl Iterator<Item = (CompactIndexAtom, &B, u64)> + Clone {
-    members.as_slice().iter().map(move |(token, binding)| {
-        let offset = at;
-        at += cadmpeg_core::decode::u64_from_index(token.raw().len());
-        (*token, binding, offset)
-    })
+    super::reference_index::token_offsets(members.as_slice(), at, |(token, _)| token.raw().len())
+        .zip(members.as_slice())
+        .map(|(offset, (token, binding))| (*token, binding, offset))
 }
 
 pub(crate) fn extrude_payload_32_branch(
@@ -160,15 +158,19 @@ pub(crate) fn extrude_payload_32_branch(
         return None;
     }
     let reference = super::operation_body_reference(record)?;
-    let end = reference.offset - record.offset() + reference.object_index.raw().len();
-    if record.bytes().get(end..end + 4) != Some(&[0xff, 0x32, 0x00, 0x00]) {
+    let end = reference
+        .offset
+        .checked_sub(record.offset())?
+        .checked_add(reference.object_index.raw().len())?;
+    let scalar_start = end.checked_add(4_usize)?;
+    if record.bytes().get(end..scalar_start) != Some(&[0xff, 0x32, 0x00, 0x00]) {
         return None;
     }
+    let mut at = end.checked_add(12_usize)?;
     let scalar = record
         .bytes()
-        .get(end + 4..end + 12)
+        .get(scalar_start..at)
         .and_then(ShiftedBinary64::read)?;
-    let mut at = end + 12;
     let atoms = counted_lane(record.bytes(), &mut at, |bytes| {
         Some((WrappedCompactIndex::read(View::u32_be_at(bytes, 0)?)?, 4))
     })?;
@@ -178,21 +180,23 @@ pub(crate) fn extrude_payload_32_branch(
     };
     let first = counted_lane(record.bytes(), &mut at, &mut compact)?;
     let second = counted_lane(record.bytes(), &mut at, compact)?;
-    if record.bytes().get(at..at + 2) != Some(&[0x00, 0x01]) {
+    let term_start = at.checked_add(2_usize)?;
+    if record.bytes().get(at..term_start) != Some(&[0x00, 0x01]) {
         return None;
     }
     let terminal = record
         .bytes()
-        .get(at + 2..)
+        .get(term_start..)
         .and_then(FeatureReferenceToken::read)?;
-    let next = at + 2 + terminal.raw().len();
+    let next = term_start.checked_add(terminal.raw().len())?;
     if terminal.value() != reference.object_index.value()
-        || record.bytes().get(next..next + 2) != Some(&[0x00, 0x00])
+        || record.bytes().get(next..next.checked_add(2_usize)?) != Some(&[0x00, 0x00])
     {
         return None;
     }
+    let origin = record.offset().checked_add(end)?.checked_add(1_usize)?;
     Extrude32Frame::new(
-        cadmpeg_core::decode::u64_from_index(record.offset() + end + 1),
+        cadmpeg_core::decode::u64_from_index(origin),
         scalar,
         atoms,
         first,
@@ -210,15 +214,15 @@ fn counted_lane<T>(
     if bytes.get(*at) != Some(&0x01) {
         return None;
     }
-    let &count = bytes.get(*at + 1)?;
+    let &count = bytes.get(at.checked_add(1_usize)?)?;
     if count < 2 {
         return None;
     }
-    *at += 2;
+    *at = at.checked_add(2_usize)?;
     let mut values = Vec::new();
     for _ in 1..count {
         let (token, width) = bytes.get(*at..).and_then(&mut read)?;
-        *at += width;
+        *at = at.checked_add(width)?;
         values.push((token, ()));
     }
     BranchItems::new(values).ok()

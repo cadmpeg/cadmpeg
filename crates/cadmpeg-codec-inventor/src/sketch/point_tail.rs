@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! State-dependent point association tails.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::planar::segment::{point_chord_distance, PlanarSegment};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use cadmpeg_ir::numeric::planar::segment::point_chord_distance;
+use cadmpeg_ir::scalar::{Angle, FinitePoint2, FiniteReal, PositiveLength};
 use serde::{Deserialize, Serialize};
 
 use super::{PmDcSketchEntityKind, PmDcSketchEntityPayload, PointTail};
@@ -135,38 +138,38 @@ fn on_circle(
     let Some(center) = at(center) else {
         return false;
     };
-    let center = [center[0].get(), center[1].get()];
-    let radial = (point[0] - center[0]).hypot(point[1] - center[1]) - radius;
-    if radial.abs() > PAIRED_ON_CURVE_CM {
-        return false;
-    }
-    if state == super::CIRCLE_STATE_FULL {
-        return true;
-    }
-    if state != super::CIRCLE_STATE_ARC {
-        return false;
-    }
-    let [start, end, ..] = points.references() else {
+    let center = Point2::new(center[0].get(), center[1].get());
+    let (Some(center), Some(radius)) = (FinitePoint2::new(center), PositiveLength::new(radius))
+    else {
         return false;
     };
-    let (Some(start), Some(end)) = (at(*start), at(*end)) else {
-        return false;
-    };
-    let angle = |end: [FiniteReal; 2]| (end[1].get() - center[1]).atan2(end[0].get() - center[0]);
-    let start_angle = angle(start);
-    let sweep = (angle(end) - start_angle).rem_euclid(std::f64::consts::TAU);
-    if sweep == 0.0 {
-        return false;
-    }
-    PositiveLength::new(radius).is_some_and(|radius| {
-        let arc = PlanarSegment::Arc {
-            center: Point2::new(center[0], center[1]),
-            radius,
-            start_angle,
-            end_angle: start_angle + sweep,
+    let curve = if state == super::CIRCLE_STATE_FULL {
+        PlanarCurve::Circle { center, radius }
+    } else if state == super::CIRCLE_STATE_ARC {
+        let [start, end, ..] = points.references() else {
+            return false;
         };
-        arc.distance(Point2::new(point[0], point[1])) <= PAIRED_ON_CURVE_CM
-    })
+        let angle = |end: PmDcReference| {
+            let [u, v] = at(end)?;
+            Angle::new((v.get() - center.v).atan2(u.get() - center.u))
+        };
+        let (Some(start), Some(end)) = (angle(*start), angle(*end)) else {
+            return false;
+        };
+        // Ends at one angle bound no arc.
+        if start == end {
+            return false;
+        }
+        PlanarCurve::Arc {
+            center,
+            radius,
+            start,
+            end,
+        }
+    } else {
+        return false;
+    };
+    curve.passes_through(Point2::new(point[0], point[1]), PAIRED_ON_CURVE_CM)
 }
 
 /// The two scalars and two entity operands of a state-2 point tail, with the

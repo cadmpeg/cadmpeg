@@ -12,6 +12,8 @@
 //! line is the one the pcurve stores, so nothing is assumed, approximated or
 //! left out, as with the choice between the two signs of an edge interval.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -21,10 +23,10 @@ use cadmpeg_ir::eval::end_order::EndOrder;
 use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::CoedgeId;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::{binding_allowance, COINCIDENCE_TOLERANCE};
@@ -43,6 +45,66 @@ struct Candidate {
     stated: [f64; 2],
     held: [f64; 2],
     outside: bool,
+}
+
+pub(super) fn eval_pcurve_on_surface(
+    ctx: &DecodeContext<'_>,
+    pcurve: &PcurveGeometry,
+    surface: &cadmpeg_ir::geometry::SurfaceGeometry,
+    parameter: f64,
+) -> Result<Option<Point3>, CodecError> {
+    let uv = match pcurve_uv(ctx, pcurve, parameter) {
+        Ok(uv) => uv.get(),
+        Err(EvaluationFailure::ResourceLimit(limit)) => {
+            return Err(CodecError::ResourceLimit(limit))
+        }
+        Err(_) => return Ok(None),
+    };
+    match surface_point(ctx, surface, uv.u, uv.v) {
+        Ok(point) => Ok(Some(point.get())),
+        Err(EvaluationFailure::ResourceLimit(limit)) => Err(CodecError::ResourceLimit(limit)),
+        Err(_) => Ok(None),
+    }
+}
+
+pub(super) fn verify_restated_pcurve_range(
+    ctx: &DecodeContext<'_>,
+    pcurve: &PcurveGeometry,
+    surface: &cadmpeg_ir::geometry::SurfaceGeometry,
+    (start, end): (Point3, Point3),
+    (held, held_base): ([f64; 2], f64),
+    (stated, stated_base): ([f64; 2], f64),
+) -> Result<Option<[f64; 2]>, CodecError> {
+    let order =
+        |range: [f64; 2], base: f64, rounding: f64| -> Result<Option<EndOrder>, CodecError> {
+            let (Some(a), Some(b)) = (
+                eval_pcurve_on_surface(ctx, pcurve, surface, range[0])?,
+                eval_pcurve_on_surface(ctx, pcurve, surface, range[1])?,
+            ) else {
+                return Ok(None);
+            };
+            let meets = |image: Point3, vertex: Point3| {
+                let magnitude = [image.x, image.y, image.z, vertex.x, vertex.y, vertex.z]
+                    .into_iter()
+                    .fold(0.0_f64, |largest, value| largest.max(value.abs()));
+                Point3::distance(image, vertex) <= base + rounding * magnitude
+            };
+            Ok(EndOrder::of(
+                meets(a, start) && meets(b, end),
+                meets(a, end) && meets(b, start),
+            ))
+        };
+    if order(held, held_base, EVALUATION_ROUNDING)?.is_some() {
+        return Ok(None);
+    }
+    let [first, last] = stated;
+    Ok(
+        match order(stated, stated_base, 0.0)?.and_then(EndOrder::sense) {
+            Some(Sense::Forward) => Some([first, last]),
+            Some(Sense::Reversed) => Some([last, first]),
+            None => None,
+        },
+    )
 }
 
 pub(super) fn restate_line_pcurves(
@@ -92,10 +154,7 @@ pub(super) fn restate_line_pcurves(
             let Some(ends) = &edge.ends else {
                 continue;
             };
-            let [start, end] = match coedge.sense {
-                Sense::Forward => [&ends.start, &ends.end],
-                Sense::Reversed => [&ends.end, &ends.start],
-            };
+            let (start, end) = ends.along(coedge.sense);
             let (Some(start), Some(end)) =
                 (vertices.get(start.as_str()), vertices.get(end.as_str()))
             else {
@@ -137,48 +196,16 @@ pub(super) fn restate_line_pcurves(
             let stated_base = bound(floor);
             let start = start_point.position().get();
             let end = end_point.position().get();
-            let image = |parameter: f64| -> Result<Option<Point3>, CodecError> {
-                let uv = match pcurve_uv(ctx, &pcurve.geometry, parameter) {
-                    Ok(uv) => uv.get(),
-                    Err(EvaluationFailure::ResourceLimit(limit)) => {
-                        return Err(CodecError::ResourceLimit(limit))
-                    }
-                    Err(_) => return Ok(None),
-                };
-                match surface_point(ctx, &surface.geometry, uv.u, uv.v) {
-                    Ok(point) => Ok(Some(point.get())),
-                    Err(EvaluationFailure::ResourceLimit(limit)) => {
-                        Err(CodecError::ResourceLimit(limit))
-                    }
-                    Err(_) => Ok(None),
-                }
-            };
-            let order = |range: [f64; 2],
-                         base: f64,
-                         rounding: f64|
-             -> Result<Option<EndOrder>, CodecError> {
-                let (Some(a), Some(b)) = (image(range[0])?, image(range[1])?) else {
-                    return Ok(None);
-                };
-                let meets = |image: Point3, vertex: Point3| {
-                    let magnitude = [image.x, image.y, image.z, vertex.x, vertex.y, vertex.z]
-                        .into_iter()
-                        .fold(0.0_f64, |largest, value| largest.max(value.abs()));
-                    Point3::distance(image, vertex) <= base + rounding * magnitude
-                };
-                Ok(EndOrder::of(
-                    meets(a, start) && meets(b, end),
-                    meets(a, end) && meets(b, start),
-                ))
-            };
-            if order(candidate.held, held_base, EVALUATION_ROUNDING)?.is_some() {
+            let Some(range) = verify_restated_pcurve_range(
+                ctx,
+                &pcurve.geometry,
+                &surface.geometry,
+                (start, end),
+                (candidate.held, held_base),
+                (candidate.stated, stated_base),
+            )?
+            else {
                 continue;
-            }
-            let [first, last] = candidate.stated;
-            let range = match order(candidate.stated, stated_base, 0.0)?.and_then(EndOrder::sense) {
-                Some(Sense::Forward) => [first, last],
-                Some(Sense::Reversed) => [last, first],
-                None => continue,
             };
             accepted.insert(candidate.coedge, range);
             if !candidate.outside {
@@ -316,7 +343,7 @@ impl Line {
     }
 
     pub(crate) fn holds(&self, parameter: f64) -> bool {
-        cadmpeg_ir::math::parameter_in_domain(parameter, [self.first, self.last], EPS_KNOT_SPAN)
+        cadmpeg_ir::scalar::parameter_in_domain(parameter, [self.first, self.last], EPS_KNOT_SPAN)
     }
 
     pub(crate) fn at(&self, parameter: f64) -> Point2 {

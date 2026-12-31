@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The appearances and bindings that a GUI transfer adds to the model.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{
-    Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget,
-};
+use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, IdentityKey};
 use cadmpeg_ir::topology::Color;
@@ -111,7 +111,9 @@ impl Retired {
         let mut bindings_of = HashMap::<AppearanceId, usize>::new();
         for binding in &plan.bindings {
             if let Some(count) = bindings_of.get_mut(&binding.appearance) {
-                *count += 1;
+                if let Some(next) = count.checked_add(1) {
+                    *count = next;
+                }
             } else {
                 bindings_of.insert(binding.appearance.clone(), 1);
             }
@@ -126,12 +128,18 @@ impl Retired {
     pub(super) fn retire(&mut self, id: AppearanceId) {
         let bindings = self.bindings_of.get(&id).copied().unwrap_or(0);
         if self.ids.insert(id) {
-            self.bindings += bindings;
+            if let Some(next) = self.bindings.checked_add(bindings) {
+                self.bindings = next;
+            }
         }
     }
 
     pub(super) fn live_bindings(&self, plan: &AppearancePlan) -> usize {
-        plan.bindings.len() - self.bindings
+        if plan.bindings.len() >= self.bindings {
+            plan.bindings.len().abs_diff(self.bindings)
+        } else {
+            0
+        }
     }
 
     pub(super) fn apply(self, plan: &mut AppearancePlan) {
@@ -145,42 +153,87 @@ impl Retired {
     }
 }
 
+const OBJECT_PREFIX: &str = "fcstd:appearance:object#";
+const EDGE_PREFIX: &str = "fcstd:appearance:edge#";
+const VERTEX_PREFIX: &str = "fcstd:appearance:vertex#";
+const FACE_PREFIX: &str = "fcstd:appearance:face#";
+const SHAPE_MATERIAL_PREFIX: &str = "fcstd:appearance:shape-material#";
+const TIP_MATERIAL_PREFIX: &str = "fcstd:appearance:tip-material#";
+const FACE_LIST_PREFIXES: [&str; 3] = [SHAPE_MATERIAL_PREFIX, FACE_PREFIX, TIP_MATERIAL_PREFIX];
+
 pub(super) fn provider_identity_key(name: &str) -> IdentityKey {
     IdentityKey::encode_segment(name)
 }
 
+fn minted(prefix: &str, provider: &IdentityKey) -> Result<AppearanceId, CodecError> {
+    AppearanceId::mint(format!("{prefix}{provider}")).map_err(CodecError::malformed)
+}
+
+fn minted_indexed(
+    prefix: &str,
+    provider: &IdentityKey,
+    number: usize,
+) -> Result<AppearanceId, CodecError> {
+    AppearanceId::mint(format!("{prefix}{provider}:{number}")).map_err(CodecError::malformed)
+}
+
 pub(super) fn object_appearance_id(provider: &IdentityKey) -> Result<AppearanceId, CodecError> {
-    AppearanceId::mint(format!("fcstd:appearance:object#{provider}")).map_err(CodecError::malformed)
+    minted(OBJECT_PREFIX, provider)
 }
 
 pub(super) fn edge_appearance_id(provider: &IdentityKey) -> Result<AppearanceId, CodecError> {
-    AppearanceId::mint(format!("fcstd:appearance:edge#{provider}")).map_err(CodecError::malformed)
+    minted(EDGE_PREFIX, provider)
 }
 
 pub(super) fn vertex_appearance_id(provider: &IdentityKey) -> Result<AppearanceId, CodecError> {
-    AppearanceId::mint(format!("fcstd:appearance:vertex#{provider}")).map_err(CodecError::malformed)
+    minted(VERTEX_PREFIX, provider)
+}
+
+pub(super) fn topology_appearance_id(
+    kind: super::subelements::Subelement,
+    provider: &IdentityKey,
+    index: usize,
+) -> Result<AppearanceId, CodecError> {
+    let prefix = match kind {
+        super::subelements::Subelement::Face => FACE_PREFIX,
+        super::subelements::Subelement::Edge => EDGE_PREFIX,
+        super::subelements::Subelement::Vertex => VERTEX_PREFIX,
+    };
+    let ordinal = index
+        .checked_add(1)
+        .ok_or_else(|| CodecError::Malformed("GUI appearance index overflows".into()))?;
+    minted_indexed(prefix, provider, ordinal)
 }
 
 pub(super) fn shape_material_appearance_id(
     provider: &IdentityKey,
     index: usize,
 ) -> Result<AppearanceId, CodecError> {
-    AppearanceId::mint(format!(
-        "fcstd:appearance:shape-material#{provider}:{}",
-        index + 1
-    ))
-    .map_err(CodecError::malformed)
+    let ordinal = index
+        .checked_add(1)
+        .ok_or_else(|| CodecError::Malformed("GUI shape material index overflows".into()))?;
+    minted_indexed(SHAPE_MATERIAL_PREFIX, provider, ordinal)
 }
 
 pub(super) fn tip_material_appearance_id(
     provider: &IdentityKey,
     index: usize,
 ) -> Result<AppearanceId, CodecError> {
-    AppearanceId::mint(format!(
-        "fcstd:appearance:tip-material#{provider}:{}",
-        index + 1
-    ))
-    .map_err(CodecError::malformed)
+    let ordinal = index
+        .checked_add(1)
+        .ok_or_else(|| CodecError::Malformed("GUI tip material index overflows".into()))?;
+    minted_indexed(TIP_MATERIAL_PREFIX, provider, ordinal)
+}
+
+pub(super) fn shape_appearance_provider(id: &AppearanceId) -> Option<&str> {
+    let id = id.as_str();
+    id.strip_prefix(OBJECT_PREFIX).or_else(|| {
+        FACE_LIST_PREFIXES
+            .iter()
+            .find_map(|list| id.strip_prefix(list))?
+            .rsplit_once(':')
+            .map(|(provider, _)| provider)
+    })
 }
 
 pub(super) fn binding_id(text: std::fmt::Arguments<'_>) -> Result<AppearanceBindingId, CodecError> {

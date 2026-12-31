@@ -121,15 +121,33 @@ struct Order {
 }
 
 impl Order {
+    fn from_sides(first_pos: bool, second_pos: bool, first_gt_second: bool) -> Self {
+        let (reversed, last, same) = match (first_pos, second_pos) {
+            (true, true) => (false, usize::from(!first_gt_second), true),
+            (false, false) => (true, usize::from(first_gt_second), true),
+            (true, false) => (false, 0, false),
+            (false, true) => (true, 0, false),
+        };
+        Self {
+            reversed,
+            last,
+            same,
+        }
+    }
+
     fn of([first, second]: [f64; 2]) -> Option<Self> {
         if (first - second).abs() <= EPS_TRAVEL_MM {
             return None;
         }
         let same = first.min(second) > EPS_TRAVEL_MM || first.max(second) < -EPS_TRAVEL_MM;
-        Some(Self {
-            reversed: if same { first < 0.0 } else { first < second },
-            last: usize::from(same && first.abs() < second.abs()),
-            same,
+        Some(if same {
+            Self::from_sides(first > 0.0, second > 0.0, first > second)
+        } else {
+            Self {
+                reversed: first < second,
+                last: 0,
+                same: false,
+            }
         })
     }
 }
@@ -188,9 +206,74 @@ impl<'a, 'b> Heights<'a, 'b> {
     }
 
     fn between(&self, [first, second]: [Option<&Group>; 2]) -> Option<(Order, bool)> {
-        let (first, second) = (self.target(first, 0)?, self.target(second, 1)?);
-        let order = Order::of([first[1], second[1]])?;
-        Some((order, Order::of([first[0], second[0]]) != Some(order)))
+        let targets = [self.target(first, 0), self.target(second, 1)];
+        if let [Some(first), Some(second)] = targets {
+            let order = Order::of([first[1], second[1]])?;
+            return Some((order, Order::of([first[0], second[0]]) != Some(order)));
+        }
+        self.inclined_between([first, second], targets)
+    }
+
+    fn inclined_plane(
+        &self,
+        group: Option<&Group>,
+        side: usize,
+        frame: &cadmpeg_ir::design::construction::FrameValue,
+    ) -> Option<(LinearForm, f64)> {
+        let (at, facing) = limit_plane(self.present(group)?, self.source)?;
+        let height = LinearForm::along_to_plane(frame, self.normal, (at, facing), EPS_PARALLEL)?;
+        let offset = cadmpeg_ir::scalar::Length::new(self.offset(side)?)?;
+        let moved = crate::history::extrude_face_offset::along_travel(
+            offset,
+            facing,
+            self.normal,
+            EPS_PARALLEL,
+        )?
+        .get();
+        Some((height, moved))
+    }
+
+    fn inclined_between(
+        &self,
+        groups: [Option<&Group>; 2],
+        targets: [Option<[f64; 2]>; 2],
+    ) -> Option<(Order, bool)> {
+        let (frame, curves) = self.source.read.profile_curves(self.source.scope)?;
+        let form = |side: usize| -> Option<[LinearForm; 2]> {
+            if let Some(places) = targets[side] {
+                return Some(places.map(|constant| LinearForm {
+                    constant,
+                    slope: [0.0; 2],
+                }));
+            }
+            let (height, moved) = self.inclined_plane(groups[side], side, frame)?;
+            Some([0.0, moved].map(|moved| LinearForm {
+                constant: height.constant + moved - self.start,
+                slope: height.slope,
+            }))
+        };
+        let order_of = |first: LinearForm, second: LinearForm| -> Option<Order> {
+            let first_pos =
+                Side::of(first.range_over(curves.iter().copied())?, EPS_TRAVEL_MM).positive()?;
+            let second_pos =
+                Side::of(second.range_over(curves.iter().copied())?, EPS_TRAVEL_MM).positive()?;
+            let difference = LinearForm {
+                constant: first.constant - second.constant,
+                slope: [
+                    first.slope[0] - second.slope[0],
+                    first.slope[1] - second.slope[1],
+                ],
+            };
+            let first_gt_second = Side::of(
+                difference.range_over(curves.iter().copied())?,
+                EPS_TRAVEL_MM,
+            )
+            .positive()?;
+            Some(Order::from_sides(first_pos, second_pos, first_gt_second))
+        };
+        let (first, second) = (form(0)?, form(1)?);
+        let order = order_of(first[1], second[1])?;
+        Some((order, order_of(first[0], second[0]) != Some(order)))
     }
 
     fn on_side(&self, reversed: bool, group: Option<&Group>, side: usize) -> bool {
@@ -217,14 +300,11 @@ impl<'a, 'b> Heights<'a, 'b> {
     }
 
     fn inclined_target(&self, group: Option<&Group>, side: usize) -> Option<[Option<bool>; 2]> {
-        let (at, facing) = limit_plane(self.present(group)?, self.source)?;
-        let along = facing.dot(self.normal);
         let (frame, curves) = self.source.read.profile_curves(self.source.scope)?;
-        let height = LinearForm::along_to_plane(frame, self.normal, (at, facing), EPS_PARALLEL)?;
+        let (height, moved) = self.inclined_plane(group, side, frame)?;
         let [low, high] = height.range_over(curves)?;
-        let offset = self.offset(side)?;
-        Some([0.0, offset].map(|offset| {
-            let moved = offset / along - self.start;
+        Some([0.0, moved].map(|moved| {
+            let moved = moved - self.start;
             let side = Side::of([low + moved, high + moved], EPS_TRAVEL_MM);
             side.positive().map(|above| !above)
         }))
@@ -243,9 +323,18 @@ impl<'a, 'b> Heights<'a, 'b> {
             Some(_) => return None,
             None => limit_plane(group, self.source)?,
         };
-        let along = facing.dot(self.normal);
         let bare = at.vector_from(self.origin).dot(self.normal) - self.start;
-        (1.0 - along.abs() <= EPS_PARALLEL).then(|| [bare, bare + along.signum() * offset])
+        let offset = cadmpeg_ir::scalar::Length::new(offset)?;
+        let moved = crate::history::extrude_face_offset::along_travel(
+            offset,
+            facing,
+            self.normal,
+            EPS_PARALLEL,
+        )?;
+        let parallel =
+            crate::design::face_resolve::parallel_vectors(facing, self.normal, EPS_PARALLEL)
+                .is_some();
+        parallel.then(|| [bare, bare + moved.get()])
     }
 }
 
@@ -267,10 +356,14 @@ pub(super) fn facing(
     group: &Group,
     prologue: DesignExtrudePrologue,
     source: &Source<'_>,
-) -> Option<f64> {
+) -> Option<(Vector3, Vector3)> {
     let (_, normal) = limit_plane(group, source)?;
     let (_, profile) = profile_plane(prologue, source)?;
-    Some(normal.dot(profile)).filter(|cosine| cosine.abs() > EPS_PARALLEL)
+    let cosine = normal.dot(profile);
+    if cosine.abs() <= EPS_PARALLEL {
+        return None;
+    }
+    Some((normal, profile))
 }
 
 fn stored(measure: Option<&Measure>, role: &'static str, source: &Source<'_>) -> Option<f64> {

@@ -100,6 +100,7 @@ Sites forwarding a `MAX_*` parameter (CATIA mesh-quotient face slice, zero-entit
 | `cadmpeg-codec-creo` | `src/decode/sweep/profiles.rs` | `PROFILE_VALIDATION_WORK_PER_PIECE` | `max(256 * pieces, 1 << 22)` | Extrusion profile validation (`topology.extrusion-body-rejected`). |
 | `cadmpeg-parasolid` | `src/xt/emitted/evaluate.rs` (2 sites) | `SURFACE_SOLVER_LOCAL_WORK` | `1_000_000` | NURBS inversion and chord bound (`geometry.surface-solver-work-capped`). |
 | `cadmpeg-codec-step` | `src/reader/geometry.rs` | `OFFSET_FIT_WORK_PER_RECORD` | `max(1 << 26, 1024 * records)` | Spline fits of the `OFFSET_CURVE_3D` curves of a file (`step/decode.warning`). |
+| `cadmpeg-codec-nx` | `src/parasolid.rs` | `PROBE_WORK_PER_PAYLOAD_BYTE` | `16 * payload_len` | Failed zlib probe input bytes consumed (`source.scan-bounded`). |
 | `cadmpeg-codec-sldprt` | `src/parasolid.rs` | `PROBE_WORK_PER_PAYLOAD_BYTE` | `16 * payload_len` | Zlib header candidate probes (`container.parasolid-probe-capped`). |
 | `cadmpeg-codec-sldprt` | `src/tessellation.rs` | `TESSELLATION_OWNER_WORK` | `max(1 << 30, (1 << 17) * rows)` | Surface-owner trims/containment (`tessellation.owner-work-capped`). |
 | `cadmpeg-codec-sldprt` | `src/pmi.rs`, `src/pmi/patch_slots.rs` | `PMI_PARSE_WORK_PER_PAYLOAD_BYTE` | `16 * payload_len` | MessagePack PMI parse (`pmi.semantic-parse-capped`). |
@@ -142,3 +143,14 @@ Sites forwarding a `MAX_*` parameter (CATIA mesh-quotient face slice, zero-entit
 | Inventor | Measures shared parameter expression nodes once, skipping past `MAX_EXPRESSION_TEXT_BYTES` (`parameter.expression-bounded`) and charging emitted text to `retain_bytes`. |
 | SAT/ASM | Defines no production `MAX_*` constants. |
 | CATIA | Zero-entity, object-stream, `7C02` catalog, planar-loop, and B5 caps emit bound-specific losses; standard-family evidence searches emit `topology.standard-search-bounded`; local topology-search exhaustion leaves the candidate unsolved as `TopologySearchExhausted` (recorded in coverage). |
+
+### Solid Edge object reads
+
+A PSM cluster uses one `WorkBudget` for candidate result-list positions and
+identifiers, and bytes scanned in shared records. Indexed object lookups and
+linear object iteration keep their structural bounds. The allowance is
+`OBJECT_WORK_FLOOR + OBJECT_WORK_PER_BYTE * cluster_bytes`: `1 << 24` units
+plus 64 units per input byte. Arithmetic
+saturates. A refused charge stops that read or scan. The document reports
+`storage.object-reads-capped` once for the cluster and keeps the records
+already read. This is a kind-4 local work cap. It leaves the session fuse clear.

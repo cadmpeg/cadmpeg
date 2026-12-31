@@ -7,26 +7,27 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
 use cadmpeg_ir::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateDelta,
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
-use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::names::NameEntry;
+use cadmpeg_ir::design::names::{CodecName, NameEntry};
+use cadmpeg_ir::design::ops::shared::Joint;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, PointId, ProductDefinitionId, SurfaceId, UnknownId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{Body, BodyKind, Point};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
 
 use crate::geometry_admission::Note;
@@ -40,9 +41,9 @@ use super::steps::{step, Current, Stepper, Versions};
 use super::{
     attach_bound, bind, body_starts, bridged, contest, creates, held, history_owners, holding,
     inferred_features, inherited_bodies, linked, mark_current, mark_removals, marked, omitted,
-    parts, placed, plan, poses_assumed, project, resolve, role, stopped, tails_assumed, targets,
-    unresolved, unstated, unstated_starts, wants, BlobSource, CarryStop, Chain, Consumed, Entry,
-    History, HistoryBlob, Kind, Marks, Moves, Plan, Planned, Reach, Reader, Role, Rule, Scope,
+    parts, placed, plan, project, resolve, role, stopped, tails_assumed, targets, unresolved,
+    unstated, unstated_starts, wants, BlobSource, CarryStop, Chain, Consumed, Entry, History,
+    HistoryBlob, Kind, Marks, Moves, Plan, Planned, PoseGap, Reach, Reader, Role, Rule, Scope,
     ScopeCurrentView, StateOf, Tail, Tails, Walk,
 };
 
@@ -56,6 +57,7 @@ mod linked_scopes;
 mod member_bindings;
 mod memo_and_pending;
 mod native_carry;
+mod occurrence_poses;
 mod owned_states;
 mod removed_bodies;
 mod revision_changes;
@@ -89,24 +91,6 @@ fn body(name: &str, label: Option<&str>) -> Body {
             BodyKind::Solid,
         )
     }
-}
-
-fn stateless_tails(records: &[u64]) -> Tails<'static> {
-    records
-        .iter()
-        .map(|record| {
-            (
-                (STREAM, *record),
-                Tail {
-                    state: None,
-                    previous: None,
-                    flags: None,
-                    history: None,
-                    linked: &[],
-                },
-            )
-        })
-        .collect()
 }
 
 #[test]
@@ -190,7 +174,7 @@ fn operation(name: &str) -> FeatureOperation {
         _ if name.starts_with("unplace") => native("D3DC9613-9714-4DBE-99C4-0A76DB3327F1"),
         _ if name.starts_with("derive") => native("428956BD-1956-4BAF-A4F8-D01D0C465FF1"),
         _ if name.starts_with("source") => FeatureOperation::Stored {
-            bodies: None,
+            bodies: name.ends_with("empty").then(Vec::new),
             tessellations: Vec::new(),
             origin: crate::design_v11::derived_context::derived_origin(
                 crate::design_v11::derived_context::LinkSource::Document(
@@ -203,7 +187,9 @@ fn operation(name: &str) -> FeatureOperation {
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         },
+        _ if name.starts_with("facets") => family(OperationFamily::Mesh),
         _ if name.starts_with("mesh") => native("Base Mesh Feature"),
+        _ if name.starts_with("form") => family(OperationFamily::Form),
         _ => family(OperationFamily::Extrude),
     }
 }
@@ -212,6 +198,7 @@ fn native(kind: &str) -> FeatureOperation {
     FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).expect("a codec name"),
         marker: None,
+        geometry: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }
@@ -294,6 +281,24 @@ fn project_blob(
     body_states: &[i64],
 ) -> Vec<LossNote> {
     starts::project_scopes(design, tails, smbh, body_states, Vec::new()).0
+}
+
+fn stateless_tails(records: &[u64]) -> Tails<'static> {
+    records
+        .iter()
+        .map(|record| {
+            (
+                (STREAM, *record),
+                Tail {
+                    state: None,
+                    previous: None,
+                    flags: None,
+                    history: None,
+                    linked: &[],
+                },
+            )
+        })
+        .collect()
 }
 
 #[test]
@@ -563,7 +568,7 @@ fn walks(
                 steps: stepper.finish(),
             }
         });
-        reach.walked(&walk, &items, head, wants, at);
+        reach.walked(&walk, &items);
         out.push(walk);
     }
     out
@@ -591,6 +596,7 @@ struct Outcome {
     evaluations: Vec<Evaluation>,
     carried: Vec<UnknownRecord>,
     losses: Vec<LossNote>,
+    pose_gap: PoseGap,
     refused: bool,
     steps: Vec<usize>,
 }
@@ -705,12 +711,14 @@ fn run_stopping(
         .iter()
         .map(|walk| walk.as_ref().map_or(0, |walk| walk.steps.changes.len()))
         .collect();
+    let links = vec![BTreeSet::new(); histories.len()];
     let chain = Chain {
         entries: &entries,
         planned: &planned,
         wants: &planned_wants.rows,
         histories: &histories,
         heads: &heads,
+        links: &links,
         held: &held,
         owners: &owners,
         consumed,
@@ -726,6 +734,7 @@ fn run_stopping(
     let shared_ids =
         super::SharedDocumentIds::new(cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec));
     let mut reader = Reader {
+        pose_gap: &mut None,
         workers: 1,
         projected_ends: 0,
         ctx: &ctx,
@@ -743,20 +752,14 @@ fn run_stopping(
         digests: crate::design_v11::states::DigestCache::default(),
         losses: &mut losses,
         head_consumed: &mut head_consumed,
+        head_working: &mut BTreeSet::new(),
         inferred: &mut BTreeSet::new(),
     };
-    stops.extend(
-        reader
-            .emit(
-                &chain,
-                &mut walks,
-                None,
-                &mut marks,
-                &mut evaluations,
-                &mut carried,
-            )
-            .expect("the states emit"),
-    );
+    let mut backend = super::EagerEmit::new(&mut walks, &chain, &mut evaluations);
+    let (stop, _) = reader
+        .emit_with(&chain, None, &mut marks, &mut carried, &mut backend)
+        .expect("the states emit");
+    stops.extend(stop);
     losses.extend(
         stops
             .into_iter()
@@ -764,7 +767,8 @@ fn run_stopping(
     );
     losses.extend(marked(definition, &histories, &marks));
     let emitted = super::emitted_planned(&planned, &entries, &evaluations);
-    losses.extend(poses_assumed(definition, &entries, &planned[..emitted]));
+    let pose_gap = PoseGap::new(definition, &entries, &planned[..emitted]);
+    losses.extend(pose_gap.loss(|_| false));
     losses.extend(holding(
         definition,
         &entries,
@@ -785,6 +789,7 @@ fn run_stopping(
         evaluations,
         carried,
         losses,
+        pose_gap,
         refused: ctx.resource_refusal().is_some(),
         steps,
     }

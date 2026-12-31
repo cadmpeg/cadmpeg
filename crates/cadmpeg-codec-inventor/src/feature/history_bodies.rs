@@ -7,21 +7,23 @@
 //! reader materializes that state, decodes it, and keeps the state together
 //! with the id that the one body with the checked key has in it.
 
-use cadmpeg_ir::topology::body_reach::{
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use cadmpeg_ir::queries::body_reach::{
     has_solved_geometry, is_self_contained, BodyIndex, ReachedIds, UsedRecord,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_asm::brep::annotations::AnnotationRecord;
 use cadmpeg_asm::brep::carriers::StreamCarriers;
-use cadmpeg_asm::brep::inspect_with_source_carriers;
 use cadmpeg_asm::brep::transfer::{transfer_inspection, InspectionGeometry};
+use cadmpeg_asm::brep::{inspect, DecodeOptions, SubtypeSource};
 use cadmpeg_asm::history::content::{payload, same_content};
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, Identity};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::schema::EntitySchema;
@@ -42,7 +44,7 @@ const HISTORY_BODY_PRIORITY: usize = 64;
 // resource-cap: MAX_HISTORY_BODY_WORK = 4
 pub(crate) const MAX_HISTORY_BODY_WORK: usize = 1 << 21;
 // resource-cap: MAX_HISTORY_BODY_EXTRA = 4
-const MAX_HISTORY_BODY_EXTRA: usize = 1 << 18;
+const MAX_HISTORY_BODY_EXTRA: usize = 1 << 21;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HeldBody {
     pub(crate) id: Identity,
@@ -89,6 +91,8 @@ pub(crate) struct Outcome {
 pub(crate) struct StateRecords {
     pub(crate) geometry: Topology,
     pub(crate) unknowns: Vec<UnknownRecord>,
+    pub(crate) retained_kinds:
+        BTreeMap<cadmpeg_ir::ids::UnknownId, cadmpeg_asm::brep::loss::RetainedKind>,
     pub(crate) provenance: Vec<AnnotationRecord>,
     pub(crate) helix_axes_assumed: usize,
 }
@@ -134,7 +138,8 @@ struct Extent {
     name_bytes: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, cadmpeg_derive::WireCode)]
+#[wire(repr = usize, start = 0, method = slot)]
 pub(crate) enum Open {
     Reference,
     Kind,
@@ -142,24 +147,15 @@ pub(crate) enum Open {
     Rule,
 }
 
-impl Open {
-    const fn slot(self) -> usize {
-        match self {
-            Self::Reference => 0,
-            Self::Kind => 1,
-            Self::Edge => 2,
-            Self::Rule => 3,
-        }
-    }
-}
-
-impl Outcome {
-    pub(crate) fn not_closed(&self) -> usize {
-        self.open.iter().sum()
-    }
-}
-
+#[cfg(test)]
 fn wants(records: &[FeatureHistoryState], outcome: &mut Outcome) -> Vec<Want> {
+    wants_checked(records, outcome).expect("history body wants fit usize")
+}
+
+fn wants_checked(
+    records: &[FeatureHistoryState],
+    outcome: &mut Outcome,
+) -> Result<Vec<Want>, CodecError> {
     let mut wants = Vec::new();
     for (record, state) in records.iter().enumerate() {
         let role = match state.kind.as_str() {
@@ -179,7 +175,9 @@ fn wants(records: &[FeatureHistoryState], outcome: &mut Outcome) -> Vec<Want> {
         let Some(ordinal) = ordinal else {
             continue;
         };
-        outcome.requested += 1;
+        outcome.requested = outcome.requested.checked_add(1).ok_or_else(|| {
+            CodecError::malformed("Inventor requested history body count overflows")
+        })?;
         wants.push(Want {
             index: wants.len(),
             record,
@@ -191,9 +189,10 @@ fn wants(records: &[FeatureHistoryState], outcome: &mut Outcome) -> Vec<Want> {
             stated: false,
         });
     }
-    wants
+    Ok(wants)
 }
 
+#[cfg(test)]
 fn result_requests(
     records: &[FeatureHistoryState],
     index: &super::history_states::StateIndex,
@@ -201,6 +200,17 @@ fn result_requests(
     requested: &mut Vec<Want>,
     outcome: &mut Outcome,
 ) {
+    result_requests_checked(records, index, step_effects, requested, outcome)
+        .expect("history body requests fit usize");
+}
+
+fn result_requests_checked(
+    records: &[FeatureHistoryState],
+    index: &super::history_states::StateIndex,
+    step_effects: &BTreeMap<String, StepEffect>,
+    requested: &mut Vec<Want>,
+    outcome: &mut Outcome,
+) -> Result<(), CodecError> {
     for (record, row) in records.iter().enumerate() {
         if row.binding != Binding::Bound || creates_body(&row.kind) || row.kind == SPLIT_TAG {
             continue;
@@ -238,8 +248,11 @@ fn result_requests(
                 || row.result_key.is_some()
                 || (row.body_key.is_none() && (made || changed)),
         });
-        outcome.requested += 1;
+        outcome.requested = outcome.requested.checked_add(1).ok_or_else(|| {
+            CodecError::malformed("Inventor requested history body count overflows")
+        })?;
     }
+    Ok(())
 }
 
 fn bound(
@@ -248,7 +261,9 @@ fn bound(
     records: &[FeatureHistoryState],
 ) -> Result<Vec<Want>, CodecError> {
     for want in wants.split_off(wants.len().min(MAX_HISTORY_BODIES)) {
-        built.outcome.bounded += 1;
+        built.outcome.bounded = built.outcome.bounded.checked_add(1).ok_or_else(|| {
+            CodecError::malformed("Inventor bounded history body count overflows")
+        })?;
         built.give_up(&want, Unbuilt::Bounded, records)?;
     }
     Ok(wants)
@@ -263,14 +278,14 @@ pub(crate) fn build(
     nodes: &[super::node::Node],
 ) -> Result<Built, CodecError> {
     let mut built = Built::default();
-    let mut requested = wants(records, &mut built.outcome);
-    result_requests(
+    let mut requested = wants_checked(records, &mut built.outcome)?;
+    result_requests_checked(
         records,
         &closed.index,
         step_effects,
         &mut requested,
         &mut built.outcome,
-    );
+    )?;
     let bases = requested
         .iter()
         .filter(|want| want.role == Role::Base)
@@ -278,7 +293,13 @@ pub(crate) fn build(
         .collect::<Vec<_>>();
     let mut wants = bound(requested, &mut built, records)?;
     let Ok(header) = carrier.header.as_ref() else {
-        built.outcome.undecoded += wants.len();
+        built.outcome.undecoded = built
+            .outcome
+            .undecoded
+            .checked_add(wants.len())
+            .ok_or_else(|| {
+                CodecError::malformed("Inventor undecoded history body count overflows")
+            })?;
         for want in &wants {
             built.give_up(want, Unbuilt::Undecoded, records)?;
         }
@@ -288,7 +309,13 @@ pub(crate) fn build(
         return Ok(built);
     }
     let Some(source) = closed.stream() else {
-        built.outcome.undecoded += wants.len();
+        built.outcome.undecoded = built
+            .outcome
+            .undecoded
+            .checked_add(wants.len())
+            .ok_or_else(|| {
+                CodecError::malformed("Inventor undecoded history body count overflows")
+            })?;
         for want in &wants {
             built.give_up(want, Unbuilt::Undecoded, records)?;
         }
@@ -328,18 +355,21 @@ pub(crate) fn build(
             let budget = if priority { &head_work } else { &extra_work };
             let (state, candidates) = if budget.charge_by(work_units(versions.len())) {
                 match with_state_table(ctx, source.archive, versions, |state_ctx, table| {
-                    let decoded = inspect_with_source_carriers(
+                    let decoded = inspect(
                         state_ctx,
                         table,
-                        bytes,
-                        Some(&header.metadata),
-                        &carriers,
-                        &stream,
-                        cadmpeg_asm::asm_format!("inventor"),
+                        DecodeOptions {
+                            header: Some(&header.metadata),
+                            source_bytes: Some(bytes),
+                            subtypes: SubtypeSource::Carriers(&carriers),
+                            stream: &stream,
+                            format: cadmpeg_asm::asm_format!("inventor"),
+                        },
                     );
                     carriers.end_table();
                     let mut brep = decoded?;
                     let unknowns = std::mem::take(&mut brep.unknowns);
+                    let retained_kinds = std::mem::take(&mut brep.retained_kinds);
                     let provenance = std::mem::take(&mut brep.annotation_records);
                     let helix_axes_assumed = brep.stats.helix_axes_assumed;
                     let state = transfer_inspection(state_ctx, brep)?;
@@ -364,6 +394,7 @@ pub(crate) fn build(
                     let state = StateRecords {
                         geometry: state.geometry,
                         unknowns,
+                        retained_kinds,
                         provenance,
                         helix_axes_assumed,
                     };
@@ -387,23 +418,50 @@ pub(crate) fn build(
                         } else {
                             keep = true;
                             built.held.push(body);
-                            built.outcome.built += 1;
+                            built.outcome.built =
+                                built.outcome.built.checked_add(1).ok_or_else(|| {
+                                    CodecError::malformed(
+                                        "Inventor built history body count overflows",
+                                    )
+                                })?;
                             continue;
                         }
                     }
-                    Ok(None) => {
-                        built.outcome.undecoded += 1;
-                        continue;
-                    }
+                    Ok(None) => Unbuilt::Undecoded,
                     Err(why) => why,
                 };
                 match why {
-                    Unbuilt::Bounded | Unbuilt::ResourceBounded(_) => built.outcome.bounded += 1,
-                    Unbuilt::Undecoded | Unbuilt::Unsolved | Unbuilt::Ambiguous => {
-                        built.outcome.undecoded += 1;
+                    Unbuilt::Bounded | Unbuilt::ResourceBounded(_) => {
+                        built.outcome.bounded =
+                            built.outcome.bounded.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed(
+                                    "Inventor bounded history body count overflows",
+                                )
+                            })?;
                     }
-                    Unbuilt::NotClosed(open) => built.outcome.open[open.slot()] += 1,
-                    Unbuilt::Unlinked => built.outcome.unlinked += 1,
+                    Unbuilt::Undecoded | Unbuilt::Unsolved | Unbuilt::Ambiguous => {
+                        built.outcome.undecoded =
+                            built.outcome.undecoded.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed(
+                                    "Inventor undecoded history body count overflows",
+                                )
+                            })?;
+                    }
+                    Unbuilt::NotClosed(open) => {
+                        let slot = open.slot();
+                        built.outcome.open[slot] =
+                            built.outcome.open[slot].checked_add(1).ok_or_else(|| {
+                                CodecError::malformed("Inventor open history body count overflows")
+                            })?;
+                    }
+                    Unbuilt::Unlinked => {
+                        built.outcome.unlinked =
+                            built.outcome.unlinked.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed(
+                                    "Inventor unlinked history body count overflows",
+                                )
+                            })?;
+                    }
                 }
                 built.give_up(want, why, records)?;
             }
@@ -415,7 +473,9 @@ pub(crate) fn build(
     }
     for (index, want) in wants.iter().enumerate() {
         if !handled[index] {
-            built.outcome.undecoded += 1;
+            built.outcome.undecoded = built.outcome.undecoded.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor undecoded history body count overflows")
+            })?;
             built.give_up(want, Unbuilt::Undecoded, records)?;
         }
     }
@@ -454,7 +514,10 @@ fn release_current(
     };
     let current = cadmpeg_core::decode::unique_index((0..closed.active_count).filter_map(|slot| {
         let record = archive.get(&slot)?;
-        match (record.head(), record.chunk(1)) {
+        match (
+            super::naming_attribute::record_head(record),
+            record.chunk(1),
+        ) {
             ("body", Some(Token::Long(key))) => Some((*key, slot)),
             _ => None,
         }
@@ -471,8 +534,20 @@ fn release_current(
         Ok(())
     })?;
     built.unbuilt.retain(|(id, _, _)| !released.contains(id));
-    built.outcome.bounded -= released.len();
-    built.outcome.requested -= released.len();
+    built.outcome.bounded = built
+        .outcome
+        .bounded
+        .checked_sub(released.len())
+        .ok_or_else(|| {
+            CodecError::malformed("Inventor released history body count exceeds bounded count")
+        })?;
+    built.outcome.requested = built
+        .outcome
+        .requested
+        .checked_sub(released.len())
+        .ok_or_else(|| {
+            CodecError::malformed("Inventor released history body count exceeds requested count")
+        })?;
     Ok(())
 }
 
@@ -591,17 +666,20 @@ fn closed(
     let mut self_partnered = HashSet::<&str>::new();
     for coedge in in_body(&geometry.coedges, reached) {
         let [forward, reversed] = uses.entry(coedge.edge.as_str()).or_default();
-        *match coedge.sense {
+        let slot = match coedge.sense {
             Sense::Forward => forward,
             Sense::Reversed => reversed,
-        } += 1;
+        };
+        *slot = slot.checked_add(1).ok_or(Open::Edge)?;
         if coedge.radial_next == coedge.id {
             self_partnered.insert(coedge.edge.as_str());
         }
     }
     let sound = in_body(&geometry.edges, reached).all(|edge| {
         let [forward, reversed] = uses.get(edge.id.as_str()).copied().unwrap_or_default();
-        let count = forward + reversed;
+        let Some(count) = forward.checked_add(reversed) else {
+            return false;
+        };
         count == 2
             || (sheet && count == 1)
             || (!sheet && count > 2 && forward == reversed)
@@ -660,7 +738,7 @@ fn measure_indexed<'a>(
         return Ok(Err(Unbuilt::NotClosed(open)));
     }
     let own = geometry.solved_subset(|id| reached.contains(id));
-    if !cadmpeg_check::validate::admit::admit_closed_topology(ctx, own)? {
+    if !admits_closed_topology(ctx, own)? {
         return Ok(Err(Unbuilt::NotClosed(Open::Rule)));
     }
     Ok(Ok(Some(Extent {
@@ -671,6 +749,21 @@ fn measure_indexed<'a>(
             .map(str::len)
             .sum(),
     })))
+}
+
+fn admits_closed_topology(ctx: &DecodeContext<'_>, own: Topology) -> Result<bool, CodecError> {
+    if cadmpeg_check::validate::admit::admit_closed_topology(ctx, own.clone())? {
+        return Ok(true);
+    }
+    let mut candidate = cadmpeg_ir::CadIr::empty();
+    candidate.geometry = own;
+    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
+    drop(cadmpeg_ir::codec::vertex_tolerance::widen(
+        &mut candidate,
+        &mut annotations,
+        ctx.policy(),
+    ));
+    cadmpeg_check::validate::admit::admit_closed_topology(ctx, candidate.geometry)
 }
 
 #[cfg(test)]

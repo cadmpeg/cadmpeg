@@ -5,48 +5,16 @@ use anyhow::anyhow;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::report::MeasureReport;
 use cadmpeg_measure::{FaceFilter, RadiusRange, Selection, SurfaceKind};
-use clap::{Args, ValueEnum};
+use clap::builder::{PossibleValuesParser, TypedValueParser as _};
+use clap::Args;
 
 use crate::application::refusal::ApplicationError;
 use crate::selection::{select, Candidate, Selector};
 
-/// A canonical surface kind on the command line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub(crate) enum KindArg {
-    /// A plane.
-    Plane,
-    /// A circular cylinder.
-    Cylinder,
-    /// A cone.
-    Cone,
-    /// A sphere.
-    Sphere,
-    /// A torus.
-    Torus,
-    /// A NURBS surface.
-    Nurbs,
-    /// A polygonal surface.
-    Polygonal,
-    /// A procedural surface.
-    Procedural,
-    /// An unknown surface.
-    Unknown,
-}
-
-impl From<KindArg> for SurfaceKind {
-    fn from(kind: KindArg) -> Self {
-        match kind {
-            KindArg::Plane => Self::Plane,
-            KindArg::Cylinder => Self::Cylinder,
-            KindArg::Cone => Self::Cone,
-            KindArg::Sphere => Self::Sphere,
-            KindArg::Torus => Self::Torus,
-            KindArg::Nurbs => Self::Nurbs,
-            KindArg::Polygonal => Self::Polygonal,
-            KindArg::Procedural => Self::Procedural,
-            KindArg::Unknown => Self::Unknown,
-        }
-    }
+fn kind_parser() -> impl clap::builder::TypedValueParser<Value = SurfaceKind> {
+    PossibleValuesParser::new(SurfaceKind::ALL.map(SurfaceKind::as_str)).try_map(|text| {
+        SurfaceKind::parse(&text).ok_or_else(|| format!("unknown surface kind: {text}"))
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -152,8 +120,8 @@ pub(crate) struct SelectionArgs {
     #[arg(long = "edges")]
     all_edges: bool,
     /// Keep face rows of these canonical surface kinds.
-    #[arg(long, value_enum, value_delimiter = ',', value_name = "KIND")]
-    kind: Vec<KindArg>,
+    #[arg(long, value_parser = kind_parser(), value_delimiter = ',', value_name = "KIND")]
+    kind: Vec<SurfaceKind>,
     /// Keep face rows whose radius lies in RANGE: `MIN..MAX`, `MIN..`,
     /// `..MAX`, or `R`. The radius is a cylinder's radius, a sphere's radius
     /// or a torus's tube radius; other faces never match.
@@ -273,7 +241,7 @@ impl SelectionArgs {
             all_faces: self.all_faces,
             all_edges: self.all_edges,
             face_filter: FaceFilter {
-                kinds: self.kind.iter().copied().map(SurfaceKind::from).collect(),
+                kinds: self.kind.clone(),
                 radius: self.radius.as_ref().map(|radius| radius.range),
             },
         })
@@ -283,11 +251,7 @@ impl SelectionArgs {
         if self.face_level() && report.faces().is_empty() {
             let mut filters = Vec::new();
             if !self.kind.is_empty() {
-                let kinds: Vec<&str> = self
-                    .kind
-                    .iter()
-                    .map(|kind| SurfaceKind::from(*kind).as_str())
-                    .collect();
+                let kinds: Vec<&str> = self.kind.iter().copied().map(SurfaceKind::as_str).collect();
                 filters.push(format!("--kind {}", kinds.join(",")));
             }
             if let Some(radius) = &self.radius {

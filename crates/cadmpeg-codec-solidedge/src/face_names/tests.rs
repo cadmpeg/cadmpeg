@@ -148,7 +148,7 @@ fn partition_with_face_attrs(
 }
 
 fn feature(id: u32, operation: FeatureOperation) -> Feature {
-    cadmpeg_test_support::design::bare_feature(feature_id(id), operation)
+    crate::test_support::feature_of(id, operation)
 }
 
 fn edge_moniker_bytes(guid: [u8; 16], side0: (u32, u32), side1: (u32, u32)) -> Vec<u8> {
@@ -717,7 +717,7 @@ fn rule_seed_edge_monikers_resolve_to_bounded_names_and_keep_resolved_witnesses(
     }
     let witness_pick = Picked {
         witness: Some(cadmpeg_ir::design::selection::Witness {
-            point: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            point: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                 1.0, 2.0, 3.0,
             )),
             ..cadmpeg_ir::design::selection::Witness::new()

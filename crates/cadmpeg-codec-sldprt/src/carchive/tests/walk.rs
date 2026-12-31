@@ -156,7 +156,97 @@ fn tagged_word() -> [u8; 2] {
 }
 
 #[test]
-fn a_snapshot_restores_whether_the_walk_passed_over_bytes() {
+fn a_jump_over_bytes_without_an_object_leaves_the_map_certain() {
+    let bytes = [0x3f; 16];
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = jump_reader(&ctx, &bytes);
+    reader.jump(bytes.len()).expect("the jump moves");
+    assert_eq!((reader.jumped, reader.counter), (false, START_COUNTER));
+}
+
+/// The last bytes of the f64 read as a tag before the small word `bf 00`.
+#[test]
+fn a_jump_takes_the_bytes_of_a_stored_value_as_no_class_tag() {
+    let count = |mantissa: [u8; 5]| {
+        let mut bytes = mantissa.to_vec();
+        bytes.extend_from_slice(&tagged_word());
+        bytes.extend_from_slice(&[0xbf, 0, 0, 0]);
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let known = HashMap::from([(u32::from(TAGGED_INDEX), "mxTagged_c".into())]);
+        let mut reader = Reader::new(&ctx, &bytes, 0, known, 0x100, None);
+        reader.jump(bytes.len()).expect("the jump moves");
+        reader.counter - 0x100
+    };
+    assert_eq!(count([0xe5, 0xa9, 0xf1, 0xd2, 0x4d]), 0);
+    assert_eq!(count([0, 0x75, 0x4d, 0x6f, 0x4d]), 0);
+    assert_eq!(count([0; 5]), 1, "a field word after a tag opens an object");
+}
+
+/// The first bytes of a coordinate read as a tag before a number below the counter.
+#[test]
+fn a_jump_takes_the_bytes_of_a_coordinate_as_no_class_tag() {
+    let count = |before: [u8; 8]| {
+        let mut bytes = before.to_vec();
+        bytes.extend_from_slice(&tagged_word());
+        bytes.extend_from_slice(&[0x73, 0x0b, 0x21, 0x60, 0x0a, 0xc0]);
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let known = HashMap::from([(u32::from(TAGGED_INDEX), "mxTagged_c".into())]);
+        let mut reader = Reader::new(&ctx, &bytes, 0, known, 0x1000, None);
+        reader.jump(bytes.len()).expect("the jump moves");
+        reader.counter - 0x1000
+    };
+    assert_eq!(count([0xb0, 0x31, 0x83, 0xe2, 0xa1, 0x81, 0xe4, 0xbf]), 0);
+    assert_eq!(count([0; 8]), 1, "no coordinate stands beside the bytes");
+}
+
+/// `docs/formats/sldprt.md` §2.3: the body of a reference opens with a pointer to a component.
+#[test]
+fn a_jump_counts_a_reference_only_before_a_component() {
+    const EARLIER: u16 = 0x13;
+    let count = |class: &str| {
+        let mut bytes = tagged_word().to_vec();
+        bytes.extend_from_slice(&EARLIER.to_le_bytes());
+        bytes.extend_from_slice(&[0; 4]);
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let known = HashMap::from([(u32::from(TAGGED_INDEX), "moPointRef_w".into())]);
+        let mut reader = Reader::new(&ctx, &bytes, 0, known, START_COUNTER, None);
+        reader.objs.insert(u32::from(EARLIER), class.into());
+        reader.jump(bytes.len()).expect("the jump moves");
+        reader.counter - START_COUNTER
+    };
+    assert_eq!(count("moCompVertex_c"), 1);
+    assert_eq!(count(NODE_NAME), 0);
+}
+
+/// `docs/formats/sldprt.md` §2.3: a reuse names the profile feature whose sketch it takes.
+#[test]
+fn a_reused_profile_is_the_feature_that_the_object_pointer_names() {
+    use crate::carchive::reader::{Ptr, V};
+    const PROFILE: u32 = 7;
+    read_with(&[0; 8], None, |reader| {
+        reader.open.push(("moProfileFeature_c".into(), 3));
+        reader.note_profile(&V::Str("Base".into()));
+        reader.open.pop();
+        reader.positions.insert(PROFILE, 3);
+        for index in [PROFILE, PROFILE + 1] {
+            let base = Ptr::Ref { index, class: None };
+            reader.note_reused_profile(&V::Str("Reuse<2>".into()), &base);
+        }
+        let stated = [("Reuse<2>".to_owned(), "Base".to_owned())];
+        assert_eq!(reader.reused_profiles, stated);
+    });
+}
+
+#[test]
+fn a_snapshot_restores_whether_the_walk_passed_over_objects() {
     let mut bytes = declaration("mxAhead_c");
     bytes.extend_from_slice(&tagged_word());
     let arena = DecodeArena::new();
@@ -167,7 +257,7 @@ fn a_snapshot_restores_whether_the_walk_passed_over_bytes() {
     reader.jump(bytes.len()).expect("the jump moves");
     assert!(reader.jumped);
     reader.restore(snapshot);
-    assert!(!reader.jumped, "a read that was undone passed over nothing");
+    assert!(!reader.jumped, "a read that was undone passed no object");
 }
 
 const DECLARED_INDEX: u16 = 40;
@@ -234,9 +324,9 @@ fn an_archive_depth_stop_leaves_the_context_available() {
     let policy = recursion_depth_policy(0);
     let arena = DecodeArena::new();
     let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-    let walk = super::super::walk_configuration(&ctx, &known(), &bytes, None, &[])
-        .unwrap()
-        .unwrap();
+    let opening = super::super::Opening::stated(&bytes).unwrap();
+    let walk =
+        super::super::walk_configuration(&ctx, &known(), &bytes, opening, None, &[]).unwrap();
     assert_eq!(walk.status, Status::Stop(Stop::DepthLimit));
     assert!(walk.stop_description().unwrap().contains("nesting limit"));
     assert!(ctx.resource_refusal().is_none());
@@ -253,10 +343,16 @@ fn a_macro_part_depth_stop_survives_restore_and_allows_another_stream() {
         (4, NODE_NAME.to_owned()),
         (7, "moMacroFeature_c".to_owned()),
     ]);
-    let walk = super::super::walk(&ctx, &classes, &bytes, Some(17000), &[]).unwrap();
+    let opening = super::super::Opening::stated(&bytes).unwrap();
+    let walk = super::super::walk_configuration(&ctx, &classes, &bytes, opening, Some(17000), &[])
+        .unwrap();
     assert_eq!(walk.status, Status::Stop(Stop::DepthLimit));
     assert_eq!(walk.tops, 0);
-    assert_eq!(walk.macro_meshes, [(1, 1)]);
+    let counts = walk
+        .macro_meshes
+        .iter()
+        .map(|mesh| (mesh.vertices.1, mesh.faces.1));
+    assert_eq!(counts.collect::<Vec<_>>(), [(1, 1)]);
     assert_eq!(
         walk.trace
             .iter()
@@ -268,7 +364,9 @@ fn a_macro_part_depth_stop_survives_restore_and_allows_another_stream() {
     let mut other = vec![0x01, 0x80];
     other.extend(name_body());
     let other = stream(2, &other);
-    let walk = super::super::walk(&ctx, &known(), &other, Some(17000), &[]).unwrap();
+    let opening = super::super::Opening::stated(&other).unwrap();
+    let walk = super::super::walk_configuration(&ctx, &known(), &other, opening, Some(17000), &[])
+        .unwrap();
     assert_eq!(walk.status, Status::End);
     assert_eq!(walk.tops, 1);
 }
@@ -324,6 +422,36 @@ fn a_walk_keeps_the_references_to_objects_of_an_earlier_stream() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let bytes = stream(40, &[3, 0, 2, 0]);
     let start = stream(40, &[]).len();
-    let walk = super::super::walk(&ctx, &known(), &bytes, Some(17_000), &[]).unwrap();
+    let opening = super::super::Opening::stated(&bytes).unwrap();
+    let walk = super::super::walk_configuration(&ctx, &known(), &bytes, opening, Some(17_000), &[])
+        .unwrap();
     assert_eq!(walk.top_references, [(start, 3), (start + 2, 2)]);
+}
+
+#[test]
+fn a_two_plane_mirror_pattern_identity_hop_walks_with_one_own_word() {
+    use crate::classification::{native_object_class, NativeClassKind};
+
+    assert_eq!(
+        native_object_class("moMirPatternSurfIdRep2_c"),
+        NativeClassKind::Auxiliary
+    );
+    assert!(super::super::rules::rule("moMirPatternSurfIdRep2_c").is_some());
+    let mut bytes = Vec::new();
+    bytes.extend(declaration("moMirPatternSurfIdRep2_c"));
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend(declaration("moFR_c"));
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&1_u32.to_le_bytes()); // fid
+    bytes.extend_from_slice(&2_u32.to_le_bytes()); // ts
+    bytes.extend(declaration("moSurfaceIdRep_c"));
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&(0x8000_u16 | 4).to_le_bytes()); // moFR_c class tag
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    bytes.extend_from_slice(&2_u32.to_le_bytes());
+    bytes.extend_from_slice(&0x1122_3344_u32.to_le_bytes()); // one own word
+    let framed = stream(2, &bytes);
+    let walk = walk_with_known(&framed, &known(), 17_000);
+    assert_eq!(walk.status, Status::End, "{:?}", walk.stop_description());
 }

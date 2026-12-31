@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edge parameter ranges for lines, NURBS, and conics.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
 use cadmpeg_ir::eval::degree_one::DegreeOneSpline;
@@ -9,12 +11,16 @@ use cadmpeg_ir::eval::edge_range::{
     forward_arc, seam_allowance,
 };
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::{parameter_fraction, reflect_parameter, Point3, Vector3};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::{IncreasingParameterInterval, Sense};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{parameter_fraction, reflect_parameter};
+use cadmpeg_ir::topology::Sense;
 
-use super::super::surfaces::intersection_resolve::curve_contains_points;
+use super::super::surfaces::intersection_resolve::{
+    curve_contains_points, curve_contains_stored_sample,
+};
 
 use super::planes::valid_positive_nurbs_curve;
 use super::vertices::{finite_model_point, model_points_agree_within};
@@ -249,7 +255,7 @@ pub(super) fn nurbs_control_extent(nurbs: &NurbsCurve) -> f64 {
 
 pub(super) fn nurbs_points(
     nurbs: &NurbsCurve,
-) -> impl Iterator<Item = cadmpeg_ir::units::FinitePoint3> + '_ {
+) -> impl Iterator<Item = cadmpeg_ir::scalar::FinitePoint3> + '_ {
     (0..nurbs.pole_count()).filter_map(|index| nurbs.pole_rows().point_at(index))
 }
 
@@ -319,6 +325,14 @@ fn nonperiodic_nurbs_edge_parameters(
         return Ok(None);
     }
     let range = require_some!(nurbs_intrinsic_parameter_range(nurbs));
+    let [low, high] = FiniteReal::raw_array(range);
+    let distinct = |first: FiniteReal, second: FiniteReal| {
+        let separation = |parameter: FiniteReal| parameter_fraction(parameter.get(), low, high);
+        separation(first)
+            .zip(separation(second))
+            .is_some_and(|(first, second)| (second.get() - first.get()).abs() > EPS_NEAR_ZERO)
+            .then_some([first, second])
+    };
     if nurbs.degree() == 1 {
         let spline = require_some!(DegreeOneSpline::of(nurbs));
         let tolerance = EPS_AGREE * nurbs_control_extent(nurbs);
@@ -331,21 +345,16 @@ fn nonperiodic_nurbs_edge_parameters(
         }) else {
             return Ok(None);
         };
-        let [low, high] = FiniteReal::raw_array(range);
-        let separation = |parameter: FiniteReal| parameter_fraction(parameter.get(), low, high);
-        return Ok(separation(first)
-            .zip(separation(second))
-            .is_some_and(|(first, second)| (second.get() - first.get()).abs() > EPS_NEAR_ZERO)
-            .then_some([first, second]));
+        return Ok(distinct(first, second));
     }
 
-    let mapped = curve_end_points(ctx, geometry, FiniteReal::raw_array(range))?;
+    let mapped = curve_end_points(ctx, geometry, [low, high])?;
     let ([Some(first), Some(second)], [Some(start), Some(end)]) =
         (mapped, points.map(finite_model_point))
     else {
         return Ok(None);
     };
-    Ok(match point_pair_alignments([first, second], [start, end]) {
+    let full = match point_pair_alignments([first, second], [start, end]) {
         [true, false] => Some(range),
         [false, true] => Some([range[1], range[0]]),
         _ => {
@@ -369,7 +378,25 @@ fn nonperiodic_nurbs_edge_parameters(
                 _ => None,
             }
         }
-    })
+    };
+    if full.is_some() {
+        return Ok(full);
+    }
+    let tolerance = EPS_AGREE * nurbs_control_extent(nurbs);
+    let seed = f64::midpoint(low, high);
+    let [Some(first), Some(second)] = [
+        cadmpeg_ir::eval::nurbs_curve_parameter_near_point(
+            ctx,
+            nurbs,
+            start.get(),
+            tolerance,
+            seed,
+        )?,
+        cadmpeg_ir::eval::nurbs_curve_parameter_near_point(ctx, nurbs, end.get(), tolerance, seed)?,
+    ] else {
+        return Ok(None);
+    };
+    Ok(distinct(first, second))
 }
 
 pub(in crate::decode) fn orient_nonperiodic_nurbs_edge_carrier(
@@ -418,13 +445,28 @@ pub(in crate::decode) fn full_periodic_nurbs_edge_parameter_range(
         .then_some(range))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::decode) enum ConicKind {
+    Circle,
+    Ellipse,
+    Parabola,
+    Hyperbola,
+}
+
 #[derive(Clone, Copy)]
-pub(in crate::decode) struct PeriodicConicFrame {
-    pub(in crate::decode) center: [f64; 3],
+pub(in crate::decode) struct ConicFrame {
+    pub(in crate::decode) origin: [f64; 3],
     pub(in crate::decode) normal: [f64; 3],
     pub(in crate::decode) x_axis: [f64; 3],
     pub(in crate::decode) y_axis: [f64; 3],
-    pub(in crate::decode) radii: [f64; 2],
+    pub(in crate::decode) scales: [f64; 2],
+    pub(in crate::decode) kind: ConicKind,
+}
+
+impl ConicFrame {
+    pub(in crate::decode) fn is_periodic(self) -> bool {
+        matches!(self.kind, ConicKind::Circle | ConicKind::Ellipse)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -439,48 +481,91 @@ pub(super) struct PlanarConicEquation {
     pub(super) scale: f64,
 }
 
-#[derive(Clone, Copy)]
-enum NonperiodicConicFamily {
-    Parabola,
-    Hyperbola,
-}
-
-#[derive(Clone, Copy)]
-struct NonperiodicConicFrame {
-    origin: [f64; 3],
-    normal: [f64; 3],
-    x_axis: [f64; 3],
-    y_axis: [f64; 3],
-    x_scale: f64,
-    y_scale: f64,
-    family: NonperiodicConicFamily,
-}
-
-pub(super) fn planar_conic_equation(geometry: &CurveGeometry) -> Option<PlanarConicEquation> {
-    if let Some(frame) = periodic_conic_frame(geometry) {
-        return Some(PlanarConicEquation {
-            origin: frame.center,
-            normal: frame.normal,
-            x_axis: frame.x_axis,
-            y_axis: frame.y_axis,
-            quadratic: [1.0 / frame.radii[0].powi(2), 1.0 / frame.radii[1].powi(2)],
-            linear: [0.0, 0.0],
-            constant: -1.0,
-            scale: frame.radii.into_iter().fold(1.0, f64::max),
-        });
-    }
-    let NonperiodicConicFrame {
+pub(in crate::decode) fn conic_frame(geometry: &CurveGeometry) -> Option<ConicFrame> {
+    let (origin, normal, x_axis, scales, kind) = match geometry {
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) => {
+            let center = circle_curve.center().get();
+            let radius = circle_curve.radius().get();
+            (
+                [center.x, center.y, center.z],
+                unit_length(*circle_curve.frame().axis()),
+                unit_length(*circle_curve.frame().reference()),
+                [radius, radius],
+                ConicKind::Circle,
+            )
+        }
+        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)) => {
+            let center = ellipse_curve.center().get();
+            (
+                [center.x, center.y, center.z],
+                unit_length(*ellipse_curve.frame().axis()),
+                unit_length(*ellipse_curve.frame().reference()),
+                [
+                    ellipse_curve.major_radius().get(),
+                    ellipse_curve.minor_radius().get(),
+                ],
+                ConicKind::Ellipse,
+            )
+        }
+        CurveGeometry::Solved(SolvedCurveGeometry::Parabola(parabola_curve)) => {
+            let vertex = parabola_curve.vertex().get();
+            let focal_distance = parabola_curve.focal_distance().get();
+            (
+                [vertex.x, vertex.y, vertex.z],
+                unit_length(*parabola_curve.frame().axis()),
+                unit_length(*parabola_curve.frame().reference()),
+                [focal_distance, 2.0 * focal_distance],
+                ConicKind::Parabola,
+            )
+        }
+        CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(hyperbola_curve)) => {
+            let center = hyperbola_curve.center().get();
+            (
+                [center.x, center.y, center.z],
+                unit_length(*hyperbola_curve.frame().axis()),
+                unit_length(*hyperbola_curve.frame().reference()),
+                [
+                    hyperbola_curve.major_radius().get(),
+                    hyperbola_curve.minor_radius().get(),
+                ],
+                ConicKind::Hyperbola,
+            )
+        }
+        _ => return None,
+    };
+    (dot(normal, x_axis).abs() <= EPS_AGREE).then_some(())?;
+    let y_axis = normalize(crate::vecmath::cross(normal, x_axis))?;
+    scales
+        .iter()
+        .all(|scale| *scale > 0.0 && scale.is_finite())
+        .then_some(())?;
+    Some(ConicFrame {
         origin,
         normal,
         x_axis,
         y_axis,
-        x_scale,
-        y_scale,
-        family,
-    } = nonperiodic_conic_frame(geometry)?;
-    let (quadratic, linear, constant) = match family {
-        NonperiodicConicFamily::Parabola => ([0.0, -1.0 / (2.0 * y_scale)], [1.0, 0.0], 0.0),
-        NonperiodicConicFamily::Hyperbola => (
+        scales,
+        kind,
+    })
+}
+
+pub(super) fn planar_conic_equation(geometry: &CurveGeometry) -> Option<PlanarConicEquation> {
+    let ConicFrame {
+        origin,
+        normal,
+        x_axis,
+        y_axis,
+        scales: [x_scale, y_scale],
+        kind,
+    } = conic_frame(geometry)?;
+    let (quadratic, linear, constant) = match kind {
+        ConicKind::Circle | ConicKind::Ellipse => (
+            [1.0 / x_scale.powi(2), 1.0 / y_scale.powi(2)],
+            [0.0, 0.0],
+            -1.0,
+        ),
+        ConicKind::Parabola => ([0.0, -1.0 / (2.0 * y_scale)], [1.0, 0.0], 0.0),
+        ConicKind::Hyperbola => (
             [1.0 / x_scale.powi(2), -1.0 / y_scale.powi(2)],
             [0.0, 0.0],
             -1.0,
@@ -494,93 +579,7 @@ pub(super) fn planar_conic_equation(geometry: &CurveGeometry) -> Option<PlanarCo
         quadratic,
         linear,
         constant,
-        scale: x_scale.max(y_scale),
-    })
-}
-
-fn conic_y_axis(normal: [f64; 3], x_axis: [f64; 3]) -> Option<[f64; 3]> {
-    (dot(normal, x_axis).abs() <= EPS_AGREE).then_some(())?;
-    normalize(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(x_axis)),
-    ))
-}
-
-fn nonperiodic_conic_frame(geometry: &CurveGeometry) -> Option<NonperiodicConicFrame> {
-    let (origin, normal, x_axis, x_scale, y_scale, family) = match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Parabola(parabola_curve)) => {
-            let vertex = parabola_curve.vertex().get();
-            let focal_distance = parabola_curve.focal_distance().get();
-            (
-                [vertex.x, vertex.y, vertex.z],
-                unit_length(*parabola_curve.frame().axis()),
-                unit_length(*parabola_curve.frame().reference()),
-                focal_distance,
-                2.0 * focal_distance,
-                NonperiodicConicFamily::Parabola,
-            )
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(hyperbola_curve)) => {
-            let center = hyperbola_curve.center().get();
-            let major_radius = hyperbola_curve.major_radius().get();
-            let minor_radius = hyperbola_curve.minor_radius().get();
-            (
-                [center.x, center.y, center.z],
-                unit_length(*hyperbola_curve.frame().axis()),
-                unit_length(*hyperbola_curve.frame().reference()),
-                major_radius,
-                minor_radius,
-                NonperiodicConicFamily::Hyperbola,
-            )
-        }
-        _ => return None,
-    };
-    let y_axis = conic_y_axis(normal, x_axis)?;
-    (y_scale > 0.0 && y_scale.is_finite()).then_some(())?;
-    Some(NonperiodicConicFrame {
-        origin,
-        normal,
-        x_axis,
-        y_axis,
-        x_scale,
-        y_scale,
-        family,
-    })
-}
-
-pub(in crate::decode) fn periodic_conic_frame(
-    geometry: &CurveGeometry,
-) -> Option<PeriodicConicFrame> {
-    let (center, axis, x_axis, radii) = match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) => {
-            let center = circle_curve.center().get();
-            let radius = circle_curve.radius().get();
-            (
-                [center.x, center.y, center.z],
-                unit_length(*circle_curve.frame().axis()),
-                unit_length(*circle_curve.frame().reference()),
-                [radius, radius],
-            )
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)) => {
-            let center = ellipse_curve.center().get();
-            let major_radius = ellipse_curve.major_radius().get();
-            let minor_radius = ellipse_curve.minor_radius().get();
-            (
-                [center.x, center.y, center.z],
-                unit_length(*ellipse_curve.frame().axis()),
-                unit_length(*ellipse_curve.frame().reference()),
-                [major_radius, minor_radius],
-            )
-        }
-        _ => return None,
-    };
-    let y_axis = conic_y_axis(axis, x_axis)?;
-    Some(PeriodicConicFrame {
-        center,
-        normal: axis,
-        x_axis,
-        y_axis,
-        radii,
+        scale: x_scale.max(y_scale).max(1.0),
     })
 }
 
@@ -588,15 +587,17 @@ pub(in crate::decode) fn nonperiodic_conic_parameter(
     geometry: &CurveGeometry,
     point: [f64; 3],
 ) -> Option<f64> {
-    let NonperiodicConicFrame {
+    let ConicFrame {
         origin,
         normal,
         x_axis,
         y_axis,
-        x_scale,
-        y_scale,
-        family,
-    } = nonperiodic_conic_frame(geometry)?;
+        scales: [x_scale, y_scale],
+        kind,
+    } = conic_frame(geometry)?;
+    if matches!(kind, ConicKind::Circle | ConicKind::Ellipse) {
+        return None;
+    }
     let relative = std::array::from_fn(|index| point[index] - origin[index]);
     let scale = dot(relative, relative)
         .sqrt()
@@ -606,13 +607,15 @@ pub(in crate::decode) fn nonperiodic_conic_parameter(
     (dot(relative, normal).abs() <= EPS_ON_CONIC * scale).then_some(())?;
     let x = dot(relative, x_axis);
     let y = dot(relative, y_axis);
-    let parameter = match family {
-        NonperiodicConicFamily::Parabola => y / y_scale,
-        NonperiodicConicFamily::Hyperbola => (y / y_scale).asinh(),
+    let parameter = match kind {
+        ConicKind::Parabola => y / y_scale,
+        ConicKind::Hyperbola => (y / y_scale).asinh(),
+        ConicKind::Circle | ConicKind::Ellipse => return None,
     };
-    let expected_x = match family {
-        NonperiodicConicFamily::Parabola => x_scale * parameter * parameter,
-        NonperiodicConicFamily::Hyperbola => x_scale * parameter.cosh(),
+    let expected_x = match kind {
+        ConicKind::Parabola => x_scale * parameter * parameter,
+        ConicKind::Hyperbola => x_scale * parameter.cosh(),
+        ConicKind::Circle | ConicKind::Ellipse => return None,
     };
     (parameter.is_finite() && (x - expected_x).abs() <= EPS_ON_CONIC * scale).then_some(parameter)
 }
@@ -676,7 +679,8 @@ pub(in crate::decode) fn periodic_conic_edge_parameter_range(
             f64::midpoint(arc[0], arc[1]),
         ))?
     )?);
-    let PeriodicConicFrame { radii, .. } = require_some!(periodic_conic_frame(geometry));
+    let ConicFrame { scales: radii, .. } =
+        require_some!(conic_frame(geometry).filter(|frame| frame.is_periodic()));
     let scale = radii.into_iter().fold(1.0, f64::max);
     let gap = midpoint.get().distance(Point3::from(interior));
     Ok((gap <= EPS_AGREE * scale).then_some(arc))
@@ -734,12 +738,12 @@ pub(in crate::decode) fn periodic_conic_edge_parameter_range_containing(
     interior: [f64; 3],
     tolerance: f64,
 ) -> Option<[f64; 2]> {
-    let PeriodicConicFrame {
-        center,
+    let ConicFrame {
+        origin: center,
         normal,
-        radii,
+        scales: radii,
         ..
-    } = periodic_conic_frame(geometry)?;
+    } = conic_frame(geometry).filter(|frame| frame.is_periodic())?;
     let conic = geometry.solved()?;
     let scale = radii.into_iter().fold(1.0, f64::max);
     let angle = |point: [f64; 3]| -> Option<f64> {
@@ -765,6 +769,148 @@ pub(in crate::decode) fn full_periodic_conic_edge_parameter_range(
     curve_contains_points(geometry, [point, point]).then_some(())?;
     let angle = conic_angle(geometry.solved()?, Point3::from(point))?;
     forward_arc([angle; 2])
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::decode) struct CylinderIntervalTolerances {
+    pub(in crate::decode) position_scale: f64,
+    pub(in crate::decode) angle_eps: f64,
+}
+
+fn lifted_angle(
+    theta: f64,
+    bounds: [f64; 2],
+    angular_tolerance: f64,
+    angle_eps: f64,
+) -> Option<f64> {
+    let base = bounds[0] + f64::rem_euclid(theta - bounds[0], std::f64::consts::TAU);
+    let mut selected: Option<f64> = None;
+    for angle in [
+        base - std::f64::consts::TAU,
+        base,
+        base + std::f64::consts::TAU,
+    ] {
+        if angle < bounds[0] - angular_tolerance || angle > bounds[1] + angular_tolerance {
+            continue;
+        }
+        let angle = angle.clamp(bounds[0], bounds[1]);
+        if selected.is_some_and(|previous| (previous - angle).abs() > angle_eps) {
+            return None;
+        }
+        selected = Some(angle);
+    }
+    selected
+}
+
+/// Determines and orients a circular edge interval from one or more bounded
+/// Creo cylinder frames with stored `[angular, axial]` bounds.
+pub(in crate::decode) fn circle_interval_in_cylinder_frames(
+    geometry: &mut CurveGeometry,
+    points: [[f64; 3]; 2],
+    frames: impl IntoIterator<Item = (crate::surface::PositionalCylinderFrame, [[f64; 2]; 2])>,
+    tolerances: CylinderIntervalTolerances,
+) -> Option<[f64; 2]> {
+    let SolvedCurveGeometry::Circle(circle) = geometry.solved()? else {
+        return None;
+    };
+    curve_contains_stored_sample(geometry, points, tolerances.position_scale).then_some(())?;
+    let center = <[f64; 3]>::from(circle.center().get());
+    let axis = <[f64; 3]>::from(*circle.frame().axis().as_raw());
+    let parameter =
+        |point: [f64; 3]| conic_angle(&SolvedCurveGeometry::Circle(*circle), point.into());
+    let [Some(first_angle), Some(last_angle)] = points.map(parameter) else {
+        return None;
+    };
+    let positive_span = f64::rem_euclid(last_angle - first_angle, std::f64::consts::TAU);
+    (positive_span > tolerances.angle_eps
+        && positive_span < std::f64::consts::TAU - tolerances.angle_eps)
+        .then_some(())?;
+    let mut selected: Option<f64> = None;
+    for (frame, [angular, axial]) in frames {
+        let origin = frame.frame().origin();
+        let n = frame.frame().axis();
+        let u = frame.frame().ref_direction();
+        let v = crate::vecmath::cross(n, u);
+        let sine = if tolerances.angle_eps >= std::f64::consts::FRAC_PI_2 {
+            1.0
+        } else {
+            tolerances.angle_eps.sin()
+        };
+        (Vector3::from(crate::vecmath::cross(n, axis)).norm() <= sine).then_some(())?;
+        let radius = frame.radius().get();
+        let scale = points
+            .into_iter()
+            .flatten()
+            .chain(origin)
+            .map(f64::abs)
+            .fold(radius.max(1.0), f64::max);
+        let tolerance = tolerances.position_scale * scale;
+        ((radius - circle.radius().get()).abs() <= tolerance).then_some(())?;
+        let center_delta = std::array::from_fn(|i| center[i] - origin[i]);
+        let center_height = dot(center_delta, n);
+        (0..3)
+            .all(|i| (center_delta[i] - n[i] * center_height).abs() <= tolerance)
+            .then_some(())?;
+        let full_turn = angular[1] - angular[0] >= std::f64::consts::TAU - tolerances.angle_eps;
+        let angular_tolerance = (tolerance / radius).max(tolerances.angle_eps);
+        let coordinate = |point: [f64; 3]| -> Option<[f64; 2]> {
+            let relative = std::array::from_fn(|i| point[i] - origin[i]);
+            let theta = dot(relative, v).atan2(dot(relative, u));
+            let theta = if full_turn {
+                theta
+            } else {
+                lifted_angle(theta, angular, angular_tolerance, tolerances.angle_eps)?
+            };
+            let height = dot(relative, n);
+            (height >= axial[0].min(axial[1]) - tolerance
+                && height <= axial[0].max(axial[1]) + tolerance)
+                .then_some([theta, height])
+        };
+        let [Some(first), Some(last)] = points.map(coordinate) else {
+            return None;
+        };
+        ((first[1] - last[1]).abs() <= tolerance).then_some(())?;
+        if full_turn {
+            continue;
+        }
+        let theta = first[0].midpoint(last[0]);
+        let height = first[1].midpoint(last[1]);
+        let interior = std::array::from_fn(|i| {
+            origin[i] + radius * (u[i] * theta.cos() + v[i] * theta.sin()) + n[i] * height
+        });
+        curve_contains_stored_sample(geometry, [interior; 2], tolerances.position_scale)
+            .then_some(())?;
+        let interior_angle = parameter(interior)?;
+        let span = if arc_runs_forward(
+            first_angle,
+            last_angle,
+            interior_angle,
+            tolerances.angle_eps,
+        )? {
+            positive_span
+        } else {
+            positive_span - std::f64::consts::TAU
+        };
+        if selected.is_some_and(|previous| (previous - span).abs() > tolerances.angle_eps) {
+            return None;
+        }
+        selected = Some(span);
+    }
+    let span = selected?;
+    let raw_reference: [f64; 3] = std::array::from_fn(|i| points[0][i] - center[i]);
+    let axial_reference = dot(raw_reference, axis);
+    let reference = normalize(std::array::from_fn(|i| {
+        raw_reference[i] - axis[i] * axial_reference
+    }))?;
+    let oriented = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+        circle.center().get(),
+        Vector3::from(axis.map(|component| component * span.signum())),
+        Vector3::from(reference),
+        circle.radius().get(),
+    )
+    .ok()?;
+    *geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(oriented));
+    Some([0.0, span.abs()])
 }
 
 #[cfg(test)]

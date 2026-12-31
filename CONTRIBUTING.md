@@ -97,7 +97,7 @@ cargo +nightly public-api -p CRATE -sss diff OLD_REF..NEW_REF
 | Nightly / full gate ([`ci.yml`](.github/workflows/ci.yml)) | Scheduled nightly run and `main` runs selecting the full gate (including release bumps); covers macOS and Windows. | Dispatch on a branch with `gh workflow run ci.yml --ref BRANCH`. |
 | MSRV job ([`ci.yml`](.github/workflows/ci.yml)) | Minimum supported Rust version check inside `ci.yml`. | The only job on an unpinned toolchain; sets `RUSTFLAGS: -A warnings` because lint sets vary across Rust releases. |
 | CodeQL ([`codeql.yml`](.github/workflows/codeql.yml)) | Scheduled and manual dispatch; analyzes Rust and Python. | Dispatch on a branch with `gh workflow run codeql.yml --ref BRANCH`. |
-| Fuzz smoke ([`fuzz-smoke.yml`](.github/workflows/fuzz-smoke.yml)) | Scheduled compile-only build of all fuzz targets (`cargo +nightly fuzz build --fuzz-dir crates/cadmpeg-fuzz`). | Does not execute fuzz targets. |
+| Fuzz smoke ([`fuzz-smoke.yml`](.github/workflows/fuzz-smoke.yml)) | Scheduled and manual dispatch; checks the seed tree, then builds each fuzz target and runs it for one minute. | Three parallel parts share the targets, because one job would exceed the 6-hour limit. |
 
 Operational notes for CI runs:
 

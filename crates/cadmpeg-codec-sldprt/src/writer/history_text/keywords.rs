@@ -4,6 +4,8 @@
 //! names and texts of the history are made writable before it gets here
 //! (`writer::keywords_text`); this module escapes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::xml::{push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
@@ -54,7 +56,15 @@ pub(crate) fn history_member(
     let built = write_history(&mut text, history)
         .map(|()| text.out)
         .map_err(|error| format!("cannot be built: {}", detail(&error)));
-    checked_member(section, built, source, losses, ctx)
+    let member = checked_member(section, built, source, losses, ctx)?;
+    if member.is_some() && text.dropped {
+        losses.push(
+            SldprtLossCode::WriterKeywordsCharactersReplaced.note(format!(
+                "Keywords member {section}: characters XML 1.0 cannot hold were left out"
+            )),
+        );
+    }
+    Ok(member)
 }
 
 #[derive(Clone, Copy)]
@@ -81,12 +91,16 @@ fn prefix(member: &[u8]) -> Option<&[u8]> {
     if !text.starts_with(b"<?xml") {
         return text.starts_with(b"<").then(|| &member[..lead]);
     }
-    let declaration = text.windows(2).position(|pair| pair == b"?>")? + 2;
+    let declaration = text
+        .windows(2)
+        .position(|pair| pair == b"?>")?
+        .checked_add(2)?;
     let space = text[declaration..]
         .iter()
         .take_while(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
         .count();
-    Some(&member[..lead + declaration + space])
+    let end = lead.checked_add(declaration)?.checked_add(space)?;
+    member.get(..end)
 }
 
 fn checked_member(
@@ -366,6 +380,7 @@ fn write_element(text: &mut KeywordsXml, element: &HistoryElement) {
 struct KeywordsXml {
     out: String,
     after_text: bool,
+    dropped: bool,
 }
 
 impl KeywordsXml {
@@ -386,7 +401,7 @@ impl KeywordsXml {
         self.out.push(' ');
         self.out.push_str(name);
         self.out.push_str("=\"");
-        push_xml(&mut self.out, value, XmlPlace::Attribute);
+        self.dropped |= push_xml(&mut self.out, value, XmlPlace::Attribute);
         self.out.push('"');
     }
 
@@ -397,7 +412,7 @@ impl KeywordsXml {
         if self.after_text {
             self.out.push_str("<!---->");
         }
-        push_xml(&mut self.out, value, XmlPlace::Content);
+        self.dropped |= push_xml(&mut self.out, value, XmlPlace::Content);
         self.after_text = true;
     }
 }

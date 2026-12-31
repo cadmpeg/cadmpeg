@@ -8,13 +8,11 @@ use super::draft::{
     section_sweep_boolean_operation, thicken_operation,
 };
 use super::knit::{fill_operation, merge_operation};
-use super::outputs::{feature_reference_name, sweep_output_kind, sweep_solid};
+use super::outputs::{feature_reference_name, sweep_output_kind};
 use cadmpeg_core::CodecError;
 
 use crate::container::ContainerScan;
-use crate::decode::operation::{
-    Effect, Extrude, Faces, Operation, Revolve, Thicken, Travel, TreeNode,
-};
+use crate::decode::operation::{Effect, Extrude, Operation, Revolve, Travel, TreeNode};
 use crate::decode::sketch_transfer::recipe::{
     current_feature_operation, feature_recipe, feature_recipe_effect, feature_revolution_extent,
     feature_section_sweep_semantics_conflict, FeatureSchemaClasses,
@@ -238,7 +236,7 @@ pub(super) fn extrude_operation(
         extent,
         measured_from_section,
         effect,
-        solid: sweep_solid(output_kind),
+        solid: output_kind,
     };
     Ok(Operation::Extrude(
         crate::decode::sweep::stated::with_stored_extent(scan, feature_id, extrude),
@@ -262,23 +260,32 @@ pub(super) fn revolve_operation(
         feature_id,
         full_turn,
     )?;
-    let angle = full_turn.or_else(|| {
-        if axis.is_some() {
-            return None;
-        }
-        crate::feature::rows::partial_revolution_degrees(
-            &scan.features.rows,
-            &scan.features.dimensions,
-            feature_id,
-        )
-        .and_then(|degrees| PositiveAngle::new(degrees.to_radians()))
-    });
+    let angle = full_turn
+        .map(crate::decode::operation::RevolveAngle::OneSided)
+        .or_else(|| {
+            let partial = crate::feature::rows::partial_revolution_angle(
+                &scan.features.rows,
+                &scan.features.dimensions,
+                feature_id,
+            )?;
+            match partial {
+                crate::feature::rows::RevolutionAngle::Symmetric(degrees) => {
+                    PositiveAngle::new(degrees.to_radians())
+                        .map(crate::decode::operation::RevolveAngle::Symmetric)
+                }
+                crate::feature::rows::RevolutionAngle::OneSided(degrees) if axis.is_none() => {
+                    PositiveAngle::new(degrees.to_radians())
+                        .map(crate::decode::operation::RevolveAngle::OneSided)
+                }
+                crate::feature::rows::RevolutionAngle::OneSided(_) => None,
+            }
+        });
     Ok(Operation::Revolve(Revolve {
         profile: unique_feature_profile_ref(scan, source_carriers, feature_id),
         axis,
         angle,
         effect,
-        solid: sweep_solid(sweep_output_kind(scan, ir, "revolution", feature_id)),
+        solid: sweep_output_kind(scan, ir, "revolution", feature_id),
     }))
 }
 
@@ -288,7 +295,7 @@ fn surface_intersect_operation(
     kind: &str,
 ) -> Option<Operation> {
     numbered_feature_name_has_family(kind, "Intersect").then_some(())?;
-    let mut surface_tables = scan.features.entity_tables.iter().filter(|table| {
+    let surface_tables = scan.features.entity_tables.iter().filter(|table| {
         table.feature_id == feature_id
             && table.table_class_id == 29
             && table.surface_ids_iter().next().is_some()
@@ -298,25 +305,10 @@ fn surface_intersect_operation(
                     .is_some_and(|surface| surface.feature_id == feature_id)
             })
     });
-    surface_tables.next()?;
-    surface_tables.next().is_none().then_some(())?;
+    cadmpeg_core::decode::exactly_one(surface_tables)?;
     Some(Operation::Intersect)
 }
 
 pub(in super::super) fn reference_named_operation(kind: &str) -> Option<Operation> {
-    if numbered_feature_name_has_family(kind, "Boundary Blend") {
-        return Some(Operation::BoundaryBlend);
-    }
-    if numbered_feature_name_has_family(kind, "Thicken") {
-        return Some(Operation::Thicken(Thicken {
-            faces: Faces::Unread,
-            offset: None,
-        }));
-    }
-    if numbered_feature_name_has_family(kind, "Merge") {
-        return Some(Operation::Merge {
-            faces: Faces::Unread,
-        });
-    }
-    None
+    numbered_feature_name_has_family(kind, "Boundary Blend").then_some(Operation::BoundaryBlend)
 }

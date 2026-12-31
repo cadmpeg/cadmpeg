@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed rows and cells of a configuration-table document, in authored row order.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::scalar::FiniteReal;
 use serde_json::{Map, Value};
@@ -75,6 +76,36 @@ pub enum ColumnTarget {
     Feature(u32),
 }
 
+/// A stored type name and the target that a column with this type configures.
+type RecordTarget = (&'static str, fn(u32) -> ColumnTarget);
+
+const RECORD_TARGETS: [RecordTarget; 3] = [
+    ("UserParameterValue", ColumnTarget::Parameter),
+    ("ParameterDoubleValue", ColumnTarget::OwnedParameter),
+    ("DcFeature", ColumnTarget::Feature),
+];
+
+impl ColumnTarget {
+    fn of_record(kind: &str, record: u32) -> Option<Self> {
+        let (_, target) = RECORD_TARGETS.iter().find(|(name, _)| *name == kind)?;
+        Some(target(record))
+    }
+
+    /// The type name and the id of the configured record.
+    fn record(&self) -> Option<(&'static str, u32)> {
+        let record = match self {
+            Self::Property(_) => return None,
+            Self::Parameter(record) | Self::OwnedParameter(record) | Self::Feature(record) => {
+                *record
+            }
+        };
+        let (kind, _) = RECORD_TARGETS
+            .iter()
+            .find(|(_, target)| target(record) == *self)?;
+        Some((kind, record))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum CellData {
     Text(String),
@@ -91,6 +122,10 @@ pub struct RowGuids {
     pub configuration_revision: String,
 }
 
+fn add_unassigned(total: &mut usize, delta: usize) {
+    *total = total.checked_add(delta).unwrap_or(*total);
+}
+
 impl AdmittedTables {
     pub fn admit(payload: &Map<String, Value>) -> Self {
         let mut admitted = Self::default();
@@ -101,13 +136,20 @@ impl AdmittedTables {
                 "tables" if versioned => match value {
                     Value::Array(tables) => {
                         for (position, value) in tables.iter().enumerate() {
-                            let mut unassigned = 0;
+                            let mut unassigned: usize = 0;
                             match table(value, position, &mut unassigned) {
                                 Some(table) => {
                                     admitted.tables.push(table);
-                                    admitted.unassigned += unassigned;
+                                    add_unassigned(&mut admitted.unassigned, unassigned);
                                 }
-                                None => admitted.unassigned += 1,
+                                None => {
+                                    let rows = value.get("rows").and_then(Value::as_array);
+                                    add_unassigned(&mut admitted.unassigned, 1);
+                                    add_unassigned(
+                                        &mut admitted.unassigned,
+                                        rows.map_or(0, Vec::len),
+                                    );
+                                }
                             }
                         }
                         true
@@ -116,7 +158,7 @@ impl AdmittedTables {
                 },
                 "cachedRevIds" => match value {
                     Value::Object(ids) => {
-                        admitted.unassigned += ids.len();
+                        add_unassigned(&mut admitted.unassigned, ids.len());
                         true
                     }
                     _ => false,
@@ -126,7 +168,7 @@ impl AdmittedTables {
                     .is_some_and(|cells| cells.iter().all(Value::is_string)),
                 _ => false,
             };
-            admitted.unassigned += usize::from(!assigned);
+            add_unassigned(&mut admitted.unassigned, usize::from(!assigned));
         }
         admitted
     }
@@ -209,11 +251,10 @@ fn table(value: &Value, position: usize, unassigned: &mut usize) -> Option<Confi
     let mut targets = HashMap::new();
     let mut typed_columns = Vec::new();
     for (column_id, column) in columns {
-        let column = typed_component(column, "columnData-1.1.0")?;
-        if string(column, "id")? != column_id {
-            return None;
-        }
-        match column_target(column) {
+        let target = typed_component(column, "columnData-1.1.0")
+            .filter(|column| string(column, "id") == Some(column_id))
+            .and_then(column_target);
+        match target {
             Some(target) => {
                 typed_columns.push(ConfigurationColumn {
                     id: column_id.clone(),
@@ -221,7 +262,7 @@ fn table(value: &Value, position: usize, unassigned: &mut usize) -> Option<Confi
                 });
                 targets.insert(column_id.as_str(), target);
             }
-            None => *unassigned += 1,
+            None => add_unassigned(unassigned, 1),
         }
     }
     let view = asset(
@@ -245,10 +286,13 @@ fn table(value: &Value, position: usize, unassigned: &mut usize) -> Option<Confi
     for id in order {
         ordered.push(rows.remove(id.as_str()?)?);
     }
-    *unassigned += members
-        .keys()
-        .filter(|name| !matches!(name.as_str(), "asset" | "rows" | "tableView"))
-        .count();
+    add_unassigned(
+        unassigned,
+        members
+            .keys()
+            .filter(|name| !matches!(name.as_str(), "asset" | "rows" | "tableView"))
+            .count(),
+    );
     Some(ConfigurationTable {
         id: id.to_owned(),
         position,
@@ -262,12 +306,31 @@ pub fn rename_ids(
     position: usize,
     table: (&str, &str),
     row: (&str, &str),
-) {
+) -> bool {
     let Some(members) = table_mut(payload, position) else {
-        return;
+        return false;
     };
+    let table_ok = members.get("asset").is_none_or(|asset| {
+        can_rename_asset(
+            asset,
+            "pim:configuration:tableId",
+            "tableDefinition",
+            table.0,
+        )
+    });
+    let rows_ok = members
+        .get("rows")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|value| value.get("asset"))
+        .all(|asset| can_rename_asset(asset, "pim:configuration:rowId", "rowDefinition", row.0));
+    if !table_ok || !rows_ok {
+        return false;
+    }
+    let mut changed = false;
     if let Some(asset) = members.get_mut("asset") {
-        rename_asset(asset, "pim:configuration:tableId", "tableDefinition", table);
+        changed |= rename_asset(asset, "pim:configuration:tableId", "tableDefinition", table);
     }
     for value in members
         .get_mut("rows")
@@ -276,7 +339,7 @@ pub fn rename_ids(
         .flatten()
     {
         if let Some(asset) = value.get_mut("asset") {
-            rename_asset(asset, "pim:configuration:rowId", "rowDefinition", row);
+            changed |= rename_asset(asset, "pim:configuration:rowId", "rowDefinition", row);
         }
     }
     let order = members
@@ -289,15 +352,20 @@ pub fn rename_ids(
     for id in order.into_iter().flatten() {
         if id.as_str() == Some(row.0) {
             *id = Value::from(row.1);
+            changed = true;
         }
     }
+    changed
 }
 
-pub fn set_row_name(payload: &mut Map<String, Value>, position: usize, row: &str, name: &str) {
-    let rows = table_mut(payload, position)
-        .and_then(|members| members.get_mut("rows"))
-        .and_then(Value::as_array_mut);
-    for attributes in rows
+pub fn set_row_name(
+    payload: &mut Map<String, Value>,
+    position: usize,
+    row: &str,
+    name: &str,
+) -> bool {
+    let mut changed = false;
+    for attributes in rows_mut(payload, position)
         .into_iter()
         .flatten()
         .filter_map(|value| {
@@ -314,7 +382,9 @@ pub fn set_row_name(payload: &mut Map<String, Value>, position: usize, row: &str
         })
     {
         attributes.insert("pim:configuration:rowName".to_owned(), Value::from(name));
+        changed = true;
     }
+    changed
 }
 
 pub fn rewrite_expressions<E>(
@@ -371,14 +441,14 @@ pub fn set_cell(
     row: &str,
     column: &str,
     data: Option<&CellData>,
-) {
+) -> bool {
     let cells = row_mut(payload, position, row)
         .and_then(|asset| component_mut(asset, "rowData"))
         .and_then(|data| data.get_mut("rowCells"))
         .and_then(|cells| cells.get_mut("value"))
         .and_then(Value::as_object_mut);
     let Some(cells) = cells else {
-        return;
+        return false;
     };
     match data {
         Some(data) => {
@@ -390,41 +460,41 @@ pub fn set_cell(
                 }),
             );
             cells.insert(column.to_owned(), cell);
+            true
         }
-        None => {
-            cells.remove(column);
-        }
+        None => cells.remove(column).is_some(),
     }
 }
 
-pub fn push_row(payload: &mut Map<String, Value>, position: usize, row: Value) {
-    if let Some(rows) = table_mut(payload, position)
-        .and_then(|members| members.get_mut("rows"))
-        .and_then(Value::as_array_mut)
-    {
-        rows.push(row);
-    }
+pub fn push_row(payload: &mut Map<String, Value>, position: usize, row: Value) -> bool {
+    let Some(rows) = rows_mut(payload, position) else {
+        return false;
+    };
+    rows.push(row);
+    true
 }
 
-pub fn remove_row(payload: &mut Map<String, Value>, position: usize, row: &str) {
-    if let Some(rows) = table_mut(payload, position)
-        .and_then(|members| members.get_mut("rows"))
-        .and_then(Value::as_array_mut)
-    {
-        rows.retain(|value| row_id(value) != Some(row));
-    }
+pub fn remove_row(payload: &mut Map<String, Value>, position: usize, row: &str) -> bool {
+    let Some(rows) = rows_mut(payload, position) else {
+        return false;
+    };
+    let before = rows.len();
+    rows.retain(|value| row_id(value) != Some(row));
+    rows.len() != before
 }
 
-pub fn set_row_order(payload: &mut Map<String, Value>, position: usize, order: &[&str]) {
-    if let Some(stated) = table_mut(payload, position)
+pub fn set_row_order(payload: &mut Map<String, Value>, position: usize, order: &[&str]) -> bool {
+    let Some(stated) = table_mut(payload, position)
         .and_then(|members| members.get_mut("tableView"))
         .and_then(|view| view.get_mut("asset"))
         .and_then(|asset| component_mut(asset, "viewData"))
         .and_then(|view| view.get_mut("rowOrder"))
         .and_then(|order| order.get_mut("value"))
-    {
-        *stated = Value::from(order);
-    }
+    else {
+        return false;
+    };
+    *stated = Value::from(order);
+    true
 }
 
 /// A row of id `id` and name `name` with no cells and `default` false, in
@@ -458,11 +528,8 @@ pub fn push_column(
     title: &str,
     target: &ColumnTarget,
 ) -> bool {
-    let (kind, record) = match target {
-        ColumnTarget::Parameter(record) => ("UserParameterValue", record),
-        ColumnTarget::OwnedParameter(record) => ("ParameterDoubleValue", record),
-        ColumnTarget::Feature(record) => ("DcFeature", record),
-        ColumnTarget::Property(_) => return false,
+    let Some((kind, record)) = target.record() else {
+        return false;
     };
     let object = typed_value(
         &format!("{COMPONENT_PREFIX}configuredObject-1.0.0"),
@@ -480,11 +547,8 @@ pub fn bind_column_target(
     column: &str,
     target: &ColumnTarget,
 ) -> bool {
-    let (kind, target) = match target {
-        ColumnTarget::Parameter(record) => ("UserParameterValue", record),
-        ColumnTarget::OwnedParameter(record) => ("ParameterDoubleValue", record),
-        ColumnTarget::Feature(record) => ("DcFeature", record),
-        ColumnTarget::Property(_) => return false,
+    let Some((kind, record)) = target.record() else {
+        return false;
     };
     let Some(object) = table_mut(payload, position)
         .and_then(|table| table.get_mut("asset"))
@@ -501,7 +565,7 @@ pub fn bind_column_target(
     };
     object.insert(
         "id".to_owned(),
-        typed_value("String", Value::from(target.to_string())),
+        typed_value("String", Value::from(record.to_string())),
     );
     object.insert("type".to_owned(), typed_value("String", Value::from(kind)));
     true
@@ -786,14 +850,18 @@ fn cell_data(data: &CellData) -> Value {
     }
 }
 
+fn rows_mut(payload: &mut Map<String, Value>, position: usize) -> Option<&mut Vec<Value>> {
+    table_mut(payload, position)?
+        .get_mut("rows")?
+        .as_array_mut()
+}
+
 fn row_mut<'a>(
     payload: &'a mut Map<String, Value>,
     position: usize,
     row: &str,
 ) -> Option<&'a mut Value> {
-    table_mut(payload, position)?
-        .get_mut("rows")?
-        .as_array_mut()?
+    rows_mut(payload, position)?
         .iter_mut()
         .find(|value| row_id(value) == Some(row))?
         .get_mut("asset")
@@ -815,13 +883,39 @@ fn table_mut(payload: &mut Map<String, Value>, position: usize) -> Option<&mut M
         .as_object_mut()
 }
 
-fn rename_asset(asset: &mut Value, attribute: &str, definition: &str, id: (&str, &str)) {
+fn can_rename_asset(asset: &Value, attribute: &str, definition: &str, old: &str) -> bool {
+    let states_old = asset
+        .get("attributes")
+        .and_then(|attributes| attributes.get(attribute))
+        .and_then(Value::as_str)
+        == Some(old);
+    if !states_old {
+        return true;
+    }
+    asset
+        .get("components")
+        .and_then(Value::as_array)
+        .is_none_or(|components| {
+            components
+                .iter()
+                .filter(|component| {
+                    component.get("name").and_then(Value::as_str) == Some(definition)
+                })
+                .count()
+                <= 1
+        })
+}
+
+fn rename_asset(asset: &mut Value, attribute: &str, definition: &str, id: (&str, &str)) -> bool {
+    if !can_rename_asset(asset, attribute, definition, id.0) {
+        return false;
+    }
     let Some(stated) = asset
         .get_mut("attributes")
         .and_then(|attributes| attributes.get_mut(attribute))
         .filter(|stated| stated.as_str() == Some(id.0))
     else {
-        return;
+        return false;
     };
     *stated = Value::from(id.1);
     if let Some(stated) = component_mut(asset, definition)
@@ -831,15 +925,20 @@ fn rename_asset(asset: &mut Value, attribute: &str, definition: &str, id: (&str,
     {
         *stated = Value::from(id.1);
     }
+    true
 }
 
 fn component_mut<'a>(asset: &'a mut Value, name: &str) -> Option<&'a mut Value> {
-    asset
+    let mut matches = asset
         .get_mut("components")?
         .as_array_mut()?
         .iter_mut()
-        .find(|component| component.get("name").and_then(Value::as_str) == Some(name))?
-        .get_mut("properties")
+        .filter(|component| component.get("name").and_then(Value::as_str) == Some(name));
+    let found = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    found.get_mut("properties")
 }
 
 fn column_target(column: &Map<String, Value>) -> Option<ColumnTarget> {
@@ -860,13 +959,7 @@ fn column_target(column: &Map<String, Value>) -> Option<ColumnTarget> {
     if record.is_empty() || !record.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    let record = record.parse().ok()?;
-    match string(object, "type")? {
-        "UserParameterValue" => Some(ColumnTarget::Parameter(record)),
-        "ParameterDoubleValue" => Some(ColumnTarget::OwnedParameter(record)),
-        "DcFeature" => Some(ColumnTarget::Feature(record)),
-        _ => None,
-    }
+    ColumnTarget::of_record(string(object, "type")?, record.parse().ok()?)
 }
 
 fn row(
@@ -884,7 +977,7 @@ fn row(
         return None;
     }
     string(data, "configRevisionId")?;
-    *unassigned += usize::from(boolean(data, "default")?);
+    add_unassigned(unassigned, usize::from(boolean(data, "default")?));
     let cells = typed(
         data.get("rowCells")?,
         "map<autodesk.configuration:components.rowCell-1.0.0>",
@@ -892,19 +985,20 @@ fn row(
     .as_object()?;
     let mut typed_cells = Vec::new();
     for (column_id, cell) in cells {
-        let cell = typed_component(cell, "rowCell-1.0.0")?;
-        if string(cell, "columnId")? != column_id || !columns.contains_key(column_id) {
+        if !columns.contains_key(column_id) {
             return None;
         }
-        let value = targets
-            .get(column_id.as_str())
-            .and_then(|target| cell_value(target, cell.get("data")?));
+        let value = targets.get(column_id.as_str()).and_then(|target| {
+            let cell = typed_component(cell, "rowCell-1.0.0")
+                .filter(|cell| string(cell, "columnId") == Some(column_id))?;
+            cell_value(target, cell.get("data")?)
+        });
         match value {
             Some(value) => typed_cells.push(ConfigurationCell {
                 column_id: column_id.clone(),
                 value,
             }),
-            None => *unassigned += 1,
+            None => add_unassigned(unassigned, 1),
         }
     }
     Some(ConfigurationRow {

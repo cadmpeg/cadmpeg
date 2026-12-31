@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Coordinates and placement frames of the `STEP_DATA` feature model, in
 //! millimetres, and the records that state them.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::part21::{Part21, Value};
 use crate::units::CM_TO_MM;

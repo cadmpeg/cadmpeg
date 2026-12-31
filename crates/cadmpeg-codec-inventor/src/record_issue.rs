@@ -30,17 +30,18 @@ struct RecordIssueId<'a>(&'a RecordIssue);
 
 impl std::fmt::Display for RecordIssueId<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let prefix = match self.0.family {
-            RecordIssueFamily::Assembly => "inventor:assembly:record-issue",
-            RecordIssueFamily::Presentation => "inventor:presentation:record-issue",
-            RecordIssueFamily::Design { .. } => "inventor:pmdc:record-issue",
-            RecordIssueFamily::Sketch { .. } => "inventor:pmdc:sketch-record-issue",
-            RecordIssueFamily::Feature { .. } => "inventor:pmdc:feature-record-issue",
+        let kind = match self.0.family {
+            RecordIssueFamily::Assembly => "assembly:record-issue",
+            RecordIssueFamily::Presentation => "presentation:record-issue",
+            RecordIssueFamily::Design { .. } => "pmdc:record-issue",
+            RecordIssueFamily::Sketch { .. } => "pmdc:sketch-record-issue",
+            RecordIssueFamily::Feature { .. } => "pmdc:feature-record-issue",
         };
-        formatter.write_fmt(format_args!(
-            "{prefix}#{}-{}",
+        write!(
+            formatter,
+            "inventor:{kind}#{}-{}",
             self.0.segment_token, self.0.record_ordinal
-        ))
+        )
     }
 }
 
@@ -92,6 +93,25 @@ impl RecordIssue {
 
     pub(crate) fn id(&self) -> String {
         RecordIssueId(self).to_string()
+    }
+}
+
+pub(crate) fn admit_or_issue<T, I>(
+    ctx: &DecodeContext<'_>,
+    admitted: Result<T, String>,
+    ok_operation: &'static str,
+    on_error: impl FnOnce(String) -> Result<I, CodecError>,
+    issues: &mut Vec<I>,
+) -> Result<Option<T>, CodecError> {
+    match admitted {
+        Ok(record) => {
+            ctx.charge_entities(1, ok_operation)?;
+            Ok(Some(record))
+        }
+        Err(detail) => {
+            issues.push(on_error(detail)?);
+            Ok(None)
+        }
     }
 }
 

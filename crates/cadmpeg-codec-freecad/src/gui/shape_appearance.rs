@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The materials of `ShapeAppearance` on bodies and faces.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{HashMap, HashSet};
 
@@ -81,7 +82,9 @@ pub(super) fn transfer_shape_appearances(
         let has_target = !body_ids.is_empty() || !occurrences.is_empty();
         let faces = Subelements::of(object_id, Subelement::Face, lookups)?;
         let spread = match faces.spread(materials.len()) {
-            Spread::Mismatch { mapped } if mapped > 0 && is_uniform(materials) && has_target => {
+            Spread::Mismatch { mapped, .. }
+                if mapped > 0 && is_uniform(materials) && has_target =>
+            {
                 Spread::Whole
             }
             Spread::NoShape | Spread::Each if !occurrences.is_empty() && is_uniform(materials) => {
@@ -93,15 +96,15 @@ pub(super) fn transfer_shape_appearances(
             Spread::Whole => retired.retire(object_appearance_id(&provider_key)?),
             Spread::Each => {}
             Spread::NoShape => continue,
-            Spread::Mismatch { mapped } => {
+            Spread::Mismatch { mapped, slots } => {
+                let detail = super::subelements::mismatch_detail(mapped, slots, "Face subelements");
                 push_gui_appearance_loss(
                     losses,
                     FreecadLossCode::AppearanceTopologyColorCountMismatch,
                     format_args!(
-                        "FCStd provider {} ShapeAppearance material count {} does not match {} mapped Face subelements; native material list retained and neutral face override withheld",
+                        "FCStd provider {} ShapeAppearance material count {} does not match {detail}; native material list retained and neutral face override withheld",
                         provider.name,
-                        materials.len(),
-                        mapped
+                        materials.len()
                     ),
                     property_record_provenance(property),
                 );
@@ -154,7 +157,16 @@ pub(super) fn transfer_shape_appearances(
                     &appearance_id,
                     object_id,
                     |plan, _| {
-                        let live = ir.model.appearance_bindings.len() + retired.live_bindings(plan);
+                        let live = ir
+                            .model
+                            .appearance_bindings
+                            .len()
+                            .checked_add(retired.live_bindings(plan))
+                            .ok_or_else(|| {
+                                CodecError::Malformed(
+                                    "GUI shape appearance binding count overflows".into(),
+                                )
+                            })?;
                         binding_id(format_args!(
                             "fcstd:appearance:binding#shape-material:{provider_key}:{live}"
                         ))
@@ -171,13 +183,7 @@ fn array_copy_occurrences<'a>(
     ir: &'a CadIr,
     sources: &GuiSources<'_, '_>,
 ) -> HashMap<&'a str, &'a [OccurrenceId]> {
-    let mut by_owner = HashMap::<&str, Vec<&crate::native::PropertyRecord>>::new();
-    for property in sources.properties {
-        by_owner
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
+    let by_owner = crate::native::properties_by_owner(sources.properties);
     let arrays = sources
         .objects
         .iter()
@@ -237,8 +243,11 @@ pub(super) fn material_appearance(
         cadmpeg_ir::scalar::FiniteReal::new(value)
             .ok_or_else(|| CodecError::malformed(format_args!("GUI material {name} is non-finite")))
     };
+    let face_ordinal = index
+        .checked_add(1)
+        .ok_or_else(|| CodecError::Malformed("GUI material face index overflows".into()))?;
     Ok(Appearance {
-        name: Some(format!("{provider_name} face {} material", index + 1)),
+        name: Some(format!("{provider_name} face {face_ordinal} material")),
         asset_guid: (!material.uuid.is_empty()).then(|| material.uuid.clone()),
         properties: [
             (

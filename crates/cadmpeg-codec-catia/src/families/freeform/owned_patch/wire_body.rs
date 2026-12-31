@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode selected native wire bodies (`b2 13 5b` -> `b2 03 5c` -> `b2 03 5e`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
@@ -42,6 +44,7 @@ pub(super) fn decode_body(
     domain_slots: &[usize],
     resolve: impl Fn(usize, AllocationReference, bool) -> Option<usize>,
     physical: impl Fn(usize) -> Option<usize>,
+    refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<WireBody> {
     if domain_slots.is_empty() {
         return None;
@@ -62,19 +65,20 @@ pub(super) fn decode_body(
             return None;
         }
         let wire_bytes = payload(bytes, wire_frame)?;
-        let edge_count = usize::from(wire_bytes.first()?.checked_sub(0x80)?);
+        let marker = *wire_bytes.first()?;
+        let edge_count = usize::from(marker.checked_sub(0x80)?);
         if edge_count == 0 {
             return None;
         }
-        let mut at = 1;
+        let mut at = 1_usize;
         let mut edge_refs = Vec::new();
         for _ in 0..edge_count {
             edge_refs.push(allocation_reference(wire_bytes, &mut at)?);
         }
-        if *wire_bytes.get(at)? != u8::try_from(0x80 + edge_count).ok()? {
+        if *wire_bytes.get(at)? != marker {
             return None;
         }
-        at += 1;
+        at = at.checked_add(1)?;
         let mut tail = View::over_retained(wire_bytes.get(at..)?);
         for _ in 0..edge_count {
             let orient = tail.u16_le()?;
@@ -109,8 +113,15 @@ pub(super) fn decode_body(
                 },
                 true,
             )?;
-            let curve = decode_edge_curve(bytes, records, curve_map_index, &resolve)?;
-            let [lo, hi] = curve.full_knot_endpoints().endpoints();
+            let curve = decode_edge_curve(
+                bytes,
+                records,
+                curve_map_index,
+                &resolve,
+                &physical,
+                refusal,
+            )?;
+            let [lo, hi] = curve.full_knot_endpoints();
             let p_lo = curve_point(&curve, lo)?;
             let p_hi = curve_point(&curve, hi)?;
             let resolve_vertex = |value, encoding| {
@@ -158,6 +169,8 @@ fn decode_edge_curve(
     records: &[ConsolidatedRecord],
     map_index: usize,
     resolve: &impl Fn(usize, AllocationReference, bool) -> Option<usize>,
+    physical: &impl Fn(usize) -> Option<usize>,
+    refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<NurbsCurve> {
     let map_frame = records.get(map_index)?;
     if map_frame.family() != Family::B
@@ -186,8 +199,14 @@ fn decode_edge_curve(
     if curve_frame.class() != 0x16 {
         return None;
     }
-    let curve = space_spline(payload(bytes, curve_frame)?)?.ok()?.nurbs;
-    let [lo, hi] = curve.full_knot_endpoints().endpoints();
+    let spline = space_spline(payload(bytes, curve_frame)?)?.ok()?;
+    if spline.inferred_degree.is_some() {
+        if let Some(offset) = physical(curve_frame.byte_offset()) {
+            refusal.push_nurbs_interiors_inferred(offset, [spline.inferred_degree, None]);
+        }
+    }
+    let curve = spline.nurbs;
+    let [lo, hi] = curve.full_knot_endpoints();
     if !near(lo, limit_lo) || !near(hi, limit_hi) {
         return None;
     }

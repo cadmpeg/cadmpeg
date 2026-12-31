@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP presentation style and topology color decoding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::ids::{key_word, kind};
 use cadmpeg_core::text::write_separated;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::reference::references;
-use super::source_entities::{first_entities, SourceEntity};
+use super::source_entities::{first_entities, impl_from_source_entity, SourceEntity};
 use super::{named_parameter, RecordExt, ValueExt};
 use crate::reader::instance_is_lost;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{
-    Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget,
-};
+use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{
     AppearanceId, BodyId, IdentityKey, LayerId, OccurrenceId, PmiId, ProductDefinitionId,
 };
@@ -23,7 +24,7 @@ use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Fraction;
-use cadmpeg_ir::tessellation::{Meshed, TessellationId};
+use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -37,6 +38,56 @@ use super::StageOutcome;
 use super::{decode_text, string_text};
 
 mod context;
+
+pub(super) struct InvisibilityRecord {
+    pub(super) id: u64,
+    pub(super) targets: Option<Vec<u64>>,
+}
+
+/// Collects every `INVISIBILITY` record in `exchange` with the entity IDs from
+/// its parameter-0 list (unwrapping `Value::Typed` SELECT wrappers). `targets`
+/// is `None` when parameter 0 is missing or not a list.
+pub(super) fn invisibility_records(
+    exchange: &Exchange,
+    ctx: &DecodeContext<'_>,
+) -> Result<Vec<InvisibilityRecord>, CodecError> {
+    let mut records = Vec::new();
+    for (&id, record) in exchange.records() {
+        if record.partial("INVISIBILITY").is_none() {
+            continue;
+        }
+        let Some(items) = named_parameter(record, "INVISIBILITY", 0).and_then(ValueExt::list)
+        else {
+            records.push(InvisibilityRecord { id, targets: None });
+            continue;
+        };
+        let mut targets = Vec::new();
+        for item in items {
+            for target in references(item, ctx) {
+                targets.push(target?);
+            }
+        }
+        records.push(InvisibilityRecord {
+            id,
+            targets: Some(targets),
+        });
+    }
+    Ok(records)
+}
+
+/// Collects every entity ID targeted by well-formed `INVISIBILITY` records.
+pub(super) fn hidden_entity_ids(
+    exchange: &Exchange,
+    ctx: &DecodeContext<'_>,
+) -> Result<BTreeSet<u64>, CodecError> {
+    let mut hidden = BTreeSet::new();
+    for entry in invisibility_records(exchange, ctx)? {
+        if let Some(targets) = entry.targets {
+            hidden.extend(targets);
+        }
+    }
+    Ok(hidden)
+}
 
 pub(super) fn decode(
     exchange: &Exchange,
@@ -142,17 +193,13 @@ pub(super) fn decode(
         }
     }
     let mut appearance_ids = BTreeMap::<(u64, u64), AppearanceId>::new();
-    let mut hidden_style_ids = BTreeSet::new();
     let mut hidden_layer_ids = BTreeSet::new();
     let mut hidden_occurrence_indices = BTreeSet::new();
     let mut deferred_invisibility = BTreeMap::<u64, (bool, BTreeSet<u64>, BTreeSet<u64>)>::new();
     let mut hidden_body_meshes = Vec::new();
-    for (&id, record) in exchange.records() {
-        if record.partial("INVISIBILITY").is_none() {
-            continue;
-        }
-        let Some(items) = named_parameter(record, "INVISIBILITY", 0).and_then(ValueExt::list)
-        else {
+    for entry in invisibility_records(exchange, ctx)? {
+        let id = entry.id;
+        let Some(targets) = entry.targets else {
             exchange.lost().give_up_for(
                 id,
                 Cause::Unreadable,
@@ -163,7 +210,7 @@ pub(super) fn decode(
         let mut supported = true;
         let mut style_targets = BTreeSet::new();
         let mut layer_targets = BTreeSet::new();
-        for target in items.iter().filter_map(ValueExt::reference) {
+        for target in targets {
             if exchange
                 .records()
                 .get(target)
@@ -192,7 +239,6 @@ pub(super) fn decode(
                 .get(target)
                 .is_some_and(|record| styled_item_parts(record).is_some())
             {
-                hidden_style_ids.insert(target);
                 style_targets.insert(target);
                 continue;
             }
@@ -406,7 +452,6 @@ pub(super) fn decode(
             exchange,
             topology,
             entity_ids: &entity_ids,
-            hidden_style_ids: &hidden_style_ids,
             cdsr_by_relationship: &cdsr_by_relationship,
             ir,
             occurrence_graph: None,
@@ -495,7 +540,7 @@ pub(super) fn decode(
             ir.model.appearance_bindings.push(AppearanceBinding {
                 precedence,
                 source_entity_id,
-                visible: planned.visible,
+                visible: None,
                 ..AppearanceBinding::new(
                     ids::presentation(kind!("binding"), key).into(),
                     InstanceTarget {
@@ -512,17 +557,18 @@ pub(super) fn decode(
     if !deferred_invisibility.is_empty() {
         let mut styles_by_ancestor: HashMap<u64, Vec<u64>> =
             HashMap::with_capacity(bindings_by_style.len());
-        let mut active = Vec::new();
         for &binding_style_id in bindings_by_style.keys() {
-            active.clear();
-            collect_style_ancestors(
-                binding_style_id,
+            for current in override_chain(
                 binding_style_id,
                 exchange,
-                &mut active,
-                &mut styles_by_ancestor,
                 ctx,
-            )?;
+                "step_presentation_style_inheritance_walk",
+            ) {
+                styles_by_ancestor
+                    .entry(current?)
+                    .or_default()
+                    .push(binding_style_id);
+            }
         }
         let layer_indices: HashMap<String, usize> = ir
             .model
@@ -689,7 +735,6 @@ struct PlannedBinding {
     target: AppearanceTarget,
     path: Option<OccurrencePath>,
     color: ColorCandidate,
-    visible: Option<bool>,
 }
 
 struct PlannedDrop {
@@ -758,7 +803,6 @@ struct StyleResolver<'a, 'ir, 'ctx> {
     exchange: &'a Exchange,
     topology: &'a TopologyData,
     entity_ids: &'a EntityIds<'ir>,
-    hidden_style_ids: &'a BTreeSet<u64>,
     cdsr_by_relationship: &'a BTreeMap<u64, Option<u64>>,
     ir: &'ir CadIr,
     occurrence_graph: Option<context::OccurrenceGraph<'ir>>,
@@ -906,8 +950,6 @@ impl StyleResolver<'_, '_, '_> {
             &mut BTreeSet::new(),
             self.ctx,
         )?;
-        let mut style_hidden_cached: Option<Option<bool>> =
-            self.hidden_style_ids.is_empty().then_some(None);
         let mut transferred = false;
         let mut transferred_targets = BTreeSet::new();
         for (ordinal, step) in target_steps.into_iter().enumerate() {
@@ -940,20 +982,6 @@ impl StyleResolver<'_, '_, '_> {
                     )));
                 continue;
             }
-            let visible = if let Some(cached) = style_hidden_cached {
-                cached
-            } else {
-                let computed = style_is_hidden(
-                    style_id,
-                    self.hidden_style_ids,
-                    self.exchange,
-                    &mut BTreeSet::new(),
-                    self.ctx,
-                )?
-                .then_some(false);
-                style_hidden_cached = Some(computed);
-                computed
-            };
             for (target_ordinal, target) in targets.into_iter().enumerate() {
                 resolved.bindings.push(PlannedBinding {
                     context_style_id: None,
@@ -964,7 +992,6 @@ impl StyleResolver<'_, '_, '_> {
                     target,
                     path: None,
                     color: candidate.clone(),
-                    visible,
                 });
                 transferred = true;
                 transferred_targets.insert(step);
@@ -1065,8 +1092,6 @@ impl StyleResolver<'_, '_, '_> {
             &mut BTreeSet::new(),
             self.ctx,
         )?;
-        let mut style_hidden_cached: Option<Option<bool>> =
-            self.hidden_style_ids.is_empty().then_some(None);
         let mut transferred_paths = BTreeSet::new();
         let mut transferred_targets = BTreeSet::new();
         let mut any_supported_target = false;
@@ -1111,20 +1136,6 @@ impl StyleResolver<'_, '_, '_> {
                     {
                         continue;
                     }
-                    let visible = if let Some(cached) = style_hidden_cached {
-                        cached
-                    } else {
-                        let computed = style_is_hidden(
-                            style_id,
-                            self.hidden_style_ids,
-                            self.exchange,
-                            &mut BTreeSet::new(),
-                            self.ctx,
-                        )?
-                        .then_some(false);
-                        style_hidden_cached = Some(computed);
-                        computed
-                    };
                     transferred_paths.insert(path.clone());
                     transferred_targets.insert(step);
                     resolved.bindings.push(PlannedBinding {
@@ -1136,7 +1147,6 @@ impl StyleResolver<'_, '_, '_> {
                         target: target.clone(),
                         path: Some(path),
                         color: candidate.clone(),
-                        visible,
                     });
                 }
             }
@@ -1336,8 +1346,11 @@ impl StyleResolver<'_, '_, '_> {
                     continue;
                 }
             };
-            let mut claims =
-                Vec::with_capacity(2 + resolved_ctx.claimed_records.len() + color_claims.len());
+            let cap = 2_usize
+                .checked_add(resolved_ctx.claimed_records.len())
+                .and_then(|n| n.checked_add(color_claims.len()))
+                .ok_or_else(|| CodecError::malformed("presentation claim count overflow"))?;
+            let mut claims = Vec::with_capacity(cap);
             claims.push(psbc_id);
             claims.push(candidate.id);
             claims.extend(resolved_ctx.claimed_records);
@@ -1414,8 +1427,6 @@ impl StyleResolver<'_, '_, '_> {
             }
         }
 
-        let mut style_hidden_cached: Option<Option<bool>> =
-            self.hidden_style_ids.is_empty().then_some(None);
         let mut transferred_paths = BTreeSet::new();
         let mut any_claimed_branch = !empty_branch_claims.is_empty();
         resolved.claims.extend(empty_branch_claims);
@@ -1450,20 +1461,6 @@ impl StyleResolver<'_, '_, '_> {
                     {
                         continue;
                     }
-                    let visible = if let Some(cached) = style_hidden_cached {
-                        cached
-                    } else {
-                        let computed = style_is_hidden(
-                            style_id,
-                            self.hidden_style_ids,
-                            self.exchange,
-                            &mut BTreeSet::new(),
-                            self.ctx,
-                        )?
-                        .then_some(false);
-                        style_hidden_cached = Some(computed);
-                        computed
-                    };
                     transferred_paths.insert(path.clone());
                     resolved.bindings.push(PlannedBinding {
                         context_style_id: Some(branch.psbc_id),
@@ -1474,7 +1471,6 @@ impl StyleResolver<'_, '_, '_> {
                         target: target.clone(),
                         path: Some(path),
                         color: branch.candidate.clone(),
-                        visible,
                     });
                 }
             }
@@ -1608,72 +1604,42 @@ fn propagate_suppression(
     if origin_targets.is_empty() {
         return Ok(());
     }
-    let mut visited = BTreeSet::new();
-    visited.insert(origin);
-    if let Some(ancestor) = exchange.records().get(origin).and_then(overridden_style) {
-        propagate_suppression_at(
-            ancestor,
-            origin_targets,
-            path,
-            exchange,
-            &mut visited,
-            suppressed,
-            ctx,
-        )?;
-    }
-    Ok(())
-}
-
-fn propagate_suppression_at(
-    current: u64,
-    origin_targets: &BTreeSet<u64>,
-    path: Option<&OccurrencePath>,
-    exchange: &Exchange,
-    visited: &mut BTreeSet<u64>,
-    suppressed: &mut HashMap<u64, SuppressedScopes>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    if !visited.insert(current) {
-        return Ok(());
-    }
-    let _nested = ctx.enter_nested("step_presentation_style_override_walk")?;
-    let current_targets = exchange
-        .records()
-        .get(current)
-        .and_then(styled_item_parts)
-        .and_then(|parts| parts.target.reference())
-        .map(|target| {
-            let mut set_claims = HashSet::new();
-            expand_style_targets(target, exchange, &mut set_claims, &mut BTreeSet::new(), ctx)
-        })
-        .transpose()?
-        .unwrap_or_default();
-    if !current_targets.is_empty()
-        && current_targets
-            .iter()
-            .all(|target| origin_targets.contains(target))
+    for current in override_chain(
+        origin,
+        exchange,
+        ctx,
+        "step_presentation_style_override_walk",
+    )
+    .skip(1)
     {
-        suppressed.entry(current).or_default().insert_all(path);
-    } else {
-        for target in current_targets {
-            if origin_targets.contains(&target) {
-                suppressed
-                    .entry(current)
-                    .or_default()
-                    .insert_target(target, path);
+        let current = current?;
+        let current_targets = exchange
+            .records()
+            .get(current)
+            .and_then(styled_item_parts)
+            .and_then(|parts| parts.target.reference())
+            .map(|target| {
+                let mut set_claims = HashSet::new();
+                expand_style_targets(target, exchange, &mut set_claims, &mut BTreeSet::new(), ctx)
+            })
+            .transpose()?
+            .unwrap_or_default();
+        if !current_targets.is_empty()
+            && current_targets
+                .iter()
+                .all(|target| origin_targets.contains(target))
+        {
+            suppressed.entry(current).or_default().insert_all(path);
+        } else {
+            for target in current_targets {
+                if origin_targets.contains(&target) {
+                    suppressed
+                        .entry(current)
+                        .or_default()
+                        .insert_target(target, path);
+                }
             }
         }
-    }
-    if let Some(ancestor) = exchange.records().get(current).and_then(overridden_style) {
-        propagate_suppression_at(
-            ancestor,
-            origin_targets,
-            path,
-            exchange,
-            visited,
-            suppressed,
-            ctx,
-        )?;
     }
     Ok(())
 }
@@ -1830,35 +1796,9 @@ fn expand_style_targets(
     Ok(targets)
 }
 
-impl From<SourceEntity> for AppearanceTarget {
-    fn from(entity: SourceEntity) -> Self {
-        match entity {
-            SourceEntity::Body(body) => Self::Body(body),
-            SourceEntity::Face(face) => Self::Face(face),
-            SourceEntity::Edge(edge) => Self::Edge(edge),
-            SourceEntity::Vertex(vertex) => Self::Vertex(vertex),
-            SourceEntity::Point(point) => Self::Point(point),
-            SourceEntity::Curve(curve) => Self::Curve(curve),
-            SourceEntity::Surface(surface) => Self::Surface(surface),
-            SourceEntity::Mesh(mesh) => Self::Tessellation(mesh),
-        }
-    }
-}
+impl_from_source_entity!(tuple AppearanceTarget);
 
-impl From<SourceEntity> for PresentationItem {
-    fn from(entity: SourceEntity) -> Self {
-        match entity {
-            SourceEntity::Body(body) => Self::Body { body },
-            SourceEntity::Face(face) => Self::Face { face },
-            SourceEntity::Edge(edge) => Self::Edge { edge },
-            SourceEntity::Vertex(vertex) => Self::Vertex { vertex },
-            SourceEntity::Point(point) => Self::Point { point },
-            SourceEntity::Curve(curve) => Self::Curve { curve },
-            SourceEntity::Surface(surface) => Self::Surface { surface },
-            SourceEntity::Mesh(tessellation) => Self::Tessellation { tessellation },
-        }
-    }
-}
+impl_from_source_entity!(named PresentationItem);
 
 fn appearance_targets(
     id: u64,
@@ -1936,13 +1876,13 @@ fn structure_item(id: u64, exchange: &Exchange, entity_ids: &EntityIds<'_>) -> P
     }
     let callout = entity_ids.callouts.get(&id).copied();
     let annotation = ids::presentation(kind!("pmi"), callout.unwrap_or(id));
-    let annotates = record.partials.iter().any(|partial| {
-        partial.name == "DATUM"
-            || partial.name == "DATUM_SYSTEM"
-            || partial.name.starts_with("DIMENSIONAL_")
-            || partial.name.ends_with("_TOLERANCE")
-            || super::pmi::is_presentation_annotation(&partial.name)
-            || super::pmi::is_callout_name(&partial.name)
+    let annotates = record.any_partial(|name| {
+        name == "DATUM"
+            || name == "DATUM_SYSTEM"
+            || name.starts_with("DIMENSIONAL_")
+            || name.ends_with("_TOLERANCE")
+            || super::pmi::is_presentation_annotation(name)
+            || super::pmi::is_callout_name(name)
     });
     if annotates && entity_ids.pmi.contains(annotation.as_str()) {
         return PresentationItem::Pmi {
@@ -2030,6 +1970,59 @@ fn overridden_style(style: &RawRecord) -> Option<u64> {
     styled_item_parts(style)
         .and_then(|parts| parts.overridden)
         .and_then(ValueExt::reference)
+}
+
+struct OverrideChain<'a, 'ctx, 'arena> {
+    exchange: &'a Exchange,
+    next: Option<u64>,
+    visited: BTreeSet<u64>,
+    cut_by_cycle: bool,
+    ctx: &'ctx DecodeContext<'arena>,
+    operation: &'static str,
+    guards: Vec<cadmpeg_core::decode::DepthGuard<'ctx>>,
+}
+
+fn override_chain<'a, 'ctx, 'arena>(
+    start: u64,
+    exchange: &'a Exchange,
+    ctx: &'ctx DecodeContext<'arena>,
+    operation: &'static str,
+) -> OverrideChain<'a, 'ctx, 'arena> {
+    OverrideChain {
+        exchange,
+        next: Some(start),
+        visited: BTreeSet::new(),
+        cut_by_cycle: false,
+        ctx,
+        operation,
+        guards: Vec::new(),
+    }
+}
+
+impl Iterator for OverrideChain<'_, '_, '_> {
+    type Item = Result<u64, CodecError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let current = self.next?;
+        if !self.visited.insert(current) {
+            self.next = None;
+            self.cut_by_cycle = true;
+            return None;
+        }
+        match self.ctx.enter_nested(self.operation) {
+            Ok(guard) => self.guards.push(guard),
+            Err(error) => {
+                self.next = None;
+                return Some(Err(error));
+            }
+        }
+        self.next = self
+            .exchange
+            .records()
+            .get(current)
+            .and_then(overridden_style);
+        Some(Ok(current))
+    }
 }
 
 struct StyledItemParts<'a> {
@@ -2180,32 +2173,24 @@ fn style_application_order(
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
 ) -> Result<(bool, Option<u32>), CodecError> {
-    let depth = style_depth(id, exchange, &mut BTreeSet::new(), ctx)?;
-    Ok((depth.is_none(), depth))
-}
-
-fn style_depth(
-    id: u64,
-    exchange: &Exchange,
-    active: &mut BTreeSet<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<u32>, CodecError> {
-    if active.contains(&id) {
-        return Ok(None);
+    let mut chain = override_chain(id, exchange, ctx, "step_presentation_style_depth_walk");
+    let mut count = 0u32;
+    let mut last = None;
+    for current in chain.by_ref() {
+        last = Some(current?);
+        let Some(next) = count.checked_add(1) else {
+            return Ok((true, None));
+        };
+        count = next;
     }
-    let _nested = ctx.enter_nested("step_presentation_style_depth_walk")?;
-    active.insert(id);
-    let result = if let Some(style) = exchange.records().get(id) {
-        if let Some(base) = overridden_style(style) {
-            style_depth(base, exchange, active, ctx)?.and_then(|depth| depth.checked_add(1))
-        } else {
-            Some(0)
-        }
-    } else {
-        None
+    let Some(last) = last else {
+        return Ok((true, None));
     };
-    active.remove(&id);
-    Ok(result)
+    if chain.cut_by_cycle || !exchange.records().contains_key(last) {
+        return Ok((true, None));
+    }
+    let depth = count.checked_sub(1);
+    Ok((depth.is_none(), depth))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -2386,6 +2371,20 @@ fn find_color(
     if active.contains(&id) {
         return Ok(None);
     }
+    let record_domain = record.partials.iter().find_map(|partial| {
+        if partial.name.starts_with("SURFACE_STYLE") {
+            Some(StyleDomain::Surface)
+        } else if partial.name == "CURVE_STYLE" {
+            Some(StyleDomain::Curve)
+        } else if partial.name == "POINT_STYLE" {
+            Some(StyleDomain::Point)
+        } else {
+            None
+        }
+    });
+    if record_domain.is_some_and(|candidate| domain != StyleDomain::Any && candidate != domain) {
+        return Ok(None);
+    }
     let _nested = ctx.enter_nested("step_presentation_color_walk")?;
     active.insert(id);
     let transparency = if domain == StyleDomain::Surface {
@@ -2411,42 +2410,6 @@ fn find_color(
                 .then_some(partial.name.as_str())
             })
         });
-        let record_domain = record.partials.iter().find_map(|partial| {
-            if partial.name.starts_with("SURFACE_STYLE") {
-                Some(StyleDomain::Surface)
-            } else if partial.name == "CURVE_STYLE" {
-                Some(StyleDomain::Curve)
-            } else if partial.name == "POINT_STYLE" {
-                Some(StyleDomain::Point)
-            } else {
-                None
-            }
-        });
-        let incompatible = record_domain
-            .is_some_and(|candidate| domain != StyleDomain::Any && candidate != domain);
-        if incompatible {
-            for reference in record
-                .partials
-                .iter()
-                .flat_map(|partial| partial.parameters.iter())
-                .flat_map(|value| references(value, ctx))
-            {
-                let reference = reference?;
-                find_color(
-                    reference,
-                    exchange,
-                    domain,
-                    ColorSearchState {
-                        active: &mut *active,
-                        cache: &mut *cache,
-                        losses: &mut *losses,
-                        invalid_surface_sides: &mut *invalid_surface_sides,
-                    },
-                    ctx,
-                )?;
-            }
-            return Ok(None);
-        }
         match name {
             Some("COLOUR_RGB") => {
                 let Some(rgb) = record
@@ -2460,10 +2423,18 @@ fn find_color(
                 let Some(r) = rgb.parameters.get(offset).and_then(ValueExt::number) else {
                     return Ok(None);
                 };
-                let Some(g) = rgb.parameters.get(offset + 1).and_then(ValueExt::number) else {
+                let Some(g) = offset
+                    .checked_add(1)
+                    .and_then(|idx| rgb.parameters.get(idx))
+                    .and_then(ValueExt::number)
+                else {
                     return Ok(None);
                 };
-                let Some(b) = rgb.parameters.get(offset + 2).and_then(ValueExt::number) else {
+                let Some(b) = offset
+                    .checked_add(2)
+                    .and_then(|idx| rgb.parameters.get(idx))
+                    .and_then(ValueExt::number)
+                else {
                     return Ok(None);
                 };
                 let name_value = if record.partials.len() == 1 {
@@ -2796,6 +2767,36 @@ fn record_style_domain(
     if has_point {
         return Ok(StyleDomain::Point);
     }
+    let has_surface = record.partials.iter().any(|partial| {
+        let name = partial.name.as_str();
+        !matches!(
+            name,
+            "WIRE_SHELL"
+                | "BOUNDARY_CURVE_OF_B_SPLINE_OR_RECTANGULAR_COMPOSITE_SURFACE"
+                | "COMPOSITE_CURVE_ON_SURFACE"
+                | "BOUNDED_SURFACE_CURVE"
+                | "SURFACE_CURVE"
+                | "SURFACE_STYLE_SEGMENTATION_CURVE"
+        ) && (name.contains("FACE")
+            || name.contains("SOLID")
+            || name.contains("SHELL")
+            || matches!(
+                name,
+                "PLANE"
+                    | "CYLINDER"
+                    | "CONE"
+                    | "SPHERE"
+                    | "TORUS"
+                    | "DEGENERATE_TORUS"
+                    | "BREP_WITH_VOIDS"
+                    | "ECCENTRIC_CONE"
+                    | "RIGHT_CIRCULAR_CONE"
+                    | "RIGHT_CIRCULAR_CYLINDER"
+            ))
+    });
+    if has_surface {
+        return Ok(StyleDomain::Surface);
+    }
     let has_curve = record.partials.iter().any(|partial| {
         let name = partial.name.as_str();
         name.contains("CURVE")
@@ -2803,72 +2804,20 @@ fn record_style_domain(
             || name.contains("_LINE")
             || matches!(
                 name,
-                "LINE" | "POLYLINE" | "CIRCLE" | "ELLIPSE" | "HYPERBOLA" | "PARABOLA"
+                "LINE"
+                    | "POLYLINE"
+                    | "CIRCLE"
+                    | "ELLIPSE"
+                    | "HYPERBOLA"
+                    | "PARABOLA"
+                    | "WIRE_SHELL"
             )
     });
-    if has_curve {
-        return Ok(StyleDomain::Curve);
-    }
-    Ok(
-        if record.partials.iter().any(|partial| {
-            let name = partial.name.as_str();
-            name.contains("FACE")
-                || name.contains("SURFACE")
-                || name.contains("SOLID")
-                || name.contains("SHELL")
-                || matches!(
-                    name,
-                    "PLANE" | "CYLINDER" | "CONE" | "SPHERE" | "TORUS" | "DEGENERATE_TORUS"
-                )
-        }) {
-            StyleDomain::Surface
-        } else {
-            StyleDomain::Any
-        },
-    )
-}
-
-fn style_is_hidden(
-    id: u64,
-    hidden_style_ids: &BTreeSet<u64>,
-    exchange: &Exchange,
-    active: &mut BTreeSet<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<bool, CodecError> {
-    if hidden_style_ids.contains(&id) || active.contains(&id) {
-        return Ok(hidden_style_ids.contains(&id));
-    }
-    let _nested = ctx.enter_nested("step_presentation_hidden_style_walk")?;
-    active.insert(id);
-    let hidden = if let Some(base) = exchange.records().get(id).and_then(overridden_style) {
-        style_is_hidden(base, hidden_style_ids, exchange, active, ctx)?
+    Ok(if has_curve {
+        StyleDomain::Curve
     } else {
-        false
-    };
-    active.remove(&id);
-    Ok(hidden)
-}
-
-fn collect_style_ancestors(
-    origin: u64,
-    current: u64,
-    exchange: &Exchange,
-    active: &mut Vec<u64>,
-    styles_by_ancestor: &mut HashMap<u64, Vec<u64>>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    if active.contains(&current) {
-        return Ok(());
-    }
-    styles_by_ancestor.entry(current).or_default().push(origin);
-    let Some(base) = exchange.records().get(current).and_then(overridden_style) else {
-        return Ok(());
-    };
-    let _nested = ctx.enter_nested("step_presentation_style_inheritance_walk")?;
-    active.push(current);
-    collect_style_ancestors(origin, base, exchange, active, styles_by_ancestor, ctx)?;
-    active.pop();
-    Ok(())
+        StyleDomain::Any
+    })
 }
 
 fn contains_null_style(

@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native record writers for surfaces, curves, and pcurves.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use cadmpeg_asm::nurbs::proc_surface::NO_RECORDED_RANGE;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
 use cadmpeg_ir::geometry::helix::{HelixFrame, HelixSurfaceConstruction, HelixSurfaceProfile};
 use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext;
@@ -24,8 +28,8 @@ use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::OrthonormalFrame3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::OrthonormalFrame3;
 use std::borrow::Cow;
 use std::collections::HashSet;
 
@@ -34,7 +38,8 @@ use super::native_bytes::{
     native_length_prefixed_string, native_optional_f64, native_point, native_ref, native_string,
     native_subident, native_surface_base, native_u16_string, native_vector,
 };
-use crate::writer::primitives::{native_bool, unique_knot_count};
+use super::pcurve_domains::PcurveDomain;
+use crate::writer::primitives::native_bool;
 use cadmpeg_asm::nurbs::support_chart::NativeChart;
 use cadmpeg_asm::units::LEN_TO_MM;
 
@@ -50,7 +55,10 @@ pub(super) fn native_smbh_header(target: &CadIr) -> Result<Vec<u8>, CodecError> 
     native_string(&mut bytes, "ASM 231.6.3.65535 OSX")?;
     native_string(&mut bytes, "Thu Jan  1 00:00:00 1970")?;
     native_f64(&mut bytes, 60.0);
-    native_f64(&mut bytes, target.tolerances.linear.get() / 10.0);
+    native_f64(
+        &mut bytes,
+        target.tolerances.linear.get() / DESIGN_LENGTH_TO_MILLIMETRE,
+    );
     native_f64(&mut bytes, target.tolerances.angular.get());
     Ok(bytes)
 }
@@ -1107,9 +1115,13 @@ fn native_cached_procedural_surface(
         }
         ProceduralSurfaceDefinition::Extrusion(definition_payload) => {
             let directrix = definition_payload.directrix();
-            let parameter_interval = definition_payload.parameter_interval();
+            let (parameter_interval, native_position) =
+                extrusion_bounds(model, definition_payload)?.ok_or_else(|| {
+                    CodecError::Malformed(
+                        "source-less F3D extrusion lacks its native interval or position".into(),
+                    )
+                })?;
             let direction = definition_payload.direction();
-            let native_position = definition_payload.native_position();
             let revision_form = definition_payload
                 .revision_form()
                 .map(cadmpeg_ir::geometry::revision_forms::RevisionSurfaceForm::to_raw);
@@ -1119,21 +1131,9 @@ fn native_cached_procedural_surface(
                 procedural,
                 crate::writer::generate::native_geometry::ExtrusionSurfaceRecord {
                     directrix,
-                    parameter_interval: parameter_interval
-                        .ok_or_else(|| {
-                            CodecError::Malformed(
-                                "source-less F3D extrusion lacks its native interval".into(),
-                            )
-                        })?
-                        .endpoints(),
+                    parameter_interval,
                     direction: direction.get(),
-                    native_position: native_position
-                        .ok_or_else(|| {
-                            CodecError::Malformed(
-                                "source-less F3D extrusion lacks its native position".into(),
-                            )
-                        })?
-                        .get(),
+                    native_position,
                     revision_form: revision_form.as_ref(),
                     solved_cache: Some(solved_cache),
                 },
@@ -1856,10 +1856,9 @@ fn native_cacheless_procedural_surface(
 ) -> Result<bool, CodecError> {
     if let ProceduralSurfaceDefinition::Extrusion(definition_payload) = procedural.definition() {
         let directrix = definition_payload.directrix();
-        let (Some(parameter_interval), Some(native_position)) = (
-            definition_payload.parameter_interval(),
-            definition_payload.native_position(),
-        ) else {
+        let Some((parameter_interval, native_position)) =
+            extrusion_bounds(model, definition_payload)?
+        else {
             return Ok(false);
         };
         let direction = definition_payload.direction();
@@ -1872,9 +1871,9 @@ fn native_cacheless_procedural_surface(
             procedural,
             crate::writer::generate::native_geometry::ExtrusionSurfaceRecord {
                 directrix,
-                parameter_interval: parameter_interval.endpoints(),
+                parameter_interval,
                 direction: direction.get(),
-                native_position: native_position.get(),
+                native_position,
                 revision_form: revision_form.as_ref(),
                 solved_cache: None,
             },
@@ -2147,7 +2146,10 @@ fn native_law_expression(
             }
             native_string(bytes, operator)?;
             for operand in operands {
-                native_law_expression(bytes, model, operand, depth + 1)?;
+                let next_depth = depth.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::Malformed("native law expression depth overflows usize".into())
+                })?;
+                native_law_expression(bytes, model, operand, next_depth)?;
             }
         }
     }
@@ -2810,6 +2812,47 @@ struct ExtrusionSurfaceRecord<'a> {
     solved_cache: Option<&'a NurbsSurface>,
 }
 
+fn extrusion_bounds(
+    model: &Carriers<'_>,
+    payload: &cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction,
+) -> Result<Option<([f64; 2], cadmpeg_ir::math::Point3)>, CodecError> {
+    let curve = model.curve(payload.directrix())?;
+    let interval = match payload.parameter_interval() {
+        Some(interval) => interval.endpoints(),
+        None => match curve {
+            SolvedCurveGeometry::Nurbs(nurbs) => {
+                let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                else {
+                    return Ok(None);
+                };
+                domain.endpoints()
+            }
+            _ => return Ok(None),
+        },
+    };
+    let position = match payload.native_position() {
+        Some(position) => position.get(),
+        None => match curve {
+            SolvedCurveGeometry::Nurbs(nurbs) => cadmpeg_ir::eval::decode::nurbs_curve_point_at(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                nurbs,
+                interval[0],
+            )
+            .map_err(|error| match error {
+                cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit) => {
+                    CodecError::ResourceLimit(limit)
+                }
+                _ => CodecError::Malformed(
+                    "source-less F3D extrusion directrix start point could not be evaluated".into(),
+                ),
+            })?
+            .get(),
+            _ => return Ok(None),
+        },
+    };
+    Ok(Some((interval, position)))
+}
+
 fn encode_native_extrusion(
     bytes: &mut Vec<u8>,
     model: &Carriers<'_>,
@@ -2949,7 +2992,7 @@ fn native_variable_blend_value(
         } => {
             native_f64(bytes, parameters[0]);
             native_f64(bytes, parameters[1]);
-            native_f64(bytes, *width);
+            native_f64(bytes, *width / LEN_TO_MM);
         }
         VariableBlendValuePayload::EdgeOffset {
             scalars, lengths, ..
@@ -2997,7 +3040,10 @@ fn native_variable_blend_value(
             native_f64(bytes, *radius / LEN_TO_MM);
             native_enum(bytes, *variable_chamfer);
             native_enum(bytes, *chamfer_type);
-            native_variable_blend_value(bytes, nested, followed_by_law, depth + 1)?;
+            let next_depth = depth.checked_add(1_usize).ok_or_else(|| {
+                CodecError::NotImplemented("variable blend-value depth overflows usize".into())
+            })?;
+            native_variable_blend_value(bytes, nested, followed_by_law, next_depth)?;
         }
         VariableBlendValuePayload::Interpolated {
             parameter,
@@ -3050,6 +3096,7 @@ fn native_vertex_blend_boundary(
         VertexBlendBoundaryGeometry::Degenerate { .. } => "deg",
         VertexBlendBoundaryGeometry::Pcurve { .. } => "pcurve",
         VertexBlendBoundaryGeometry::Plane { .. } => "plane",
+        VertexBlendBoundaryGeometry::Exact { .. } => "exact",
     };
     if revision {
         native_ident(bytes, kind)?;
@@ -3088,7 +3135,7 @@ fn native_vertex_blend_boundary(
             }
             native_enum(bytes, twists.form());
             for twist in twists.entries() {
-                if revision {
+                if revision && twists.form() == 3 {
                     native_vector(
                         bytes,
                         [
@@ -3142,6 +3189,25 @@ fn native_vertex_blend_boundary(
             if revision {
                 for endpoint in curve_endpoints {
                     native_optional_f64(bytes, *endpoint);
+                }
+            }
+        }
+        VertexBlendBoundaryGeometry::Exact {
+            curve,
+            curve_endpoints,
+            offset_curve,
+            offset_curve_endpoints,
+        } => {
+            for (target, endpoints) in [
+                (curve, curve_endpoints),
+                (offset_curve, offset_curve_endpoints),
+            ] {
+                let range = if revision { None } else { Some([0.0, 1.0]) };
+                native_carrier_curve(bytes, model, target, range)?;
+                if revision {
+                    for endpoint in endpoints {
+                        native_optional_f64(bytes, *endpoint);
+                    }
                 }
             }
         }
@@ -3650,7 +3716,7 @@ fn native_nurbs_1d<const D: usize>(
     native_enum(bytes, if periodic { 2 } else { 0 });
     native_count(
         bytes,
-        unique_knot_count(knots),
+        knots.chunk_by(|a, b| a == b).count(),
         "F3D unique-knot count exceeds i64",
     )?;
     native_nurbs_knots(bytes, knots)?;
@@ -3717,7 +3783,7 @@ fn native_interval_curve(
 }
 
 // resource-cap: MAX_GENERATED_CONIC_SPANS = N
-const MAX_GENERATED_CONIC_SPANS: u32 = 1 << 16;
+pub(super) const MAX_GENERATED_CONIC_SPANS: u32 = 1 << 16;
 
 #[cfg(test)]
 mod native_interval_curve_tests {
@@ -4102,8 +4168,11 @@ fn native_cached_procedural_curve(
         }
         bytes.push(0x0b);
         for (ordinal, component) in components.iter().enumerate() {
+            let end = ordinal.checked_add(2_usize).ok_or_else(|| {
+                CodecError::Malformed("compound component parameter index overflows usize".into())
+            })?;
             let range = parameters
-                .get(ordinal..ordinal + 2)
+                .get(ordinal..end)
                 .map(|range| [range[0].get(), range[1].get()]);
             native_carrier_curve(bytes, model, &component.component, range)?;
         }
@@ -4591,18 +4660,25 @@ pub(super) fn native_analytic_surface(
                 half_angle: f64| {
         let axis = frame.axis().as_raw();
         let reference = frame.reference().as_raw();
+        let (origin, axis, scaled_ref, ratio, sine, cosine, scaled_radius) =
+            crate::writer::primitives::cone_record_fields(
+                [origin.x, origin.y, origin.z],
+                [axis.x, axis.y, axis.z],
+                [reference.x, reference.y, reference.z],
+                radius,
+                ratio,
+                half_angle,
+                [1.0, 1.0],
+            );
         head(bytes, "cone")?;
-        native_length_point(bytes, [origin.x, origin.y, origin.z]);
-        native_vector(bytes, [axis.x, axis.y, axis.z]);
-        native_vector(
-            bytes,
-            [reference.x, reference.y, reference.z].map(|value| value * radius / LEN_TO_MM),
-        );
+        native_point(bytes, origin);
+        native_vector(bytes, axis);
+        native_vector(bytes, scaled_ref);
         native_f64(bytes, ratio);
         bytes.extend_from_slice(&[0x0b, 0x0b]);
-        native_f64(bytes, half_angle.sin());
-        native_f64(bytes, half_angle.cos());
-        native_f64(bytes, radius / LEN_TO_MM);
+        native_f64(bytes, sine);
+        native_f64(bytes, cosine);
+        native_f64(bytes, scaled_radius);
         Ok::<(), CodecError>(())
     };
     match geometry {
@@ -4610,10 +4686,16 @@ pub(super) fn native_analytic_surface(
             let origin = plane.origin().get();
             let normal = plane.frame().axis().as_raw();
             let u_axis = plane.frame().reference().as_raw();
+            let (origin, normal, u_axis) = crate::writer::primitives::plane_record_fields(
+                [origin.x, origin.y, origin.z],
+                [normal.x, normal.y, normal.z],
+                [u_axis.x, u_axis.y, u_axis.z],
+                1.0,
+            );
             head(bytes, "plane")?;
-            native_length_point(bytes, [origin.x, origin.y, origin.z]);
-            native_vector(bytes, [normal.x, normal.y, normal.z]);
-            native_vector(bytes, [u_axis.x, u_axis.y, u_axis.z]);
+            native_point(bytes, origin);
+            native_vector(bytes, normal);
+            native_vector(bytes, u_axis);
         }
         SolvedSurfaceGeometry::Cylinder(cylinder) => cone(
             bytes,
@@ -4635,22 +4717,36 @@ pub(super) fn native_analytic_surface(
             let center = sphere.center().get();
             let axis = sphere.frame().axis().as_raw();
             let reference = sphere.frame().reference().as_raw();
+            let (center, radius, reference, axis) = crate::writer::primitives::sphere_record_fields(
+                [center.x, center.y, center.z],
+                [axis.x, axis.y, axis.z],
+                [reference.x, reference.y, reference.z],
+                sphere.radius().get(),
+            );
             head(bytes, "sphere")?;
-            native_length_point(bytes, [center.x, center.y, center.z]);
-            native_f64(bytes, sphere.radius().get() / LEN_TO_MM);
-            native_vector(bytes, [reference.x, reference.y, reference.z]);
-            native_vector(bytes, [axis.x, axis.y, axis.z]);
+            native_point(bytes, center);
+            native_f64(bytes, radius);
+            native_vector(bytes, reference);
+            native_vector(bytes, axis);
         }
         SolvedSurfaceGeometry::Torus(torus) => {
             let center = torus.center().get();
             let axis = torus.frame().axis().as_raw();
             let reference = torus.frame().reference().as_raw();
+            let (center, axis, major, minor, reference) =
+                crate::writer::primitives::torus_record_fields(
+                    [center.x, center.y, center.z],
+                    [axis.x, axis.y, axis.z],
+                    [reference.x, reference.y, reference.z],
+                    torus.major_radius().get(),
+                    torus.minor_radius().get(),
+                );
             head(bytes, "torus")?;
-            native_length_point(bytes, [center.x, center.y, center.z]);
-            native_vector(bytes, [axis.x, axis.y, axis.z]);
-            native_f64(bytes, torus.major_radius().get() / LEN_TO_MM);
-            native_f64(bytes, torus.minor_radius().get() / LEN_TO_MM);
-            native_vector(bytes, [reference.x, reference.y, reference.z]);
+            native_point(bytes, center);
+            native_vector(bytes, axis);
+            native_f64(bytes, major);
+            native_f64(bytes, minor);
+            native_vector(bytes, reference);
         }
         SolvedSurfaceGeometry::Nurbs(_)
         | SolvedSurfaceGeometry::Unknown { .. }
@@ -4793,14 +4889,16 @@ fn native_support_pcurve_with_offset(
     support: &SurfaceGeometry,
     geometry: &PcurveGeometry,
     offset: [f64; 2],
+    domain: &PcurveDomain,
 ) -> Result<PcurveNurbs, CodecError> {
-    let mut native = native_support_pcurve(support, geometry)?;
+    let mut native =
+        native_support_pcurve_for_range(support, domain.geometry(geometry), domain.range())?;
     native.try_map_control_points(|_, point| {
         let point = point.get();
-        cadmpeg_ir::units::FinitePoint2::new(Point2::new(point.u - offset[0], point.v - offset[1]))
+        cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(point.u - offset[0], point.v - offset[1]))
             .ok_or_else(|| CodecError::malformed("pcurve UV offset subtraction overflows"))
     })?;
-    Ok(native)
+    domain.place(native)
 }
 
 fn native_support_pcurve_for_range(
@@ -5027,7 +5125,12 @@ mod pcurve_chart_tests {
                 solved(SolvedSurfaceGeometry::Plane(
                     PlaneSurface::try_new(origin, axis, reference).unwrap(),
                 )),
-                neutral.map(|p| Point2::new(p.u / 10.0, p.v / 10.0)),
+                neutral.map(|p| {
+                    Point2::new(
+                        p.u / crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+                        p.v / crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+                    )
+                }),
             ),
             (
                 solved(SolvedSurfaceGeometry::Cylinder(
@@ -5099,6 +5202,41 @@ mod pcurve_chart_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn conic_pcurve_converts_to_exact_rational_nurbs() {
+        use cadmpeg_ir::geometry::pcurve::{CirclePcurve, PcurveGeometry, PcurveNurbsPoles};
+        let circle = PcurveGeometry::Circle(
+            CirclePcurve::try_new(
+                Point2::new(0.0, 0.0),
+                Point2::new(1.0, 0.0),
+                Point2::new(0.0, 1.0),
+                2.0,
+            )
+            .unwrap(),
+        );
+        let nurbs = super::native_pcurve_geometry(&circle, [0.0, std::f64::consts::TAU])
+            .expect("circle pcurve should convert to exact rational NURBS");
+        assert!(nurbs.degree() >= 2);
+        assert!(matches!(
+            nurbs.pole_rows(),
+            PcurveNurbsPoles::Rational { .. }
+        ));
+    }
+
+    #[test]
+    fn line_pcurve_uses_requested_parameter_range_as_knot_domain() {
+        use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+        let line = PcurveGeometry::Line(
+            LinePcurve::try_new(Point2::new(1.0, 2.0), Point2::new(3.0, 0.0)).unwrap(),
+        );
+        let nurbs = super::native_pcurve_geometry(&line, [0.0, 10.0])
+            .expect("line pcurve should convert over [0, 10]");
+        assert_eq!(nurbs.degree(), 1);
+        assert_eq!(nurbs.knots().as_slice(), &[0.0, 0.0, 10.0, 10.0]);
+        let poles = nurbs.pole_rows().raw_points();
+        assert_eq!(poles, vec![Point2::new(1.0, 2.0), Point2::new(31.0, 2.0)]);
     }
 }
 
@@ -5424,6 +5562,7 @@ pub(super) fn native_pcurve(
     geometry: &PcurveGeometry,
     form: &NativePcurveForm<'_>,
     support: &SurfaceGeometry,
+    domain: &PcurveDomain,
 ) -> Result<(), CodecError> {
     let inline = match form {
         NativePcurveForm::Reference {
@@ -5444,7 +5583,8 @@ pub(super) fn native_pcurve(
         NativePcurveForm::Inline(inline) => inline,
     };
     let uv_offset = inline.uv_offset();
-    let native_geometry = native_support_pcurve_with_offset(support, geometry, uv_offset.get())?;
+    let native_geometry =
+        native_support_pcurve_with_offset(support, geometry, uv_offset.get(), domain)?;
     native_ident(bytes, "pcurve")?;
     native_ref(bytes, -1);
     native_i64(bytes, -1);
@@ -5469,10 +5609,17 @@ pub(super) fn native_ref_pcurve_companion(
     geometry: &PcurveGeometry,
     uv_offset: [f64; 2],
     support: &SurfaceGeometry,
+    domain: &PcurveDomain,
 ) -> Result<(), CodecError> {
-    let native_geometry = native_support_pcurve_with_offset(support, geometry, uv_offset)?;
+    let native_geometry = native_support_pcurve_with_offset(support, geometry, uv_offset, domain)?;
     let lifted = native_geometry
-        .lift(|point| Point3::new(point.u * 10.0, point.v * 10.0, 0.0))
+        .lift(|point| {
+            Point3::new(
+                point.u * DESIGN_LENGTH_TO_MILLIMETRE,
+                point.v * DESIGN_LENGTH_TO_MILLIMETRE,
+                0.0,
+            )
+        })
         .map_err(|error| CodecError::NotImplemented(error.to_string()))?;
     native_intcurve_base(bytes, false)?;
     native_nurbs_curve(bytes, &lifted)?;
@@ -5485,13 +5632,22 @@ fn native_pcurve_geometry(
     range: [f64; 2],
 ) -> Result<Cow<'_, PcurveNurbs>, CodecError> {
     match geometry {
-        PcurveGeometry::Line(_) => match geometry.to_nurbs(range, 0) {
-            Ok(nurbs) => Ok(Cow::Owned(nurbs)),
-            Err(SplineFormError::EmptyRange { .. }) => Err(CodecError::NotImplemented(
-                "source-less F3D line pcurve requires an ordered finite range".into(),
-            )),
-            Err(error) => Err(CodecError::NotImplemented(error.to_string())),
-        },
+        PcurveGeometry::Line(_)
+        | PcurveGeometry::Circle(_)
+        | PcurveGeometry::Ellipse(_)
+        | PcurveGeometry::Harmonic(_)
+        | PcurveGeometry::Hyperbolic(_)
+        | PcurveGeometry::Parabola(_)
+        | PcurveGeometry::Hyperbola(_)
+        | PcurveGeometry::Transformed(_) => {
+            match geometry.to_nurbs(range, MAX_GENERATED_CONIC_SPANS) {
+                Ok(nurbs) => Ok(Cow::Owned(nurbs)),
+                Err(SplineFormError::EmptyRange { .. }) => Err(CodecError::NotImplemented(
+                    "source-less F3D pcurve requires an ordered finite range".into(),
+                )),
+                Err(error) => Err(CodecError::NotImplemented(error.to_string())),
+            }
+        }
         PcurveGeometry::Nurbs { nurbs } => Ok(Cow::Borrowed(nurbs)),
         PcurveGeometry::Trimmed(trimmed_pcurve) => {
             let range = trimmed_pcurve.parameter_range().endpoints();
@@ -5500,19 +5656,12 @@ fn native_pcurve_geometry(
                 .map(Cow::Owned)
                 .map_err(|error| CodecError::NotImplemented(error.to_string()))
         }
-        PcurveGeometry::Circle(_)
-        | PcurveGeometry::Ellipse(_)
-        | PcurveGeometry::Harmonic(_)
-        | PcurveGeometry::Hyperbolic(_)
-        | PcurveGeometry::PolarHarmonic(_)
+        PcurveGeometry::PolarHarmonic(_)
         | PcurveGeometry::PolarNurbs { .. }
         | PcurveGeometry::SphericalGreatCircle(_) => Err(CodecError::NotImplemented(
             "F3D analytic pcurve writing is not supported".into(),
         )),
-        PcurveGeometry::Parabola(_)
-        | PcurveGeometry::Hyperbola(_)
-        | PcurveGeometry::Offset(_)
-        | PcurveGeometry::Transformed(_) => Err(CodecError::NotImplemented(
+        PcurveGeometry::Offset(_) => Err(CodecError::NotImplemented(
             "F3D writing of this exact pcurve family is not implemented".into(),
         )),
     }
@@ -5545,7 +5694,7 @@ fn native_nurbs_knot_counts(bytes: &mut Vec<u8>, knots: [&[f64]; 2]) -> Result<(
     for knots in knots {
         native_count(
             bytes,
-            unique_knot_count(knots),
+            knots.chunk_by(|a, b| a == b).count(),
             "F3D unique-knot count exceeds i64",
         )?;
     }
@@ -5553,26 +5702,20 @@ fn native_nurbs_knot_counts(bytes: &mut Vec<u8>, knots: [&[f64]; 2]) -> Result<(
 }
 
 fn native_nurbs_knots(bytes: &mut Vec<u8>, knots: &[f64]) -> Result<(), CodecError> {
-    let mut runs = Vec::<(f64, usize)>::new();
-    for knot in knots {
-        if let Some((value, count)) = runs.last_mut() {
-            if *value == *knot {
-                *count += 1;
-                continue;
-            }
-        }
-        runs.push((*knot, 1));
-    }
-    let run_count = runs.len();
-    for (index, (value, expanded)) in runs.into_iter().enumerate() {
-        let endpoint_extra = usize::from(index == 0 || index + 1 == run_count);
-        let stored = expanded
+    let mut runs = knots.chunk_by(|a, b| a == b).peekable();
+    let mut first = true;
+    while let Some(run) = runs.next() {
+        let last = runs.peek().is_none();
+        let endpoint_extra = usize::from(first || last);
+        first = false;
+        let stored = run
+            .len()
             .checked_sub(endpoint_extra)
             .filter(|value| *value > 0)
             .ok_or_else(|| {
                 CodecError::Malformed("F3D NURBS endpoint multiplicity is invalid".into())
             })?;
-        native_f64(bytes, value);
+        native_f64(bytes, run[0]);
         native_count(bytes, stored, "F3D knot multiplicity exceeds i64")?;
     }
     Ok(())
@@ -5637,6 +5780,68 @@ mod null_law_token_tests {
         };
         let error = error.to_string();
         assert!(error.contains(NULL_LAW_TOKEN), "{error}");
+    }
+
+    #[test]
+    fn extrusion_bounds_derives_nurbs_and_skips_non_nurbs() {
+        use cadmpeg_ir::geometry::analytic::LineCurve;
+        use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+        use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
+        use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+        use cadmpeg_ir::ids::CurveId;
+        use cadmpeg_ir::math::{Point3, Vector3};
+        use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+        let nurbs_id = CurveId::mint("test:curve:nurbs-directrix#0").expect("id");
+        let nurbs = NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(1.0, 2.0, 3.0), Point3::new(4.0, 2.0, 3.0)],
+            None,
+            false,
+        )
+        .expect("linear NURBS curve");
+        ir.geometry.curves.push(Curve::new(
+            nurbs_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+        ));
+        let line_id = CurveId::mint("test:curve:line-directrix#0").expect("id");
+        let line = LineCurve::new(FinitePoint3::ZERO, UnitVector3::X_AXIS);
+        ir.geometry.curves.push(Curve::new(
+            line_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+        ));
+        let model = Carriers::new(&ir.geometry);
+
+        let nurbs_payload = ExtrusionSurfaceConstruction::try_new(
+            nurbs_id,
+            None,
+            Vector3::new(0.0, 0.0, 1.0),
+            None,
+            None,
+        )
+        .expect("extrusion payload");
+        let (interval, position) = super::extrusion_bounds(&model, &nurbs_payload)
+            .expect("valid NURBS directrix")
+            .expect("bounds derived from NURBS directrix");
+        assert_eq!(interval, [0.0, 1.0]);
+        assert_eq!(position, Point3::new(1.0, 2.0, 3.0));
+
+        let line_payload = ExtrusionSurfaceConstruction::try_new(
+            line_id,
+            None,
+            Vector3::new(0.0, 0.0, 1.0),
+            None,
+            None,
+        )
+        .expect("extrusion payload");
+        assert!(
+            super::extrusion_bounds(&model, &line_payload)
+                .expect("non-NURBS returns Ok(None)")
+                .is_none(),
+            "missing bounds on non-NURBS directrix should omit gracefully"
+        );
     }
 }
 

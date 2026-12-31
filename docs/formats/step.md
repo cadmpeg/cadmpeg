@@ -117,30 +117,51 @@ lists AP203 Edition 2 as `{ 1 0 10303 403 2 1 2 }`, AP214 Edition 3 as
 derivation; they are not generated XML Schemas.
 
 CADIR decision: the STEP codec admits Part 21 clear text and its GZIP and ZIP
-packages only. It supports AP203, AP214, and AP242 through these. It supports no
-Part 28 XML AP grammar and therefore selects no Part 28 configuration or
-generated XML Schema. It classifies a Part 28 document marker, or a root that
+packages only. It supports AP203, AP214, and AP242 through these. By default,
+`StepCodec::decode` and `StepCodec::inspect` select no Part 28 configuration or
+generated XML Schema: they classify a Part 28 document marker, or a root that
 declares a published Part 28 common namespace, as a medium-confidence alternate
-encoding and refuses it with `NotImplemented("STEP Part 28 XML encoding")`
-before Part 21 parsing. The marker is admission evidence only; it is not XML
-validation. The codec does not infer an AP schema or edition from an XML prefix,
+encoding and refuse it with `NotImplemented("STEP Part 28 XML encoding")`
+(reported as `UnsupportedDialect` for `step:part28-xml`) before Part 21
+parsing. The marker is recognition evidence only; it is not XML validation.
+The default path does not infer an AP schema or edition from an XML prefix,
 filename, UOS-local name, namespace, `schema` attribute, or
-`xsi:schemaLocation`; it does not implement a generic schema-driven XML adapter
-or join XML data to a Part 21 file by filename or identifier. A caller that
-needs Part 28 must provide the exact Part 28 binding edition, configuration,
-governing EXPRESS schema edition, derived AP XML Schema, schema-validation
-result, resource-local identity scope, reference-resolution result, and mapping
-result. The CADIR admission operand is `(XML resource, Part 28 binding edition,
-configuration, governing EXPRESS schema edition, derived AP XML Schema,
-validation result, identity scope, reference-resolution result, mapping
-result)`. A Part 28 UOS is admitted only when its data conforms to the governing
-EXPRESS schema and its XML infoset validates against that configuration's
-derived XML Schema. The mapping result contains one neutral node for each
-admitted entity instance and one neutral edge for each admitted reference; it
-contains no node or edge for a rejected or unbound value. The STEP codec
-consumes none of these caller inputs: it classifies the alternate encoding and
-returns the stated `NotImplemented` error before XML schema validation or graph
-construction.
+`xsi:schemaLocation`, and does not join XML data to a Part 21 file by filename
+or identifier.
+
+Separately versioned opt-in profile adapter (`decode_part28_xml` /
+`write_part28_xml` with `Part28XmlProfile` and `Part28XmlLimits`): callers that
+hold explicit binding inputs may opt in to a named AP242 profile starting with
+`Part28XmlProfile::ap242_ed3()` (or `Part28XmlProfile::for_ap242_edition` for
+AP242 editions 1–3). The required admission inputs are:
+
+- AP242 edition (`StepSchema::Ap242Edition1..=3`),
+- governing EXPRESS schema name and OID arcs
+  (`AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF`),
+- ISO 10303-28 mapping edition (`ISO-10303-28:ed-2`),
+- mapping configuration identifier (`default`),
+- generated XML Schema identifier
+  (`urn:iso:std:iso:10303:-28:ed-2:tech:XMLschema:ap242:<ed>`),
+- common namespace (`urn:iso:std:iso:10303:-28:ed-2:tech:XMLschema:common`) and
+  bound AP242 schema namespace (`urn:oid:1.0.10303.442.<rev>.1.4`),
+- explicit resource and expansion limits (`max_bytes`, `max_entities`,
+  `max_aggregate_len`, `max_nesting_depth`, `max_xml_nodes`, `max_ref_depth`).
+
+Evidence is separated across three layers:
+
+1. **Recognition** (`StepCodec::detect` / `classify_dialects`): identifies
+   `step:part28-xml` markers (including `ce03_part28_ap242.xml`) and refuses
+   un-opted decoding.
+2. **Validated reading** (`decode_part28_xml`): rejects DTD and XML entity
+   expansion, routes away BO-Model/Domain Model XML (`Uos`), validates all
+   binding attributes and namespaces, enforces duplicate-ID uniqueness, resolves
+   every `ref`/`href` reference against the resource-local scope, enforces
+   resource and reference-chain depth limits, and decodes through the shared
+   AP242 reader pipeline.
+3. **Writing** (`write_part28_xml`): deterministically exports a `CadIr`
+   document under the explicit profile binding, producing output that remains
+   refused by default un-opted `StepCodec::decode` and round-trips through
+   `decode_part28_xml`.
 
 ISO/TS 10303-26:2011 defines a binary representation of EXPRESS-driven data
 using HDF5 version 5. The [ISO/TS 10303-26 standard
@@ -244,13 +265,48 @@ field for each possible underlying value. Its first field is `select_bitmap`;
 an ambiguous value path uses the VLEN string field `type_path`. A selected
 value has exactly one active field.
 
-CADIR decision: the STEP codec classifies an HDF5 signature at an allowed
-offset as a medium-confidence alternate encoding. With explicit STEP
-selection it refuses the input with
-`NotImplemented("STEP Part 26 binary/HDF5 encoding")` before Part 21 parsing.
-It does not validate HDF5, infer an AP schema or Part 26 edition, read schema
+CADIR decision: by default, the STEP codec classifies an HDF5 signature at an
+allowed offset as a medium-confidence alternate encoding. With explicit STEP
+selection, `StepCodec::decode` and `StepCodec::inspect` refuse the input as
+`UnsupportedDialect` for `step:part26-hdf5`
+(`"STEP Part 26 binary/HDF5 encoding"`) before Part 21 parsing. The default
+path does not validate HDF5, infer an AP schema or Part 26 edition, read schema
 groups, populations, named types, datasets, row identifiers, aggregates, or
 reference handles, or compose a Part 26 graph with a Part 21 file.
+
+Separately versioned opt-in profile adapter (`decode_part26_hdf5` /
+`write_part26_hdf5` with `Part26Hdf5Profile` and `Part26Hdf5Limits`): uses
+clean-room pure-Rust HDF5 Version 2 binary framing (8-byte signature
+`89 48 44 46 0d 0a 1a 0a`, superblock v2 and `OHDR` v2 headers protected by
+Jenkins `lookup3` checksums, `<schema>_encoding` and `population` groups, and
+`<entity>_objects/<entity>_instances` contiguous datasets). The required
+admission inputs are:
+
+- AP242 edition (`StepSchema::Ap242Edition1..=3`),
+- governing EXPRESS schema identifier (`iso_10303_26_schema` and
+  `iso_10303-26_data`),
+- ISO/TS 10303-26 mapping edition (`ISO/TS 10303-26:2011 ed-1`),
+- explicit resource and expansion limits (`max_bytes`, `max_datasets`,
+  `max_instances`, `max_aggregate_len`, `max_ref_depth`).
+
+Evidence is separated across three layers:
+
+1. **Recognition** (`StepCodec::detect` / `classify_dialects`): detects the
+   HDF5 signature at allowed offsets and refuses un-opted decoding.
+2. **Validated reading** (`decode_part26_hdf5`): verifies superblock/OHDR
+   checksums, schema and mapping-edition attributes, `Entity-Instance-Identifier`
+   uniqueness, `set_unset_bitmap` agreement for optional/unset values, typed
+   `_HDF_INSTANCE_REFERENCE_HANDLE_` `(dataset_index, instance_index)` targets,
+   ordered aggregate bounds, and acyclic reference-chain depth before decoding
+   through the shared AP242 reader pipeline.
+3. **Writing** (`write_part26_hdf5`): deterministically emits a pure-Rust HDF5
+   Version 2 population bound to the explicit profile; output remains refused by
+   default un-opted `StepCodec::decode` and round-trips through
+   `decode_part26_hdf5`.
+
+The default refusal contract in `docs/format-support.md` and
+`crates/cadmpeg-registry/docs/dialect-support.toml` remains unchanged for both
+`step:part28-xml` and `step:part26-hdf5`.
 
 The Part 26 caller validates the HDF5 file structure, selects the exact Part
 26 mapping edition and governing EXPRESS schema, and then validates the
@@ -442,17 +498,65 @@ explicit file qualifier that fails to resolve never falls back to searching
 other loaded members, and an ambiguous match in one member is never discarded
 when searching unqualified targets across members. Unrecognized tolerance or
 size subtypes report `step/decode.opaque-record-preserved`, malformed or
-negative magnitudes report `step/pmi.tolerance-magnitude-unread`, unresolved
-datum systems (including invalid explicit precedence ranks rather than falling
+negative magnitudes (as well as incomplete diameter deviation pairs or range
+limits where one bound is supplied and its partner is absent, without
+inventing zero or symmetry) report `step/pmi.tolerance-magnitude-unread`,
+duplicate XML `uid` definitions within the same document scope refuse to
+select any candidate and report `step/container.reference-unresolved` naming
+the conflicting `uid` and affected references while leaving targets unresolved,
+unresolved datum systems (including invalid explicit precedence ranks rather than falling
 back to document order) report `step/pmi.datum-system-unresolved`, and
 unresolved or non-length explicit unit references (without falling back to an
 enclosing unit or document default) report `step/pmi.length-unit-unresolved`.
+For `AxisPlacement` placement pairs, a genuinely omitted `<RefDirection>`
+keeps the deterministic orthogonal basis, while a present but damaged
+`<Position>`, `<Axis>`, or `<RefDirection>` (empty, malformed, non-finite,
+zero/degenerate, or parallel to `<Axis>`) is never collapsed to absence or
+replaced with a silent fallback orientation; it leaves the occurrence placement
+unresolved and reports `step/product.nauo-placement-unresolved` naming the
+occurrence, placement `uid`, and field without altering sibling occurrences.
 The codec does not discover a same-stem XML
 file or infer an association from `FILE_NAME`, filename suffix, XML prefix,
 `Uos`, XML `uid`, XML `Id`, text value, or serialization order. A caller that
 composes separate documents outside a package must provide the explicit
 resource binding, the declared XML schema edition, an identity map for the
 domain fields it chooses to connect, and a conflict policy.
+
+CADIR decision (writer): `StepCodec` also exposes two separate AP242 XML
+write targets — `step:ap242-bo-model-xml` (ISO/TS 10303-3001 BO-Model XML)
+and `step:ap242-domain-model-xml` (ISO/TS 10303-4442 Domain Model XML) —
+configured through `StepWriteOptions::xml` (`StepXmlWriteOptions`). By default
+each target writes a deterministic ZIP package containing `stpa.ini` (declaring
+the root XML member under `[root files] Names`), the root `<Uos>` XML document
+(`Header` elements in schema sequence order followed by
+`DataContainer xsi:type="n0:AP242DataContainer"`), and one linked Part 21 `.stp`
+member per shared leaf part definition that carries geometry bodies. Setting
+`standalone_xml` returns only the root XML bytes and reports
+`step/container.reference-unresolved` for each unbundled external Part 21
+member.
+
+The XML schema version (`Ap242XmlSchemaVersion`, defaulting to
+`10303-3001-ed-2` for BO-Model and `10303-4442-ed-5` for Domain Model, or
+preserving a matching source `xml_schema_version`), the application protocol
+edition (`application_protocol_edition`), and the linked Part 21 member schema
+edition (`part21_schema`, preserving each part's writable source Part 21 dialect
+or defaulting to `step:ap242-e3`) are kept strictly independent; requesting an
+XML schema version from the opposite model family is rejected. In BO-Model XML,
+`DigitalFile` links use `Locations/ExternalItem` and Domain Model semantic PMI
+is omitted with an explicit `step/pmi.annotation-not-written` loss per
+annotation. In Domain Model XML, `DigitalFile` links use
+`FileLocations/FileLocationIdentification`, and the selected semantic PMI
+subset (`DiameterSize`, `PositionTolerance`, `Datum` / `DatumFeature`, and
+`DatumSystem` with ordered precedence ranks) is anchored to the exact emitted
+Part 21 `#id` entity label via an explicit file-qualified
+`ExternalElementReference` (`<ExternalFile uidRef="..."/>` plus
+`<EntityLabel>`). Unsupported PMI definitions, missing targets, or reduced
+fields/modifiers report `step/pmi.annotation-not-written`,
+`step/pmi.annotation-reduced`, or `step/container.reference-unresolved`.
+Because every cross-file reference carries an explicit file qualifier, removing
+a linked Part 21 member keeps the assembly placements and reports an unresolved
+link without ever falling back to a different member sharing the same local
+face identifier.
 
 CADIR decision: a source holds one Part 21 exchange in one of three forms. The
 first form that the source has applies:
@@ -870,7 +974,9 @@ supplies no attribute.
 effective length of at most 256 characters. A non-empty `FILE_NAME` timestamp
 uses the complete extended calendar-date and time-of-day form
 `YYYY-MM-DDTHH:MM:SS`, with an optional fractional second and an optional `Z`
-or signed `HH:MM` time-zone offset. Each `FILE_SCHEMA` identifier has an
+or signed `HH:MM` time-zone offset. A second is `00` through `59`. Hour `24`
+is valid only when the minute and the second are `00`, and a fractional
+second on that hour is valid only when every fraction digit is `0`. Each `FILE_SCHEMA` identifier has an
 effective length of at most 1024 characters. Its schema name is an EXPRESS
 `simple_id`: an ASCII letter followed by ASCII letters, digits, or underscores.
 ASCII lowercase schema-name letters are converted to uppercase for schema
@@ -1018,6 +1124,18 @@ an anchor value is circular when the anchor that it names leads back to the
 anchor that holds it; each such reference is `$`, and the other parts of the
 values stay. Resource references in tag values use the same recursive resolution
 rules as anchor values.
+
+CADIR decision: an ANCHOR name on a DATA entity is an external persistent
+identifier. CADIR has no member for a set of these identifiers with their
+scheme. The reader reports `step/metadata.anchor-name-not-transferred` once
+per target entity kind, with the number of names and the first five names in
+ANCHOR order. Separate names on the same entity count separately. A complex
+entity has one kind formed from its partial entity names. The rule applies to
+typed and opaque targets; each anchor name counts once. Resource forwarding
+and literal-valued anchors keep their reference and value treatment. A STEP
+to STEP conversion carries this loss in its decode report. `UUID_ATTRIBUTE`,
+`V4_UUID_ATTRIBUTE`, `V5_UUID_ATTRIBUTE`, and `ID_ATTRIBUTE` keep their named
+opaque record treatment.
 
 CADIR decision: after ANCHOR values and local REFERENCE occurrences resolve,
 the reader salvages a single-partial record only when its entity name is in the
@@ -1504,10 +1622,12 @@ not STEP unit ownership. It does not identify or select a unit occurrence,
 and entity-id or source order never selects the scale. When the exchange states no
 `LENGTH_UNIT` in any context or unscoped record, unscoped coordinates remain
 unscaled with an assumed `millimeter` default (`factor_to_mm: 1.0`), and the
-reader reports a `geometry.document-length-unit-assumed` warning. An exchange
-whose DATA sections hold no instance states no length and no angle, so the
-reader reports neither this warning nor
-`geometry.document-angle-unit-unresolved` for it. When at least
+reader reports a `geometry.document-length-unit-assumed` warning. When the
+exchange states no `PLANE_ANGLE_UNIT` in any context or unscoped record, angles
+remain unscaled with an assumed radian default, and the reader reports a
+`geometry.document-angle-unit-assumed` warning. An exchange whose DATA sections
+hold no instance states no length and no angle, so the reader reports neither
+warning nor `geometry.document-angle-unit-unresolved` for it. When at least
 one declared or unscoped `LENGTH_UNIT` fails to resolve or contexts state
 conflicting length scales, unscoped values remain unscaled (`millimeter`
 default, `factor_to_mm: 1.0`) and the reader reports a
@@ -1800,7 +1920,8 @@ basis curve. Trim selects are parameter values, Cartesian points, or both.
 `master_representation` has the type `trimming_preference`, which states the
 preferred way of trimming where the trimming is multiply defined. A trim that
 states one form is therefore defined by that form under each value of the
-attribute. CADIR decision: `decode.warning` names a stated preference for an
+attribute. Only `.CARTESIAN.` prefers a Cartesian select; `.PARAMETER.`,
+`.UNSPECIFIED.`, and an absent value prefer a parameter select. CADIR decision: `decode.warning` names a stated preference for an
 absent form. A preferred form that gives no parameter of the basis leaves the
 trim to the other form, and an absent `master_representation` is read as
 `UNSPECIFIED`; `geometry.trim-selector-assumed` reports both. A trimmed curve in a
@@ -1838,6 +1959,16 @@ fundamental domain and stores the positive directed sweep to the end witness.
 The sweep is not greater than one period. An edge has no parameter interval
 when either endpoint cannot be inverted on the carrier or the witnesses do not
 define such an interval.
+CADIR decision: an endpoint vertex can lie off a line or conic carrier by more
+than the largest of `Tolerances.linear`, the tolerances of the edge and its
+vertices, and the fit tolerance of the carrier. The vertex keeps its position,
+and the edge takes the interval between the carrier parameters of its two
+vertices. A vertex on the axis of a circle or an ellipse has no such parameter,
+and its edge has no interval. The `tolerance` of the edge becomes the sum of
+`Tolerances.linear` and the largest distance of a vertex from the carrier, and
+`geometry.edge-vertex-off-carrier` reports the distance. This `tolerance` has
+`derived` exactness, because the file does not state it. A larger uncertainty
+of the representation context replaces it, and the replacement has no mark.
 
 Bounded-surface boundaries use `BOUNDARY_CURVE` or a degenerate pcurve. A
 `BOUNDARY_CURVE` is a closed composite curve on its bounded surface. Its
@@ -2147,7 +2278,11 @@ derived body lies in model coordinates. A primitive feature's frame is the
 composed placement. A swept-area feature keeps its profile, direction, and
 axis as stated, and its `Feature.placement` is the orientation frame. A
 representation that lists two or more such placements composes no frame, and
-the decode reports `csg.plant-orientation-ambiguous`.
+the decode reports `csg.plant-orientation-ambiguous`. A placement named
+`plant item orientation` that does not resolve composes no frame either, and
+the decode reports `csg.plant-orientation-unresolved`. An item listed by two
+representations with different frames keeps its own placement, and the decode
+reports `csg.plant-orientation-ambiguous`.
 
 CADIR decision: every CSG primitive, swept-area solid, and Boolean result is
 one design feature (CADIR v11 §6.3 and §6.5). The features of a product
@@ -2374,6 +2509,15 @@ each bound lies on one circle of latitude of some axis through the center, no
 bound has a pcurve, and none of the circles has the sphere's axis. A bound then
 goes round the sphere, and its direction states which side of the circle the
 face covers.
+
+CADIR decision: a circle revolved about its diameter is written as a
+`SPHERICAL_SURFACE`. Its axis is the axis of the first bound that is one full
+circle. Where no bound is one, the axis passes through an opening of the face:
+one bound at least goes round it once, and no bound meets it. A bound at one
+vertex states no opening. A face for which neither gives an axis keeps the
+revolution, with a loss. A pcurve of such a face uses the revolution's chart:
+the writer omits it with `pcurve.on-revolved-sphere`, and the face boundary
+stays exact through the 3D edge curves.
 
 An `ADVANCED_FACE` in an advanced BREP retains the nonempty `FACE.bounds`
 cardinality. A whole spherical face can have a `VERTEX_LOOP` at a pole. A
@@ -3301,8 +3445,9 @@ representation may list a supported triangulated item directly or through a
 tessellated geometric set. A product-linked shape representation supplies a
 declaration. CADIR seeds the product-linked representation set from
 `SHAPE_DEFINITION_REPRESENTATION` whose definition is a
-`PRODUCT_DEFINITION_SHAPE`, then follows the undirected endpoint graph of
-`SHAPE_REPRESENTATION_RELATIONSHIP` records. A plain
+`PRODUCT_DEFINITION_SHAPE`, then follows the undirected endpoint graph of untransformed
+`SHAPE_REPRESENTATION_RELATIONSHIP` records (`REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`
+links are excluded, consistent with product ownership resolution). A plain
 `REPRESENTATION_RELATIONSHIP` does not extend this set. This remains true when
 its endpoints are shape representations, because the generic relationship
 does not assign product ownership. A complex typed instance uses the endpoint
@@ -3366,9 +3511,11 @@ set in that state belongs to no presentation.
 CADIR placement admission requires the location reference to resolve to an
 `AXIS2_PLACEMENT_3D` whose location is a valid three-dimensional point. A
 missing slot, wrong entity type, or invalid placement location is unresolved.
-In that case, the leaf remains in its inherited or source coordinate frame, the
-repositioned wrapper remains native data, and
-`tessellation.placement-unresolved` is recorded. The decoder never substitutes
+In that case, the leaf remains in its inherited or source coordinate frame
+(an unresolved inner repositioning does not apply an outer placement alone; a
+valid inner placement remains valid for its own occurrence), the repositioned
+wrapper remains native data, and `tessellation.placement-unresolved` is
+recorded. The decoder never substitutes
 an identity placement or selects a placement by source order. A Part 21
 reference to an absent local instance is a structural reference error and does
 not reach this decoder decision.
@@ -3746,6 +3893,23 @@ the tolerance. Those of the bounds of a `TOLERANCE_VALUE` are
 dimension, where the bounds agree. Orientations or formats that disagree transfer none
 and report `pmi.orientation-ambiguous` or `pmi.value-format-disagreed`.
 
+On AP242 Edition 2 and Edition 3 targets, a product definition's general
+tolerance rule is written as a `PROPERTY_DEFINITION` named `general tolerance`
+attached to that definition's `PRODUCT_DEFINITION_SHAPE`, associated with a
+matching `GENERAL_PROPERTY` and represented by `COMPOUND_REPRESENTATION_ITEM`
+entries (`linear uniform`, `linear iso 2768`, `linear by decimals`,
+`angular uniform`, and `angular by decimals`). A dimension that inherits the
+rule carries a `DESCRIPTIVE_REPRESENTATION_ITEM('dimensional note','general tolerance')`
+in its `SHAPE_DIMENSION_REPRESENTATION` (and, for `by_decimals` rules, a
+`PROPERTY_DEFINITION` named `general tolerance decimals` holding its lookup
+key), keeping inherited, explicit local-override, and unspecified dimensions
+distinct. On AP242 Edition 1 targets, resolvable general-tolerance dimensions
+are flattened to `PLUS_MINUS_TOLERANCE` with `TOLERANCE_VALUE` and the loss of
+inheritance is reported as `export:general_tolerance.dropped` naming the
+dimension and product definition. Missing tables, unsupported nominal ranges,
+and ambiguous or conflicting definitions fail closed without inventing a
+default.
+
 `GEOMETRIC_TOLERANCE.toleranced_shape_aspect` identifies the tolerance's
 target. An `ALL_AROUND_SHAPE_ASPECT` target specifies all-around scope and
 inherits the four explicit `SHAPE_ASPECT` attributes. This scope is separate
@@ -3828,6 +3992,18 @@ The measure item names distinguish the quantities:
 Names are case-insensitive. Area and volume values use their explicit measure
 units; point coordinates use the representation context's length unit. Derived
 unit factors have total length exponents two for area and three for volume.
+A validation area or volume measure whose explicit or derived unit does not
+resolve is given up (`decode.opaque-record-preserved`) and the quantity is not
+compared.
+For `VOLUME_MEASURE` and `AREA_MEASURE`, `DeclaredMeasure.precision` is half a
+unit in the last stored decimal digit of the real literal token (scaled by the
+measure unit). For `CARTESIAN_POINT` centroids, `DeclaredMeasure.precision` is
+a single per-axis bound, so the reader states it only when all coordinate
+literals share the same decimal precision (scaled by the length unit) and leaves
+it `None` when they differ, because taking the coarsest literal would loosen
+higher-precision axes while taking the finest would overstate coarser ones.
+Precision literals are read from Part 21 lexer tokens so quoted labels,
+whitespace before `(`, and comments cannot interfere.
 Simple instances list inherited attributes in schema order. Complex
 instances place each attribute in its declaring partial. `REPRESENTATION`
 carries items and context; `REPRESENTATION_ITEM` carries the item name;
@@ -3872,33 +4048,68 @@ Each stated count is a separate assertion, including contradictory assertions.
 
 Reader capability: after product structure and PMI decoding, each supported
 count is compared with the records decoded for its target definition. An equal
-count is consumed. A difference emits `assembly.child-count-differs` for children
-or `pmi.count-differs` for PMI, with warning severity, the definition, the count
-type, and both numbers. A difference permits decode to continue. An unresolved
-target or an unreadable, negative, or fractional count keeps the existing opaque
-record loss. Saved views remain outside this comparison: `number of views` and
-counts attached to saved-view records remain opaque. Counts add no CADIR member.
+count is consumed. A `number of children` difference emits
+`assembly.child-count-differs` with error severity and records a
+`DeclaredQuantity::Count` validation measure so `check` fails, naming the
+definition and both numbers. A PMI count difference emits `pmi.count-differs`
+with warning severity. A saved-view `number of views` difference emits
+`drawing.view-count-differs` with warning severity and records a
+`DeclaredQuantity::Count` validation measure so `check` warns without failing.
+An unresolved target or an unreadable, negative, or fractional count keeps the
+existing opaque record loss.
 
 Writer capability: schemas that support validation properties receive
 `number of children` for each emitted assembly definition, including an empty
-assembly. The writer counts the usage occurrences that it emits and writes a
-geometric validation property of the definition shape. AP203 edition 1 omits
-these properties, as it does geometric validation measures. PMI counts remain
-outside the writer capability.
+assembly, `pmi validation property` counts computed from emitted PMI records
+(counting datum features only, excluding datums established solely by datum
+targets), and `number of views` computed from emitted saved views. Source count
+assertions are never copied verbatim to the output. AP203 edition 1 omits these
+properties, as it does geometric validation measures.
+
+AP242 Edition 4 quality-report controls (`reader::validation::quality_reports`)
+resolve `GAP_IN_TRIANGULATED_FACE` criteria,
+`TSDQ_POSITIVE_LENGTH_MEASURE_FOR_GAP_IN_TRIANGULATED_FACE` offset-radius
+parameters (kept separate from the Boolean inspection judgement),
+`TSDQ_LOCATION_OF_EXTREME_VALUE` face/edge-set bindings,
+missing-presentation finding provenance (`AuthorSupplied` vs `LocalRecheck`)
+across graphic-link moves, and criterion/instance summaries with or without
+`A3M_DETAILED_REPORT_REQUEST`. A summary alone establishes no affected edge or
+annotation. Older target schemas report the exact unsupported quality-report
+scope and retain independently usable geometry.
 
 A material property is a `PROPERTY_DEFINITION` named `material property`
 whose definition is a product definition or a `PRODUCT_DEFINITION_SHAPE`.
-Its description names the quantity: `material name` or `density of part`. A
-`PROPERTY_DEFINITION_REPRESENTATION` links it to a representation with one
-item. For `material name` the item is a `DESCRIPTIVE_REPRESENTATION_ITEM`;
+Its description names the quantity: `material name`, `density of part`,
+`mass of part` (`mass`), `centre of mass` (`center of mass`),
+`moments of inertia` (`principal moments of inertia`), or `thermal expansion`
+(`coefficient of thermal expansion`, with optional `;source=<key>;basis=<basis>`). A
+`PROPERTY_DEFINITION_REPRESENTATION` links it to a representation.
+For `material name` the representation holds one `DESCRIPTIVE_REPRESENTATION_ITEM`;
 its description, the text that ISO 10303-41 gives such an item, is the name
-of the part's material. For `density of part` the item is a
-`MEASURE_REPRESENTATION_ITEM` whose value is the density of the part in its
-unit. Either item may be a complex instance. The name is the last attribute
+of the part's material. For `density of part` and `mass of part` it holds one
+`MEASURE_REPRESENTATION_ITEM` whose value is the quantity in its unit
+(mass over length cubed, or mass). Either item may be a complex instance. The name is the last attribute
 of the `DESCRIPTIVE_REPRESENTATION_ITEM` partial in either form. The value and
 unit follow the item name in the `MEASURE_REPRESENTATION_ITEM` partial, and
 where that partial holds none, they are those of the `MEASURE_WITH_UNIT`
-partial. The property name
+partial. For `centre of mass` the representation holds a single
+`CARTESIAN_POINT` scaled by the representation's length unit; multiple points
+stay unread. For `moments of inertia` it holds three
+`MEASURE_REPRESENTATION_ITEM`s in a `mass * length^2` derived unit (normalized
+to `kg.mm2`) and an optional `AXIS2_PLACEMENT_3D` naming the principal axes
+frame. For `thermal expansion` it holds three
+`MEASURE_REPRESENTATION_ITEM`s in reciprocal kelvin (`K^-1`) and a linked
+`REPRESENTATION_RELATIONSHIP` named `applicability interval` carrying kelvin
+(or Celsius) temperature bounds. Missing units, missing environment conditions,
+or incomplete tensors stay unread with `material.property-unread`; absent
+components are never substituted with zero. Distinct material designations
+sharing the same label on separate product definitions keep separate
+`PhysicalMaterial` identities and owners. AP242 editions 1–3 write and read
+all six quantities; AP203 edition 2 and AP214 write `material name` and
+`density of part` and report missing mass, centre-of-mass, inertia/frame, and
+thermal-expansion/condition records with `material.property-not-written`;
+AP203 edition 1 reports missing material property, unit, frame, condition, and
+owner records. The property name
 `material property` and the quantity descriptions are case-insensitive;
 material names compare exactly.
 
@@ -3969,7 +4180,16 @@ any letter case, and another one is a `Native` name.
 A `DATUM_REFERENCE_MODIFIER_WITH_VALUE` states a diameter, a distance or a length
 by its type. CADIR decision: a typed length measure in the place of the
 `LENGTH_MEASURE_WITH_UNIT` states no unit. It is read in the length unit of the
-document and reports `pmi.length-unit-unresolved`. A value of another quantity, or one that is not positive where the
+document and reports `pmi.length-unit-unresolved`. In the Part 21 reader, a
+`LENGTH_MEASURE_WITH_UNIT` or `PLANE_ANGLE_MEASURE_WITH_UNIT` whose unit
+reference is absent or does not resolve keeps the value in the document's length
+or plane-angle unit and reports `pmi.length-unit-unresolved` or
+`pmi.angle-unit-unresolved`, naming whether the unit reference was absent or
+unresolved. (Unit-failure policies by caller: PMI measures fall back to the
+document unit with a loss; geometric validation area/volume measures skip the
+comparison when their explicit or derived unit does not resolve; material
+densities refuse the property with `material.property-unread` when the unit is
+not mass over length cubed.) A value of another quantity, or one that is not positive where the
 arm requires it, transfers no modifier and reports `pmi.datum-modifier-unread`,
 as does a type that AP242 does not name, which is a `Native` modifier without its
 value, and a modifier that is neither an enumerator nor such a record.
@@ -4102,6 +4322,30 @@ it hides some of the contents, `pmi.callout-visibility-mixed` reports it.
 Annotation placeholder occurrences are occurrences of the same model. They draw
 nothing: the visibility of a callout is that of its other contents.
 
+CADIR export decision: when a written presentation depicts a written semantic
+dimension, the writer checks whether explicit text agrees with the resolved
+semantic nominal without inferring any value from strokes or meshes. The
+`DRAUGHTING_MODEL_ITEM_ASSOCIATION` is retained in every case:
+
+- **Consistent explicit text:** If the presentation writes a single numeric
+  `TEXT_LITERAL` whose value (after canonical unit conversion for `mm`, `cm`,
+  `m`, `in`/`"`, `°`/`deg`, or `rad`, with optional compatible `Ø`, `⌀`, `∅`,
+  `R`, `SØ`, `S⌀`, `S∅`, or `SR` prefix) matches the semantic nominal within
+  relative tolerance `1e-9`, no verification loss is reported. Camera,
+  saved-view, and annotation-plane changes leave consistent text clean.
+- **Conflicting explicit text:** If explicit text parses as a single value in a
+  compatible unit and prefix that disagrees with the semantic nominal, the
+  writer never silently blesses it and reports `pmi.presentation-text-conflict`
+  naming both the presentation ID and the dimension ID.
+- **Unchecked presentation:** If the presentation carries no explicit text
+  (stroke-only or mesh-only geometry), if its explicit text was not written for
+  lack of placement, if the dimension states no nominal, if the display is
+  marked negated, or if the text is empty, multi-line, multi-number, non-numeric,
+  carries a mismatched prefix, or uses an unknown or incompatible unit, the
+  writer fails closed and reports `pmi.presentation-unchecked` naming both the
+  presentation ID and the dimension ID without assuming whether the source was
+  edited.
+
 CADIR export decision: the writer writes PMI to the AP242 editions. It writes
 what a document states, so that the file reads back to equal annotations. An
 annotation with no STEP spelling is not written and reports
@@ -4118,8 +4362,37 @@ dimension whose characteristic is only the nearest one reports
 An annotation is written to one product definition: the one that its targets
 name, which for a surface is that of its faces. A datum whose targets name none
 is of the definition of the datum targets that name it, and the zone of a
-tolerance is of that of its aspect. An annotation whose targets name several
-definitions is not written. In a document with several definitions, an
+tolerance is of that of its aspect. An assembly-level requirement whose targets
+lie in different component definitions, or in distinct occurrences of one
+definition, is owned by the assembly `PRODUCT_DEFINITION_SHAPE` when every
+target is occurrence-qualified from that assembly; each target is emitted as a
+`COMPONENT_PATH_SHAPE_ASPECT` (or through a `MULTI_LEVEL_REFERENCE_DESIGNATOR`
+for nested paths) referencing the prototype's `SHAPE_ASPECT`, and no component
+definition acquires a local copy of the requirement. Occurrence binding follows
+the referenced `NEXT_ASSEMBLY_USAGE_OCCURRENCE` identity rather than declaration
+order, so reordering component declarations does not shift a target to another
+instance. A cross-component geometric tolerance whose datum system refers to
+datums in components requires those datums and the toleranced feature to share
+the assembly `PRODUCT_DEFINITION_SHAPE` (occurrence-qualified datums and
+feature); a tolerance whose datum system belongs to a different product
+definition is not written and `pmi.annotation-not-written` reports the
+requirement, target endpoints, and datum-system scope. An annotation whose
+targets directly name several definitions without common occurrence
+qualification is not written and `pmi.annotation-not-written` reports the
+requirement and each conflicting endpoint and definition. When a target
+occurrence is missing or disconnected from the assembly, the writer retains the
+known scope and omits the requirement (or side) with
+`pmi.annotation-not-written` naming the requirement, scope, missing side, and
+missing endpoint/occurrence—never rebinding to a sibling occurrence or
+duplicating the requirement. On read, deleting a referenced occurrence record
+causes the parser to omit the dependent `COMPONENT_PATH_SHAPE_ASPECT` and
+requirement with `record.unreadable` naming the unresolved reference; when the
+usage record is present but not decoded, the reader preserves the unresolved
+occurrence reference as a native path step and reports `pmi.aspect-unresolved`
+naming the aspect, requirement, and missing occurrence. In a schema without
+semantic PMI (AP203, AP214), each cross-component requirement is reported with
+`pmi.annotation-not-written` naming the requirement and each lost endpoint
+without duplicating or rebinding it. In a document with several definitions, an
 annotation whose targets name none is written to the only one with bodies, or
 else to the root, and is reported; a datum target that names none is of the
 definition of its datum. A target with a
@@ -4331,6 +4604,7 @@ An omitted drawing record reports `presentation.drawing-records-omitted`, and an
 - **Sheets and sets:** A sheet exports as a `DRAWING_SHEET_REVISION` whose lower-left corner sits at the origin of a plane context in millimetres and radians. Because `presentation_area` WR1 requires an explicit size, a sheet that neither defines a size nor inherits one from its template is omitted, with its size box placed as an item in the sheet context. A drawing set exports as a `DRAWING_REVISION` of its `DRAWING_DEFINITION`; sets sharing one number and type become revisions of the same definition when their identifiers differ. To satisfy `drawing_sheet_revision_usage` UR1 (unique sheet numbers per set), the first sheet in a set without a number takes the blank number, and any further unnumbered sheet receives a generated number and reports the adjustment.
 - **Views, groups, clips, and templates:** A view exports as a `PRESENTATION_VIEW`. A positioned listing becomes a `MAPPED_ITEM` of the view's map, whereas an unpositioned listing becomes a `REPRESENTATION_RELATIONSHIP` from the sheet to the view. Because STEP has no group, clip, or template entities, views inside a group or clip are placed directly on the sheet at the sum of their listings, and template curves and texts become items of the sheet.
 - **View cameras and curves:** A view records its scale, direction, and shown geometry via a `CAMERA_IMAGE_3D_WITH_SCALE` referencing the `SHAPE_REPRESENTATION` of the product whose coordinates it uses. When that product contains bodies outside the view, the image references an unlinked `SHAPE_REPRESENTATION` containing only the shown bodies so importers do not duplicate the bodies. Views referencing occurrences or paths that contribute no shown items have no camera. The camera z-axis points toward the viewer, the view plane lies at the origin, and both window and image center on the view-frame origin. Because STEP requires a window, front plane, and model point under the view origin, the writer computes a window enclosing the view's shown geometry using untrimmed face and edge carriers; when no model point is provided, it uses the center of the bounding box of the vertices, edge sample points, and any full-face spheres and tori (or the circle box for a detail view), names the camera `origin assumed`, and reports `presentation.drawing-camera-assumed`. A view missing axes, scale, extent, or written shape—or a section view without a plane—is exported without a camera (reporting the omission) and places its curves in sheet units at scale `1`. Views hiding all four hidden-line classes use `CAMERA_MODEL_D3_WITH_HLHSR`, section views with a plane use `CAMERA_MODEL_D3_MULTI_CLIPPING`, and views requiring both use a complex instance; cameras are collected in one `DRAUGHTING_MODEL`. Each curve exports as the sole member of a `GEOMETRIC_CURVE_SET` because `styled_curve` WR1 requires a curve style and documents supply none.
+- **Saved views:** A view that no drawing record lists exports to AP242 as a camera in its own `DRAUGHTING_MODEL`, named by a `MODEL_GEOMETRIC_VIEW`. Draughting-model names are unique; view records retain the source name. The draughting model of an unnamed view has a made-up name, which reads back as the name of the view; `presentation.drawing-reduced` reports it. A default view uses `DEFAULT_MODEL_GEOMETRIC_VIEW` for one product shape; a further default for that shape reports `presentation.drawing-reduced`. Supported targets become mapped shapes or dimension presentations. Unsupported or unwritten targets, source settings, scales, and curves report `presentation.drawing-reduced` for the view. The camera carries parallel or perspective projection, one section plane, and hidden-line removal. View visibility uses `INVISIBILITY`. Computed windows and clipping planes, and absent origins, report `presentation.drawing-camera-assumed`. Views without usable axes or extents, views whose computed camera lengths do not define a finite valid volume, and all views for AP203 or AP214 report `presentation.drawing-records-omitted` with their identities.
 - **Text presentations:** A text presentation on a sheet, view, group, or clip exports as an occurrence placed with an `AXIS2_PLACEMENT_2D` inside that sheet or view, linked via a `DRAUGHTING_MODEL_ITEM_ASSOCIATION` naming the sheet or view; offset presentations use the sum of the two points. Presentations placed at multiple sheet locations or lacking text are omitted. Because `item_identified_representation_usage` UR1 and UR2 forbid duplicate links from one sheet or view to the same item or definition, any second link is omitted and reports `pmi.annotation-reduced`.
 
 `DRAUGHTING_MODEL` carries a presentation model with its set of items and context;
@@ -4378,3 +4652,368 @@ representation in its `CHARACTERIZED_ITEM_WITHIN_REPRESENTATION` partial.
 
 The draughting model and the camera stay opaque where no other rule reads them,
 as the camera of a view on a sheet does.
+
+### Locally refined splines (AP242 E2–E4)
+
+The STEP codec decodes `LOCAL_B_SPLINE`, `LOCALLY_REFINED_SPLINE_CURVE`,
+`LOCALLY_REFINED_SPLINE_SURFACE`, `LOCALLY_REFINED_SPLINE_VOLUME`, and their
+`RATIONAL_LOCALLY_REFINED_SPLINE_*` subtypes (both long names and Part 21 short
+names `LCBSP`, `LRSC`, `LRSS`, `LRSV`, `RLRSC`, `RLRSS`, `RLRSV`, in simple or
+complex instances) into the `step` native `locally_refined_splines` arena.
+
+- Basis scaling factors (`constraints_scaling`: finite, `0 < s <= 1`) and
+  rational weights (`weights_positive`: finite, `w > 0`) are stored, validated,
+  and exported independently alongside 1-based local knot indices,
+  multiplicities (`sum == degree + 2`), parameter domains, spline type,
+  linearity/closed flags, and face/PMI associations.
+- Valid curves and surfaces register neutral carrier identities in
+  `geometry.curves` and `geometry.surfaces` (using an exact tensor-product
+  `NurbsCurve` or `NurbsSurface` when equivalent with uniform basis scaling, or
+  `Unknown` otherwise so non-tensor-product patches keep their true basis
+  structure). Volumes retain all three parameter axes `(u, v, w)` in the native
+  record.
+- Invalid entities or entries (such as a missing scaling factor, a scaling
+  factor outside `(0, 1]`, a non-positive rational weight, or a broken knot
+  reference) are isolated with their entity identifier and field/item position
+  via `geometry.locally-refined-spline-invalid`, leaving valid siblings intact.
+- AP242 Edition 2 and Edition 3 exports regenerate local spline entities from
+  `native.step.locally_refined_splines` with fresh entity numbers. AP242
+  Edition 1, AP203, and AP214 lack these entities: exports emit
+  `geometry.locally-refined-spline-editability-lost` separately from
+  `geometry.locally-refined-spline-shape-deviation`, report
+  `geometry.locally-refined-spline-volume-omitted` for volumes, and refuse
+  export when `StepWriteOptions::refuse_lossy_local_splines` is set.
+- Standalone AP242 validation (`locally_refined_spline_constraints`) checks
+  received Part 21 bytes directly against the declared edition (rejecting local
+  spline entities on Edition 1 and validating constraints independently on
+  Editions 2, 3, and 4 without requiring a source sidecar).
+
+### Manufacturing operation links and task-method graphs
+
+The reader decodes executed/directed manufacturing actions (`ACTION`,
+`EXECUTED_ACTION`, `DIRECTED_ACTION`, `ACTION_ACTUAL`, `ACTION_HAPPENING`),
+explicitly-roled `ACTION_RELATIONSHIP` links, work-instruction documents and
+revisions (`DOCUMENT`, `DOCUMENT_FILE`, `APPLIED_IDENTIFICATION_ASSIGNMENT`
+with role `version`, `ACTION_METHOD_WITH_ASSOCIATED_DOCUMENTS`,
+`ACTION_METHOD_WITH_ASSOCIATED_DOCUMENTS_CONSTRAINED`,
+`APPLIED_DOCUMENT_REFERENCE`), target and responsibility assignments
+(`APPLIED_ACTION_ASSIGNMENT`, `APPLIED_ORGANIZATION_ASSIGNMENT`,
+`APPLIED_PERSON_AND_ORGANIZATION_ASSIGNMENT`), and inspection observations
+(`ACTION_PROPERTY`, `ACTION_PROPERTY_REPRESENTATION`) into the `step` native
+`manufacturing_operations` arena.
+
+- Every collection is sorted canonically by logical identity rather than Part
+  21 physical record order. Only relationships with explicit precedence or
+  sequence roles participate in precedence cycle detection; rework, inspection,
+  reference, trace, and generic roles do not imply ordering.
+- Observation identities are scoped by part scope, operation key, and local
+  observation key so identical operation labels or local identifiers in two
+  parts remain distinct.
+- Missing or dangling document references are retained as unresolved stubs and
+  reported via `manufacturing.operation-document-unresolved` identifying the
+  affected operation(s). Cycles in declared precedence edges are reported via
+  `manufacturing.operation-precedence-cycle`.
+- Per-operation document overrides allow updating the document revision for one
+  operation without mutating the shared `ACTION_METHOD` or sibling operations;
+  export emits distinct `ACTION_METHOD_WITH_ASSOCIATED_DOCUMENTS` records when
+  effective document sets diverge so reopening without source preserves each
+  binding independently.
+- AP242 Edition 4 task-method graphs (`TASK_METHOD`, `TASK_METHOD_VERSION`,
+  `TASK_INVOCATION`, `TASK_ELEMENT`, `TASK_ELEMENT_SEQUENCE`, `DECISION_POINT`,
+  `LOOPING_ELEMENT`, `EXIT_LOOP`, `CONCURRENT_TASK_ELEMENT`,
+  `SIMULTANEOUS_TASK_ELEMENT`, and explicit element/version relationships) are
+  stored separately in the `step` native `task_method_graphs` arena. Legal
+  loops never create precedence cycles or extra invocations, concurrent element
+  members acquire no precedence edges, and incomplete links (missing
+  `EXIT_LOOP` or missing/unresolved `TASK_METHOD_VERSION`) are reported via
+  `manufacturing.task-method-link-incomplete`.
+- On target bindings lacking these associations or Edition 4 task-method
+  entities, the exporter distinguishes a retained opaque method from a usable
+  graph, reports `manufacturing.operation-association-unavailable`,
+  `manufacturing.task-method-graph-unavailable`, and
+  `manufacturing.task-method-flattened`, and refuses export when
+  `StepWriteOptions::manufacturing_links_policy` is set to
+  `ManufacturingLinksExportPolicy::RefuseLossy`.
+- Standalone AP242 validation registers `manufacturing_operation_links` and
+  `task_method_graph_constraints` to validate received Part 21 bytes directly
+  against the declared edition without a source sidecar.
+
+### Design recipes separate from evaluated shapes
+
+The reader decodes authored AP242 design recipes (`PROCEDURAL_SHAPE_REPRESENTATION`,
+`PROCEDURAL_SHAPE_REPRESENTATION_SEQUENCE`, `VARIATIONAL_REPRESENTATION`,
+`VARIATIONAL_CURRENT_REPRESENTATION_RELATIONSHIP`,
+`EXPLICIT_PROCEDURAL_SHAPE_REPRESENTATION_RELATIONSHIP`, `EXPLICIT_CONSTRAINT`
+and its geometric subtypes, `MEASURE_REPRESENTATION_ITEM` parameters with units,
+`DESCRIPTIVE_REPRESENTATION_ITEM` recipe metadata and expressions, and linked
+PMI targets) into the `step` native `design_recipes` arena.
+
+- Authored recipe steps, parameters, expressions, and constraint roles
+  (`constrained_elements` versus `reference_elements`) remain separate from
+  evaluated or baked shape representations.
+- Logical operation sequence order comes from
+  `PROCEDURAL_SHAPE_REPRESENTATION_SEQUENCE.elements` rather than Part 21
+  physical record order. Collections sort canonically by logical identity.
+- Expressions use a pure unit-aware arithmetic subset. Unsupported expressions
+  stay inert with their verbatim source text and report
+  `design-recipe.unsupported-expression-inert`. Dependency cycles report
+  `design-recipe.expression-cycle` and missing parameter or element
+  dependencies report `design-recipe.missing-dependency`.
+- Editing a driving parameter bumps the recipe revision, re-evaluates
+  dependent safe expressions independently, and marks any mismatched current
+  evaluated shape as stale (`design-recipe.stale-evaluated-shape`) until a
+  matching caller-supplied replacement shape is paired.
+- Missing or removed operation references report
+  `design-recipe.missing-operation-ref`, and any PMI tolerance attached to a
+  removed operation reports `design-recipe.broken-pmi-attachment`. Retained
+  evaluated shapes do not suppress these losses.
+- Retained opaque records remain separate from editable recipe data and report
+  `design-recipe.opaque-recovery`. Alternate results, linked feature
+  definitions, suppression states, occurrence scopes, and cross-part scopes are
+  preserved across round trip.
+- On target schemas that lack these AP242 entities (`AP203` and `AP214`), the
+  writer omits illegal entities and reports `design-recipe.schema-unavailable`.
+  Decoding design-recipe entities declared under a schema that lacks them
+  reports `design-recipe.schema-mismatch`.
+  `StepWriteOptions::design_recipe_policy` set to
+  `DesignRecipeExportPolicy::RefuseLossy` refuses export when any design-recipe
+  loss would occur.
+- Standalone AP242 validation registers `design_recipe_separation` to validate
+  received Part 21 bytes directly against the declared edition without a source
+  sidecar.
+
+### Configuration control, effectivity, and governance links
+
+The reader decodes AP242 product revisions, configuration items/designs,
+serial-numbered effectivities, occurrence transforms, revision-scoped bore
+tolerances, document and executed-inspection bindings, scoped security
+classifications, delivery manifests and `SIGNATURE;` byte ranges, interface
+connector version graphs, person qualification assignments, scoped approvals,
+and risk consequences into the `step` native `configuration_control` arena.
+
+- Product, version, view, configuration, occurrence, and physical item
+  identities remain strictly distinct. Supplied release statuses are carried
+  verbatim without fabricating approvals.
+- Explicit serial-number resolution picks a single revision when exactly one
+  effectivity interval matches, preserves every definition when no selection is
+  made, and reports `configuration.effectivity-ambiguous` or
+  `configuration.missing-target` on overlapping intervals, removed effectivity
+  references, or unknown revision targets without silently choosing the latest
+  revision.
+- Occurrence-scoped edits update only the target occurrence transform without
+  moving siblings or reassigning revision-bound documents, inspections, or
+  approvals.
+- Security classifications preserve occurrence-specific versus product-wide
+  scopes and keep omitted responsible roles visible via
+  `configuration.missing-responsible-role` (and scope narrowing via
+  `configuration.scope-lost`).
+- Delivery package verification checks only caller-supplied member bytes,
+  retains expected digests when files change or go missing
+  (`configuration.delivery-unverified`), preserves source `SIGNATURE;` byte
+  ranges, and keeps caller trust verdicts `indeterminate` rather than marking
+  edited derivatives verified.
+- Interface connector `design`, `planned`, and `realized` versions validate
+  directed links and the same-product constraint even under identical port
+  labels and positions (`configuration.interface-product-mismatch`).
+- E4 qualification assignments stay separate from signers and report exchanged
+  or dangling person links (`configuration.qualification-changed`,
+  `configuration.missing-target`) without matching by display label.
+- Approval assignments preserve role, decision, actor, date, and exact target
+  action, flagging `ACTION_METHOD` substituted for `EXECUTED_ACTION` via
+  `configuration.approval-wrong-target-type`.
+- Risk consequences preserve formation-specific versus product-wide scopes,
+  keep derived dispositions `pending`, and never widen scope when an owner is
+  dropped (`configuration.risk-scope-violation`,
+  `configuration.missing-responsible-role`).
+- Exporting earlier targets that lack applied configuration assignments or E4
+  governance links emits `configuration.schema-unavailable`, decoding them
+  under an earlier declared schema emits `configuration.schema-mismatch`, and
+  `StepWriteOptions::configuration_control_policy` set to
+  `ConfigurationControlExportPolicy::RefuseLossy` refuses lossy export.
+- Standalone AP242 validation registers
+  `configuration_control_and_effectivity` to validate received Part 21 bytes
+  directly against the declared edition without a source sidecar.
+
+### Assembly constraints, kinematic joint frames, and motion
+
+The reader decodes AP242 assembly mating constraints
+(`ASSEMBLY_GEOMETRIC_CONSTRAINT`,
+`SURFACE_DISTANCE_ASSEMBLY_CONSTRAINT_WITH_DIMENSION`,
+`PARALLEL_ASSEMBLY_CONSTRAINT`, `PERPENDICULAR_ASSEMBLY_CONSTRAINT`,
+`COAXIAL_ASSEMBLY_CONSTRAINT`, `INCIDENCE_ASSEMBLY_CONSTRAINT`,
+`ANGLE_ASSEMBLY_CONSTRAINT_WITH_DIMENSION`,
+`FIXED_CONSTITUENT_ASSEMBLY_CONSTRAINT`), kinematic structures and links
+(`KINEMATIC_LINK`, `KINEMATIC_JOINT`, `REVOLUTE_PAIR*`, `PRISMATIC_PAIR*`,
+`CYLINDRICAL_PAIR*`, `SPHERICAL_PAIR*`, `PLANAR_PAIR*`, `UNIVERSAL_PAIR*`,
+`SCREW_PAIR*`, `GEAR_PAIR*`, `RACK_AND_PINION_PAIR*`,
+`LOW_ORDER_KINEMATIC_PAIR_WITH_MOTION_COUPLING`, `HIGH_ORDER_KINEMATIC_PAIR`,
+`FULLY_CONSTRAINED_PAIR`, `KINEMATIC_LOOP`), named/sampled poses
+(`MECHANISM_STATE_REPRESENTATION`), and time-indexed motion trajectories
+(`LINK_MOTION_RELATIONSHIP`, `INTERPOLATED_CONFIGURATION_SEQUENCE`) into the
+`step` native `kinematics` arena (populated only when material kinematic,
+constraint, pose, motion, or actuation entities are present).
+
+- Every collection is sorted canonically by logical identity rather than Part
+  21 or XML physical record order. No general constraint solver is required.
+- Joint attachment frames (`pair_placement_in_first_link`,
+  `pair_placement_in_second_link`), positive sense, explicit units (degrees,
+  radians, mm, m, inches), travel limits, couplings, contact geometry, and
+  closed loops are preserved alongside reference configuration values kept
+  strictly separate from sampled/named poses.
+- Editing an occurrence placement preserves joint definitions and sampled poses
+  separately. Missing joint endpoints (`kinematics.missing-endpoint`), unknown
+  or incompatible units (`kinematics.unknown-unit`), and unsupported couplings
+  (`kinematics.unsupported-coupling`) report the exact affected path and
+  restriction while keeping unambiguous static occurrence placements usable.
+- ISO 10303-4442 Domain Model XML actuation validation distinguishes
+  `Dm1To2` (`Name` optional on `ActuatedPair`), `Dm3To4` (`Name` required
+  before axis elements), and `Dm5` (`ActuatedDirection` with
+  `ActuationAlongOrAroundAxis`, `Direction`, `Name`), rejects invalid axes such
+  as `Ux` in all families, keeps `Absent` distinct from explicit `unactuated`,
+  never infers axes from record order, and flags rotation/translation swaps via
+  `kinematics.actuation-semantic-mismatch` even when XML schema validation
+  passes.
+- Additional loss codes cover `kinematics.unsupported-actuation`,
+  `kinematics.motion-unrepresentable`, `kinematics.loop-unresolved`,
+  `kinematics.constraint-incomplete`, `kinematics.schema-unavailable`, and
+  `kinematics.schema-mismatch`.
+- Exporting kinematics to older targets lacking AP242 kinematics (`AP203`,
+  `AP214`) emits `kinematics.schema-unavailable` naming every unrepresentable
+  link; `StepWriteOptions::kinematics_policy` set to
+  `KinematicsExportPolicy::RefuseLossy` refuses any lossy export.
+- Standalone AP242 validation registers `kinematic_and_assembly_constraints` to
+  validate received Part 21 bytes directly against declared AP242 editions
+  without a source sidecar.
+
+### Electrical wire harness exchange
+
+The reader decodes AP242 electrical wire harness structures (reused connector
+definitions and placed occurrences with local frames and occurrence paths,
+per-occurrence contact/pin instances, physical route nodes and segments such as
+shared trunks and straight branches, ordered wire route sequences, separately
+stored supplied cut lengths, and groupings for bundles, harness assemblies,
+sleeves, protections, clamps, and clips) into the `step` native `harness` arena
+(populated only when explicit harness entities or `cadmpeg.harness.v1:`
+metadata items are present).
+
+- Every collection is sorted canonically by logical identity while preserving
+  each wire's ordered `route_segment_ids` traversal sequence and duplicate
+  contact local IDs so ambiguity can be diagnosed explicitly.
+- Reordering connector occurrences leaves all wire endpoint associations and
+  canonical decode results intact.
+- Moving a wire branch endpoint along its last straight segment updates the
+  segment geometry and computed geometric route length while preserving the
+  separately stored supplied cut length (`supplied_cut_length_mm`) without
+  overwriting or conflating the two values. Valid positive slack is preserved;
+  a supplied cut length shorter than the computed route length emits
+  `harness.route-cut-length-diverged`.
+- Missing contact/pin endpoints emit `harness.unresolved-pin` and duplicate
+  contact local IDs emit `harness.duplicate-pin-id`, naming the exact affected
+  wire and endpoint while leaving unaffected wires resolved and usable.
+- Additional loss codes cover `harness.segment-missing`,
+  `harness.grouping-unrepresentable`, `harness.mapping-unsupported`,
+  `harness.schema-unavailable`, and `harness.schema-mismatch`.
+- Physical geometry, wire list, connectivity, and grouping are compared
+  independently so changes in one dimension do not mask equality or edits in
+  another.
+- A standalone AP242 Domain Model XML harness profile (`harness_xml.rs`)
+  explicitly declares and validates the ISO/TS 10303-4442 schema version
+  independently of the Part 21 profile.
+- Exporting harness records to older targets lacking AP242 harness support
+  (`AP203`, `AP214`) emits `harness.schema-unavailable` and
+  `harness.mapping-unsupported` notes naming every affected wire and route
+  segment; `StepWriteOptions::harness_policy` set to
+  `HarnessExportPolicy::RefuseLossy` refuses any lossy export.
+- Standalone AP242 validation registers `electrical_wire_harness` to validate
+  received Part 21 bytes directly against declared AP242 editions without a
+  source sidecar.
+
+### Additive manufacturing build layout exchange
+
+The reader decodes AP242 Edition 3/4 additive manufacturing build layouts
+(design product definitions with distinct exact B-rep and tessellated shape
+carriers, build platforms and support structures typed explicitly as
+`process_resource`, build placements carrying build-space transforms, explicit
+orientations, and source revisions, and separate process metadata) into the
+`step` native `additive_manufacturing` arena (populated only when explicit
+`ADDITIVE_MANUFACTURING_*` entities or `cadmpeg.additive.v1:` metadata items
+are present).
+
+- Every collection is sorted canonically by logical identity while preserving
+  duplicate placement, support, and product identifiers so ambiguity is
+  diagnosed explicitly.
+- Build platforms and support structures are strictly separated from the
+  delivered product assembly and counted separately from product instances.
+  The downstream delivered-product BOM never includes a build plate or support
+  structure as a purchased or delivered component, even when a placement target
+  is removed or a support reference becomes ambiguous.
+- Moving a build placement updates only that placement's build-space transform
+  while preserving its explicit orientation, source revision, support
+  association, sibling placements, and shared product definition.
+- Design links, process metadata, exact shape carriers, and tessellated shape
+  carriers remain distinct across round-trip; conflating exact and tessellated
+  carriers emits `additive.shape-role-conflated`.
+- Missing placement targets emit `additive.missing-placement-target` and
+  missing, ambiguous, or duplicate support references emit
+  `additive.ambiguous-support-target`, naming the exact affected build object
+  (for example `placement:B` or `support:S1`).
+- AP242 Edition 3 and Edition 4 legally carry `ADDITIVE_MANUFACTURING_SETUP`,
+  `ADDITIVE_MANUFACTURING_SETUP_RELATIONSHIP`,
+  `ADDITIVE_MANUFACTURING_BUILD_PLATE_RELATIONSHIP`,
+  `ADDITIVE_MANUFACTURING_SETUP_WORKPIECE_RELATIONSHIP`,
+  `ADDITIVE_MANUFACTURING_SUPPORT_STRUCTURE_GEOMETRY_RELATIONSHIP`, and
+  `ADDITIVE_MANUFACTURING_FEATURE`. Earlier declared schemas (`AP203`, `AP214`,
+  `AP242-E1`, `AP242-E2`) do not define those entities and emit
+  `additive.schema-mismatch` on read.
+- Exporting additive build layouts to targets lacking AP242 Edition 3/4
+  additive setup support emits `additive.schema-unavailable` and
+  `additive.setup-reduced` notes naming the reduced build setup objects;
+  `StepWriteOptions::additive_manufacturing_policy` set to
+  `AdditiveManufacturingExportPolicy::RefuseLossy` refuses any lossy export.
+- Standalone AP242 validation registers `additive_manufacturing_build_setup`
+  to validate received Part 21 bytes directly across AP242 `E1`..`E4` editions
+  without a source sidecar.
+
+### Composite laminate stack and E4 instructions
+
+Alongside the `product.composite-omitted` withholding that keeps plies, cores,
+stock definitions, laminate tables, and sequences out of assembly
+`ProductDefinition` and `Occurrence` counts (while preserving any real
+mechanical part named `ply`), the reader decodes structured laminate definitions
+into the `step` native `laminate` arena when composite layup entities, AP242
+Edition 4 composite instructions, or `cadmpeg.laminate.v1:` metadata items are
+present.
+
+- Every collection is canonicalized by explicit sequence order and logical
+  identity rather than Part 21 `#id` numbering so reordering source records has
+  no effect.
+- Swapping middle plies preserves total nominal thickness and keeps the signed
+  orientation sequence and local material orientation frame distinct across
+  export and re-read without the original STEP source.
+- Drop-off zones record active and dropped plies, nominal thickness, boundary,
+  stack direction, material, and support surface links. Missing material or
+  local frame declarations emit `laminate.missing-material` or
+  `laminate.missing-frame` naming the exact affected ply/layer.
+- Processed cores, ply pieces, applied area, material usage, and declared
+  validation properties are checked independently against computed stack totals;
+  disagreements emit `laminate.validation-mismatch`.
+- AP242 Edition 4 distinguishes point (`POINT_ZONE_GIVEN_BY_POINT` /
+  `core_sample`), line (`GUIDE_CURVE`), and area
+  (`FIBRE_ORIENTATION_TOLERANCE_REGION`) composite instructions with separate
+  specification IDs, shapes, assignments, scopes, revisions, and measured
+  extents, transformed cleanly into fixed assembly coordinates under rotated
+  occurrences.
+- Deleting a ply never reassigns or widens its instructions to overlapping plies
+  or the whole panel; missing targets emit `laminate.unresolved-instruction` and
+  missing occurrence placements emit `laminate.unsupported-placement`.
+- Native AP242 Edition 4 composite instruction entities appearing under earlier
+  declared schemas (`AP203`, `AP214`, `AP242-E1`..`E3`) emit
+  `laminate.schema-mismatch`.
+- Exporting laminate stacks or E4 composite instructions to targets that lack
+  native support emits `laminate.schema-unavailable`,
+  `laminate.property-reduced`, and `laminate.instruction-reduced` notes naming
+  every reduced item before any widening; `StepWriteOptions::laminate_policy`
+  set to `LaminateExportPolicy::RefuseLossy` refuses any lossy export.
+- Standalone AP242 validation registers `laminate_stack_and_instructions` to
+  validate received Part 21 bytes directly across AP242 `E1`..`E4` editions
+  without a source sidecar.

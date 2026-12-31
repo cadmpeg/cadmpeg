@@ -11,6 +11,7 @@ use cadmpeg_ir::design::selection::{
     Anchor, OccurrencePath, PathStep, PickContext, PickTarget, Picked, SetSelection, StepRef,
 };
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
@@ -20,7 +21,7 @@ use super::timeline::{container_id, item_feature_id};
 use crate::design::components::paths::LocalOccurrencePaths;
 use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
-use crate::tree::operand_keys::OperandKeys;
+use crate::tree::operand_keys::{KeyMode, KeyedChildren, OperandKeys};
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::entity_header::PIN_TYPE_GUID;
 
@@ -108,13 +109,7 @@ pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote
             (!pins.is_empty()).then(|| format!("{} (pin {})", occurrence.id, list(pins)))
         })
         .collect::<Vec<_>>();
-    if !unframed.is_empty() {
-        losses.push(F3dLossCode::AssemblyOccurrencePinFrameNative.note(format!(
-            "{} nested occurrence(s) are stated grounded because a pin holds each one in place against the whole design, along the occurrence path of the pin's native option; they are not grounded to their parent component, and the grounding states no frame and applies to each placement of the component that holds the occurrence: {}",
-            unframed.len(),
-            unframed.join(", ")
-        )));
-    }
+    losses.extend(F3dLossCode::AssemblyOccurrencePinFrameNative.note_named_list(&unframed, "nested occurrence(s) are stated grounded because a pin holds each one in place against the whole design, along the occurrence path of the pin's native option; they are not grounded to their parent component, and the grounding states no frame and applies to each placement of the component that holds the occurrence"));
     let spans = ir.spanned_definitions_of_scopes();
     for scope in &mut ir.design.scopes {
         let Some(spanned) = spans.get(scope.definition.as_str()) else {
@@ -151,22 +146,12 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
     if stored.is_empty() {
         return pins;
     }
-    let paths = LocalOccurrencePaths::new(
-        &records.design_component_occurrences,
-        &records.xref_references,
+    let targets = Targets::new(
         &ir.model.product_definitions,
         &ir.model.occurrences,
-        &records.design_parameter_scopes,
+        records,
     );
-    let places = Places::new(
-        &ir.model.product_definitions,
-        &ir.model.occurrences,
-        &OperandKeys::new(
-            &records.design_component_occurrences,
-            &records.xref_references,
-            &records.design_parameter_scopes,
-        ),
-    );
+    let places = &targets.places;
     let mut assumed = Vec::new();
     let mut linked = Vec::new();
     let mut read = BTreeSet::<(&str, u64)>::new();
@@ -189,7 +174,7 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
                 .collect::<Vec<_>>();
             let feature_id = item_feature_id(stream, pin.record_index);
             let mut picked = (OccurrencePath(Vec::new()), keys.as_slice());
-            let target = Target::of(&paths, &places, scope, stream, &keys);
+            let target = targets.target(scope, stream, &keys);
             if let Some(target) = target {
                 read.insert((segment(stream), pin.record_index));
                 let state = timeline.item_tail(pin.record_index);
@@ -200,7 +185,7 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
                 if target.linked && !released {
                     linked.push(feature_id.clone());
                 } else if !released {
-                    let nested = places.owners.get(&target.occurrence).copied() != scope;
+                    let nested = places.owner(&target.occurrence) != scope;
                     pins.fixed
                         .entry(target.occurrence)
                         .or_default()
@@ -271,21 +256,82 @@ struct Target<'k> {
     linked: bool,
 }
 
-impl<'k> Target<'k> {
-    fn of(
-        paths: &LocalOccurrencePaths,
-        places: &Places<'_>,
+/// The occurrences that the occurrence keys of a source path name.
+pub(super) struct Targets<'a> {
+    paths: LocalOccurrencePaths,
+    places: Places<'a>,
+    native: KeyedChildren<&'a ProductDefinitionId, usize>,
+    by_id: BTreeMap<&'a OccurrenceId, &'a Occurrence>,
+}
+
+impl<'a> Targets<'a> {
+    pub(super) fn new(
+        definitions: &'a [ProductDefinition],
+        occurrences: &'a [Occurrence],
+        records: &Records,
+    ) -> Self {
+        let keys = OperandKeys::new(
+            &records.design_component_occurrences,
+            &records.xref_references,
+            &records.design_parameter_scopes,
+        )
+        .among(occurrences);
+        let places = Places::new(definitions, occurrences, &keys);
+        let native = keys.index_with(
+            KeyMode::NativeOnly,
+            occurrences
+                .iter()
+                .enumerate()
+                .filter_map(|(at, child)| Some((places.owner(&child.id)?, at, child))),
+        );
+        Self {
+            paths: LocalOccurrencePaths::new(
+                &records.design_component_occurrences,
+                &records.xref_references,
+                definitions,
+                occurrences,
+                &records.design_parameter_scopes,
+            ),
+            places,
+            native,
+            by_id: occurrences
+                .iter()
+                .map(|occurrence| (&occurrence.id, occurrence))
+                .collect(),
+        }
+    }
+
+    /// The path from `component` through `keys`. The keys inside a linked
+    /// design that name no keyed occurrence there are native steps.
+    pub(super) fn path(
+        &self,
+        component: &ProductDefinitionId,
+        stream: &str,
+        keys: &[String],
+    ) -> Option<OccurrencePath> {
+        let target = self.target(Some(component), stream, keys)?;
+        native_steps(target.path?, target.below)
+    }
+
+    fn target<'k>(
+        &self,
         scope: Option<&ProductDefinitionId>,
         stream: &str,
         keys: &'k [String],
-    ) -> Option<Self> {
+    ) -> Option<Target<'k>> {
+        let Self {
+            paths,
+            places,
+            native,
+            by_id,
+        } = self;
         let (start, consumed) = paths.resolve(stream, keys)?;
-        let start = places
-            .occurrences
-            .iter()
-            .find(|occurrence| occurrence.id == start)?;
+        let start = *by_id.get(&start)?;
         let (_, rest) = keys.split_at(consumed);
-        let named = places.below(start, rest);
+        let (named, ambiguous) = places.below_in(native, start, rest);
+        if ambiguous.is_some() {
+            return None;
+        }
         let mut occurrence = start;
         let mut path = scope.and_then(|scope| places.path(&start.id, scope));
         let mut linked = false;
@@ -305,7 +351,7 @@ impl<'k> Target<'k> {
         if !below.is_empty() {
             linked |= !paths.refuses_residual_keys(stream, &occurrence.id, true);
         }
-        (linked || below.is_empty()).then(|| Self {
+        (linked || below.is_empty()).then(|| Target {
             occurrence: occurrence.id.clone(),
             path,
             below,
@@ -314,11 +360,16 @@ impl<'k> Target<'k> {
     }
 }
 
-fn selection(mut path: OccurrencePath, below: &[String]) -> Option<NativeOption> {
+fn native_steps(mut path: OccurrencePath, below: &[String]) -> Option<OccurrencePath> {
     for key in below {
         path.0
             .push(PathStep::new(StepRef::Native(native_name([key.as_str()])?)));
     }
+    Some(path)
+}
+
+fn selection(path: OccurrencePath, below: &[String]) -> Option<NativeOption> {
+    let path = native_steps(path, below)?;
     SetSelection::named(
         Anchor::Input,
         vec![Picked {

@@ -7,8 +7,8 @@ use super::{
 };
 use crate::math::Vector3;
 use crate::scalar::PositiveReal;
+use crate::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
 use crate::transform::Transform;
-use crate::units::{FinitePoint3, FiniteVector3, UnitVector3};
 
 /// The part of a mesh that a transform cannot place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

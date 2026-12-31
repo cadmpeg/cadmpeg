@@ -796,6 +796,22 @@ fn the_input_state_of_a_feature_leaves_out_the_stateless_ones() {
     assert_eq!(inputs(true, &start), [a]);
 }
 
+/// `docs/formats/sldprt.md`: a hole takes no face of an input state that no configuration stores.
+#[test]
+fn a_feature_after_one_without_a_stored_state_has_no_input_state() {
+    let timeline = mint::<ContainerId>("sldprt:model:container#timeline");
+    let features = ["a", "b", "c"].map(|key| feature(key, dome(&[1])));
+    let stored = Evaluation::new(
+        mint::<EvaluationId>("sldprt:model:evaluation#stored"),
+        mint::<ProductDefinitionId>("sldprt:model:product-definition#root"),
+        Evaluated::State(Position::After(Member::Feature(features[0].id.clone()))),
+        EvaluationStatus::Current,
+    );
+    let unstored = super::super::unstored_inputs(&timeline, &features, std::iter::once(&stored));
+    let [first, _, third] = &features;
+    assert_eq!(unstored.collect::<Vec<_>>(), [&first.id, &third.id]);
+}
+
 fn configuration_state(
     configuration: &ConfigurationId,
     feature: &Feature,
@@ -826,8 +842,8 @@ fn configuration_state(
 
 fn larger_cube() -> HeldState {
     use cadmpeg_ir::geometry::analytic::LineCurve;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{EdgeCarrier, Point};
-    use cadmpeg_ir::units::FinitePoint3;
 
     let mut state = cube(&FACES);
     let doubled = |point: Point3| {
@@ -1256,6 +1272,67 @@ fn break_corner_with_two_shared_edges_does_not_join() {
     assert!(resolved(&operation, &state).is_none());
 }
 
+#[test]
+fn break_corner_with_four_face_lists_uses_end_faces_to_disambiguate() {
+    let operation = break_corner_operation("chamfer", &picks(&[3, 2, 4, 5]));
+    let mut state = cube(&[
+        ("front", 3),
+        ("back", 3),
+        ("top", 2),
+        ("left", 4),
+        ("right", 5),
+        ("bottom", 6),
+    ]);
+    let face_of_loop: std::collections::HashMap<_, _> = state
+        .records
+        .loops
+        .iter()
+        .map(|l| (&l.id, &l.face))
+        .collect();
+    let mut beside = std::collections::HashMap::<_, Vec<_>>::new();
+    for coedge in &state.records.coedges {
+        if let Some(face) = face_of_loop.get(&coedge.owner_loop) {
+            beside.entry(&coedge.edge).or_default().push(*face);
+        }
+    }
+    let edge_between = |a: &str, b: &str| {
+        beside
+            .iter()
+            .find(|(_, faces)| {
+                faces.iter().any(|f| f.as_str().ends_with(a))
+                    && faces.iter().any(|f| f.as_str().ends_with(b))
+            })
+            .map(|(edge, _)| (*edge).clone())
+            .unwrap()
+    };
+    let back_top = edge_between("#back", "#top");
+    let back_bottom = edge_between("#back", "#bottom");
+    let other_vertex = state
+        .records
+        .edges
+        .iter()
+        .find(|edge| edge.id == back_bottom)
+        .unwrap()
+        .ends
+        .as_ref()
+        .unwrap()
+        .end
+        .clone();
+    let edge = state
+        .records
+        .edges
+        .iter_mut()
+        .find(|edge| edge.id == back_top)
+        .unwrap();
+    if let Some(ends) = &mut edge.ends {
+        ends.start = other_vertex.clone();
+        ends.end = other_vertex;
+    }
+    let only_two = break_corner_operation("chamfer", &picks(&[3, 2]));
+    assert!(resolved(&only_two, &state).is_none());
+    assert!(resolved(&operation, &state).is_some());
+}
+
 fn cube_with(broken: SolvedSurfaceGeometry) -> HeldState {
     let mut state = cube(&FACES);
     let left = state
@@ -1393,4 +1470,168 @@ fn the_current_state_stands_for_a_state_after_a_break_corner_that_is_not_stored(
     let (operation, missing) = settled_from(&corners, None, None);
     assert_eq!(operation, None);
     assert!(missing.unwrap().contains("no state after"));
+}
+
+#[test]
+fn single_end_face_disambiguates_multiple_edges_between_two_faces() {
+    let mut state = cube(&FACES);
+    let mut names = BTreeMap::new();
+    for (index, face) in state.records.faces.iter().enumerate() {
+        names.insert(
+            EntityRef::Face(face.id.clone()),
+            NameEntry {
+                native: Some(native(&list(u32::try_from(index + 1).unwrap()))),
+                ..NameEntry::new()
+            },
+        );
+    }
+    let bottom = state
+        .records
+        .faces
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#bottom"))
+        .unwrap()
+        .id
+        .clone();
+    let top = state
+        .records
+        .faces
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#top"))
+        .unwrap()
+        .id
+        .clone();
+    let right = state
+        .records
+        .faces
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#right"))
+        .unwrap()
+        .id
+        .clone();
+    let left = state
+        .records
+        .faces
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#left"))
+        .unwrap()
+        .id
+        .clone();
+    let front = state
+        .records
+        .faces
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#front"))
+        .unwrap()
+        .id
+        .clone();
+    let _ = (bottom, left);
+    let list_of = |target: &FaceId| -> Vec<i64> {
+        let NativeNameValue::Integers(v) = &names[&EntityRef::Face(target.clone())]
+            .native
+            .as_ref()
+            .unwrap()
+            .value
+        else {
+            panic!("ints");
+        };
+        v.clone()
+    };
+    let top_list = list_of(&top);
+    let front_list = list_of(&front);
+    let right_list = list_of(&right);
+    // Duplicate an edge between top and front with a different end vertex not on right.
+    let shared_edge = state
+        .records
+        .coedges
+        .iter()
+        .filter_map(|c| {
+            let l = state.records.loops.iter().find(|l| l.id == c.owner_loop)?;
+            (l.face == top).then_some(&c.edge)
+        })
+        .find(|e| {
+            state.records.coedges.iter().any(|c| {
+                &c.edge == *e
+                    && state
+                        .records
+                        .loops
+                        .iter()
+                        .any(|l| l.id == c.owner_loop && l.face == front)
+            })
+        })
+        .cloned()
+        .unwrap();
+    let dup_edge_id = mint::<cadmpeg_ir::ids::EdgeId>("synthetic:test:edge#dup");
+    let mut dup_edge = state
+        .records
+        .edges
+        .iter()
+        .find(|e| e.id == shared_edge)
+        .unwrap()
+        .clone();
+    dup_edge.id = dup_edge_id.clone();
+    let ends = dup_edge.ends.as_mut().unwrap();
+    let on_right = |v: &cadmpeg_ir::ids::VertexId| {
+        state.records.coedges.iter().any(|c| {
+            state
+                .records
+                .loops
+                .iter()
+                .any(|l| l.id == c.owner_loop && l.face == right)
+                && state
+                    .records
+                    .edges
+                    .iter()
+                    .find(|e| e.id == c.edge)
+                    .and_then(|e| e.ends.as_ref())
+                    .is_some_and(|e| &e.start == v || &e.end == v)
+        })
+    };
+    let away = if on_right(&ends.start) {
+        ends.end.clone()
+    } else {
+        ends.start.clone()
+    };
+    ends.start = away.clone();
+    ends.end = away;
+    state.records.edges.push(dup_edge);
+    let top_loop = state
+        .records
+        .loops
+        .iter()
+        .find(|l| l.face == top)
+        .unwrap()
+        .id
+        .clone();
+    let front_loop = state
+        .records
+        .loops
+        .iter()
+        .find(|l| l.face == front)
+        .unwrap()
+        .id
+        .clone();
+    for (suffix, owner_loop) in [("top", top_loop), ("front", front_loop)] {
+        let coedge_id =
+            mint::<cadmpeg_ir::ids::CoedgeId>(&format!("synthetic:test:coedge#dup-{suffix}"));
+        state
+            .records
+            .coedges
+            .push(cadmpeg_ir::topology::Coedge::new(
+                coedge_id.clone(),
+                owner_loop,
+                dup_edge_id.clone(),
+                coedge_id,
+                cadmpeg_ir::topology::Sense::Forward,
+            ));
+    }
+    state.names = names;
+    let ids = identities(&state);
+    let records = super::Records::new(&state, &ids);
+    let resolved = records.entity(&[
+        top_list.as_slice(),
+        front_list.as_slice(),
+        right_list.as_slice(),
+    ]);
+    assert_eq!(resolved, Some(EntityRef::Edge(shared_edge)));
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Boundary Patch features
 //! ([spec §13.14](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/inventor.md#1314-boundary-patch)).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{HashMap, HashSet};
 
@@ -40,9 +41,7 @@ const SELECTOR_HOLDER_TYPE: [u8; 16] = [
 const SELECTOR_WRAPPER_TYPE: [u8; 16] = [
     0x69, 0x78, 0x27, 0xa3, 0xd1, 0x11, 0x90, 0x96, 0x00, 0x08, 0x26, 0xbd, 0x06, 0x63, 0xdc, 0x09,
 ];
-const EDGE_SELECTOR_TYPE: [u8; 16] = [
-    0x13, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
-];
+const EDGE_SELECTOR_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d13);
 
 const CURVE_ENTITY_TYPE: u32 = 2;
 
@@ -183,13 +182,15 @@ fn parse_edge_loop_chain<'a: 'b, 'b>(
 }
 
 fn is_simple_closed_loop(edges: &[LoopEdge]) -> bool {
-    if edges.len() < 2 {
+    let Some((first, rest)) = edges.split_first() else {
+        return false;
+    };
+    if rest.is_empty() {
         return false;
     }
     let mut seen_edges = HashSet::with_capacity(edges.len());
     let mut seen_starts = HashSet::with_capacity(edges.len());
-    for (index, edge) in edges.iter().enumerate() {
-        let next = &edges[(index + 1) % edges.len()];
+    for (edge, next) in edges.iter().zip(rest.iter().chain(std::iter::once(first))) {
         if edge.end_vertex != next.start_vertex
             || edge.start_vertex == edge.end_vertex
             || !seen_edges.insert(edge.associative_id)
@@ -343,7 +344,7 @@ pub(super) fn project(
     loops: &HashMap<(String, u32), EdgeLoop>,
 ) -> Option<Result<FeatureResult, CodecError>> {
     if has_profile_form(source) {
-        let profile = BoundaryProfile::new(source, label, PROFILE_SLOT, index)?;
+        let profile = BoundaryProfile::new(source, label, PROFILE_SLOT, index, false)?;
         let result = super::body_result(ctx, source, RESULT_SLOT, index)?;
         if result.is_ok() {
             index.note_operation(

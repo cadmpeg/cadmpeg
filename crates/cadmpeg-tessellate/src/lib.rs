@@ -23,6 +23,7 @@
 mod ahead;
 mod boundary;
 mod count;
+mod display;
 mod domain;
 mod face;
 mod ordered;
@@ -33,6 +34,7 @@ mod refusal;
 mod surface;
 mod triangulate;
 
+pub use display::display_options;
 pub use face::{CoedgeTrace, FaceMesh};
 pub use pcurve::DerivedPcurve;
 pub use refusal::Refusal;
@@ -274,6 +276,12 @@ impl<'ir> Tessellator<'ir> {
             let index = &self.index;
             let options = self.options;
             let schedule = self.schedule;
+            let inner_workers = if items.len() >= schedule.workers {
+                1
+            } else {
+                (schedule.workers / items.len().max(1)).max(1)
+            };
+            let inner_schedule = cadmpeg_core::parallelism::Schedule::at_once(inner_workers);
             let forks = context.fork_each_with(
                 cadmpeg_core::decode::ForkOptions {
                     workers: schedule.workers,
@@ -291,14 +299,16 @@ impl<'ir> Tessellator<'ir> {
                             admission: EvaluationAdmission::Write(child),
                             edges: &mut edges,
                             ahead: &mut ahead::Ahead::default(),
-                            schedule,
+                            schedule: inner_schedule,
                         },
                     );
                     Some((result, edges))
                 },
             );
             for fork in forks {
-                if self.edges.overlaps(&fork.value.1) || !context.commit_fork(&fork) {
+                if (!self.edges.is_empty() && self.edges.overlaps(&fork.value.1))
+                    || !context.commit_fork(&fork)
+                {
                     break;
                 }
                 self.edges.extend(fork.value.1);

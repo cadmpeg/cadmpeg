@@ -15,7 +15,7 @@ use super::ops::sketch::{
 use super::stated_relation::{CurvePoint, Place};
 use crate::math::point_grid::PointGrid;
 use crate::math::Point2;
-use crate::units::FinitePoint2;
+use crate::scalar::FinitePoint2;
 
 type At<'a> = (&'a SketchEntityId, CurvePoint);
 

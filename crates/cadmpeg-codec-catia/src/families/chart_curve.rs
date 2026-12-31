@@ -2,9 +2,11 @@
 //! Lines and circles in the chart of a support surface: the class-`18` and
 //! class-`19` records (`docs/formats/catia.md` §6.3 and §6.4).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
 
 use crate::wire::bytes::{compact_int, f64_le, finite_f64_lane, read_f64_array};
 
@@ -247,7 +249,11 @@ impl LineRecord {
         let (origin, direction, parameter_range) = match *self {
             Self::Constant { axis, fields } => {
                 let [fixed, first, last] = fields.map(|field| field.unwrap_or(0.0));
-                (on_axis(axis, fixed), on_axis(1 - axis, 1.0), [first, last])
+                (
+                    on_axis(axis, fixed),
+                    on_axis(usize::from(axis == 0), 1.0),
+                    [first, last],
+                )
             }
             Self::Directed {
                 origin,
@@ -310,9 +316,9 @@ fn line_scalars(lane: &[u8]) -> Option<([f64; 6], usize)> {
     let count = lane.len() / 8;
     let mut scalars = [0.0; 6];
     for (index, scalar) in scalars.get_mut(..count)?.iter_mut().enumerate() {
-        *scalar = f64_le(lane, 8 * index)?.get();
+        *scalar = f64_le(lane, 8_usize.checked_mul(index)?)?.get();
     }
-    (lane.len() == 8 * count).then_some((scalars, count))
+    (lane.len() == 8_usize.checked_mul(count)?).then_some((scalars, count))
 }
 
 pub(in crate::families) fn lane_values(lane: &[u8]) -> Option<Vec<f64>> {

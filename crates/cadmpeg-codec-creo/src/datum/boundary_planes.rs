@@ -10,47 +10,61 @@ pub(crate) struct BoundaryPlane {
     pub(crate) row: SurfaceRow,
     pub(crate) parameter: SurfaceParameterRecord,
     pub(crate) local_system: Option<PlaneLocalSystem>,
+    pub(crate) admitted: bool,
 }
 
 impl BoundaryPlane {
-    pub(crate) fn admitted(
-        &self,
-        peers: &[Self],
+    pub(crate) fn mark_admitted(
+        planes: &mut [Self],
         visible: &[SurfaceRow],
         nonvisible: &[SurfaceRow],
         cylinders: &[crate::datum::DatumCylinder],
-    ) -> bool {
-        self.row.id != 0
-            && self.row.feature_id != 0
-            && self.row.kind == crate::surface::SurfaceKind::Plane
-            && self.row.boundary_type == crate::surface::BoundaryType::Code00
-            && self.row.next_surface != 0
-            && self.parameter.surface_id == self.row.id
-            && self.parameter.offset == self.row.offset
-            && peers
-                .iter()
-                .filter(|plane| plane.row.id == self.row.id)
-                .count()
-                == 1
-            && !nonvisible.iter().any(|row| row.id == self.row.id)
-            && !cylinders.iter().any(|cylinder| cylinder.id == self.row.id)
-            && self
-                .local_system
-                .as_ref()
-                .is_some_and(PlaneLocalSystem::has_complete_frame)
-            && crate::surface::unique_surface_row(visible, self.row.next_surface)
-                .is_some_and(|next| next.feature_id == self.row.feature_id)
-            && !visible.iter().any(|row| row.id == self.row.id)
+    ) {
+        let unique_peers = cadmpeg_core::decode::unique_keys(planes.iter().map(|p| p.row.id));
+        let unique_visible = crate::uniqueness::UniqueById::new(visible, |row| row.id);
+        let visible_ids: std::collections::BTreeSet<_> = visible.iter().map(|row| row.id).collect();
+        let nonvisible_ids: std::collections::BTreeSet<_> =
+            nonvisible.iter().map(|row| row.id).collect();
+        let cylinder_ids: std::collections::BTreeSet<_> =
+            cylinders.iter().map(|cylinder| cylinder.id).collect();
+        for plane in planes {
+            plane.admitted = plane.row.id != 0
+                && plane.row.feature_id != 0
+                && plane.row.kind == crate::surface::SurfaceKind::Plane
+                && plane.row.boundary_type == crate::surface::BoundaryType::Code00
+                && plane.row.next_surface != 0
+                && plane.parameter.surface_id == plane.row.id
+                && plane.parameter.offset == plane.row.offset
+                && unique_peers.contains(&plane.row.id)
+                && !nonvisible_ids.contains(&plane.row.id)
+                && !cylinder_ids.contains(&plane.row.id)
+                && plane
+                    .local_system
+                    .as_ref()
+                    .is_some_and(PlaneLocalSystem::has_complete_frame)
+                && unique_visible
+                    .get(plane.row.next_surface)
+                    .is_some_and(|next| next.feature_id == plane.row.feature_id)
+                && !visible_ids.contains(&plane.row.id);
+        }
     }
 
     pub(crate) fn shift_offsets(&mut self, base: usize) {
-        self.row.offset += base;
-        self.parameter.offset += base;
-        self.parameter.body_offset += base;
+        add_offset(&mut self.row.offset, base);
+        add_offset(&mut self.parameter.offset, base);
+        add_offset(&mut self.parameter.body_offset, base);
         if let Some(frame) = &mut self.local_system {
-            frame.offset += base;
-            frame.row_offset += base;
+            add_offset(&mut frame.offset, base);
+            add_offset(&mut frame.row_offset, base);
         }
+    }
+}
+
+fn add_offset(offset: &mut usize, base: usize) {
+    let shifted = offset.checked_add(base);
+    assert!(shifted.is_some(), "Creo section offset overflow");
+    if let Some(shifted) = shifted {
+        *offset = shifted;
     }
 }
 
@@ -80,6 +94,7 @@ pub(crate) fn scan(
         payload,
         &rows,
         &[],
+        None,
         losses,
     )?;
     let systems = crate::surface::plane_local_systems_for_rows_with_parameters_cached(
@@ -119,14 +134,15 @@ pub(crate) fn scan(
             );
             continue;
         };
-        let mut frames = systems
+        let frames = systems
             .iter()
             .filter(|frame| frame.surface_id == row.id && frame.row_offset == row.offset);
-        let local_system = frames.next().filter(|_| frames.next().is_none()).cloned();
+        let local_system = cadmpeg_core::decode::exactly_one(frames).cloned();
         result.push(BoundaryPlane {
             row: row.clone(),
             parameter: parameter.clone(),
             local_system,
+            admitted: false,
         });
     }
     Ok(result)

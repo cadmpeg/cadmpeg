@@ -16,6 +16,7 @@ use crate::test_support::container::outer_header;
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::container::sldprt_with_colliding_sites;
 use crate::test_support::container::sldprt_with_partition_and_deltas;
+use crate::test_support::history::{resolved_feature_classes_with_ids, with_history};
 use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
@@ -234,7 +235,7 @@ fn decode_synthesizes_sparse_partition_configuration() {
     let (mut edited, _, fidelity) = decoded.into_parts();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,
@@ -633,7 +634,7 @@ fn triangle_body_with_face_tolerance(tolerance: f64) -> Vec<u8> {
     let at = face + 11;
     assert_eq!(
         body[at..at + 8],
-        cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE.to_be_bytes()
+        cadmpeg_parasolid::records::fields::NULL_REAL_BYTES
     );
     body[at..at + 8].copy_from_slice(&tolerance.to_be_bytes());
     body
@@ -738,6 +739,198 @@ fn a_partition_with_mixed_imported_bodies_merges_only_untouched_ones() {
         .is_ok());
 }
 
+/// The number of bodies that each `Imported` feature of `ir` states as its
+/// own, by feature name.
+fn owned_body_counts(ir: &cadmpeg_ir::document::CadIr) -> Vec<(&str, Option<usize>)> {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    ir.design
+        .features
+        .iter()
+        .filter_map(|feature| {
+            let FeatureOperation::Stored { bodies, .. } = &feature.definition.operation else {
+                return None;
+            };
+            Some((feature.name.as_deref()?, bodies.as_ref().map(Vec::len)))
+        })
+        .collect()
+}
+
+#[test]
+fn an_imported_feature_states_the_untouched_bodies_that_its_entries_name() {
+    let mut source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords Name="Part"><Feature Name="Imported1" id="11"/><Feature Name="Imported2" id="12"/><Feature Name="Imported3" id="13"/></Keywords>"#,
+        &[
+            ("moBaseBody_c", "Imported1", 11),
+            ("moBaseBody_c", "Imported2", 12),
+            ("moBaseBody_c", "Imported3", 13),
+        ],
+    );
+    source.extend(chained_local_bodies_block(
+        0,
+        &[
+            ("Imported3", 1, plain_imported_stream(&triangle_body())),
+            ("Imported2", 0, plain_imported_stream(&triangle_body())),
+            ("Imported1", 0, plain_imported_stream(&triangle_body())),
+            ("Imported1", 0, plain_imported_stream(&triangle_body())),
+        ],
+    ));
+
+    let decoded = decode(source);
+
+    assert_eq!(decoded.ir().geometry.bodies.len(), 4);
+    assert_eq!(
+        owned_body_counts(decoded.ir()),
+        [
+            ("Imported1", Some(2)),
+            ("Imported2", Some(1)),
+            ("Imported3", None)
+        ]
+    );
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .is_ok());
+}
+
+#[test]
+fn an_imported_feature_states_its_bodies_in_the_active_configuration_alone() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+
+    let mut source = outer_header();
+    for configuration in 0..2 {
+        source.extend(make_block(
+            0x21,
+            &format!("Contents/Config-{configuration}-Partition"),
+            &parasolid_with_body("partition body", "SCH_SW_33103_11000", &triangle_body()),
+        ));
+        source.extend(make_block(
+            0x44,
+            &format!("Contents/Config-{configuration}-ResolvedFeatures"),
+            &resolved_feature_classes_with_ids(&[("moBaseBody_c", "Imported1", 11)]),
+        ));
+    }
+    source.extend(chained_local_bodies_block(
+        1,
+        &[("Imported1", 0, plain_imported_stream(&triangle_body()))],
+    ));
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords Name="Part"><Configuration Name="First" SourceIndex="0"/><Configuration Name="Second" SourceIndex="1"/><Feature Name="Imported1" id="11"/></Keywords>"#,
+    ));
+    source.extend(make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<swSolidWorks><swModel swConfigurationName="Second"/></swSolidWorks>"#,
+    ));
+
+    let decoded = decode(source);
+
+    let design = &decoded.ir().design;
+    assert_eq!(owned_body_counts(decoded.ir()), [("Imported1", Some(1))]);
+    let [feature] = design.features.as_slice() else {
+        panic!("one feature: {:#?}", design.features);
+    };
+    let stated = |name: &str| {
+        let mut records = design.configurations.iter();
+        let record = records.find(|own| own.name.as_ref().is_some_and(|own| own.as_str() == name));
+        let state = record.unwrap().overrides.features.get(&feature.id)?;
+        Some(state.definition.as_ref()?.operation.clone())
+    };
+    assert_eq!(stated("Second"), None);
+    assert!(
+        matches!(
+            stated("First"),
+            Some(FeatureOperation::Stored { bodies: None, .. })
+        ),
+        "{:#?}",
+        design.configurations
+    );
+    assert!(
+        design
+            .evaluations
+            .iter()
+            .any(|evaluation| evaluation.configuration.is_some()),
+        "{:#?}",
+        design.evaluations
+    );
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
+    assert!(validation.is_ok(), "{validation:#?}");
+}
+
+#[test]
+fn two_imported_features_of_one_name_state_no_bodies() {
+    let mut source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords Name="Part"><Feature Name="Imported1" id="11"/><Feature Name="Imported1" id="12"/></Keywords>"#,
+        &[
+            ("moBaseBody_c", "Imported1", 11),
+            ("moBaseBody_c", "Imported1", 12),
+        ],
+    );
+    source.extend(chained_local_bodies_block(
+        0,
+        &[("Imported1", 0, plain_imported_stream(&triangle_body()))],
+    ));
+
+    let decoded = decode(source);
+
+    assert_eq!(decoded.ir().geometry.bodies.len(), 2);
+    assert!(owned_body_counts(decoded.ir())
+        .iter()
+        .all(|(_, bodies)| bodies.is_none()));
+}
+
+#[test]
+fn an_imported_body_that_is_not_transferred_is_counted() {
+    let mut stream = crate::test_support::parasolid::sequence::body_without_a_stored_surface();
+    let (partition, plain) = (b"(partition)", b"created now");
+    let at = stream
+        .windows(partition.len())
+        .position(|bytes| bytes == partition)
+        .unwrap();
+    stream[at..at + plain.len()].copy_from_slice(plain);
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(chained_local_bodies_block(0, &[("Imported1", 0, stream)]));
+
+    let decoded = decode(source);
+
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert_eq!(untransferred_bodies(&decoded).len(), 1);
+    assert!(untransferred_bodies(&decoded)[0].starts_with("1 stored face-bearing body/bodies"));
+}
+
+fn untransferred_bodies(decoded: &cadmpeg_ir::codec::DecodeResult) -> Vec<&str> {
+    let code = crate::loss::SldprtLossCode::GeometryBodiesNotTransferred.kind();
+    decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .map(|loss| loss.message.as_str())
+        .collect()
+}
+
+#[test]
+fn an_unframed_local_bodies_section_beside_geometry_reports_loss() {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(local_bodies_block(0, &[triangle_body()]));
+
+    let decoded = decode(source);
+
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert_eq!(
+        untaken_imported_bodies(&decoded),
+        [(
+            "geometry.imported-bodies-not-transferred",
+            "configuration index 0: 1 imported body stream(s) of its Config-0-FeatureBodies \
+             lie in a section that does not follow the framed entry layout, alongside a \
+             populated partition, and are not decoded."
+        )]
+    );
+}
+
 #[test]
 fn a_partition_with_unknown_local_body_flag_reports_loss_without_merging() {
     let mut source = sldprt_with_body(&triangle_body());
@@ -817,8 +1010,8 @@ fn an_unreadable_untouched_imported_body_is_given_up_without_losing_partition_ge
 }
 
 #[test]
-fn local_bodies_entry_flags_accepts_extended_names_and_rejects_malformed_framing() {
-    use super::super::local_bodies_entry_flags;
+fn local_bodies_entries_accept_extended_names_and_reject_malformed_framing() {
+    use super::super::{local_bodies_entries, LocalBodyEntry};
     let mut payload = 1u32.to_le_bytes().to_vec();
     let long_name = "I".repeat(260);
     let units: Vec<u16> = long_name.encode_utf16().collect();
@@ -835,21 +1028,76 @@ fn local_bodies_entry_flags_accepts_extended_names_and_rejects_malformed_framing
     payload.extend(&chain);
 
     assert_eq!(
-        local_bodies_entry_flags(&payload),
-        Some(std::collections::BTreeMap::from([(chain_offset, 0)]))
+        local_bodies_entries(&payload),
+        Some(std::collections::BTreeMap::from([(
+            chain_offset,
+            LocalBodyEntry {
+                feature: Some(long_name),
+                flag: 0
+            }
+        )]))
     );
 
     let mut trailing = payload.clone();
     trailing.push(0);
-    assert_eq!(local_bodies_entry_flags(&trailing), None);
+    assert_eq!(local_bodies_entries(&trailing), None);
 
     let mut bad_pad = payload.clone();
     bad_pad[chain_offset - 6] = 1;
-    assert_eq!(local_bodies_entry_flags(&bad_pad), None);
+    assert_eq!(local_bodies_entries(&bad_pad), None);
 
     let mut bad_span = payload;
     bad_span[chain_offset - 5] ^= 1;
-    assert_eq!(local_bodies_entry_flags(&bad_span), None);
+    assert_eq!(local_bodies_entries(&bad_span), None);
+}
+
+/// `docs/formats/sldprt.md` §3.3: an entry can count the bodies of its feature, each with a state
+/// flag.
+#[test]
+fn an_entry_can_list_several_bodies() {
+    use super::super::{local_bodies_entries, LocalBodyEntry};
+    let name = |name: &str| {
+        let units = name.encode_utf16().flat_map(u16::to_le_bytes);
+        let head = [0xff, 0xfe, 0xff, u8::try_from(name.len()).unwrap()];
+        head.into_iter().chain(units).collect::<Vec<_>>()
+    };
+    let chain = [0xaa; 12];
+    let body = |payload: &mut Vec<u8>, flag: u32| {
+        payload.extend(flag.to_le_bytes());
+        payload.push(0);
+        payload.extend(17u32.to_le_bytes());
+        payload.push(0);
+        let at = payload.len();
+        payload.extend(12u32.to_le_bytes());
+        payload.extend(chain);
+        at
+    };
+    let mut payload = 3u32.to_le_bytes().to_vec();
+    payload.extend(name("One"));
+    payload.extend([0, 0, 0, 0, 2, 0, 0, 0]);
+    let first = body(&mut payload, 1);
+    let second = body(&mut payload, 0);
+    payload.extend(name("Two"));
+    payload.extend([0, 0, 0, 0, 1, 0, 0, 0]);
+    let third = body(&mut payload, 0);
+    payload.extend(name("Three"));
+    let fourth = body(&mut payload, 1);
+    let entry = |feature: &str, flag| LocalBodyEntry {
+        feature: Some(feature.to_owned()),
+        flag,
+    };
+    let entries = std::collections::BTreeMap::from([
+        (first, entry("One", 1)),
+        (second, entry("One", 0)),
+        (third, entry("Two", 0)),
+        (fourth, entry("Three", 1)),
+    ]);
+    assert_eq!(local_bodies_entries(&payload), Some(entries));
+    let count = first - 14;
+    payload[count] = 3;
+    assert_eq!(local_bodies_entries(&payload), None);
+    payload[count] = 0;
+    assert_eq!(local_bodies_entries(&payload), None);
 }
 
 fn empty_model_block(section: &str) -> Vec<u8> {

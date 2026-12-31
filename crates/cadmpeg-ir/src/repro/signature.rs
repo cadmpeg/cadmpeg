@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Versioned finding normalization.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use crate::design::names::CodecId;
 use crate::report::{check::Finding, Severity};
 use crate::scalar::FiniteReal;
@@ -40,7 +42,7 @@ pub struct NumberBand {
 impl NumberBand {
     fn around(value: FiniteReal) -> Self {
         let center = value.get();
-        let radius = center.abs() * NUMBER_BAND_FRACTION;
+        let radius = (center.abs() * NUMBER_BAND_FRACTION).max(NUMBER_BAND_MIN_RADIUS);
         let bound = |bound: f64| FiniteReal::new(bound.clamp(-f64::MAX, f64::MAX)).unwrap_or(value);
         Self {
             value,
@@ -77,6 +79,7 @@ pub struct Signature {
 }
 
 const NUMBER_BAND_FRACTION: f64 = 0.1;
+const NUMBER_BAND_MIN_RADIUS: f64 = 1e-12;
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
 impl Signature {
@@ -175,8 +178,12 @@ fn private_tokens(message: &str) -> String {
     let mut rest = message;
     while let Some(begin) = rest.find(['`', '"']) {
         let delimiter = rest.as_bytes()[begin];
+        let Some(after_begin) = begin.checked_add(1_usize).and_then(|s| rest.get(s..)) else {
+            output.push_str(rest);
+            return output;
+        };
         output.push_str(&rest[..=begin]);
-        rest = &rest[begin + 1..];
+        rest = after_begin;
         let Some(end) = rest.find(char::from(delimiter)) else {
             output.push_str(rest);
             return output;
@@ -188,7 +195,10 @@ fn private_tokens(message: &str) -> String {
             output.push_str("{text}");
         }
         output.push(char::from(delimiter));
-        rest = &rest[end + 1..];
+        let Some(after_end) = end.checked_add(1_usize).and_then(|s| rest.get(s..)) else {
+            return output;
+        };
+        rest = after_end;
     }
     output.push_str(rest);
     output
@@ -224,11 +234,16 @@ fn number_at(text: &str, leading_dot: bool) -> Option<(usize, FiniteReal)> {
     let bytes = text.as_bytes();
     let mut end = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
     let start = end;
-    if bytes.get(start) == Some(&b'0') && matches!(bytes.get(start + 1), Some(b'x' | b'X')) {
-        end = start + 2;
+    if bytes.get(start) == Some(&b'0')
+        && start
+            .checked_add(1_usize)
+            .and_then(|next| bytes.get(next))
+            .is_some_and(|byte| matches!(byte, b'x' | b'X'))
+    {
+        end = start.checked_add(2_usize)?;
         let digits = end;
         while bytes.get(end).is_some_and(u8::is_ascii_hexdigit) {
-            end += 1;
+            end = end.checked_add(1_usize)?;
         }
         if end == digits {
             return None;
@@ -243,7 +258,7 @@ fn number_at(text: &str, leading_dot: bool) -> Option<(usize, FiniteReal)> {
     if !leading_dot && bytes.get(start) == Some(&b'.') {
         return None;
     }
-    end += number_length(bytes.get(start..)?)?;
+    end = end.checked_add(number_length(bytes.get(start..)?)?)?;
     let value = text[..end].parse::<f64>().ok()?;
     Some((end, FiniteReal::new(value)?))
 }

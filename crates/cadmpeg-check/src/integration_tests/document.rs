@@ -50,7 +50,7 @@ fn an_arena_out_of_order_is_written_sorted_and_the_strict_reader_refuses_it() {
     let mut repeated = ir.clone();
     let mut later = repeated.geometry.points[0].clone();
     later.set_position(
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite"),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite"),
     );
     repeated.geometry.points.insert(0, later);
     let wire = json::to_value(&repeated).expect("a repeated id writes");

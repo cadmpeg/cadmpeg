@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch visibility, placement and the frame a sketch is placed on.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::feature::scope_layout::sole;
 use super::identity::{
     require_identity_rows, DesignAffineTransform, DesignEntityId, Located, IDENTITY_MATRIX,
 };
@@ -10,11 +10,12 @@ use crate::ids::native_stream;
 use crate::layout::sketch_explicit_member_head as marked_head;
 use crate::layout::sketch_null_compact_member_head as null_compact;
 use crate::layout::sketch_null_explicit_member_head as null_head;
+use crate::layout::sketch_short_explicit_member_head as short_head;
 use crate::layout::sketch_typed_compact_member_head as typed_compact;
 use crate::layout::sketch_typed_explicit_member_head as typed_head;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::{FiniteReal, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector3;
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
@@ -66,7 +67,9 @@ impl DesignSketchVisibility {
     }
 
     pub fn visible_offset(&self) -> u64 {
-        self.stream_ordinal_offset + 5
+        self.stream_ordinal_offset
+            .checked_add(5)
+            .unwrap_or(self.stream_ordinal_offset)
     }
 }
 
@@ -174,6 +177,11 @@ impl SketchPlacementMatrix {
             None => require_identity_rows(&self.0).map(|()| None),
         }
     }
+    /// The placement with another translation.
+    #[must_use]
+    pub fn with_translation(self, translation: [FiniteReal; 3]) -> Self {
+        Self(self.0.with_translation(translation))
+    }
     /// Whether the basis columns form a right-handed frame.
     pub fn is_right_handed(&self) -> bool {
         Transform::from_matrix(self.rows())
@@ -249,6 +257,10 @@ pub enum DesignSketchFrameForm {
         paired_byte_offset: u64,
         transform: SketchPlacementMatrix,
     },
+    MemberShortExplicit {
+        paired_byte_offset: u64,
+        transform: SketchPlacementMatrix,
+    },
     MemberExplicit {
         paired_byte_offset: u64,
         transform: SketchPlacementMatrix,
@@ -291,6 +303,9 @@ impl DesignSketchFrame {
             DesignSketchFrameForm::MemberNullExplicit { .. } => {
                 cadmpeg_core::decode::u64_from_index(null_head::LEN)
             }
+            DesignSketchFrameForm::MemberShortExplicit { .. } => {
+                cadmpeg_core::decode::u64_from_index(short_head::LEN)
+            }
             DesignSketchFrameForm::MemberExplicit {
                 typed_reference, ..
             } => {
@@ -316,6 +331,9 @@ impl DesignSketchFrame {
             | DesignSketchFrameForm::MemberNullExplicit {
                 transform: matrix, ..
             }
+            | DesignSketchFrameForm::MemberShortExplicit {
+                transform: matrix, ..
+            }
             | DesignSketchFrameForm::MemberExplicit {
                 transform: matrix, ..
             } => &matrix.0,
@@ -336,6 +354,9 @@ impl DesignSketchFrame {
             DesignSketchFrameForm::MemberNullExplicit { .. } => {
                 cadmpeg_core::decode::u64_from_index(null_head::TRANSFORM)
             }
+            DesignSketchFrameForm::MemberShortExplicit { .. } => {
+                cadmpeg_core::decode::u64_from_index(short_head::TRANSFORM)
+            }
             DesignSketchFrameForm::MemberExplicit {
                 typed_reference, ..
             } => cadmpeg_core::decode::u64_from_index(if typed_reference {
@@ -344,7 +365,7 @@ impl DesignSketchFrame {
                 marked_head::TRANSFORM
             }),
         };
-        Some(self.byte_offset + relative)
+        self.byte_offset.checked_add(relative)
     }
     pub(super) fn paired_byte_offset(&self) -> u64 {
         match self.form {
@@ -354,10 +375,16 @@ impl DesignSketchFrame {
             | DesignSketchFrameForm::MemberNullExplicit {
                 paired_byte_offset, ..
             }
+            | DesignSketchFrameForm::MemberShortExplicit {
+                paired_byte_offset, ..
+            }
             | DesignSketchFrameForm::MemberExplicit {
                 paired_byte_offset, ..
             } => paired_byte_offset,
-            _ => self.byte_offset + self.frame_length(),
+            _ => self
+                .byte_offset
+                .checked_add(self.frame_length())
+                .unwrap_or(self.byte_offset),
         }
     }
 }
@@ -368,9 +395,12 @@ impl DesignSketchPlacement {
         stream: &str,
         entity: &DesignEntityId,
     ) -> Option<&'a Self> {
-        sole(placements.iter().filter(|placement| {
-            native_stream(&placement.id) == Some(stream) && placement.entity_id == *entity
-        }))
+        crate::ids::sole_in_stream(
+            stream,
+            placements,
+            |placement| &placement.id,
+            |placement| placement.entity_id == *entity,
+        )
     }
 
     /// The stream and the entity suffix by which the records of the Sketch name
@@ -387,9 +417,12 @@ impl DesignSketchPlacement {
         stream: &str,
         suffix: u64,
     ) -> Option<&'a Self> {
-        sole(placements.iter().filter(|placement| {
-            native_stream(&placement.id) == Some(stream) && placement.entity_id.suffix() == suffix
-        }))
+        crate::ids::sole_in_stream(
+            stream,
+            placements,
+            |placement| &placement.id,
+            |placement| placement.entity_id.suffix() == suffix,
+        )
     }
 
     pub fn byte_offset(&self) -> u64 {
@@ -414,6 +447,7 @@ impl DesignSketchPlacement {
                 | DesignSketchFrameForm::MemberTypedCompact { .. }
                 | DesignSketchFrameForm::MemberNullCompact { .. }
                 | DesignSketchFrameForm::MemberNullExplicit { .. }
+                | DesignSketchFrameForm::MemberShortExplicit { .. }
                 | DesignSketchFrameForm::MemberExplicit { .. }
         )
     }
@@ -423,87 +457,54 @@ impl DesignSketchPlacement {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignSketchPlacementWire {
-    /// Globally unique deterministic identifier for this native record.
-    id: String,
-    /// Owning parameter-scope record; absent when the sketch has no parameter
-    /// scope. A localized Sketch scope can own a member-run head placement
-    /// through record interval order without directly referencing it.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scope_record_index"
-    )]
-    scope_record_index: Option<u32>,
-    /// Full Design entity id of the placed sketch.
-    entity_id: String,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_display_name"
-    )]
-    display_name: Option<String>,
-    /// Typed sketch-container visibility for the placed sketch entity.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_visibility"
-    )]
-    visibility: Option<DesignSketchVisibility>,
-    /// Byte offset of the primary indexed record header.
-    byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII primary class tag.
-    class_tag: String,
-    /// Shared logical record identity.
-    record_index: u32,
-    /// Byte length from the primary header to the paired header.
-    frame_length: u64,
-    /// Row-major local-to-model affine transform.
-    transform: [[f64; 4]; 4],
-    /// Byte offset of the explicit 16-f64 matrix; absent for the compact identity form.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_transform_offset"
-    )]
-    transform_offset: Option<u64>,
-    /// Per-file dynamic class tag of the paired header.
-    paired_class_tag: String,
-    /// Byte offset of the paired indexed record header.
-    paired_byte_offset: u64,
-    /// Whether this placement is the transform-carrying member-run head
-    /// record named by the sketch entity's paired record rather than a
-    /// parameter-scope placement frame.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    member_run_head: bool,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignSketchPlacementWire;
+    #[derive(Serialize)]
+    struct DesignSketchPlacementWireRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native record.
+        id: String => &'a str,
+        /// Owning parameter-scope record; absent when the sketch has no parameter
+        /// scope. A localized Sketch scope can own a member-run head placement
+        /// through record interval order without directly referencing it.
+        #[serde(default, deserialize_with = "deserialize_scope_record_index", skip_serializing_if = "Option::is_none")]
+        scope_record_index: Option<u32>,
+        /// Full Design entity id of the placed sketch.
+        entity_id: String => &'a str,
+        #[serde(default, deserialize_with = "deserialize_display_name", skip_serializing_if = "Option::is_none")]
+        display_name: Option<String> => Option<&'a str>,
+        /// Typed sketch-container visibility for the placed sketch entity.
+        #[serde(default, deserialize_with = "deserialize_visibility", skip_serializing_if = "Option::is_none")]
+        visibility: Option<DesignSketchVisibility>,
+        /// Byte offset of the primary indexed record header.
+        byte_offset: u64,
+        /// Source per-file dynamic three-digit ASCII primary class tag.
+        class_tag: String => &'a str,
+        /// Shared logical record identity.
+        record_index: u32,
+        /// Byte length from the primary header to the paired header.
+        frame_length: u64,
+        /// Row-major local-to-model affine transform.
+        transform: [[f64; 4]; 4],
+        /// Byte offset of the explicit 16-f64 matrix; absent for the compact identity form.
+        #[serde(default, deserialize_with = "deserialize_transform_offset", skip_serializing_if = "Option::is_none")]
+        transform_offset: Option<u64>,
+        /// Per-file dynamic class tag of the paired header.
+        paired_class_tag: String => &'a str,
+        /// Byte offset of the paired indexed record header.
+        paired_byte_offset: u64,
+        /// Whether this placement is the transform-carrying member-run head
+        /// record named by the sketch entity's paired record rather than a
+        /// parameter-scope placement frame.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        member_run_head: bool,
+    }
 }
 
 impl Serialize for DesignSketchPlacement {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            id: &'a str,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            scope_record_index: Option<u32>,
-            entity_id: &'a str,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            display_name: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            visibility: Option<DesignSketchVisibility>,
-            byte_offset: u64,
-            class_tag: &'a str,
-            record_index: u32,
-            frame_length: u64,
-            transform: [[f64; 4]; 4],
-            #[serde(skip_serializing_if = "Option::is_none")]
-            transform_offset: Option<u64>,
-            paired_class_tag: &'a str,
-            paired_byte_offset: u64,
-            #[serde(skip_serializing_if = "std::ops::Not::not")]
-            member_run_head: bool,
-        }
-        WireRef {
+        DesignSketchPlacementWireRef {
             id: &self.id,
             scope_record_index: self.scope_record_index,
             entity_id: self.entity_id.as_str(),
@@ -529,11 +530,7 @@ impl TryFrom<DesignSketchPlacementWire> for DesignSketchPlacement {
         use DesignSketchFrameForm as Form;
         let entity_id = DesignEntityId::try_from(wire.entity_id)?;
         if let Some(name) = wire.display_name.as_deref() {
-            let units = name.encode_utf16().count();
-            if name.trim().is_empty()
-                || !(1..=256).contains(&units)
-                || name.chars().any(char::is_control)
-            {
+            if !super::identity::validate_display_name(name) {
                 return Err(
                     "display_name must be a non-blank 1..=256 UTF-16 string without control characters"
                         .into(),
@@ -569,6 +566,12 @@ impl TryFrom<DesignSketchPlacementWire> for DesignSketchPlacement {
                     transform: wire.transform.try_into()?,
                 }
             }
+            (true, length) if length == cadmpeg_core::decode::u64_from_index(short_head::LEN) => {
+                Form::MemberShortExplicit {
+                    paired_byte_offset: wire.paired_byte_offset,
+                    transform: wire.transform.try_into()?,
+                }
+            }
             (true, length @ (162 | 202)) => Form::MemberExplicit {
                 paired_byte_offset: wire.paired_byte_offset,
                 transform: wire.transform.try_into()?,
@@ -598,34 +601,6 @@ impl TryFrom<DesignSketchPlacementWire> for DesignSketchPlacement {
                 .map_err(|error| format!("paired_class_tag: {error}"))?,
             frame,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignSketchPlacement> for DesignSketchPlacementWire {
-    fn from(value: DesignSketchPlacement) -> Self {
-        let byte_offset = value.byte_offset();
-        let frame_length = value.frame_length();
-        let transform = *value.transform();
-        let transform_offset = value.transform_offset();
-        let paired_byte_offset = value.paired_byte_offset();
-        let member_run_head = value.member_run_head();
-        Self {
-            id: value.id,
-            scope_record_index: value.scope_record_index,
-            entity_id: value.entity_id.into_string(),
-            display_name: value.display_name,
-            visibility: value.visibility,
-            byte_offset,
-            class_tag: value.class_tag.into(),
-            record_index: value.record_index,
-            frame_length,
-            transform,
-            transform_offset,
-            paired_class_tag: value.paired_class_tag.into(),
-            paired_byte_offset,
-            member_run_head,
-        }
     }
 }
 

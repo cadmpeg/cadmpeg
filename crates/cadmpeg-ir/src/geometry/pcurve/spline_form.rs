@@ -6,7 +6,7 @@ use crate::geometry::nurbs::arc::RationalArc;
 use crate::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
 use crate::geometry::nurbs::solved::SplineFormError;
 use crate::math::{Point2, Point3, Vector3};
-use crate::units::FinitePoint2;
+use crate::scalar::FinitePoint2;
 
 fn scaled(axis: &FinitePoint2, factor: f64) -> Point2 {
     let axis = axis.as_raw();

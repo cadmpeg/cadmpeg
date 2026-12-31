@@ -20,10 +20,10 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::SlopeAngle;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Sense,
 };
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::CadIr;
 
 use super::charge_unproved;
@@ -222,6 +222,7 @@ fn hole() -> Model {
         depth: 0.0,
         thread_depth: 0.0,
         thread: None,
+        tap_drill: None,
     };
     Model::new(
         dressup_document(
@@ -350,11 +351,9 @@ fn add_draft_face(
     share_with_cutout: bool,
 ) -> FaceId {
     let index = model.index();
-    let u_axis = if normal.y.abs() < 0.9 {
-        Vector3::new(0.0, 1.0, 0.0)
-    } else {
-        Vector3::new(1.0, 0.0, 0.0)
-    };
+    let u_axis = *cadmpeg_ir::scalar::reference::ReferenceRule::SOLID_EDGE_PLANE
+        .direction(cadmpeg_ir::scalar::UnitVector3::normalized(normal).unwrap())
+        .as_raw();
     let plane = PlaneSurface::try_new(origin, normal, u_axis).unwrap();
     model.ir.geometry.surfaces.push(Surface::new(
         brep::surface_id(0, index),

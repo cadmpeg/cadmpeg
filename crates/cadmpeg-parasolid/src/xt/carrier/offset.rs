@@ -4,7 +4,7 @@
 use super::geometry_work::GeometryWorkBudget;
 use super::nurbs_fit::fit_nurbs_surface_parameter;
 use super::pcurves::surface_parameters_for_fit_with_index_and_budget_and_grid_cache;
-use super::support_uv::missing_support_parameter;
+use crate::records::fields::is_null_real;
 use crate::xt::node_kind::NodeKind;
 use crate::xt::topology::{Graph, Node};
 use cadmpeg_core::decode::insert_unique;
@@ -14,14 +14,15 @@ use cadmpeg_ir::eval::admission::EvaluationRefusal;
 use cadmpeg_ir::eval::foot::{surface_foot, Foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
-use cadmpeg_ir::eval::nurbs_domain_knots;
 use cadmpeg_ir::eval::swept::{
-    offset_base, offset_keeps_sides, walk_offset_lineage, OffsetStep, MAX_OFFSET_DEPTH,
+    model_surface_periods, offset_base, offset_keeps_sides, walk_offset_lineage, OffsetStep,
+    MAX_OFFSET_DEPTH,
 };
 use cadmpeg_ir::eval::{
     analytic_surface_parameters, finite_or_refusal, nurbs_surface_closest_parameter_with_budget,
     nurbs_surface_partials,
 };
+use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 use cadmpeg_ir::geometry::{
     intersection_curves::IntcurveSupportSide,
     nurbs::{NurbsPoleGrid, NurbsSurface},
@@ -33,11 +34,11 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::period::nearest_turn;
-use cadmpeg_ir::math::solve::{least_squares_step, solve_dense};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::solve::{least_squares_step, solve_dense};
+use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
-use cadmpeg_ir::units::FinitePoint2;
-use cadmpeg_ir::units::FiniteVector3;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::convert::Infallible;
 
@@ -288,7 +289,7 @@ struct SupportSample {
 #[derive(Default)]
 pub(super) struct OffsetSamples<'a> {
     supports: BTreeMap<&'a SurfaceId, Option<SupportSample>>,
-    candidates: BTreeMap<(&'a SurfaceId, [u64; 2]), Option<cadmpeg_ir::units::FinitePoint3>>,
+    candidates: BTreeMap<(&'a SurfaceId, [u64; 2]), Option<cadmpeg_ir::scalar::FinitePoint3>>,
 }
 
 impl<'a> OffsetSamples<'a> {
@@ -310,7 +311,7 @@ impl<'a> OffsetSamples<'a> {
         (id, candidate): (&'a SurfaceId, &NurbsSurface),
         [u, v]: [f64; 2],
         geometry_budget: &GeometryWorkBudget<'_>,
-    ) -> Result<Option<cadmpeg_ir::units::FinitePoint3>, cadmpeg_core::decode::ResourceLimit> {
+    ) -> Result<Option<cadmpeg_ir::scalar::FinitePoint3>, cadmpeg_core::decode::ResourceLimit> {
         let key = (id, [u.to_bits(), v.to_bits()]);
         if let Some(point) = self.candidates.get(&key) {
             return Ok(*point);
@@ -356,12 +357,17 @@ fn support_sample(
         }
         let u = u0 + (u1 - u0) * 0.5;
         let v = v0 + (v1 - v0) * 0.5;
-        let partials =
-            match finite_or_refusal(nurbs_surface_partials(geometry_budget.ctx, support, u, v)) {
-                Ok(Some(partials)) => partials,
-                Ok(None) => return None,
-                Err(limit) => return Some(Err(limit)),
-            };
+        let partials = match finite_or_refusal(nurbs_surface_partials(
+            geometry_budget.ctx,
+            support,
+            u,
+            v,
+            None,
+        )) {
+            Ok(Some(partials)) => partials,
+            Ok(None) => return None,
+            Err(limit) => return Some(Err(limit)),
+        };
         let normal = oriented_nurbs_normal(support, partials.du.cross(partials.dv.get()))?;
         Some(Ok(SupportSample {
             u,
@@ -729,13 +735,17 @@ pub fn certified_curved_offset_cache_fit_with_budget(
                 Ok(None) => return None,
                 Err(limit) => return Some(Err(limit)),
             };
-            let partials =
-                match finite_or_refusal(nurbs_surface_partials(geometry_budget.ctx, support, u, v))
-                {
-                    Ok(Some(partials)) => partials,
-                    Ok(None) => return None,
-                    Err(limit) => return Some(Err(limit)),
-                };
+            let partials = match finite_or_refusal(nurbs_surface_partials(
+                geometry_budget.ctx,
+                support,
+                u,
+                v,
+                None,
+            )) {
+                Ok(Some(partials)) => partials,
+                Ok(None) => return None,
+                Err(limit) => return Some(Err(limit)),
+            };
             let normal_vector = partials.du.cross(partials.dv.get());
             let normal_size = normal_vector.norm();
             let half_u = (u1 - u0) * 0.5;
@@ -999,7 +1009,7 @@ fn offset_support_control_hull_excludes_point(
     mut allowance: f64,
 ) -> bool {
     let mut current = surface;
-    for _ in &index.ir().geometry.surfaces {
+    for _ in 0..=MAX_OFFSET_DEPTH {
         if !allowance.is_finite() || allowance < 0.0 {
             return false;
         }
@@ -1062,6 +1072,22 @@ fn offset_support_control_hull_excludes_point(
     false
 }
 
+fn offset_definition<'a>(
+    index: &'a cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+) -> Option<&'a cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction> {
+    let carrier = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)?;
+    let SurfaceGeometry::Procedural { construction, .. } = &carrier.geometry else {
+        return None;
+    };
+    let procedural =
+        index.procedural_surfaces(construction.as_str(), cadmpeg_ir::index::StandardIndex)?;
+    match procedural.definition() {
+        ProceduralSurfaceDefinition::Offset(definition) => Some(definition),
+        _ => None,
+    }
+}
+
 pub(super) fn offset_surface_parameters_with_tolerance_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -1073,18 +1099,7 @@ pub(super) fn offset_surface_parameters_with_tolerance_with_index_and_budget(
     if geometry_budget.exhausted() {
         return Ok(None);
     }
-    let Some(carrier) = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex) else {
-        return Ok(None);
-    };
-    let SurfaceGeometry::Procedural { construction, .. } = &carrier.geometry else {
-        return Ok(None);
-    };
-    let Some(procedural) =
-        index.procedural_surfaces(construction.as_str(), cadmpeg_ir::index::StandardIndex)
-    else {
-        return Ok(None);
-    };
-    let ProceduralSurfaceDefinition::Offset(definition_payload) = procedural.definition() else {
+    let Some(definition_payload) = offset_definition(index, surface) else {
         return Ok(None);
     };
     let support = definition_payload.support();
@@ -1120,7 +1135,7 @@ pub(super) fn offset_surface_parameters_with_tolerance_with_index_and_budget(
             return;
         }
         if !linear_extension {
-            clamp_surface_parameters(&mut candidate, domain);
+            clamp_surface_parameters_with_periods(&mut candidate, domain, [None, None]);
         }
         if !starts.contains(&candidate) {
             starts.push(candidate);
@@ -1224,18 +1239,7 @@ pub fn refine_offset_surface_parameters_with_index_and_budget(
     if !point.is_finite() || !fit_tolerance.is_finite() || fit_tolerance < 0.0 {
         return Ok(None);
     }
-    let Some(carrier) = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex) else {
-        return Ok(None);
-    };
-    let SurfaceGeometry::Procedural { construction, .. } = &carrier.geometry else {
-        return Ok(None);
-    };
-    let Some(procedural) =
-        index.procedural_surfaces(construction.as_str(), cadmpeg_ir::index::StandardIndex)
-    else {
-        return Ok(None);
-    };
-    let ProceduralSurfaceDefinition::Offset(definition_payload) = procedural.definition() else {
+    let Some(definition_payload) = offset_definition(index, surface) else {
         return Ok(None);
     };
     let linear_extension = definition_payload.linear_support_extension() == Some(true);
@@ -1319,7 +1323,7 @@ pub(super) fn coarse_model_surface_parameters(
     let mut best_distance = f64::INFINITY;
     for ui in 0..u_samples.get() {
         for vi in 0..v_samples.get() {
-            let Some(u) = cadmpeg_ir::math::interpolate(
+            let Some(u) = cadmpeg_ir::scalar::interpolate(
                 u_domain[0],
                 u_domain[1],
                 {
@@ -1337,7 +1341,7 @@ pub(super) fn coarse_model_surface_parameters(
             ) else {
                 return Ok(None);
             };
-            let Some(v) = cadmpeg_ir::math::interpolate(
+            let Some(v) = cadmpeg_ir::scalar::interpolate(
                 v_domain[0],
                 v_domain[1],
                 {
@@ -1450,13 +1454,6 @@ pub(super) fn surface_parameter_domain_with_index(
             *nurbs.v_knots().get(nurbs.v_count())?,
         ],
     ])
-}
-
-fn clamp_surface_parameters(parameters: &mut Point2, domain: Option<[[f64; 2]; 2]>) {
-    if let Some([u_domain, v_domain]) = domain {
-        parameters.u = parameters.u.clamp(u_domain[0], u_domain[1]);
-        parameters.v = parameters.v.clamp(v_domain[0], v_domain[1]);
-    }
 }
 
 pub(super) fn parameter_derivative_step(parameter: f64, domain: Option<[f64; 2]>) -> f64 {
@@ -1649,8 +1646,8 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
             surface_parameter_domain_with_index(index, surfaces[1]),
         ],
         periods: [
-            surface_parameter_periods_with_index(index, surfaces[0]),
-            surface_parameter_periods_with_index(index, surfaces[1]),
+            model_surface_periods(index, surfaces[0]),
+            model_surface_periods(index, surfaces[1]),
         ],
     };
     let seed = [first[0].u, first[0].v, first[1].u, first[1].v];
@@ -1775,42 +1772,6 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
         lanes[1].push(Point2::new(current[2], current[3]));
     }
     Ok(Some(lanes))
-}
-
-pub(crate) fn surface_parameter_periods_with_index(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    surface: &SurfaceId,
-) -> [std::option::Option<f64>; 2] {
-    offset_base(index, surface).map_or([None, None], |(base, _)| {
-        base_parameter_periods(&base.geometry, |construction| {
-            index
-                .procedural_surfaces(construction.as_str(), cadmpeg_ir::index::StandardIndex)
-                .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
-        })
-    })
-}
-
-/// The parameter periods of a surface that is not an offset.
-fn base_parameter_periods<'a>(
-    base: &SurfaceGeometry,
-    definition: impl FnOnce(
-        &cadmpeg_ir::ids::ProceduralSurfaceId,
-    ) -> Option<&'a ProceduralSurfaceDefinition>,
-) -> [Option<f64>; 2] {
-    match base {
-        SurfaceGeometry::Solved(solved) => solved.parameter_periods(),
-        SurfaceGeometry::Procedural {
-            construction,
-            cache,
-        } => match definition(construction) {
-            Some(ProceduralSurfaceDefinition::AxisRevolution(_)) => {
-                [Some(std::f64::consts::TAU), None]
-            }
-            _ => cache
-                .as_ref()
-                .map_or([None, None], SolvedSurfaceGeometry::parameter_periods),
-        },
-    }
 }
 
 struct IntersectionCorrection<'inputs> {
@@ -2110,18 +2071,18 @@ pub(crate) fn solve_damped_least_squares_4x4(
         .flatten()
         .map(|v| v.abs())
         .fold(0.0_f64, f64::max);
-    let matrix_exponent = cadmpeg_ir::math::power_of_two_bound(matrix_scale)?;
+    let matrix_exponent = cadmpeg_ir::scalar::power_of_two_bound(matrix_scale)?;
     let rhs_scale = rhs.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
-    let Some(rhs_exponent) = cadmpeg_ir::math::power_of_two_bound(rhs_scale) else {
+    let Some(rhs_exponent) = cadmpeg_ir::scalar::power_of_two_bound(rhs_scale) else {
         return Some([0.0; 4]);
     };
     for row in &mut matrix {
         for value in row.iter_mut() {
-            *value = cadmpeg_ir::math::scale_power_of_two(*value, -matrix_exponent)?.get();
+            *value = cadmpeg_ir::scalar::scale_power_of_two(*value, -matrix_exponent)?.get();
         }
     }
     for value in &mut rhs {
-        *value = cadmpeg_ir::math::scale_power_of_two(*value, -rhs_exponent)?.get();
+        *value = cadmpeg_ir::scalar::scale_power_of_two(*value, -rhs_exponent)?.get();
     }
     let lengths: [f64; 4] =
         std::array::from_fn(|column| (0..4).fold(0.0_f64, |n, row| n.hypot(matrix[row][column])));
@@ -2160,7 +2121,7 @@ pub(crate) fn solve_damped_least_squares_4x4(
         if linear_error.is_finite() && linear_error < initial_error {
             let mut step = [0.0; 4];
             for (index, value) in step.iter_mut().enumerate() {
-                *value = cadmpeg_ir::math::scale_power_of_two(
+                *value = cadmpeg_ir::scalar::scale_power_of_two(
                     scaled_step[index] / column_scales[index],
                     rhs_exponent - matrix_exponent,
                 )?
@@ -2195,7 +2156,7 @@ pub(crate) type SupportParameterization = (SupportParameterMap, [Option<f64>; 2]
 
 pub(crate) fn intersection_side(
     support: Option<(&SurfaceId, Option<SupportParameterization>)>,
-    uv: Option<(&[cadmpeg_ir::units::FiniteVector<2>], &[f64])>,
+    uv: Option<(&[cadmpeg_ir::scalar::FiniteVector<2>], &[f64])>,
 ) -> Result<IntcurveSupportSide, cadmpeg_core::CodecError> {
     let surface = support.map(|(id, _)| id.clone());
     let lanes = match (support, uv) {
@@ -2203,7 +2164,7 @@ pub(crate) fn intersection_side(
             if !uv
                 .iter()
                 .flat_map(|pair| pair.iter())
-                .any(|value| missing_support_parameter(*value)) =>
+                .any(|value| is_null_real(*value)) =>
         {
             let mut model = uv
                 .iter()
@@ -2312,7 +2273,7 @@ fn normalize_pcurve_parameters_with(
             let end = Point2::new(origin.u + direction.u, origin.v + direction.v);
             let converted_origin = convert([origin.u, origin.v])?;
             let converted_end = convert([end.u, end.v])?;
-            let converted_direction = cadmpeg_ir::units::NonzeroPoint2::new(Point2::new(
+            let converted_direction = cadmpeg_ir::scalar::NonzeroPoint2::new(Point2::new(
                 converted_end.u - converted_origin.u,
                 converted_end.v - converted_origin.v,
             ))?;
@@ -2517,8 +2478,9 @@ pub(super) fn support_parameter_map_with_index(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceGeometry,
 ) -> Option<SupportParameterMap> {
-    parameter_map_with(
+    parameter_map_within(
         surface,
+        MAX_OFFSET_DEPTH + 1,
         &|construction| {
             index
                 .procedural_surfaces(construction.as_str(), cadmpeg_ir::index::StandardIndex)
@@ -2566,7 +2528,18 @@ pub(crate) fn parameterization_support<'a>(
     ) -> Option<&'a ProceduralSurfaceDefinition>,
     surface_of: &dyn Fn(&SurfaceId) -> Option<&'a SurfaceGeometry>,
 ) -> Option<&'a SurfaceGeometry> {
-    let Ok(base) = walk_offset_lineage(surface, MAX_OFFSET_DEPTH + 1, |current| {
+    parameterization_support_within(surface, MAX_OFFSET_DEPTH + 1, definition, surface_of)
+}
+
+fn parameterization_support_within<'a>(
+    surface: &'a SurfaceGeometry,
+    max_steps: usize,
+    definition: &dyn Fn(
+        &cadmpeg_ir::ids::ProceduralSurfaceId,
+    ) -> Option<&'a ProceduralSurfaceDefinition>,
+    surface_of: &dyn Fn(&SurfaceId) -> Option<&'a SurfaceGeometry>,
+) -> Option<&'a SurfaceGeometry> {
+    let Ok(base) = walk_offset_lineage(surface, max_steps, |current| {
         let definition = match current {
             SurfaceGeometry::Procedural { construction, .. } => definition(construction),
             SurfaceGeometry::Solved(_) => None,
@@ -2584,15 +2557,16 @@ pub(crate) fn parameterization_support<'a>(
     base.map(|(base, _)| base)
 }
 
-fn parameter_map_with<'a>(
+fn parameter_map_within<'a>(
     surface: &'a SurfaceGeometry,
+    max_steps: usize,
     definition: &dyn Fn(
         &cadmpeg_ir::ids::ProceduralSurfaceId,
     ) -> Option<&'a ProceduralSurfaceDefinition>,
     surface_of: &dyn Fn(&SurfaceId) -> Option<&'a SurfaceGeometry>,
     line: &dyn Fn(&cadmpeg_ir::ids::CurveId) -> bool,
 ) -> Option<SupportParameterMap> {
-    match parameterization_support(surface, definition, surface_of)? {
+    match parameterization_support_within(surface, max_steps, definition, surface_of)? {
         SurfaceGeometry::Solved(solved) => Some(solved_parameter_map(solved)),
         SurfaceGeometry::Procedural { construction, .. } => {
             terminal_parameter_map(definition(construction)?, line)
@@ -2652,6 +2626,13 @@ impl SupportParameterMaps {
             Some(records.procedural_surfaces(id.as_str())?.definition())
         };
         let surface_of = |id: &SurfaceId| Some(&records.surfaces(id.as_str())?.geometry);
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let mut surfaces = HashMap::new();
+        for surface in &ir.geometry.surfaces {
+            if let SurfaceGeometry::Procedural { construction, .. } = &surface.geometry {
+                surfaces.entry(construction.as_str()).or_insert(&surface.id);
+            }
+        }
         let mut maps = HashMap::new();
         for procedural in &ir.geometry.procedural_surfaces {
             maps.entry(procedural.id.as_str().to_owned())
@@ -2659,24 +2640,19 @@ impl SupportParameterMaps {
                     map: match procedural.definition() {
                         ProceduralSurfaceDefinition::Offset(offset) => surface_of(offset.support())
                             .and_then(|support| {
-                                parameter_map_with(support, &definition, &surface_of, &line)
+                                parameter_map_within(
+                                    support,
+                                    MAX_OFFSET_DEPTH,
+                                    &definition,
+                                    &surface_of,
+                                    &line,
+                                )
                             }),
                         terminal => terminal_parameter_map(terminal, &line),
                     },
-                    periods: match procedural.definition() {
-                        ProceduralSurfaceDefinition::Offset(offset) => {
-                            let base = surface_of(offset.support()).and_then(|support| {
-                                parameterization_support(support, &definition, &surface_of)
-                            });
-                            Some(base.map_or([None, None], |base| {
-                                base_parameter_periods(base, definition)
-                            }))
-                        }
-                        ProceduralSurfaceDefinition::AxisRevolution(_) => {
-                            Some([Some(std::f64::consts::TAU), None])
-                        }
-                        _ => None,
-                    },
+                    periods: surfaces
+                        .get(procedural.id.as_str())
+                        .map(|surface| model_surface_periods(&index, surface)),
                 });
         }
         maps

@@ -393,11 +393,7 @@ fn a_rectangular_feature_pattern_keeps_its_direction_in_the_v11_record() {
     let ir = decoded(include_bytes!(
         "../../../../corpus/f3d/optimized_extent_pattern.f3d"
     ));
-    let features = ir["design"]["features"].as_array().expect("v11 features");
-    let feature = features
-        .iter()
-        .find(|feature| feature["name"] == "R-Pattern1")
-        .expect("rectangular pattern");
+    let feature = cadmpeg_test_support::wire::row(&ir["design"]["features"], "name", "R-Pattern1");
     let operation = &feature["definition"]["operation"];
     assert_eq!(operation["kind"], "pattern");
     let layout = &operation["value"]["layout"];
@@ -409,17 +405,17 @@ fn a_rectangular_feature_pattern_keeps_its_direction_in_the_v11_record() {
     );
     assert_eq!(run["run"]["spacing"]["kind"], "span");
     let dimensions = &run["run"]["spacing"]["value"];
-    let parameters = ir["design"]["parameters"].as_array().expect("parameters");
     for (field, kind, value) in [
         ("count", "integer", json!(3)),
         ("span", "number", json!(20.0)),
     ] {
         let dimension = &dimensions[field];
         assert_eq!(dimension["kind"], "parameter");
-        let parameter = parameters
-            .iter()
-            .find(|parameter| parameter["id"] == dimension["value"])
-            .expect("bound parameter");
+        let parameter = cadmpeg_test_support::wire::row(
+            &ir["design"]["parameters"],
+            "id",
+            dimension["value"].as_str().expect("parameter id"),
+        );
         assert_eq!(parameter["owner"]["value"], feature["id"]);
         assert_eq!(parameter["value"]["kind"], kind);
         assert_eq!(parameter["value"]["value"], value);

@@ -484,6 +484,55 @@ fn each_feature_that_moves_the_cut_is_named() {
 }
 
 #[test]
+fn an_unstated_edge_set_after_a_refused_feature_does_not_fail_the_export() {
+    // The first feature has no serializer and the stored state follows it.
+    // A cut there leaves the fillet, whose edge set nothing states.
+    let mut ir = crate::integration_tests::sketch_writer::dependency_cut_ir();
+    ir.design.features.truncate(1);
+    let cadmpeg_ir::design::container::Container::Ordered { members, .. } =
+        &mut ir.design.containers[0]
+    else {
+        panic!()
+    };
+    members.truncate(1);
+    let edge = ir.geometry.edges[0].id.to_string();
+    let fillet: FeatureOperation = cadmpeg_core::serde_erase::json::from_value(json!({
+        "kind": "fillet",
+        "value": {
+            "sets": [{
+                "kind": "edges",
+                "edges": {"at": {"kind": "input"}, "picks": {"kind": "rule", "value": {
+                    "terms": [{
+                        "rule": {"kind": "native", "value": "f3d:operand_group"},
+                        "seeds": [{
+                            "target": {"kind": "native", "value": {}},
+                            "resolved": [{"kind": "edge", "value": edge}]
+                        }]
+                    }],
+                    "excluded": []
+                }}},
+                "section": {"size": {"kind": "radius",
+                    "value": {"kind": "literal", "value": 1.0}}},
+                "hold": [null, null]
+            }],
+            "controls": {"corners": [], "limits": [], "transitions": []},
+            "native_options": {},
+            "source_settings": {}
+        }
+    }))
+    .unwrap();
+    design::push_feature(&mut ir, "Fillet", fillet);
+    ir.design.scopes[0].current.clear();
+    let (output, _, imported, _, losses) = write(&ir).unwrap();
+    assert!(imported);
+    assert_eq!(output["features"][1]["type"], "fillet");
+    assert_eq!(
+        codes(&losses, SolidcraftLossCode::WriterSelectionPartial),
+        1
+    );
+}
+
+#[test]
 fn a_joint_option_without_a_record_is_reported() {
     let snap = json!({"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]});
     let mut ir = design_ir(&json!({
@@ -679,4 +728,330 @@ fn a_look_is_written_on_its_body_and_on_its_named_face() {
     assert_eq!(record["name"], "F2:top");
     assert_eq!(record["look"]["color"], json!([0, 0, 255]));
     assert_eq!((coverage, omitted), (ArenaDisposition::Written, 0));
+}
+
+#[test]
+fn full_primitives_without_explicit_angular_ranges_write_live() {
+    use cadmpeg_ir::design::ops::shared::RadialDimension;
+    use cadmpeg_ir::design::ops::swept::Primitive;
+    use cadmpeg_ir::scalar::PositiveLength;
+    let ir = design::cube();
+    let len = |v: f64| Some(Dimension::Literal(PositiveLength::new(v).unwrap()));
+    let rad = |v: f64| {
+        Some(RadialDimension::Radius(Dimension::Literal(
+            PositiveLength::new(v).unwrap(),
+        )))
+    };
+    let nrad = |v: f64| {
+        Some(RadialDimension::Radius(Dimension::Literal(
+            cadmpeg_ir::scalar::NonNegativeLength::new(v).unwrap(),
+        )))
+    };
+    let shapes = [
+        (
+            "cylinder",
+            PrimitiveShape::Cylinder {
+                radius: rad(5.0),
+                height: len(10.0),
+                angle: None,
+            },
+        ),
+        (
+            "cone",
+            PrimitiveShape::Cone {
+                radii: [nrad(5.0), nrad(2.0)],
+                height: len(10.0),
+                angle: None,
+            },
+        ),
+        (
+            "sphere",
+            PrimitiveShape::Sphere {
+                radius: rad(5.0),
+                latitudes: None,
+                longitude: None,
+            },
+        ),
+        (
+            "torus",
+            PrimitiveShape::Torus {
+                radii: [rad(10.0), rad(2.0)],
+                latitudes: None,
+                longitude: None,
+            },
+        ),
+    ];
+    for (kind, shape) in shapes {
+        let mut model = ir.clone();
+        let feature_id = design::feature_id("Prim");
+        let output = cadmpeg_ir::design::options::SolidOutput {
+            boolean: Some(Boolean::NewBody),
+            ..cadmpeg_ir::design::options::SolidOutput::new()
+        };
+        let feature = cadmpeg_ir::design::feature::Feature::new(
+            feature_id.clone(),
+            cadmpeg_ir::design::feature::FeatureDefinition::new(FeatureOperation::Primitive(
+                Box::new(Primitive::new(shape, output)),
+            )),
+        );
+        model.design.features.push(feature);
+        if let cadmpeg_ir::design::container::Container::Ordered { members, .. } =
+            &mut model.design.containers[0]
+        {
+            members.push(Member::Feature(feature_id));
+        }
+        let doc = write(&model).unwrap_or_else(|err| panic!("{kind}: {err}"));
+        assert_eq!(doc.0["features"][0]["type"], kind, "{kind}");
+    }
+}
+
+#[test]
+fn fully_frozen_history_does_not_report_features_as_written() {
+    let mut ir = design::cube();
+    let feature_id = design::feature_id("Unsupported");
+    let feature = cadmpeg_ir::design::feature::Feature::new(
+        feature_id.clone(),
+        cadmpeg_ir::design::feature::FeatureDefinition::new(FeatureOperation::Native {
+            kind: cadmpeg_ir::codec_name!("other:feature"),
+            marker: None,
+            geometry: None,
+            native_options: cadmpeg_ir::design::options::NativeOptions::new(),
+            source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
+        }),
+    );
+    ir.design.features.push(feature);
+    if let cadmpeg_ir::design::container::Container::Ordered { members, .. } =
+        &mut ir.design.containers[0]
+    {
+        members.push(Member::Feature(feature_id));
+    }
+    let body = exported(
+        &ir,
+        Encoding::Json,
+        super::super::super::import::test_step_exporter,
+    );
+    let ArenaCoverage::Declared(arenas) = body.coverage else {
+        panic!("expected declared coverage");
+    };
+    assert_ne!(arenas.design.features, ArenaDisposition::Written);
+    assert_ne!(arenas.design.scopes, ArenaDisposition::Written);
+    assert_ne!(arenas.design.containers, ArenaDisposition::Written);
+}
+
+#[test]
+fn history_free_sheet_body_writes_step_import() {
+    let mut ir = design::cube();
+    ir.geometry.bodies[0].kind = BodyKind::Sheet;
+    let doc = write(&ir).expect("sheet body should write as STEP import");
+    assert_eq!(doc.0["features"][0]["type"], "import");
+}
+
+#[test]
+fn inactive_constraint_names_the_omitted_constraint() {
+    let mut ir = design::cube();
+    design::push_sketch(
+        &mut ir,
+        "Sketch",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
+    );
+    let l0 =
+        cadmpeg_ir::design::ops::sketch::Operand::Entity(ir.design.sketch_entities[0].id.clone());
+    let l1 =
+        cadmpeg_ir::design::ops::sketch::Operand::Entity(ir.design.sketch_entities[1].id.clone());
+    design::push_constraint(
+        &mut ir,
+        "Sketch",
+        "c_inactive",
+        cadmpeg_ir::design::ops::sketch::SketchRelation::Perpendicular {
+            a: l0.clone(),
+            b: l1.clone(),
+        },
+    );
+    design::push_constraint(
+        &mut ir,
+        "Sketch",
+        "c_active",
+        cadmpeg_ir::design::ops::sketch::SketchRelation::Parallel { a: l0, b: l1 },
+    );
+    assert!(ir.design.sketch_constraints.len() >= 2);
+    let inactive_id = ir.design.sketch_constraints[0].id.clone();
+    ir.design.sketch_constraints[0].active = Some(Dimension::Literal(false));
+    let body = exported(
+        &ir,
+        Encoding::Json,
+        super::super::super::import::test_step_exporter,
+    );
+    assert!(
+        body.losses
+            .iter()
+            .any(|loss| loss.message.contains(inactive_id.as_str())),
+        "inactive constraint {inactive_id} not named in losses: {:?}",
+        body.losses
+    );
+    let ArenaCoverage::Declared(arenas) = body.coverage else {
+        panic!("declared coverage");
+    };
+    assert_eq!(arenas.design.sketch_constraints, ArenaDisposition::Reported);
+}
+
+#[test]
+fn a_mirror_referencing_a_preceding_datum_plane_writes_a_construction_plane_ref() {
+    use cadmpeg_ir::design::construction::{Construction, ConstructionInput};
+    use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
+    use cadmpeg_ir::design::ops::shared::{MirrorLayout, PatternLayout};
+    use cadmpeg_ir::design::selection::{Anchor, Picked, Selection};
+
+    let mut features = plate();
+    features.push(json!({"id": 3, "name": "MirrorPlane", "type": "construction_plane",
+        "plane": {"type": "offset", "base": {"type": "origin", "name": "XZ"}, "distance": "10 mm"}}));
+    let mut ir = read(features);
+    let body_id = ir.design.features[1].id.clone();
+    let plane_id = ir.design.features[2].id.clone();
+    let datum = PickTarget::Datum {
+        feature: plane_id,
+        part: None,
+    };
+    let mirror_plane = Construction::new(
+        vec![ConstructionInput::coincident(
+            Selection::named(Anchor::Input, vec![Picked::new(datum)]).unwrap(),
+        )],
+        None,
+    );
+    let mirror = cadmpeg_ir::design::feature::Feature::new(
+        FeatureId::mint("solidedge:design:feature#mirror").unwrap(),
+        cadmpeg_ir::design::feature::FeatureDefinition::new(FeatureOperation::Pattern(Box::new(
+            Pattern::new(
+                PatternSeeds::Features {
+                    features: Selection::named(
+                        Anchor::Input,
+                        vec![Picked::new(PickTarget::FeatureResult(body_id))],
+                    )
+                    .unwrap(),
+                    method: None,
+                },
+                PatternLayout::Mirror(MirrorLayout::new(mirror_plane)),
+                PatternInstances::Implicit(Vec::new()),
+            ),
+        ))),
+    );
+    let mirror_id = mirror.id.clone();
+    ir.design.features.push(mirror);
+    if let Some(Container::Ordered { members, .. }) = ir.design.containers.first_mut() {
+        members.push(Member::Feature(mirror_id));
+    }
+    let built = write(&ir).unwrap().0["features"].take();
+    let datum_id = built[2]["id"].clone();
+    assert_eq!(built[2]["type"], "construction_plane");
+    assert_eq!(built[3]["type"], "mirror");
+    assert_eq!(
+        built[3]["plane"],
+        json!({"type": "construction", "feature": datum_id})
+    );
+}
+
+#[test]
+fn a_mirror_referencing_a_flipped_offset_datum_plane_writes_a_construction_plane_ref() {
+    use cadmpeg_ir::design::construction::{
+        Construction, ConstructionInput, InputReference, InputRole, PlaneValue, PostStep, Relation,
+        ScalarDimension, Subject,
+    };
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
+    use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
+    use cadmpeg_ir::design::ops::shared::{MirrorLayout, PatternLayout};
+    use cadmpeg_ir::design::selection::{Anchor, Picked, PrincipalEntity, Selection};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::{FinitePoint3, Length, UnitVector3};
+
+    let mut ir = read(plate());
+    let body_id = ir.design.features[1].id.clone();
+    let plane_id = FeatureId::mint("solidedge:design:feature#flipped-plane").unwrap();
+    let offset_plane = Construction {
+        inputs: vec![ConstructionInput {
+            role: Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Offset,
+            }),
+            reference: Some(InputReference::Picks(
+                Selection::named(
+                    Anchor::Input,
+                    vec![Picked::new(PickTarget::Principal {
+                        entity: PrincipalEntity::XzPlane,
+                        container: None,
+                    })],
+                )
+                .unwrap(),
+            )),
+            value: Some(ScalarDimension::Length(Dimension::Literal(
+                Length::new(10.0).unwrap(),
+            ))),
+            ..ConstructionInput::new()
+        }],
+        after: vec![PostStep::Flip(Dimension::Literal(true))],
+        resolved: Some(PlaneValue {
+            origin: FinitePoint3::new(Point3::new(0.0, 10.0, 0.0)).unwrap(),
+            normal: UnitVector3::Y_AXIS.reversed(),
+            x_axis: UnitVector3::X_AXIS,
+        }),
+        ..Construction::default()
+    };
+    let datum_feature = cadmpeg_ir::design::feature::Feature::new(
+        plane_id.clone(),
+        cadmpeg_ir::design::feature::FeatureDefinition::new(FeatureOperation::Datum(Box::new(
+            Datum::new(DatumElement::Plane(offset_plane)),
+        ))),
+    );
+    let mirror_plane = Construction::new(
+        vec![ConstructionInput::coincident(
+            Selection::named(
+                Anchor::Input,
+                vec![Picked::new(PickTarget::Datum {
+                    feature: plane_id.clone(),
+                    part: None,
+                })],
+            )
+            .unwrap(),
+        )],
+        None,
+    );
+    let mirror = cadmpeg_ir::design::feature::Feature::new(
+        FeatureId::mint("solidedge:design:feature#flipped-mirror").unwrap(),
+        cadmpeg_ir::design::feature::FeatureDefinition::new(FeatureOperation::Pattern(Box::new(
+            Pattern::new(
+                PatternSeeds::Features {
+                    features: Selection::named(
+                        Anchor::Input,
+                        vec![Picked::new(PickTarget::FeatureResult(body_id))],
+                    )
+                    .unwrap(),
+                    method: None,
+                },
+                PatternLayout::Mirror(MirrorLayout::new(mirror_plane)),
+                PatternInstances::Implicit(Vec::new()),
+            ),
+        ))),
+    );
+    let mirror_id = mirror.id.clone();
+    ir.design.features.push(datum_feature);
+    ir.design.features.push(mirror);
+    if let Some(Container::Ordered { members, .. }) = ir.design.containers.first_mut() {
+        members.push(Member::Feature(plane_id));
+        members.push(Member::Feature(mirror_id));
+    }
+    let built = write(&ir).unwrap().0["features"].take();
+    let datum_id = built[2]["id"].clone();
+    assert_eq!(built[2]["type"], "construction_plane");
+    assert_eq!(
+        built[2]["plane"],
+        json!({
+            "type": "flipped",
+            "base": {"type": "offset", "base": {"type": "origin", "name": "XZ"}, "distance": "10 mm"}
+        })
+    );
+    assert_eq!(built[3]["type"], "mirror");
+    assert_eq!(
+        built[3]["plane"],
+        json!({"type": "construction", "feature": datum_id})
+    );
 }

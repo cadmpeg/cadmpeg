@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The fields that the marks of resolved picks name.
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json::{from_value, to_value};
 use cadmpeg_core::CodecError;
@@ -10,8 +11,8 @@ use serde_json::Value;
 use super::loft_sections::{cube_topology_with_slots, edge_identity_operand};
 use super::{
     base_ir, body_recipe, face_operand, feature, native, scope_at, BTreeMap, BTreeSet, BodyId,
-    CadIr, DesignFeatureKind, FeatureId, FeatureOperation, HashMap, Inputs, LossNote, Mark,
-    OperationFamily, ProductDefinitionId, Records, SCOPE,
+    CadIr, DesignFeatureKind, FeatureId, FeatureOperation, Inputs, LossNote, Mark, OperationFamily,
+    ProductDefinitionId, Records, SCOPE,
 };
 use crate::design_v11::exactness::annotate;
 use crate::design_v11::state_picks::ScopePickRequest;
@@ -50,11 +51,23 @@ pub(super) fn resolve_with_head_consumed(
         scope_definition,
         inputs: *inputs,
         head_consumed,
+        head_working: &BTreeSet::new(),
+        placed_sources: &BTreeSet::new(),
     };
+    resolve_request(ir, records, &request, marks, losses)
+}
+
+pub(super) fn resolve_request(
+    ir: &mut CadIr,
+    records: &Records,
+    request: &ScopePickRequest<'_>,
+    marks: &mut Vec<Mark>,
+    losses: &mut Vec<LossNote>,
+) -> Result<BTreeSet<FeatureId>, CodecError> {
     let cleared = super::super::resolve(
         ir,
         records,
-        &request,
+        request,
         &cadmpeg_core::decode::ResourceLimits::default(),
         marks,
         losses,
@@ -187,7 +200,7 @@ fn assert_each_pick_is_marked(kind: &str, value: Value) {
         &records,
         &definition,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },

@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Detail-view record decoding.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::ops::Range;
 
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::scalar::NonNegativeReal;
 
 use crate::chunks::{
-    chunk_at, warn_checksum, warn_direct_checksum, ArchiveVersion, BoundedReader, Chunk,
+    open_versioned_anonymous, warn_checksum, ArchiveVersion, BoundedReader, Chunk,
 };
 use crate::geometry_error::GeometryError;
 use crate::loss::Diagnostics;
 use crate::settings::MillimeterScale;
-use crate::wire::{Uuid, ANONYMOUS};
+use crate::wire::Uuid;
 
 pub(crate) const CLASS: Uuid = Uuid::from_canonical([
     0xc8, 0xc6, 0x6e, 0xfa, 0xb3, 0xcb, 0x4e, 0x00, 0x94, 0x40, 0x2a, 0xd6, 0x62, 0x03, 0x37, 0x9e,
@@ -34,19 +36,17 @@ fn anonymous<'a>(
     archive: ArchiveVersion,
     family: &str,
 ) -> Result<(Chunk, BoundedReader<'a>, i32), GeometryError> {
-    let chunk = chunk_at(data, offset, end, archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(GeometryError::malformed(
-            offset,
-            format!("{family} is not anonymous"),
-        ));
-    }
-    let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
-    if major != 1 {
+    let (chunk, reader, (major, minor)) = open_versioned_anonymous(
+        data,
+        offset,
+        end,
+        archive,
+        format!("{family} is not anonymous"),
+    )?;
+    let version_offset = chunk.body().start;
+    if major != 1 || minor < 0 {
         return Err(GeometryError::UnsupportedVersion {
-            offset: reader.position() - 8,
+            offset: version_offset,
             message: format!("unsupported {family} version {major}.{minor}"),
         });
     }
@@ -71,7 +71,7 @@ pub(crate) fn decode(
     let view_start = outer.position();
     let (view_chunk, view, _view_minor) =
         anonymous(data, view_start, outer.end(), archive, "detail view state")?;
-    outer.skip(view_chunk.next_offset() - outer.position())?;
+    outer.advance_past(&view_chunk)?;
 
     let boundary_start = outer.position();
     let (boundary_chunk, mut boundary, _boundary_minor) = anonymous(
@@ -81,23 +81,26 @@ pub(crate) fn decode(
         archive,
         "detail boundary",
     )?;
-    warn_checksum(data, &boundary_chunk, "detail boundary", &mut warnings)?;
     let geometry = crate::surfaces::read_nurbs_curve(&mut boundary, scale)?;
-    boundary.skip_remaining()?;
-    outer.skip(boundary_chunk.next_offset() - outer.position())?;
+    crate::chunks::finish_anonymous_direct_chunk(
+        &mut outer,
+        &boundary_chunk,
+        &boundary,
+        &[],
+        "detail boundary",
+        &mut warnings,
+    )?;
     let page_per_model_ratio = if minor >= 1 {
+        let ratio_offset = outer.position();
         let ratio = NonNegativeReal::new(outer.f64()?).ok_or_else(|| {
-            GeometryError::malformed(
-                outer.position() - 8,
-                "detail page-to-model ratio is invalid",
-            )
+            GeometryError::malformed(ratio_offset, "detail page-to-model ratio is invalid")
         })?;
         Some(ratio)
     } else {
         None
     };
     outer.skip_remaining()?;
-    warn_direct_checksum(
+    warn_checksum(
         data,
         &outer_chunk,
         &[view_chunk.range(), boundary_chunk.range()],

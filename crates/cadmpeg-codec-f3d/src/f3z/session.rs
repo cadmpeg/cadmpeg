@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Independent member decoding and deterministic archive composition.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -86,7 +89,7 @@ pub struct F3zDecodedMember {
 pub(super) struct RootWalk {
     pub(super) skipped_history: bool,
     pub(super) facts: crate::design_v11::records::HistoryFacts,
-    pub(super) scope_histories: std::collections::HashMap<String, String>,
+    pub(super) scope_histories: ScopeHistories,
     pub(super) history_owners:
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
     pub(super) removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets,
@@ -162,9 +165,8 @@ impl F3zDecodedMember {
         for text in facts.body_states.iter().chain(facts.items.texts()) {
             bytes.add(text.len())?;
         }
-        for (scope, history) in &self.walk.scope_histories {
-            bytes.add(scope.len())?;
-            bytes.add(history.len())?;
+        for text in self.walk.scope_histories.texts() {
+            bytes.add(text.len())?;
         }
         for (pair, owner) in &self.walk.history_owners {
             bytes.add(pair.len())?;
@@ -213,7 +215,7 @@ pub struct F3zSession<'a> {
     pub(super) archive: archive::ArchiveSession,
     pub(super) model_root: String,
     pub(super) omitted_drawing_root: Option<String>,
-    identities: BTreeMap<String, cadmpeg_ir::products::ExternalDocument>,
+    identities: BTreeMap<String, cadmpeg_ir::ExternalDocument>,
     checkpoint: DecodeCheckpoint,
     members: Vec<F3zMember>,
     origin: Arc<()>,
@@ -317,10 +319,7 @@ impl<'a> F3zSession<'a> {
         })
     }
 
-    pub(super) fn document_identity(
-        &self,
-        path: &str,
-    ) -> Option<&cadmpeg_ir::products::ExternalDocument> {
+    pub(super) fn document_identity(&self, path: &str) -> Option<&cadmpeg_ir::ExternalDocument> {
         self.identities.get(path)
     }
 
@@ -394,26 +393,6 @@ impl<'a> F3zSession<'a> {
     }
 
     fn decode_reachable_members_on(&self, workers: usize) -> BTreeMap<String, F3zDecodedMember> {
-        struct InflightGuard<'a> {
-            lock: &'a std::sync::Mutex<(u64, usize)>,
-            cvar: &'a std::sync::Condvar,
-            weight: u64,
-        }
-        impl Drop for InflightGuard<'_> {
-            fn drop(&mut self) {
-                let mut guard = self
-                    .lock
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if let Some(next_bytes) = guard.0.checked_sub(self.weight) {
-                    guard.0 = next_bytes;
-                }
-                if let Some(next_count) = guard.1.checked_sub(1) {
-                    guard.1 = next_count;
-                }
-                self.cvar.notify_all();
-            }
-        }
         let mut decoded = BTreeMap::new();
         let reachable = self.reachable_members();
         if workers < 2 || reachable.len() < 2 {
@@ -421,53 +400,36 @@ impl<'a> F3zSession<'a> {
         }
         let weights: Vec<u64> = reachable
             .iter()
-            .map(|&id| self.member_working_bytes(id))
+            .map(|&(id, bytes)| {
+                self.member_working_bytes(id, Some(bytes), MEMBER_INFLIGHT_WEIGHT_BUDGET)
+            })
             .collect();
-        let inflight = std::sync::Mutex::new((0_u64, 0_usize));
-        let slot_free = std::sync::Condvar::new();
-        let lock = || {
-            inflight
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-        };
+        let weight_by_id: std::collections::HashMap<&str, u64> = reachable
+            .iter()
+            .zip(&weights)
+            .map(|(&(id, _), &weight)| (id, weight))
+            .collect();
+        let inflight = cadmpeg_core::parallelism::Inflight::new(MEMBER_INFLIGHT_WEIGHT_BUDGET);
         cadmpeg_core::parallelism::stream(
             reachable.len(),
             workers,
             cadmpeg_core::parallelism::Window {
-                items: workers.checked_mul(2).unwrap_or(reachable.len()),
+                items: match workers.checked_mul(2) {
+                    Some(double) => double.min(reachable.len()),
+                    None => reachable.len(),
+                },
                 weight: MEMBER_INFLIGHT_WEIGHT_WINDOW,
             },
             |at| {
-                let weight = weights[at];
-                let _guard = {
-                    let mut guard = lock();
-                    while guard.1 > 0
-                        && guard
-                            .0
-                            .checked_add(weight)
-                            .is_none_or(|sum| sum > MEMBER_INFLIGHT_WEIGHT_BUDGET)
-                    {
-                        guard = slot_free
-                            .wait(guard)
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    }
-                    if let (Some(bytes), Some(count)) =
-                        (guard.0.checked_add(weight), guard.1.checked_add(1))
-                    {
-                        guard.0 = bytes;
-                        guard.1 = count;
-                    }
-                    InflightGuard {
-                        lock: &inflight,
-                        cvar: &slot_free,
-                        weight,
-                    }
-                };
-                self.decode_member(reachable[at])
+                let _guard = inflight.admit(weights[at], || false);
+                self.decode_member(reachable[at].0)
             },
             |member| {
                 member.as_ref().map_or(0, |m| {
-                    let raw = self.member_working_bytes(&m.id);
+                    let raw = weight_by_id
+                        .get(m.id.as_str())
+                        .copied()
+                        .unwrap_or(MEMBER_INFLIGHT_WEIGHT_BUDGET);
                     usize::try_from(raw).unwrap_or(MEMBER_INFLIGHT_WEIGHT_WINDOW)
                 })
             },
@@ -481,7 +443,12 @@ impl<'a> F3zSession<'a> {
         decoded
     }
 
-    fn member_working_bytes(&self, id: &str) -> u64 {
+    pub(super) fn member_working_bytes(
+        &self,
+        id: &str,
+        size_bytes: Option<u64>,
+        fallback: u64,
+    ) -> u64 {
         if let Some(ClassifiedMember::Scanned {
             working_bytes: Some(bytes),
             ..
@@ -489,14 +456,10 @@ impl<'a> F3zSession<'a> {
         {
             return *bytes;
         }
-        self.members
-            .iter()
-            .find(|m| m.id == id)
-            .and_then(|m| m.bytes.checked_mul(8))
-            .unwrap_or(MEMBER_INFLIGHT_WEIGHT_BUDGET)
+        archive::estimate_working_bytes(size_bytes, fallback)
     }
 
-    fn reachable_members(&self) -> Vec<&str> {
+    fn reachable_members(&self) -> Vec<(&str, u64)> {
         let listed = self
             .members
             .iter()
@@ -522,7 +485,7 @@ impl<'a> F3zSession<'a> {
             stack.extend(member.references.iter().rev().map(String::as_str));
         }
         reachable.sort_by_key(|&(_, bytes)| std::cmp::Reverse(bytes));
-        reachable.into_iter().map(|(id, _)| id).collect()
+        reachable
     }
 
     /// Composes one result for every listed entry, in any arrival order,
@@ -541,7 +504,13 @@ impl<'a> F3zSession<'a> {
             .compose_into(&ctx, members)
             .map_err(DecodeFailure::from)
             .and_then(|decoded| {
-                DecodeResult::from_decoded(&ctx, decoded, cadmpeg_ir::format_id!("f3d"), strictness)
+                DecodeResult::from_decoded(
+                    &ctx,
+                    decoded,
+                    cadmpeg_ir::format_id!("f3d"),
+                    strictness,
+                    cadmpeg_ir::codec::ContentDigest::Record,
+                )
             });
         ctx.finish_session()?;
         result
@@ -652,30 +621,58 @@ impl<'a> F3zSession<'a> {
                     let mut identity_changed = false;
                     for definition in &mut decoded.ir.model.product_definitions {
                         use cadmpeg_ir::products::Storage;
-                        let (document, identity) = match &mut definition.storage {
+                        let (document, identity, is_external) = match &mut definition.storage {
                             Storage::File {
                                 document,
                                 source: None,
-                            } => (document, self.identities.get(id)),
+                            } => (document, self.identities.get(id), false),
                             Storage::External(document) => {
                                 let identity = document
                                     .path
                                     .as_ref()
                                     .and_then(|path| self.identities.get(path.as_str()));
-                                (document, identity)
+                                (document, identity, true)
                             }
                             Storage::File { .. } | Storage::Embedded => continue,
                         };
                         if let Some(identity) = identity {
-                            identity_changed |= (document.document_id.is_none()
-                                && identity.document_id.is_some())
-                                || (document.version.is_none() && identity.version.is_some());
-                            document.document_id = document
-                                .document_id
-                                .take()
-                                .or_else(|| identity.document_id.clone());
-                            document.version =
-                                document.version.take().or_else(|| identity.version.clone());
+                            let had = (document.document_id.is_some(), document.version.is_some());
+                            let mut conflicts = Vec::new();
+                            for (field, stored, incoming) in [
+                                (
+                                    "document_id",
+                                    &mut document.document_id,
+                                    identity.document_id.clone(),
+                                ),
+                                ("version", &mut document.version, identity.version.clone()),
+                            ] {
+                                if let Err((kept, other)) =
+                                    crate::xref::merge_identity_value(stored, incoming)
+                                {
+                                    conflicts.push((field, kept, other));
+                                }
+                            }
+                            if !conflicts.is_empty() {
+                                let label = if is_external {
+                                    document.path.as_ref().map_or(id, |path| path.as_str())
+                                } else {
+                                    id
+                                };
+                                let name = crate::xref::message_name(
+                                    label,
+                                    self.archive.members.keys().map(String::as_str),
+                                );
+                                for (field, kept, other) in conflicts {
+                                    decoded.body.losses.push(
+                                        crate::loss::F3dLossCode::XrefArchiveIdentityDisagrees
+                                            .note(format!(
+                                                "{name}: conflicting {field} identities {kept:?} and {other:?}; the member supplies its own {field}"
+                                            )),
+                                    );
+                                }
+                            }
+                            identity_changed |= (!had.0 && document.document_id.is_some())
+                                || (!had.1 && document.version.is_some());
                         }
                     }
                     if id == self.model_root {

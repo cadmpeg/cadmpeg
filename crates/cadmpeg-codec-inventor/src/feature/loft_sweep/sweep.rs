@@ -13,6 +13,9 @@ use crate::feature::{
 use crate::label::PmDcFeatureLabel;
 use crate::pmdc::{type_id_string, PmDcReference};
 
+use crate::feature::history_views::StateLimit;
+use cadmpeg_core::CodecError;
+
 use super::{projection, SWEEP_MODE_TYPE, SWEEP_ORIENTATION_TYPE, SWEEP_SCALING_TYPE};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +33,37 @@ pub(crate) enum NativeReason {
     Path,
     PathCorner,
     ResultTopology,
+    ResultStateFailed,
+    ResultStateBounded(StateLimit),
     ResultIdentity,
+}
+
+pub(super) enum Refusal {
+    Native(NativeReason),
+    Codec(CodecError),
+}
+
+impl From<NativeReason> for Refusal {
+    fn from(reason: NativeReason) -> Self {
+        Self::Native(reason)
+    }
+}
+
+impl From<projection::evidence::Unproved> for Refusal {
+    fn from(failure: projection::evidence::Unproved) -> Self {
+        match failure {
+            projection::evidence::Unproved::Result | projection::evidence::Unproved::NotJoined => {
+                Self::Native(NativeReason::ResultTopology)
+            }
+            projection::evidence::Unproved::StateFailed => {
+                Self::Native(NativeReason::ResultStateFailed)
+            }
+            projection::evidence::Unproved::Bounded(limit) => {
+                Self::Native(NativeReason::ResultStateBounded(limit))
+            }
+            projection::evidence::Unproved::Codec(error) => Self::Codec(error),
+        }
+    }
 }
 
 impl NativeReason {
@@ -62,6 +95,11 @@ impl NativeReason {
                 "generator-owned result faces do not match the section and path curve pairs"
                     .to_owned()
             }
+            Self::ResultStateFailed => "history state of the sweep does not decode".to_owned(),
+            Self::ResultStateBounded(StateLimit::Work) => {
+                "history state of the sweep passed the local work cap of state views".to_owned()
+            }
+            Self::ResultStateBounded(limit) => format!("history state of the sweep reached {limit}"),
             Self::ResultIdentity => "result body identity does not resolve".to_owned(),
         };
         crate::loss::InventorLossCode::FeatureSweepControlsUnresolved
@@ -110,7 +148,7 @@ pub(crate) fn operands<'a>(
         .part_operation()
         .filter(|_| {
             operation.identity.type_id.as_str()
-                == type_id_string(crate::feature::PART_OPERATION_TYPE)
+                == type_id_string(crate::pmdc::class_offsets::PART_OPERATION_TYPE)
         })
         .ok_or(NativeReason::Slot(2))?;
     let op = match BodyBoolean::from_code(code) {
@@ -155,7 +193,9 @@ pub(crate) fn operands<'a>(
     }
     if slots[7].index() != 0 {
         let p = property(slots[7]).ok_or(NativeReason::Dimension)?;
-        if p.identity.type_id.as_str() != type_id_string(crate::feature::FEATURE_DIMENSIONS_TYPE) {
+        if p.identity.type_id.as_str()
+            != type_id_string(crate::pmdc::class_offsets::FEATURE_DIMENSIONS_TYPE)
+        {
             return Err(NativeReason::Dimension);
         }
         let PmDcFeaturePropertyKind::References {
@@ -178,7 +218,9 @@ pub(crate) fn operands<'a>(
         }
     }
     let boundary = property(slots[0]).ok_or(NativeReason::SectionSelection)?;
-    if boundary.identity.type_id.as_str() != type_id_string(crate::feature::BOUNDARY_PATCH_TYPE) {
+    if boundary.identity.type_id.as_str()
+        != type_id_string(crate::pmdc::class_offsets::BOUNDARY_PATCH_TYPE)
+    {
         return Err(NativeReason::SectionSelection);
     }
     let items = boundary
@@ -196,7 +238,7 @@ pub(crate) fn operands<'a>(
 
 fn selection_link(property: &PmDcFeatureProperty) -> Option<PmDcReference> {
     if ![
-        crate::feature::PROFILE_SELECTION_TYPE,
+        crate::pmdc::class_offsets::PROFILE_SELECTION_TYPE,
         crate::feature::PLATE_PROFILE_SELECTION_TYPE,
     ]
     .into_iter()
@@ -213,6 +255,7 @@ fn selection_link(property: &PmDcFeatureProperty) -> Option<PmDcReference> {
     }
 }
 
+#[cfg(test)]
 fn prove(
     result: &cadmpeg_ir::CadIr,
     generator: u32,
@@ -221,49 +264,103 @@ fn prove(
     path: &SelectedPath,
     section: Option<&SectionWire>,
 ) -> Result<(), NativeReason> {
-    if let Some((radius, name)) = circle {
-        if op == BodyBoolean::Cut {
-            return Err(NativeReason::ResultTopology);
-        }
-        return projection::evidence::sweep(
-            result,
-            generator,
-            op != BodyBoolean::NewBody,
-            radius,
-            name,
-            &path
-                .names
-                .iter()
-                .enumerate()
-                .map(|(at, name)| (*name, path.curves.get(at).copied()))
-                .collect::<Vec<_>>(),
-            path.endpoints,
-        )
-        .ok_or(NativeReason::ResultTopology);
-    }
-    let section = section.ok_or(NativeReason::Section)?;
-    if path.spans.is_empty() {
-        return Err(NativeReason::Path);
-    }
-    if !path.tangent {
-        return Err(NativeReason::PathCorner);
-    }
-    projection::evidence::sweep_partition(
-        result,
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .expect("context");
+    match prove_with_fallback(
+        &ctx,
+        (Some(result), None),
         generator,
         op,
-        &section.curves,
-        section.plane,
-        &path.spans,
-    )
-    .ok_or(NativeReason::ResultTopology)
+        circle,
+        path,
+        section,
+    ) {
+        Ok(()) => Ok(()),
+        Err(Refusal::Native(reason)) => Err(reason),
+        Err(Refusal::Codec(error)) => panic!("unexpected codec error: {error}"),
+    }
+}
+
+fn prove_with_fallback(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    (final_model, states): (
+        Option<&cadmpeg_ir::CadIr>,
+        Option<&dyn crate::feature::history_views::ResultStates>,
+    ),
+    generator: u32,
+    op: BodyBoolean,
+    circle: Option<(f64, i64)>,
+    path: &SelectedPath,
+    section: Option<&SectionWire>,
+) -> Result<(), Refusal> {
+    if let Some((radius, name)) = circle {
+        if op == BodyBoolean::Cut {
+            return Err(NativeReason::ResultTopology.into());
+        }
+        let spans = path
+            .names
+            .iter()
+            .enumerate()
+            .map(|(at, name)| (*name, path.spans.get(at).map(|span| span.curve)))
+            .collect::<Vec<_>>();
+        projection::evidence::prove_sweep_with_fallback(
+            ctx,
+            final_model,
+            states,
+            generator,
+            |ir| {
+                projection::evidence::sweep_in(
+                    ir,
+                    generator,
+                    op != BodyBoolean::NewBody,
+                    radius,
+                    name,
+                    &spans,
+                    path.endpoints,
+                )
+                .is_some()
+            },
+        )?;
+    } else {
+        let section = section.ok_or(NativeReason::Section)?;
+        if path.spans.is_empty() {
+            return Err(NativeReason::Path.into());
+        }
+        if !path.tangent {
+            return Err(NativeReason::PathCorner.into());
+        }
+        projection::evidence::prove_sweep_with_fallback(
+            ctx,
+            final_model,
+            states,
+            generator,
+            |ir| {
+                projection::evidence::sweep_partition_in(
+                    ir,
+                    generator,
+                    op,
+                    &section.curves,
+                    section.plane,
+                    &path.spans,
+                )
+                .is_some()
+            },
+        )?;
+    }
+    Ok(())
 }
 
 pub(super) fn project(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
-) -> Result<(), NativeReason> {
+) -> Result<(), Refusal> {
     let token = source.identity.segment_token.as_str();
     let links = operands(
         source,
@@ -297,7 +394,9 @@ pub(super) fn project(
             &sketches,
         )
         .ok_or(NativeReason::Path)?;
-    let result = index.result_model.ok_or(NativeReason::ResultTopology)?;
+    if index.result_model.is_none() && index.result_states.is_none() {
+        return Err(NativeReason::ResultTopology.into());
+    }
     let mut circles = sketches.iter().filter_map(|(ordinal, sketch)| {
         index.profiles.circle(token, *ordinal, sketch, section_link)
     });
@@ -314,14 +413,18 @@ pub(super) fn project(
                     Some((
                         *ordinal,
                         *sketch,
-                        index
-                            .profiles
-                            .regions(token, *ordinal, sketch, &[section_link])?,
+                        index.profiles.select(
+                            token,
+                            *ordinal,
+                            sketch,
+                            &[section_link],
+                            super::super::profile::ProfileMode::Regions,
+                        )?,
                     ))
                 })
                 .collect::<Vec<_>>();
             let [(section_ordinal, section_sketch, profile)] = regions.as_slice() else {
-                return Err(NativeReason::Section);
+                return Err(NativeReason::Section.into());
             };
             let section = index
                 .profiles
@@ -330,8 +433,9 @@ pub(super) fn project(
             (profile.clone(), Some(section))
         }
     };
-    prove(
-        result,
+    prove_with_fallback(
+        ctx,
+        (index.result_model, index.result_states),
         source.header.source_index,
         links.op,
         circle,

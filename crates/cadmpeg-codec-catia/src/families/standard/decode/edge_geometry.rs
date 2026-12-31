@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Standard carrier curves, pcurves, and analytic geometry.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_ir::document::procedural::ProceduralIndex;
+use cadmpeg_ir::brep::procedural::ProceduralIndex;
 use cadmpeg_ir::eval::analytic_surface_parameters;
 use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::eval::carrier_ends::edge_curve_misses;
 use cadmpeg_ir::eval::edge_range::{arc_runs_forward, conic_angle_within};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, TorusSurface};
 use cadmpeg_ir::geometry::section::{
-    equal_cylinders, plane_cylinder, plane_plane, plane_sphere, CylinderSection,
+    equal_cylinders, plane_cone, plane_cylinder, plane_plane, plane_sphere, CylinderSection,
     CylinderSectionLimits,
 };
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
 
 pub(super) mod arc_bounds;
 pub(super) mod cylindrical_arcs;
@@ -24,18 +25,17 @@ pub(super) mod sphere_lunes;
 use super::{
     annotate, cgm_source, circle_parameter_range_from_surface_branch, face_surface, ordered_range,
     point_on_nurbs_surface, rational_pcurve_arc, standard_id,
-    standard_native_support_endpoint_pair, unit_vector, unwrap_angle, AnnotationBuilder, BodyId,
-    CadIr, CodecError, Curve, CurveGeometry, CurveId, DecodeContext, DirectedParameterRange,
-    Exactness, FamilyEntityAdmission, FinitePoint3, FiniteVector3, HashMap, IntcurveSupportContext,
+    standard_native_support_endpoint_pair, unit_vector, unwrap_angle, AnnotationBuilder, CadIr,
+    CodecError, Curve, CurveGeometry, CurveId, DecodeContext, DirectedParameterRange, Exactness,
+    FamilyEntityAdmission, FinitePoint3, FiniteVector3, HashMap, IntcurveSupportContext,
     IntcurveSupportSide, NurbsCurve, OrthonormalFrame3, PcurveGeometry, Point, Point2, Point3,
     PositiveLength, ProceduralCurve, ProceduralCurveDefinition, ProceduralCurveId,
-    ProceduralSurface, ProceduralSurfaceId, RegionId, ShellId, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, StandardEdgeSupport, SupportPcurve, Surface, SurfaceGeometry, SurfaceId,
-    UnitVector3, UnknownId, Vector3, ANALYTIC_CURVE_ENDPOINT_TOLERANCE,
-    CYLINDER_CYLINDER_CONIC_TOLERANCE, CYLINDER_PLANE_CONIC_TOLERANCE,
-    EPS_STANDARD_DECODE_COARSE_GEOMETRY, EPS_STANDARD_DECODE_GEOMETRY,
-    SPHERE_CENTER_COINCIDENCE_TOLERANCE, SPHERE_SECTION_ENDPOINT_TOLERANCE,
-    STANDARD_FACE_BOUNDS_TOLERANCE, SUPPORT_AGREEMENT_TOLERANCE,
+    ProceduralSurface, ProceduralSurfaceId, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    StandardEdgeSupport, SupportPcurve, Surface, SurfaceGeometry, SurfaceId, UnitVector3,
+    UnknownId, Vector3, ANALYTIC_CURVE_ENDPOINT_TOLERANCE, CYLINDER_CYLINDER_CONIC_TOLERANCE,
+    CYLINDER_PLANE_CONIC_TOLERANCE, EPS_STANDARD_DECODE_COARSE_GEOMETRY,
+    EPS_STANDARD_DECODE_GEOMETRY, SPHERE_CENTER_COINCIDENCE_TOLERANCE,
+    SPHERE_SECTION_ENDPOINT_TOLERANCE, STANDARD_FACE_BOUNDS_TOLERANCE, SUPPORT_AGREEMENT_TOLERANCE,
 };
 
 const CIRCLE_TOLERANCE: f64 = 2e-3;
@@ -55,7 +55,7 @@ pub(super) fn state_edge_curve_misses<Storage: cadmpeg_ir::annotations::Annotati
     if misses.is_empty() {
         return Ok(());
     }
-    let mut widened = 0;
+    let mut widened = 0_usize;
     let mut largest = 0.0_f64;
     for &(index, miss) in &misses {
         let edge = &mut ir.geometry.edges[index];
@@ -64,14 +64,25 @@ pub(super) fn state_edge_curve_misses<Storage: cadmpeg_ir::annotations::Annotati
         if tolerance.is_some() {
             edge.tolerance = tolerance;
             annotations.derived(&edge.id, "tolerance")?;
-            widened += 1;
+            widened = widened
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("edge miss widened count overflow"))?;
         } else {
             edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), None)
                 .map_err(CodecError::malformed)?;
             annotations.field_exactness(&edge.id, "carrier.param_range", Exactness::ByteExact)?;
         }
     }
-    refusal.push_edge_curve_misses_vertex(widened, misses.len() - widened, largest);
+    let edges = misses.len();
+    let unranged = edges
+        .checked_sub(widened)
+        .ok_or_else(|| CodecError::malformed("edge miss unranged count underflow"))?;
+    refusal.push_note(
+        crate::loss::CatiaLossCode::TopologyEdgeCurveMissesVertex,
+        format!(
+            "The curve of {edges} standard edge(s) misses a stored vertex by at most {largest:.6} mm; {widened} edge(s) state the miss as their tolerance and {unranged} edge(s) keep the curve without a parameter range."
+        ),
+    );
     Ok(())
 }
 
@@ -80,54 +91,13 @@ pub(super) fn attach_free_vertices(
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    if ir.geometry.vertices.is_empty() {
-        return Ok(());
-    }
-    let body_id = BodyId::compose(
-        &cadmpeg_ir::identity_namespace!("catia", "standard", "body"),
-        cadmpeg_ir::identity_key!("unbound-points"),
-    );
-    let region_id = RegionId::compose(
-        &cadmpeg_ir::identity_namespace!("catia", "standard", "region"),
-        cadmpeg_ir::identity_key!("unbound-points"),
-    );
-    let shell_id = ShellId::compose(
-        &cadmpeg_ir::identity_namespace!("catia", "standard", "shell"),
-        cadmpeg_ir::identity_key!("unbound-points"),
-    );
-    for key in [
-        cadmpeg_ir::annotations::AnnotationKey::from(&body_id),
-        cadmpeg_ir::annotations::AnnotationKey::from(&region_id),
-        cadmpeg_ir::annotations::AnnotationKey::from(&shell_id),
-    ] {
-        annotate(
-            annotations,
-            &key,
-            "MainDataStream+SurfacicReps",
-            None,
-            "unbound_point_owner",
-            Exactness::Inferred,
-        )?;
-    }
-    let free_vertices = ir
-        .geometry
-        .vertices
-        .iter()
-        .map(|vertex| vertex.id.clone())
-        .collect();
-    for _ in 0..3 {
-        admission.charge()?;
-    }
-    ir.geometry.push_wire_body(
-        WireBodyIds {
-            body: body_id,
-            region: region_id,
-            shell: shell_id,
-        },
-        Vec::new(),
-        free_vertices,
-    );
-    Ok(())
+    crate::families::attach_unbound_point_owner(
+        ir,
+        annotations,
+        admission,
+        "standard",
+        "MainDataStream+SurfacicReps",
+    )
 }
 
 pub(super) fn unresolved_conic_branches(ir: &CadIr) -> u64 {
@@ -292,10 +262,28 @@ pub(super) fn standard_pcurve_geometry(
     ) = (surface, edge_curve)
     {
         let normal = *circle.frame().axis().as_raw();
-        let offset = midpoint.vector_from(circle.center().get());
-        if normal.dot(offset).abs() > SUPPORT_AGREEMENT_TOLERANCE {
-            refusal.push_pcurve_circle_plane_mismatch(support.pos);
-            return Ok(None);
+        let center = circle.center().get();
+        let radius = circle.radius().get();
+        for step in 1..10 {
+            let fraction = f64::from(step) / 10.0;
+            let sample_uv = Point2::new(
+                uv[0].u + fraction * direction.u,
+                uv[0].v + fraction * direction.v,
+            );
+            let Some(sample) =
+                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                    cadmpeg_ir::eval::decode::surface_point(ctx, surface, sample_uv.u, sample_uv.v),
+                )?)?
+            else {
+                return Ok(None);
+            };
+            let offset = sample.vector_from(center);
+            if normal.dot(offset).abs() > SUPPORT_AGREEMENT_TOLERANCE
+                || (offset.norm() - radius).abs() > CIRCLE_TOLERANCE
+            {
+                refusal.push_pcurve_circle_plane_mismatch(support.pos);
+                return Ok(None);
+            }
         }
     }
     let on_curve = match &support.geometry {
@@ -493,11 +481,32 @@ pub(super) fn standard_support_section(
     // The distance to a ruling does not decide: where a plane touches the
     // cylinder, rounding of the radius moves the rulings far apart.
     let middle = is_line.then(|| start.translated(chord, 0.5));
-    for point in [start, end].into_iter().chain(middle) {
-        for surface in [left, right] {
-            if !point_on_surface(ctx, point, &surface.geometry)? {
-                return Ok(None);
+    for surface in [left, right] {
+        let on = match &surface.geometry {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
+                let bounds = cadmpeg_ir::eval::pole_box::PoleBox::of_surface(nurbs);
+                let mut all_on = true;
+                for point in [start, end].into_iter().chain(middle) {
+                    if !super::point_on_nurbs_surface_in_box(ctx, point, nurbs, bounds)? {
+                        all_on = false;
+                        break;
+                    }
+                }
+                all_on
             }
+            other => {
+                let mut all_on = true;
+                for point in [start, end].into_iter().chain(middle) {
+                    if !point_on_surface(ctx, point, other)? {
+                        all_on = false;
+                        break;
+                    }
+                }
+                all_on
+            }
+        };
+        if !on {
+            return Ok(None);
         }
     }
     let range = is_line.then(|| [0.0, chord.norm()]);
@@ -588,14 +597,14 @@ fn support_section(
                     let normal = *normal.as_raw();
                     let major = *major_direction.as_raw();
                     let minor = normal.cross(major);
-                    let on_ellipse = |point: Point3| {
-                        let offset = point.vector_from(center);
-                        let along = offset.dot(major) / major_radius;
-                        let across = offset.dot(minor) / radius;
-                        let equation = along * along + across * across;
-                        (equation - 1.0).abs() <= CYLINDER_PLANE_CONIC_TOLERANCE
-                    };
-                    if !on_ellipse(start) || !on_ellipse(end) {
+                    if !endpoints_on_ellipse(
+                        [start, end],
+                        center,
+                        major,
+                        minor,
+                        major_radius,
+                        radius,
+                    ) {
                         return None;
                     }
                     // The ellipse starts on the side to which the normal of the plane leans.
@@ -610,6 +619,38 @@ fn support_section(
                         .map(SolvedCurveGeometry::Ellipse)
                 }
             }
+        }
+        [Cone(cone), Plane(plane)] | [Plane(plane), Cone(cone)] => {
+            let normal = *plane.frame().axis();
+            let section = plane_cone(
+                (plane.origin().get(), normal),
+                cone,
+                CYLINDER_PLANE_CONIC_TOLERANCE,
+            )?;
+            let on_section = match &section {
+                SolvedCurveGeometry::Circle(circle) => {
+                    let center = circle.center().get();
+                    let radius = circle.radius().get();
+                    let major = *circle.frame().reference().as_raw();
+                    let minor = circle.frame().axis().as_raw().cross(major);
+                    endpoints_on_ellipse([start, end], center, major, minor, radius, radius)
+                }
+                SolvedCurveGeometry::Ellipse(ellipse) => {
+                    let center = ellipse.center().get();
+                    let major = *ellipse.frame().reference().as_raw();
+                    let minor = ellipse.frame().axis().as_raw().cross(major);
+                    endpoints_on_ellipse(
+                        [start, end],
+                        center,
+                        major,
+                        minor,
+                        ellipse.major_radius().get(),
+                        ellipse.minor_radius().get(),
+                    )
+                }
+                _ => false,
+            };
+            on_section.then_some(section)
         }
         [Cylinder(first), Cylinder(second)] => {
             let radii = [first, second].map(|cylinder| cylinder.radius().get());
@@ -647,6 +688,23 @@ fn support_section(
     }
 }
 
+fn endpoints_on_ellipse(
+    [start, end]: [Point3; 2],
+    center: Point3,
+    major: Vector3,
+    minor: Vector3,
+    major_radius: f64,
+    minor_radius: f64,
+) -> bool {
+    let on = |point: Point3| {
+        let offset = point.vector_from(center);
+        let along = offset.dot(major) / major_radius;
+        let across = offset.dot(minor) / minor_radius;
+        (along * along + across * across - 1.0).abs() <= CYLINDER_PLANE_CONIC_TOLERANCE
+    };
+    on(start) && on(end)
+}
+
 fn section_circle(center: Point3, normal: UnitVector3, radius: f64) -> Option<SolvedCurveGeometry> {
     let reference = *normal.derived_reference().as_raw();
     CircleCurve::try_new(center, *normal.as_raw(), reference, radius)
@@ -677,7 +735,7 @@ pub(super) fn standard_native_support_witness(
             cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
                 cadmpeg_ir::eval::decode::surface_point(ctx, surface, uv.u, uv.v),
             )?)?
-            .map(cadmpeg_ir::units::FinitePoint3::get),
+            .map(cadmpeg_ir::scalar::FinitePoint3::get),
         )
     };
     let Some(first) = lift(0)? else {
@@ -850,8 +908,16 @@ pub(super) fn build_standard_edge_curve(
     >,
 ) -> Result<(Option<CurveId>, Option<[f64; 2]>), cadmpeg_core::CodecError> {
     let mut procedures = ProceduralIndex::new(&inputs.ir.geometry);
-    build_standard_edge_curve_with_deferred(ctx, inputs, &mut procedures, None, None)
-        .map(|built| (built.curve, built.param_range))
+    let mut native_surfaces = NativeSurfaceIndex::new(&inputs.ir.geometry.surfaces);
+    build_standard_edge_curve_with_deferred(
+        ctx,
+        inputs,
+        &mut procedures,
+        &mut native_surfaces,
+        None,
+        None,
+    )
+    .map(|built| (built.curve, built.param_range))
 }
 
 pub(super) fn build_standard_edge_curve_with_deferred(
@@ -863,6 +929,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
         impl cadmpeg_ir::annotations::AnnotationStorage,
     >,
     procedures: &mut ProceduralIndex,
+    native_surfaces: &mut NativeSurfaceIndex,
     samples: Option<&[Point3]>,
     deferred_conic: Option<&mut Option<DeferredConicFallback>>,
 ) -> Result<StandardEdgeCurve, cadmpeg_core::CodecError> {
@@ -891,7 +958,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
             if !length.is_finite() || length == 0.0 {
                 return Ok(StandardEdgeCurve::ABSENT);
             }
-            let Some(direction) = cadmpeg_ir::units::UnitVector3::new(Vector3::new(
+            let Some(direction) = cadmpeg_ir::scalar::UnitVector3::new(Vector3::new(
                 delta.x / length,
                 delta.y / length,
                 delta.z / length,
@@ -972,9 +1039,10 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                     let mut ambiguous = false;
                     if selected.is_none() {
                         for candidate_axis in [axis, axis.reversed()] {
-                            let reference = cadmpeg_ir::geometry::derive_reference_direction(
-                                *candidate_axis.as_raw(),
-                            );
+                            let reference =
+                                cadmpeg_ir::scalar::reference::derive_reference_direction(
+                                    *candidate_axis.as_raw(),
+                                );
                             let mut range = standard_circle_param_range(
                                 ctx,
                                 StandardCircleParamRangeInputs {
@@ -1020,7 +1088,9 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                         Some((axis, reference, range)) => (axis, reference, Some(range)),
                         None => (
                             axis,
-                            cadmpeg_ir::geometry::derive_reference_direction(*axis.as_raw()),
+                            cadmpeg_ir::scalar::reference::derive_reference_direction(
+                                *axis.as_raw(),
+                            ),
                             None,
                         ),
                     };
@@ -1274,6 +1344,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                 native.surface_object_ids[0],
                 &native.carriers[0],
                 admission,
+                native_surfaces,
             )?;
             let second_surface = ensure_native_edge_support_surface(
                 ir,
@@ -1281,13 +1352,22 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                 native.surface_object_ids[1],
                 &native.carriers[1],
                 admission,
+                native_surfaces,
             )?;
             for ((surface, pcurve), chart) in [&first_surface, &second_surface]
                 .into_iter()
                 .zip(&mut pcurves)
                 .zip(&native.charts)
             {
-                if !draw_on_surface(ctx, ir, surface, chart, pcurve, native.parameter_range)? {
+                if !draw_on_surface(
+                    ctx,
+                    ir,
+                    &native_surfaces.by_id,
+                    surface,
+                    chart,
+                    pcurve,
+                    native.parameter_range,
+                )? {
                     return Ok(StandardEdgeCurve::ABSENT);
                 }
             }
@@ -1364,7 +1444,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                         cache: None,
                     },
                 );
-                let _attached = procedures.add_curve(&mut ir.geometry, &id, procedural)?;
+                let _attached = procedures.add(&mut ir.geometry, &id, procedural)?;
                 param_range = Some(curve_parameter_range);
             }
         }
@@ -1389,6 +1469,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
 fn draw_on_surface(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
+    surface_indices: &HashMap<SurfaceId, usize>,
     surface: &SurfaceId,
     chart: &ArcChart,
     pcurve: &mut PcurveGeometry,
@@ -1398,10 +1479,9 @@ fn draw_on_surface(
         return Ok(true);
     };
     let constructed = || {
-        ir.geometry
-            .surfaces
-            .iter()
-            .find(|record| record.id == *surface)
+        surface_indices
+            .get(surface)
+            .and_then(|&index| ir.geometry.surfaces.get(index))
             .is_some_and(|record| record.geometry.procedural_construction().is_some())
     };
     if chart.is_identity() || constructed() {
@@ -1414,12 +1494,43 @@ fn draw_on_surface(
     Ok(true)
 }
 
+pub(super) struct NativeSurfaceIndex {
+    by_id: HashMap<SurfaceId, usize>,
+    by_source: HashMap<String, Option<usize>>,
+}
+
+impl NativeSurfaceIndex {
+    pub(super) fn new(surfaces: &[Surface]) -> Self {
+        let mut index = Self {
+            by_id: HashMap::with_capacity(surfaces.len()),
+            by_source: HashMap::new(),
+        };
+        for (slot, surface) in surfaces.iter().enumerate() {
+            index.record(slot, surface);
+        }
+        index
+    }
+
+    fn record(&mut self, slot: usize, surface: &Surface) {
+        let surface_id = surface.id.clone();
+        if let Some(source) = surface.source_object.as_ref() {
+            cadmpeg_core::decode::insert_unique(
+                &mut self.by_source,
+                source.object_id.as_str().to_owned(),
+                slot,
+            );
+        }
+        self.by_id.insert(surface_id, slot);
+    }
+}
+
 pub(super) fn ensure_native_edge_support_surface(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     surface_object_id: u32,
     carrier: &crate::families::b5::transfer::ResolvedPcurveSurface,
     admission: &mut FamilyEntityAdmission<'_, '_>,
+    native_surfaces: &mut NativeSurfaceIndex,
 ) -> Result<SurfaceId, cadmpeg_core::CodecError> {
     let source = cgm_source("surface", surface_object_id)?;
     let id = crate::resource::compose_u32_id(
@@ -1427,29 +1538,34 @@ pub(super) fn ensure_native_edge_support_surface(
         surface_object_id,
         SurfaceId::mint,
     )?;
-    let ids = |matches: &dyn Fn(&Surface) -> bool| {
-        let mut ids = ir
-            .geometry
-            .surfaces
-            .iter()
-            .filter(|surface| matches(surface))
-            .map(|surface| &surface.id);
-        [ids.next().cloned(), ids.next().cloned()]
-    };
-    match ids(&|surface| surface.source_object.as_ref() == Some(&source)) {
-        [Some(only), None] => return Ok(only),
-        [None, _] => {
-            if let crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(geometry) =
-                carrier
-            {
-                if let [Some(only), None] = ids(&|surface| surface.geometry == *geometry) {
-                    return Ok(only);
+    match native_surfaces.by_source.get(source.object_id.as_str()) {
+        Some(Some(slot)) => {
+            if let Some(surface) = ir.geometry.surfaces.get(*slot) {
+                if surface.source_object.as_ref() == Some(&source) {
+                    return Ok(surface.id.clone());
                 }
             }
         }
-        // An earlier edge can have emitted this carrier beside the others.
-        _ if ir.geometry.surfaces.iter().any(|surface| surface.id == id) => return Ok(id),
-        _ => {}
+        Some(None) => {
+            if native_surfaces.by_id.contains_key(&id) {
+                return Ok(id);
+            }
+        }
+        None => {
+            if let crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(geometry) =
+                carrier
+            {
+                let mut matches = ir
+                    .geometry
+                    .surfaces
+                    .iter()
+                    .filter(|surface| surface.geometry == *geometry)
+                    .map(|surface| &surface.id);
+                if let (Some(only), None) = (matches.next(), matches.next()) {
+                    return Ok(only.clone());
+                }
+            }
+        }
     }
     admission.charge()?;
     let (geometry, procedural_id) = match carrier {
@@ -1480,10 +1596,13 @@ pub(super) fn ensure_native_edge_support_surface(
         "native_edge_support_surface",
         Exactness::ByteExact,
     )?;
-    ir.geometry.surfaces.push(Surface {
+    let slot = ir.geometry.surfaces.len();
+    let surface = Surface {
         source_object: Some(source),
         ..Surface::new(id.clone(), geometry)
-    });
+    };
+    native_surfaces.record(slot, &surface);
+    ir.geometry.surfaces.push(surface);
     if let (
         Some(procedural_id),
         crate::families::b5::transfer::ResolvedPcurveSurface::RollingBall {
@@ -1668,6 +1787,15 @@ pub(super) fn native_support_circle_param_range(
     .transpose()
 }
 
+pub(super) fn surface_index_map(ir: &CadIr) -> HashMap<SurfaceId, usize> {
+    ir.geometry
+        .surfaces
+        .iter()
+        .enumerate()
+        .map(|(index, surface)| (surface.id.clone(), index))
+        .collect()
+}
+
 pub(super) fn attach_standard_circles(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -1675,10 +1803,7 @@ pub(super) fn attach_standard_circles(
     supports: &[crate::families::standard::records::StandardCurveSupport],
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut surface_indices = HashMap::new();
-    for (index, surface) in ir.geometry.surfaces.iter().enumerate() {
-        surface_indices.insert(surface.id.clone(), index);
-    }
+    let surface_indices = surface_index_map(ir);
     for support in supports {
         let crate::families::standard::records::StandardCurveGeometry::Circle { center, radius } =
             support.geometry
@@ -1708,7 +1833,7 @@ pub(super) fn attach_standard_circles(
         let index = ir.geometry.curves.len();
         let id = standard_id("circle", format_args!("{index}"), CurveId::mint)?;
         let Some(ref_direction) = UnitVector3::new(
-            cadmpeg_ir::geometry::derive_reference_direction(*axis.as_raw()),
+            cadmpeg_ir::scalar::reference::derive_reference_direction(*axis.as_raw()),
         ) else {
             continue;
         };
@@ -1836,7 +1961,12 @@ pub(super) fn circle_axis_from_carrier(
             let radius = cylinder_surface.radius().get();
             let offset = center.vector_from(origin);
             let axial = offset.dot(*axis);
-            let radial = offset - (*axis).scale(axial);
+            let axial_part = (*axis).scale(axial);
+            let radial = Vector3::new(
+                offset.x - axial_part.x,
+                offset.y - axial_part.y,
+                offset.z - axial_part.z,
+            );
             (close_coordinate_incidence(radial.norm(), &[center, origin])
                 && close_length(circle_radius, radius))
             .then_some(*cylinder_surface.frame().axis())
@@ -1848,7 +1978,12 @@ pub(super) fn circle_axis_from_carrier(
             let half_angle = cone_surface.half_angle().get();
             let offset = center.vector_from(origin);
             let axial = offset.dot(*axis);
-            let radial = offset - (*axis).scale(axial);
+            let axial_part = (*axis).scale(axial);
+            let radial = Vector3::new(
+                offset.x - axial_part.x,
+                offset.y - axial_part.y,
+                offset.z - axial_part.z,
+            );
             let section_radius = (radius + axial * half_angle.tan()).abs();
             (close_coordinate_incidence(radial.norm(), &[center, origin])
                 && close_length(circle_radius, section_radius))
@@ -1873,7 +2008,12 @@ pub(super) fn circle_axis_from_carrier(
             let minor_radius = torus_surface.minor_radius().get();
             let offset = center.vector_from(*torus_center);
             let axial = offset.dot(*axis);
-            let radial = offset - (*axis).scale(axial);
+            let axial_part = (*axis).scale(axial);
+            let radial = Vector3::new(
+                offset.x - axial_part.x,
+                offset.y - axial_part.y,
+                offset.z - axial_part.z,
+            );
             let radial_distance = radial.norm();
             if close_coordinate_incidence(axial, &[center, *torus_center])
                 && close_length(radial_distance, major_radius)
@@ -1936,10 +2076,7 @@ pub(super) fn attach_standard_lines(
     supports: &[crate::families::standard::records::StandardCurveSupport],
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut surface_indices = HashMap::new();
-    for (index, surface) in ir.geometry.surfaces.iter().enumerate() {
-        surface_indices.insert(surface.id.clone(), index);
-    }
+    let surface_indices = surface_index_map(ir);
     for support in supports {
         if !matches!(
             support.geometry,
@@ -1996,6 +2133,10 @@ fn plane_for_face(
     }
 }
 
+/// The largest share of the distance between the apex of a cone and the farther
+/// end of an edge at which the nearer end lies at the apex.
+const APEX_SHARE: f64 = 1.0e-3;
+
 fn end_parameters(surface: &SurfaceGeometry, ends: [Point3; 2]) -> Option<[Point2; 2]> {
     let apex_height = |end: Point3| {
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) = surface else {
@@ -2004,7 +2145,9 @@ fn end_parameters(surface: &SurfaceGeometry, ends: [Point3; 2]) -> Option<[Point
         let height = -cone.radius().get() / cone.half_angle().get().tan();
         let axis = *cone.frame().axis().as_raw();
         let apex = cone.origin().get().translated(axis, height);
-        (end.distance(apex) <= STANDARD_SURFACE_POINT_TOLERANCE).then_some(height)
+        let farther = ends[0].distance(apex).max(ends[1].distance(apex));
+        let reach = STANDARD_SURFACE_POINT_TOLERANCE.min(APEX_SHARE * farther);
+        (end.distance(apex) <= reach).then_some(height)
     };
     let beside = |own: Option<Point2>, height: f64, other: Point2| {
         Point2::new(other.u, own.map_or(height, |own| own.v))
@@ -2046,8 +2189,8 @@ mod incidence_tests {
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::FinitePoint3;
-    use cadmpeg_ir::units::OrthonormalFrame3;
+    use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::scalar::OrthonormalFrame3;
 
     #[test]
     fn two_edges_on_one_ambiguous_support_share_its_surface() {
@@ -2066,6 +2209,7 @@ mod incidence_tests {
             });
         }
         let carrier = crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(plane(2.0));
+        let mut native_surfaces = super::NativeSurfaceIndex::new(&ir.geometry.surfaces);
         let ids = crate::test_support::with_service_context(|ctx| {
             let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
             [(); 2].map(|()| {
@@ -2075,6 +2219,7 @@ mod incidence_tests {
                     7,
                     &carrier,
                     &mut admission,
+                    &mut native_surfaces,
                 )
                 .expect("support surface")
             })
@@ -2097,6 +2242,76 @@ mod incidence_tests {
 
         let center_far = Point3::new(1500.0, 2000.0, 500.1);
         assert!(circle_axis_from_carrier(center_far, 12.0, &plane).is_none());
+    }
+
+    #[test]
+    fn small_cone_does_not_snap_off_apex_vertex_azimuth() {
+        let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                0.01,
+                1.0,
+                std::f64::consts::FRAC_PI_4,
+            )
+            .expect("cone"),
+        ));
+        // Apex is at z = -0.01; start is 5e-4 mm off apex along +x (azimuth 0),
+        // end is at +y (azimuth pi/2).
+        let start = Point3::new(5e-4, 0.0, -0.0095);
+        let end = Point3::new(0.0, 0.01, 0.0);
+        let uv = super::end_parameters(&cone, [start, end]).expect("cone parameters");
+        assert!((uv[0].u - uv[1].u).abs() > 0.5);
+    }
+
+    #[test]
+    fn an_end_at_the_apex_of_a_cone_stated_at_its_apex_takes_the_azimuth_of_the_other() {
+        let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                0.0,
+                1.0,
+                std::f64::consts::FRAC_PI_4,
+            )
+            .expect("cone"),
+        ));
+        let ends = [Point3::new(0.0, 0.0, -1.4e-6), Point3::new(0.0, 3.0, 3.0)];
+        let uv = super::end_parameters(&cone, ends).expect("cone parameters");
+        assert!((uv[0].u - uv[1].u).abs() <= f64::EPSILON);
+    }
+
+    #[test]
+    fn plane_cone_section_recovers_circle() {
+        let plane = SolvedSurfaceGeometry::Plane(PlaneSurface::new(
+            FinitePoint3::new(Point3::new(0.0, 0.0, 2.0)).expect("origin"),
+            OrthonormalFrame3::IDENTITY,
+        ));
+        let cone = SolvedSurfaceGeometry::Cone(
+            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                1.0,
+                1.0,
+                std::f64::consts::FRAC_PI_4,
+            )
+            .expect("cone"),
+        );
+        let section = super::support_section(
+            [&plane, &cone],
+            false,
+            [
+                FinitePoint3::new(Point3::new(3.0, 0.0, 2.0)).expect("start"),
+                FinitePoint3::new(Point3::new(0.0, 3.0, 2.0)).expect("end"),
+            ],
+        );
+        assert!(matches!(
+            section,
+            Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Circle(_))
+        ));
     }
 
     #[test]
@@ -2136,8 +2351,8 @@ mod edge_curve_miss_tests {
     use cadmpeg_ir::geometry::Curve;
     use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
-    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::AnnotationBuilder;
 
     fn line_edge_ir(end: Point3) -> CadIr {

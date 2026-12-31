@@ -2625,7 +2625,7 @@ anchor = "a zero byte at offset 27"
 
 [[record]]
 name = "fillet_set_compact_constant"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/fillet_set.rs"
+parsed_by = "crates/cadmpeg-f3d-native/src/records/feature/fillet_set.rs"
 kind = "byte"
 section = "3.1"
 anchor = "`+27: edge-group reference`"
@@ -2636,7 +2636,7 @@ name = "indexed_header"
 offset = 0
 type = "bytes[11]"
 source = "spec"
-anchor = "A fillet set is one indexed record"
+anchor = "A fillet set that names an edge group is one indexed record"
 
 [[record.field]]
 name = "zero_run_11_at_11"
@@ -2725,7 +2725,7 @@ anchor = "`+89: four bytes`"
 
 [[record]]
 name = "fillet_set_short_constant"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/fillet_set.rs"
+parsed_by = "crates/cadmpeg-f3d-native/src/records/feature/fillet_set.rs"
 kind = "byte"
 section = "3.1"
 anchor = "`+57: Radius owner reference`"
@@ -2736,7 +2736,7 @@ name = "indexed_header"
 offset = 0
 type = "bytes[11]"
 source = "spec"
-anchor = "A fillet set is one indexed record"
+anchor = "A fillet set that names an edge group is one indexed record"
 
 [[record.field]]
 name = "zero_run_at_11"
@@ -2754,9 +2754,17 @@ anchor = "`+22: u8 1`"
 value = 1
 
 [[record.field]]
-name = "zero_run_at_23"
+name = "flag"
 offset = 23
-type = "bytes[3]"
+type = "u8"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type versions 3, 4, 6, and 7: the text above the table in DR-390."
+
+[[record.field]]
+name = "zero_run_at_24"
+offset = 24
+type = "bytes[2]"
 source = "spec"
 anchor = "Every byte that the form does not name is zero"
 
@@ -2782,11 +2790,319 @@ source = "spec"
 anchor = "`+57: Radius owner reference`"
 
 [[record.field]]
-name = "zero_run_at_68"
+name = "radius_owner_padding"
 offset = 68
-type = "bytes[12]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
+type = "bytes[4]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 4: row 4 of the table in DR-390."
+
+[[record.field]]
+name = "set_ordinal"
+offset = 72
+type = "u32"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 4: row 4 of the table in DR-390."
+
+[[record.field]]
+name = "end_padding"
+offset = 76
+type = "bytes[4]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 4: row 4 of the table in DR-390."
+
+[[record]]
+name = "fillet_set_constant_version_3"
+parsed_by = "crates/cadmpeg-f3d-native/src/records/feature/fillet_set.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+size = 68
+note = "Assumed for set type version 3: row 3 of the table in DR-390."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 3: row 3 of the table in DR-390."
+
+[[record.field]]
+name = "zero_run_at_11"
+offset = 11
+type = "bytes[11]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 3: row 3 of the table in DR-390."
+
+[[record.field]]
+name = "form_marker"
+offset = 22
+type = "u8"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 3: row 3 of the table in DR-390."
+
+[[record.field]]
+name = "flag"
+offset = 23
+type = "u8"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 3: row 3 of the table in DR-390."
+
+[[record.field]]
+name = "zero_run_at_24"
+offset = 24
+type = "bytes[1]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 3: row 3 of the table in DR-390."
+
+[[record.field]]
+name = "edge_group_reference"
+offset = 25
+type = "bytes[11]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 3: row 3 of the table in DR-390."
+
+[[record.field]]
+name = "zero_run_at_36"
+offset = 36
+type = "bytes[17]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 3: row 3 of the table in DR-390."
+
+[[record.field]]
+name = "radius_owner_reference"
+offset = 53
+type = "bytes[11]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 3: row 3 of the table in DR-390."
+
+[[record.field]]
+name = "set_ordinal"
+offset = 64
+type = "u32"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 3: row 3 of the table in DR-390."
+
+[[record]]
+name = "fillet_set_constant_version_6"
+parsed_by = "crates/cadmpeg-f3d-native/src/records/feature/fillet_set.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+size = 91
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
+
+[[record.field]]
+name = "zero_run_at_11"
+offset = 11
+type = "bytes[11]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
+
+[[record.field]]
+name = "form_marker"
+offset = 22
+type = "u8"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
+
+[[record.field]]
+name = "flag"
+offset = 23
+type = "u8"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
+
+[[record.field]]
+name = "zero_run_at_24"
+offset = 24
+type = "bytes[2]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
+
+[[record.field]]
+name = "edge_group_reference"
+offset = 26
+type = "bytes[11]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
+
+[[record.field]]
+name = "zero_run_at_37"
+offset = 37
+type = "bytes[20]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
+
+[[record.field]]
+name = "radius_owner_reference"
+offset = 57
+type = "bytes[11]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
+
+[[record.field]]
+name = "radius_owner_padding"
+offset = 68
+type = "bytes[4]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
+
+[[record.field]]
+name = "set_ordinal"
+offset = 72
+type = "u32"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
+
+[[record.field]]
+name = "tangency_weight_owner_reference"
+offset = 76
+type = "bytes[11]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
+
+[[record.field]]
+name = "tangency_weight_owner_padding"
+offset = 87
+type = "bytes[4]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
+
+[[record]]
+name = "fillet_set_constant_version_7"
+parsed_by = "crates/cadmpeg-f3d-native/src/records/feature/fillet_set.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+size = 92
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
+
+[[record.field]]
+name = "zero_run_at_11"
+offset = 11
+type = "bytes[11]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
+
+[[record.field]]
+name = "form_marker"
+offset = 22
+type = "u8"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
+
+[[record.field]]
+name = "flag"
+offset = 23
+type = "u8"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
+
+[[record.field]]
+name = "zero_run_at_24"
+offset = 24
+type = "bytes[2]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
+
+[[record.field]]
+name = "edge_group_reference"
+offset = 26
+type = "bytes[11]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
+
+[[record.field]]
+name = "zero_run_at_37"
+offset = 37
+type = "bytes[21]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
+
+[[record.field]]
+name = "radius_owner_reference"
+offset = 58
+type = "bytes[11]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
+
+[[record.field]]
+name = "radius_owner_padding"
+offset = 69
+type = "bytes[4]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
+
+[[record.field]]
+name = "set_ordinal"
+offset = 73
+type = "u32"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
+
+[[record.field]]
+name = "tangency_weight_owner_reference"
+offset = 77
+type = "bytes[11]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
+
+[[record.field]]
+name = "tangency_weight_owner_padding"
+offset = 88
+type = "bytes[4]"
+source = "derived"
+anchor = "The assumed constant layouts include a flag byte, a set ordinal"
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
 
 [[record]]
 name = "fillet_set_full_round"
@@ -3185,7 +3501,7 @@ name = "indexed_header"
 offset = 0
 type = "bytes[11]"
 source = "spec"
-anchor = "A fillet set is one indexed record"
+anchor = "A fillet set that names an edge group is one indexed record"
 
 [[record.field]]
 name = "zero_run_10_at_11"
@@ -4310,7 +4626,7 @@ name = "direction"
 offset = 49
 type = "f64[3]"
 source = "spec"
-anchor = "the model-space direction triple at offset `49`"
+anchor = "the direction triple at offset `49`"
 
 [[record.field]]
 name = "point_parameters"
@@ -4389,7 +4705,7 @@ name = "direction"
 offset = 49
 type = "f64[3]"
 source = "spec"
-anchor = "the model-space direction triple at offset `49`"
+anchor = "the direction triple at offset `49`"
 
 [[record.field]]
 name = "point_parameters"
@@ -4547,7 +4863,7 @@ name = "direction"
 offset = 49
 type = "f64[3]"
 source = "spec"
-anchor = "the model-space direction triple at offset `49`"
+anchor = "the direction triple at offset `49`"
 
 [[record.field]]
 name = "point_parameters"
@@ -4591,7 +4907,7 @@ kind = "byte"
 section = "3.1"
 anchor = "After the counted input run, a version-4 point-direction record stores two nullable references."
 size = 22
-note = "Offsets are relative to the end of the counted input run, when both references are present."
+note = "Offsets are relative to the end of the counted input run, when both references are present. A version-3 point-data record stores the same references after its counted input run."
 
 [[record.field]]
 name = "owner_locator"
@@ -5133,14 +5449,21 @@ name = "indexed_header"
 offset = 0
 type = "bytes[11]"
 source = "spec"
-anchor = "Its indexed header is followed by ten zero bytes, the u32 mesh count `1`"
+anchor = "Its indexed header is followed by nine zero bytes, the prefix flag at offset 20"
 
 [[record.field]]
-name = "zero_run_10"
+name = "zero_run_9"
 offset = 11
-type = "bytes[10]"
+type = "bytes[9]"
 source = "spec"
-anchor = "Its indexed header is followed by ten zero bytes, the u32 mesh count `1`"
+anchor = "Its indexed header is followed by nine zero bytes, the prefix flag at offset 20"
+
+[[record.field]]
+name = "prefix_flag"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "the prefix flag at offset 20"
 
 [[record.field]]
 name = "mesh_count"
@@ -5188,9 +5511,16 @@ type = "bytes[11]"
 source = "spec"
 anchor = "the marked scope reference at offset 77"
 
-[[record.gap]]
+[[record.field]]
+name = "placement_is_identity"
 offset = 88
-size = 21
+type = "u8"
+source = "spec"
+anchor = "the placement flag at offset 88"
+
+[[record.gap]]
+offset = 89
+size = 20
 note = "Bytes that the decoder does not read."
 
 [[record.field]]
@@ -8778,7 +9108,7 @@ name = "constant_one_byte"
 offset = 21
 type = "u8"
 source = "spec"
-anchor = "byte value 1 at offset 21"
+anchor = "byte value 0 or 1 at offset 21"
 
 [[record.field]]
 name = "constant_one_word"
@@ -8945,7 +9275,7 @@ kind = "byte"
 section = "3.1"
 anchor = "A grouped selector-bearing prefix stores ten zero bytes, `u32 1`, a `u32 N` with `N >= 4`, and exactly `N` groups."
 size = 18
-note = "Offsets are relative to the recipe prefix. N variable-length counted operand groups and one final u32 zero follow this fixed header."
+note = "Offsets are relative to the recipe prefix. N variable-length counted operand groups and one final u32 zero or closing table follow this fixed header."
 
 [[record.field]]
 name = "zero_run_10"
@@ -17005,11 +17335,18 @@ source = "spec"
 anchor = "Offsets 11 through 20 are zero. Offset 21 stores the result operation, offset 25 stores extent kind `2`, and offset 29"
 
 [[record.field]]
-name = "u32_one"
+name = "solid"
 offset = 30
-type = "u32"
+type = "u8"
 source = "spec"
-anchor = "Offset 30 stores u32 one"
+anchor = "Offset 30 stores the solid flag, and offsets 31 through 33 are zero"
+
+[[record.field]]
+name = "zero_flags"
+offset = 31
+type = "bytes[3]"
+source = "spec"
+anchor = "Offset 30 stores the solid flag, and offsets 31 through 33 are zero"
 
 [[record.field]]
 name = "angle_reference_marker"
@@ -17051,35 +17388,42 @@ name = "zero_run_10"
 offset = 11
 type = "bytes[10]"
 source = "spec"
-anchor = "Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one"
+anchor = "Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores the solid flag"
 
 [[record.field]]
 name = "operation"
 offset = 21
 type = "u32"
 source = "spec"
-anchor = "Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one"
+anchor = "Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores the solid flag"
 
 [[record.field]]
 name = "extent_kind"
 offset = 25
 type = "u32"
 source = "spec"
-anchor = "offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one"
+anchor = "offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores the solid flag"
 
 [[record.field]]
 name = "direction_kind"
 offset = 29
 type = "u8"
 source = "spec"
-anchor = "offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one"
+anchor = "offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores the solid flag"
 
 [[record.field]]
-name = "u32_one"
+name = "solid"
 offset = 30
-type = "u32"
+type = "u8"
 source = "spec"
-anchor = "offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one"
+anchor = "offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores the solid flag"
+
+[[record.field]]
+name = "zero_flags"
+offset = 31
+type = "bytes[3]"
+source = "spec"
+anchor = "Offsets 31 through 33 are zero, as in the plain unmarked form"
 
 [[record.field]]
 name = "angle_reference"
@@ -17222,14 +17566,14 @@ source = "spec"
 anchor = "offset 29 stores direction kind `0`"
 
 [[record.field]]
-name = "envelope_marker"
+name = "solid"
 offset = 30
 type = "u8"
 source = "spec"
-anchor = "offset 30 stores marker `1`"
+anchor = "offset 30 stores the solid flag"
 
 [[record.field]]
-name = "zero_run_3"
+name = "zero_flags"
 offset = 31
 type = "bytes[3]"
 source = "spec"
@@ -17379,11 +17723,18 @@ source = "spec"
 anchor = "offset 33 stores direction kind `0`"
 
 [[record.field]]
-name = "structural_constant"
+name = "solid"
 offset = 34
-type = "u32"
+type = "u8"
 source = "spec"
-anchor = "offset 34 stores u32 one"
+anchor = "offset 34 stores the solid flag, and offsets 35 through 37 are zero"
+
+[[record.field]]
+name = "zero_flags"
+offset = 35
+type = "bytes[3]"
+source = "spec"
+anchor = "offset 34 stores the solid flag, and offsets 35 through 37 are zero"
 
 [[record]]
 name = "offset_24_extrude_prologue"
@@ -20264,6 +20615,7 @@ anchor = "It ends with eight zero bytes, the u64 record index of the Sketch's en
 
 [[record]]
 name = "revolve_axis_tracking_carrier"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/operands/axis_lines.rs"
 kind = "byte"
 section = "Records of a sketch-driven Revolve"
 anchor = "ends the 104-byte record [`revolve_axis_tracking_carrier`]"
@@ -25733,6 +26085,34 @@ source = "spec"
 anchor = "a property presence byte at offset 20"
 
 [[record]]
+name = "lost_reference_record_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/operands/lost_references.rs"
+kind = "byte"
+section = "3.1"
+anchor = "It consists of its eleven-byte indexed header, fourteen zero bytes at offset 11, a u32 marker length at offset 25, and that many ASCII bytes."
+size = 29
+note = "Offsets are relative to the indexed header; the marker follows the prefix."
+
+[[record.gap]]
+offset = 0
+size = 11
+note = "The indexed header precedes this field run."
+
+[[record.field]]
+name = "zero_run_14"
+offset = 11
+type = "bytes[14]"
+source = "spec"
+anchor = "fourteen zero bytes at offset 11, a u32 marker length at offset 25"
+
+[[record.field]]
+name = "marker_length"
+offset = 25
+type = "u32"
+source = "spec"
+anchor = "fourteen zero bytes at offset 11, a u32 marker length at offset 25"
+
+[[record]]
 name = "legacy_body_group_frame_123"
 kind = "byte"
 section = "3.1"
@@ -26136,8 +26516,22 @@ anchor = "the carrier reference at offset 22"
 
 [[record.gap]]
 offset = 26
-size = 8
-note = "Eight zero bytes occupy offsets 26 through 33."
+size = 6
+note = "Six zero bytes occupy offsets 26 through 31."
+
+[[record.field]]
+name = "no_result_flag"
+offset = 32
+type = "u8"
+source = "spec"
+anchor = "the two state flags at offsets 32 and 33"
+
+[[record.field]]
+name = "rolled_back_flag"
+offset = 33
+type = "u8"
+source = "spec"
+anchor = "the two state flags at offsets 32 and 33"
 
 [[record.field]]
 name = "second_marker"
@@ -26205,7 +26599,7 @@ name = "first_marker"
 offset = 21
 type = "u8"
 source = "spec"
-anchor = "the same three marked references and zero tails"
+anchor = "the same three marked references, separators and state flags"
 value = 1
 
 [[record.field]]
@@ -26217,15 +26611,29 @@ anchor = "Its first reference names a class-`341` grouped identity carrier"
 
 [[record.gap]]
 offset = 26
-size = 8
-note = "Eight zero bytes follow the first relation member."
+size = 6
+note = "Six zero bytes occupy offsets 26 through 31."
+
+[[record.field]]
+name = "no_result_flag"
+offset = 32
+type = "u8"
+source = "spec"
+anchor = "the same three marked references, separators and state flags"
+
+[[record.field]]
+name = "rolled_back_flag"
+offset = 33
+type = "u8"
+source = "spec"
+anchor = "the same three marked references, separators and state flags"
 
 [[record.field]]
 name = "second_marker"
 offset = 34
 type = "u8"
 source = "spec"
-anchor = "the same three marked references and zero tails"
+anchor = "the same three marked references, separators and state flags"
 value = 1
 
 [[record.field]]
@@ -26233,7 +26641,7 @@ name = "second_record_index"
 offset = 35
 type = "u32"
 source = "spec"
-anchor = "the same three marked references and zero tails"
+anchor = "the same three marked references, separators and state flags"
 
 [[record.gap]]
 offset = 39
@@ -26245,7 +26653,7 @@ name = "scope_marker"
 offset = 46
 type = "u8"
 source = "spec"
-anchor = "the same three marked references and zero tails"
+anchor = "the same three marked references, separators and state flags"
 value = 1
 
 [[record.field]]
@@ -26253,7 +26661,7 @@ name = "scope_record_index"
 offset = 47
 type = "u32"
 source = "spec"
-anchor = "the same three marked references and zero tails"
+anchor = "the same three marked references, separators and state flags"
 
 [[record.gap]]
 offset = 51
@@ -26780,14 +27188,14 @@ name = "metadata_guid_a"
 offset = 241
 type = "bytes[76]"
 source = "spec"
-anchor = "two LP-UTF16 metadata GUIDs"
+anchor = "is followed by two LP-UTF16 GUIDs and"
 
 [[record.field]]
 name = "metadata_guid_b"
 offset = 317
 type = "bytes[76]"
 source = "spec"
-anchor = "two LP-UTF16 metadata GUIDs"
+anchor = "is followed by two LP-UTF16 GUIDs and"
 
 [[record.field]]
 name = "placement_marker"
@@ -27077,8 +27485,22 @@ anchor = "The first relation member names the earlier class-`380` component-occu
 
 [[record.gap]]
 offset = 26
-size = 8
-note = "Eight zero bytes follow the first relation member."
+size = 6
+note = "Six zero bytes occupy offsets 26 through 31."
+
+[[record.field]]
+name = "no_result_flag"
+offset = 32
+type = "u8"
+source = "spec"
+anchor = "with the separators and state flags of the plain derived-instance relation"
+
+[[record.field]]
+name = "rolled_back_flag"
+offset = 33
+type = "u8"
+source = "spec"
+anchor = "with the separators and state flags of the plain derived-instance relation"
 
 [[record.field]]
 name = "middle_marker"
@@ -31813,83 +32235,6 @@ source = "spec"
 anchor = "The identity record at the record index plus three stores ten zero bytes"
 
 [[record]]
-name = "typed_reference_profile_status_record"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/operands.rs"
-kind = "byte"
-section = "3.1"
-anchor = "The status record at the typed-reference profile selection's record index plus two stores nine zero bytes"
-size = 29
-note = "Offsets are relative to the status record indexed header; the counted typed references begin at offset 29."
-
-[[record.gap]]
-offset = 0
-size = 11
-note = "The indexed header precedes this field run."
-
-[[record.field]]
-name = "zero_run_9"
-offset = 11
-type = "bytes[9]"
-source = "spec"
-anchor = "The status record at the typed-reference profile selection's record index plus two stores nine zero bytes"
-
-[[record.field]]
-name = "constant_one"
-offset = 20
-type = "u32"
-source = "spec"
-anchor = "The status record at the typed-reference profile selection's record index plus two stores nine zero bytes"
-
-[[record.field]]
-name = "zero_byte"
-offset = 24
-type = "u8"
-source = "spec"
-anchor = "The status record at the typed-reference profile selection's record index plus two stores nine zero bytes"
-
-[[record.field]]
-name = "lost_reference_count"
-offset = 25
-type = "u32"
-source = "spec"
-anchor = "The status record at the typed-reference profile selection's record index plus two stores nine zero bytes"
-
-[[record]]
-name = "typed_reference_profile_lost_record"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/operands.rs"
-kind = "byte"
-section = "3.1"
-anchor = "A lost profile-reference record consists of its eleven-byte indexed header, fourteen zero bytes, `u32 22`, and ASCII `PROFILE_REFERENCE_LOST`."
-size = 51
-note = "Offsets are relative to the lost profile-reference record indexed header."
-
-[[record.gap]]
-offset = 0
-size = 11
-note = "The indexed header precedes this field run."
-
-[[record.field]]
-name = "zero_run_14"
-offset = 11
-type = "bytes[14]"
-source = "spec"
-anchor = "A lost profile-reference record consists of its eleven-byte indexed header, fourteen zero bytes, `u32 22`, and ASCII `PROFILE_REFERENCE_LOST`."
-
-[[record.field]]
-name = "marker_length"
-offset = 25
-type = "u32"
-source = "spec"
-anchor = "A lost profile-reference record consists of its eleven-byte indexed header, fourteen zero bytes, `u32 22`, and ASCII `PROFILE_REFERENCE_LOST`."
-
-[[record.field]]
-name = "marker"
-offset = 29
-type = "bytes[22]"
-source = "spec"
-anchor = "A lost profile-reference record consists of its eleven-byte indexed header, fourteen zero bytes, `u32 22`, and ASCII `PROFILE_REFERENCE_LOST`."
-
-[[record]]
 name = "typed_reference_companion_prefix"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/parameters.rs"
 kind = "byte"
@@ -32209,7 +32554,7 @@ anchor = "two limit owners, owner-local ordinals 4 and 5, at offsets 530 and 541
 
 [[record.code]]
 path = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/assembly_operand_frames.rs"
-contains = "let run = start + 526;"
+contains = "let run = start.checked_add(526)?;"
 note = "The run starts at scope offset 526."
 
 [[record]]
@@ -32946,7 +33291,7 @@ name = "entity_kind"
 offset = 89
 type = "u32"
 source = "spec"
-anchor = "Offset 89 stores u32 `8`"
+anchor = "Offset 89 stores the u32 entity kind"
 
 [[record.field]]
 name = "negative_ones"
@@ -34135,11 +34480,18 @@ source = "spec"
 anchor = "typed references at offsets 21, 74, and 126"
 
 [[record.field]]
-name = "zero_after_carrier"
+name = "no_result_flag"
 offset = 72
-type = "bytes[2]"
+type = "u8"
 source = "spec"
-anchor = "Two zero bytes follow the first reference"
+anchor = "The two state flags of the item follow the first reference"
+
+[[record.field]]
+name = "rolled_back_flag"
+offset = 73
+type = "u8"
+source = "spec"
+anchor = "The two state flags of the item follow the first reference"
 
 [[record.field]]
 name = "companion_reference"
@@ -34845,7 +35197,7 @@ kind = "byte"
 section = "Assembly operands"
 anchor = "The payload has a distribution block after the prefix."
 size = 29
-note = "Offsets are relative to the byte after the leading zero byte or V-direction reference. Each body reference moves every field after `body_count` eleven bytes later. The block of a circular pattern payload starts directly after the prefix."
+note = "Offsets are relative to the byte after the leading zero byte or V-direction reference. Each body reference moves every field after `body_count` eleven bytes later. The short form has a four-byte `zero_run`, and every field after it is four bytes earlier. The block of a circular pattern payload starts directly after the prefix."
 
 [[record.field]]
 name = "body_count"
@@ -39254,6 +39606,50 @@ type = "u8"
 source = "spec"
 anchor = "one-byte null closing reference"
 value = 0
+
+[[record]]
+name = "sketch_short_explicit_member_head"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The short explicit head record is 161 bytes"
+size = 161
+note = "Offsets are relative to the indexed head-placement header."
+
+[[record.gap]]
+offset = 0
+size = 11
+note = "The indexed header precedes the placement fields."
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "ten zero bytes, the matrix at offset 21"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "transform"
+offset = 21
+type = "f64[16]"
+source = "spec"
+anchor = "ten zero bytes, the matrix at offset 21"
+
+[[record.field]]
+name = "padding"
+offset = 149
+type = "u8"
+source = "spec"
+anchor = "`00`, and the marked closing reference at offset 150"
+value = 0
+
+[[record.field]]
+name = "closing_reference"
+offset = 150
+type = "bytes[11]"
+source = "spec"
+anchor = "`00`, and the marked closing reference at offset 150"
 
 [[record]]
 name = "sketch_explicit_member_head"
@@ -44754,7 +45150,7 @@ section = "1.4"
 anchor = "The three-property identity form also carries control word"
 size = 2
 parsed_by = "crates/cadmpeg-codec-f3d/src/xref.rs"
-note = "Offsets are relative to the byte after the complete three-property attribute block. The identity selector is 1."
+note = "Offsets are relative to the byte after the complete attribute block, empty or with properties. The identity selector is 1."
 
 [[record.field]]
 name = "control"
@@ -47206,6 +47602,57 @@ source = "spec"
 anchor = "The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0`"
 
 [[record]]
+name = "component_mirror_item_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_mirror.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The item stores its placement reference after the indexed header and ten zero bytes"
+size = 39
+note = "Offsets are relative to the item's indexed header. The offsets after the placement reference hold when it is the eleven-byte same-segment form."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The item stores its placement reference after the indexed header and ten zero bytes"
+
+[[record.gap]]
+offset = 11
+size = 10
+note = "Ten zero bytes follow the indexed header."
+
+[[record.field]]
+name = "placement"
+offset = 21
+type = "bytes[11]"
+source = "spec"
+anchor = "The item stores its placement reference after the indexed header and ten zero bytes"
+
+[[record.field]]
+name = "zero_pair"
+offset = 32
+type = "bytes[2]"
+source = "spec"
+anchor = "Two zero bytes, `u8 1`, a u32 step count"
+value = [0, 0]
+
+[[record.field]]
+name = "step_marker"
+offset = 34
+type = "u8"
+source = "spec"
+anchor = "Two zero bytes, `u8 1`, a u32 step count"
+value = 1
+
+[[record.field]]
+name = "step_count"
+offset = 35
+type = "u32"
+source = "spec"
+anchor = "Two zero bytes, `u8 1`, a u32 step count"
+
+[[record]]
 name = "derived_instance_prefix"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/derived_instance.rs"
 kind = "byte"
@@ -47558,11 +48005,26 @@ source = "spec"
 anchor = "The marked carrier reference starts at offset 21"
 
 [[record.field]]
-name = "separator"
+name = "scope_member_byte"
 offset = 32
-type = "bytes[3]"
+type = "u8"
+value = 1
 source = "spec"
-anchor = "bytes `01 00 00` follow the carrier reference"
+anchor = "the scope-member byte `01` and the two state flags follow the carrier reference"
+
+[[record.field]]
+name = "no_result_flag"
+offset = 33
+type = "u8"
+source = "spec"
+anchor = "The state flags are the no-result flag `s0` and the rolled-back flag `s1`"
+
+[[record.field]]
+name = "rolled_back_flag"
+offset = 34
+type = "u8"
+source = "spec"
+anchor = "The state flags are the no-result flag `s0` and the rolled-back flag `s1`"
 
 [[record.field]]
 name = "middle_reference"
@@ -50127,8 +50589,9 @@ note = "Shared identity-locator tail."
 name = "captured_position_v4_path_wrapper"
 kind = "byte"
 section = "Captured component positions"
-anchor = "A version-4 identity locator also uses a 37-byte wrapper"
+anchor = "A version-4 identity locator also uses a wrapper of type"
 size = 37
+note = "The size is that of a wrapper with one path record. Each further path record adds an eleven-byte reference."
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/assembly_operand_paths.rs"
 
 [[record.gap]]
@@ -62111,8 +62574,20 @@ anchor = "Its scalar-parameter owner is the marked reference at offset 21."
 
 [[record.gap]]
 offset = 32
-size = 16
-note = "Zero run and two u32 words before the first point reference."
+size = 8
+note = "Zero run."
+
+[[record.field]]
+name = "sense_word"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "The u32 sense word of an angular relation at offset 40"
+
+[[record.gap]]
+offset = 44
+size = 4
+note = "The u32 one before the first point reference."
 
 [[record.field]]
 name = "first_point"
@@ -62329,7 +62804,7 @@ note = "Carrier reference, timestamp reference, and scope backlink."
 name = "geometric_relationship_operand_locator"
 kind = "byte"
 section = "Assembly operands"
-anchor = "An operand locator of a constraint is a 97-byte version-5 wide operand-path locator with identity flag 1."
+anchor = "An operand locator that a constraint scope or its relation record names is a 97-byte version-5 wide operand-path locator with identity flag 1."
 size = 97
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/geometric_relationship.rs"
 
@@ -62343,14 +62818,14 @@ name = "operation_table"
 offset = 56
 type = "bytes[11]"
 source = "spec"
-anchor = "Its marked reference at offset 56 names the operation table of the occurrence that the locator selects."
+anchor = "Its marked reference at offset 56 names the operation table of the occurrence that the locator selects, and it has this form at every pose of that occurrence."
 
 [[record.field]]
 name = "identity_flag"
 offset = 67
 type = "u8"
 source = "spec"
-anchor = "An operand locator of a constraint is a 97-byte version-5 wide operand-path locator with identity flag 1."
+anchor = "An operand locator that a constraint scope or its relation record names is a 97-byte version-5 wide operand-path locator with identity flag 1."
 
 [[record.gap]]
 offset = 68

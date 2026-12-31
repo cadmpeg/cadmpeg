@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native drawing segment records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod records;
 pub(crate) mod references;
 mod token_wire;
 mod validate;
 
+use crate::native::arena;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
@@ -21,9 +24,9 @@ use crate::container::InventorContainer;
 use crate::loss::InventorLossCode;
 use crate::native::StructuralIssueRecord;
 use crate::records::meta_section_part;
-use crate::rse::{Family, SegmentKind, SegmentMetaState};
+use crate::rse::{SegmentKind, SegmentMetaState};
 
-pub(crate) use records::Record;
+pub(crate) use records::{Fields, Record};
 pub(crate) use validate::validate_native;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,16 +82,16 @@ impl Inventory<'_> {
         namespace: &mut NativeNamespace,
     ) -> Result<(), CodecError> {
         if !self.records.is_empty() {
-            namespace.set_arena(ctx, "drawing_records", &self.records)?;
+            namespace.set_arena(ctx, arena::DRAWING_RECORDS, &self.records)?;
         }
         if !self.references.is_empty() {
-            namespace.set_arena(ctx, "drawing_metadata_references", &self.references)?;
+            namespace.set_arena(ctx, arena::DRAWING_METADATA_REFERENCES, &self.references)?;
         }
         if !self.reference_tables.is_empty() {
-            namespace.set_arena(ctx, "drawing_reference_tables", &self.reference_tables)?;
+            namespace.set_arena(ctx, arena::DRAWING_REFERENCE_TABLES, &self.reference_tables)?;
         }
         if !self.issues.is_empty() {
-            namespace.set_arena(ctx, "drawing_record_issues", &self.issues)?;
+            namespace.set_arena(ctx, arena::DRAWING_RECORD_ISSUES, &self.issues)?;
         }
         Ok(())
     }
@@ -157,6 +160,9 @@ impl Inventory<'_> {
     }
 }
 
+const META_REFERENCE_ENTRY_LEN: usize =
+    crate::layout::meta_reference_header::LEN + crate::layout::meta_reference_pair::LEN;
+
 pub(crate) fn inventory<'a>(
     ctx: &DecodeContext<'_>,
     container: &InventorContainer<'a>,
@@ -164,11 +170,12 @@ pub(crate) fn inventory<'a>(
 ) -> Result<Inventory<'a>, CodecError> {
     let mut inventory = Inventory::default();
     let mut offsets = BTreeMap::new();
-    let drawing_document = container
-        .rse
-        .segments
-        .iter()
-        .any(|segment| segment.kind == SegmentKind::Drawing(Family::Document));
+    let drawing_document = container.rse.segments.iter().any(|segment| {
+        matches!(
+            segment.kind,
+            SegmentKind::Drawing(family) if family.is_drawing_content()
+        )
+    });
     for segment in &container.rse.segments {
         let token = segment.pair.token.as_str();
         let drawing = drawing_document && matches!(segment.kind, SegmentKind::Drawing(_));
@@ -194,7 +201,10 @@ pub(crate) fn inventory<'a>(
             SegmentKind::Drawing(family) if drawing_document => family,
             _ => continue,
         };
-        inventory.segment_count += 1;
+        inventory.segment_count = inventory
+            .segment_count
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("Inventor drawing segment count overflows"))?;
         if let SegmentMetaState::Parsed(meta) = &segment.meta {
             let table = references::Tables::read(ctx, segment.pair.token.key(), meta)?;
             for ((index, _), reference) in crate::records::REFERENCE_SECTIONS
@@ -229,11 +239,7 @@ pub(crate) fn inventory<'a>(
                 }
                 let mut view = section.payload;
                 let bounded = view
-                    .counted(
-                        u64::from(section.discriminator),
-                        crate::layout::meta_reference_header::LEN
-                            + crate::layout::meta_reference_pair::LEN,
-                    )
+                    .counted(u64::from(section.discriminator), META_REFERENCE_ENTRY_LEN)
                     .ok_or_else(|| {
                         CodecError::malformed(
                             "drawing metadata reference count exceeds its payload",
@@ -321,7 +327,10 @@ pub(crate) fn inventory<'a>(
         let (Some(version), Some(table)) = (segment.version_major(), segment.record_table()) else {
             continue;
         };
-        inventory.record_count += table.records.len();
+        inventory.record_count = inventory
+            .record_count
+            .checked_add(table.records.len())
+            .ok_or_else(|| CodecError::malformed("Inventor drawing record count overflows"))?;
         for frame in &table.records {
             if !records::recognizes(family, frame.type_id) {
                 continue;

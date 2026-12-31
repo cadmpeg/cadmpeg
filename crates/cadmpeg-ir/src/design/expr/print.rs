@@ -77,13 +77,10 @@ pub fn shortest_decimal(number: f64, value: f64, canonical: impl Fn(f64) -> f64)
     /// significant digits, with room for its rounding.
     const NEAR: f64 = 1.1e-14;
     let digits = format!("{value:.14e}");
-    (0..17)
-        .filter_map(|places| format!("{number:.places$e}").parse::<f64>().ok())
-        .find(|candidate| {
-            let found = canonical(*candidate);
-            (found - value).abs() <= NEAR * value.abs() && format!("{found:.14e}") == digits
-        })
-        .unwrap_or(number)
+    crate::math::shortest_decimal(number, |candidate| {
+        let found = canonical(candidate);
+        (found - value).abs() <= NEAR * value.abs() && format!("{found:.14e}") == digits
+    })
 }
 
 /// A unit in expression notation, such as `mm` or `kg*m^2`.

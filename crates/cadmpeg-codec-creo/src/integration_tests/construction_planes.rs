@@ -85,17 +85,36 @@ fn conflicting_frames_leave_active_datums_unread_and_keep_hidden_outline_assumpt
 }
 
 #[test]
-fn hidden_point_outlines_require_a_point_in_the_stored_plane() {
-    for (z, placed) in [(5.0, true), (4.0, false)] {
+fn hidden_point_outlines_keep_the_complete_stored_frame() {
+    for z in [5.0, 4.0] {
         let result = decode(build_prt("test", &[("ND:0:NovisGeom:0", row(z, true))]));
-        assert_eq!(
-            result.ir().geometry.surfaces.iter().any(|s| matches!(
-                s.geometry,
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
-            )),
-            placed
-        );
+        let plane = result
+            .ir()
+            .geometry
+            .surfaces
+            .iter()
+            .find_map(|s| match &s.geometry {
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) => Some(plane),
+                _ => None,
+            });
+        let plane = plane.expect("complete stored hidden frame");
+        assert_eq!(plane.origin().get().z, z);
+        assert!(!result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == CreoLossCode::ConstructionPlaneUnread.kind()));
     }
+    let active = decode(build_prt("test", &[("ND:0:ActDatums:0", row(4.0, true))]));
+    assert!(!active.ir().geometry.surfaces.iter().any(|s| matches!(
+        s.geometry,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
+    )));
+    assert!(active
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == CreoLossCode::ConstructionPlaneUnread.kind()));
 }
 
 #[test]
@@ -291,7 +310,11 @@ fn incomplete_hidden_surface_tables_keep_the_outline_and_count_the_unread_frame(
 
 #[test]
 fn hidden_envelopes_share_constant_low_byte_replacements_with_the_surface_stream() {
-    for selector in [0x0c, 0x03] {
+    for (selector, framed, assumed) in [
+        (0x0c, true, false),
+        (0x03, false, true),
+        (0x07, false, false),
+    ] {
         let mut body = vec![
             0x10, 0x00, selector, 0xf0, 0x0f, 0x93, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xd2,
         ];
@@ -318,7 +341,7 @@ fn hidden_envelopes_share_constant_low_byte_replacements_with_the_surface_stream
                 surface.geometry,
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
             )),
-            selector == 0x0c
+            framed || assumed
         );
         assert_eq!(
             result
@@ -326,13 +349,16 @@ fn hidden_envelopes_share_constant_low_byte_replacements_with_the_surface_stream
                 .losses
                 .iter()
                 .any(|loss| loss.code == CreoLossCode::ConstructionPlaneUnread.kind()),
-            selector != 0x0c
+            !framed
         );
-        assert!(!result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == CreoLossCode::ConstructionPlaneEnvelopeAssumed.kind()));
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == CreoLossCode::ConstructionPlaneEnvelopeAssumed.kind()),
+            assumed
+        );
     }
 }
 
@@ -347,31 +373,54 @@ fn repeated_point_outline_tokens_do_not_move_a_complete_hidden_frame() {
             "test",
             &[("ND:0:NovisGeom:0", hidden_stream(1, &body))],
         ));
+        let plane = result.ir().geometry.surfaces.iter().find_map(|surface| {
+            if surface.id.as_str() != "creo:novisgeom:surface#4" {
+                return None;
+            }
+            match &surface.geometry {
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) => Some(plane),
+                _ => None,
+            }
+        });
         assert_eq!(
-            result
-                .ir()
-                .geometry
-                .surfaces
-                .iter()
-                .any(|surface| surface.id.as_str() == "creo:novisgeom:surface#4"
-                    && matches!(
-                        surface.geometry,
-                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
-                    )),
-            origin == 0.0
+            plane
+                .expect("complete stored hidden frame")
+                .origin()
+                .get()
+                .z,
+            origin
         );
-        assert_eq!(
-            result
-                .report()
-                .losses
-                .iter()
-                .any(|loss| loss.code == CreoLossCode::ConstructionPlaneUnread.kind()),
-            origin != 0.0
-        );
+        assert!(!result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == CreoLossCode::ConstructionPlaneUnread.kind()));
         assert!(!result
             .report()
             .losses
             .iter()
             .any(|loss| loss.code == CreoLossCode::ConstructionPlaneEnvelopeAssumed.kind()));
     }
+    let mut bad_frame = vec![0x18, 0xe6, 0x18, 0xe7, 5, 0xe3];
+    bad_frame.extend([0x0f, 0x18, 0xe5, 0x10, 0x18, 0xe5, 0x0f, 0x18, 0xe4]);
+    bad_frame.extend(scalars(&[-100.0]));
+    bad_frame.extend([0xe1, 0xf7, 0x0f, 0xe3]);
+    let refused = decode(build_prt(
+        "test",
+        &[("ND:0:NovisGeom:0", hidden_stream(1, &bad_frame))],
+    ));
+    assert!(!refused
+        .ir()
+        .geometry
+        .surfaces
+        .iter()
+        .any(|surface| matches!(
+            surface.geometry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
+        )));
+    assert!(refused
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == CreoLossCode::ConstructionPlaneUnread.kind()));
 }

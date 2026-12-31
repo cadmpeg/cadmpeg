@@ -3,10 +3,11 @@
 
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_test_support::assembly::{
     part_definition, push_placing_timeline, resolved_transform, translation,
 };
@@ -529,8 +530,8 @@ fn nested_override(
     transform: Option<Transform>,
     suppressed: Option<bool>,
     visible: Option<bool>,
-) -> cadmpeg_ir::products::NestedOverride {
-    let mut value: cadmpeg_ir::products::NestedOverride =
+) -> cadmpeg_ir::design::nested_override::NestedOverride {
+    let mut value: cadmpeg_ir::design::nested_override::NestedOverride =
         cadmpeg_core::serde_erase::json::from_value(
             cadmpeg_core::json!({"path": path(&["test:model:occurrence#component"])}),
         )
@@ -884,7 +885,7 @@ fn a_suppressed_only_product_does_not_become_a_root() {
 fn triangle(id: &str, of: Meshed) -> Tessellation {
     let point = cadmpeg_ir::math::Point3::new;
     Tessellation::new(
-        cadmpeg_ir::tessellation::TessellationId::mint(id).expect("identity grammar"),
+        cadmpeg_ir::ids::TessellationId::mint(id).expect("identity grammar"),
         cadmpeg_ir::tessellation::TessellationMesh::List {
             vertices: vec![
                 point(0.0, 0.0, 0.0),
@@ -1467,4 +1468,63 @@ fn writer_keeps_split_product_definition_ids_neutral_by_default() {
         assert!(!id.contains('#'), "{id}");
         assert!(!id.contains(':'), "{id}");
     }
+}
+
+#[test]
+fn occurrence_without_placement_charges_loss_naming_its_id() {
+    let mut ir = unit_cube().expect("unit cube");
+    let root = root_definition(
+        "test:model:product-definition#root",
+        &["test:model:occurrence#unplaced"],
+    );
+    let part = part_definition("test:model:product-definition#part", Vec::new());
+    let mut occ = unnamed_occurrence(
+        "test:model:occurrence#unplaced",
+        "test:model:product-definition#part",
+    );
+    occ.transform = None;
+    ir.model.product_definitions = vec![root, part];
+    ir.model.occurrences = vec![occ];
+    let (_, report) = crate::test_support::exchange::written_step(&ir, StepSchema::Ap214);
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code.to_string() == "export/value.unwritable"
+                && loss.message.contains("test:model:occurrence#unplaced")
+        }),
+        "{:?}",
+        report.losses
+    );
+}
+
+#[test]
+fn cyclic_product_definitions_charge_dependency_cycle_loss() {
+    let mut ir = unit_cube().expect("unit cube");
+    let a = root_definition(
+        "test:model:product-definition#a",
+        &["test:model:occurrence#a-to-b"],
+    );
+    let b = root_definition(
+        "test:model:product-definition#b",
+        &["test:model:occurrence#b-to-a"],
+    );
+    ir.model.product_definitions = vec![a, b];
+    ir.model.occurrences = vec![
+        unnamed_occurrence(
+            "test:model:occurrence#a-to-b",
+            "test:model:product-definition#b",
+        ),
+        unnamed_occurrence(
+            "test:model:occurrence#b-to-a",
+            "test:model:product-definition#a",
+        ),
+    ];
+    let (_, report) = crate::test_support::exchange::written_step(&ir, StepSchema::Ap214);
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.code.to_string() == "export/dependency.cycle-broken"),
+        "{:?}",
+        report.losses
+    );
 }

@@ -12,13 +12,13 @@ use cadmpeg_test_support::model::{id, push_edge, push_vertex};
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::eval::decode::{curve_point_solved, pcurve_uv, surface_point_solved};
+use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv, surface_point};
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, LineCurve, SphereSurface, TorusSurface,
 };
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
@@ -27,12 +27,13 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::topology::{
     AnchoredVertexUse, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
     LoopBoundary, LoopRing, PcurveUse, Region, Sense, Shell,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
 use crate::test_support::decoded_with;
@@ -545,7 +546,9 @@ fn cut_point(angle: f64) -> Point3 {
     )
 }
 
-fn cut_cylinder_sector(sweep: f64, bottom_pcurve: bool) -> CadIr {
+/// The part of a cylinder below the curve `cut`, which runs over the angles from
+/// zero to `sweep` and starts and ends at the heights `tops`.
+fn cylinder_sector_under(sweep: f64, tops: [f64; 2], cut: SolvedCurveGeometry) -> CadIr {
     let mut sheet = Sheet::new(SolvedSurfaceGeometry::Cylinder(
         CylinderSurface::try_new(
             origin(),
@@ -555,15 +558,18 @@ fn cut_cylinder_sector(sweep: f64, bottom_pcurve: bool) -> CadIr {
         )
         .expect("a cylinder"),
     ));
-    for (key, angle) in [("start", 0.0), ("end", sweep)] {
+    for (key, angle, height) in [("start", 0.0, tops[0]), ("end", sweep, tops[1])] {
         let base = azimuth(angle).scale(CYLINDER_RADIUS);
-        let top = cut_point(angle);
         push_vertex(
             &mut sheet.ir,
             &format!("base-{key}"),
             Point3::new(base.x, base.y, 0.0),
         );
-        push_vertex(&mut sheet.ir, &format!("top-{key}"), top);
+        push_vertex(
+            &mut sheet.ir,
+            &format!("top-{key}"),
+            Point3::new(base.x, base.y, height),
+        );
         push_edge(
             &mut sheet.ir,
             key,
@@ -571,7 +577,7 @@ fn cut_cylinder_sector(sweep: f64, bottom_pcurve: bool) -> CadIr {
                 LineCurve::try_new(Point3::new(base.x, base.y, 0.0), z_axis())
                     .expect("a generator"),
             ),
-            [0.0, top.z],
+            [0.0, height],
             [&format!("base-{key}"), &format!("top-{key}")],
         );
     }
@@ -590,29 +596,36 @@ fn cut_cylinder_sector(sweep: f64, bottom_pcurve: bool) -> CadIr {
         [0.0, sweep],
         ["base-start", "base-end"],
     );
-    let stretch = CUT_SLOPE.hypot(1.0);
     push_edge(
         &mut sheet.ir,
         "cut",
-        SolvedCurveGeometry::Ellipse(
-            EllipseCurve::try_new(
-                Point3::new(0.0, 0.0, CUT_HEIGHT),
-                Vector3::new(-CUT_SLOPE / stretch, 0.0, 1.0 / stretch),
-                Vector3::new(1.0 / stretch, 0.0, CUT_SLOPE / stretch),
-                CYLINDER_RADIUS * stretch,
-                CYLINDER_RADIUS,
-            )
-            .expect("the cut ellipse"),
-        ),
+        cut,
         [0.0, sweep],
         ["top-start", "top-end"],
     );
-    let mut ir = sheet.finished(&[
+    sheet.finished(&[
         ("bottom", Sense::Forward),
         ("end", Sense::Forward),
         ("cut", Sense::Reversed),
         ("start", Sense::Reversed),
-    ]);
+    ])
+}
+
+fn cut_cylinder_sector(sweep: f64, bottom_pcurve: bool) -> CadIr {
+    let stretch = CUT_SLOPE.hypot(1.0);
+    let cut = EllipseCurve::try_new(
+        Point3::new(0.0, 0.0, CUT_HEIGHT),
+        Vector3::new(-CUT_SLOPE / stretch, 0.0, 1.0 / stretch),
+        Vector3::new(1.0 / stretch, 0.0, CUT_SLOPE / stretch),
+        CYLINDER_RADIUS * stretch,
+        CYLINDER_RADIUS,
+    )
+    .expect("the cut ellipse");
+    let mut ir = cylinder_sector_under(
+        sweep,
+        [0.0, sweep].map(|angle| cut_point(angle).z),
+        SolvedCurveGeometry::Ellipse(cut),
+    );
     if bottom_pcurve {
         let pcurve = id(PcurveId::mint, "pcurve", "bottom");
         ir.geometry.pcurves.push(Pcurve {
@@ -670,7 +683,7 @@ fn edge_points(read: &CadIr) -> Vec<Point3> {
         for step in 0..=32 {
             let parameter = (f64::from(step) / 32.0).mul_add(end - start, start);
             points.push(
-                curve_point_solved(&ctx, geometry, parameter)
+                curve_point(&ctx, geometry, parameter)
                     .expect("a point on the edge")
                     .get(),
             );
@@ -680,15 +693,17 @@ fn edge_points(read: &CadIr) -> Vec<Point3> {
 }
 
 #[test]
-fn a_cylinder_face_whose_parameter_curves_have_no_exact_form_keeps_its_model_space_boundary() {
+fn a_cylinder_face_under_a_tilted_cut_gets_the_parameter_curves_it_lacks() {
     let sweep = PI / 3.0;
     for (stretch, bottom_pcurve) in [(STRETCH, false), (MIRROR_STRETCH, false), (STRETCH, true)] {
         let (losses, read) = written_under(cut_cylinder_sector(sweep, bottom_pcurve), stretch, &[]);
-        for code in ["iges/writer.body-omitted", "iges/writer.face-omitted"] {
+        for code in [
+            "iges/writer.body-omitted",
+            "iges/writer.face-omitted",
+            "iges/writer.pcurve-omitted",
+        ] {
             assert!(charged(&losses, code).is_empty(), "{losses:#?}");
         }
-        let omitted = charged(&losses, "iges/writer.pcurve-omitted");
-        assert_eq!(omitted.len(), usize::from(bottom_pcurve), "{losses:#?}");
         assert_eq!(read.geometry.faces.len(), 1);
         let support = read
             .geometry
@@ -712,7 +727,8 @@ fn a_cylinder_face_whose_parameter_curves_have_no_exact_form_keeps_its_model_spa
             .geometry
             .coedges
             .iter()
-            .all(|coedge| coedge.pcurves.is_empty()));
+            .all(|coedge| !coedge.pcurves.is_empty()));
+        assert_boundary_in_domain(&read);
         let points = edge_points(&read);
         assert!(!points.is_empty());
         for point in points.into_iter().map(|point| stretch.source(point)) {
@@ -744,7 +760,7 @@ fn support_points(read: &CadIr) -> Vec<Point3> {
     for u in 0..=24 {
         for v in 0..=24 {
             points.push(
-                surface_point_solved(&ctx, support, at(u_domain, u), at(v_domain, v))
+                surface_point(&ctx, support, at(u_domain, u), at(v_domain, v))
                     .expect("a point on the support")
                     .get(),
             );
@@ -933,6 +949,120 @@ fn parameter_line(
     PcurveUse {
         isoparametric: Some(true),
         ..PcurveUse::new(pcurve)
+    }
+}
+
+/// A curve that rises in proportion to its angle about a cylinder, to rounding.
+fn helix(sweep: f64, rise: [f64; 2]) -> NurbsCurve {
+    const SPANS: u32 = 64;
+    let step = sweep / f64::from(SPANS);
+    let arm = 4.0 / 3.0 * (step / 4.0).tan();
+    let mut knots = vec![0.0];
+    let mut points = Vec::new();
+    for span in 0..SPANS {
+        let start = f64::from(span) * step;
+        let end = start + step;
+        let height = |angle: f64| (rise[1] - rise[0]).mul_add(angle / sweep, rise[0]);
+        let place = |angle: f64, along: f64, height: f64| {
+            let (sin, cos) = angle.sin_cos();
+            Point3::new(
+                CYLINDER_RADIUS * (cos - along * sin),
+                CYLINDER_RADIUS * (sin + along * cos),
+                height,
+            )
+        };
+        if span == 0 {
+            points.push(place(start, 0.0, height(start)));
+        }
+        points.push(place(start, arm, height(start + step / 3.0)));
+        points.push(place(end, -arm, height(end - step / 3.0)));
+        points.push(place(end, 0.0, height(end)));
+        knots.extend([start; 3]);
+    }
+    knots.extend([sweep; 4]);
+    NurbsCurve::from_lanes(3, knots, points, None, false).expect("a helix")
+}
+
+const HELIX_SWEEP: f64 = PI / 3.0;
+const HELIX_RISE: [f64; 2] = [6.0, 9.0];
+const HELIX_SLOPE: f64 = (HELIX_RISE[1] - HELIX_RISE[0]) / HELIX_SWEEP;
+
+/// The sector of a cylinder below a helix, with a parameter line on each
+/// coedge of `stated`, drawn `turns` turns away.
+fn sector_under_helix(stated: &[&str], turns: f64) -> CadIr {
+    let (sweep, rise) = (HELIX_SWEEP, HELIX_RISE);
+    let mut ir = cylinder_sector_under(sweep, rise, SolvedCurveGeometry::Nurbs(helix(sweep, rise)));
+    for (key, [u, v], direction, length) in [
+        ("bottom", [0.0, 0.0], [1.0, 0.0], sweep),
+        ("start", [0.0, 0.0], [0.0, 1.0], rise[0]),
+        ("end", [sweep, 0.0], [0.0, 1.0], rise[1]),
+        ("cut", [0.0, rise[0]], [1.0, HELIX_SLOPE], sweep),
+    ] {
+        if !stated.contains(&key) {
+            continue;
+        }
+        let place = [turns.mul_add(2.0 * PI, u), v];
+        let mut use_ = parameter_line(&mut ir, key, place, direction, length);
+        use_.isoparametric = None;
+        let coedge = id(CoedgeId::mint, "coedge", key);
+        let coedge = (ir.geometry.coedges.iter_mut())
+            .find(|stated| stated.id == coedge)
+            .expect("the coedge");
+        if coedge.sense == Sense::Reversed {
+            use_.parameter_range =
+                Some(DirectedParameterRange::new([length, 0.0]).expect("a range"));
+        }
+        coedge.pcurves = vec![use_];
+    }
+    ir.finalize();
+    ir
+}
+
+fn assert_trimmed_below_helix(ir: &CadIr, stretch: Stretch) {
+    let (losses, read) = written_under(ir.clone(), stretch, &[]);
+    for code in ["iges/writer.pcurve-omitted", "iges/writer.face-omitted"] {
+        assert!(charged(&losses, code).is_empty(), "{losses:#?}");
+    }
+    assert!(read
+        .geometry
+        .coedges
+        .iter()
+        .all(|coedge| !coedge.pcurves.is_empty()));
+    assert_boundary_in_domain(&read);
+    let (points, ends) = boundary(&read);
+    assert_parameter_loop_closes(&ends);
+    for point in points.into_iter().map(|point| stretch.source(point)) {
+        assert!(
+            (point.x.hypot(point.y) - CYLINDER_RADIUS).abs() <= ON_SURFACE,
+            "{point:?} lies off the cylinder"
+        );
+        let top = HELIX_SLOPE.mul_add(point.y.atan2(point.x), HELIX_RISE[0]);
+        assert!(
+            (-ON_SURFACE..=top + ON_SURFACE).contains(&point.z),
+            "{point:?} lies above the helix"
+        );
+    }
+}
+
+#[test]
+fn a_cylinder_face_under_a_helix_keeps_all_its_parameter_curves() {
+    let ir = sector_under_helix(&["bottom", "start", "end", "cut"], 0.0);
+    for stretch in [IDENTITY, STRETCH, MIRROR_STRETCH] {
+        assert_trimmed_below_helix(&ir, stretch);
+    }
+}
+
+#[test]
+fn a_spline_edge_of_a_cylinder_face_gets_a_parameter_curve() {
+    assert_trimmed_below_helix(&sector_under_helix(&[], 0.0), IDENTITY);
+}
+
+#[test]
+fn a_missing_parameter_curve_joins_the_stated_ones() {
+    for stated in [&["cut"][..], &["bottom", "start", "end"], &["start", "cut"]] {
+        for turns in [0.0, 2.0] {
+            assert_trimmed_below_helix(&sector_under_helix(stated, turns), IDENTITY);
+        }
     }
 }
 
@@ -1675,7 +1805,7 @@ fn tube_angles_between_loops(read: &CadIr, stretch: Stretch) -> Vec<f64> {
                 })
                 .collect::<Vec<_>>();
             assert_eq!(middles.len(), 2, "{middles:?}");
-            let point = surface_point_solved(
+            let point = surface_point(
                 &ctx,
                 support,
                 0.5 * (middles[0].u + middles[1].u),

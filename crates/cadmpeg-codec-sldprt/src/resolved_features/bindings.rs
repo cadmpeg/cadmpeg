@@ -1,5 +1,7 @@
 //! Pattern, sweep and scalar operand lane binding.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::assembly::is_supplemental_config_lane;
 use super::endpoints::{
     alternate_current_indexed_curve_endpoint_indices, compact_indexed_curve_endpoint_indices,
@@ -220,15 +222,10 @@ pub(crate) fn finalize_lane_bindings(
     }
     let handles = LaneHandles::new(&lane.native_payload);
     for scalar in &mut lane.scalars {
-        let Some(entities) = scalar
-            .feature_ref
-            .as_deref()
-            .and_then(|feature| entities_by_feature.get(feature))
-        else {
-            continue;
-        };
-        let resolved =
-            resolve_scalar_operand_markers(entities.iter().copied(), &scalar.operands, &handles);
+        let feature = scalar.feature_ref.as_deref();
+        let entities = feature.and_then(|feature| entities_by_feature.get(feature));
+        let entities = entities.into_iter().flatten().copied();
+        let resolved = resolve_scalar_operand_markers(entities, &scalar.operands, &handles);
         for (operand, resolved) in scalar.operands.iter_mut().zip(resolved) {
             operand.entity_ref = resolved.map(|entity| entity.id().to_owned());
         }
@@ -317,9 +314,137 @@ pub(crate) fn bind_unresolved_detached_sketch_objects(
         .filter(|lane| is_supplemental_config_lane(lane))
     {
         bind_detached_legacy_sketch_objects(ctx, histories, &represented, lane)?;
-        notes.extend(finalize_lane_bindings(histories, lane, linear)?);
+        notes.extend(rebind_lane(histories, lane, linear)?);
     }
     Ok(notes)
+}
+
+/// Give the records of each sketch object of a `Config-N` lane of `configs` to the feature whose
+/// profile names the object, in that lane or in the lane of `lanes` of the same configuration. The
+/// order of the source identifiers pairs the objects with the features first, and copies of a
+/// sketch can stand in another order.
+pub(crate) fn bind_shared_sketch_objects(
+    histories: &[crate::records::FeatureHistory],
+    configs: &mut [FeatureInputLane],
+    lanes: &[FeatureInputLane],
+    exact: &super::profiles::ExactProfiles,
+    linear: PositiveLength,
+) -> Result<(), cadmpeg_core::CodecError> {
+    for config in configs {
+        let mut beside = lanes.iter();
+        let beside = beside.find(|lane| lane.configuration == config.configuration);
+        let beside = beside.map(|lane| exact.shared_sketch_owners(&lane.id, &config.id));
+        let mut owners = exact.shared_sketch_owners(&config.id, &config.id);
+        for (sketch, name) in beside.unwrap_or_default() {
+            if !owners
+                .iter()
+                .any(|(own, by)| own.at == sketch.at && *by == name)
+            {
+                owners.push((sketch, name));
+            }
+        }
+        let records = owners.iter().filter_map(|(sketch, name)| {
+            let (record, _) = sketch.records.first()?;
+            Some((*record, *name))
+        });
+        let exchanged = exchange_owners(histories, config, &records.collect::<Vec<_>>());
+        if give_named_objects(histories, config, &owners) || exchanged {
+            rebind_lane(histories, config, linear)?;
+        }
+    }
+    Ok(())
+}
+
+/// Bind the records of `lane` again after their features changed. The records start from those
+/// that the payload holds, because the first binding classified some of them by their features.
+pub(crate) fn rebind_lane(
+    histories: &[crate::records::FeatureHistory],
+    lane: &mut FeatureInputLane,
+    linear: PositiveLength,
+) -> Result<Vec<LossNote>, cadmpeg_core::CodecError> {
+    let mut entities = super::markers::admit_sketch_input_entities(&lane.native_payload, &lane.id)?;
+    if entities.len() == lane.sketch_entities.len() {
+        for (entity, held) in entities.iter_mut().zip(&lane.sketch_entities) {
+            entity.feature_ref.clone_from(&held.feature_ref);
+        }
+        lane.sketch_entities = entities;
+    }
+    finalize_lane_bindings(histories, lane, linear)
+}
+
+/// Give the records of each sketch object of `owners` to the one feature that names it, and tell
+/// whether a record of `lane` changed its feature.
+fn give_named_objects(
+    histories: &[crate::records::FeatureHistory],
+    lane: &mut FeatureInputLane,
+    owners: &[(&crate::carchive::reader::WalkedSketch, &str)],
+) -> bool {
+    let mut changed = false;
+    for (sketch, name) in owners {
+        let mut named = owners.iter().filter(|(other, _)| other.at == sketch.at);
+        let features = histories.iter().flat_map(|history| &history.features);
+        let mut same = features.filter(|feature| &feature.name == name);
+        let (Some(_), None, Some(feature), None) =
+            (named.next(), named.next(), same.next(), same.next())
+        else {
+            continue;
+        };
+        let span = sketch.span();
+        let within = |offset: u64| usize::try_from(offset).is_ok_and(|at| span.contains(&at));
+        let entities = lane.sketch_entities.iter_mut();
+        let entities = entities.map(|entity| (entity.offset(), &mut entity.feature_ref));
+        let references = lane.references.iter_mut();
+        let references = references.map(|named| (named.offset, &mut named.feature_ref));
+        let scalars = lane.scalars.iter_mut();
+        let scalars = scalars.map(|scalar| (scalar.offset, &mut scalar.feature_ref));
+        for (offset, owner) in entities.chain(references).chain(scalars) {
+            if within(offset) && owner.as_ref() != Some(&feature.id) {
+                *owner = Some(feature.id.clone());
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// Whether the records of `lane` changed their features. `owners` holds a record of each object
+/// and the name of its feature.
+fn exchange_owners(
+    histories: &[crate::records::FeatureHistory],
+    lane: &mut FeatureInputLane,
+    owners: &[(usize, &str)],
+) -> bool {
+    let features = || histories.iter().flat_map(|history| &history.features);
+    let mut named = HashMap::new();
+    for &(record, name) in owners {
+        let mut markers = lane.sketch_entities.iter();
+        let marker = markers.find(|marker| marker.offset() == u64_from_index(record));
+        let held = marker.and_then(|marker| marker.feature_ref.clone());
+        let mut same = features().filter(|feature| feature.name == name);
+        let (Some(held), Some(feature), None) = (held, same.next(), same.next()) else {
+            continue;
+        };
+        if named.insert(held, feature.id.clone()).is_some() {
+            return false;
+        }
+    }
+    named.retain(|held, stated| held != stated);
+    let stated = named.values().collect::<HashSet<_>>();
+    if named.is_empty() || stated != named.keys().collect() {
+        return false;
+    }
+    let entities = lane.sketch_entities.iter_mut();
+    let entities = entities.map(|entity| &mut entity.feature_ref);
+    let references = lane.references.iter_mut();
+    let references = references.map(|reference| &mut reference.feature_ref);
+    let scalars = lane.scalars.iter_mut();
+    let scalars = scalars.map(|scalar| &mut scalar.feature_ref);
+    for owner in entities.chain(references).chain(scalars) {
+        if let Some(stated) = owner.as_ref().and_then(|held| named.get(held)) {
+            *owner = Some(stated.clone());
+        }
+    }
+    true
 }
 
 fn repeats_a_sketch(
@@ -378,7 +503,10 @@ pub(super) fn bind_detached_legacy_sketch_objects(
         };
         let mut starts = ctx.alloc_filled(1, first, "collect SLDPRT detached sketch starts")?;
         for pair in markers.windows(2) {
-            if pair[1] >= pair[0] && pair[1] - pair[0] >= OBJECT_GAP {
+            if pair[1]
+                .checked_sub(pair[0])
+                .is_some_and(|gap| gap >= OBJECT_GAP)
+            {
                 starts.push(pair[1]);
             }
         }
@@ -437,7 +565,11 @@ pub(super) fn bind_detached_legacy_sketch_objects(
     }
 
     for (index, (&start, (_, owner))) in starts.iter().zip(owners).enumerate() {
-        let end = starts.get(index + 1).copied().unwrap_or(limit);
+        let end = index
+            .checked_add(1)
+            .and_then(|next| starts.get(next))
+            .copied()
+            .unwrap_or(limit);
         for entity in lane
             .sketch_entities
             .iter_mut()
@@ -502,10 +634,7 @@ fn bind_detached_spatial_relation_objects(
     if ranges.is_empty() {
         return Vec::new();
     }
-    let mut names = HashMap::new();
-    for name in &lane.names {
-        names.insert(name.id.as_str(), name.value.as_str());
-    }
+    let names = super::scalars::name_values(lane);
     let is_dimension_name = |name: &str| {
         name.strip_prefix('D').is_some_and(|suffix| {
             !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())

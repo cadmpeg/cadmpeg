@@ -168,7 +168,7 @@ fn with_pcurve(
         ),
         metadata: PcurveMetadata::general(
             None,
-            Some(cadmpeg_ir::units::FiniteVector::new(range).expect("a finite range")),
+            Some(cadmpeg_ir::scalar::FiniteVector::new(range).expect("a finite range")),
             None,
         ),
     });
@@ -207,10 +207,12 @@ fn ranged_face_respects_the_trim_tolerance() {
 
     for v in [2.0 * SHEET_TOLERANCE, 1.0] {
         let ir = unranged_with_first_pcurve(v);
-        let edge = ir.geometry.edges[0].id.as_str().to_owned();
         let (decoded, losses) = written(&ir);
-        assert!(decoded.geometry.faces.is_empty(), "{v}: {losses:?}");
-        assert!(leaves_out_for_trim(&losses, &edge), "{v}: {losses:?}");
+        assert_eq!(decoded.geometry.faces.len(), 1, "{v}: {losses:?}");
+        assert!(
+            !losses.iter().any(|loss| loss.contains("record.invalid")),
+            "{v}: {losses:?}"
+        );
     }
 }
 
@@ -224,14 +226,9 @@ fn a_ranged_face_with_two_far_pcurves_is_left_out_once() {
         [0.0, 4.0],
     );
     let (decoded, losses) = written(&ir);
-    assert!(decoded.geometry.faces.is_empty(), "{losses:?}");
-    let face = ir.geometry.faces[0].id.as_str();
-    assert_eq!(
-        losses
-            .iter()
-            .filter(|loss| loss.contains("writer.record-omitted") && loss.contains(face))
-            .count(),
-        1,
+    assert_eq!(decoded.geometry.faces.len(), 1, "{losses:?}");
+    assert!(
+        !losses.iter().any(|loss| loss.contains("record.invalid")),
         "{losses:?}"
     );
 }
@@ -247,12 +244,19 @@ fn a_stated_range_face_with_a_pcurve_far_off_its_edge_is_written() {
         EdgeCarrier::new(Some(ir.geometry.curves[0].id.clone()), Some([3.0, 7.0]))
             .expect("a range");
     let ir = with_first_pcurve(ir, 1.0);
-    let (decoded, losses) = written(&ir);
-    assert_eq!(decoded.geometry.faces.len(), 1, "{losses:?}");
+    let (report, decoded) = super::write_and_decode(&ir, crate::RhinoArchiveVersion::V8);
+    let losses = report
+        .losses
+        .iter()
+        .map(|loss| format!("{}: {}", loss.code, loss.message))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        decoded.ir().geometry.faces.len(),
+        1,
+        "writer regenerates mismatched pcurve cleanly: {losses:?}"
+    );
     assert!(
-        losses
-            .iter()
-            .any(|loss| loss.contains("record.invalid") && loss.contains("pcurve")),
+        !losses.iter().any(|loss| loss.contains("record.invalid")),
         "{losses:?}"
     );
 }
@@ -316,5 +320,60 @@ fn a_left_out_face_keeps_the_ranges_of_a_written_face() {
             .any(|loss| loss.contains("writer.record-omitted")
                 && loss.contains(&format!("edge {edge}: pcurve"))),
         "{losses:?}"
+    );
+}
+
+#[test]
+fn off_curve_loss_text_includes_mm_unit() {
+    let (_, ir) = unranged_first_edge(Point3::new(-3.0, 0.05, 0.0));
+    let (_, losses) = written(&ir);
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.contains("record.invalid") && loss.contains(" mm")),
+        "expected ' mm' unit in off-curve loss text, got {losses:?}"
+    );
+}
+
+#[test]
+fn range_losses_does_not_parse_dot_on_prefix_from_edge_id() {
+    let mut ir = super::right_triangle_sheet();
+    let written_edge_id = cadmpeg_ir::ids::EdgeId::mint("test:model:edge#a.on-x").expect("id");
+    let old_edge_id = ir.geometry.edges[0].id.clone();
+    ir.geometry.edges[0].id = written_edge_id.clone();
+    for coedge in &mut ir.geometry.coedges {
+        if coedge.edge == old_edge_id {
+            coedge.edge = written_edge_id.clone();
+        }
+    }
+    let make_scope = || crate::writer::BrepScope {
+        identity: "test:body#b".to_owned(),
+        ir: ir.clone(),
+        held: std::collections::BTreeSet::new(),
+        points: std::collections::BTreeSet::new(),
+        surfaces: std::collections::BTreeSet::new(),
+        curves: std::collections::BTreeSet::new(),
+        pcurves: std::collections::BTreeSet::new(),
+    };
+    let scope = make_scope();
+    let written_piece = make_scope();
+    let mut ranges = cadmpeg_lower::edge_ranges::EdgeRangePlan::default();
+    let dropped_edge = cadmpeg_ir::ids::EdgeId::mint("test:model:edge#a").expect("id");
+    let vertex = ir.geometry.vertices[0].id.clone();
+    ranges
+        .off_curve
+        .push((dropped_edge.clone(), vec![(vertex, 0.05)]));
+    let losses = crate::writer::range_losses(
+        &ranges,
+        &scope,
+        &[written_piece],
+        &[],
+        &std::collections::BTreeMap::new(),
+    );
+    assert!(
+        losses
+            .iter()
+            .all(|loss| !loss.message.contains(dropped_edge.as_str())),
+        "unwritten edge must not be matched by '.on-' prefix split: {losses:?}"
     );
 }

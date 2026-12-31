@@ -4,8 +4,8 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{NativeOwner, Picks};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_test_support::ids::mint;
 
 use crate::feature::edge_selection::geometry::EdgeGeometry;
@@ -48,8 +48,8 @@ fn history(items: Vec<(&str, Operation)>) -> (Vec<Node>, Operations) {
     (nodes, operations)
 }
 
-fn point(values: [f64; 3]) -> cadmpeg_ir::units::FinitePoint3 {
-    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+fn point(values: [f64; 3]) -> cadmpeg_ir::scalar::FinitePoint3 {
+    cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
         values[0], values[1], values[2],
     ))
     .expect("point")
@@ -102,7 +102,7 @@ fn bend(plate_key: &str, attachment: EdgeRead) -> Operation {
     Operation::Bend(Box::new(Bend {
         plate: feature_id(plate_key),
         attachment,
-        inside_radius: positive(1.0),
+        inside_radius: nonnegative(1.0),
         relief: BendRelief {
             width: positive(2.0),
             depth: positive(3.0),
@@ -163,7 +163,7 @@ fn attached_history_preserves_order_states_and_distinct_lengths() {
     else {
         panic!("bend")
     };
-    assert_eq!(inside_radius, Dimension::Literal(positive(1.0)));
+    assert_eq!(inside_radius, Dimension::Literal(nonnegative(1.0)));
     assert_eq!(relief.width, Dimension::Literal(positive(2.0)));
     assert_eq!(relief.depth, Dimension::Literal(positive(3.0)));
     assert_eq!(relief.minimum_remnant, Dimension::Literal(nonnegative(4.0)));

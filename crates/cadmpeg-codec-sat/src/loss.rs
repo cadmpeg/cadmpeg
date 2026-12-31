@@ -32,6 +32,7 @@ pub(crate) enum SatLossCode {
     GeometryHelixAxisAssumed,
     GeometryIntersectionWayAssumed,
     GeometrySupportChartUnresolved,
+    GeometrySharedPcurveUnitConflict,
     VertexToleranceUnresolved,
     EdgeToleranceUnresolved,
     TopologyFaceBoundaryUnstated,
@@ -66,6 +67,7 @@ impl SatLossCode {
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
             Self::GeometryIntersectionWayAssumed => "geometry.intersection-way-assumed",
             Self::GeometrySupportChartUnresolved => "geometry.support-chart-unresolved",
+            Self::GeometrySharedPcurveUnitConflict => "geometry.shared-pcurve-unit-conflict",
             Self::VertexToleranceUnresolved => "vertex.tolerance-unresolved",
             Self::EdgeToleranceUnresolved => "edge.tolerance-unresolved",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
@@ -98,6 +100,7 @@ impl SatLossCode {
             | Self::GeometryHelixAxisAssumed
             | Self::GeometryIntersectionWayAssumed
             | Self::GeometrySupportChartUnresolved
+            | Self::GeometrySharedPcurveUnitConflict
             | Self::EdgeToleranceUnresolved
             | Self::VertexToleranceUnresolved
             | Self::TopologyFaceBoundaryUnstated
@@ -124,6 +127,7 @@ impl SatLossCode {
             | Self::GeometryUseCurveIntervalInvalid
             | Self::GeometryPcurveUndecoded
             | Self::GeometrySupportChartUnresolved
+            | Self::GeometrySharedPcurveUnitConflict
             | Self::EdgeToleranceUnresolved
             | Self::VertexToleranceUnresolved
             | Self::TopologyWireOwnerUnprojected
@@ -189,11 +193,19 @@ pub(crate) fn text_stream_losses<'a>(
                 SatLossCode::SourceStreamLayoutUnprojected
             }
             StreamDiagnosticKind::Unread => SatLossCode::FramingRecordsUnread,
+            StreamDiagnosticKind::SharedPcurveUnit => SatLossCode::GeometrySharedPcurveUnitConflict,
         };
-        let message = format!(
-            "byte {}: {}; independent records retained",
-            diagnostic.error.offset, diagnostic.error.reason
-        );
+        let message = if diagnostic.kind == StreamDiagnosticKind::SharedPcurveUnit {
+            format!(
+                "byte {}: {}",
+                diagnostic.error.offset, diagnostic.error.reason
+            )
+        } else {
+            format!(
+                "byte {}: {}; independent records retained",
+                diagnostic.error.offset, diagnostic.error.reason
+            )
+        };
         losses.push(
             code.note(message)
                 .with_provenance(cadmpeg_ir::SourceProvenance::root(
@@ -236,6 +248,7 @@ mod tests {
                 "geometry.helix-axis-assumed",
                 "geometry.intersection-way-assumed",
                 "geometry.support-chart-unresolved",
+                "geometry.shared-pcurve-unit-conflict",
                 "vertex.tolerance-unresolved",
                 "edge.tolerance-unresolved",
                 "topology.face-boundary-unstated",

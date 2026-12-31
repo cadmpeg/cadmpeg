@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared neutral, fidelity, native, and measurement validators.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use crate::InputCatalog;
 use std::collections::BTreeSet;
 
@@ -9,6 +11,7 @@ use cadmpeg_check::validate::{
 };
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::{
+    codec::write::{CheckedDocument, EncodeInput},
     index::ModelIndex,
     report::check::{Finding, ValidationReport},
     CadIr, SourceFidelity,
@@ -55,33 +58,38 @@ impl GeometryFindings {
     }
 }
 
-fn topology_record_count(geometry: &cadmpeg_ir::document::Topology) -> usize {
-    geometry.bodies.len()
-        + geometry.regions.len()
-        + geometry.shells.len()
-        + geometry.faces.len()
-        + geometry.loops.len()
-        + geometry.coedges.len()
-        + geometry.edges.len()
-        + geometry.vertices.len()
-        + geometry.points.len()
-        + geometry.surfaces.len()
-        + geometry.curves.len()
-        + geometry.subds.len()
-        + geometry.pcurves.len()
-        + geometry.procedural_surfaces.len()
-        + geometry.procedural_curves.len()
+fn topology_record_count(geometry: &cadmpeg_ir::brep::Topology) -> Option<usize> {
+    [
+        geometry.bodies.len(),
+        geometry.regions.len(),
+        geometry.shells.len(),
+        geometry.faces.len(),
+        geometry.loops.len(),
+        geometry.coedges.len(),
+        geometry.edges.len(),
+        geometry.vertices.len(),
+        geometry.points.len(),
+        geometry.surfaces.len(),
+        geometry.curves.len(),
+        geometry.subds.len(),
+        geometry.pcurves.len(),
+        geometry.procedural_surfaces.len(),
+        geometry.procedural_curves.len(),
+    ]
+    .into_iter()
+    .try_fold(0_usize, usize::checked_add)
 }
 
-fn validation_record_count(document: &CadIr) -> usize {
-    let evaluation_records: usize = document
+fn validation_record_count(document: &CadIr) -> Option<usize> {
+    let evaluation_records = document
         .design
         .evaluations
         .iter()
         .filter_map(|evaluation| evaluation.content.as_ref())
-        .map(|content| topology_record_count(&content.delta.records))
-        .sum();
-    topology_record_count(&document.geometry) + evaluation_records
+        .try_fold(0_usize, |total, content| {
+            total.checked_add(topology_record_count(&content.delta.records)?)
+        })?;
+    topology_record_count(&document.geometry)?.checked_add(evaluation_records)
 }
 
 fn run_validation_phases<E>(
@@ -188,9 +196,13 @@ pub fn check_with_context(
     } else {
         TWO_PHASE_EVALUATION_RECORDS
     };
-    let two_phase =
-        workers > 1 && measures && validation_record_count(document) >= two_phase_threshold;
+    let two_phase = workers > 1
+        && measures
+        && validation_record_count(document).is_none_or(|count| count >= two_phase_threshold);
     let shared_index = ModelIndex::build(document);
+    if workers > 1 {
+        shared_index.warm_geometry();
+    }
     let neutral = |ctx: &DecodeContext<'_>| match source {
         Some(source) => validate_neutral_with_source_fidelity_and_index_for_decode(
             ctx,
@@ -210,6 +222,63 @@ pub fn check_with_context(
     report.findings.extend(native_findings);
     report.findings.extend(measured_findings);
     Ok(report)
+}
+
+/// A document and the report of [`check_with_context`] on it.
+///
+/// It borrows the document, which thus cannot change between the check and the
+/// export:
+///
+/// ```compile_fail,E0502
+/// use cadmpeg_core::decode::DecodeContext;
+/// use cadmpeg_ir::codec::write::EncodeInput;
+/// use cadmpeg_registry::{Checked, GeometryFindings, InputCatalog};
+/// fn edit(ctx: &DecodeContext<'_>, inputs: &InputCatalog, ir: &mut cadmpeg_ir::CadIr) {
+///     let work = cadmpeg_measure::WorkProfile::Desktop;
+///     let input = EncodeInput::new(ir, None);
+///     let checked = Checked::check(ctx, inputs, input, work, GeometryFindings::All).unwrap();
+///     ir.finalize();
+///     let _ = EncodeInput::checked(&checked);
+/// }
+/// ```
+#[derive(Debug)]
+pub struct Checked<'a> {
+    input: EncodeInput<'a>,
+    report: ValidationReport,
+}
+
+impl<'a> Checked<'a> {
+    /// Checks the document of `input` with its fidelity.
+    ///
+    /// # Errors
+    ///
+    /// A session ceiling of `ctx` ran out, or a validator failed.
+    pub fn check(
+        ctx: &DecodeContext<'_>,
+        inputs: &InputCatalog,
+        input: EncodeInput<'a>,
+        work: WorkProfile,
+        geometry: GeometryFindings,
+    ) -> Result<Self, CodecError> {
+        let report = check_with_context(ctx, inputs, input.ir(), input.fidelity(), work, geometry)?;
+        Ok(Self { input, report })
+    }
+
+    /// The report, without the document.
+    #[must_use]
+    pub fn into_report(self) -> ValidationReport {
+        self.report
+    }
+}
+
+impl CheckedDocument for Checked<'_> {
+    fn input(&self) -> EncodeInput<'_> {
+        self.input
+    }
+
+    fn report(&self) -> &ValidationReport {
+        &self.report
+    }
 }
 
 enum Remote {
@@ -302,8 +371,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn two_phase_runs_neutral_and_native_on_forks_before_measured() {
+    /// Run the two phases once, and return whether neutral and native ran at
+    /// the same time on two threads.
+    fn two_phase_overlaps() -> bool {
         use std::sync::{Condvar, Mutex};
         use std::thread::ThreadId;
         use std::time::Duration;
@@ -312,13 +382,9 @@ mod tests {
         let mut policy = DecodePolicy::service();
         policy.limits.max_entities = 100;
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let parallel = cadmpeg_core::parallelism() >= 2;
         let arrived = Mutex::new((None::<ThreadId>, None::<ThreadId>));
         let changed = Condvar::new();
-        let wait_for_peer = |is_native: bool| {
-            if !parallel {
-                return;
-            }
+        let meets_peer = |is_native: bool| {
             let id = std::thread::current().id();
             let mut guard = arrived.lock().expect("lock");
             if is_native {
@@ -327,14 +393,14 @@ mod tests {
                 guard.0 = Some(id);
             }
             changed.notify_all();
-            let (guard, timeout) = changed
-                .wait_timeout_while(guard, Duration::from_secs(60), |pair| {
+            let (guard, _) = changed
+                .wait_timeout_while(guard, Duration::from_secs(1), |pair| {
                     pair.0.is_none() || pair.1.is_none()
                 })
                 .expect("wait");
-            assert!(!timeout.timed_out(), "neutral and native did not overlap");
-            assert_ne!(guard.0, guard.1, "neutral and native shared a thread");
+            guard.0.is_some() && guard.1.is_some() && guard.0 != guard.1
         };
+        let overlapped = Mutex::new([false; 2]);
         let saw_before_measured = Mutex::new(None::<u64>);
         let res = run_validation_phases::<CodecError>(
             &ctx,
@@ -342,7 +408,8 @@ mod tests {
             true,
             |ctx| {
                 assert_eq!(ctx.usage().entities, 0, "neutral must start on a fork");
-                wait_for_peer(false);
+                let met = meets_peer(false);
+                overlapped.lock().expect("lock")[0] = met;
                 ctx.charge_entities(10, "neutral")?;
                 Ok(ValidationReport {
                     findings: vec![finding("neutral", "n1")],
@@ -351,7 +418,8 @@ mod tests {
             },
             |ctx| {
                 assert_eq!(ctx.usage().entities, 0, "native must start on a fork");
-                wait_for_peer(true);
+                let met = meets_peer(true);
+                overlapped.lock().expect("lock")[1] = met;
                 ctx.charge_entities(20, "native")?;
                 Ok(vec![finding("native", "a1")])
             },
@@ -367,5 +435,84 @@ mod tests {
         assert_eq!(native.len(), 1);
         assert_eq!(measured.len(), 1);
         assert_eq!(ctx.usage().entities, 60);
+        let overlapped = overlapped.into_inner().expect("lock");
+        overlapped == [true; 2]
+    }
+
+    /// The pool gives no helper while other calls hold every worker, so a run
+    /// without overlap is repeated.
+    #[test]
+    fn two_phase_runs_neutral_and_native_on_forks_before_measured() {
+        let parallel = cadmpeg_core::parallelism() >= 2;
+        let attempts = if parallel { 60 } else { 1 };
+        let overlapped = (0..attempts).any(|_| two_phase_overlaps());
+        assert_eq!(overlapped, parallel, "neutral and native did not overlap");
+    }
+
+    fn three_way_overlaps() -> bool {
+        use std::sync::{Condvar, Mutex};
+        use std::thread::ThreadId;
+        use std::time::Duration;
+
+        let arena = DecodeArena::new();
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_entities = 100;
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        let arrived = Mutex::new([None::<ThreadId>; 3]);
+        let changed = Condvar::new();
+        let meets_peers = |slot: usize| {
+            let id = std::thread::current().id();
+            let mut guard = arrived.lock().expect("lock");
+            guard[slot] = Some(id);
+            changed.notify_all();
+            let (guard, _) = changed
+                .wait_timeout_while(guard, Duration::from_secs(1), |ids| {
+                    ids.iter().any(Option::is_none)
+                })
+                .expect("wait");
+            let [Some(a), Some(b), Some(c)] = *guard else {
+                return false;
+            };
+            a != b && b != c && a != c
+        };
+        let res = run_validation_phases::<CodecError>(
+            &ctx,
+            3,
+            false,
+            |ctx| {
+                let met = meets_peers(0);
+                ctx.charge_entities(10, "neutral")?;
+                Ok(ValidationReport {
+                    findings: vec![finding("neutral", if met { "ok" } else { "seq" })],
+                    ..ValidationReport::new(ValidationCoverage::default())
+                })
+            },
+            |ctx| {
+                let met = meets_peers(1);
+                ctx.charge_entities(20, "native")?;
+                Ok(vec![finding("native", if met { "ok" } else { "seq" })])
+            },
+            |ctx| {
+                let met = meets_peers(2);
+                ctx.charge_entities(30, "measured")?;
+                Ok(vec![finding("measured", if met { "ok" } else { "seq" })])
+            },
+        );
+        let (report, native, measured) = res.expect("validation phases");
+        assert_eq!(ctx.usage().entities, 60);
+        report.findings[0].message.ends_with(":ok")
+            && native[0].message.ends_with(":ok")
+            && measured[0].message.ends_with(":ok")
+    }
+
+    #[test]
+    fn overlapped_runs_neutral_native_and_measured_concurrently() {
+        let three_way = cadmpeg_core::parallelism() >= 3;
+        let attempts = if three_way { 60 } else { 1 };
+        let overlapped = (0..attempts).any(|_| three_way_overlaps());
+        assert_eq!(
+            overlapped, three_way,
+            "neutral, native, and measured did not overlap on three threads"
+        );
     }
 }

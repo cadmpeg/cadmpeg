@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stable Design identities and library markers for body presentation records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::bytes::{is_guid_prefix, lp_utf16_bounded};
 
@@ -11,10 +12,10 @@ pub fn visual_token(value: &str) -> Option<usize> {
         return None;
     }
     let mut suffix = &value[GUID_LEN..];
-    let mut post_2015_revisions = 0;
+    let mut post_2015_revisions: usize = 0;
     while let Some(rest) = suffix.strip_prefix(POST_2015_SUFFIX) {
         suffix = rest;
-        post_2015_revisions += 1;
+        post_2015_revisions = post_2015_revisions.checked_add(1)?;
     }
     suffix.is_empty().then_some(post_2015_revisions)
 }
@@ -56,17 +57,19 @@ pub fn is_physical_material_token(value: &str) -> bool {
 }
 
 pub fn physical_material_envelope_end(bytes: &[u8], at: usize) -> Option<usize> {
-    use crate::bytes::lp_utf16_bounded_view;
-    let (asset, after_asset) = lp_utf16_bounded_view(bytes, at, 36..=36)?;
+    use crate::bytes::{lp_utf16_bounded_view, Utf16Controls};
+    let (asset, after_asset) = lp_utf16_bounded_view(bytes, at, 36..=36, Utf16Controls::Allow)?;
     if !asset.is_guid_hyphenated() {
         return None;
     }
-    let (library, after_library) = lp_utf16_bounded_view(bytes, after_asset, 0..=36)?;
+    let (library, after_library) =
+        lp_utf16_bounded_view(bytes, after_asset, 0..=36, Utf16Controls::Allow)?;
     if !(library.is_empty() || library.is_guid_hyphenated()) {
         return None;
     }
-    let (_, after_label) = lp_utf16_bounded_view(bytes, after_library, 0..=256)?;
-    let (_, end) = lp_utf16_bounded_view(bytes, after_label, 1..=256)?;
+    let (_, after_label) =
+        lp_utf16_bounded_view(bytes, after_library, 0..=256, Utf16Controls::Allow)?;
+    let (_, end) = lp_utf16_bounded_view(bytes, after_label, 1..=256, Utf16Controls::Allow)?;
     Some(end)
 }
 

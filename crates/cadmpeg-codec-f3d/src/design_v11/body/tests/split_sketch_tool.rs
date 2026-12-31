@@ -7,7 +7,7 @@ fn with_sketch_lines(mut document: Document) -> Document {
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchEntity};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::scalar::FinitePoint2;
     for (ordinal, record, identity, y) in [(0_u8, 101, 800_u64, 0.0), (1, 102, 801, 1.0)] {
         let native_id = format!("{STREAM}:sketch-curve#{record}");
         let mut wire = json::to_value(entity(record, 600, None)).unwrap();
@@ -99,7 +99,7 @@ fn with_spatial_entities(document: Document) -> Document {
     use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SketchEntity, SpatialCurve};
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     let mut document = with_sketch_lines(document);
     for (record, entity) in (101..).zip(std::mem::take(&mut document.sketches.entities)) {
         document.sketches.spatial_entities.push(SketchEntity {

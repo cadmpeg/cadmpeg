@@ -76,8 +76,9 @@ fn a_mesh_related_to_a_part_shape_belongs_to_the_part() {
 #[test]
 fn writer_places_one_mesh_in_its_product_for_two_occurrences() {
     use crate::StepSchema;
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
     use cadmpeg_ir::transform::Transform;
+    use cadmpeg_ir::ExternalDocument;
 
     let source = tetrahedron_part(13, "");
     let decoded = decode_source(source.as_bytes());

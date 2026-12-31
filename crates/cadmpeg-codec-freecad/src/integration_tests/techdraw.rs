@@ -342,7 +342,7 @@ fn assert_authored_dimension(
         shown.placement,
         Some(Placement::Drawing {
             on: host.id.clone(),
-            at: cadmpeg_ir::units::FiniteVector::new(position),
+            at: cadmpeg_ir::scalar::FiniteVector::new(position),
             rotation: None,
         }),
         "{name}"
@@ -1197,7 +1197,7 @@ fn dimension_text_position_survives_without_a_view_reference() {
                     Some(Placement::Drawing {
                         on: host.id.clone(),
                         at: if positioned {
-                            cadmpeg_ir::units::FiniteVector::new([17.0, -9.0])
+                            cadmpeg_ir::scalar::FiniteVector::new([17.0, -9.0])
                         } else {
                             None
                         },
@@ -1285,7 +1285,7 @@ fn a_dimension_with_no_resolved_view_reads_x_y_in_the_listing_frame() {
             shown.placement,
             Some(Placement::Drawing {
                 on: drawing(ir, expected).id.clone(),
-                at: cadmpeg_ir::units::FiniteVector::new([17.0, -9.0]),
+                at: cadmpeg_ir::scalar::FiniteVector::new([17.0, -9.0]),
                 rotation: None,
             }),
             "{case}"
@@ -1319,4 +1319,17 @@ fn a_dimension_with_no_resolved_view_reads_x_y_in_the_listing_frame() {
             assert_eq!(dimension(ir, "Dimension").0.targets.len(), 1, "{case}");
         }
     }
+}
+
+#[test]
+fn draw_view_part_python_recovers_exact_dimension_measurement() {
+    let result = decode_edited_techdraw(|source| {
+        let updated = source.replace(
+            r#"<Object type="TechDraw::DrawViewPart" name="Front""#,
+            r#"<Object type="TechDraw::DrawViewPartPython" name="Front""#,
+        );
+        assert_ne!(updated, source);
+        updated
+    });
+    assert_eq!(value_and_anchors(result.ir(), "Length").0, Some(30.0));
 }

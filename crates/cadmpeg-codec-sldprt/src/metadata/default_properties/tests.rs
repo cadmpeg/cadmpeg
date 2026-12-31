@@ -240,11 +240,23 @@ fn saved_xml_utf16_is_strict_and_does_not_discard_unowned_bytes() {
     surrogate[index..index + 2].copy_from_slice(&0xd800u16.to_le_bytes());
     let mut prefixed = vec![0x86];
     prefixed.extend(source.as_bytes());
-    for bytes in [odd, surrogate, prefixed] {
+    for (bytes, expected) in [(odd, "scalar"), (surrogate, "\u{FFFD}calar")] {
         let (rows, _, losses) = properties(&[(MEMBER, &bytes)]);
-        assert!(rows.is_empty());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].values,
+            vec![Some(AttributeValue::String(expected.into()))]
+        );
         assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::SldprtLossCode::ContainerXmlUtf16Damaged.kind()
+        );
+        assert!(losses[0].message.contains(MEMBER));
     }
+    let (rows, _, losses) = properties(&[(MEMBER, &prefixed)]);
+    assert!(rows.is_empty());
+    assert_eq!(losses.len(), 1);
 }
 #[test]
 fn explicit_empty_default_namespace_has_the_same_property_semantics_as_no_binding() {
@@ -267,4 +279,15 @@ fn explicit_empty_default_namespace_has_the_same_property_semantics_as_no_bindin
     let (rows, _, losses) = properties(&[(MEMBER, foreign.as_bytes())]);
     assert!(rows.is_empty());
     assert_eq!(losses.len(), 1);
+}
+
+#[test]
+fn unnamed_non_reserved_property_reports_loss() {
+    let source = xml(r#"<property pid="5"><v:lpwstr>value</v:lpwstr></property>"#);
+    let (rows, _, losses) = properties(&[(MEMBER, source.as_bytes())]);
+    assert!(rows.is_empty());
+    assert!(
+        losses.iter().any(|loss| loss.message.contains('5')),
+        "expected a loss naming unnamed pid 5, got: {losses:?}"
+    );
 }

@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::scope_histories::ScopeHistories;
 use crate::test_support::history::history_scope;
 use crate::test_support::operand_group_frame;
 use cadmpeg_f3d_native::history_records::{
-    AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalEdge, AsmHistoricalFaceSample,
-    AsmHistoricalPoint, AsmHistoricalTopology,
+    AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
+    AsmHistoricalFaceSample, AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalTopology,
 };
+use cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame;
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroupDraft, DesignConstructionOperandGroupFrame,
     DesignConstructionOperandRole, DesignGroupSelection,
 };
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
-use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
+
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const GROUP: &str = "f3d:Design/BulkStream.dat:operand-group#90";
 fn scope(kind: DesignFeatureKind, previous: Option<i64>) -> DesignParameterScope {
@@ -96,23 +99,24 @@ fn group(
     slots: Vec<i64>,
 ) -> DesignConstructionOperandGroup {
     let mut group = DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
-        id: GROUP.into(),
-        scope_record_index: 80,
         scope_reference_ordinal: 4,
-        record_index: 90,
         byte_offset: 900,
         class_tag: "317".to_owned().try_into().unwrap(),
-        members: vec![cadmpeg_f3d_native::records::identity::Located {
-            value: 201,
-            offset: 926,
-        }],
-        lost_edge_references: Vec::new(),
         frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(921, 971))
             .unwrap(),
-        operand_role: DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5),
         role_offset: 953,
         paired_class_tag: "318".to_owned().try_into().unwrap(),
         paired_byte_offset: 1000,
+        ..crate::design::test_support::operand_group_draft(
+            GROUP.into(),
+            80,
+            90,
+            vec![cadmpeg_f3d_native::records::identity::Located {
+                value: 201,
+                offset: 926,
+            }],
+            DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5),
+        )
     })
     .unwrap();
     group.selected = Some(DesignGroupSelection {
@@ -129,7 +133,7 @@ fn bound(
     scope: DesignParameterScope,
     groups: &[DesignConstructionOperandGroup],
     mut histories: Vec<AsmHistory>,
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) -> Vec<DesignInputState> {
     let mut scopes = [scope];
     let sources = Sources {
@@ -154,7 +158,7 @@ fn a_state_holds_the_geometry_of_the_entities_that_the_operands_select() {
         scope(DesignFeatureKind::Fillet, Some(4)),
         &[edges, faces],
         vec![history("f3d:one:history#0", topology())],
-        &HashMap::new(),
+        &ScopeHistories::default(),
     );
     let along = UnitVector3::new(Vector3::new(1.0, 0.0, 0.0));
     let edge = |slot, x, endpoints| DesignInputEntity {
@@ -201,15 +205,21 @@ fn the_bound_history_of_the_scope_holds_its_states() {
         ]
     };
     let scope = || scope(DesignFeatureKind::Extrude, Some(4));
-    let of = |history: &str| HashMap::from([(scope().id, history.to_owned())]);
+    let of = |history: &str| {
+        crate::test_support::history::settled_histories([(scope().id, history.to_owned())])
+    };
     let one = of("f3d:one:history#0");
     assert!(bound(scope(), &[], histories(), &one)[0].empty);
     assert_eq!(
         bound(scope(), &[], histories(), &of("f3d:two:history#0")),
         []
     );
-    assert_eq!(bound(scope(), &[], histories(), &HashMap::new()), []);
+    assert_eq!(
+        bound(scope(), &[], histories(), &ScopeHistories::default()),
+        []
+    );
 }
+
 fn hole_scope(point: [f64; 3], control: u8, proven_slots: &[i64]) -> DesignParameterScope {
     use cadmpeg_f3d_native::records::feature::hole::{
         DesignHoleConstruction, DesignHoleExtent, DesignHoleFaceSelection, DesignHoleLocation,
@@ -264,6 +274,7 @@ fn hole_scope(point: [f64; 3], control: u8, proven_slots: &[i64]) -> DesignParam
         position_offset: 0,
         direction: crate::test_support::reals([0.0, 0.0, 1.0]),
         direction_offset: 0,
+        frame: DesignDirectionFrame::Owner,
         point_parameters: crate::test_support::reals([0.0; 2]),
         point_parameter_offsets: [0, 0],
         reference_type: 13,
@@ -279,6 +290,7 @@ fn hole_scope(point: [f64; 3], control: u8, proven_slots: &[i64]) -> DesignParam
             record_index: 56,
             position: crate::test_support::reals(point),
             position_offset: 0,
+            frame: DesignDirectionFrame::Owner,
             reference_type: 10,
             vertex_input: None,
             plane: None,
@@ -344,7 +356,14 @@ fn hole_bound_to(
         entities: &[],
     };
     crate::test_support::with_decode_context(|ctx| {
-        bind(&mut scopes, &sources, &mut histories, &HashMap::new(), ctx).unwrap();
+        bind(
+            &mut scopes,
+            &sources,
+            &mut histories,
+            &ScopeHistories::default(),
+            ctx,
+        )
+        .unwrap();
     });
     let [scope] = scopes;
     scope
@@ -362,7 +381,7 @@ fn a_hole_without_a_face_proof_starts_on_the_plane_face_that_holds_its_points() 
     let scope = hole_bound(hole_scope([0.1, 0.1, 0.8], 1, &[]));
     assert_eq!(placement(&scope), Some(3));
     assert_eq!(
-        hole_start_face(&scope, &HashMap::new()),
+        hole_start_face(&scope, &ScopeHistories::default()),
         Some((3, StartFaceEvidence::Placement))
     );
     let slots = |scope: &DesignParameterScope| {
@@ -373,6 +392,70 @@ fn a_hole_without_a_face_proof_starts_on_the_plane_face_that_holds_its_points() 
             .collect::<Vec<_>>()
     };
     assert_eq!(slots(&scope), [3]);
+}
+
+/// The point and the direction of the Hole are stored in the frame of the root
+/// component; the component of the Hole has a quarter turn about X.
+#[test]
+fn a_placement_face_holds_a_point_of_another_component() {
+    let placed = |frame: &DesignDirectionFrame| {
+        let mut scope = hole_scope([5.1, -0.8, 0.1], 1, &[]);
+        let construction = scope.hole_construction_mut().unwrap();
+        construction.direction = crate::test_support::reals([0.0, -1.0, 0.0]);
+        construction.frame = frame.clone();
+        construction.locations[0].frame = frame.clone();
+        placement(&hole_bound(scope))
+    };
+    let root = crate::test_support::direction_frame::root_direction();
+    assert_eq!(placed(&root), Some(3));
+    assert_eq!(placed(&DesignDirectionFrame::Owner), None);
+}
+
+/// f3d.md: the face is normal to the drilling axis, the inserted cylinder is
+/// about that axis through the entry point, and the two faces share an edge. The
+/// component of the Hole has a quarter turn about X.
+#[test]
+fn a_transition_proves_the_start_face_of_a_hole_at_a_point_of_another_component() {
+    let relation = |owner_ref, member| AsmHistoricalRelation {
+        owner_ref,
+        member_refs: vec![member],
+    };
+    let bore = CylinderSurface::try_new(
+        Point3::new(1.0, 1.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        0.5,
+    )
+    .unwrap();
+    let mut result = topology();
+    result.faces = vec![3, 6].into();
+    result.face_samples.push(AsmHistoricalFaceSample {
+        face: 6,
+        surface: HistoricalFaceSurface::Cylinder(bore),
+        reversed: true,
+    });
+    result.face_loops = vec![relation(3, 13), relation(6, 16)].into();
+    result.loop_coedges = vec![relation(13, 23), relation(16, 26)].into();
+    result.coedge_topology = [(23, 13), (26, 16)]
+        .map(|(coedge, owner_loop)| AsmHistoricalCoedge {
+            coedge,
+            owner_loop,
+            edge: 7,
+            next: coedge,
+            previous: coedge,
+            radial_next: coedge,
+        })
+        .to_vec()
+        .into();
+    let mut scope = hole_scope([5.1, -0.8, 0.1], 1, &[]);
+    let construction = scope.hole_construction_mut().unwrap();
+    construction.direction = crate::test_support::reals([0.0, -1.0, 0.0]);
+    construction.frame = crate::test_support::direction_frame::root_direction();
+    construction.locations[0].frame = construction.frame.clone();
+    assert_eq!(
+        hole_start_face(&hole_bound_to(scope, result), &ScopeHistories::default()),
+        Some((3, StartFaceEvidence::Stated))
+    );
 }
 const PLACED: DesignPlacementFace = DesignPlacementFace {
     slot: 3,
@@ -450,7 +533,7 @@ fn start_of_a_replaced_face(
         std::slice::from_ref(&scope),
         &mut operands,
         &histories,
-        &HashMap::new(),
+        &ScopeHistories::default(),
     );
     direct_hole_start_face(&scope, &operands)
 }

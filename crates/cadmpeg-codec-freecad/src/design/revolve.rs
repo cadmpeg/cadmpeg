@@ -4,11 +4,12 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::PositiveAngle;
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
 
 use super::operand::{
-    allow_multi, face_maker_class, Links, ReadBoolean, ReadMultiFace, ReadProfile, ReadSelection,
+    allow_multi, face_maker_class, Links, ReadBoolean, ReadExtent, ReadMultiFace, ReadProfile,
+    ReadSelection,
 };
 use super::{DesignReferenceGraph, PropertyRecord};
 
@@ -21,33 +22,21 @@ pub(super) enum ReadAngular {
     ToFace(ReadSelection),
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(super) enum ReadRevolveExtent {
-    OneSided(ReadAngular),
-    TwoSided {
-        first: ReadAngular,
-        second: ReadAngular,
-    },
-    Symmetric(ReadAngular),
-}
+use crate::native::FULL_TURN_CAP_RAD;
 
-const FULL_TURN_TOLERANCE: f64 = 1.0e-12;
-
-impl ReadRevolveExtent {
-    fn within_turn(&self) -> bool {
-        let angle = |angular: &ReadAngular| match angular {
-            ReadAngular::Angle(angle) => angle.get(),
-            ReadAngular::ThroughAll
-            | ReadAngular::ToFirst
-            | ReadAngular::ToLast
-            | ReadAngular::ToFace(_) => 0.0,
-        };
-        let total = match self {
-            Self::OneSided(angular) | Self::Symmetric(angular) => angle(angular),
-            Self::TwoSided { first, second } => angle(first) + angle(second),
-        };
-        total <= std::f64::consts::TAU + FULL_TURN_TOLERANCE
-    }
+fn within_turn(extent: &ReadExtent<ReadAngular>) -> bool {
+    let angle = |angular: &ReadAngular| match angular {
+        ReadAngular::Angle(angle) => angle.get(),
+        ReadAngular::ThroughAll
+        | ReadAngular::ToFirst
+        | ReadAngular::ToLast
+        | ReadAngular::ToFace(_) => 0.0,
+    };
+    let total = match extent {
+        ReadExtent::OneSided(angular) | ReadExtent::Symmetric(angular) => angle(angular),
+        ReadExtent::TwoSided { first, second } => angle(first) + angle(second),
+    };
+    total <= std::f64::consts::TAU + FULL_TURN_CAP_RAD
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,7 +51,7 @@ pub(crate) struct ReadRevolve {
     pub(super) origin: FinitePoint3,
     pub(super) direction: UnitVector3,
     pub(super) reference: Option<ReadSelection>,
-    pub(super) extent: ReadRevolveExtent,
+    pub(super) extent: ReadExtent<ReadAngular>,
     pub(super) solid: bool,
     pub(super) face_maker: Option<String>,
     pub(super) fuse_order: Option<ReadFuseOrder>,
@@ -100,7 +89,7 @@ pub(super) fn read(
         axis.get()
     ))));
     let read_angle = |name: &str| -> Result<Option<PositiveAngle>, CodecError> {
-        Ok(super::scalar_named(ctx, properties, name)?
+        Ok(super::scalar_named(properties, name)
             .filter(|angle| angle.get() > 0.0)
             .and_then(|angle| PositiveAngle::new(angle.get().to_radians())))
     };
@@ -117,34 +106,34 @@ pub(super) fn read(
     let extent = if kind == "Part::Revolution" {
         let angle = required!(read_angle("Angle")?);
         if required!(super::bool_selector(ctx, properties, "Symmetric", false)?) {
-            ReadRevolveExtent::Symmetric(ReadAngular::Angle(angle))
+            ReadExtent::Symmetric(ReadAngular::Angle(angle))
         } else {
-            ReadRevolveExtent::OneSided(ReadAngular::Angle(angle))
+            ReadExtent::OneSided(ReadAngular::Angle(angle))
         }
     } else {
         match mode {
             0 => {
                 let angle = required!(read_angle("Angle")?);
                 if midplane {
-                    ReadRevolveExtent::Symmetric(ReadAngular::Angle(angle))
+                    ReadExtent::Symmetric(ReadAngular::Angle(angle))
                 } else {
-                    ReadRevolveExtent::OneSided(ReadAngular::Angle(angle))
+                    ReadExtent::OneSided(ReadAngular::Angle(angle))
                 }
             }
-            1 => ReadRevolveExtent::OneSided(if kind == "PartDesign::Groove" {
+            1 => ReadExtent::OneSided(if kind == "PartDesign::Groove" {
                 ReadAngular::ThroughAll
             } else {
                 ReadAngular::ToLast
             }),
-            2 => ReadRevolveExtent::OneSided(ReadAngular::ToFirst),
+            2 => ReadExtent::OneSided(ReadAngular::ToFirst),
             3 => {
                 let face = required!(super::singular_operand(properties, "UpToFace"));
-                ReadRevolveExtent::OneSided(ReadAngular::ToFace(links.selection(face)))
+                ReadExtent::OneSided(ReadAngular::ToFace(links.selection(face)))
             }
             4 => {
                 let first = required!(read_angle("Angle")?);
                 let second = required!(read_angle("Angle2")?);
-                ReadRevolveExtent::TwoSided {
+                ReadExtent::TwoSided {
                     first: ReadAngular::Angle(first),
                     second: ReadAngular::Angle(second),
                 }
@@ -152,7 +141,7 @@ pub(super) fn read(
             _ => return Ok(None),
         }
     };
-    if !extent.within_turn() {
+    if !within_turn(&extent) {
         return Ok(None);
     }
     let stored = (origin.get(), direction);
@@ -196,7 +185,7 @@ pub(super) fn read(
         && crate::native::property(properties, "FuseOrder").is_some()
     {
         Some(
-            match required!(super::integer_property(ctx, properties, "FuseOrder")?) {
+            match required!(super::integer_property(properties, "FuseOrder")) {
                 0 => ReadFuseOrder::BaseFirst,
                 1 => ReadFuseOrder::FeatureFirst,
                 _ => return Ok(None),

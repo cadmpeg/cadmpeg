@@ -3,6 +3,8 @@
 
 use super::{group, recipe_edge_operand};
 use crate::design::edge_resolve::EdgeTreatmentInputs;
+use crate::design::scope_histories::ScopeHistories;
+use crate::design::scope_members::Operands;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
@@ -104,7 +106,7 @@ fn bind_state_group(
         &crate::design::edge_resolve::group_edges::BindInputs {
             scopes: &[],
             histories: &[],
-            scope_histories: &std::collections::HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             selected: &selected,
             operands,
             identities,
@@ -136,9 +138,9 @@ fn treatment_group_charges_the_first_side_pair_assumption() {
         &selection_group,
         EdgeTreatmentInputs {
             groups: std::slice::from_ref(&selection_group),
-            operands: &operands,
-            identity_operands: &[],
-            vertex_operands: &[],
+            operands: &Operands::of(&operands),
+            identity_operands: &Operands::of(&[]),
+            vertex_operands: &Operands::of(&[]),
             histories: &[],
             previous_state_id: Some(7),
             treatment_radius: None,
@@ -221,9 +223,9 @@ fn partial_side_payload_marks_complete_and_partial_neighbor_selections_assumed()
             &selection_group,
             EdgeTreatmentInputs {
                 groups: std::slice::from_ref(&selection_group),
-                operands: std::slice::from_ref(&operand),
-                identity_operands: &[],
-                vertex_operands: &[],
+                operands: &Operands::of(std::slice::from_ref(&operand)),
+                identity_operands: &Operands::of(&[]),
+                vertex_operands: &Operands::of(&[]),
                 histories: &[],
                 previous_state_id: Some(7),
                 treatment_radius: None,
@@ -249,9 +251,9 @@ fn partial_side_payload_marks_complete_and_partial_neighbor_selections_assumed()
             &partial_group,
             EdgeTreatmentInputs {
                 groups: std::slice::from_ref(&partial_group),
-                operands: &[operand.clone(), missing.clone()],
-                identity_operands: &[],
-                vertex_operands: &[],
+                operands: &Operands::of(&[operand.clone(), missing.clone()]),
+                identity_operands: &Operands::of(&[]),
+                vertex_operands: &Operands::of(&[]),
                 histories: &[],
                 previous_state_id: Some(7),
                 treatment_radius: None,

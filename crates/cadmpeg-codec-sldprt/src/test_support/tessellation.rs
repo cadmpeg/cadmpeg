@@ -3,10 +3,11 @@
 
 use super::container::make_block;
 use super::container::sldprt_with_body;
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
+use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
 
 pub(crate) fn descriptor(item_size: u32, kind: u32, count: u32, data: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();

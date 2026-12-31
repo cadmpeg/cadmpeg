@@ -5,6 +5,8 @@
 //! and their native incidence graph, and resolves edge-block side carriers
 //! against typed analytic and NURBS charts.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::math::distance_at_most;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -14,14 +16,15 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FinitePoint3;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
-use crate::families::a5a8::records::{a5_surfaces_from_records, FreeformSurface};
+use crate::analytic::charts::{ConeChart, SphereChart, TorusChart};
+use crate::families::a5a8::records::{a5_surfaces_from_records, A5SurfaceScope, FreeformSurface};
 use crate::families::b2::records::{
     b2_adjacent_face_counted_owners_from_records, b2_circles_from_records,
     b2_class25_descriptors_from_records, b2_closed_owner_boundary_edges, b2_cone_point,
@@ -30,8 +33,8 @@ use crate::families::b2::records::{
     b2_owner_identity_targets_from_records, b2_owner_packets_from_records,
     b2_plane_carriers_from_records, b2_plane_geometry, b2_sphere_geometry, b2_spheres_from_records,
     b2_tori_from_records, b2_torus_geometry, b2_use_metadata_from_records, ends_allocation_group,
-    B2Circle, B2Class25Descriptor, B2Cone, B2Cylinder, B2EdgeNode, B2EdgeParameters, B2FaceNode5f,
-    B2PlaneCarrier, B2Sphere, B2Torus, B2UseMetadata, B2UseSense,
+    B2Circle, B2Class25Descriptor, B2Cylinder, B2EdgeNode, B2EdgeParameters, B2FaceNode5f,
+    B2PlaneCarrier, B2UseMetadata, B2UseSense,
 };
 use crate::families::parameter_map::AffineMap;
 use crate::wire::bytes::{
@@ -119,36 +122,17 @@ pub(crate) struct ConsolidatedOwnerBoundaryCycle {
 }
 
 /// Class of a consolidated edge-definition frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(
+    repr = u8,
+    start = 0x23,
+    error_fmt = "edge-definition class {value:#x} is not 0x23, 0x24, or 0x25"
+)]
 pub(crate) enum ConsolidatedEdgeDefinitionClass {
     Class23,
     Class24,
     Class25,
-}
-
-impl From<ConsolidatedEdgeDefinitionClass> for u8 {
-    fn from(class: ConsolidatedEdgeDefinitionClass) -> Self {
-        match class {
-            ConsolidatedEdgeDefinitionClass::Class23 => 0x23,
-            ConsolidatedEdgeDefinitionClass::Class24 => 0x24,
-            ConsolidatedEdgeDefinitionClass::Class25 => 0x25,
-        }
-    }
-}
-
-impl TryFrom<u8> for ConsolidatedEdgeDefinitionClass {
-    type Error = String;
-    fn try_from(class: u8) -> Result<Self, Self::Error> {
-        match class {
-            0x23 => Ok(Self::Class23),
-            0x24 => Ok(Self::Class24),
-            0x25 => Ok(Self::Class25),
-            _ => Err(format!(
-                "edge-definition class {class:#x} is not 0x23, 0x24, or 0x25"
-            )),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -389,9 +373,9 @@ pub(crate) struct ResolvedConsolidatedEdgeBlock {
 struct ConsolidatedCarriers<'a> {
     cylinders: &'a [B2Cylinder],
     circles: &'a [B2Circle],
-    cones: &'a [B2Cone],
-    spheres: &'a [B2Sphere],
-    tori: &'a [B2Torus],
+    cones: &'a [ConeChart],
+    spheres: &'a [SphereChart],
+    tori: &'a [TorusChart],
     planes: &'a [B2PlaneCarrier],
     nurbs_surfaces: &'a [FreeformSurface],
     cylinder_by_pos: HashMap<usize, usize>,
@@ -411,9 +395,9 @@ impl<'a> ConsolidatedCarriers<'a> {
     fn new(
         cylinders: &'a [B2Cylinder],
         circles: &'a [B2Circle],
-        cones: &'a [B2Cone],
-        spheres: &'a [B2Sphere],
-        tori: &'a [B2Torus],
+        cones: &'a [ConeChart],
+        spheres: &'a [SphereChart],
+        tori: &'a [TorusChart],
         planes: &'a [B2PlaneCarrier],
         nurbs_surfaces: &'a [FreeformSurface],
     ) -> Self {
@@ -796,11 +780,12 @@ pub(crate) fn consolidated_edge_use_runs_from_records(
         };
         let definition = index
             .checked_sub(1)
-            .and_then(|preceding| records.get(preceding))
+            .and_then(|preceding| {
+                let pair = records.get(preceding..=index)?;
+                records_are_contiguous(pair).then_some(&pair[0])
+            })
             .filter(|record| {
-                records_are_contiguous(&records[index - 1..=index])
-                    && record.family() == ConsolidatedFamily::B
-                    && matches!(record.class(), 0x23..=0x25)
+                record.family() == ConsolidatedFamily::B && matches!(record.class(), 0x23..=0x25)
             });
         runs.extend(edge_use_run(
             data,
@@ -890,8 +875,11 @@ pub(crate) fn consolidated_owned_edge_nodes_from_records(
         else {
             continue;
         };
-        let paired =
-            relation.owner.references.len() >= 5 && relation.owner.references.len() % 2 == 1;
+        let Some(first_child) = owner_index.checked_add(1) else {
+            continue;
+        };
+        let paired = relation.owner.references.len() >= 5
+            && !relation.owner.references.len().is_multiple_of(2);
         for (slot, (allocation_ordinal, encoding)) in relation
             .owner
             .references
@@ -899,12 +887,14 @@ pub(crate) fn consolidated_owned_edge_nodes_from_records(
             .zip(relation.owner.reference_encodings)
             .enumerate()
         {
-            if (paired && slot % 2 == 0) || encoding != AllocationReferenceEncoding::OwnedChild {
+            if (paired && slot.is_multiple_of(2))
+                || encoding != AllocationReferenceEncoding::OwnedChild
+            {
                 continue;
             }
             let Some(target_index) = usize::try_from(allocation_ordinal)
                 .ok()
-                .and_then(|ordinal| owner_index.checked_add(1)?.checked_add(ordinal))
+                .and_then(|ordinal| first_child.checked_add(ordinal))
                 .filter(|target| *target < records.len())
             else {
                 continue;
@@ -913,7 +903,7 @@ pub(crate) fn consolidated_owned_edge_nodes_from_records(
             if target.family() != ConsolidatedFamily::B
                 || target.class() != 0x5e
                 || !records_are_contiguous(&records[owner_index..=target_index])
-                || records[owner_index + 1..=target_index]
+                || records[first_child..=target_index]
                     .iter()
                     .any(|record| counted_owner_allocation_reset(data, record))
             {
@@ -984,8 +974,12 @@ pub(crate) fn consolidated_compact_edge_endpoints_from_records(
 
         fn step(&self, record_index: usize, endpoint: usize) -> Option<EndpointStep> {
             let node = self.nodes.get(&record_index)?;
-            let reference = [node.start_vertex_ref, node.end_vertex_ref][endpoint];
-            let encoding = node.reference_encodings[endpoint + 1];
+            let (reference, encoding) = [
+                (node.start_vertex_ref, node.reference_encodings[1]),
+                (node.end_vertex_ref, node.reference_encodings[2]),
+            ]
+            .get(endpoint)
+            .copied()?;
             let &(scope, allocation_ordinal) = self.allocation_locations.get(&record_index)?;
             let target = match encoding {
                 AllocationReferenceEncoding::OwnedChild => allocation_ordinal
@@ -1041,14 +1035,19 @@ pub(crate) fn consolidated_compact_edge_endpoints_from_records(
     allocation_scopes.push(Vec::new());
     let mut allocation_locations = HashMap::new();
     for (index, record) in records.iter().enumerate() {
-        if index > 0 && !records_are_contiguous(&records[index - 1..=index]) {
+        if index
+            .checked_sub(1)
+            .is_some_and(|prev| !records_are_contiguous(&records[prev..=index]))
+        {
             allocation_scopes.push(Vec::new());
         }
         if record.family() == ConsolidatedFamily::B && matches!(record.class(), 0x5d | 0x5e) {
-            let scope = allocation_scopes.len() - 1;
-            let ordinal = allocation_scopes[scope].len();
-            allocation_scopes[scope].push(index);
-            allocation_locations.insert(index, (scope, ordinal));
+            let scope = allocation_scopes.len().checked_sub(1);
+            if let (Some(scope), Some(entries)) = (scope, allocation_scopes.last_mut()) {
+                let ordinal = entries.len();
+                entries.push(index);
+                allocation_locations.insert(index, (scope, ordinal));
+            }
         }
     }
     let mut resolver = EndpointResolver {
@@ -1156,8 +1155,12 @@ fn counted_owner_endpoint_cycles(
     let places = RecordPlaces::new(records);
     for (index, record) in records.iter().enumerate() {
         let reset = counted_owner_allocation_reset(data, record);
-        if reset || (index > 0 && !records_are_contiguous(&records[index - 1..=index])) {
-            scope += 1;
+        if reset
+            || index
+                .checked_sub(1)
+                .is_some_and(|prev| !records_are_contiguous(&records[prev..=index]))
+        {
+            scope = index;
         }
         scopes.push(scope);
     }
@@ -1165,7 +1168,7 @@ fn counted_owner_endpoint_cycles(
     let mut cycles = Vec::new();
     for relation in b2_adjacent_face_counted_owners_from_records(data, records) {
         let owner = &relation.owner;
-        if owner.references.len() < 5 || owner.references.len() % 2 == 0 {
+        if owner.references.len() < 5 || owner.references.len().is_multiple_of(2) {
             continue;
         }
         let Some(owner_index) = places.in_source(owner.source_index, owner.pos) else {
@@ -1181,10 +1184,13 @@ fn counted_owner_endpoint_cycles(
             continue;
         }
         let allocation_scope = scopes[first];
-        for (pair, encodings) in owner.references[..owner.references.len() - 1]
-            .chunks_exact(2)
-            .zip(owner.reference_encodings[..owner.reference_encodings.len() - 1].chunks_exact(2))
-        {
+        let (Some((_, ref_prefix)), Some((_, enc_prefix))) = (
+            owner.references.split_last(),
+            owner.reference_encodings.split_last(),
+        ) else {
+            continue;
+        };
+        for (pair, encodings) in ref_prefix.chunks_exact(2).zip(enc_prefix.chunks_exact(2)) {
             if encodings[1] == AllocationReferenceEncoding::OwnedChild {
                 if let Some(index) = usize::try_from(pair[1])
                     .ok()
@@ -1206,9 +1212,9 @@ fn counted_owner_endpoint_cycles(
                 }
             }
         }
-        let candidate = owner.references[..owner.references.len() - 1]
+        let candidate = ref_prefix
             .chunks_exact(2)
-            .zip(owner.reference_encodings[..owner.reference_encodings.len() - 1].chunks_exact(2))
+            .zip(enc_prefix.chunks_exact(2))
             .map(|(pair, encodings)| {
                 if encodings[1] != AllocationReferenceEncoding::OwnedChild {
                     return None;
@@ -1218,11 +1224,13 @@ fn counted_owner_endpoint_cycles(
                     return None;
                 }
                 let node = nodes.get(&index)?;
-                let mut vertices = [0; 2];
-                for (endpoint, vertex) in vertices.iter_mut().enumerate() {
-                    let value = [node.start_vertex_ref, node.end_vertex_ref][endpoint];
+                let mut vertices = [0_usize; 2];
+                for (vertex, (value, encoding)) in vertices.iter_mut().zip([
+                    (node.start_vertex_ref, node.reference_encodings[1]),
+                    (node.end_vertex_ref, node.reference_encodings[2]),
+                ]) {
                     let distance = usize::try_from(value).ok()?;
-                    let target = match node.reference_encodings[endpoint + 1] {
+                    let target = match encoding {
                         AllocationReferenceEncoding::OwnedChild => {
                             index.checked_add(1)?.checked_add(distance)?
                         }
@@ -1505,7 +1513,13 @@ impl ResolvedEdgeBlocks {
             record.family() == crate::wire::records::ConsolidatedFamily::A && record.class() == 0x34
         }) {
             let mut local = crate::nurbs::LaneRefusals::new();
-            let decoded = a5_surfaces_from_records(data, std::slice::from_ref(record), &mut local)?;
+            let decoded = a5_surfaces_from_records(
+                ctx,
+                data,
+                std::slice::from_ref(record),
+                A5SurfaceScope::Standard,
+                &mut local,
+            )?;
             let notes = local.take_notes();
             if !notes.is_empty() {
                 surface_refusals
@@ -1515,7 +1529,7 @@ impl ResolvedEdgeBlocks {
             }
             surfaces.extend(decoded);
         }
-        let points = object_stream_vertices_from_records(data, records);
+        let points = object_stream_vertices_from_records(data, records)?;
         let standalone = (b2_cylinders_from_records(data, records)).collect::<Vec<_>>();
         let circles = (b2_circles_from_records(data, records)).collect::<Vec<_>>();
         let cones = (b2_cones_from_records(data, records)).collect::<Vec<_>>();
@@ -1539,8 +1553,7 @@ impl ResolvedEdgeBlocks {
                 supports[side] =
                     resolve_side_support(ctx, &block.pcurves[side], &point_grid, &carriers)?;
             }
-            for anchor_side in [0, 1] {
-                let partner = 1 - anchor_side;
+            for (anchor_side, partner) in [(0, 1), (1, 0)] {
                 if supports[partner].is_some() {
                     continue;
                 }
@@ -1674,8 +1687,11 @@ fn resolve_side_support(
         .cylinders_by_operand
         .get(&pcurve.support_id)
         .map_or(&[][..], Vec::as_slice);
-    let identity_count = circle_indices.len() + cylinder_indices.len();
-    if identity_count > 1 {
+    let too_many_identities = circle_indices
+        .len()
+        .checked_add(cylinder_indices.len())
+        .is_none_or(|count| count > 1);
+    if too_many_identities {
         return Ok(None);
     }
     if let &[idx] = circle_indices {
@@ -1937,7 +1953,7 @@ fn support_points_at(
                 .iter()
                 .map(|site| {
                     let [u, v] = site.point.get();
-                    let partials = match nurbs_surface_partials(ctx, surface, u, v) {
+                    let partials = match nurbs_surface_partials(ctx, surface, u, v, None) {
                         Ok(partials) => partials,
                         Err(failure) => return failure.non_finite(),
                     };
@@ -1994,7 +2010,7 @@ fn nurbs_carrier_offset_surface(
     }
     let mut first = None::<FiniteReal>;
     for (&[u, v], &anchor) in parameters.iter().zip(anchors) {
-        let partials = match nurbs_surface_partials(ctx, surface, u, v) {
+        let partials = match nurbs_surface_partials(ctx, surface, u, v, None) {
             Ok(partials) => partials,
             Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => return Err(limit),
             Err(_) => return Ok(None),
@@ -2087,26 +2103,26 @@ pub(in crate::families) fn object_stream_vertices(
     data: &[u8],
 ) -> Result<Vec<FinitePoint3>, CodecError> {
     let records = crate::wire::records::consolidated_records_in_image(data)?;
-    Ok(object_stream_vertices_from_records(data, &records))
+    object_stream_vertices_from_records(data, &records)
 }
 
 fn object_stream_vertices_from_records(
     data: &[u8],
     records: &[crate::wire::records::ConsolidatedRecord],
-) -> Vec<FinitePoint3> {
+) -> Result<Vec<FinitePoint3>, CodecError> {
     let mut points = Vec::new();
-    for range in object_stream_vertex_row_ranges_from_records(data, records) {
+    for range in object_stream_vertex_row_ranges_from_records(data, records)? {
         for point in crate::wire::records::scan_vertex_records(&data[range]) {
             points.push(point);
         }
     }
-    points
+    Ok(points)
 }
 
 fn object_stream_vertex_row_ranges_from_records(
     data: &[u8],
     records: &[crate::wire::records::ConsolidatedRecord],
-) -> Vec<Range<usize>> {
+) -> Result<Vec<Range<usize>>, CodecError> {
     let mut ranges = records
         .iter()
         .filter_map(crate::wire::records::ConsolidatedRecord::range)
@@ -2116,26 +2132,37 @@ fn object_stream_vertex_row_ranges_from_records(
         )
         .collect::<Vec<_>>();
     if ranges.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     ranges.sort_unstable_by_key(|left| (left.start, left.end));
     let mut rows = Vec::new();
     let mut region_start = 0usize;
+    let offset_row = |row: Range<usize>, base: usize| {
+        let start = row
+            .start
+            .checked_add(base)
+            .ok_or_else(|| CodecError::malformed("vertex row start overflows usize"))?;
+        let end = row
+            .end
+            .checked_add(base)
+            .ok_or_else(|| CodecError::malformed("vertex row end overflows usize"))?;
+        Ok::<Range<usize>, CodecError>(start..end)
+    };
     for range in ranges {
         if range.end <= region_start {
             continue;
         }
         if range.start > region_start {
             for row in scan_vertex_record_ranges(&data[region_start..range.start]) {
-                rows.push(row.start + region_start..row.end + region_start);
+                rows.push(offset_row(row, region_start)?);
             }
         }
         region_start = region_start.max(range.end);
     }
     for row in scan_vertex_record_ranges(&data[region_start..]) {
-        rows.push(row.start + region_start..row.end + region_start);
+        rows.push(offset_row(row, region_start)?);
     }
-    rows
+    Ok(rows)
 }
 
 #[cfg(test)]
@@ -2234,7 +2261,7 @@ mod tests {
             frame_token: 0,
             center_pair: crate::test_support::test_b5::finite_vector([0.0; 2]),
             radius: cadmpeg_ir::scalar::PositiveLength::new(span).expect("positive span"),
-            range: cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, span])
+            range: cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, span])
                 .expect("increasing span"),
             chart_shift: cadmpeg_ir::scalar::FiniteReal::ZERO,
         };
@@ -2287,7 +2314,7 @@ mod tests {
             header_token: 0,
             payload: crate::families::b2::records::B2PlaneCarrierPayload::Plane {
                 layout: crate::families::b2::records::B2PlaneCarrierLayout::ImplicitX,
-                point: cadmpeg_ir::units::FiniteVector::new([f64::MAX, 0.0])
+                point: cadmpeg_ir::scalar::FiniteVector::new([f64::MAX, 0.0])
                     .expect("finite origin"),
                 direction: crate::checked::ExactHypotUnitVector3::new([1.0, 0.0, 0.0])
                     .expect("unit direction"),
@@ -2393,8 +2420,7 @@ mod tests {
 
     #[test]
     fn nurbs_pair_search_matches_the_exhaustive_search() {
-        let offset =
-            |point: [f64; 3], by: [f64; 3]| [point[0] + by[0], point[1] + by[1], point[2] + by[2]];
+        let offset = cadmpeg_ir::math::array::add;
         let (p0, p1) = ([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]);
         let along_u = [
             p0,
@@ -2427,11 +2453,15 @@ mod tests {
             let bytes =
                 crate::test_support::test_a5_bound::a5_nurbs_edge_stream_with_surfaces(surfaces);
             let records = crate::wire::records::consolidated_records(&bytes);
-            let carriers_found = crate::families::a5a8::records::a5_surfaces_from_records(
-                &bytes,
-                &records,
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
+            let carriers_found = crate::test_support::with_service_context(|ctx| {
+                crate::families::a5a8::records::a5_surfaces_from_records(
+                    ctx,
+                    &bytes,
+                    &records,
+                    crate::families::a5a8::records::A5SurfaceScope::Standard,
+                    &mut crate::nurbs::LaneRefusals::new(),
+                )
+            })
             .expect("decode the test surfaces");
             assert_eq!(carriers_found.len(), surfaces.len());
             let carriers =

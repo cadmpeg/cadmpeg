@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native status-row metadata and flat wire admission.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use crate::om::state_index::StateIndexToken;
@@ -17,35 +19,36 @@ pub(in crate::native) struct OmOperationStateStatus {
     body: StateStatus<String, NativeBytes>,
     source_entry: String,
     source_offset: u64,
+    end_offset: u64,
 }
 
-#[derive(Serialize)]
-struct WireView<'a> {
-    id: &'a str,
-    section_link: &'a str,
+#[derive(Serialize, Deserialize)]
+struct Wire<S = String, B = NativeBytes<Vec<u8>>, P = PayloadWire> {
+    id: S,
+    section_link: S,
     ordinal: u32,
     status_code: u32,
-    raw_status_code: NativeBytes<&'a [u8]>,
+    raw_status_code: B,
     object_index: u32,
-    raw_object_index: NativeBytes<&'a [u8]>,
-    payload: PayloadView<'a>,
-    source_entry: &'a str,
+    raw_object_index: B,
+    payload: P,
+    source_entry: S,
     source_offset: u64,
     end_offset: u64,
 }
 
 impl Serialize for OmOperationStateStatus {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        WireView {
-            id: &self.id,
-            section_link: &self.section_link,
+        Wire {
+            id: self.id.as_str(),
+            section_link: self.section_link.as_str(),
             ordinal: self.ordinal,
             status_code: self.body.status_code.value(),
-            raw_status_code: (self.body.status_code.raw()).into(),
+            raw_status_code: NativeBytes::<&[u8]>::from(self.body.status_code.raw()),
             object_index: self.body.object_index.value(),
-            raw_object_index: (self.body.object_index.raw()).into(),
+            raw_object_index: NativeBytes::<&[u8]>::from(self.body.object_index.raw()),
             payload: PayloadView::from(&self.body.payload),
-            source_entry: &self.source_entry,
+            source_entry: self.source_entry.as_str(),
             source_offset: self.source_offset,
             end_offset: self.end_offset(),
         }
@@ -62,7 +65,7 @@ impl OmOperationStateStatus {
         source_entry: String,
         source_offset: u64,
     ) -> Option<Self> {
-        source_offset.checked_add(u64::try_from(body.byte_len()).ok()?)?;
+        let end_offset = crate::om::checked_relocate(source_offset, body.byte_len())?;
         let payload = match body.payload {
             StateStatusPayload::Plain => StateStatusPayload::Plain,
             StateStatusPayload::Linked {
@@ -87,33 +90,19 @@ impl OmOperationStateStatus {
             body,
             source_entry,
             source_offset,
+            end_offset,
         })
     }
     pub(in crate::native) fn source_offset(&self) -> u64 {
         self.source_offset
     }
     fn end_offset(&self) -> u64 {
-        self.source_offset + cadmpeg_core::decode::u64_from_index(self.body.byte_len())
+        self.end_offset
     }
     #[cfg(test)]
     pub(super) fn body(&self) -> &StateStatus<String, NativeBytes> {
         &self.body
     }
-}
-
-#[derive(Deserialize)]
-struct Wire {
-    id: String,
-    section_link: String,
-    ordinal: u32,
-    status_code: u32,
-    raw_status_code: NativeBytes<Vec<u8>>,
-    object_index: u32,
-    raw_object_index: NativeBytes<Vec<u8>>,
-    payload: PayloadWire,
-    source_entry: String,
-    source_offset: u64,
-    end_offset: u64,
 }
 
 impl TryFrom<Wire> for OmOperationStateStatus {

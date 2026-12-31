@@ -19,6 +19,7 @@ use crate::{IgesCodec, IgesVersion};
 
 struct WrittenEntity {
     entity_type: u32,
+    form: i64,
     subordinate: [u8; 2],
     transform: u32,
     tokens: Vec<String>,
@@ -55,17 +56,35 @@ fn written_entities(bytes: &[u8]) -> BTreeMap<u32, WrittenEntity> {
             .parse::<u32>()
             .expect("Directory sequence");
         let text = parameters.remove(&sequence).expect("Parameter Data record");
-        let body = text.split(';').next().expect("terminated record");
+        let mut tokens = Vec::new();
+        let mut cursor = 0;
+        let bytes = text.as_bytes();
+        loop {
+            let start = cursor;
+            while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
+                cursor += 1;
+            }
+            if let Some(string) = crate::card::counted_string(bytes, cursor) {
+                cursor = string.payload.expect("complete Hollerith text").end;
+            }
+            while bytes.get(cursor).is_some_and(|b| !matches!(b, b',' | b';')) {
+                cursor += 1;
+            }
+            tokens.push(text[start..cursor].trim().to_owned());
+            if bytes.get(cursor) == Some(&b';') {
+                break;
+            }
+            assert_eq!(bytes.get(cursor), Some(&b','));
+            cursor += 1;
+        }
         entities.insert(
             sequence,
             WrittenEntity {
                 entity_type: field(pair[0], 0..8).parse().expect("entity type"),
+                form: field(pair[1], 32..40).parse().expect("form"),
                 subordinate: [pair[0][66], pair[0][67]],
                 transform: field(pair[0], 48..56).parse().unwrap_or(0),
-                tokens: body
-                    .split(',')
-                    .map(|token| token.trim().to_owned())
-                    .collect(),
+                tokens,
             },
         );
     }
@@ -81,6 +100,45 @@ fn pointers(entity: &WrittenEntity) -> Vec<u32> {
             .expect("integer field")
     };
     let mut indices = Vec::new();
+    let primary = match entity.entity_type {
+        106 => Some(4 + 2 * usize::try_from(token(2)).expect("tuple count")),
+        212 => Some(2 + 12 * usize::try_from(token(1)).expect("string count")),
+        214 => Some(7 + 2 * usize::try_from(token(1)).expect("tail count")),
+        202 => {
+            indices.extend([1, 2, 3, 7, 8]);
+            Some(9)
+        }
+        206 => {
+            indices.extend([1, 2, 3]);
+            Some(6)
+        }
+        216 => {
+            indices.extend([1, 2, 3, 4, 5]);
+            Some(6)
+        }
+        218 => {
+            indices.extend(1..=2 + usize::from(entity.form == 1));
+            Some(3 + usize::from(entity.form == 1))
+        }
+        222 => {
+            indices.extend([1, 2]);
+            if entity.form == 1 {
+                indices.push(5);
+            }
+            Some(5 + usize::from(entity.form == 1))
+        }
+        406 => Some(2 + usize::try_from(token(1)).expect("property count")),
+        _ => None,
+    };
+    if let Some(primary) = primary {
+        if entity.tokens.len() > primary {
+            let associated = usize::try_from(token(primary)).expect("associativity count");
+            indices.extend(primary + 1..primary + 1 + associated);
+            let properties = primary + 1 + associated;
+            let count = usize::try_from(token(properties)).expect("property count");
+            indices.extend(properties + 1..properties + 1 + count);
+        }
+    }
     match entity.entity_type {
         102 => indices.extend(2..2 + usize::try_from(token(1)).expect("count")),
         141 => {
@@ -135,7 +193,8 @@ fn pointers(entity: &WrittenEntity) -> Vec<u32> {
             let count = usize::try_from(token(1)).expect("count");
             indices.extend((0..count).map(|face| 2 + 2 * face));
         }
-        100 | 104 | 110 | 116 | 123 | 124 | 126 | 128 | 314 | 502 => {}
+        100 | 104 | 106 | 110 | 116 | 123 | 124 | 126 | 128 | 202 | 206 | 212 | 214 | 216 | 218
+        | 222 | 314 | 406 | 502 => {}
         _ => panic!("the written file has an entity type this check does not read"),
     }
     let mut pointers = indices

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pure-Rust streaming `SQLite` 3 header, schema, and row reader.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -10,6 +11,7 @@ use cadmpeg_core::CodecError;
 
 pub(crate) const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
 pub(crate) const SQLITE_HEADER_LEN: usize = 100;
+const HEADER_TAIL_LEN: usize = SQLITE_HEADER_LEN - 21;
 
 const MIN_PAGE_SIZE: usize = 512;
 /// Maximum valid `SQLite` 3 page size (encoded on disk as `1`).
@@ -283,8 +285,10 @@ impl<'a> SqliteDb<'a> {
     pub(crate) fn open(db: View<'a>, ctx: &DecodeContext<'_>) -> Result<Self, CodecError> {
         let header = parse_header(db)?;
         let db_len = db.window().len();
-        let total_pages = u32::try_from(db_len / header.page_size)
-            .map_err(|_| CodecError::malformed("SQLite page count overflows u32"))?;
+        let total_pages = db_len
+            .checked_div(header.page_size)
+            .and_then(|pages| u32::try_from(pages).ok())
+            .ok_or_else(|| CodecError::malformed("SQLite page count overflows u32"))?;
         if total_pages == 0 {
             return Err(CodecError::malformed(
                 "SQLite database contains no complete pages",
@@ -602,7 +606,7 @@ pub(crate) fn parse_header(mut view: View<'_>) -> Result<SqliteHeader, CodecErro
         .filter(|usable| *usable >= MIN_USABLE_PAGE_SIZE)
         .ok_or_else(|| CodecError::malformed("invalid SQLite usable page size"))?;
 
-    if view.remaining() < SQLITE_HEADER_LEN - 21 {
+    if view.remaining() < HEADER_TAIL_LEN {
         return Err(CodecError::malformed("truncated SQLite 3 header"));
     }
     view.skip(7)
@@ -655,10 +659,16 @@ fn read_cell_payload<'a>(
         let signed = if let Ok(pos) = i64::try_from(raw) {
             pos
         } else {
-            let Some(neg) = i64::try_from(u64::MAX - raw).ok() else {
+            let Some(neg) = u64::MAX
+                .checked_sub(raw)
+                .and_then(|value| i64::try_from(value).ok())
+            else {
                 return ReadStep::Malformed;
             };
-            -1_i64 - neg
+            let Some(signed) = (-1_i64).checked_sub(neg) else {
+                return ReadStep::Malformed;
+            };
+            signed
         };
         Some(signed)
     } else {
@@ -703,7 +713,7 @@ fn read_cell_payload<'a>(
     } else {
         let Some(remainder) = payload_len
             .checked_sub(min_inline)
-            .map(|v| v % overflow_chunk)
+            .and_then(|v| v.checked_rem(overflow_chunk))
         else {
             return ReadStep::Malformed;
         };
@@ -866,7 +876,10 @@ fn decode_record<'a>(payload: &'a [u8], budget: &WorkBudget) -> ReadStep<Vec<Sql
             9 => SqliteValue::Int(1),
             10 | 11 => return ReadStep::Malformed,
             code if code % 2 == 0 => {
-                let Some(len) = usize::try_from((code - 12) / 2).ok() else {
+                let Some(len) = code
+                    .checked_sub(12)
+                    .and_then(|v| usize::try_from(v / 2).ok())
+                else {
                     return ReadStep::Malformed;
                 };
                 let Some(bytes) = root.take(len) else {
@@ -875,7 +888,10 @@ fn decode_record<'a>(payload: &'a [u8], budget: &WorkBudget) -> ReadStep<Vec<Sql
                 SqliteValue::Blob(Cow::Borrowed(bytes))
             }
             code => {
-                let Some(len) = usize::try_from((code - 13) / 2).ok() else {
+                let Some(len) = code
+                    .checked_sub(13)
+                    .and_then(|v| usize::try_from(v / 2).ok())
+                else {
                     return ReadStep::Malformed;
                 };
                 let Some(bytes) = root.take(len) else {
@@ -909,12 +925,20 @@ fn parse_create_table(sql: &str) -> (Vec<ColumnDef>, bool) {
     let Some(open_paren) = find_open_paren(sql) else {
         return (Vec::new(), false);
     };
-    let Some(close_rel) = find_matching_paren(&sql[open_paren..]) else {
+    let Some(close_rel) = sql.get(open_paren..).and_then(find_matching_paren) else {
         return (Vec::new(), false);
     };
-    let close_paren = open_paren + close_rel;
-    let body = &sql[open_paren + 1..close_paren];
-    let tail = &sql[close_paren + 1..];
+    let (Some(close_paren), Some(body_start)) =
+        (open_paren.checked_add(close_rel), open_paren.checked_add(1))
+    else {
+        return (Vec::new(), false);
+    };
+    let Some(tail_start) = close_paren.checked_add(1) else {
+        return (Vec::new(), false);
+    };
+    let (Some(body), Some(tail)) = (sql.get(body_start..close_paren), sql.get(tail_start..)) else {
+        return (Vec::new(), false);
+    };
     let without_rowid = tail_has_without_rowid(tail);
 
     let mut columns = Vec::new();
@@ -953,16 +977,25 @@ fn parse_create_table(sql: &str) -> (Vec<ColumnDef>, bool) {
         let lower_name = name.to_ascii_lowercase();
         let mut type_name = String::new();
         let mut type_token_count = 0usize;
-        let mut idx = 1;
+        let mut idx = 1_usize;
         if let Some(tok) = tokens.get(idx) {
             if is_type_token(tok) {
                 type_name = tok.text.to_ascii_uppercase();
                 type_token_count = 1;
-                idx += 1;
-                while let Some(next) = tokens.get(idx) {
-                    if is_type_token(next) {
-                        type_token_count += 1;
-                        idx += 1;
+                let Some(next) = idx.checked_add(1) else {
+                    return (Vec::new(), false);
+                };
+                idx = next;
+                while let Some(next_tok) = tokens.get(idx) {
+                    if is_type_token(next_tok) {
+                        let Some(next_count) = type_token_count.checked_add(1) else {
+                            return (Vec::new(), false);
+                        };
+                        let Some(next_idx) = idx.checked_add(1) else {
+                            return (Vec::new(), false);
+                        };
+                        type_token_count = next_count;
+                        idx = next_idx;
                     } else {
                         break;
                     }
@@ -979,39 +1012,51 @@ fn parse_create_table(sql: &str) -> (Vec<ColumnDef>, bool) {
 
         while idx < tokens.len() {
             let tok = &tokens[idx];
+            let Some(next_idx) = idx.checked_add(1) else {
+                return (Vec::new(), false);
+            };
             if tok.quoted {
-                idx += 1;
+                idx = next_idx;
                 continue;
             }
             if tok.text.eq_ignore_ascii_case("PRIMARY")
                 && tokens
-                    .get(idx + 1)
+                    .get(next_idx)
                     .is_some_and(|n| !n.quoted && n.text.eq_ignore_ascii_case("KEY"))
             {
                 is_pk = true;
-                idx += 2;
+                let Some(after_key) = idx.checked_add(2) else {
+                    return (Vec::new(), false);
+                };
+                idx = after_key;
                 if tokens
                     .get(idx)
                     .is_some_and(|n| !n.quoted && n.text.eq_ignore_ascii_case("DESC"))
                 {
                     pk_desc = true;
-                    idx += 1;
+                    let Some(after_dir) = idx.checked_add(1) else {
+                        return (Vec::new(), false);
+                    };
+                    idx = after_dir;
                 } else if tokens
                     .get(idx)
                     .is_some_and(|n| !n.quoted && n.text.eq_ignore_ascii_case("ASC"))
                 {
-                    idx += 1;
+                    let Some(after_dir) = idx.checked_add(1) else {
+                        return (Vec::new(), false);
+                    };
+                    idx = after_dir;
                 }
                 continue;
             }
             if tok.text.eq_ignore_ascii_case("DEFAULT") {
-                if let Some((parsed, next_idx)) = parse_default_value(&tokens, idx + 1) {
+                if let Some((parsed, after_default)) = parse_default_value(&tokens, next_idx) {
                     default = parsed;
-                    idx = next_idx;
+                    idx = after_default;
                     continue;
                 }
             }
-            idx += 1;
+            idx = next_idx;
         }
 
         let is_rowid_alias =
@@ -1067,8 +1112,10 @@ fn is_column_constraint_keyword(word: &str) -> bool {
 
 fn extract_pk_columns(item: &str) -> Option<Vec<String>> {
     let open = find_open_paren(item)?;
-    let close_rel = find_matching_paren(&item[open..])?;
-    let inner = &item[open + 1..open + close_rel];
+    let close_rel = item.get(open..).and_then(find_matching_paren)?;
+    let inner_start = open.checked_add(1)?;
+    let inner_end = open.checked_add(close_rel)?;
+    let inner = item.get(inner_start..inner_end)?;
     let mut cols = Vec::new();
     for part in split_top_level_commas(inner) {
         let tokens = tokenize_sql(part.trim());
@@ -1087,27 +1134,29 @@ fn extract_pk_columns(item: &str) -> Option<Vec<String>> {
 
 fn parse_default_value(tokens: &[SqlToken], idx: usize) -> Option<(SqliteValue<'static>, usize)> {
     let tok = tokens.get(idx)?;
+    let next_idx = idx.checked_add(1)?;
     if !tok.quoted && (tok.text == "-" || tok.text == "+") {
         let neg = tok.text == "-";
-        let num = tokens.get(idx + 1)?;
-        return parse_numeric_default(&num.text, neg).map(|val| (val, idx + 2));
+        let num = tokens.get(next_idx)?;
+        let after_num = idx.checked_add(2)?;
+        return parse_numeric_default(&num.text, neg).map(|val| (val, after_num));
     }
     if tok.kind == TokenKind::String {
-        return Some((SqliteValue::Text(Cow::Owned(tok.text.clone())), idx + 1));
+        return Some((SqliteValue::Text(Cow::Owned(tok.text.clone())), next_idx));
     }
     if tok.kind == TokenKind::Blob {
         return decode_hex_blob(&tok.text)
-            .map(|bytes| (SqliteValue::Blob(Cow::Owned(bytes)), idx + 1));
+            .map(|bytes| (SqliteValue::Blob(Cow::Owned(bytes)), next_idx));
     }
     if tok.kind == TokenKind::Number {
-        return parse_numeric_default(&tok.text, false).map(|val| (val, idx + 1));
+        return parse_numeric_default(&tok.text, false).map(|val| (val, next_idx));
     }
     if tok.kind == TokenKind::Word && !tok.quoted {
         let upper = tok.text.to_ascii_uppercase();
         return match upper.as_str() {
-            "NULL" => Some((SqliteValue::Null, idx + 1)),
-            "TRUE" => Some((SqliteValue::Int(1), idx + 1)),
-            "FALSE" => Some((SqliteValue::Int(0), idx + 1)),
+            "NULL" => Some((SqliteValue::Null, next_idx)),
+            "TRUE" => Some((SqliteValue::Int(1), next_idx)),
+            "FALSE" => Some((SqliteValue::Int(0), next_idx)),
             _ => None,
         };
     }
@@ -1167,7 +1216,7 @@ fn tail_has_without_rowid(tail: &str) -> bool {
 /// The bytes of `sql` outside quoted text, bracketed names and comments.
 fn code_bytes(sql: &str) -> impl Iterator<Item = (usize, u8)> + '_ {
     let bytes = sql.as_bytes();
-    let mut i = 0;
+    let mut i = 0_usize;
     std::iter::from_fn(move || {
         while let Some(end) =
             skip_comment(bytes, i).or_else(|| skip_delimited(bytes, i).map(|(end, _)| end))
@@ -1175,7 +1224,7 @@ fn code_bytes(sql: &str) -> impl Iterator<Item = (usize, u8)> + '_ {
             i = end;
         }
         let item = (i, *bytes.get(i)?);
-        i += 1;
+        i = i.checked_add(1)?;
         Some(item)
     })
 }
@@ -1188,7 +1237,7 @@ fn find_matching_paren(sql: &str) -> Option<usize> {
     let mut depth = 0usize;
     for (i, byte) in code_bytes(sql) {
         match byte {
-            b'(' => depth += 1,
+            b'(' => depth = depth.checked_add(1)?,
             b')' => {
                 depth = depth.checked_sub(1)?;
                 if depth == 0 {
@@ -1203,20 +1252,37 @@ fn find_matching_paren(sql: &str) -> Option<usize> {
 
 fn split_top_level_commas(sql: &str) -> Vec<&str> {
     let mut parts = Vec::new();
-    let mut start = 0;
-    let mut depth = 0usize;
+    let mut start = 0_usize;
+    let mut depth = 0_usize;
     for (i, byte) in code_bytes(sql) {
         match byte {
-            b'(' => depth += 1,
-            b')' if depth > 0 => depth -= 1,
+            b'(' => {
+                let Some(next) = depth.checked_add(1) else {
+                    break;
+                };
+                depth = next;
+            }
+            b')' if depth > 0 => {
+                if let Some(next) = depth.checked_sub(1) {
+                    depth = next;
+                }
+            }
             b',' if depth == 0 => {
-                parts.push(&sql[start..i]);
-                start = i + 1;
+                let Some(slice) = sql.get(start..i) else {
+                    break;
+                };
+                parts.push(slice);
+                let Some(next_start) = i.checked_add(1) else {
+                    return parts;
+                };
+                start = next_start;
             }
             _ => {}
         }
     }
-    parts.push(&sql[start..]);
+    if let Some(tail) = sql.get(start..) {
+        parts.push(tail);
+    }
     parts
 }
 
@@ -1228,15 +1294,17 @@ fn skip_delimited(bytes: &[u8], start: usize) -> Option<(usize, bool)> {
         b'[' => (b']', false),
         _ => return None,
     };
-    let mut i = start + 1;
+    let mut i = start.checked_add(1)?;
     while i < bytes.len() {
+        let next = i.checked_add(1)?;
         if bytes[i] == close {
-            if !doubles || bytes.get(i + 1) != Some(&close) {
-                return Some((i + 1, true));
+            if !doubles || bytes.get(next) != Some(&close) {
+                return Some((next, true));
             }
-            i += 1;
+            i = next.checked_add(1)?;
+            continue;
         }
-        i += 1;
+        i = next;
     }
     Some((bytes.len(), false))
 }
@@ -1247,14 +1315,16 @@ fn skip_comment(bytes: &[u8], start: usize) -> Option<usize> {
     let length = if rest.starts_with(b"--") {
         rest.iter().position(|&byte| byte == b'\n')
     } else if rest.starts_with(b"/*") {
-        rest[2..]
+        rest.get(2..)?
             .windows(2)
             .position(|pair| pair == b"*/")
-            .map(|at| at + 4)
+            .and_then(|at| at.checked_add(4))
     } else {
         return None;
     };
-    Some(length.map_or(bytes.len(), |length| start + length))
+    Some(length.map_or(bytes.len(), |length| {
+        start.checked_add(length).unwrap_or(bytes.len())
+    }))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1276,21 +1346,32 @@ struct SqlToken {
 fn tokenize_sql(sql: &str) -> Vec<SqlToken> {
     let bytes = sql.as_bytes();
     let mut tokens = Vec::new();
-    let mut i = 0;
+    let mut i = 0_usize;
     while i < bytes.len() {
         let b = bytes[i];
+        let Some(next_i) = i.checked_add(1) else {
+            break;
+        };
         if b.is_ascii_whitespace() {
-            i += 1;
+            i = next_i;
             continue;
         }
         if let Some(end) = skip_comment(bytes, i) {
             i = end;
             continue;
         }
-        let is_blob = matches!(b, b'x' | b'X') && bytes.get(i + 1) == Some(&b'\'');
-        let open = i + usize::from(is_blob);
+        let is_blob = matches!(b, b'x' | b'X') && bytes.get(next_i) == Some(&b'\'');
+        let open = if is_blob { next_i } else { i };
         if let Some((end, closed)) = skip_delimited(bytes, open) {
-            let inner = &sql[open + 1..if closed { end - 1 } else { end }];
+            let inner_start = open.checked_add(1);
+            let inner_end = if closed {
+                end.checked_sub(1)
+            } else {
+                Some(end)
+            };
+            let Some(inner) = inner_start.zip(inner_end).and_then(|(s, e)| sql.get(s..e)) else {
+                break;
+            };
             let text = match bytes[open] {
                 b'"' => inner.replace("\"\"", "\""),
                 b'`' => inner.replace("``", "`"),
@@ -1311,25 +1392,35 @@ fn tokenize_sql(sql: &str) -> Vec<SqlToken> {
             continue;
         }
         if b == b'(' {
-            if let Some(rel) = find_matching_paren(&sql[i..]) {
-                i += rel + 1;
+            if let Some(rel) = sql.get(i..).and_then(find_matching_paren) {
+                let Some(after) = i.checked_add(rel).and_then(|v| v.checked_add(1)) else {
+                    break;
+                };
+                i = after;
                 continue;
             }
             break;
         }
         if b.is_ascii_digit() {
             let start = i;
-            i += 1;
+            i = next_i;
             while i < bytes.len()
                 && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'_')
             {
+                let Some(step1) = i.checked_add(1) else {
+                    break;
+                };
                 if (bytes[i] == b'e' || bytes[i] == b'E')
-                    && matches!(bytes.get(i + 1), Some(b'+' | b'-'))
+                    && matches!(bytes.get(step1), Some(b'+' | b'-'))
                 {
-                    i += 2;
+                    let Some(step2) = i.checked_add(2) else {
+                        i = bytes.len();
+                        break;
+                    };
+                    i = step2;
                     continue;
                 }
-                i += 1;
+                i = step1;
             }
             tokens.push(SqlToken {
                 kind: TokenKind::Number,
@@ -1340,14 +1431,18 @@ fn tokenize_sql(sql: &str) -> Vec<SqlToken> {
         }
         if b.is_ascii_alphabetic() || b == b'_' || b >= 0x80 {
             let start = i;
-            i += 1;
+            i = next_i;
             while i < bytes.len()
                 && (bytes[i].is_ascii_alphanumeric()
                     || bytes[i] == b'_'
                     || bytes[i] == b'$'
                     || bytes[i] >= 0x80)
             {
-                i += 1;
+                let Some(step) = i.checked_add(1) else {
+                    i = bytes.len();
+                    break;
+                };
+                i = step;
             }
             tokens.push(SqlToken {
                 kind: TokenKind::Word,
@@ -1361,7 +1456,7 @@ fn tokenize_sql(sql: &str) -> Vec<SqlToken> {
             text: char::from(b).to_string(),
             quoted: false,
         });
-        i += 1;
+        i = next_i;
     }
     tokens
 }

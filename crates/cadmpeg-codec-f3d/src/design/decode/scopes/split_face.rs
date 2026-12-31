@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::parameter_scope::payload_prologue;
 use super::point_direction::{
     point_direction_carrier_at, PointDirectionBoundary, PointDirectionCarrier,
@@ -223,12 +225,21 @@ fn copy_reference_text(
 ) -> Result<String, CodecError> {
     ctx.retain_bytes(u64_from_index(length), "SplitFace reference text")?;
     let mut bytes = ctx.alloc_filled(length, 0u8, "SplitFace reference text")?;
-    let mut at = 0;
+    let mut at = 0_usize;
     for character in chars {
         let mut encoded = [0u8; 4];
         let text = character.encode_utf8(&mut encoded);
-        bytes[at..at + text.len()].copy_from_slice(text.as_bytes());
-        at += text.len();
+        cadmpeg_core::bytes::overwrite(&mut bytes, at, text.as_bytes()).map_err(
+            |error| match error {
+                cadmpeg_core::bytes::RangeError::Truncated => {
+                    CodecError::malformed("SplitFace reference text out of bounds")
+                }
+                _ => CodecError::malformed("SplitFace reference text length overflow"),
+            },
+        )?;
+        at = at
+            .checked_add(text.len())
+            .ok_or_else(|| CodecError::malformed("SplitFace reference text length overflow"))?;
     }
     String::from_utf8(bytes).map_err(|error| CodecError::Malformed(error.to_string()))
 }

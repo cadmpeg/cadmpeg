@@ -5,7 +5,8 @@
 use cadmpeg_test_support::edit;
 
 use super::dense::{
-    IdCache, ReachableBits, RecordTableView, R_EDGE, R_EMITTED_ATTR, R_EMITTED_SHELL, R_LOOP,
+    IdCache, ReachableBits, RecordTableView, R_CURVE, R_EDGE, R_EMITTED_ATTR, R_EMITTED_BODY,
+    R_EMITTED_ENTITY, R_EMITTED_SHELL, R_LOOP, R_POINT, R_SURFACE,
 };
 use super::emit::{emit_attributes_dense, emit_container_rows, emit_edges, CurveSenseRefs};
 use super::geometry::{
@@ -94,7 +95,7 @@ fn exact_circle_extrusion_reduces_to_cylinder_only_along_normal() {
             if index == 3 {
                 point.x += 1.0e-5;
             }
-            cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
+            cadmpeg_ir::scalar::FinitePoint3::new(point).ok_or_else(|| {
                 cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                     "control_points contains a non-finite point".into(),
                 )
@@ -208,7 +209,7 @@ fn exact_circle_recognition_is_projective_and_degree_invariant() {
             if index == 5 {
                 point.x += 1.0e-5;
             }
-            cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
+            cadmpeg_ir::scalar::FinitePoint3::new(point).ok_or_else(|| {
                 cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                     "control_points contains a non-finite point".into(),
                 )
@@ -295,7 +296,7 @@ fn constant_circular_plane_plane_blend_reduces_to_tangent_cylinder() {
             if index == 1 {
                 point.x = 2.1;
             }
-            cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
+            cadmpeg_ir::scalar::FinitePoint3::new(point).ok_or_else(|| {
                 cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                     "control_points contains a non-finite point".into(),
                 )
@@ -314,7 +315,7 @@ fn constant_circular_plane_cylinder_blend_reduces_to_tangent_torus() {
             point.x -= 2.0;
             point.y -= 3.0;
             point.z -= 3.0;
-            cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
+            cadmpeg_ir::scalar::FinitePoint3::new(point).ok_or_else(|| {
                 cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                     "control_points contains a non-finite point".into(),
                 )
@@ -1185,22 +1186,22 @@ fn a_pcurve_interval_runs_in_the_direction_of_its_coedge() {
         )
         .unwrap()
     };
-    for (domain, sense, wrapper_reversed, expected) in [
-        ([-1.0, 1.0], Forward, false, [0.55, 0.60]),
-        ([-1.0, 1.0], Forward, true, [-0.55, -0.60]),
-        ([-1.0, 1.0], Reversed, false, [-0.60, -0.55]),
-        ([-1.0, 1.0], Reversed, true, [0.60, 0.55]),
-        ([0.0, 1.0], Forward, false, [0.55, 0.60]),
-        ([0.0, 1.0], Reversed, false, [0.60, 0.55]),
-        ([-1.0, 0.0], Forward, false, [-0.55, -0.60]),
-        ([-1.0, 0.0], Reversed, false, [-0.60, -0.55]),
-        ([2.0, 3.0], Forward, false, [2.0, 3.0]),
-        ([2.0, 3.0], Reversed, false, [2.0, 3.0]),
-        ([2.0, 3.0], Reversed, true, [3.0, 2.0]),
+    for (domain, sense, wrapper_reversed, expected, fallback) in [
+        ([-1.0, 1.0], Forward, false, [0.55, 0.60], false),
+        ([-1.0, 1.0], Forward, true, [-0.55, -0.60], false),
+        ([-1.0, 1.0], Reversed, false, [-0.60, -0.55], false),
+        ([-1.0, 1.0], Reversed, true, [0.60, 0.55], false),
+        ([0.0, 1.0], Forward, false, [0.55, 0.60], false),
+        ([0.0, 1.0], Reversed, false, [0.60, 0.55], false),
+        ([-1.0, 0.0], Forward, false, [-0.55, -0.60], false),
+        ([-1.0, 0.0], Reversed, false, [-0.60, -0.55], false),
+        ([2.0, 3.0], Forward, false, [2.0, 3.0], true),
+        ([2.0, 3.0], Reversed, false, [2.0, 3.0], true),
+        ([2.0, 3.0], Reversed, true, [3.0, 2.0], true),
     ] {
         assert_eq!(
             coedge_pcurve_interval(&line(domain), Some(&edge), sense, wrapper_reversed),
-            Some(expected),
+            (Some(expected), fallback),
             "{domain:?} {sense:?} {wrapper_reversed}"
         );
     }
@@ -1258,7 +1259,7 @@ fn carrierless_edge_retains_raw_parameter_range_without_a_domain() {
     assert_eq!(
         brep.edges[0]
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([1.0, 0.0])
     );
 }
@@ -1473,6 +1474,7 @@ fn collapsed_edges_need_one_vertex_and_a_point_carrier() {
 }
 
 mod attribute_limits;
+mod carrier_attributes;
 
 #[test]
 fn a_body_of_single_sided_loopless_faces_is_a_solid() {
@@ -1620,7 +1622,17 @@ fn decode_graph_purpose_parity_model_neutral_state_unit_history() {
     .expect("State decode");
     let unit = ctx
         .scratch(text.len(), |scratch| {
-            super::inspect_with_table(scratch, &parsed.records, (None, &table), "test", FORMAT)
+            super::inspect(
+                scratch,
+                &parsed.records,
+                super::DecodeOptions {
+                    header: None,
+                    source_bytes: None,
+                    subtypes: super::SubtypeSource::Table(&table),
+                    stream: "test",
+                    format: FORMAT,
+                },
+            )
         })
         .expect("scratch context")
         .expect("Unit inspect");
@@ -1689,4 +1701,172 @@ End-of-ASM-data \n"
         })
         .expect("fixture is within the service input limit");
     }
+}
+
+#[test]
+fn out_of_domain_edge_interval_for_pcurve_reports_a_loss() {
+    let record = |index: usize, name: &str, tokens: Vec<Token>| Record {
+        index,
+        name: name.into(),
+        tokens: tokens.into(),
+        offset: 0,
+        len: 0,
+    };
+    let mut pcurve_tokens = vec![
+        Token::Ref(-1),
+        Token::Long(-1),
+        Token::Ref(-1),
+        Token::Long(0),
+        Token::False,
+        Token::SubtypeOpen,
+        Token::Ident("exp_par_cur".into()),
+        Token::Ident("nubs".into()),
+        Token::Long(1),
+        Token::Enum(0),
+        Token::Long(2),
+        Token::Double(2.0),
+        Token::Long(1),
+        Token::Double(3.0),
+        Token::Long(1),
+    ];
+    pcurve_tokens.extend([0.0, 0.0, 1.0, 0.0].map(Token::Double));
+    pcurve_tokens.push(Token::SubtypeClose);
+    let records = vec![
+        record(
+            0,
+            "face",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(1),
+                Token::Ref(6),
+                Token::Ref(-1),
+                Token::Ref(5),
+                Token::False,
+                Token::False,
+            ],
+        ),
+        record(
+            5,
+            "plane",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Position([0.0, 0.0, 0.0]),
+                Token::Vector3([0.0, 0.0, 1.0]),
+                Token::Vector3([1.0, 0.0, 0.0]),
+                Token::False,
+                Token::False,
+                Token::False,
+                Token::False,
+                Token::False,
+            ],
+        ),
+        record(
+            1,
+            "loop",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(2),
+                Token::Ref(0),
+            ],
+        ),
+        record(
+            2,
+            "coedge",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(2),
+                Token::Ref(2),
+                Token::Ref(-1),
+                Token::Ref(3),
+                Token::False,
+                Token::Ref(1),
+                Token::Ref(4),
+            ],
+        ),
+        record(
+            3,
+            "edge",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Double(12.0),
+                Token::Ref(-1),
+                Token::Double(14.0),
+                Token::Ref(2),
+                Token::Ref(-1),
+                Token::False,
+            ],
+        ),
+        record(4, "pcurve", pcurve_tokens),
+        record(
+            6,
+            "shell",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(0),
+                Token::Ref(-1),
+                Token::Ref(7),
+            ],
+        ),
+        record(
+            7,
+            "lump",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(6),
+                Token::Ref(8),
+            ],
+        ),
+        record(
+            8,
+            "body",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(7),
+            ],
+        ),
+    ];
+    let brep = crate::test_support::with_service_context(&[], |ctx| {
+        super::decode_with_header(
+            ctx,
+            &records,
+            &[],
+            None,
+            "stream",
+            FORMAT,
+            DecodePurpose::Model,
+        )
+        .expect("decode succeeds")
+    })
+    .expect("service context");
+    assert_eq!(brep.pcurves.len(), 1);
+    assert!(
+        brep.losses().iter().any(|loss| matches!(
+            loss,
+            super::loss::AsmLoss::PcurveIntervalFallback { coedges: 1 }
+        )),
+        "expected PcurveIntervalFallback loss, got {:?}",
+        brep.losses()
+    );
 }

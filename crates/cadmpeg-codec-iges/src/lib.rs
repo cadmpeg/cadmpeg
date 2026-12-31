@@ -43,7 +43,8 @@ use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
     EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
@@ -110,14 +111,8 @@ impl IgesVersion {
         version::VersionFlag::from_write_version(self).name()
     }
 
-    const fn global_flag(self) -> u8 {
-        match self {
-            Self::V4_0 => 6,
-            Self::V5_0 => 8,
-            Self::V5_1 => 9,
-            Self::V5_2 => 10,
-            Self::V5_3 => 11,
-        }
+    const fn global_flag(self) -> i64 {
+        version::VersionFlag::from_write_version(self).value()
     }
 }
 
@@ -212,6 +207,7 @@ impl EncoderBackend for IgesCodec {
     const NAME: &'static str = "IGES";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Geometry);
     const REUSES_SOURCE: bool = true;
+    const APPLIES_DEACTIVATION: bool = true;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = Catalog;
     const TARGET: Catalog = cadmpeg_ir::write_catalog!(IgesVersion::TARGETS, Some(4));

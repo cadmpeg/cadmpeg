@@ -29,10 +29,10 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::frame::Frame;
 use super::{CsgData, Item, Operator, Shape};
@@ -48,7 +48,8 @@ pub(in crate::reader) fn attach(
 ) -> Vec<LossNote> {
     let mut losses = Vec::new();
     let mut scoped = BTreeMap::<u64, (ProductDefinitionId, Vec<u64>)>::new();
-    let mut placed = BTreeSet::new();
+    let mut placed = BTreeMap::<u64, u64>::new();
+    let mut shared = BTreeMap::<u64, Vec<u64>>::new();
     for (_, record) in exchange.entities("SHAPE_DEFINITION_REPRESENTATION") {
         let reference = |index: usize| {
             super::super::named_parameter(record, "SHAPE_DEFINITION_REPRESENTATION", index)
@@ -70,15 +71,28 @@ pub(in crate::reader) fn attach(
             .entry(definition_step)
             .or_insert_with(|| (definition.clone(), Vec::new()));
         for &member in members {
-            if placed.insert(member) {
-                entry.1.push(member);
+            match placed.get(&member).copied() {
+                None => {
+                    placed.insert(member, definition_step);
+                    entry.1.push(member);
+                }
+                Some(owner) if owner != definition_step => {
+                    shared.entry(definition_step).or_default().push(member);
+                }
+                Some(_) => {}
             }
         }
+    }
+    for (definition_step, skipped) in shared {
+        losses.push(StepLossCode::CsgDesignUnscoped.note(format!(
+            "product definition #{definition_step} shares {} CSG item(s) already filed under another definition; each feature belongs to one scope only",
+            skipped.len()
+        )));
     }
     let unscoped = csg
         .items
         .keys()
-        .filter(|item| !placed.contains(item))
+        .filter(|item| !placed.contains_key(item))
         .count();
     if unscoped > 0 {
         losses.push(StepLossCode::CsgDesignUnscoped.note(format!(
@@ -194,6 +208,7 @@ fn operation(item: &Item, csg: &CsgData) -> FeatureOperation {
     typed_operation(item, csg).unwrap_or_else(|| FeatureOperation::Native {
         kind: native_kind(item.entity),
         marker: None,
+        geometry: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })
@@ -465,4 +480,42 @@ fn fixed_direction(direction: Vector3) -> Option<Construction<kinds::Direction>>
         resolved: Some(unit(frame.z)?),
         resolved_in: BTreeMap::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::loss::StepLossCode;
+    use crate::test_support::exchange::decode_inline;
+    use crate::test_support::has_loss;
+
+    #[test]
+    fn shared_csg_representation_reports_the_second_definition_unscoped() {
+        let decoded = decode_inline(
+            "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
+             #2=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n\
+             #3=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2)) REPRESENTATION_CONTEXT('model','3D'));\n\
+             #4=CARTESIAN_POINT('',(0.,0.,0.));\n\
+             #5=AXIS2_PLACEMENT_3D('',#4,$,$);\n\
+             #6=BLOCK('cube',#5,10.,10.,10.);\n\
+             #7=CSG_SHAPE_REPRESENTATION('csg',(#6),#3);\n\
+             #10=APPLICATION_CONTEXT('mechanical design');\n\
+             #11=PRODUCT_DEFINITION_CONTEXT('part definition',#10,'design');\n\
+             #12=PRODUCT('P1','First','',());\n\
+             #13=PRODUCT_DEFINITION_FORMATION('','',#12);\n\
+             #14=PRODUCT_DEFINITION('first','',#13,#11);\n\
+             #15=PRODUCT_DEFINITION_SHAPE('','',#14);\n\
+             #16=SHAPE_DEFINITION_REPRESENTATION(#15,#7);\n\
+             #22=PRODUCT('P2','Second','',());\n\
+             #23=PRODUCT_DEFINITION_FORMATION('','',#22);\n\
+             #24=PRODUCT_DEFINITION('second','',#23,#11);\n\
+             #25=PRODUCT_DEFINITION_SHAPE('','',#24);\n\
+             #26=SHAPE_DEFINITION_REPRESENTATION(#25,#7);",
+        );
+        assert_eq!(decoded.ir().design.scopes.len(), 1);
+        assert!(has_loss(
+            &decoded.report().losses,
+            StepLossCode::CsgDesignUnscoped.kind(),
+            &["#22", "shares 1 CSG item"],
+        ));
+    }
 }

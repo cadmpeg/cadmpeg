@@ -10,7 +10,7 @@ use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::Annotations;
 
 use super::{V1AnnotationPayload, V1Plane, V1String};
@@ -19,7 +19,7 @@ use crate::chunks::{Chunk, FramingError};
 use crate::container::framing_error;
 use crate::dimensions::{self, V2Annotation, V2Family};
 use crate::loss::RhinoLossCode;
-use crate::settings::{scaled_coordinate, CoordinateLane, MillimeterScale, Plane};
+use crate::settings::{CoordinateLane, MillimeterScale, Plane};
 use crate::views::layouts::{Layouts, Space};
 use crate::wire::Uuid;
 
@@ -144,13 +144,11 @@ fn shown(
                     text: Some(V2Text {
                         face_name: text.face_name.text.clone(),
                         font_weight: text.face_weight,
-                        text_height: scaled_coordinate(text.height.get(), scale).map_err(
-                            |unscaled| {
-                                unscaled.charge(FramingError::structural(
-                                    offset,
-                                    "scaled V1 text height is invalid",
-                                ))
-                            },
+                        text_height: crate::settings::scaled_framing_coordinate(
+                            text.height.get(),
+                            scale,
+                            offset,
+                            "V1 text height",
                         )?,
                     }),
                 },

@@ -13,9 +13,9 @@ use super::surface_curves::{ProjectionTail, SpringLayout, SpringPcurve, SpringSu
 use crate::ids::{CurveId, SurfaceId};
 use crate::math::Vector3;
 use crate::scalar::FiniteReal;
-use crate::topology::ParameterInterval;
-use crate::units::{FinitePoint3, FiniteVector3};
-use crate::units::{FiniteVector, UnitVector3};
+use crate::scalar::ParameterInterval;
+use crate::scalar::{FinitePoint3, FiniteVector3};
+use crate::scalar::{FiniteVector, UnitVector3};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -416,9 +416,9 @@ impl OffsetCurveConstruction {
     pub fn along_direction(
         source: CurveId,
         distance: FiniteReal,
-        direction: crate::units::UnitVector3,
+        direction: crate::scalar::UnitVector3,
         support: Option<SurfaceId>,
-        parameter_range: crate::topology::IncreasingParameterInterval,
+        parameter_range: crate::scalar::IncreasingParameterInterval,
     ) -> Self {
         Self {
             source,
@@ -443,7 +443,7 @@ impl OffsetCurveConstruction {
     ) -> Result<Self, ProceduralGeometryError> {
         let side = side.admit().filter(|side| match side {
             OffsetSide::PlaneNormal { normal } => {
-                crate::units::UnitVector3::new(normal.get()).is_some()
+                crate::scalar::UnitVector3::new(normal.get()).is_some()
             }
             OffsetSide::Direction { direction, .. } => direction.norm() > 0.0,
         });
@@ -455,7 +455,7 @@ impl OffsetCurveConstruction {
     pub fn with_unit_plane_normal(
         source: CurveId,
         distance: f64,
-        normal: crate::units::UnitVector3,
+        normal: crate::scalar::UnitVector3,
         range: Option<CurveOffsetRange>,
     ) -> Result<Self, ProceduralGeometryError> {
         Self::with_admitted_side(
@@ -930,7 +930,7 @@ impl SilhouetteCurveConstruction {
         context: IntcurveSupportContext,
         silhouette: SilhouetteKind,
         cast_surface: SurfaceId,
-        light_direction: crate::units::UnitVector3,
+        light_direction: crate::scalar::UnitVector3,
         cache: Option<LegacyCache>,
     ) -> Self {
         Self {

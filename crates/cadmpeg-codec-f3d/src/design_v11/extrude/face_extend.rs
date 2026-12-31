@@ -79,9 +79,13 @@ pub(super) fn state(
             "the selected face and the faces that adjoin it"
         }
     };
-    losses.push(F3dLossCode::FeatureExtrudeFaceExtendAssumed.note(format!(
-        "Extrude {} assumes that face-extend option {word} ends it at {faces} (DR-4774).",
-        source.feature
-    )));
+    losses.push(
+        F3dLossCode::FeatureExtrudeFaceExtendAssumed
+            .note(format!(
+                "Extrude {} assumes that face-extend option {word} ends it at {faces} (DR-4774).",
+                source.feature
+            ))
+            .with_entity(source.feature.as_str()),
+    );
     true
 }

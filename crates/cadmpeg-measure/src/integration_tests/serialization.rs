@@ -157,7 +157,7 @@ fn quantities_that_do_not_apply_are_absent() {
     let mut root = cadmpeg_ir::products::ProductDefinition::root(
         cadmpeg_ir::ids::ProductDefinitionId::mint("test:model:product-definition#root")
             .expect("identity"),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     );
     root.occurrences.push(occurrence.clone());
     assembly.model.product_definitions.extend([empty, root]);

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The rows of one historical topology family by key.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::fast_map::FastMap;
-use super::{AsmHistoricalRelation, AsmHistoricalRow, SharedVec, SharedVecIter};
+use super::{AsmHistoricalRelation, AsmHistoricalRow, SharedVec};
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy)]
@@ -21,24 +22,9 @@ pub struct DenseRanks {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Several;
 
-pub enum RowSource<'a, T> {
+enum RowSource<'a, T> {
     Flat(&'a [T]),
-    Paged(&'a SharedVec<T>),
     Refs(Vec<&'a T>),
-}
-
-impl<'a, T> From<&'a [T]> for RowSource<'a, T> {
-    #[inline]
-    fn from(rows: &'a [T]) -> Self {
-        Self::Flat(rows)
-    }
-}
-
-impl<'a, T> From<&'a Vec<T>> for RowSource<'a, T> {
-    #[inline]
-    fn from(rows: &'a Vec<T>) -> Self {
-        Self::Flat(rows.as_slice())
-    }
 }
 
 impl<'a, T> From<&'a SharedVec<T>> for RowSource<'a, T> {
@@ -50,7 +36,12 @@ impl<'a, T> From<&'a SharedVec<T>> for RowSource<'a, T> {
         } else if pages.len() == 1 {
             Self::Flat(pages[0].as_slice())
         } else {
-            Self::Paged(rows)
+            let mut refs = Vec::new();
+            drop(refs.try_reserve(rows.len()));
+            for page in pages {
+                refs.extend(page.iter());
+            }
+            Self::Refs(refs)
         }
     }
 }
@@ -60,7 +51,6 @@ impl<'a, T> RowSource<'a, T> {
     fn len(&self) -> usize {
         match self {
             Self::Flat(rows) => rows.len(),
-            Self::Paged(rows) => rows.len(),
             Self::Refs(refs) => refs.len(),
         }
     }
@@ -69,20 +59,7 @@ impl<'a, T> RowSource<'a, T> {
     fn get(&self, index: usize) -> &'a T {
         match self {
             Self::Flat(rows) => &rows[index],
-            Self::Paged(rows) => &rows[index],
             Self::Refs(refs) => refs[index],
-        }
-    }
-
-    #[inline]
-    fn materialize_refs(&mut self) {
-        if let Self::Paged(rows) = self {
-            let mut refs = Vec::new();
-            drop(refs.try_reserve(rows.len()));
-            for page in rows.pages() {
-                refs.extend(page.iter());
-            }
-            *self = Self::Refs(refs);
         }
     }
 
@@ -90,45 +67,7 @@ impl<'a, T> RowSource<'a, T> {
     fn partition_point(&self, mut pred: impl FnMut(&T) -> bool) -> usize {
         match self {
             Self::Flat(rows) => rows.partition_point(pred),
-            Self::Paged(rows) => rows.partition_point(pred),
             Self::Refs(refs) => refs.partition_point(|row| pred(row)),
-        }
-    }
-
-    #[inline]
-    fn iter(&self) -> RowSourceIter<'a, '_, T> {
-        match self {
-            Self::Flat(rows) => RowSourceIter::Flat(rows.iter()),
-            Self::Paged(rows) => RowSourceIter::Paged(rows.iter()),
-            Self::Refs(refs) => RowSourceIter::Refs(refs.iter()),
-        }
-    }
-}
-
-pub enum RowSourceIter<'a, 'r, T> {
-    Flat(std::slice::Iter<'a, T>),
-    Paged(SharedVecIter<'a, T>),
-    Refs(std::slice::Iter<'r, &'a T>),
-}
-
-impl<'a, 'r, T> IntoIterator for &'r RowSource<'a, T> {
-    type Item = &'a T;
-    type IntoIter = RowSourceIter<'a, 'r, T>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
-    }
-}
-
-impl<'a, T> Iterator for RowSourceIter<'a, '_, T> {
-    type Item = &'a T;
-
-    #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        match self {
-            Self::Flat(iter) => iter.next(),
-            Self::Paged(iter) => iter.next(),
-            Self::Refs(iter) => iter.next().copied(),
         }
     }
 }
@@ -141,10 +80,8 @@ pub struct KeyedRows<'a, T> {
 
 impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
     pub fn new(rows: &'a SharedVec<T>) -> Self {
-        let mut source: RowSource<'a, T> = rows.into();
-        source.materialize_refs();
         Self {
-            rows: source,
+            rows: rows.into(),
             order: key_order(rows),
             dense: None,
         }
@@ -187,7 +124,11 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
     pub fn get_at_rank(&self, key: i64, rank: usize) -> Option<&'a T> {
         if rank < self.len() {
             let row = self.at(rank);
-            if row.key() == key && (rank + 1 == self.len() || self.at(rank + 1).key() != key) {
+            if row.key() == key
+                && rank
+                    .checked_add(1)
+                    .is_some_and(|next| next == self.len() || self.at(next).key() != key)
+            {
                 return Some(row);
             }
         }
@@ -259,8 +200,9 @@ impl DenseRanks {
             return None;
         }
         let first = rows[0].key();
-        let span = rows[rows.len() - 1].key().abs_diff(first);
-        let count = usize::try_from(span / 64 + 1).ok()?;
+        let last_idx = rows.len().checked_sub(1)?;
+        let span = rows[last_idx].key().abs_diff(first);
+        let count = usize::try_from((span / 64).checked_add(1)?).ok()?;
         if count > rows.len() / 2 {
             return None;
         }
@@ -275,7 +217,8 @@ impl DenseRanks {
                     keys: 0,
                 });
             }
-            let bit = 1_u64 << (offset % 64);
+            let shift = u32::try_from(offset % 64).ok()?;
+            let bit = 1_u64.checked_shl(shift)?;
             if blocks[index].keys & bit != 0 {
                 return None;
             }
@@ -291,12 +234,13 @@ impl DenseRanks {
         }
         let offset = key.abs_diff(self.first);
         let block = self.blocks.get(usize::try_from(offset / 64).ok()?)?;
-        let bit = 1_u64 << (offset % 64);
+        let shift = u32::try_from(offset % 64).ok()?;
+        let bit = 1_u64.checked_shl(shift)?;
         if block.keys & bit == 0 {
             return None;
         }
-        let preceding = (block.keys & (bit - 1)).count_ones();
-        Some(block.first + usize::try_from(preceding).ok()?)
+        let preceding = (block.keys & bit.checked_sub(1)?).count_ones();
+        block.first.checked_add(usize::try_from(preceding).ok()?)
     }
 }
 
@@ -320,15 +264,21 @@ impl<T: AsmHistoricalRow> LazyKeyedRows<T> {
         &self.rows
     }
 
+    #[inline]
     fn order(&self) -> Option<&[usize]> {
+        if self.rows.in_key_order() {
+            return None;
+        }
         self.order.get_or_init(|| key_order(&self.rows)).as_deref()
     }
 
     /// The rank in key order of the first row of `key`.
     #[inline]
     pub fn first_rank(&self, key: i64) -> Option<usize> {
-        if let Some(Some(dense)) = self.dense.get() {
-            return dense.rank(key);
+        if self.rows.len() >= 64 {
+            if let Some(Some(dense)) = self.dense.get() {
+                return dense.rank(key);
+            }
         }
         let (rank, row) = match self.order() {
             Some(order) => {
@@ -346,6 +296,9 @@ impl<T: AsmHistoricalRow> LazyKeyedRows<T> {
     /// Finds the keys of a dense table without a search from now on. Whether
     /// the table is dense.
     pub fn ensure_dense(&self) -> bool {
+        if self.rows.len() < 64 || !self.rows.in_key_order() {
+            return false;
+        }
         self.dense
             .get_or_init(|| DenseRanks::new(&self.rows))
             .is_some()
@@ -367,8 +320,10 @@ impl<T: AsmHistoricalRow> LazyKeyedRows<T> {
 
     #[inline]
     pub fn sole(&self, key: i64) -> Option<&T> {
-        if let Some(Some(dense)) = self.dense.get() {
-            return dense.rank(key).map(|rank| &self.rows[rank]);
+        if self.rows.len() >= 64 {
+            if let Some(Some(dense)) = self.dense.get() {
+                return dense.rank(key).map(|rank| &self.rows[rank]);
+            }
         }
         if let Some(order) = self.order() {
             let after = order.partition_point(|&row| self.rows[row].key() <= key);
@@ -392,7 +347,9 @@ fn last_if_sole<'r, T: AsmHistoricalRow>(
 ) -> Option<&'r T> {
     let rank = after.checked_sub(1)?;
     let row = at(rank);
-    let repeated = rank > 0 && at(rank - 1).key() == key;
+    let repeated = rank
+        .checked_sub(1)
+        .is_some_and(|prev| at(prev).key() == key);
     (row.key() == key && !repeated).then_some(row)
 }
 

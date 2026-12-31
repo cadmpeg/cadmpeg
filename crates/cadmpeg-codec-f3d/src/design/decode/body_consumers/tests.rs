@@ -369,7 +369,61 @@ fn a_linked_scope_that_repeats_an_item_consumes_as_a_timeline_item() {
                 .collect(),
             "{scope} {linked}"
         );
+        meta.types
+            .push(design_type(UUID, None, 1, "Fusion", vec![40]));
+        let (consumed, _) = consumption(&bytes, &meta);
+        assert_eq!(consumed[&51], BTreeSet::from([40, 41]), "two types");
     }
+}
+
+#[test]
+fn an_extrude_that_two_rows_register_has_no_version_and_consumes_once() {
+    const OTHER: &str = "0F1E2D3C-4B5A-4978-8695-A4B3C2D1E0F0";
+    let bodies = |version, consumed, again: Option<&str>| {
+        let runs = Runs {
+            prologue: JOIN_PROLOGUE,
+            created: &[],
+            consumed,
+            typed: false,
+        };
+        let (mut bytes, mut meta) = extrude_source(version, &runs, false);
+        select(&mut bytes, &mut meta, &[(17, 30, 40), (16, 31, 40)]);
+        if let Some(guid) = again {
+            meta.types
+                .push(design_type(guid, None, 6, "Fusion", vec![40]));
+        }
+        consumed_nodes(View::over_retained(&bytes), &meta, |_| false)
+            .unwrap()
+            .into_iter()
+            .map(|node| (node.extrude, node.entity))
+            .collect::<Vec<_>>()
+    };
+    let run: &[u64] = &[30];
+    assert_eq!(bodies(7, run, None), [(true, 50)]);
+    assert_eq!(bodies(EXTRUDE_TYPE_VERSION, &[], None), [(true, 50)]);
+    for guid in [EXTRUDE_TYPE_GUID, OTHER] {
+        assert_eq!(bodies(7, run, Some(guid)), [(true, 50)]);
+        assert!(bodies(EXTRUDE_TYPE_VERSION, &[], Some(guid)).is_empty());
+    }
+}
+
+#[test]
+fn a_component_record_that_its_row_lists_twice_still_creates_its_component() {
+    let scopes = [(41, COMBINE_TYPE_GUID, &[30][..], 11)];
+    let (bytes, mut meta) = component_source(&scopes, &[11]);
+    let read = consumption(&bytes, &meta);
+    let row = meta
+        .types
+        .iter_mut()
+        .find(|row| row.is_type(super::super::component_items::COMPONENT_RECORD))
+        .unwrap();
+    row.entities =
+        cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![811, 811, 812]);
+    assert_eq!(read.0, HashMap::from([(50, BTreeSet::from([11, 41]))]));
+    assert_eq!(consumption(&bytes, &meta), read);
+    meta.types
+        .push(design_type(EXTRUDE_TYPE_GUID, None, 1, "Fusion", vec![811]));
+    assert_ne!(consumption(&bytes, &meta), read);
 }
 
 #[test]
@@ -749,4 +803,62 @@ fn a_listed_removal_scope_and_one_with_two_owners_belong_to_no_other_item() {
             "{named_by:?}"
         );
     }
+}
+
+/// The bytes and the type table of a removal scope with the record index 40, its
+/// selection and the hidden body node 30, and an object of each type that names
+/// it.
+fn named_removal(named_by: &[(&str, u32)]) -> (Vec<u8>, MetaStream) {
+    named_removal_of(true, named_by)
+}
+
+fn named_removal_of(hidden: bool, named_by: &[(&str, u32)]) -> (Vec<u8>, MetaStream) {
+    let (mut bytes, mut meta) = source(REMOVE_BODY_TYPE_GUID, hidden, false, false);
+    for (guid, record) in named_by {
+        let start = bytes.len();
+        indexed_header(&mut bytes, *b"259", *record);
+        bytes.extend_from_slice(&[0; 10]);
+        local(&mut bytes, 40);
+        let entities = vec![u64::from(*record)];
+        meta.types
+            .push(design_type(guid, None, 2, "Fusion", entities));
+        meta.records.push(primary_record(u64::from(*record), start));
+    }
+    (bytes, meta)
+}
+
+fn moved_removals(bytes: &[u8], meta: &MetaStream) -> HashMap<u64, u64> {
+    removals_of_moved_bodies(View::over_retained(bytes), meta).unwrap()
+}
+
+#[test]
+fn a_removal_scope_belongs_to_the_one_body_to_component_object_that_names_it() {
+    let object = (BODY_TO_COMPONENT_TYPE_GUID, 70);
+    for (others, owned) in [
+        (&[][..], true),
+        (&[(BODY_TO_COMPONENT_TYPE_GUID, 71)][..], false),
+        (&[(PASTE_BODIES_TYPE_GUID, 71)][..], false),
+        (&[(COMBINE_TYPE_GUID, 71)][..], false),
+        (&[(FEATURE_TIMELINE_TYPE_GUID, 71)][..], false),
+    ] {
+        let (bytes, meta) = named_removal(&[&[object], others].concat());
+        let expected = owned.then_some((40, 70)).into_iter().collect();
+        assert_eq!(moved_removals(&bytes, &meta), expected, "{others:?}");
+    }
+    let (bytes, meta) = named_removal(&[(PASTE_BODIES_TYPE_GUID, 70)]);
+    assert_eq!(moved_removals(&bytes, &meta), HashMap::new());
+}
+
+#[test]
+fn a_removal_scope_whose_selection_names_no_hidden_body_belongs_to_no_object() {
+    let (bytes, meta) = named_removal(&[(BODY_TO_COMPONENT_TYPE_GUID, 70)]);
+    assert_eq!(moved_removals(&bytes, &meta), HashMap::from([(40, 70)]));
+    let node = cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID;
+    for unregistered in [SELECTION, node] {
+        let (bytes, mut meta) = named_removal(&[(BODY_TO_COMPONENT_TYPE_GUID, 70)]);
+        meta.types.retain(|row| !row.is_type(unregistered));
+        assert_eq!(moved_removals(&bytes, &meta), HashMap::new());
+    }
+    let (bytes, meta) = named_removal_of(false, &[(BODY_TO_COMPONENT_TYPE_GUID, 70)]);
+    assert_eq!(moved_removals(&bytes, &meta), HashMap::new());
 }

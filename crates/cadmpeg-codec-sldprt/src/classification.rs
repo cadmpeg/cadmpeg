@@ -11,6 +11,20 @@ pub(crate) enum PrincipalPlane {
     Right,
 }
 
+impl PrincipalPlane {
+    pub(crate) const ALL: [Self; 3] = [Self::Front, Self::Top, Self::Right];
+
+    /// The source ordinals of the built-in planes, in the order of [`Self::ALL`].
+    pub(crate) const ORDINALS: [u32; 3] = [2, 3, 4];
+
+    pub(crate) fn from_ordinal(ordinal: u32) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .zip(Self::ORDINALS)
+            .find_map(|(plane, stated)| (stated == ordinal).then_some(plane))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureClass {
     Sketch,
@@ -225,20 +239,18 @@ pub(crate) enum TreeNodeRole {
 }
 
 pub(crate) fn are_variants(left: &str, right: &str) -> bool {
-    let kind = |name| match name {
-        "moBossThin_c" | "moCutThin_c" => NativeClassKind::Extrusion,
-        _ => native_object_class(name),
-    };
-    let left = kind(left);
+    let left = native_object_class(left);
     matches!(
         left,
         NativeClassKind::Extrusion | NativeClassKind::ProfileFeature
-    ) && left == kind(right)
+    ) && left == native_object_class(right)
 }
 
 pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
     match name {
-        "moExtrusion_c" | "moICE_c" | "moCut_c" => NativeClassKind::Extrusion,
+        "moExtrusion_c" | "moICE_c" | "moCut_c" | "moBossThin_c" | "moCutThin_c" => {
+            NativeClassKind::Extrusion
+        }
         "moExtruRefSurface_c" => NativeClassKind::SurfaceExtrusion,
         "Fillet_c" => NativeClassKind::Fillet,
         "Chamfer_c" => NativeClassKind::Chamfer,
@@ -435,6 +447,7 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         | "moSketchRegion_c"
         | "moSurfaceIdRep_c"
         | "moMirPatternSurfIdRep_c"
+        | "moMirPatternSurfIdRep2_c"
         | "moWzdHoleSurfIdRep_c"
         | "sgExtEnt_c" => NativeClassKind::Auxiliary,
         _ => NativeClassKind::Unknown,
@@ -649,5 +662,19 @@ mod tests {
             )),
             None
         );
+    }
+
+    #[test]
+    fn thin_extrusion_classes_are_extrusions() {
+        for class in ["moBossThin_c", "moCutThin_c"] {
+            assert_eq!(
+                super::native_object_class(class),
+                super::NativeClassKind::Extrusion
+            );
+            assert_eq!(
+                classify(&feature("Feature", "arbitrary", "Custom", Some(class))),
+                Some(FeatureClass::Extrude)
+            );
+        }
     }
 }

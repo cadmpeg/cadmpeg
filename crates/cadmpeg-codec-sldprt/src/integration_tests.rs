@@ -20,6 +20,7 @@ mod extrude_start_block;
 mod extrude_start_offset;
 mod extrude_to_vertex;
 mod extrusion_block_74;
+mod face_colors;
 mod member_offsets;
 mod mesh_bodies;
 mod native_skeleton;
@@ -67,7 +68,9 @@ use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::closed_cylinder_body;
 use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::sphere_patch_body;
-use crate::test_support::parasolid::triangle_body;
+use crate::test_support::parasolid::{
+    parasolid_with_body, triangle_body, BODY_SCHEMA, PARTITION_DESCRIPTION,
+};
 use crate::test_support::parasolid::triangle_sheet;
 use crate::test_support::pmi::pmi_semantic_payload;
 use crate::test_support::tessellation::sldprt_with_body_and_display_list;
@@ -153,9 +156,7 @@ fn compound_pipeline_aligns_detection_inspection_blocks_cache_directory_and_meta
 fn parasolid_pipeline_composes_closed_open_analytic_freeform_and_degenerate_topology() {
     let cube = cadmpeg_parasolid::xt::encode::write_transmit_stream(
         &cadmpeg_ir::examples::unit_cube().unwrap(),
-        &crate::writer::emitter_profile(
-            cadmpeg_parasolid::xt::encode::SchemaDiscriminant::SchSw33103,
-        ),
+        &crate::writer::emitter_profile(),
     )
     .unwrap();
     let mut cube_source = outer_header();
@@ -557,7 +558,7 @@ fn the_patch_path_names_the_preserved_dialect() {
     let mut edited = result.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,
@@ -631,7 +632,7 @@ fn an_empty_wrapped_stream_gives_up_nothing_and_an_edit_patches() {
     let mut edited = result.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,
@@ -905,14 +906,25 @@ fn components_that_the_assembly_cuts_are_reported_and_not_added() {
     let reported = |bytes: Vec<u8>| {
         let result = decode(bytes);
         let losses = &result.report().losses;
-        losses.iter().any(|loss| loss.code == code.note("").code)
+        let count = losses.iter().filter(|loss| loss.code == code.note("").code);
+        (count.count(), result.ir().geometry.bodies.len())
     };
-    let mut source = synthetic_sldprt();
-    assert!(!reported(source.clone()));
-    source.extend_from_slice(&make_block(
-        0x20,
-        "Contents/Config-0_caBodyPartition_1",
-        b"cut",
-    ));
-    assert!(reported(source));
+    // The first file has no body that decodes, and the second file has one.
+    for (source, bodies) in [
+        (synthetic_sldprt(), 0),
+        (sldprt_with_body(&triangle_body()), 1),
+    ] {
+        assert_eq!(reported(source.clone()), (0, bodies));
+        for (section, payload) in [
+            ("Contents/Config-0_caBodyPartition_1", b"cut".to_vec()),
+            (
+                "Contents/Config-0_caBodyPartition_2",
+                parasolid_with_body(PARTITION_DESCRIPTION, BODY_SCHEMA, &triangle_body()),
+            ),
+        ] {
+            let mut cut = source.clone();
+            cut.extend_from_slice(&make_block(0x20, section, &payload));
+            assert_eq!(reported(cut), (1, bodies), "{section}");
+        }
+    }
 }

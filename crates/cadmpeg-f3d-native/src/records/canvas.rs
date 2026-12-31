@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -8,14 +9,14 @@ use cadmpeg_core::decode::{u64_from_index, View};
 use super::references::DesignClassTag;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, NondegenerateImageBounds, PerpendicularUnitPlaneFrame};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{FinitePoint3, NondegenerateImageBounds, PerpendicularUnitPlaneFrame};
 use serde::{Deserialize, Serialize};
 
 pub mod geometry_layout;
 use geometry_layout::DesignCanvasGeometryLayout;
 
-const DESIGN_CANVAS_LENGTH_TO_MM: f64 = 10.0;
+use crate::records::DESIGN_LENGTH_TO_MILLIMETRE;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DesignCanvasGeometryPayload {
@@ -65,9 +66,9 @@ impl TryFrom<&[u8]> for DesignCanvasGeometryPayload {
             FiniteReal::new(origin_z).ok_or_else(invalid_frame)?,
         ];
         let origin = FinitePoint3::new(Point3::new(
-            origin_x * DESIGN_CANVAS_LENGTH_TO_MM,
-            origin_y * DESIGN_CANVAS_LENGTH_TO_MM,
-            origin_z * DESIGN_CANVAS_LENGTH_TO_MM,
+            origin_x * DESIGN_LENGTH_TO_MILLIMETRE,
+            origin_y * DESIGN_LENGTH_TO_MILLIMETRE,
+            origin_z * DESIGN_LENGTH_TO_MILLIMETRE,
         ))
         .ok_or_else(invalid_frame)?;
         let u_axis = UnitVector3::new(Vector3::from(u_components)).ok_or_else(invalid_frame)?;
@@ -88,18 +89,16 @@ impl DesignCanvasGeometryPayload {
     fn bytes(&self) -> [u8; 77] {
         let mut bytes = [0; 77];
         bytes[..4].copy_from_slice(&self.opacity.to_le_bytes());
-        let mut at = 5;
         let u_axis = self.frame.u_axis();
         let v_axis = self.frame.v_axis();
-        for value in self
-            .origin_centimetres
-            .into_iter()
-            .map(FiniteReal::get)
-            .chain([u_axis.as_raw().x, u_axis.as_raw().y, u_axis.as_raw().z])
-            .chain([v_axis.as_raw().x, v_axis.as_raw().y, v_axis.as_raw().z])
-        {
-            bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
-            at += 8;
+        for (slot, value) in bytes[5..].chunks_exact_mut(8).zip(
+            self.origin_centimetres
+                .into_iter()
+                .map(FiniteReal::get)
+                .chain([u_axis.as_raw().x, u_axis.as_raw().y, u_axis.as_raw().z])
+                .chain([v_axis.as_raw().x, v_axis.as_raw().y, v_axis.as_raw().z]),
+        ) {
+            slot.copy_from_slice(&value.to_le_bytes());
         }
         bytes
     }
@@ -112,6 +111,12 @@ const EPS_CANVAS_BOUNDARY_ORTHOGONAL: f64 = 64.0 * f64::EPSILON;
 pub struct DesignCanvasBounds {
     segments: [[Point2; 2]; 2],
 }
+/// The step from one corner to the next, and its length.
+fn side(from: Point2, to: Point2) -> (Point2, f64) {
+    let step = Point2::new(to.u - from.u, to.v - from.v);
+    (step, step.u.hypot(step.v))
+}
+
 impl TryFrom<[[Point2; 2]; 2]> for DesignCanvasBounds {
     type Error = String;
     fn try_from(segments: [[Point2; 2]; 2]) -> Result<Self, Self::Error> {
@@ -119,16 +124,8 @@ impl TryFrom<[[Point2; 2]; 2]> for DesignCanvasBounds {
             return Err("boundary_segments must contain finite coordinates".into());
         }
         let [[origin_corner, width_corner], [height_corner, opposite_corner]] = segments;
-        let width_delta = Point2::new(
-            width_corner.u - origin_corner.u,
-            width_corner.v - origin_corner.v,
-        );
-        let height_delta = Point2::new(
-            height_corner.u - origin_corner.u,
-            height_corner.v - origin_corner.v,
-        );
-        let width = width_delta.u.hypot(width_delta.v);
-        let height = height_delta.u.hypot(height_delta.v);
+        let (width_delta, width) = side(origin_corner, width_corner);
+        let (height_delta, height) = side(origin_corner, height_corner);
         if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
             return Err("boundary_segments must have finite nonzero image axes".into());
         }
@@ -158,34 +155,38 @@ impl DesignCanvasBounds {
         plane: PerpendicularUnitPlaneFrame,
     ) -> Result<(PerpendicularUnitPlaneFrame, NondegenerateImageBounds), String> {
         let [[origin_corner, width_corner], [height_corner, _]] = self.segments;
-        let width_delta = Point2::new(
-            width_corner.u - origin_corner.u,
-            width_corner.v - origin_corner.v,
-        );
-        let height_delta = Point2::new(
-            height_corner.u - origin_corner.u,
-            height_corner.v - origin_corner.v,
-        );
-        let width = width_delta.u.hypot(width_delta.v);
-        let height = height_delta.u.hypot(height_delta.v);
+        let (width_delta, width) = side(origin_corner, width_corner);
+        let (height_delta, height) = side(origin_corner, height_corner);
         let plane_u = *plane.u_axis().as_raw();
         let plane_v = *plane.v_axis().as_raw();
         let origin = plane
             .origin()
             .get()
-            .translated(plane_u, origin_corner.u * DESIGN_CANVAS_LENGTH_TO_MM)
-            .translated(plane_v, origin_corner.v * DESIGN_CANVAS_LENGTH_TO_MM);
+            .translated(plane_u, origin_corner.u * DESIGN_LENGTH_TO_MILLIMETRE)
+            .translated(plane_v, origin_corner.v * DESIGN_LENGTH_TO_MILLIMETRE);
+        let u_part_a = plane_u.scale(width_delta.u / width);
+        let u_part_b = plane_v.scale(width_delta.v / width);
+        let v_part_a = plane_u.scale(height_delta.u / height);
+        let v_part_b = plane_v.scale(height_delta.v / height);
         let frame = PerpendicularUnitPlaneFrame::new(
             origin,
-            plane_u.scale(width_delta.u / width) + plane_v.scale(width_delta.v / width),
-            plane_u.scale(height_delta.u / height) + plane_v.scale(height_delta.v / height),
+            cadmpeg_ir::math::Vector3::new(
+                u_part_a.x + u_part_b.x,
+                u_part_a.y + u_part_b.y,
+                u_part_a.z + u_part_b.z,
+            ),
+            cadmpeg_ir::math::Vector3::new(
+                v_part_a.x + v_part_b.x,
+                v_part_a.y + v_part_b.y,
+                v_part_a.z + v_part_b.z,
+            ),
         )
         .ok_or("Canvas image frame must be finite and orthonormal")?;
         let bounds = NondegenerateImageBounds::new([
             Point2::new(0.0, 0.0),
             Point2::new(
-                width * DESIGN_CANVAS_LENGTH_TO_MM,
-                height * DESIGN_CANVAS_LENGTH_TO_MM,
+                width * DESIGN_LENGTH_TO_MILLIMETRE,
+                height * DESIGN_LENGTH_TO_MILLIMETRE,
             ),
         ])
         .ok_or("Canvas image dimensions must be finite and positive")?;
@@ -207,7 +208,11 @@ impl TryFrom<[u8; 15]> for DesignCanvasPrologue {
 }
 impl DesignCanvasPrologue {
     pub fn from_layout(layout: DesignCanvasGeometryLayout, bytes: &[u8]) -> Result<Self, String> {
-        let length = layout.offsets().first_boundary - 11;
+        let length = layout
+            .offsets()
+            .first_boundary
+            .checked_sub(11)
+            .ok_or("geometry_prologue offset precedes fixed header")?;
         if bytes.len() != length || !matches!(bytes.last(), Some(0 | 1)) {
             return Err("geometry_prologue must match its layout and visibility Boolean".into());
         }
@@ -232,7 +237,9 @@ impl DesignCanvasPrologue {
         Ok(Self {
             layout,
             first_flag: bytes[first_flag_at] != 0,
-            visible: bytes[length - 1] != 0,
+            visible: bytes
+                .get(length.checked_sub(1).ok_or("geometry_prologue is empty")?)
+                .is_some_and(|&byte| byte != 0),
         })
     }
     pub fn visible(self) -> bool {
@@ -262,8 +269,9 @@ impl DesignCanvasPrologue {
                 bytes
             }
         };
-        let last = bytes.len() - 1;
-        bytes[last] = u8::from(self.visible);
+        if let Some(last) = bytes.last_mut() {
+            *last = u8::from(self.visible);
+        }
         bytes
     }
 }
@@ -304,7 +312,10 @@ impl DesignCanvasGeometry {
         }
         let units = u32::try_from(label.encode_utf16().count())
             .map_err(|_| "label UTF-16 count must fit u32")?;
-        let frame_length = u64_from_index(prologue.layout.offsets().prefix) + 2 * u64::from(units);
+        let frame_length = u64::from(units)
+            .checked_mul(2)
+            .and_then(|len| u64_from_index(prologue.layout.offsets().prefix).checked_add(len))
+            .ok_or("canvas geometry frame length overflows")?;
         byte_offset
             .checked_add(frame_length)
             .and_then(|end| end.checked_add(prologue.layout.paired_len()))
@@ -331,48 +342,67 @@ impl DesignCanvasGeometry {
         self.record_index
     }
     fn frame_length(&self) -> u64 {
-        u64_from_index(self.prologue.layout.offsets().prefix)
-            + 2 * u64_from_index(self.label.encode_utf16().count())
+        let prefix = u64_from_index(self.prologue.layout.offsets().prefix);
+        u64_from_index(self.label.encode_utf16().count())
+            .checked_mul(2)
+            .and_then(|len| prefix.checked_add(len))
+            .unwrap_or(prefix)
     }
     fn paired_byte_offset(&self) -> u64 {
-        self.byte_offset + self.frame_length()
+        self.byte_offset
+            .checked_add(self.frame_length())
+            .unwrap_or(self.byte_offset)
     }
     fn scope_reference_offset(&self) -> u64 {
-        self.byte_offset + u64_from_index(self.prologue.layout.offsets().scope + 1)
+        u64_from_index(self.prologue.layout.offsets().scope)
+            .checked_add(1)
+            .and_then(|delta| self.byte_offset.checked_add(delta))
+            .unwrap_or(self.byte_offset)
     }
     fn visibility_offset(&self) -> u64 {
-        self.byte_offset + u64_from_index(self.prologue.layout.offsets().first_boundary - 1)
+        u64_from_index(self.prologue.layout.offsets().first_boundary)
+            .checked_sub(1)
+            .and_then(|delta| self.byte_offset.checked_add(delta))
+            .unwrap_or(self.byte_offset)
     }
     fn paired_component_reference_offset(&self) -> u64 {
-        self.paired_byte_offset() + 20
+        let base = self.paired_byte_offset();
+        base.checked_add(20).unwrap_or(base)
     }
     fn boundary_coordinate_offsets(&self) -> [u64; 8] {
-        {
-            let offsets = self.prologue.layout.offsets();
-            [
-                offsets.first_boundary,
-                offsets.first_boundary + 8,
-                offsets.first_boundary + 16,
-                offsets.first_boundary + 24,
-                offsets.second_boundary,
-                offsets.second_boundary + 8,
-                offsets.second_boundary + 16,
-                offsets.second_boundary + 24,
-            ]
-            .map(|relative| self.byte_offset + u64_from_index(relative))
-        }
+        let offsets = self.prologue.layout.offsets();
+        let add = |base: usize, extra: usize| {
+            base.checked_add(extra)
+                .map(u64_from_index)
+                .and_then(|delta| self.byte_offset.checked_add(delta))
+                .unwrap_or(self.byte_offset)
+        };
+        [
+            add(offsets.first_boundary, 0),
+            add(offsets.first_boundary, 8),
+            add(offsets.first_boundary, 16),
+            add(offsets.first_boundary, 24),
+            add(offsets.second_boundary, 0),
+            add(offsets.second_boundary, 8),
+            add(offsets.second_boundary, 16),
+            add(offsets.second_boundary, 24),
+        ]
     }
     fn second_boundary_flag_offset(&self) -> u64 {
-        self.byte_offset + u64_from_index(self.prologue.layout.offsets().state)
+        self.byte_offset
+            .checked_add(u64_from_index(self.prologue.layout.offsets().state))
+            .unwrap_or(self.byte_offset)
     }
     fn plane_reference_offset(&self) -> u64 {
         let marker = u64_from_index(self.prologue.layout.offsets().plane);
         let value = if self.prologue.layout == DesignCanvasGeometryLayout::ExpandedPlaneless {
             marker
         } else {
-            marker + 1
+            marker.checked_add(1).unwrap_or(marker)
         };
-        self.byte_offset + value
+        self.byte_offset
+            .checked_add(value)
+            .unwrap_or(self.byte_offset)
     }
     pub fn display_through(&self) -> Option<bool> {
         (self.prologue.layout == DesignCanvasGeometryLayout::Modern)
@@ -386,13 +416,21 @@ impl DesignCanvasGeometry {
             )
     }
     fn component_reference_offset(&self) -> u64 {
-        self.byte_offset + u64_from_index(self.prologue.layout.offsets().component + 1)
+        u64_from_index(self.prologue.layout.offsets().component)
+            .checked_add(1)
+            .and_then(|delta| self.byte_offset.checked_add(delta))
+            .unwrap_or(self.byte_offset)
     }
     fn asset_reference_offset(&self) -> u64 {
-        self.byte_offset + u64_from_index(self.prologue.layout.offsets().asset + 1)
+        u64_from_index(self.prologue.layout.offsets().asset)
+            .checked_add(1)
+            .and_then(|delta| self.byte_offset.checked_add(delta))
+            .unwrap_or(self.byte_offset)
     }
     fn label_offset(&self) -> u64 {
-        self.byte_offset + u64_from_index(self.prologue.layout.offsets().prefix)
+        self.byte_offset
+            .checked_add(u64_from_index(self.prologue.layout.offsets().prefix))
+            .unwrap_or(self.byte_offset)
     }
 }
 
@@ -417,7 +455,10 @@ impl DesignCanvasAsset {
         })
     }
     fn frame_length(&self) -> u64 {
-        CANVAS_IMAGE_ASSET_PREFIX_BYTES + 2 * u64_from_index(self.name.encode_utf16().count())
+        u64_from_index(self.name.encode_utf16().count())
+            .checked_mul(2)
+            .and_then(|len| CANVAS_IMAGE_ASSET_PREFIX_BYTES.checked_add(len))
+            .unwrap_or(CANVAS_IMAGE_ASSET_PREFIX_BYTES)
     }
 }
 
@@ -504,129 +545,102 @@ impl DesignCanvasImage {
         &self.asset.name
     }
     pub fn scope_byte_offset(&self) -> u64 {
-        self.asset_byte_offset() + self.asset.frame_length()
+        let base = self.asset_byte_offset();
+        base.checked_add(self.asset.frame_length()).unwrap_or(base)
     }
     fn asset_byte_offset(&self) -> u64 {
-        self.geometry.paired_byte_offset() + self.geometry.prologue.layout.paired_len()
+        let base = self.geometry.paired_byte_offset();
+        base.checked_add(self.geometry.prologue.layout.paired_len())
+            .unwrap_or(base)
     }
     fn asset_name_offset(&self) -> u64 {
-        self.asset_byte_offset() + CANVAS_IMAGE_ASSET_PREFIX_BYTES
+        let base = self.asset_byte_offset();
+        base.checked_add(CANVAS_IMAGE_ASSET_PREFIX_BYTES)
+            .unwrap_or(base)
     }
     fn geometry_reference_offset(&self) -> u64 {
-        self.scope_byte_offset() + self.scope_form.reference_offset()
+        let base = self.scope_byte_offset();
+        base.checked_add(self.scope_form.reference_offset())
+            .unwrap_or(base)
     }
 }
 
-/// Exact image-plane binding owned by one Design `Canvas` scope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignCanvasImageWire {
-    /// Globally unique deterministic identifier for this native binding.
-    id: String,
-    /// Canvas scope record index.
-    scope_record_index: u32,
-    /// Byte offset of the marked scope reference in the geometry record.
-    scope_reference_offset: u64,
-    /// Dynamic class tag of the primary geometry record.
-    geometry_class_tag: String,
-    /// Geometry record index.
-    geometry_record_index: u32,
-    /// Byte offset of the scope's marked geometry-record reference.
-    geometry_reference_offset: u64,
-    /// Byte offset of the primary geometry record.
-    geometry_byte_offset: u64,
-    /// Fixed geometry prologue immediately following the primary record header.
-    geometry_prologue: NativeBytes<Vec<u8>>,
-    /// Whether the Canvas raster is visible.
-    visible: bool,
-    /// Byte offset of the visibility byte in the geometry prologue.
-    visibility_offset: u64,
-    /// Byte length from the primary geometry header to its paired header.
-    geometry_frame_length: u64,
-    /// Dynamic class tag of the paired geometry record.
-    paired_geometry_class_tag: String,
-    /// Byte offset of the paired geometry record.
-    paired_geometry_byte_offset: u64,
-    /// Byte offset of the paired record's marked component reference.
-    paired_component_reference_offset: u64,
-    /// Two opposite boundary segments in plane-local coordinates.
-    boundary_segments: [[Point2; 2]; 2],
-    /// Byte offsets of the eight boundary-coordinate f64 values.
-    boundary_coordinate_offsets: [u64; 8],
-    second_boundary_flag: bool,
-    second_boundary_flag_offset: u64,
-    /// Design entity suffix of the supporting construction plane.
-    plane_entity_suffix: Option<u32>,
-    /// Byte offset of the construction-plane reference value, or of its null marker.
-    plane_reference_offset: u64,
-    /// Design entity suffix of the component owning the Canvas.
-    component_entity_suffix: u32,
-    /// Byte offset of the marked component reference.
-    component_reference_offset: u64,
-    /// Dynamic class tag of the standalone image-asset record.
-    asset_class_tag: String,
-    /// Image-asset record index.
-    asset_record_index: u32,
-    /// Byte offset of the marked image-asset reference.
-    asset_reference_offset: u64,
-    /// Byte offset of the image-asset record.
-    asset_byte_offset: u64,
-    /// Archive entry basename stored by the image-asset record.
-    asset_name: String,
-    /// Byte offset of the asset name's UTF-16LE code units.
-    asset_name_offset: u64,
-    /// Persistent Canvas label stored after the boundary segments.
-    label: String,
-    /// Byte offset of the label's UTF-16LE code units.
-    label_offset: u64,
-    /// Normalized raster opacity.
-    opacity: f32,
-    /// Image-plane origin in model-space millimeters.
-    origin: Point3,
-    /// Unit direction of increasing image u coordinate.
-    u_axis: Vector3,
-    /// Unit direction of increasing image v coordinate.
-    v_axis: Vector3,
-    /// Uninterpreted fixed geometry payload between the plane reference and scope link.
-    geometry_payload: NativeBytes<Vec<u8>>,
-}
-
-#[derive(Serialize)]
-struct DesignCanvasImageWireRef<'a> {
-    id: &'a str,
-    scope_record_index: u32,
-    scope_reference_offset: u64,
-    geometry_class_tag: &'a str,
-    geometry_record_index: u32,
-    geometry_reference_offset: u64,
-    geometry_byte_offset: u64,
-    geometry_prologue: NativeBytes<Vec<u8>>,
-    visible: bool,
-    visibility_offset: u64,
-    geometry_frame_length: u64,
-    paired_geometry_class_tag: &'a str,
-    paired_geometry_byte_offset: u64,
-    paired_component_reference_offset: u64,
-    boundary_segments: [[Point2; 2]; 2],
-    boundary_coordinate_offsets: [u64; 8],
-    second_boundary_flag: bool,
-    second_boundary_flag_offset: u64,
-    plane_entity_suffix: Option<u32>,
-    plane_reference_offset: u64,
-    component_entity_suffix: u32,
-    component_reference_offset: u64,
-    asset_class_tag: &'a str,
-    asset_record_index: u32,
-    asset_reference_offset: u64,
-    asset_byte_offset: u64,
-    asset_name: &'a str,
-    asset_name_offset: u64,
-    label: &'a str,
-    label_offset: u64,
-    opacity: f32,
-    origin: Point3,
-    u_axis: Vector3,
-    v_axis: Vector3,
-    geometry_payload: NativeBytes<&'a [u8]>,
+crate::wire_forms::wire_forms! {
+    /// Exact image-plane binding owned by one Design `Canvas` scope.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignCanvasImageWire;
+    #[derive(Serialize)]
+    struct DesignCanvasImageWireRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native binding.
+        id: String => &'a str,
+        /// Canvas scope record index.
+        scope_record_index: u32,
+        /// Byte offset of the marked scope reference in the geometry record.
+        scope_reference_offset: u64,
+        /// Dynamic class tag of the primary geometry record.
+        geometry_class_tag: String => &'a str,
+        /// Geometry record index.
+        geometry_record_index: u32,
+        /// Byte offset of the scope's marked geometry-record reference.
+        geometry_reference_offset: u64,
+        /// Byte offset of the primary geometry record.
+        geometry_byte_offset: u64,
+        /// Fixed geometry prologue immediately following the primary record header.
+        geometry_prologue: NativeBytes<Vec<u8>>,
+        /// Whether the Canvas raster is visible.
+        visible: bool,
+        /// Byte offset of the visibility byte in the geometry prologue.
+        visibility_offset: u64,
+        /// Byte length from the primary geometry header to its paired header.
+        geometry_frame_length: u64,
+        /// Dynamic class tag of the paired geometry record.
+        paired_geometry_class_tag: String => &'a str,
+        /// Byte offset of the paired geometry record.
+        paired_geometry_byte_offset: u64,
+        /// Byte offset of the paired record's marked component reference.
+        paired_component_reference_offset: u64,
+        /// Two opposite boundary segments in plane-local coordinates.
+        boundary_segments: [[Point2; 2]; 2],
+        /// Byte offsets of the eight boundary-coordinate f64 values.
+        boundary_coordinate_offsets: [u64; 8],
+        second_boundary_flag: bool,
+        second_boundary_flag_offset: u64,
+        /// Design entity suffix of the supporting construction plane.
+        plane_entity_suffix: Option<u32>,
+        /// Byte offset of the construction-plane reference value, or of its null marker.
+        plane_reference_offset: u64,
+        /// Design entity suffix of the component owning the Canvas.
+        component_entity_suffix: u32,
+        /// Byte offset of the marked component reference.
+        component_reference_offset: u64,
+        /// Dynamic class tag of the standalone image-asset record.
+        asset_class_tag: String => &'a str,
+        /// Image-asset record index.
+        asset_record_index: u32,
+        /// Byte offset of the marked image-asset reference.
+        asset_reference_offset: u64,
+        /// Byte offset of the image-asset record.
+        asset_byte_offset: u64,
+        /// Archive entry basename stored by the image-asset record.
+        asset_name: String => &'a str,
+        /// Byte offset of the asset name's UTF-16LE code units.
+        asset_name_offset: u64,
+        /// Persistent Canvas label stored after the boundary segments.
+        label: String => &'a str,
+        /// Byte offset of the label's UTF-16LE code units.
+        label_offset: u64,
+        /// Normalized raster opacity.
+        opacity: f32,
+        /// Image-plane origin in model-space millimeters.
+        origin: Point3,
+        /// Unit direction of increasing image u coordinate.
+        u_axis: Vector3,
+        /// Unit direction of increasing image v coordinate.
+        v_axis: Vector3,
+        /// Uninterpreted fixed geometry payload between the plane reference and scope link.
+        geometry_payload: NativeBytes<Vec<u8>> => NativeBytes<&'a [u8]>,
+    }
 }
 
 impl Serialize for DesignCanvasImage {
@@ -821,73 +835,6 @@ impl TryFrom<DesignCanvasImageWire> for DesignCanvasImage {
             return Err("boundary_coordinate_offsets must match the Canvas record layout".into());
         }
         Ok(image)
-    }
-}
-
-#[cfg(test)]
-impl From<DesignCanvasImage> for DesignCanvasImageWire {
-    fn from(value: DesignCanvasImage) -> Self {
-        let (opacity, frame) = value.geometry.payload.decoded();
-        let scope_reference_offset = value.geometry.scope_reference_offset();
-        let geometry_record_index = value.geometry.record_index;
-        let geometry_reference_offset = value.geometry_reference_offset();
-        let geometry_byte_offset = value.geometry.byte_offset;
-        let geometry_prologue = value.geometry.prologue.bytes();
-        let visible = value.geometry.prologue.visible();
-        let visibility_offset = value.geometry.visibility_offset();
-        let geometry_frame_length = value.geometry.frame_length();
-        let paired_geometry_byte_offset = value.geometry.paired_byte_offset();
-        let paired_component_reference_offset = value.geometry.paired_component_reference_offset();
-        let boundary_segments = value.geometry.boundary.segments();
-        let boundary_coordinate_offsets = value.geometry.boundary_coordinate_offsets();
-        let second_boundary_flag = value.geometry.second_boundary_flag;
-        let second_boundary_flag_offset = value.geometry.second_boundary_flag_offset();
-        let plane_reference_offset = value.geometry.plane_reference_offset();
-        let component_reference_offset = value.geometry.component_reference_offset();
-        let asset_record_index = value.asset.record_index;
-        let asset_reference_offset = value.geometry.asset_reference_offset();
-        let asset_byte_offset = value.asset_byte_offset();
-        let asset_name_offset = value.asset_name_offset();
-        let label_offset = value.geometry.label_offset();
-        let geometry_payload = value.geometry.payload.bytes().to_vec();
-        let [geometry_class_tag, paired_geometry_class_tag] = value.geometry.class_tags;
-        Self {
-            id: value.id,
-            scope_record_index: value.scope_record_index,
-            scope_reference_offset,
-            geometry_class_tag,
-            geometry_record_index,
-            geometry_reference_offset,
-            geometry_byte_offset,
-            geometry_prologue: (geometry_prologue).into(),
-            visible,
-            visibility_offset,
-            geometry_frame_length,
-            paired_geometry_class_tag,
-            paired_geometry_byte_offset,
-            paired_component_reference_offset,
-            boundary_segments,
-            boundary_coordinate_offsets,
-            second_boundary_flag,
-            second_boundary_flag_offset,
-            plane_entity_suffix: value.plane_entity_suffix,
-            plane_reference_offset,
-            component_entity_suffix: value.component_entity_suffix,
-            component_reference_offset,
-            asset_class_tag: value.asset.class_tag.into(),
-            asset_record_index,
-            asset_reference_offset,
-            asset_byte_offset,
-            asset_name: value.asset.name,
-            asset_name_offset,
-            label: value.geometry.label,
-            label_offset,
-            opacity,
-            origin: frame.origin().get(),
-            u_axis: *frame.u_axis().as_raw(),
-            v_axis: *frame.v_axis().as_raw(),
-            geometry_payload: (geometry_payload).into(),
-        }
     }
 }
 

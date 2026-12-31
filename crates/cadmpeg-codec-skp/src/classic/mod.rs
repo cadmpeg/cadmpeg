@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Classic MFC binary `SketchUp` reader (versions 3 through 20).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod archive;
 mod convert;
 mod objects;
@@ -11,10 +13,12 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
 
+use cadmpeg_ir::assets::image_media_type_from_bytes;
+
 use crate::loss::SkpLossCode;
 use crate::mfc::{read_mfc_utf16_string, MfcStringOutcome};
 use crate::model::SkpModel;
-use crate::thumbnail::{sniff_image_mime, MAX_THUMBNAIL_BYTES};
+use crate::thumbnail::MAX_THUMBNAIL_BYTES;
 
 pub(crate) const VERSION_MAP_MARKER: [u8; 17] = [
     0xFF, 0xFF, 0x00, 0x00, 0x0B, 0x00, b'C', b'V', b'e', b'r', b's', b'i', b'o', b'n', b'M', b'a',
@@ -163,7 +167,18 @@ pub(crate) fn scan_structure<'a>(root: View<'a>, header: &ClassicHeader) -> Clas
     }
 
     let after_cvm = cursor.position();
-    let byte_len = after_cvm.abs_diff(header.version_map_offset);
+    let Some(byte_len) = after_cvm.checked_sub(header.version_map_offset) else {
+        return ClassicStructure {
+            version_map: VersionMapSummary {
+                entry_count: 0,
+                byte_len: 0,
+                terminated: false,
+                capped: false,
+            },
+            thumbnail: ClassicThumbnail::Absent,
+            model_offset: header.version_map_entries_offset,
+        };
+    };
     let version_map = VersionMapSummary {
         entry_count,
         byte_len,
@@ -368,7 +383,7 @@ fn probe_cdib_thumbnail(root: View<'_>, after_cvm: usize) -> (ClassicThumbnail<'
             cursor.position(),
         );
     };
-    let Some(mime) = sniff_image_mime(img_view.window()).or(declared_mime) else {
+    let Some(mime) = image_media_type_from_bytes(img_view.window()).or(declared_mime) else {
         return (
             ClassicThumbnail::Unreadable(
                 "classic CDib preview payload has an unrecognized image format",

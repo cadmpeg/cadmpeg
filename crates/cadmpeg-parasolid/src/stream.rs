@@ -19,6 +19,7 @@
 //!
 //! Description bytes come back as stored. Each host keeps its own text policy,
 //! and [`description_kind`] classifies the bytes without one.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 
@@ -33,6 +34,7 @@ pub struct TransmitHeader<'a> {
     pub schema: Option<SchemaToken<'a>>,
     /// Exclusive byte end of the schema token in the stream.
     pub schema_end: usize,
+    body_offset: usize,
     pub(crate) embedded: bool,
     pub(crate) maximum: Option<u16>,
     pub(crate) user_fields: Option<u32>,
@@ -40,10 +42,8 @@ pub struct TransmitHeader<'a> {
 
 impl TransmitHeader<'_> {
     #[must_use]
-    pub(crate) fn body_offset(self) -> usize {
-        let maximum = if self.maximum.is_some() { 2 } else { 0 };
-        let user_fields = if self.user_fields.is_some() { 4 } else { 0 };
-        self.schema_end + maximum + user_fields
+    pub(crate) const fn body_offset(self) -> usize {
+        self.body_offset
     }
 }
 
@@ -70,7 +70,7 @@ pub fn read(stream: &[u8], form: TransmitForm) -> Option<TransmitHeader<'_>> {
     }
 }
 
-fn read_transmit(stream: &[u8]) -> Option<TransmitHeader<'_>> {
+pub(crate) fn read_transmit_schema(stream: &[u8]) -> Option<(&[u8], SchemaToken<'_>, usize, bool)> {
     stream.starts_with(b"PS").then_some(())?;
     let description_length = usize::try_from(View::u32_be_at(stream, 2)?).ok()?;
     let description_start = 6usize;
@@ -87,6 +87,11 @@ fn read_transmit(stream: &[u8]) -> Option<TransmitHeader<'_>> {
         4 => true,
         _ => return None,
     };
+    Some((description, token, schema_end, embedded))
+}
+
+fn read_transmit(stream: &[u8]) -> Option<TransmitHeader<'_>> {
+    let (description, token, schema_end, embedded) = read_transmit_schema(stream)?;
     let mut at = schema_end;
     let mut maximum = None;
     if embedded {
@@ -94,10 +99,12 @@ fn read_transmit(stream: &[u8]) -> Option<TransmitHeader<'_>> {
         at = at.checked_add(2)?;
     }
     let user_fields = Some(View::u32_be_at(stream, at)?);
+    let body_offset = at.checked_add(4)?;
     Some(TransmitHeader {
         description,
         schema: Some(token),
         schema_end,
+        body_offset,
         embedded,
         maximum,
         user_fields,
@@ -121,6 +128,7 @@ fn read_windowed(stream: &[u8]) -> Option<TransmitHeader<'_>> {
         description,
         schema: Some(token),
         schema_end,
+        body_offset: schema_end,
         embedded: token.value().split('_').count() == 4,
         maximum: None,
         user_fields: None,
@@ -147,6 +155,7 @@ fn read_signature(stream: &[u8]) -> Option<TransmitHeader<'_>> {
         description,
         schema,
         schema_end,
+        body_offset: schema_end,
         embedded: false,
         maximum: None,
         user_fields: None,
@@ -204,6 +213,19 @@ pub fn description_kind(description: &[u8]) -> DescriptionKind {
     }
 }
 
+/// Return the non-transmit file guise named by a Parasolid stream description,
+/// such as `"journal"` or `"schema"`, if any.
+#[must_use]
+pub fn non_transmit_description_guise(description: &[u8]) -> Option<&'static str> {
+    if description.starts_with(b": JOURNAL FILE created ") {
+        Some("journal")
+    } else if description.starts_with(b": SCHEMA FILE created ") {
+        Some("schema")
+    } else {
+        None
+    }
+}
+
 /// The position, among the streams that follow a transmit stream in file order, of the mesh node
 /// sequence whose meshes the MESH records of that stream receive.
 ///
@@ -226,7 +248,8 @@ pub fn mesh_file_after(following: impl IntoIterator<Item = DescriptionKind>) -> 
 #[cfg(test)]
 mod tests {
     use super::{
-        description_kind, holds_no_node, mesh_file_after, read, DescriptionKind, TransmitForm,
+        description_kind, holds_no_node, mesh_file_after, non_transmit_description_guise, read,
+        DescriptionKind, TransmitForm,
     };
     use crate::test_support::transmit::transmit_header_of;
 
@@ -288,6 +311,26 @@ mod tests {
         ] {
             assert_eq!(description_kind(description), expected, "{description:?}");
         }
+    }
+
+    #[test]
+    fn non_transmit_description_guise_matches_journal_and_schema() {
+        assert_eq!(
+            non_transmit_description_guise(b": JOURNAL FILE created by modeller version 1"),
+            Some("journal")
+        );
+        assert_eq!(
+            non_transmit_description_guise(b": SCHEMA FILE created by modeller version 1"),
+            Some("schema")
+        );
+        assert_eq!(
+            non_transmit_description_guise(b": TRANSMIT FILE created by modeller version 1"),
+            None
+        );
+        assert_eq!(
+            non_transmit_description_guise(b": MESH FILE created by modeller version 1"),
+            None
+        );
     }
 
     #[test]

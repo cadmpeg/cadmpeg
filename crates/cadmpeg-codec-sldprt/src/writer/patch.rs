@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::value_unwritable;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
@@ -112,6 +112,14 @@ pub(crate) fn patch(
         &native.feature_input_lanes,
     );
     let scalars = carriers::stating_scalars(&native, &source);
+    let parameter_at = source.parameters.iter().enumerate().rev();
+    let parameter_at = parameter_at
+        .map(|(at, parameter)| (parameter.id.clone(), at))
+        .collect();
+    let node_records = source.nodes.iter().rev();
+    let node_records = node_records
+        .map(|node| (node.id.clone(), node.native_ref.clone()))
+        .collect();
     let mut patcher = Patcher {
         ctx,
         token,
@@ -119,6 +127,8 @@ pub(crate) fn patch(
         stored,
         image,
         source,
+        parameter_at,
+        node_records,
         native,
         lanes,
         scalars,
@@ -220,6 +230,10 @@ pub(super) struct Patcher<'a> {
     stored: &'a CadIr,
     image: &'a RetainedImage<'a>,
     source: DesignRead,
+    /// The place of each parameter of `source`.
+    parameter_at: HashMap<ParameterId, usize>,
+    /// The history record of each node of `source`.
+    node_records: HashMap<FeatureId, String>,
     native: SldprtNative,
     /// The places of each configuration that has a stream of its own, and of
     /// that stream.
@@ -449,7 +463,7 @@ impl Patcher<'_> {
         dropped.retain(|edit| !self.refused.iter().any(|refused| edit.is_part_of(refused)));
         dropped.append(&mut self.refused);
         self.losses.extend(dropped_edits("SLDPRT", &dropped));
-        self.losses.extend(value_unwritable(
+        self.losses.extend(ListedExportLoss::ValueUnwritable.note(
             "SLDPRT",
             "writes the new values of these parameters into the stored history alone: the stored \
              streams hold more than one number under the name of each, or none with its old \

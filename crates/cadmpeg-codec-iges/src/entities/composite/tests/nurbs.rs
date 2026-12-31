@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::entities::composite::bounded_nurbs_for_curve_with_tolerance;
+use crate::entities::composite::bounded_nurbs_for_curve;
 use crate::entities::composite::concatenate_nurbs;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
@@ -131,12 +131,12 @@ fn bounded_analytic_carrier_uses_admitted_source_endpoint_witnesses() {
         ir.geometry.points.extend([
             Point::new(
                 start_id.clone(),
-                cadmpeg_ir::units::FinitePoint3::new(start).expect("a finite position is a point"),
+                cadmpeg_ir::scalar::FinitePoint3::new(start).expect("a finite position is a point"),
                 None,
             ),
             Point::new(
                 end_id.clone(),
-                cadmpeg_ir::units::FinitePoint3::new(declared_end)
+                cadmpeg_ir::scalar::FinitePoint3::new(declared_end)
                     .expect("a finite position is a point"),
                 None,
             ),
@@ -157,21 +157,16 @@ fn bounded_analytic_carrier_uses_admitted_source_endpoint_witnesses() {
             )
         });
 
-        let (carrier, _) =
-            bounded_nurbs_for_curve_with_tolerance(&ir, &curve_id, Some(0.001), decode_ctx, None)
-                .expect("carrier lanes pair")
-                .expect("the source endpoint is inside the declared resolution");
+        let (carrier, _) = bounded_nurbs_for_curve(&ir, &curve_id, Some(0.001), decode_ctx, None)
+            .expect("carrier lanes pair")
+            .expect("the source endpoint is inside the declared resolution");
         assert_eq!(carrier.pole_rows().raw_points().first(), Some(&start));
         assert_eq!(carrier.pole_rows().raw_points().last(), Some(&declared_end));
-        assert!(bounded_nurbs_for_curve_with_tolerance(
-            &ir,
-            &curve_id,
-            Some(0.0001),
-            decode_ctx,
-            None,
-        )
-        .expect("carrier lanes pair")
-        .is_none());
+        assert!(
+            bounded_nurbs_for_curve(&ir, &curve_id, Some(0.0001), decode_ctx, None,)
+                .expect("carrier lanes pair")
+                .is_none()
+        );
     });
 }
 

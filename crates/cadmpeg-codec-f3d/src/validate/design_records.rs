@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of act, configuration, design-intent, timeline, mesh, and body records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::parameter_scopes::act_link_is_document_root;
 use super::{
@@ -106,14 +107,17 @@ pub(super) fn validate_act(
     for root in &native.act_component_links {
         let stream = root.stream();
 
-        root_counts
+        let count = &mut root_counts
             .entry(stream)
             .or_insert((root.id().as_str(), 0))
-            .1 += usize::from(act_link_is_document_root(
-            native,
-            stream,
-            root.references.tracked_entity,
-        ));
+            .1;
+        *count = count
+            .checked_add(usize::from(act_link_is_document_root(
+                native,
+                stream,
+                root.references.tracked_entity,
+            )))
+            .ok_or_else(|| CodecError::malformed("F3D ACT document-root count overflows"))?;
         let unique_record_index = record_indices.insert((stream, root.record_index));
         if !unique_record_index {
             push_constant_finding(
@@ -243,6 +247,9 @@ pub(super) fn validate_design_intent_failures(ctx: &Ctx, findings: &mut Vec<Find
     }
 }
 
+/// Scope order and scope history order are checked only in a document that
+/// holds design intent: a decode that stops before it can store scopes without
+/// the timeline that orders them.
 pub(super) fn validate_feature_timelines(
     ctx: &Ctx,
     findings: &mut Vec<Finding>,
@@ -351,6 +358,9 @@ pub(super) fn validate_feature_timelines(
         }
     }
 
+    if !ctx.holds_design_intent() {
+        return Ok(());
+    }
     let mut scope_positions = HashMap::<&str, u64>::new();
     match crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
         &native.design_parameter_scopes,
@@ -366,7 +376,7 @@ pub(super) fn validate_feature_timelines(
                 scope_positions.insert(scope.id.as_str(), *position);
             }
         }
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(_) => {
             let entity = native
                 .design_parameter_scopes
@@ -381,9 +391,6 @@ pub(super) fn validate_feature_timelines(
         }
     }
 
-    if !ctx.holds_design_intent() {
-        return Ok(());
-    }
     let scope_history = crate::history::scope_graph::ScopeHistoryGraph::new(
         &native.design_parameter_scopes,
         &native.design_body_bindings,
@@ -427,13 +434,15 @@ pub(super) fn validate_feature_timelines(
                     );
                 }
             }
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => push_constant_finding(
-                findings,
-                Check::NativeLinks,
-                "Fusion Design scope history-state dependency is cyclic",
-                Some(scope.id.clone()),
-            ),
+            Err(error) => return Err(error),
+            Ok(crate::history::scope_graph::ScopeHistoryPredecessor::Cyclic) => {
+                push_constant_finding(
+                    findings,
+                    Check::NativeLinks,
+                    "Fusion Design scope history-state dependency is cyclic",
+                    Some(scope.id.clone()),
+                );
+            }
             Ok(
                 crate::history::scope_graph::ScopeHistoryPredecessor::None
                 | crate::history::scope_graph::ScopeHistoryPredecessor::Ambiguous,
@@ -652,14 +661,13 @@ pub(super) fn validate_body_bindings(
                         key.source_brep.is_none()
                     }
             });
-            match crate::brep::resolve_map_selector(
+            crate::brep::resolve_map_selector(
                 source_keys,
                 binding.asm_body_key,
                 binding.selector_ordinal,
-            ) {
-                Ok(resolved) => resolved == Some(body),
-                Err(two) => two.first == body,
-            }
+            )
+            .map(|found| found.value)
+                == Some(body)
         } else {
             true
         };

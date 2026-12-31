@@ -93,7 +93,10 @@ fn rosters_preserve_logical_order_across_reordered_extents() {
             &crate::legacy_entity::restatement::DesignSource::new(ctx, &bytes, &[], None)?,
             &sources,
             &[],
-            &crate::families::consolidated::records::EdgeBlockCache::default(),
+            (
+                &crate::families::consolidated::records::EdgeBlockCache::default(),
+                None,
+            ),
             &mut crate::nurbs::LaneRefusals::new(),
         )
     })

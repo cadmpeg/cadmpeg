@@ -519,3 +519,26 @@ fn rounding_at_preserves_nan_ignoring_max_semantics() {
         (64.0 * f64::EPSILON * 20.0).to_bits()
     );
 }
+
+#[test]
+fn a_surface_foot_handles_max_width_residuals_and_partials() {
+    let max = f64::MAX;
+    let domain = ParameterInterval::new([-1.0, 1.0]).unwrap();
+    let cfg = search([FootAxis::Within(domain), FootAxis::Within(domain)]);
+    let target = Point3::new(-max / 3.0, -max / 3.0, 0.0);
+    let seed = [real(0.9), real(0.9)];
+    let foot = surface_foot(&cfg, target, seed, |[u, v], _| {
+        let point = Point3::new(max * u.get(), max * v.get(), 0.0);
+        let du = FiniteVector3::new(Vector3::new(max, 0.0, 0.0)).unwrap();
+        let dv = FiniteVector3::new(Vector3::new(0.0, max, 0.0)).unwrap();
+        Ok::<_, Infallible>(Some(FootJet {
+            partials: Some([du, dv]),
+            ..FootJet::new(FinitePoint3::new(point).unwrap())
+        }))
+    })
+    .unwrap()
+    .unwrap();
+    assert!(foot.settled, "{foot:?}");
+    assert!((foot.parameters[0].get() + 1.0 / 3.0).abs() < 1.0e-12);
+    assert!((foot.parameters[1].get() + 1.0 / 3.0).abs() < 1.0e-12);
+}

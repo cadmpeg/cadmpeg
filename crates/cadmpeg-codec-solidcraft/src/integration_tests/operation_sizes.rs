@@ -250,3 +250,37 @@ fn a_taper_is_the_draft_of_the_extrude_and_survives_a_write() {
         literal("round")
     );
 }
+
+#[test]
+fn unknown_operation_word_is_not_read_as_new_body() {
+    let document = block_with(
+        &json!([]),
+        &[
+            json!({"id": 2, "name": "Other", "suppressed": false, "type": "box",
+            "corner": [0, 0, 0], "length": "10", "width": "10", "height": "10",
+            "operation": "new_component"}),
+        ],
+    );
+    let result = cadmpeg_ir::codec::Codec::decode(
+        &crate::SolidcraftCodec,
+        &mut std::io::Cursor::new(serde_json::to_vec(&document).unwrap()),
+        &cadmpeg_ir::codec::DecodeOptions::default(),
+    )
+    .unwrap();
+    let op = cadmpeg_core::serde_erase::json::to_value(
+        &result.ir().design.features[1].definition.operation,
+    )
+    .unwrap();
+    assert_ne!(
+        op["value"]["output"]["boolean"],
+        json!({"kind": "new_body"}),
+        "{op}"
+    );
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == crate::loss::SolidcraftLossCode::NativeValueOmitted.kind()
+        }),
+        "{:?}",
+        result.report().losses
+    );
+}

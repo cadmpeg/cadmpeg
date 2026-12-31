@@ -29,8 +29,10 @@ use crate::resolved_features::lofts::LoftOperands;
 use crate::resolved_features::sweeps::SweepOperands;
 use crate::resolved_features::terminations::CombineSelection;
 
+mod body_identifiers;
 mod body_moves;
 mod class_operations;
+mod composite_curves;
 mod deformations;
 mod deleted_faces;
 mod drafts;
@@ -38,10 +40,18 @@ mod extensions;
 mod fillet_sizes;
 mod flexes;
 mod helix;
+mod members;
+mod molds;
 mod patches;
 mod projected_curves;
+mod replaced_faces;
+mod ribs;
+mod ruled;
 mod sized_edges;
 mod split_lines;
+mod surface_cuts;
+mod surfaces;
+mod sweep_edges;
 mod sweep_paths;
 mod thin_cuts;
 mod thread_ends;
@@ -339,7 +349,7 @@ fn draft_faces_keep_their_native_paths_without_duplicate_picks() {
     use crate::resolved_features::drafts::{DraftAnchor, DraftOperands};
     use cadmpeg_ir::design::names::NativeNameValue;
     use cadmpeg_ir::math::Vector3;
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
 
     let ir = part_with_history(
         br#"<Keywords Name="Part"><Feature Name="Draft1" id="9"/></Keywords>"#,
@@ -651,14 +661,24 @@ fn a_rib_takes_the_one_sketch_it_owns() {
     let (ir, read) = super::state_zero::read_fixture_for(ir);
     let native = crate::test_support::native::sldprt_native(&ir);
     let objects = objects(&native.feature_histories, &native.feature_input_lanes);
-    let (timeline, _, _) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let (timeline, _, typed) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
     let Operation::Sketch(sketch) = &timeline_feature(&timeline, "Sketch1").definition.operation
     else {
         panic!("expected sketch")
     };
-    let Operation::Rib(rib) = &timeline_feature(&timeline, "Rib1").definition.operation else {
+    let rib_feature = timeline_feature(&timeline, "Rib1");
+    let Operation::Rib(rib) = &rib_feature.definition.operation else {
         panic!("expected rib")
     };
+    assert!(
+        typed
+            .inferred
+            .iter()
+            .any(|(id, field)| id == &rib_feature.id
+                && *field == "definition.operation.value.boolean"),
+        "{:?}",
+        typed.inferred
+    );
     let Picks::Named(picks) = &rib.profile.picks else {
         panic!("expected a pick")
     };
@@ -965,6 +985,7 @@ fn sketched(
         sections: Ok(vec![Ok(sketch.to_owned()); sections]),
         guides,
         short_form,
+        guide_short_form: false,
     }
 }
 
@@ -995,6 +1016,14 @@ fn a_loft_of_three_sections_states_their_assumed_order() {
             assert_eq!(
                 note.message,
                 format!("{} takes its 3 sections in stored order.", feature.id)
+            );
+            assert!(
+                typed.operations.iter().any(|note| {
+                    note.code == SldprtLossCode::DesignOperandUnread.kind()
+                        && note.message.contains("the spine of a loft")
+                }),
+                "{:#?}",
+                typed.operations
             );
         },
     );
@@ -1028,6 +1057,7 @@ fn a_section_that_names_no_sketch_stays_unread_beside_the_others() {
                     sections: Ok(vec![Ok(sketch.to_owned()), record]),
                     guides: Ok(vec![None]),
                     short_form: false,
+                    guide_short_form: false,
                 }
             },
             |loft, feature, typed| {
@@ -1288,11 +1318,7 @@ fn a_rib_with_no_body_before_it_makes_the_body() {
         let (timeline, _, typed) = super::typed_timeline(&ir, &native);
         let feature = timeline_feature(&timeline, "Rib1");
         let marks = typed.inferred.iter().filter(|(id, _)| *id == feature.id);
-        let assumed: &[&str] = if joins {
-            &[]
-        } else {
-            &["definition.operation.value.boolean"]
-        };
+        let assumed: &[&str] = &["definition.operation.value.boolean"];
         assert_eq!(marks.map(|(_, field)| *field).collect::<Vec<_>>(), assumed);
         let Operation::Rib(rib) = &feature.definition.operation else {
             panic!("expected rib")

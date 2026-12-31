@@ -2,7 +2,6 @@
 //! Hole forms, center selections, and extent projection.
 
 use crate::design::{ParameterValue, ReadParameter};
-use crate::feature::hole;
 use crate::feature::operation::{operands::Hole, Operation};
 use crate::feature::tests::{
     neutral_parameter, raw_parameter, reference, reference_list, segment, test_feature,
@@ -360,9 +359,24 @@ fn sketch_centers_become_placements_drilled_against_the_sketch_normal() {
 }
 
 #[test]
+fn simple_through_all_hole_ignores_unused_depth_and_head_parameters() {
+    let hole = HoleFixture::new(0, 11, 5)
+        .project(&[(2, 0), (3, 0), (4, 0), (5, 0)])
+        .expect("simple through-all hole should ignore unused depth and head slots");
+    assert!(matches!(
+        hole.head,
+        crate::feature::operation::operands::HoleHead::Simple
+    ));
+    assert!(matches!(
+        hole.end,
+        crate::feature::operation::operands::HoleEnd::ThroughAll
+    ));
+}
+
+#[test]
 fn hole_inventory_reads_only_referenced_selection_records() {
     let slot = 7;
-    let type_id = hole::CENTERS_TYPE;
+    let type_id = crate::pmdc::class_offsets::CENTERS_TYPE;
     let mut bytes = content(0);
     bytes.extend(reference_list_bytes(&[81]));
     for selected in [false, true] {
@@ -456,6 +470,6 @@ fn center_property(items: PmDcReferenceList) -> PmDcFeatureProperty {
         },
     );
     property.identity.type_id =
-        crate::record_identity::RecordTypeId::from_bytes(hole::CENTERS_TYPE);
+        crate::record_identity::RecordTypeId::from_bytes(crate::pmdc::class_offsets::CENTERS_TYPE);
     property
 }

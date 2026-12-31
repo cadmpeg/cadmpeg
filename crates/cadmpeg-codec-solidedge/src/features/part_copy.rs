@@ -8,10 +8,9 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, Link, StoredOrigin};
-use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::refs::EntityRef;
-use cadmpeg_ir::design::selection::{Anchor, DefinitionRef, PickTarget, Picked, Selection};
+use cadmpeg_ir::design::selection::DefinitionRef;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Vector3;
@@ -21,6 +20,7 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::assembly::{SiteDocuments, SITE_CLASSES};
 use crate::body_records::BodyRecords;
+use crate::construction_features::{result_body_option, RESULT_BODY};
 use crate::container::DocStreams;
 use crate::extents::slot;
 use crate::feature_list::{
@@ -31,7 +31,6 @@ use crate::psm::{Cluster, TypeTable};
 use crate::slots::double_object;
 
 const FUNCTION: &str = "JMPartCopyFunction";
-const RESULT_BODY: &str = "result_body";
 
 enum Mirror {
     Absent,
@@ -100,8 +99,13 @@ pub(super) fn project<'a>(
         let Some((object, end, source)) = source_and_object else {
             apply(
                 &mut ir.design.features[index],
-                Err((SolidEdgeLossCode::FeatureKindUnknown,
-                    "part-copy first source slot does not name a readable CLSID_JMPartReference; the operation stays native".to_owned())),
+                Err((
+                    SolidEdgeLossCode::FeatureKindUnknown,
+                    format!(
+                        "part-copy feature object {:#x}: first source slot does not name a readable CLSID_JMPartReference; the operation stays native",
+                        entry.object
+                    ),
+                )),
                 losses,
             );
             continue;
@@ -232,25 +236,7 @@ pub(crate) fn state_bodies(
         if unchanged && results.is_some() {
             *bodies = results;
         }
-        let picks = saved
-            .iter()
-            .map(|body| Picked {
-                native: Some(NativeName {
-                    codec: cadmpeg_ir::codec_id!("solidedge"),
-                    value: NativeNameValue::Integers(vec![i64::from(*body)]),
-                }),
-                resolved: keys
-                    .get(body)
-                    .map(|body| vec![EntityRef::Body(body.clone())]),
-                ..Picked::new(PickTarget::Native { within: None })
-            })
-            .collect();
-        if let (Some(name), Ok(selection)) = (
-            CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), RESULT_BODY),
-            Selection::named(Anchor::Current, picks),
-        ) {
-            native_options.insert(name, NativeOption::Selection(selection));
-        }
+        native_options.extend(result_body_option(&saved, keys));
     }
 }
 

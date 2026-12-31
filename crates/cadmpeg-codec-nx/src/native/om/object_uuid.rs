@@ -4,7 +4,7 @@
 use crate::container::Container;
 use cadmpeg_core::nonempty::NonEmpty;
 use cadmpeg_core::CodecError;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 
 /// Canonical UUID text spanning one or more contiguous bounded OM records.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,13 +34,12 @@ fn serialize_records<S: Serializer>(
     serializer.collect_seq(records.iter())
 }
 
-fn deserialize_records<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<NonEmpty<String>, D::Error> {
-    NonEmpty::from_admitted_vec(Vec::<String>::deserialize(deserializer)?).ok_or_else(|| {
-        serde::de::Error::custom("records must contain at least one intersected record")
-    })
-}
+cadmpeg_core::validated_field!(
+    deserialize_records,
+    Vec<String> => NonEmpty<String>,
+    NonEmpty::from_admitted_vec,
+    "records must contain at least one intersected record"
+);
 
 /// Decode canonical UUID frames across the contiguous storage of ID-bounded
 /// OM records. A value retains every physical record intersected by its frame.
@@ -61,9 +60,14 @@ pub(in crate::native) fn object_uuid_values(
         let Some(last) = records.last() else {
             continue;
         };
-        if records.windows(2).any(|window| {
-            window[0].offset.checked_add(window[0].bytes.len()) != Some(window[1].offset)
-        }) {
+        if !crate::native::features::surface_allocation::check_byte_adjacent(records.iter().map(
+            |record| {
+                Ok::<_, ()>((
+                    cadmpeg_core::decode::u64_from_index(record.offset),
+                    cadmpeg_core::decode::u64_from_index(record.bytes.len()),
+                ))
+            },
+        )) {
             continue;
         }
         let Some(end) = last.offset.checked_add(last.bytes.len()) else {
@@ -91,13 +95,21 @@ pub(in crate::native) fn object_uuid_values(
                 continue;
             };
 
+            let start = records.partition_point(|record| {
+                record
+                    .offset
+                    .checked_add(record.bytes.len())
+                    .is_some_and(|record_end| record_end <= value.offset)
+            });
             let mut record_ids = Vec::new();
-            for (record_ordinal, record) in records.iter().enumerate() {
-                if record.offset >= frame_end
-                    || record
-                        .offset
-                        .checked_add(record.bytes.len())
-                        .is_none_or(|record_end| value.offset >= record_end)
+            for (record_ordinal, record) in records.iter().enumerate().skip(start) {
+                if record.offset >= frame_end {
+                    break;
+                }
+                if record
+                    .offset
+                    .checked_add(record.bytes.len())
+                    .is_none_or(|record_end| value.offset >= record_end)
                 {
                     continue;
                 }
@@ -109,8 +121,7 @@ pub(in crate::native) fn object_uuid_values(
             let Some(records) = NonEmpty::from_admitted_vec(record_ids) else {
                 continue;
             };
-            let Some(source_offset) =
-                entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(value.offset))
+            let Some(source_offset) = crate::om::checked_relocate(entry_offset, value.offset)
             else {
                 continue;
             };

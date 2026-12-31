@@ -6,6 +6,7 @@
 //! declaration, skips `<!ELEMENT>`, `<!ATTLIST>` and `<!NOTATION>`, and
 //! fetches no external subset. The session gives it a resolver that
 //! expands every external entity to empty text.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::bytes::find_from;
 use std::collections::{BTreeSet, HashSet};
@@ -56,8 +57,10 @@ enum Use {
 impl Use {
     const ALL: [Self; 2] = [Self::Text, Self::Attribute];
 
-    fn index(self, entity: usize) -> usize {
-        entity * Self::ALL.len() + usize::from(matches!(self, Self::Attribute))
+    fn index(self, entity: usize) -> Option<usize> {
+        entity
+            .checked_mul(Self::ALL.len())?
+            .checked_add(usize::from(matches!(self, Self::Attribute)))
     }
 }
 
@@ -96,9 +99,9 @@ fn locate(bytes: &[u8]) -> Option<usize> {
         at = spaces(bytes, at);
         let tail = bytes.get(at..)?;
         if tail.starts_with(b"<!--") {
-            at = find_from(bytes, b"-->", at + 4)? + 3;
+            at = find_from(bytes, b"-->", at.checked_add(4)?)?.checked_add(3)?;
         } else if tail.starts_with(b"<?") {
-            at = find_from(bytes, b"?>", at + 2)? + 2;
+            at = find_from(bytes, b"?>", at.checked_add(2)?)?.checked_add(2)?;
         } else if tail.starts_with(b"<!DOCTYPE") {
             return Some(at);
         } else {
@@ -118,7 +121,7 @@ fn declaration_end(bytes: &[u8], at: usize) -> Option<usize> {
                 .get(index..)
                 .is_some_and(|tail| tail.starts_with(b"?>")) =>
             {
-                return Some(index + 2)
+                return index.checked_add(2)
             }
             None => {}
         }
@@ -132,7 +135,10 @@ fn is_xml_space(byte: u8) -> bool {
 
 fn advance_while(bytes: &[u8], mut at: usize, keep: impl Fn(u8) -> bool) -> usize {
     while bytes.get(at).copied().is_some_and(&keep) {
-        at += 1;
+        let Some(next) = at.checked_add(1) else {
+            break;
+        };
+        at = next;
     }
     at
 }
@@ -153,12 +159,17 @@ fn literal_end(bytes: &[u8], at: usize) -> Result<usize, &'static str> {
         .get(at)
         .filter(|byte| matches!(byte, b'"' | b'\''))
         .ok_or("a DOCTYPE literal has no quote")?;
+    let after_open = at.checked_add(1).ok_or(MISSING)?;
     let close = bytes
+        .get(after_open..)
+        .ok_or(MISSING)?
         .iter()
-        .skip(at + 1)
         .position(|&byte| byte == quote)
         .ok_or(MISSING)?;
-    Ok(at + 1 + close + 1)
+    after_open
+        .checked_add(close)
+        .and_then(|end| end.checked_add(1))
+        .ok_or(MISSING)
 }
 
 fn external_id_end(bytes: &[u8], at: usize) -> Result<usize, &'static str> {
@@ -167,7 +178,10 @@ fn external_id_end(bytes: &[u8], at: usize) -> Result<usize, &'static str> {
     if !public && !tail.starts_with(b"SYSTEM") {
         return Err("a DOCTYPE external identifier is neither SYSTEM nor PUBLIC");
     }
-    let mut end = literal_end(bytes, spaces(bytes, at + 6))?;
+    let after_keyword = at
+        .checked_add(6)
+        .ok_or("a DOCTYPE external identifier does not close")?;
+    let mut end = literal_end(bytes, spaces(bytes, after_keyword))?;
     if public {
         end = literal_end(bytes, spaces(bytes, end))?;
     }
@@ -183,7 +197,7 @@ fn walk<'text>(
 ) -> Result<(usize, Unread), &'static str> {
     const OPEN: &str = "the DOCTYPE does not close";
     let mut unread = Unread::default();
-    let mut at = spaces(bytes, start + b"<!DOCTYPE".len());
+    let mut at = spaces(bytes, start.checked_add(b"<!DOCTYPE".len()).ok_or(OPEN)?);
     at = spaces(bytes, name_end(bytes, at));
     if bytes
         .get(at..)
@@ -193,8 +207,8 @@ fn walk<'text>(
         at = spaces(bytes, external_id_end(bytes, at)?);
     }
     match bytes.get(at) {
-        Some(b'>') => return Ok((at + 1, unread)),
-        Some(b'[') => at += 1,
+        Some(b'>') => return Ok((at.checked_add(1).ok_or(OPEN)?, unread)),
+        Some(b'[') => at = at.checked_add(1).ok_or(OPEN)?,
         _ => return Err("the DOCTYPE has no internal subset or end"),
     }
     loop {
@@ -204,9 +218,9 @@ fn walk<'text>(
             .filter(|tail| !tail.is_empty())
             .ok_or(OPEN)?;
         if tail.starts_with(b"<!ENTITY") {
-            at = spaces(bytes, at + b"<!ENTITY".len());
+            at = spaces(bytes, at.checked_add(b"<!ENTITY".len()).ok_or(OPEN)?);
             if bytes.get(at) == Some(&b'%') {
-                at = spaces(bytes, at + 1);
+                at = spaces(bytes, at.checked_add(1).ok_or(OPEN)?);
             }
             let name_start = at;
             at = name_end(bytes, at);
@@ -217,7 +231,7 @@ fn walk<'text>(
             at = spaces(bytes, at);
             let value = if matches!(bytes.get(at), Some(b'"' | b'\'')) {
                 let end = literal_end(bytes, at)?;
-                let value = at + 1..end - 1;
+                let value = at.checked_add(1).ok_or(OPEN)?..end.checked_sub(1).ok_or(OPEN)?;
                 at = end;
                 Some(value)
             } else {
@@ -226,7 +240,10 @@ fn walk<'text>(
                     .get(at..)
                     .is_some_and(|tail| tail.starts_with(b"NDATA"))
                 {
-                    at = name_end(bytes, spaces(bytes, at + b"NDATA".len()));
+                    at = name_end(
+                        bytes,
+                        spaces(bytes, at.checked_add(b"NDATA".len()).ok_or(OPEN)?),
+                    );
                 }
                 None
             };
@@ -235,17 +252,23 @@ fn walk<'text>(
             if bytes.get(at) != Some(&b'>') {
                 return Err("an entity declaration does not close");
             }
-            at += 1;
+            at = at.checked_add(1).ok_or(OPEN)?;
         } else if tail.starts_with(b"<!--") {
-            at = find_from(bytes, b"-->", at + 4).ok_or(OPEN)? + 3;
+            at = find_from(bytes, b"-->", at.checked_add(4).ok_or(OPEN)?)
+                .ok_or(OPEN)?
+                .checked_add(3)
+                .ok_or(OPEN)?;
         } else if tail.starts_with(b"<?") {
-            at = find_from(bytes, b"?>", at + 2).ok_or(OPEN)? + 2;
+            at = find_from(bytes, b"?>", at.checked_add(2).ok_or(OPEN)?)
+                .ok_or(OPEN)?
+                .checked_add(2)
+                .ok_or(OPEN)?;
         } else if tail.starts_with(b"]") {
-            at = spaces(bytes, at + 1);
+            at = spaces(bytes, at.checked_add(1).ok_or(OPEN)?);
             if bytes.get(at) != Some(&b'>') {
                 return Err("the DOCTYPE's internal subset does not close");
             }
-            return Ok((at + 1, unread));
+            return Ok((at.checked_add(1).ok_or(OPEN)?, unread));
         } else if [&b"<!ELEMENT"[..], b"<!ATTLIST", b"<!NOTATION"]
             .iter()
             .any(|keyword| tail.starts_with(keyword))
@@ -258,7 +281,7 @@ fn walk<'text>(
             {
                 unread.attribute_defaults = true;
             }
-            at = close + 1;
+            at = close.checked_add(1).ok_or(OPEN)?;
         } else {
             return Err("the DOCTYPE's internal subset holds an unknown declaration");
         }
@@ -309,7 +332,7 @@ pub(super) fn retry_insertion(text: &str) -> Option<RetryInsertion> {
         })
     } else {
         Some(RetryInsertion {
-            at: end - 1,
+            at: end.checked_sub(1)?,
             new_subset: true,
         })
     }
@@ -332,7 +355,7 @@ impl RetryInsertion {
         }
         let bracket = if self.new_subset { " []".len() } else { 0 };
         let inserted = names.iter().try_fold(bracket, |size, name| {
-            size.checked_add(OPEN.len() + CLOSE.len())?
+            size.checked_add(OPEN.len().checked_add(CLOSE.len())?)?
                 .checked_add(name.len())
         })?;
         let mut text = String::with_capacity(source.len().checked_add(inserted)?);
@@ -376,21 +399,38 @@ impl<'text> Doctype<'text> {
             return Ok(None);
         };
         let mut entities = 0_usize;
-        let (end, unread) = walk(bytes, start, |_| entities += 1)
-            .map_err(|reason| Stop::Malformed(reason.to_owned()))?;
+        let mut entity_overflow = false;
+        let (end, unread) = walk(bytes, start, |_| match entities.checked_add(1) {
+            Some(next) => entities = next,
+            None => entity_overflow = true,
+        })
+        .map_err(|reason| Stop::Malformed(reason.to_owned()))?;
+        if entity_overflow {
+            return Err(Stop::Unbounded);
+        }
         let references =
             memchr::memchr_iter(b'&', bytes.get(start..end).unwrap_or_default()).count();
-        let per_entity = size_of::<Declared<'_>>()
-            + size_of::<usize>()
-            + size_of::<Roots>()
-            + Use::ALL.len() * (size_of::<Plan>() + size_of::<(usize, usize)>());
+        let plan_pair_bytes = u64_from_index(size_of::<Plan>())
+            .checked_add(u64_from_index(size_of::<(usize, usize)>()))
+            .ok_or(Stop::Unbounded)?;
+        let per_entity = [
+            size_of::<Declared<'_>>(),
+            size_of::<usize>(),
+            size_of::<Roots>(),
+        ]
+        .into_iter()
+        .try_fold(0_u64, |sum, size| sum.checked_add(u64_from_index(size)))
+        .and_then(|sum| {
+            let per_use = u64_from_index(Use::ALL.len()).checked_mul(plan_pair_bytes)?;
+            sum.checked_add(per_use)
+        })
+        .ok_or(Stop::Unbounded)?;
         let analysis = u64_from_index(entities)
-            .checked_mul(u64_from_index(per_entity))
+            .checked_mul(per_entity)
             .and_then(|bytes| {
-                bytes.checked_add(
-                    u64_from_index(references)
-                        .checked_mul(u64_from_index(Use::ALL.len() * size_of::<usize>()))?,
-                )
+                let ref_bytes = u64_from_index(Use::ALL.len())
+                    .checked_mul(u64_from_index(size_of::<usize>()))?;
+                bytes.checked_add(u64_from_index(references).checked_mul(ref_bytes)?)
             })
             .ok_or(Stop::Unbounded)?;
         admit(analysis).map_err(Stop::Refused)?;
@@ -426,15 +466,21 @@ impl<'text> Doctype<'text> {
             .and_then(|at| self.names.get(at).copied())
     }
 
-    pub(super) fn refer(&mut self, name: &[u8], in_text: bool) {
-        if let Some(index) = self.find(name) {
-            let roots = &mut self.roots[index];
-            if in_text {
-                roots.text += 1;
-            } else {
-                roots.value += 1;
-            }
-        }
+    pub(super) fn refer(&mut self, name: &[u8], in_text: bool) -> bool {
+        let Some(index) = self.find(name) else {
+            return true;
+        };
+        let roots = &mut self.roots[index];
+        let count = if in_text {
+            &mut roots.text
+        } else {
+            &mut roots.value
+        };
+        let Some(next) = count.checked_add(1) else {
+            return false;
+        };
+        *count = next;
+        true
     }
 
     pub(super) fn expand<E>(
@@ -447,8 +493,16 @@ impl<'text> Doctype<'text> {
         let bytes = text.as_bytes();
         let capacity =
             memchr::memchr_iter(b'&', bytes.get(self.range.clone()).unwrap_or_default()).count();
-        let mut references = Vec::with_capacity(capacity * Use::ALL.len());
-        let plan_count = self.declared.len() * Use::ALL.len();
+        let mut references = Vec::with_capacity(
+            capacity
+                .checked_mul(Use::ALL.len())
+                .ok_or(Stop::Unbounded)?,
+        );
+        let plan_count = self
+            .declared
+            .len()
+            .checked_mul(Use::ALL.len())
+            .ok_or(Stop::Unbounded)?;
         let mut plans = Vec::with_capacity(plan_count);
         for entity in &self.declared {
             for usage in Use::ALL {
@@ -461,9 +515,14 @@ impl<'text> Doctype<'text> {
                 if let Some(value) = &entity.value {
                     bytes_held = u64_from_index(value.len());
                     let mut refer = |name, usage: Use| {
-                        if let Some(index) = self.find(name) {
-                            references.push(usage.index(index));
-                        }
+                        let Some(index) = self.find(name) else {
+                            return true;
+                        };
+                        let Some(slot) = usage.index(index) else {
+                            return false;
+                        };
+                        references.push(slot);
+                        true
                     };
                     match usage {
                         Use::Text => {
@@ -480,16 +539,17 @@ impl<'text> Doctype<'text> {
                                 &mut admit_prefix,
                                 |name, in_text| {
                                     let usage = if in_text { Use::Text } else { Use::Attribute };
-                                    refer(name, usage);
+                                    refer(name, usage)
                                 },
-                            )
-                            .map_err(Stop::Refused)?;
+                            )?;
                         }
                         Use::Attribute => {
                             for at in value.clone() {
                                 check().map_err(Stop::Refused)?;
                                 if let Some(name) = reference(&bytes[at..value.end]) {
-                                    refer(name, Use::Attribute);
+                                    if !refer(name, Use::Attribute) {
+                                        return Err(Stop::Unbounded);
+                                    }
                                 }
                             }
                         }
@@ -501,7 +561,7 @@ impl<'text> Doctype<'text> {
                     bytes: bytes_held,
                     nested: 0,
                     levels: 1,
-                    depth: counts.depth.max(2) - 2,
+                    depth: counts.depth.max(2).abs_diff(2),
                     external: u64::from(entity.value.is_none()),
                     visit: Visit::New,
                 });
@@ -591,17 +651,18 @@ impl<'text> Doctype<'text> {
             let (_, last) = plans[entity].references;
             if *next < last {
                 let target = references[*next];
-                *next += 1;
+                *next = next.checked_add(1).ok_or(Stop::Unbounded)?;
                 match plans[target].visit {
                     Visit::New => {
                         plans[target].visit = Visit::Open;
                         stack.push((target, plans[target].references.0));
                     }
                     Visit::Open => {
+                        let decl = target.checked_div(Use::ALL.len()).ok_or(Stop::Unbounded)?;
                         return Err(Stop::Malformed(format!(
                             "entity {:?} refers to itself",
-                            String::from_utf8_lossy(self.declared[target / Use::ALL.len()].name)
-                        )))
+                            String::from_utf8_lossy(self.declared[decl].name)
+                        )));
                     }
                     Visit::Done => {}
                 }
@@ -610,9 +671,10 @@ impl<'text> Doctype<'text> {
             stack.pop();
             let mut plan = plans[entity];
             if !plan.counts.balanced {
+                let decl = entity.checked_div(Use::ALL.len()).ok_or(Stop::Unbounded)?;
                 return Err(Stop::Malformed(format!(
                     "entity {:?} expands to content that does not nest",
-                    String::from_utf8_lossy(self.declared[entity / Use::ALL.len()].name)
+                    String::from_utf8_lossy(self.declared[decl].name)
                 )));
             }
             let (first, last) = plan.references;
@@ -638,7 +700,7 @@ impl<'text> Doctype<'text> {
                 levels = nested.levels.max(levels);
             }
             plan.depth = plan.depth.checked_add(deepest).ok_or(Stop::Unbounded)?;
-            plan.levels = levels + 1;
+            plan.levels = levels.checked_add(1).ok_or(Stop::Unbounded)?;
             plan.visit = Visit::Done;
             plans[entity] = plan;
         }

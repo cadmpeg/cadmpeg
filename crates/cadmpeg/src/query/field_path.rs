@@ -190,13 +190,7 @@ impl<'p> PathCheck<'p> {
                 continue;
             }
             if reach(record, path).values().is_empty() {
-                let parents = match path.rsplit_once('.') {
-                    Some((parent, _)) => reach(record, parent).values().to_vec(),
-                    None => vec![record],
-                };
-                for map in parents.iter().filter_map(|node| node.as_object()) {
-                    keys.extend(map.keys().cloned());
-                }
+                collect_parent_keys(record, path, keys);
             } else {
                 *seen = true;
             }
@@ -212,28 +206,47 @@ impl<'p> PathCheck<'p> {
             if *seen {
                 continue;
             }
-            let observed = if keys.is_empty() {
-                "; its parent path reaches no object".to_owned()
-            } else {
-                format!(
-                    "; observed fields: {}",
-                    keys.iter()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            };
-            parts.push(format!(
-                "field path {path:?} reaches no value in any of the {} records of {arena}{observed}",
-                self.records
+            parts.push(missing_path_message(
+                path,
+                &format!("in any of the {} records of {arena}", self.records),
+                keys,
             ));
         }
-        if parts.is_empty() {
-            return Ok(());
-        }
-        parts.push(LIST_FIELDS_HINT.to_owned());
-        bail!("{}", parts.join("\n"))
+        finish_missing_paths(parts)
     }
+}
+
+pub(super) fn collect_parent_keys(record: &Value, path: &str, keys: &mut BTreeSet<String>) {
+    let parents = match path.rsplit_once('.') {
+        Some((parent, _)) => reach(record, parent).values().to_vec(),
+        None => vec![record],
+    };
+    for map in parents.iter().filter_map(|node| node.as_object()) {
+        keys.extend(map.keys().cloned());
+    }
+}
+
+pub(super) fn missing_path_message(path: &str, context: &str, keys: &BTreeSet<String>) -> String {
+    let observed = if keys.is_empty() {
+        "; its parent path reaches no object".to_owned()
+    } else {
+        format!(
+            "; observed fields: {}",
+            keys.iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    format!("field path {path:?} reaches no value {context}{observed}")
+}
+
+pub(super) fn finish_missing_paths(mut parts: Vec<String>) -> Result<()> {
+    if parts.is_empty() {
+        return Ok(());
+    }
+    parts.push(LIST_FIELDS_HINT.to_owned());
+    bail!("{}", parts.join("\n"))
 }
 
 pub(super) const LIST_FIELDS_HINT: &str =

@@ -1,21 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The loft options block of a `moBlend_c` object.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::{bodyhead, feature, objat, units, PMARK};
+use super::{objat, units, PMARK};
 use crate::carchive::reader::{bad, Reader, Res, V};
 use crate::layout::blend_options_block as options;
 
 const CROSS_SECTION: &[&str] = &["moGeneralCurveRef_w"];
 
-/// `moBlend_c`: a loft. The feature, the body head and the mark record are those of an extrusion.
-/// A u32 and a u16 that hold the same cross-section count, the cross-sections, u32 `0` and the
-/// options block follow. A body head with several bodies is refused.
-pub(super) fn read(reader: &mut Reader<'_>) -> Res<V> {
-    let count = feature(reader, "moBlend_c")?;
-    let head = bodyhead(reader, "moBlend_c")?;
-    if head.get("g").as_int() != Some(0) {
-        return Err(bad("moBlend_c head bodies"));
-    }
+/// Reads the fixed-options-block variant of `moBlend_c` after its feature and
+/// body head (`g == 0`).
+pub(super) fn read_after_head(reader: &mut Reader<'_>, count: V, head: &V) -> Res<V> {
     if head.get("x").as_int() == Some(1) {
         units(reader)?;
     }
@@ -44,13 +39,18 @@ fn read_options(reader: &mut Reader<'_>) -> Res<()> {
     {
         return Err(bad("loft options block: short"));
     }
-    let fixed_words = reader.pu32(start + options::ONE)? == options::ONE_VALUE
-        && reader.pu32(start + options::ZERO)? == options::ZERO_VALUE;
-    let fixed_bytes = reader.eq(start + options::ZERO_F64, &options::ZERO_F64_VALUE)
-        && reader.eq(start + options::ZERO_RUN, &options::ZERO_RUN_VALUE)
-        && reader.eq(start + options::ZERO_GAP, &options::ZERO_GAP_VALUE)
-        && reader.eq(start + options::FLAGS_LEAD, &options::FLAGS_LEAD_VALUE)
-        && reader.eq(start + options::FLAGS_TAIL, &options::FLAGS_TAIL_VALUE);
+    let at = |offset: usize| {
+        start
+            .checked_add(offset)
+            .ok_or_else(|| bad("loft options block: short"))
+    };
+    let fixed_words = reader.pu32(at(options::ONE)?)? == options::ONE_VALUE
+        && reader.pu32(at(options::ZERO)?)? == options::ZERO_VALUE;
+    let fixed_bytes = reader.eq(at(options::ZERO_F64)?, &options::ZERO_F64_VALUE)
+        && reader.eq(at(options::ZERO_RUN)?, &options::ZERO_RUN_VALUE)
+        && reader.eq(at(options::ZERO_GAP)?, &options::ZERO_GAP_VALUE)
+        && reader.eq(at(options::FLAGS_LEAD)?, &options::FLAGS_LEAD_VALUE)
+        && reader.eq(at(options::FLAGS_TAIL)?, &options::FLAGS_TAIL_VALUE);
     let unit_slots = [
         (options::UNIT_FIRST, options::UNIT_FIRST_VALUE),
         (options::UNIT_SECOND, options::UNIT_SECOND_VALUE),
@@ -58,7 +58,7 @@ fn read_options(reader: &mut Reader<'_>) -> Res<()> {
     ];
     let mut fixed_units = true;
     for (offset, value) in unit_slots {
-        fixed_units &= reader.pf64(start + offset)?.to_bits() == value.to_bits();
+        fixed_units &= reader.pf64(at(offset)?)?.to_bits() == value.to_bits();
     }
     if !(fixed_words && fixed_bytes && fixed_units) {
         return Err(bad("loft options block"));

@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "u3d"
+name = "U3D"
+scopes = ["u3d"]
+codec = "U3dCodec"
+extensions = ["u3d", "pdf"]

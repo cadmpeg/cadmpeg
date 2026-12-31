@@ -4,9 +4,8 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::{nonblank_literal, CodecError};
-use cadmpeg_ir::appearance::{
-    Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget,
-};
+use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::physics::PhysicalMaterial;

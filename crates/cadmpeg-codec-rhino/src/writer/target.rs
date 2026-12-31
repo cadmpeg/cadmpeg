@@ -50,7 +50,7 @@ pub(crate) fn plan(
         "the Rhino catalog declares a default and is projected from RhinoArchiveVersion::ALL"
     );
     let version = version.unwrap_or(RhinoArchiveVersion::V8);
-    let source = input.ir;
+    let source = input.ir();
     let unjoined = unjoined_regions(source);
     let (complete, partial_losses) = match cadmpeg_ir::codec::write::without_partial_topology(
         ctx,
@@ -65,28 +65,6 @@ pub(crate) fn plan(
     let mut bytes = Vec::new();
     let recovered = cadmpeg_lower::edge_recovery::recover_edge_curves(ir, ctx)?;
     let written = super::write(&recovered.document, version, &unjoined, ctx, &mut bytes)?;
-    let withheld_meshes = super::withheld_display_meshes(ir);
-    let written_meshes = || {
-        ir.model
-            .tessellations
-            .iter()
-            .filter(|mesh| !withheld_meshes.contains(mesh.id.as_str()))
-    };
-    let vertex_quantization = !version.stores_mesh_vertices_as_f64()
-        && written_meshes()
-            .flat_map(cadmpeg_ir::tessellation::Tessellation::vertices)
-            .any(|point| {
-                cadmpeg_core::convert::f32_from_f64(point.x).map(f64::from) != Some(point.x)
-                    || cadmpeg_core::convert::f32_from_f64(point.y).map(f64::from) != Some(point.y)
-                    || cadmpeg_core::convert::f32_from_f64(point.z).map(f64::from) != Some(point.z)
-            });
-    let normal_quantization = written_meshes()
-        .flat_map(cadmpeg_ir::tessellation::Tessellation::vertex_normals)
-        .any(|normal| {
-            cadmpeg_core::convert::f32_from_f64(normal.x).map(f64::from) != Some(normal.x)
-                || cadmpeg_core::convert::f32_from_f64(normal.y).map(f64::from) != Some(normal.y)
-                || cadmpeg_core::convert::f32_from_f64(normal.z).map(f64::from) != Some(normal.z)
-        });
     let mut losses = partial_losses;
     losses.extend(written.losses);
     if !written.wrote_object {
@@ -117,19 +95,6 @@ pub(crate) fn plan(
         |text| RhinoLossCode::EdgePcurveAgreementSampled.note(text),
         |text| RhinoLossCode::EdgePcurveSampledToBspline.note(text),
     ));
-    if vertex_quantization {
-        losses.push(RhinoLossCode::MeshVertexPrecisionReduced.note(
-            "archive version 50 stores standalone mesh vertices as f32; \
-             rhino:archive-60, rhino:archive-70, and rhino:archive-80 store them as f64 \
-             and would not charge this",
-        ));
-    }
-    if normal_quantization {
-        losses.push(RhinoLossCode::MeshNormalPrecisionReduced.note(
-            "3DM mesh normals are stored as f32; every rhino write target charges this, \
-             so no other target avoids it",
-        ));
-    }
     Ok({
         let mut body = ExportBody::new(
             bytes,
@@ -143,7 +108,7 @@ pub(crate) fn plan(
                 consumption: Consumption::NotConsumed,
             },
             ArenaCoverage::Declared(COVERAGE),
-            native_dispositions(token, input.ir),
+            native_dispositions(token, input.ir()),
         );
         body.losses = losses;
         body.notes = vec![format!("3DM archive version {}", version.value())];
@@ -191,6 +156,7 @@ const COVERAGE: ArenaDispositions = {
         drawings: Omitted,
         tessellations: Reported,
         point_clouds: Omitted,
+        saved_views: Omitted,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Omitted,

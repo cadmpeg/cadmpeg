@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometry records owned by the legacy ASCII persistence object graph.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::legacy::value_index;
-use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::BTreeMap;
@@ -115,6 +117,8 @@ pub(crate) struct LegacyGeometryScan {
     pub(crate) topology_rows: Vec<CurveTopologyRow>,
     pub(crate) pcurves: Vec<PcurveEndpoints>,
     pub(crate) two_chart_pcurves: Vec<TwoChartPcurveSamples>,
+    /// Offsets of the surface and curve rows, and of their arrays, that do not read.
+    pub(crate) unread: Vec<usize>,
 }
 
 const PRIMITIVE_PREFIX: &str = "srf_prim_ptr(";
@@ -122,7 +126,10 @@ const PRIMITIVE_PREFIX: &str = "srf_prim_ptr(";
 type IntegerFieldIndex<'a> = legacy::ValueIndex<'a, legacy::IntegerCode>;
 type RealFieldIndex<'a> = legacy::ValueIndex<'a, legacy::RealCode>;
 
-pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, CodecError> {
+pub(crate) fn scan(
+    ctx: &DecodeContext<'_>,
+    persistence: &Persistence,
+) -> Result<LegacyGeometryScan, CodecError> {
     let objects = ObjectTree::new(persistence.objects.iter().filter(|object| {
         matches!(
             object.name.as_str(),
@@ -192,6 +199,12 @@ pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, Code
                 | "uv_deriv"
         )
     }));
+    // A run-length array states any number of values in a few bytes, and the readers expand it.
+    for record in real_fields.values().flatten() {
+        let values = u64_from_index(record.payload.element_count());
+        ctx.charge_entities(values, "Creo legacy geometry values")?;
+    }
+    let mut unread = Vec::new();
     let index = LegacyGeometryIndex {
         objects: &objects,
         integer_fields: &integer_fields,
@@ -202,19 +215,21 @@ pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, Code
         "Sld_VisGeom",
         "active_geom",
         LegacySurfaceNamespace::Visible,
+        &mut unread,
     )?;
     let (nonvisible_rows, mut nonvisible_carriers) = namespace(
         &index,
         "Sld_NonVisGeom",
         "inactive_geom",
         LegacySurfaceNamespace::NonVisible,
+        &mut unread,
     )?;
     carriers.append(&mut nonvisible_carriers);
     carriers.as_mut_slice().sort_by_key(|left| left.offset);
-    let (quilt_roots, quilt_entries) = active_quilt_entries(&objects, &integer_fields);
+    let (quilt_roots, quilt_entries) = active_quilt_entries(&objects, &integer_fields, &mut unread);
     let chart_signs = LegacyChartSigns::new(&carriers);
     let (topology_rows, pcurves, two_chart_pcurves) =
-        curve_namespace(&objects, &integer_fields, &real_fields);
+        curve_namespace(&objects, &integer_fields, &real_fields, &mut unread);
     Ok(LegacyGeometryScan {
         rows,
         nonvisible_rows,
@@ -227,16 +242,18 @@ pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, Code
             .into_iter()
             .map(|path| chart_signs.canonical_path(path))
             .collect(),
+        unread,
     })
 }
 
 fn active_quilt_entries(
     objects: &ObjectTree<'_>,
     integers: &IntegerFieldIndex<'_>,
+    unread: &mut Vec<usize>,
 ) -> (Vec<u32>, Vec<LegacyQuiltEntry>) {
     const LIST_TYPE_QUILT: i32 = 0x39;
     let Some(elements) =
-        geometry_array_elements(objects, "Sld_VisGeom", "active_geom", "qlt_array")
+        geometry_array_elements(objects, "Sld_VisGeom", "active_geom", "qlt_array", unread)
     else {
         return (Vec::new(), Vec::new());
     };
@@ -279,13 +296,14 @@ fn curve_namespace(
     objects: &ObjectTree<'_>,
     integer_fields: &IntegerFieldIndex<'_>,
     real_fields: &RealFieldIndex<'_>,
+    unread: &mut Vec<usize>,
 ) -> (
     Vec<CurveTopologyRow>,
     Vec<PcurveEndpoints>,
     Vec<TwoChartPcurveSamples>,
 ) {
     let Some(elements) =
-        geometry_array_elements(objects, "Sld_VisGeom", "active_geom", "crv_array")
+        geometry_array_elements(objects, "Sld_VisGeom", "active_geom", "crv_array", unread)
     else {
         return (Vec::new(), Vec::new(), Vec::new());
     };
@@ -294,6 +312,7 @@ fn curve_namespace(
     let mut two_chart_pcurves = Vec::new();
     for curve_object in elements {
         let Some(row) = curve_topology_row(curve_object, integer_fields) else {
+            unread.push(curve_object.offset);
             continue;
         };
         if let Some(path) = curve_samples(curve_object, &row, real_fields) {
@@ -328,18 +347,16 @@ fn geometry_array_elements<'a>(
     root_name: &str,
     branch_name: &str,
     array_name: &str,
+    unread: &mut Vec<usize>,
 ) -> Option<Vec<&'a ObjectRecord>> {
     let root = objects.child(None, root_name)?;
     let branch = objects.child(Some(root.offset), branch_name)?;
-    let mut arrays = objects
-        .children(Some(branch.offset), array_name)
-        .iter()
-        .filter(|array| array.payload.is_complete());
-    let array = arrays.next()?;
-    if arrays.next().is_some() {
-        return None;
+    let array = objects.sole_complete_child(Some(branch.offset), array_name)?;
+    let elements = objects.elements(array);
+    if elements.is_none() {
+        unread.push(array.offset);
     }
-    objects.elements(array)
+    elements
 }
 
 fn curve_topology_row(
@@ -443,9 +460,10 @@ fn namespace(
     root_name: &str,
     branch_name: &str,
     namespace: LegacySurfaceNamespace,
+    unread: &mut Vec<usize>,
 ) -> Result<(Vec<SurfaceRow>, Vec<LegacySurfaceCarrier>), CodecError> {
     let Some(elements) =
-        geometry_array_elements(index.objects, root_name, branch_name, "srf_array")
+        geometry_array_elements(index.objects, root_name, branch_name, "srf_array", unread)
     else {
         return Ok((Vec::new(), Vec::new()));
     };
@@ -454,6 +472,7 @@ fn namespace(
     let mut carriers = Vec::new();
     for row_object in elements {
         let Some(row) = surface_row(row_object, index.integer_fields) else {
+            unread.push(row_object.offset);
             continue;
         };
         let carrier = match row.kind {
@@ -590,7 +609,8 @@ fn hermite_spline(
         return None;
     }
     if flipped {
-        let p_sum = params[0] + params[count - 1];
+        let &last_param = count.checked_sub(1).and_then(|idx| params.get(idx))?;
+        let p_sum = params[0] + last_param;
         if !p_sum.is_finite() {
             return None;
         }
@@ -686,11 +706,8 @@ fn local_system_frame(
     let slots = local_system_slots(local_system)?;
     let frame = crate::vecmath::local_system_transform(slots)?;
     (frame.rigid_mirrored(EPS_LOCAL_SYSTEM_RIGID) == Some(false)).then_some(())?;
-    surface::PositionalFrame::new(
-        [slots[9], slots[10], slots[11]],
-        [slots[2], slots[5], slots[8]],
-        [slots[0], slots[3], slots[6]],
-    )
+    let [reference, _, axis, origin] = crate::vecmath::local_system_columns(slots);
+    surface::PositionalFrame::new(origin, axis, reference)
 }
 
 fn extrusion_surface_carrier(
@@ -1037,7 +1054,8 @@ mod tests {
     use crate::test_support::{integer_record, real_record};
 
     fn scan(persistence: &Persistence) -> super::LegacyGeometryScan {
-        scan_checked(persistence).expect("scan the container")
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        scan_checked(&ctx, persistence).expect("scan the container")
     }
 
     use cadmpeg_ir::scalar::PositiveLength;
@@ -1210,6 +1228,45 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
                 real_record(primitive, "radius2", minor_radius, 22),
             ]
         })
+    }
+
+    #[test]
+    fn a_run_length_array_is_charged_before_it_is_expanded() {
+        let count = 4_000_000_000;
+        let persistence = surface_persistence("cone", "srf_prim_ptr(cone)", 37, |primitive| {
+            let mut record = real_record(primitive, "params", 0.0, 20);
+            let value = Real::from_bits(0);
+            record.payload = RealPayload::array(vec![count], vec![RealRun { count, value }])
+                .expect("one run states every element");
+            vec![record]
+        });
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        assert!(matches!(
+            scan_checked(&ctx, &persistence),
+            Err(cadmpeg_core::CodecError::ResourceLimit(_))
+        ));
+    }
+
+    #[test]
+    fn a_surface_row_that_does_not_read_is_reported() {
+        let mut persistence = cone_persistence(Some(0.5));
+        for record in &mut persistence.integer_values.rows {
+            if record.name == "orient" {
+                record.payload = crate::legacy::NumericPayload::Scalar { value: 0 };
+            }
+        }
+        let result = scan(&persistence);
+        assert!(result.rows.is_empty());
+        assert_eq!(result.unread, [fixture_offset("cone_row")]);
+
+        let data = String::from_utf8(fixture(2.0, false)).expect("ASCII fixture");
+        let data = data.replace("@geom_type", "@geom_typo").into_bytes();
+        let kind = crate::loss::CreoLossCode::LegacyGeometryUnread.kind();
+        assert!(crate::test_support::decode_prt(&data)
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == kind));
     }
 
     #[test]
@@ -1437,9 +1494,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
         let [[u, v], _] = LegacyChartSigns::new(&result.carriers)
             .canonicalize(carrier.surface_id, [[u, v], [0.0, 0.0]]);
         let (axis, reference) = (frame.axis(), frame.ref_direction());
-        let transverse = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(reference)),
-        );
+        let transverse = crate::vecmath::cross(axis, reference);
         let radius = v * half_angle.get().get().tan();
         let emitted: [f64; 3] = std::array::from_fn(|index| {
             frame.origin()[index]

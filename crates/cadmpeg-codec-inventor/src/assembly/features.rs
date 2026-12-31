@@ -32,9 +32,7 @@ use crate::reader::Cursor;
 use crate::record_identity::{RecordIdentity, RecordPayload};
 use crate::rse::{RseInventory, SegmentKind};
 
-pub(crate) const HOLDER_NODE_TYPE: [u8; 16] = [
-    0x63, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
-];
+pub(crate) const HOLDER_NODE_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d63);
 pub(crate) const PARTICIPANT_RECORD_TYPE: [u8; 16] = [
     0x12, 0x47, 0x61, 0x7f, 0xd5, 0x11, 0x27, 0xc7, 0x10, 0x00, 0x17, 0x97, 0x99, 0x49, 0x09, 0xb5,
 ];
@@ -95,22 +93,24 @@ pub(crate) enum FeatureKind {
 impl FeatureKind {
     pub(crate) fn of(types: &[[u8; 16]]) -> Option<Self> {
         let has = |id: &[u8; 16]| types.iter().any(|stored| stored == id);
-        if has(&crate::feature::HOLE_TYPE) {
+        if has(&crate::pmdc::class_offsets::HOLE_TYPE) {
             return Some(Self::Hole);
         }
-        if has(&crate::feature::PART_OPERATION_TYPE) {
+        if has(&crate::pmdc::class_offsets::PART_OPERATION_TYPE) {
             if has(&crate::sketch::DIRECTION_TYPE) {
                 return Some(Self::Extrusion);
             }
-            if has(&crate::sketch::spatial::WORK_AXIS_TYPE) {
+            if has(&crate::pmdc::class_offsets::WORK_AXIS_TYPE) {
                 return Some(Self::Revolution);
             }
             return None;
         }
-        if has(&crate::feature::FILLET_EDGE_SETS_TYPE) || has(&crate::feature::FILLET_TYPE) {
+        if has(&crate::pmdc::class_offsets::FILLET_EDGE_SETS_TYPE)
+            || has(&crate::pmdc::class_offsets::FILLET_TYPE)
+        {
             return Some(Self::Fillet);
         }
-        if has(&crate::feature::CHAMFER_TYPE) {
+        if has(&crate::pmdc::class_offsets::CHAMFER_TYPE) {
             return Some(Self::Chamfer);
         }
         None

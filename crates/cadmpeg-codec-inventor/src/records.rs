@@ -34,8 +34,22 @@ pub(crate) struct TypeDescriptor {
 }
 
 /// An `RSe` metadata section number from 1 through 11.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    cadmpeg_derive::WireCode,
+)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(
+    repr = u8,
+    error_fmt = "metadata section number {value} is outside 1..=11"
+)]
 pub(crate) enum MetaSectionNumber {
     One = 1,
     Two = 2,
@@ -48,47 +62,6 @@ pub(crate) enum MetaSectionNumber {
     Nine = 9,
     Ten = 10,
     Eleven = 11,
-}
-
-impl TryFrom<u8> for MetaSectionNumber {
-    type Error = String;
-
-    fn try_from(number: u8) -> Result<Self, Self::Error> {
-        match number {
-            1 => Ok(Self::One),
-            2 => Ok(Self::Two),
-            3 => Ok(Self::Three),
-            4 => Ok(Self::Four),
-            5 => Ok(Self::Five),
-            6 => Ok(Self::Six),
-            7 => Ok(Self::Seven),
-            8 => Ok(Self::Eight),
-            9 => Ok(Self::Nine),
-            10 => Ok(Self::Ten),
-            11 => Ok(Self::Eleven),
-            _ => Err(format!(
-                "metadata section number {number} is outside 1..=11"
-            )),
-        }
-    }
-}
-
-impl From<MetaSectionNumber> for u8 {
-    fn from(number: MetaSectionNumber) -> Self {
-        match number {
-            MetaSectionNumber::One => 1,
-            MetaSectionNumber::Two => 2,
-            MetaSectionNumber::Three => 3,
-            MetaSectionNumber::Four => 4,
-            MetaSectionNumber::Five => 5,
-            MetaSectionNumber::Six => 6,
-            MetaSectionNumber::Seven => 7,
-            MetaSectionNumber::Eight => 8,
-            MetaSectionNumber::Nine => 9,
-            MetaSectionNumber::Ten => 10,
-            MetaSectionNumber::Eleven => 11,
-        }
-    }
 }
 
 impl std::fmt::Display for MetaSectionNumber {
@@ -460,6 +433,20 @@ fn forward_table<'a>(
     }
 }
 
+fn located_part<'a>(
+    part: Part<'a>,
+    token: Option<&str>,
+    stream: cadmpeg_ir::StreamName,
+    container: impl FnOnce(&str) -> String,
+) -> Result<Part<'a>, CodecError> {
+    match token {
+        Some(token) => Ok(part
+            .in_stream(stream.with_suffix(format_args!("{token}:expanded")))
+            .contained_in(Identity::new(container(token))?)),
+        None => Ok(part),
+    }
+}
+
 pub(crate) fn meta_section_part<'a>(
     token: Option<&str>,
     section: &MetaSection<'a>,
@@ -470,18 +457,12 @@ pub(crate) fn meta_section_part<'a>(
         section.payload,
         [ArenaClass::Model],
     );
-    match token {
-        Some(token) => Ok(part
-            .in_stream(
-                cadmpeg_ir::stream_name!("RSeStorage/M")
-                    .with_suffix(format_args!("{token}:expanded")),
-            )
-            .contained_in(Identity::new(format!(
-                "inventor:rse:meta-section#{token}-{}",
-                section.number
-            ))?)),
-        None => Ok(part),
-    }
+    located_part(
+        part,
+        token,
+        cadmpeg_ir::stream_name!("RSeStorage/M"),
+        |token| format!("inventor:rse:meta-section#{token}-{}", section.number),
+    )
 }
 
 pub(crate) fn bulk_part<'a>(
@@ -496,15 +477,12 @@ pub(crate) fn bulk_part<'a>(
         [ArenaClass::Model, ArenaClass::Design],
     )
     .digest_only();
-    match token {
-        Some(token) => Ok(part
-            .in_stream(
-                cadmpeg_ir::stream_name!("RSeStorage/B")
-                    .with_suffix(format_args!("{token}:expanded")),
-            )
-            .contained_in(Identity::new(format!("inventor:rse:segment-bulk#{token}"))?)),
-        None => Ok(part),
-    }
+    located_part(
+        part,
+        token,
+        cadmpeg_ir::stream_name!("RSeStorage/B"),
+        |token| format!("inventor:rse:segment-bulk#{token}"),
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

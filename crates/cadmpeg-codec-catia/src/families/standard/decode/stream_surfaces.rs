@@ -10,7 +10,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 use super::{
     standard_surface_evidence, StandardEvidenceStore, StandardSurfaceEvidence,
@@ -45,9 +45,6 @@ pub(super) fn add_bound_surfaces(
         }
     }
     for &(tag, surface_id) in bindings {
-        if store.surfaces.contains_key(&tag) {
-            continue;
-        }
         let Some(copy) = graph.surface_copies.get(&surface_id) else {
             continue;
         };
@@ -296,8 +293,8 @@ mod tests {
     fn the_copy_of_an_extrusion_keeps_its_directrix_parameter() {
         use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
         use cadmpeg_ir::math::Vector3;
-        use cadmpeg_ir::topology::IncreasingParameterInterval;
-        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_ir::scalar::IncreasingParameterInterval;
+        use cadmpeg_ir::scalar::UnitVector3;
 
         let interval = |limits| IncreasingParameterInterval::new(limits).expect("interval");
         let (x, z) = (Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
@@ -362,5 +359,65 @@ mod tests {
         };
         let start = curve.control_points()[0].get();
         assert!(start.distance(Point3::new(10.0, 22.0, 30.0)) <= 1.0e-12);
+    }
+
+    #[test]
+    fn add_bound_surfaces_collects_direct_and_copy_bindings_for_same_tag() {
+        use crate::test_support::test_b5::{b5_linear_pcurve_payload_with_knots, b5_plane_payload};
+
+        let mut stream = Vec::new();
+        append_b5_record(&mut stream, 0x27, 0x100, &b5_plane_payload([0.0; 3]));
+        append_b5_record(
+            &mut stream,
+            0x21,
+            0x140,
+            &b5_linear_pcurve_payload_with_knots(0x100, [0.0, 10.0], [2.0, 2.0], [0.0, 10.0]),
+        );
+        // Extrusion 0x160 lives in graph.extrusion_surfaces (not graph.surfaces),
+        // so its 0x3d copy 0x190 is resolved only by Loop 2 of add_bound_surfaces.
+        let mut extrusion = vec![0x81, 0x18, 0x40, 0x01];
+        for value in [0.0_f64, 0.0, 1.0, 0.0, 5.0, 1.0, 0.0, 0.0, 10.0] {
+            extrusion.extend_from_slice(&value.to_le_bytes());
+        }
+        extrusion.extend_from_slice(&[0x05, 0x05]);
+        append_b5_record(&mut stream, 0x2c, 0x160, &extrusion);
+        let mut copy = vec![0x81, 0x18, 0x60, 0x01];
+        for bound in [0.0_f64, 0.0, 1.0, 1.0] {
+            copy.extend_from_slice(&bound.to_le_bytes());
+        }
+        copy.extend_from_slice(&[0x05; 4]);
+        for value in [
+            0.0_f64, 2.0, 0.0, -2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 10.0, 20.0, 30.0,
+        ] {
+            copy.extend_from_slice(&value.to_le_bytes());
+        }
+        append_b5_record(&mut stream, 0x3d, 0x190, &copy);
+
+        let frames =
+            crate::families::object_frames::object_stream_frames(&stream).collect::<Vec<_>>();
+        let mut store = super::super::StandardEvidenceStore::default();
+        store.add(
+            501,
+            StandardSurfaceEvidence::Geometry(plane(
+                Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+            )),
+        );
+        let mut copied = HashSet::new();
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        crate::test_support::with_service_context(|ctx| {
+            super::add_bound_surfaces(
+                ctx,
+                (&mut store, &mut copied),
+                &stream,
+                &frames,
+                &[(501, 0x190)],
+                &mut refusal,
+            )
+        })
+        .expect("add bound surfaces");
+        assert!(store.surfaces.get(&501).is_some_and(|list| list.len() == 2));
+        assert!(copied.contains(&501));
     }
 }

@@ -6,8 +6,9 @@ use std::io::Cursor;
 
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickContext, Picks, StepRef};
-use cadmpeg_ir::geometry::InlineSurface;
+use cadmpeg_ir::geometry::{InlineSurface, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::loss::F3dLossCode;
@@ -105,6 +106,26 @@ fn an_extrude_ends_at_a_face_in_the_frame_of_the_component_that_holds_it() {
         panic!("one limit face: {limits:?}");
     };
     assert_eq!((limit.own.keys.len(), limit.target.keys.len()), (1, 1));
+    let Some([EntityRef::Face(face)]) = pick.resolved.as_deref() else {
+        panic!("one resolved face: {pick:?}");
+    };
+    let face = ir
+        .geometry
+        .faces
+        .iter()
+        .find(|held| held.id == *face)
+        .expect("the target face is in the model");
+    let carrier = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|held| held.id == face.surface)
+        .expect("the surface of the target face");
+    assert!(face.id.as_str().contains(&limit.brep_source), "{face:?}");
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(held)) = &carrier.geometry else {
+        panic!("a plane: {carrier:?}");
+    };
+    assert_eq!(held, plane);
     let placement = limit.target.placement.rows()[2][3];
     assert!((placement - 0.7).abs() < 1e-12, "{placement}");
 }

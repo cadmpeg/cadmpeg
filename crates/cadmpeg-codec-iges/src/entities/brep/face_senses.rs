@@ -7,6 +7,8 @@
 //! one side of the shell. A face whose sense then puts its outer loop
 //! clockwise about its own normal states the wrong sense.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::trimming::winding::{model_loop_winding, BoundaryWinding};
 use super::BrepSharedContext;
 use cadmpeg_check::draft::ModelDraft;
@@ -110,7 +112,9 @@ pub(super) fn settle(
         };
         let (opposed, agreeing) = shells.entry(&face.shell).or_default();
         if sense == face.sense {
-            *agreeing += 1;
+            if let Some(next) = agreeing.checked_add(1) {
+                *agreeing = next;
+            }
         } else {
             opposed.push(position);
         }
@@ -253,6 +257,8 @@ mod tests {
             let loops = BTreeMap::new();
             let vertex_lists = BTreeMap::new();
             let edge_lists = BTreeMap::new();
+            let entries = crate::directory::SeqIndex::default();
+            let records = BTreeMap::new();
             let shared = BrepSharedContext {
                 ir: &ir,
                 surface_positions: &surface_positions,
@@ -262,6 +268,12 @@ mod tests {
                 loops: &loops,
                 vertex_lists: &vertex_lists,
                 edge_lists: &edge_lists,
+                entries: &entries,
+                records: &records,
+                precision: crate::global::RealPrecision {
+                    single_significance: 6,
+                    double_significance: 15,
+                },
                 factor: 1.0,
                 tolerance: 1.0e-6,
                 _marker: std::marker::PhantomData,

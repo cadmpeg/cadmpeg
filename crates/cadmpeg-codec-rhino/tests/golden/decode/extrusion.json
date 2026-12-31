@@ -2,10 +2,15 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -18,7 +23,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -739,6 +745,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": [
         {
@@ -938,7 +945,7 @@
             "namespace": "rhino"
           }
         },
-        "message": "36f53175-72b8-4d47-bf1f-b4e6fc24f4b9: mesh-cache item CRC mismatch at offset 704",
+        "message": "36f53175-72b8-4d47-bf1f-b4e6fc24f4b9: mesh-cache item anonymous CRC mismatch at offset 704",
         "severity": "error"
       },
       {
@@ -950,7 +957,7 @@
             "namespace": "rhino"
           }
         },
-        "message": "36f53175-72b8-4d47-bf1f-b4e6fc24f4b9: extrusion mesh cache CRC mismatch at offset 683",
+        "message": "36f53175-72b8-4d47-bf1f-b4e6fc24f4b9: extrusion mesh cache anonymous CRC mismatch at offset 683",
         "severity": "error"
       },
       {

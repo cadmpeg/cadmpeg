@@ -11,12 +11,13 @@ use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::bend_wall::flat::FlatState;
-use super::bend_wall::{holds, StoredShapes, EPS_PERPENDICULAR, EPS_VERTEX_MM};
+use super::bend_wall::{holds, StoredShapes};
 use super::body::ReadBody;
 use super::feature::ReadFeature;
 use super::operation::ReadOperation;
 use super::sheet_metal::ReadFold;
 use super::v11::sketches::StoredSketch;
+use crate::native::{COINCIDENT_MM as EPS_VERTEX_MM, PERPENDICULAR_TOLERANCE as EPS_PERPENDICULAR};
 
 const NO_SHAPE: &str = "its shape or that of the sheet it folds is not decoded";
 

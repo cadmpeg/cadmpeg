@@ -9,27 +9,21 @@ macro_rules! u8_discriminator {
         $error:literal
     ) => {
         $(#[$meta])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+        #[derive(
+            Debug,
+            Clone,
+            Copy,
+            PartialEq,
+            Eq,
+            serde::Serialize,
+            serde::Deserialize,
+            cadmpeg_derive::WireCode,
+        )]
         #[serde(try_from = "u8", into = "u8")]
         #[repr(u8)]
+        #[wire(repr = u8, error = $error)]
         $vis enum $name {
             $($(#[$variant_meta])* $variant = $value,)+
-        }
-
-        impl From<$name> for u8 {
-            fn from(value: $name) -> Self {
-                match value { $($name::$variant => $value,)+ }
-            }
-        }
-
-        impl TryFrom<u8> for $name {
-            type Error = &'static str;
-            fn try_from(value: u8) -> Result<Self, Self::Error> {
-                match value {
-                    $($value => Ok(Self::$variant),)+
-                    _ => Err($error),
-                }
-            }
         }
     };
     (
@@ -165,35 +159,24 @@ u8_discriminator! {
 }
 
 /// Admitted modes of a point construction header.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    cadmpeg_derive::WireCode,
+)]
 #[serde(try_from = "u8", into = "u8")]
 #[repr(u8)]
+#[wire(repr = u8, error = "PointHeaderMode.mode is not an admitted discriminator")]
 pub(crate) enum PointHeaderMode {
     /// Serialized `0x02` form.
     Form02 = 0x02,
     /// Serialized `0x03` form.
     Form03 = 0x03,
-}
-
-impl From<PointHeaderMode> for u8 {
-    fn from(mode: PointHeaderMode) -> Self {
-        match mode {
-            PointHeaderMode::Form02 => 0x02,
-            PointHeaderMode::Form03 => 0x03,
-        }
-    }
-}
-
-impl TryFrom<u8> for PointHeaderMode {
-    type Error = &'static str;
-
-    fn try_from(mode: u8) -> Result<Self, Self::Error> {
-        match mode {
-            0x02 => Ok(Self::Form02),
-            0x03 => Ok(Self::Form03),
-            _ => Err("PointHeaderMode.mode is not an admitted discriminator"),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

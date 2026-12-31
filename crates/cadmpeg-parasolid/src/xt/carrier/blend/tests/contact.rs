@@ -502,10 +502,7 @@ fn periodic_surface_lookup_rejects_a_cyclic_offset_graph() {
 
     let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
     assert_eq!(
-        crate::xt::carrier::offset::surface_parameter_periods_with_index(
-            &model_index,
-            &surfaces[0]
-        ),
+        cadmpeg_ir::eval::swept::model_surface_periods(&model_index, &surfaces[0]),
         [None, None]
     );
 }
@@ -878,8 +875,8 @@ fn blend_contact_matches_separate_analytic_offset_carriers() {
 fn torus_offset_distance_follows_the_oriented_normal() {
     use cadmpeg_ir::geometry::{analytic::TorusSurface, Surface};
     use cadmpeg_ir::ids::SurfaceId;
+    use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3};
     use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength};
-    use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3};
 
     let support = SurfaceId::mint("test:model:entity#synthetic:support-torus").unwrap();
     let offset = SurfaceId::mint("test:model:entity#synthetic:offset-torus").unwrap();

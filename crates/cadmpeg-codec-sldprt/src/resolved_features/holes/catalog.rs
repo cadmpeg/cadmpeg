@@ -7,8 +7,10 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::dressup::StandardSize;
 
+use crate::carchive::rules::feature::hole_data;
 use crate::framed_string::text_at;
 use crate::layout::{hole_wizard_data_header as header, hole_wizard_second_data_form as second};
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EndCondition {
@@ -138,36 +140,21 @@ fn end_condition(bytes: &[u8]) -> Option<EndCondition> {
     }
 }
 
-fn second_form(bytes: &[u8]) -> bool {
-    let f64_is = |at: usize, value: f64| {
-        View::f64_le_at(bytes, at).map(f64::to_bits) == Some(value.to_bits())
-    };
-    f64_is(second::FIRST_SIGN, second::FIRST_SIGN_VALUE)
-        && f64_is(second::FIRST_UNIT, second::FIRST_UNIT_VALUE)
-        && f64_is(second::SECOND_UNIT, second::SECOND_UNIT_VALUE)
-        && f64_is(second::SECOND_SIGN, second::SECOND_SIGN_VALUE)
-        && View::u32_le_at(bytes, second::SEPARATOR) == Some(second::SEPARATOR_VALUE)
-        && f64_is(second::DEPTH, second::DEPTH_VALUE)
-        && View::u32_le_at(bytes, second::ONE) == Some(second::ONE_VALUE)
-}
-
-const THIRD_WORDS: [u32; 2] = [0, 3];
-
 fn record(bytes: &[u8], offset: usize) -> Option<HoleData> {
     let data_header = bytes.get(offset.checked_sub(header::LEN)?..offset)?;
-    if View::u32_le_at(data_header, header::ONE)? != header::ONE_VALUE {
+    if !hole_data::data_header_valid(data_header) {
         return None;
     }
     let in_second_form = offset
         .checked_sub(second::LEN)
         .and_then(|start| bytes.get(start..offset))
-        .is_some_and(second_form);
+        .is_some_and(hole_data::is_second_form);
     let mut tail = bytes.get(offset..)?;
     text(&mut tail)?;
     text(&mut tail)?;
     let hole_type = View::u32_le_at(tail, 0)?;
     let family = View::u32_le_at(tail, 4)?;
-    if !THIRD_WORDS.contains(&View::u32_le_at(tail, 8)?) {
+    if !hole_data::THIRD_WORDS.contains(&View::u32_le_at(tail, 8)?) {
         return None;
     }
     tail = tail.get(12..)?;
@@ -199,7 +186,7 @@ pub(crate) fn read(bytes: &[u8]) -> HoleData {
     bytes
         .windows(3)
         .enumerate()
-        .filter(|(_, tag)| *tag == [0xff, 0xfe, 0xff])
+        .filter(|(_, tag)| *tag == STRING_MARKER)
         .filter_map(|(offset, _)| record(bytes, offset))
         .fold(HoleData::UNSTATED, HoleData::merge)
 }

@@ -4,7 +4,8 @@
 
 use cadmpeg_ir::physics::solver::{SolverSettings, SolverTarget, SolverValue};
 
-use crate::test_support::{decode, encode, solver_value};
+use crate::loss::UsdLossCode;
+use crate::test_support::{decode, decode_with, encode, solver_value, Files};
 
 const FLOAT_TOLERANCE: f64 = 1e-6;
 
@@ -356,4 +357,164 @@ fn the_newton_properties_of_mujoco_joint_schemas_are_read() {
         real(solver_value(ir, "NewtonMimicAPI", "newton:mimicCoef1")),
         2.0
     ));
+}
+
+#[test]
+fn unmapped_solver_relationship_target_in_referenced_layer_is_reported() {
+    let referenced = r#"#usda 1.0
+def Xform "Sub"
+{
+    def Xform "A" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}
+    def Xform "B" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}
+    def PhysicsRevoluteJoint "J" (
+        prepend apiSchemas = ["NewtonMimicAPI", "PhysxMimicJointAPI:rotZ"]
+    )
+    {
+        rel physics:body0 = </Sub/A>
+        rel physics:body1 = </Sub/B>
+        rel newton:mimicJoint = </Other/Leader>
+        rel physxMimicJoint:rotZ:referenceJoint = </Other/Leader>
+    }
+}
+"#;
+    let root = r#"#usda 1.0
+def Xform "Placed" (
+    references = @./sub.usda@</Sub>
+)
+{
+}
+"#;
+    let files = Files(vec![("sub.usda", referenced.as_bytes())]);
+    let decoded = decode_with(root, &files);
+    let losses = &decoded.report().losses;
+    for name in ["newton:mimicJoint", "physxMimicJoint:rotZ:referenceJoint"] {
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == UsdLossCode::SolverPropertyNotTransferred.kind()
+                    && loss.message.contains(name)
+            }),
+            "missing loss for {name}: {losses:#?}"
+        );
+    }
+}
+
+#[test]
+fn partially_unmapped_mimic_relationship_and_unmapped_coef_are_reported() {
+    let referenced = r#"#usda 1.0
+def Xform "Sub"
+{
+    def Xform "A" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}
+    def Xform "B" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}
+    def PhysicsRevoluteJoint "Leader"
+    {
+        rel physics:body0 = </Sub/A>
+        rel physics:body1 = </Sub/B>
+    }
+    def PhysicsRevoluteJoint "Partial" (
+        prepend apiSchemas = ["NewtonMimicAPI", "PhysxMimicJointAPI:rotZ"]
+    )
+    {
+        rel physics:body0 = </Sub/A>
+        rel physics:body1 = </Sub/B>
+        rel newton:mimicJoint = [</Sub/Leader>, </Other/Leader>]
+        rel physxMimicJoint:rotZ:referenceJoint = [</Sub/Leader>, </Other/Leader>]
+        float newton:mimicCoef1 = 3
+    }
+    def PhysicsPrismaticJoint "OnlyUnmapped" (
+        prepend apiSchemas = ["NewtonMimicAPI"]
+    )
+    {
+        rel physics:body0 = </Sub/A>
+        rel physics:body1 = </Sub/B>
+        rel newton:mimicJoint = </Other/Leader>
+        float newton:mimicCoef1 = 2
+    }
+}
+"#;
+    let root = r#"#usda 1.0
+def Xform "Placed" (
+    references = @./sub.usda@</Sub>
+)
+{
+}
+"#;
+    let files = Files(vec![("sub.usda", referenced.as_bytes())]);
+    let decoded = decode_with(root, &files);
+    let losses = &decoded.report().losses;
+    for name in [
+        "newton:mimicJoint",
+        "physxMimicJoint:rotZ:referenceJoint",
+        "newton:mimicCoef1",
+    ] {
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == UsdLossCode::SolverPropertyNotTransferred.kind()
+                    && loss.message.contains(name)
+            }),
+            "missing loss for {name}: {losses:#?}"
+        );
+    }
+    assert!(
+        solver_value(decoded.ir(), "NewtonMimicAPI", "newton:mimicCoef1").is_none(),
+        "newton:mimicCoef1 should not assume follower unit when its leader did not map"
+    );
+}
+
+#[test]
+fn unknown_solver_and_binding_tokens_are_reported() {
+    let source = r#"#usda 1.0
+def Xform "A" (
+    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysxForceAPI"]
+)
+{
+    vector3f physxForce:force = (1, 2, 3)
+    uniform token physxForce:mode = "impulse"
+    rel material:binding = </Red> (bindMaterialAs = "strong")
+}
+def Xform "B" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}
+def PhysicsRevoluteJoint "J" (
+    prepend apiSchemas = ["PhysxMimicJointAPI:rotZ"]
+)
+{
+    rel physics:body0 = </A>
+    rel physics:body1 = </B>
+    float physxMimicJoint:rotZ:gearing = 0.5
+    uniform token physxMimicJoint:rotZ:referenceJointAxis = "bogus"
+}
+def Material "Red"
+{
+    token outputs:surface.connect = </Red/S.outputs:surface>
+    def Shader "S"
+    {
+        uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor = (1, 0, 0)
+        token outputs:surface
+    }
+}
+"#;
+    let decoded = decode(source);
+    let losses = &decoded.report().losses;
+    for name in ["physxForce:mode", "physxMimicJoint:rotZ:referenceJointAxis"] {
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == UsdLossCode::SolverPropertyNotTransferred.kind()
+                    && loss.message.contains(name)
+            }),
+            "missing solver token loss for {name}: {losses:#?}"
+        );
+    }
+    assert!(
+        losses.iter().any(|loss| {
+            loss.code == UsdLossCode::MaterialNotTransferred.kind()
+                && loss.message.contains("bindMaterialAs")
+        }),
+        "missing binding token loss for bindMaterialAs: {losses:#?}"
+    );
+    assert!(solver_value(decoded.ir(), "PhysxForceAPI", "physxForce:force").is_some());
+    assert!(solver_value(
+        decoded.ir(),
+        "PhysxMimicJointAPI:rotZ",
+        "physxMimicJoint:rotZ:gearing"
+    )
+    .is_some());
 }

@@ -34,7 +34,7 @@ fn shared_point_restatement_discards_only_the_replaced_relation_annotations() {
         &mut annotations,
         &mut [],
         crate::design_v11::Projection {
-            left_out_relations: vec![removed.clone()],
+            left_out_relations: vec![removed.to_string()],
             ..Default::default()
         },
         &mut Vec::new(),
@@ -70,6 +70,7 @@ fn incomplete_parameter_semantics_are_reported_as_design_losses() {
     .store(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("sldprt")),
+        cadmpeg_ir::units::Tolerances::default().linear,
     )
     .unwrap();
     read.parameters.push(Parameter {
@@ -269,6 +270,7 @@ fn direct_native_design_losses_match_append_design_losses() {
         .store(
             &ctx,
             ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("sldprt")),
+            cadmpeg_ir::units::Tolerances::default().linear,
         )
         .unwrap();
 

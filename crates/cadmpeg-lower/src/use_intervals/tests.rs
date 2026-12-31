@@ -182,7 +182,7 @@ fn move_vertex(ir: &mut CadIr, end: usize, position: cadmpeg_ir::math::Point3) {
     let point = vertex.expect("the vertex").point.clone();
     let points = &mut ir.geometry.points;
     let point = points.iter_mut().find(|row| row.id == point);
-    let position = cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite point");
+    let position = cadmpeg_ir::scalar::FinitePoint3::new(position).expect("a finite point");
     point.expect("the vertex point").set_position(position);
 }
 
@@ -425,8 +425,8 @@ fn folded_sheet_line_cube(ends: [f64; 2]) -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
     use cadmpeg_ir::ids::SurfaceId;
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{EdgeCarrier, PcurveUse};
-    use cadmpeg_ir::units::FinitePoint3;
 
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let rows = (0..2)

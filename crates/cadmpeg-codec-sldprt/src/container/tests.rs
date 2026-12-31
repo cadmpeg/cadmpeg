@@ -88,14 +88,17 @@ fn container_scan_preserves_utf16_envelope() {
     let (ctx, root) =
         DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
     let scan = container::scan(&ctx, root).unwrap();
+    let decoded = container::xml_text_checked(&payload).expect("UTF-16LE envelope decodes lossily");
     assert_eq!(
-        container::xml_text(&payload).as_deref(),
-        Some(format!("<swSolidWorks>{}</swSolidWorks>", "\u{FFFD}".repeat(1000)).as_str())
+        decoded.text.as_ref(),
+        format!("<swSolidWorks>{}</swSolidWorks>", "\u{FFFD}".repeat(1000))
     );
+    assert!(decoded.utf16_damaged);
     assert_eq!(
         container::solidworks_envelope(&scan),
         Some(&container::SolidWorksEnvelope::default())
     );
+    assert_eq!(scan.solidworks.utf16_damaged, vec!["Contents/SolidWorks"]);
 }
 
 #[test]
@@ -820,10 +823,15 @@ fn lead_byte_85_is_xml_only_before_a_declaration() {
 
 #[test]
 fn xml_utf16_replacement_decodes_unpaired_surrogate() {
-    assert_eq!(
-        container::xml_text(&[0xff, 0xfe, 0, 0xd8, 0x5a]).as_deref(),
-        Some("\u{FFFD}")
-    );
+    let decoded = container::xml_text_checked(&[0xff, 0xfe, 0, 0xd8, 0x5a]).unwrap();
+    assert_eq!(decoded.text.as_ref(), "\u{FFFD}");
+    assert!(decoded.utf16_damaged);
+    let odd = container::xml_text_checked(&[0xff, 0xfe, b'<', 0, 0x5a]).unwrap();
+    assert_eq!(odd.text.as_ref(), "<");
+    assert!(odd.utf16_damaged);
+    let clean = container::xml_text_checked(&[0xff, 0xfe, b'<', 0]).unwrap();
+    assert_eq!(clean.text.as_ref(), "<");
+    assert!(!clean.utf16_damaged);
 }
 
 #[test]
@@ -950,26 +958,24 @@ fn empty_native_block_still_requires_compressed_member_and_valid_crc() {
     block[super::block_hdr::CRC32..super::block_hdr::CRC32 + 4]
         .copy_from_slice(&1_u32.to_le_bytes());
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    assert!(super::try_block(
+    let read = super::try_block(
         &ctx,
         cadmpeg_core::decode::View::over_retained(&block),
         0,
         &mut Vec::new(),
-    )
-    .unwrap()
-    .is_none());
+    );
+    assert!(matches!(read, Ok(super::LocalFrame::Mismatched(_))));
     block[super::block_hdr::CRC32..super::block_hdr::CRC32 + 4]
         .copy_from_slice(&0_u32.to_le_bytes());
     block[super::block_hdr::COMP_SZ..super::block_hdr::COMP_SZ + 4]
         .copy_from_slice(&0_u32.to_le_bytes());
-    assert!(super::try_block(
+    let read = super::try_block(
         &ctx,
         cadmpeg_core::decode::View::over_retained(&block),
         0,
         &mut Vec::new(),
-    )
-    .unwrap()
-    .is_none());
+    );
+    assert!(matches!(read, Ok(super::LocalFrame::Unread)));
 }
 
 #[test]
@@ -1009,6 +1015,8 @@ mod auxiliary_refusal;
 fn embedded_document_sections_are_the_imported_folder_and_document_extensions() {
     use super::is_embedded_document;
     assert!(is_embedded_document("ImportedComp/Pin"));
+    assert!(is_embedded_document("importedcomp/part1"));
+    assert!(is_embedded_document("ImportedComp\\part1"));
     assert!(is_embedded_document("Box.SLDASM"));
     assert!(is_embedded_document("folder/pin.sldprt"));
     assert!(!is_embedded_document("Contents/Config-0"));
@@ -1305,4 +1313,49 @@ fn the_bodies_of_a_component_that_the_assembly_cuts_have_a_section_name() {
     for name in ["Contents/Config-0-Partition", "Attachments/caBodyPartition"] {
         assert!(!container::is_cut_component_section(name), "{name}");
     }
+}
+
+#[test]
+fn a_truncated_wrapped_compound_header_is_given_up() {
+    let mut wrapper = crate::parasolid::WRAPPED_PAYLOAD_MAGIC.to_vec();
+    wrapper.extend_from_slice(&[0x04, 0x00, 0x00, 0x00]);
+    let mut source = cadmpeg_test_support::compound::compound_fixture();
+    source[1024..1024 + wrapper.len()].copy_from_slice(&wrapper);
+    source[1024 + wrapper.len()..5120].fill(0);
+    let scan = crate::test_support::container::scan(&source);
+    let [stream] = scan.compound_streams.as_slice() else {
+        panic!("one CFB stream");
+    };
+    assert_eq!(stream.decoded_payload, None);
+    let [given_up] = scan.given_up.as_slice() else {
+        panic!("the truncated wrapper is given up once");
+    };
+    assert_eq!(given_up.kind(), super::WRAPPED_MEMBER_PART);
+    assert_eq!(given_up.stream(), Some(&stream.path));
+}
+
+#[test]
+fn backslash_paths_match_sldprt_and_features_manifest_classifiers() {
+    assert!(super::is_features_manifest_name(Some(r"Contents\Features")));
+    assert!(super::is_features_manifest_name(Some(
+        r"Contents\Features__ZLB"
+    )));
+    assert!(compound_paths_are_sldprt(|test| {
+        ["Header2", r"Contents\Config-0-ResolvedFeatures"]
+            .into_iter()
+            .any(test)
+    }));
+}
+
+#[test]
+fn decode_wrapped_payload_rejects_truncated_zero_and_trailing_bytes() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let mut truncated_zero = crate::parasolid::WRAPPED_PAYLOAD_MAGIC.to_vec();
+    truncated_zero.extend_from_slice(&[0; 4]);
+    let view = cadmpeg_core::decode::View::over_retained(&truncated_zero);
+    assert!(matches!(
+        super::decode_wrapped_payload(&ctx, view).unwrap(),
+        super::StreamPayload::Unreadable(range) if range == (0..truncated_zero.len())
+    ));
 }

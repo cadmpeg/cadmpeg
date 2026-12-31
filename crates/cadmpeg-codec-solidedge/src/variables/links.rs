@@ -13,7 +13,7 @@ use cadmpeg_ir::design::ops::dressup::{
     ChamferSize, FilletSet, FilletSize, HoleHead, HoleShape, ThreadLength,
 };
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, SheetMetalKind};
 use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape};
 use cadmpeg_ir::design::options::{SymmetricMeasure, Thickness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -27,8 +27,8 @@ use crate::dressup::{
 use crate::extents::extrude_profile_shift;
 use crate::feature_list::{construction_function, feature_id, function_span};
 use crate::layout::{
-    chamfer_slots, construction_extrude_slots, contour_slots, extent_slots, helix_options,
-    hole_slots, insert_bend_slots, revolve_slots, scale_body, thin_wall_slots,
+    chamfer_slots, construction_extrude_slots, contour_slots, corner_slots, extent_slots,
+    helix_options, hole_slots, insert_bend_slots, revolve_slots, scale_body, thin_wall_slots,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -74,6 +74,8 @@ enum FeatureInput {
     ContourFlangeExtent,
     ContourFlangeBendRadius,
     ContourFlangeThickness,
+    CornerReliefDiameter,
+    CornerReliefWidth,
     ScaleFactor(usize),
 }
 
@@ -260,6 +262,20 @@ const PARAM_LINKS: &[ParamSlotSpec] = &[
         offset: SlotOffset::Fixed(contour_slots::THICKNESS),
         input: FeatureInput::ContourFlangeThickness,
         input_name: "thickness",
+    },
+    ParamSlotSpec {
+        class_kind: FeatureClassKind::Part,
+        function: "JMCloseCornerAssocFunction",
+        offset: SlotOffset::Fixed(corner_slots::SIZE),
+        input: FeatureInput::CornerReliefDiameter,
+        input_name: "corner relief diameter",
+    },
+    ParamSlotSpec {
+        class_kind: FeatureClassKind::Part,
+        function: "JMCloseCornerAssocFunction",
+        offset: SlotOffset::Fixed(corner_slots::SIDE),
+        input: FeatureInput::CornerReliefWidth,
+        input_name: "corner relief width",
     },
     ParamSlotSpec {
         class_kind: FeatureClassKind::Part,
@@ -732,6 +748,29 @@ fn resolve_feature_slot(
                 }
             }
         }
+        (
+            input @ (FeatureInput::CornerReliefDiameter | FeatureInput::CornerReliefWidth),
+            FeatureOperation::SheetMetal(sheet),
+        ) => {
+            if let SheetMetalKind::CornerSeam {
+                relief: Some(relief),
+                ..
+            } = &mut sheet.kind
+            {
+                let dim = match (input, relief) {
+                    (FeatureInput::CornerReliefDiameter, CornerRelief::Round { diameter }) => {
+                        diameter
+                    }
+                    (FeatureInput::CornerReliefWidth, CornerRelief::Square { width }) => width,
+                    _ => return,
+                };
+                if let Some(dim @ Dimension::Literal(_)) = dim {
+                    if let Dimension::Literal(len) = *dim {
+                        ctx.bind(dim, len.get(), LEN_POS, param, param_value, losses);
+                    }
+                }
+            }
+        }
         (FeatureInput::ScaleFactor(axis), FeatureOperation::TransformBodies(transform)) => {
             if let Some(TransformStep::Scale {
                 factors: Some(ScaleFactors::PerAxis { factors, .. }),
@@ -819,10 +858,9 @@ mod tests {
 
     use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::changes::Literal;
-    use cadmpeg_ir::design::container::{Container, OrderedKind};
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
-    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ids::ContainerId;
     use cadmpeg_ir::design::ops::body::{
         ScaleFactors, TransformBodies, TransformStep, Transformation,
@@ -839,7 +877,6 @@ mod tests {
     };
     use cadmpeg_ir::design::options::{SolidOutput, SymmetricMeasure, Thickness};
     use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
-    use cadmpeg_ir::design::refs::Member;
     use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
     use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
     use cadmpeg_ir::document::CadIr;
@@ -941,7 +978,7 @@ mod tests {
             .product_definitions
             .push(cadmpeg_ir::products::ProductDefinition::root(
                 def.clone(),
-                cadmpeg_ir::products::ExternalDocument::default(),
+                cadmpeg_ir::ExternalDocument::default(),
             ));
         let mut by_oid = BTreeMap::new();
         let mm = unit_of(UnitSymbol::Mm);
@@ -1233,24 +1270,12 @@ mod tests {
             &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
             cadmpeg_ir::identity_key!("timeline"),
         ));
-        let mut members = Vec::new();
+        let mut features = Vec::new();
         for (idx, operation) in ops.into_iter().enumerate() {
-            let fid = crate::feature_list::feature_id(u32::try_from(idx + 100).unwrap());
-            members.push(Member::Feature(fid.clone()));
-            ir.design
-                .features
-                .push(Feature::new(fid, FeatureDefinition::new(operation)));
+            let object = u32::try_from(idx + 100).unwrap();
+            features.push(crate::test_support::feature_of(object, operation));
         }
-        ir.design.containers.push(Container::Ordered {
-            id: container_id.clone(),
-            name: None,
-            kind: OrderedKind::Timeline,
-            members,
-            folders: Vec::new(),
-            rollback: None,
-            placement: None,
-        });
-        ir.scope_entry(&def).roots.push(container_id);
+        ir.add_scope_timeline(&def, container_id, features, Vec::new(), None);
 
         let mut editor = cadmpeg_check::edit::Editor::new(&mut ir, &Strictness::default()).unwrap();
         for &(oid, _, _, unit, _, updated) in specs {

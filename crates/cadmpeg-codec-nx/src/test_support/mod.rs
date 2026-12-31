@@ -30,6 +30,27 @@ pub(crate) fn with_decode_context<T>(
     )
 }
 
+/// The features of a part in the order of its one timeline.
+pub(crate) fn timeline_features(
+    design: &cadmpeg_ir::document::Design,
+) -> Vec<&cadmpeg_ir::design::feature::Feature> {
+    let [cadmpeg_ir::design::container::Container::Ordered { members, .. }] =
+        design.containers.as_slice()
+    else {
+        panic!("one timeline");
+    };
+    members
+        .iter()
+        .map(|member| {
+            let features = design.features.iter();
+            let mut same = features.filter(|feature| {
+                *member == cadmpeg_ir::design::refs::Member::Feature(feature.id.clone())
+            });
+            same.next().expect("a timeline of features")
+        })
+        .collect()
+}
+
 #[track_caller]
 pub(crate) fn decode_prt(file: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
     use cadmpeg_ir::codec::Codec;
@@ -152,7 +173,7 @@ pub(crate) fn extract_streams(bytes: &[u8]) -> Vec<crate::parasolid::Stream> {
             let root = cadmpeg_core::decode::View::over_retained(bytes);
             let container =
                 crate::container::scan_bytes(bytes.to_vec()).expect("test SPLMSSTR container");
-            crate::parasolid::extract_streams(ctx, root, &container)
+            crate::parasolid::extract_streams(ctx, root, &container, &mut Vec::new())
                 .expect("test Parasolid streams")
         },
     )

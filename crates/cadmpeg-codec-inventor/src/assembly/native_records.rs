@@ -5,40 +5,27 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-use super::constraints::GeometryCopy;
 use crate::native::{
-    AssemblyConstraintGeometryRecord, AssemblyConstraintHolderRecord, AssemblyConstraintRecord,
-    AssemblyConstraintSideRecord, AssemblyGroundingRecord, AssemblyOccurrenceRecord,
-    AssemblyPlacementRecordWire, ComponentInstanceRecord, DesignViewRepresentationRecord,
-    DesignViewVisibilityOffRecord,
+    AssemblyConstraintHolderRecord, AssemblyConstraintRecord, AssemblyConstraintSideRecord,
+    AssemblyGroundingRecord, AssemblyOccurrenceRecord, AssemblyPlacementRecordWire,
+    ComponentInstanceRecord, DesignViewRepresentationRecord, DesignViewVisibilityOffRecord,
 };
 
 impl AssemblyOccurrenceRecord {
     pub(crate) fn from_occurrence(
         ctx: &DecodeContext<'_>,
-        occurrence: &super::AssemblyOccurrence,
+        occurrence: &crate::native::AssemblyOccurrence,
     ) -> Result<Self, CodecError> {
-        ctx.charge_entities(1, "admit Inventor native assembly occurrence")?;
-        let id = format!(
-            "inventor:assembly:occurrence#{}-{}",
-            occurrence.segment_token, occurrence.record_ordinal
-        );
-        let segment_token = occurrence.segment_token.clone();
+        let id = admit_record_id(
+            ctx,
+            "admit Inventor native assembly occurrence",
+            "inventor:assembly:occurrence",
+            &occurrence.segment_token,
+            occurrence.record_ordinal,
+        )?;
         Ok(Self {
             id,
-            segment_token,
-            record_ordinal: occurrence.record_ordinal,
-            header_value: occurrence.header_value,
-            header_id: occurrence.header_id,
-            next_reference: occurrence.next_reference,
-            flags: occurrence.flags,
-            owner_reference: occurrence.owner_reference,
-            node_index: occurrence.node_index,
-            state: occurrence.state,
-            ordinal_key: occurrence.ordinal_key,
-            related_references: occurrence.related_references.clone(),
-            child_reference: occurrence.child_reference,
-            occurrence_id: occurrence.occurrence_id,
+            occurrence: occurrence.clone(),
         })
     }
 }
@@ -48,12 +35,15 @@ impl ComponentInstanceRecord {
         ctx: &DecodeContext<'_>,
         instance: &super::ComponentInstance,
     ) -> Result<Self, CodecError> {
-        ctx.charge_entities(1, "admit Inventor native component instance")?;
+        let id = admit_record_id(
+            ctx,
+            "admit Inventor native component instance",
+            "inventor:assembly:component-instance",
+            &instance.segment_token,
+            instance.record_ordinal,
+        )?;
         Ok(Self {
-            id: format!(
-                "inventor:assembly:component-instance#{}-{}",
-                instance.segment_token, instance.record_ordinal
-            ),
+            id,
             segment_token: instance.segment_token.clone(),
             record_ordinal: instance.record_ordinal,
             header_id: instance.header_id,
@@ -72,12 +62,16 @@ impl AssemblyConstraintRecord {
         ctx: &DecodeContext<'_>,
         node: &super::constraints::ConstraintNode<'_>,
     ) -> Result<Self, CodecError> {
-        ctx.charge_entities(1, "admit Inventor native assembly constraint")?;
+        let id = admit_record_id(
+            ctx,
+            "admit Inventor native assembly constraint",
+            "inventor:assembly:constraint",
+            &node.segment_token,
+            node.record_ordinal,
+        )?;
+        let (suffix_len, suffix_sha256) = digest_view(node.suffix);
         Ok(Self {
-            id: format!(
-                "inventor:assembly:constraint#{}-{}",
-                node.segment_token, node.record_ordinal
-            ),
+            id,
             segment_token: node.segment_token.clone(),
             record_ordinal: node.record_ordinal,
             type_id: cadmpeg_core::text::lower_hex(&node.type_id),
@@ -96,8 +90,8 @@ impl AssemblyConstraintRecord {
             number: node.number,
             bits: node.bits,
             suppressed: node.suppressed(),
-            suffix_len: cadmpeg_core::decode::u64_from_index(node.suffix.window().len()),
-            suffix_sha256: cadmpeg_ir::hash::sha256_hex(node.suffix.window()),
+            suffix_len,
+            suffix_sha256: suffix_sha256.into(),
         })
     }
 
@@ -116,7 +110,7 @@ impl AssemblyConstraintRecord {
             ),
             copy_payload_sha256: cadmpeg_ir::hash::sha256_hex(side.copy_payload.window()),
             path: side.path.clone(),
-            geometry: Self::from_geometry(&side.geometry),
+            geometry: side.geometry.clone(),
             suffix_len: cadmpeg_core::decode::u64_from_index(side.suffix.window().len()),
             suffix_sha256: cadmpeg_ir::hash::sha256_hex(side.suffix.window()),
         }
@@ -132,64 +126,11 @@ impl AssemblyConstraintRecord {
             formula_reference: holder.parameter.formula_reference,
         }
     }
-
-    fn from_geometry(
-        geometry: &super::constraints::GeometryCopy,
-    ) -> AssemblyConstraintGeometryRecord {
-        match geometry {
-            GeometryCopy::Plane { origin, u, v } => AssemblyConstraintGeometryRecord::Plane {
-                origin: *origin,
-                u: *u,
-                v: *v,
-            },
-            GeometryCopy::Line { point, direction } => AssemblyConstraintGeometryRecord::Line {
-                point: *point,
-                direction: *direction,
-            },
-            GeometryCopy::Direction { direction } => AssemblyConstraintGeometryRecord::Direction {
-                direction: *direction,
-            },
-            GeometryCopy::Point { point } => {
-                AssemblyConstraintGeometryRecord::Point { point: *point }
-            }
-            GeometryCopy::Circle {
-                centre,
-                normal,
-                major,
-                radius,
-            } => AssemblyConstraintGeometryRecord::Circle {
-                centre: *centre,
-                normal: *normal,
-                major: *major,
-                radius: *radius,
-            },
-            GeometryCopy::Cylinder {
-                radius,
-                point,
-                axis,
-            } => AssemblyConstraintGeometryRecord::Cylinder {
-                radius: *radius,
-                point: *point,
-                axis: *axis,
-            },
-            GeometryCopy::Frame {
-                origin,
-                x_axis,
-                y_axis,
-                z_axis,
-            } => AssemblyConstraintGeometryRecord::Frame {
-                origin: *origin,
-                x_axis: *x_axis,
-                y_axis: *y_axis,
-                z_axis: *z_axis,
-            },
-            GeometryCopy::Unread => AssemblyConstraintGeometryRecord::Unread,
-        }
-    }
 }
 
 impl AssemblyPlacementRecordWire {
     pub(crate) fn from_placement(placement: &super::AssemblyPlacement<'_>) -> Self {
+        let (suffix_len, suffix_sha256) = digest_view(placement.suffix);
         Self {
             id: format!(
                 "inventor:assembly:placement#{}-{}",
@@ -208,10 +149,31 @@ impl AssemblyPlacementRecordWire {
             occurrence_id: placement.occurrence_id,
             graphics_index: placement.graphics_index,
             object_reference: placement.object_reference,
-            suffix_len: cadmpeg_core::decode::u64_from_index(placement.suffix.window().len()),
-            suffix_sha256: cadmpeg_ir::hash::sha256_hex(placement.suffix.window()),
+            suffix_len,
+            suffix_sha256: suffix_sha256.into(),
         }
     }
+}
+
+fn digest_view(
+    view: cadmpeg_core::decode::View<'_>,
+) -> (u64, cadmpeg_ir::hash::digest::Sha256Digest) {
+    let bytes = view.window();
+    (
+        cadmpeg_core::decode::u64_from_index(bytes.len()),
+        cadmpeg_ir::hash::digest::Sha256Digest::digest(bytes),
+    )
+}
+
+fn admit_record_id(
+    ctx: &DecodeContext<'_>,
+    operation: &'static str,
+    prefix: &str,
+    segment_token: &str,
+    record_ordinal: u32,
+) -> Result<String, CodecError> {
+    ctx.charge_entities(1, operation)?;
+    Ok(format!("{prefix}#{segment_token}-{record_ordinal}"))
 }
 
 impl DesignViewRepresentationRecord {
@@ -219,20 +181,22 @@ impl DesignViewRepresentationRecord {
         ctx: &DecodeContext<'_>,
         representation: &super::DesignViewRepresentation<'_>,
     ) -> Result<Self, CodecError> {
-        ctx.charge_entities(1, "admit Inventor design-view representation")?;
+        let id = admit_record_id(
+            ctx,
+            "admit Inventor design-view representation",
+            "inventor:design-view:representation",
+            &representation.segment_token,
+            representation.record_ordinal,
+        )?;
+        let (suffix_len, suffix_sha256) = digest_view(representation.suffix);
         Ok(Self {
-            id: format!(
-                "inventor:design-view:representation#{}-{}",
-                representation.segment_token, representation.record_ordinal
-            ),
+            id,
             segment_token: representation.segment_token.clone(),
             record_ordinal: representation.record_ordinal,
             name: representation.name.clone(),
             member_references: representation.member_references.clone(),
-            suffix_len: cadmpeg_core::decode::u64_from_index(representation.suffix.window().len()),
-            suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(
-                representation.suffix.window(),
-            ),
+            suffix_len,
+            suffix_sha256,
         })
     }
 }
@@ -242,22 +206,25 @@ impl DesignViewVisibilityOffRecord {
         ctx: &DecodeContext<'_>,
         state: &super::DesignViewVisibilityOff<'_>,
     ) -> Result<Self, CodecError> {
-        ctx.charge_entities(1, "admit Inventor design-view visibility state")?;
+        let id = admit_record_id(
+            ctx,
+            "admit Inventor design-view visibility state",
+            "inventor:design-view:visibility",
+            &state.segment_token,
+            state.record_ordinal,
+        )?;
+        let (path_tail_len, path_tail_sha256) = digest_view(state.path_tail);
+        let (suffix_len, suffix_sha256) = digest_view(state.suffix);
         Ok(Self {
-            id: format!(
-                "inventor:design-view:visibility#{}-{}",
-                state.segment_token, state.record_ordinal
-            ),
+            id,
             segment_token: state.segment_token.clone(),
             record_ordinal: state.record_ordinal,
             occurrence_path: state.occurrence_path.clone(),
             value: state.value,
-            path_tail_len: cadmpeg_core::decode::u64_from_index(state.path_tail.window().len()),
-            path_tail_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(
-                state.path_tail.window(),
-            ),
-            suffix_len: cadmpeg_core::decode::u64_from_index(state.suffix.window().len()),
-            suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(state.suffix.window()),
+            path_tail_len,
+            path_tail_sha256,
+            suffix_len,
+            suffix_sha256,
         })
     }
 }
@@ -267,12 +234,16 @@ impl AssemblyGroundingRecord {
         ctx: &DecodeContext<'_>,
         grounding: &super::OccurrenceGrounding<'_>,
     ) -> Result<Self, CodecError> {
-        ctx.charge_entities(1, "admit Inventor assembly grounding")?;
+        let id = admit_record_id(
+            ctx,
+            "admit Inventor assembly grounding",
+            "inventor:assembly:grounding",
+            &grounding.segment_token,
+            grounding.record_ordinal,
+        )?;
+        let (suffix_len, suffix_sha256) = digest_view(grounding.suffix);
         Ok(Self {
-            id: format!(
-                "inventor:assembly:grounding#{}-{}",
-                grounding.segment_token, grounding.record_ordinal
-            ),
+            id,
             segment_token: grounding.segment_token.clone(),
             record_ordinal: grounding.record_ordinal,
             placement_key: grounding.placement_key,
@@ -280,10 +251,8 @@ impl AssemblyGroundingRecord {
             header_id: grounding.header_id,
             next_reference: grounding.next_reference,
             flags: grounding.flags,
-            suffix_len: cadmpeg_core::decode::u64_from_index(grounding.suffix.window().len()),
-            suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(
-                grounding.suffix.window(),
-            ),
+            suffix_len,
+            suffix_sha256,
         })
     }
 }

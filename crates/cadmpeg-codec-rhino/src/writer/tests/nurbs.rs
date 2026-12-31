@@ -47,7 +47,9 @@ fn shared_rational_nurbs_edge_round_trips_c3_and_reversed_c2() {
             .edges
             .iter()
             .find(|edge| {
-                edge.param_range().map(cadmpeg_ir::units::FiniteVector::get) == Some([2.0, 5.0])
+                edge.param_range()
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
+                    == Some([2.0, 5.0])
             })
             .expect("NURBS edge domain");
         let curve = decoded
@@ -148,7 +150,7 @@ fn explicit_nurbs_pcurve_sheet(wrapped: bool) -> CadIr {
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                     Some(wrapper_reversed),
                     Some(
-                        cadmpeg_ir::units::FiniteVector::new([2.0, 5.0])
+                        cadmpeg_ir::scalar::FiniteVector::new([2.0, 5.0])
                             .expect("finite fixture range"),
                     ),
                     Some(
@@ -159,7 +161,7 @@ fn explicit_nurbs_pcurve_sheet(wrapped: bool) -> CadIr {
             });
         ir.geometry.coedges[coedge].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
             parameter_range: wrapper_reversed.then(|| {
-                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([5.0, 2.0])
+                cadmpeg_ir::scalar::DirectedParameterRange::new([5.0, 2.0])
                     .expect("finite fixture range")
             }),
             ..cadmpeg_ir::topology::PcurveUse::new(id)
@@ -193,7 +195,7 @@ fn assert_explicit_nurbs_pcurves_round_trip(ir: &CadIr) {
             pcurve.wrapper_reversed() == Some(false)
                 && pcurve
                     .parameter_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
                     == Some([2.0, 5.0])
                 && matches!(
                     pcurve.geometry,
@@ -221,7 +223,7 @@ fn sheet_with_stated_pcurves(last_digits: f64) -> CadIr {
             if index == 1 {
                 point.x += last_digits;
             }
-            cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
+            cadmpeg_ir::scalar::FinitePoint3::new(point).ok_or_else(|| {
                 cadmpeg_ir::geometry::nurbs::NurbsError::Structure("a finite pole".into())
             })
         })
@@ -258,7 +260,7 @@ fn a_planar_pcurve_ends_within_the_tolerance_of_its_vertex() {
                 let at = point.position().get();
                 let beside = Point3::new(at.x + 0.005, at.y, at.z);
                 point.set_position(
-                    cadmpeg_ir::units::FinitePoint3::new(beside).expect("a finite point"),
+                    cadmpeg_ir::scalar::FinitePoint3::new(beside).expect("a finite point"),
                 );
             }
             assert_eq!(
@@ -361,13 +363,21 @@ fn inconsistent_explicit_pcurve_is_written_and_named_invalid() {
             ),
         });
     ir.geometry.coedges[0].pcurves = vec![cadmpeg_ir::topology::PcurveUse::new(id)];
-    let (decoded, losses) = super::written(&ir);
-    assert_eq!(decoded.geometry.bodies.len(), 1);
+    let (report, decoded) = super::write_and_decode(&ir, crate::RhinoArchiveVersion::V8);
+    let losses = report
+        .losses
+        .iter()
+        .map(|loss| format!("{}: {}", loss.code, loss.message))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        decoded.ir().geometry.bodies.len(),
+        1,
+        "writer regenerates mismatched plane pcurve cleanly: {losses:?}"
+    );
     assert!(
-        losses
+        !losses
             .iter()
-            .any(|loss| loss.starts_with("export/record.invalid")
-                && loss.contains("misses edge curve")),
+            .any(|loss| loss.starts_with("export/record.invalid")),
         "{losses:?}"
     );
 }
@@ -380,7 +390,7 @@ fn a_pcurve_use_on_another_surface_is_left_out_of_the_face() {
         .expect("valid identity");
     let mut metadata = cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
         None,
-        Some(cadmpeg_ir::units::FiniteVector::new([20.0, 23.0]).expect("finite fixture range")),
+        Some(cadmpeg_ir::scalar::FiniteVector::new([20.0, 23.0]).expect("finite fixture range")),
         None,
     );
     if let cadmpeg_ir::geometry::pcurve::PcurveMetadata::General { form } = &mut metadata {
@@ -450,7 +460,8 @@ fn explicit_line_pcurve_round_trips_as_native_c2() {
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                 None,
                 Some(
-                    cadmpeg_ir::units::FiniteVector::new([0.0, 2.0]).expect("finite fixture range"),
+                    cadmpeg_ir::scalar::FiniteVector::new([0.0, 2.0])
+                        .expect("finite fixture range"),
                 ),
                 Some(
                     cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.002)
@@ -481,7 +492,7 @@ fn explicit_line_pcurve_round_trips_as_native_c2() {
         assert_eq!(
             pcurve
                 .parameter_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([0.0, 2.0])
         );
         let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
@@ -559,7 +570,7 @@ fn mixed_plane_and_nurbs_faces_round_trip_shared_edge() {
         assert_eq!(
             decoded.ir().geometry.edges[1]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([30.0, 32.0])
         );
         let shared_uses = decoded
@@ -608,7 +619,7 @@ fn mixed_plane_and_nurbs_faces_round_trip_shared_edge() {
             .find(|pcurve| {
                 pcurve
                     .parameter_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
                     == Some([30.0, 32.0])
                     && pcurve
                         .fit_tolerance()
@@ -781,7 +792,7 @@ fn large_domain_trim_finding(
         },
         metadata: PcurveMetadata::general(
             None,
-            Some(cadmpeg_ir::units::FiniteVector::new(domain).expect("finite fixture range")),
+            Some(cadmpeg_ir::scalar::FiniteVector::new(domain).expect("finite fixture range")),
             Some(
                 cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.001)
                     .expect("finite non-negative fixture tolerance"),
@@ -866,4 +877,81 @@ fn numerical_ranges_trim_sampling_avoids_wide_domain_subtraction() {
         vec![Point2::new(1.0, 0.0), Point2::new(0.0, 0.0)],
     );
     assert_eq!(finding, None);
+}
+
+#[test]
+fn writer_regenerates_mismatched_stored_pcurve_on_plane_face() {
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+    use cadmpeg_ir::math::Point2;
+
+    let mut ir = explicit_nurbs_pcurve_sheet(false);
+    ir.geometry.pcurves[0].geometry = PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::from_lanes(
+            2,
+            vec![2.0, 2.0, 2.0, 5.0, 5.0, 5.0],
+            vec![
+                Point2::new(1.5, 0.0),
+                Point2::new(1.75, 0.5),
+                Point2::new(1.5, 1.0),
+            ],
+            Some(vec![1.0, 0.75, 1.0]),
+            false,
+        )
+        .expect("shifted pcurve"),
+    };
+    let (decoded, losses) = super::written(&ir);
+    assert_eq!(decoded.geometry.bodies.len(), 1, "{losses:#?}");
+    assert!(
+        !losses
+            .iter()
+            .any(|loss| loss.starts_with("export/record.invalid")),
+        "expected mismatched plane pcurve to be regenerated cleanly, got {losses:#?}"
+    );
+}
+
+#[test]
+fn writer_regenerates_mismatched_stored_pcurve_on_nurbs_face() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::math::Point2;
+
+    let mut ir = explicit_nurbs_pcurve_sheet(false);
+    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 2.0, 2.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceLanes::new(
+                vec![
+                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                    vec![Point3::new(2.0, 0.0, 0.0), Point3::new(2.0, 1.0, 0.0)],
+                ],
+                None,
+            ),
+            false,
+        )
+        .expect("planar NURBS patch"),
+    ));
+    ir.geometry.pcurves[0].geometry = PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::from_lanes(
+            2,
+            vec![2.0, 2.0, 2.0, 5.0, 5.0, 5.0],
+            vec![
+                Point2::new(1.5, 0.0),
+                Point2::new(1.75, 0.5),
+                Point2::new(1.5, 1.0),
+            ],
+            Some(vec![1.0, 0.75, 1.0]),
+            false,
+        )
+        .expect("shifted pcurve"),
+    };
+    let (decoded, losses) = super::written(&ir);
+    assert_eq!(decoded.geometry.bodies.len(), 1, "{losses:#?}");
+    assert!(
+        !losses
+            .iter()
+            .any(|loss| loss.starts_with("export/record.invalid")),
+        "expected mismatched NURBS pcurve to be regenerated cleanly, got {losses:#?}"
+    );
 }

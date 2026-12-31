@@ -10,6 +10,8 @@
 //! components before `#`, the first a codec id). Compose typed IDs from an [`IdentityNamespace`]
 //! and an [`IdentityKey`]; validate existing strings with [`is_valid_identity`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 #[doc(hidden)]
 pub mod comparison;
 pub mod component;
@@ -48,7 +50,10 @@ const ID_BYTE_CLASS: [u8; 256] = {
             0x30..=0x39 | 0x61..=0x7a => CLS_PLAIN | CLS_CODEC,
             _ => CLS_PLAIN,
         };
-        i += 1;
+        let Some(next) = i.checked_add(1) else {
+            break;
+        };
+        i = next;
     }
     table
 };
@@ -64,16 +69,25 @@ pub fn is_valid_identity(id: &str) -> bool {
     let mut i = 0_usize;
     // Phase 0: format (`[a-z0-9]+`) followed by `:`
     while i < len && (ID_BYTE_CLASS[usize::from(bytes[i])] & CLS_CODEC) != 0 {
-        i += 1;
+        let Some(next) = i.checked_add(1) else {
+            return false;
+        };
+        i = next;
     }
     if i == 0 || i >= len || bytes[i] != b':' {
         return false;
     }
-    i += 1;
+    let Some(next) = i.checked_add(1) else {
+        return false;
+    };
+    i = next;
     // Phase 1: scope (non-empty, no `:`, `#`, whitespace) followed by `:`
     let s1 = i;
     while i < len && (ID_BYTE_CLASS[usize::from(bytes[i])] & CLS_PLAIN) != 0 {
-        i += 1;
+        let Some(next) = i.checked_add(1) else {
+            return false;
+        };
+        i = next;
     }
     if i < len && bytes[i] >= 0x80 {
         return is_valid_identity_unicode(id);
@@ -81,11 +95,17 @@ pub fn is_valid_identity(id: &str) -> bool {
     if i == s1 || i >= len || bytes[i] != b':' {
         return false;
     }
-    i += 1;
+    let Some(next) = i.checked_add(1) else {
+        return false;
+    };
+    i = next;
     // Phase 2: kind (non-empty, no `:`, `#`, whitespace) followed by `#`
     let s2 = i;
     while i < len && (ID_BYTE_CLASS[usize::from(bytes[i])] & CLS_PLAIN) != 0 {
-        i += 1;
+        let Some(next) = i.checked_add(1) else {
+            return false;
+        };
+        i = next;
     }
     if i < len && bytes[i] >= 0x80 {
         return is_valid_identity_unicode(id);
@@ -93,11 +113,17 @@ pub fn is_valid_identity(id: &str) -> bool {
     if i == s2 || i >= len || bytes[i] != b'#' {
         return false;
     }
-    i += 1;
+    let Some(next) = i.checked_add(1) else {
+        return false;
+    };
+    i = next;
     // Phase 3: key (non-empty, no `#`, whitespace; `:` allowed)
     let s3 = i;
     while i < len && (ID_BYTE_CLASS[usize::from(bytes[i])] & (CLS_PLAIN | CLS_COLON)) != 0 {
-        i += 1;
+        let Some(next) = i.checked_add(1) else {
+            return false;
+        };
+        i = next;
     }
     if i == len {
         return i > s3;
@@ -140,7 +166,10 @@ fn is_valid_identity_unicode(id: &str) -> bool {
                 if !nonempty || separators == 2 {
                     return false;
                 }
-                separators += 1;
+                let Some(next) = separators.checked_add(1) else {
+                    return false;
+                };
+                separators = next;
                 nonempty = false;
             }
             _ => nonempty = true,
@@ -302,11 +331,12 @@ impl Identity {
         if total <= 192 {
             let mut buf = [0_u8; 192];
             let p1 = scheme_prefix.len();
-            let p2 = p1 + new_scope.len();
+            let p2 = p1.checked_add(new_scope.len())?;
+            let p3 = p2.checked_add(1)?;
             buf[..p1].copy_from_slice(scheme_prefix.as_bytes());
             buf[p1..p2].copy_from_slice(new_scope.as_bytes());
             buf[p2] = b'@';
-            buf[p2 + 1..total].copy_from_slice(rest.as_bytes());
+            buf[p3..total].copy_from_slice(rest.as_bytes());
             if let Ok(text) = std::str::from_utf8(&buf[..total]) {
                 debug_assert!(is_valid_identity(text));
                 return Some(Self(Arc::from(text)));
@@ -322,7 +352,8 @@ impl Identity {
     }
 
     pub(crate) fn join_admitted(prefix: &str, suffix: &str) -> Self {
-        if let Some(total) = prefix.len().checked_add(suffix.len()).filter(|&n| n <= 192) {
+        let total = prefix.len().checked_add(suffix.len());
+        if let Some(total) = total.filter(|&n| n <= 192) {
             let mut buf = [0_u8; 192];
             buf[..prefix.len()].copy_from_slice(prefix.as_bytes());
             buf[prefix.len()..total].copy_from_slice(suffix.as_bytes());
@@ -331,7 +362,7 @@ impl Identity {
                 return Self(Arc::from(text));
             }
         }
-        let mut out = String::with_capacity(prefix.len() + suffix.len());
+        let mut out = total.map_or_else(String::new, String::with_capacity);
         out.push_str(prefix);
         out.push_str(suffix);
         debug_assert!(is_valid_identity(&out));
@@ -363,15 +394,16 @@ impl Identity {
         &self.0
     }
 
+    /// Borrow the key portion of this identity (after `#`), or `""` if absent.
+    #[must_use]
+    pub fn key_str(&self) -> &str {
+        self.0.split_once('#').map_or("", |(_, key)| key)
+    }
+
     /// Copy the key whose grammar was admitted with this identity.
     #[must_use]
     pub fn key(&self) -> IdentityKey {
-        match self.0.split_once('#') {
-            Some((_, rest)) => IdentityKey(IdentityKeyRepr::from_str_copied(rest)),
-            None => IdentityKey(IdentityKeyRepr::from_string(
-                self.0.split('#').skip(1).collect(),
-            )),
-        }
+        IdentityKey(IdentityKeyRepr::from_str_copied(self.key_str()))
     }
 
     /// Replace the kind while retaining the admitted format, scope, and key.
@@ -380,8 +412,15 @@ impl Identity {
         let mut components = self.0.splitn(3, ':');
         let format = components.next().unwrap_or("");
         let scope = components.next().unwrap_or("");
-        let key = self.0.split_once('#').map_or("", |(_, key)| key);
-        Self(joined(&[format, ":", scope, ":", kind.as_str(), "#", key]))
+        Self(joined(&[
+            format,
+            ":",
+            scope,
+            ":",
+            kind.as_str(),
+            "#",
+            self.key_str(),
+        ]))
     }
 
     /// Append an admitted tail to this identity's key.
@@ -478,33 +517,51 @@ const fn decode_scalar(bytes: &[u8], index: usize) -> (u32, usize) {
         // endian-exception: reconstructed-scalar
         (u32::from_be_bytes([0, 0, 0, first]), 1)
     } else if first < 0xe0 {
+        let Some(i1) = index.checked_add(1) else {
+            return (0, 1);
+        };
         (
             // endian-exception: reconstructed-scalar
             ((u32::from_be_bytes([0, 0, 0, first & 0x1f])) << 6)
                 // endian-exception: reconstructed-scalar
-                | (u32::from_be_bytes([0, 0, 0, bytes[index + 1] & 0x3f])),
+                | (u32::from_be_bytes([0, 0, 0, bytes[i1] & 0x3f])),
             2,
         )
     } else if first < 0xf0 {
+        let Some(i1) = index.checked_add(1) else {
+            return (0, 1);
+        };
+        let Some(i2) = index.checked_add(2) else {
+            return (0, 1);
+        };
         (
             // endian-exception: reconstructed-scalar
             ((u32::from_be_bytes([0, 0, 0, first & 0x0f])) << 12)
                 // endian-exception: reconstructed-scalar
-                | ((u32::from_be_bytes([0, 0, 0, bytes[index + 1] & 0x3f])) << 6)
+                | ((u32::from_be_bytes([0, 0, 0, bytes[i1] & 0x3f])) << 6)
                 // endian-exception: reconstructed-scalar
-                | (u32::from_be_bytes([0, 0, 0, bytes[index + 2] & 0x3f])),
+                | (u32::from_be_bytes([0, 0, 0, bytes[i2] & 0x3f])),
             3,
         )
     } else {
+        let Some(i1) = index.checked_add(1) else {
+            return (0, 1);
+        };
+        let Some(i2) = index.checked_add(2) else {
+            return (0, 1);
+        };
+        let Some(i3) = index.checked_add(3) else {
+            return (0, 1);
+        };
         (
             // endian-exception: reconstructed-scalar
             ((u32::from_be_bytes([0, 0, 0, first & 0x07])) << 18)
                 // endian-exception: reconstructed-scalar
-                | ((u32::from_be_bytes([0, 0, 0, bytes[index + 1] & 0x3f])) << 12)
+                | ((u32::from_be_bytes([0, 0, 0, bytes[i1] & 0x3f])) << 12)
                 // endian-exception: reconstructed-scalar
-                | ((u32::from_be_bytes([0, 0, 0, bytes[index + 2] & 0x3f])) << 6)
+                | ((u32::from_be_bytes([0, 0, 0, bytes[i2] & 0x3f])) << 6)
                 // endian-exception: reconstructed-scalar
-                | (u32::from_be_bytes([0, 0, 0, bytes[index + 3] & 0x3f])),
+                | (u32::from_be_bytes([0, 0, 0, bytes[i3] & 0x3f])),
             4,
         )
     }
@@ -529,13 +586,16 @@ const fn is_unicode_whitespace(codepoint: u32) -> bool {
 
 const fn contains_unicode_whitespace(value: &str) -> bool {
     let bytes = value.as_bytes();
-    let mut index = 0;
+    let mut index = 0_usize;
     while index < bytes.len() {
         let (codepoint, width) = decode_scalar(bytes, index);
         if is_unicode_whitespace(codepoint) {
             return true;
         }
-        index += width;
+        let Some(next) = index.checked_add(width) else {
+            return false;
+        };
+        index = next;
     }
     false
 }
@@ -545,12 +605,15 @@ const fn valid_text(value: &str, forbid_colon: bool) -> bool {
     if bytes.is_empty() || contains_unicode_whitespace(value) {
         return false;
     }
-    let mut index = 0;
+    let mut index = 0_usize;
     while index < bytes.len() {
         if bytes[index] == b'#' || (forbid_colon && bytes[index] == b':') {
             return false;
         }
-        index += 1;
+        let Some(next) = index.checked_add(1) else {
+            return false;
+        };
+        index = next;
     }
     true
 }
@@ -826,6 +889,15 @@ impl std::hash::Hash for IdentityKey {
 
 rewrite_scalar!(IdentityKey);
 
+macro_rules! no_numbers {
+    ($($type:ty),*) => {$(
+        impl crate::one_zero::OneZero for $type {
+            fn one_zero(&mut self) {}
+        }
+    )*};
+}
+no_numbers!(Identity, IdentityKey, NativeId);
+
 impl IdentityKey {
     fn from_u64_inline(value: u64) -> Self {
         Self::decimal_inline(false, value)
@@ -838,20 +910,33 @@ impl IdentityKey {
     fn decimal_inline(negative: bool, mut magnitude: u64) -> Self {
         let mut buf = [0_u8; INLINE_KEY_CAP];
         let mut pos = INLINE_KEY_CAP;
-        loop {
-            pos -= 1;
-            let digit = u8::try_from(magnitude % 10).unwrap_or(0);
-            buf[pos] = b'0' + digit;
-            magnitude /= 10;
+        while let Some(next_pos) = pos.checked_sub(1) {
+            pos = next_pos;
+            let Some(rem) = magnitude.checked_rem(10) else {
+                break;
+            };
+            let digit = u8::try_from(rem).unwrap_or(0);
+            let Some(ch) = b'0'.checked_add(digit) else {
+                break;
+            };
+            buf[pos] = ch;
+            let Some(next_mag) = magnitude.checked_div(10) else {
+                break;
+            };
+            magnitude = next_mag;
             if magnitude == 0 {
                 break;
             }
         }
         if negative {
-            pos -= 1;
-            buf[pos] = b'-';
+            if let Some(next_pos) = pos.checked_sub(1) {
+                pos = next_pos;
+                buf[pos] = b'-';
+            }
         }
-        let len = INLINE_KEY_CAP - pos;
+        let Some(len) = INLINE_KEY_CAP.checked_sub(pos) else {
+            return Self(IdentityKeyRepr::Borrowed(""));
+        };
         let mut bytes = [0_u8; INLINE_KEY_CAP];
         bytes[..len].copy_from_slice(&buf[pos..]);
         Self(IdentityKeyRepr::Inline {
@@ -862,22 +947,29 @@ impl IdentityKey {
 
     fn concat_with(self, sep: Option<u8>, right: &str) -> Self {
         let left = self.as_str();
-        let total = left.len() + usize::from(sep.is_some()) + right.len();
-        if total <= INLINE_KEY_CAP {
+        let total = left
+            .len()
+            .checked_add(usize::from(sep.is_some()))
+            .and_then(|n| n.checked_add(right.len()));
+        if let Some(total) = total.filter(|&n| n <= INLINE_KEY_CAP) {
             let mut bytes = [0_u8; INLINE_KEY_CAP];
             bytes[..left.len()].copy_from_slice(left.as_bytes());
             let mut pos = left.len();
             if let Some(byte) = sep {
                 bytes[pos] = byte;
-                pos += 1;
+                if let Some(next_pos) = pos.checked_add(1) {
+                    pos = next_pos;
+                }
             }
-            bytes[pos..pos + right.len()].copy_from_slice(right.as_bytes());
+            if let Some(end) = pos.checked_add(right.len()) {
+                bytes[pos..end].copy_from_slice(right.as_bytes());
+            }
             return Self(IdentityKeyRepr::Inline {
                 bytes,
                 len: u8::try_from(total).unwrap_or(0),
             });
         }
-        let mut text = String::with_capacity(total);
+        let mut text = total.map_or_else(String::new, String::with_capacity);
         text.push_str(left);
         if let Some(byte) = sep {
             text.push(char::from(byte));
@@ -1048,6 +1140,63 @@ impl StaticIdentityNamespace {
     }
 }
 
+/// The stable registry format namespace of one codec, as a typed value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FormatId(cadmpeg_core::text::StaticCodecId);
+
+impl FormatId {
+    /// Builds the format id for a registry namespace word, which is a codec
+    /// id (§2.2), returning `None` for any other text.
+    #[must_use]
+    pub const fn parse_static(namespace: &'static str) -> Option<Self> {
+        match cadmpeg_core::text::StaticCodecId::new(namespace) {
+            Some(id) => Some(Self(id)),
+            None => None,
+        }
+    }
+
+    /// The registry namespace word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        self.0.as_str()
+    }
+
+    /// The namespace used to select native records for this format.
+    #[must_use]
+    pub const fn static_codec_id(self) -> cadmpeg_core::text::StaticCodecId {
+        self.0
+    }
+
+    /// The registry namespace word as a codec id.
+    #[must_use]
+    pub const fn codec(self) -> cadmpeg_core::text::CodecId {
+        cadmpeg_core::text::CodecId::from_static(self.0)
+    }
+}
+
+impl std::fmt::Display for FormatId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.pad(self.0.as_str())
+    }
+}
+
+/// Build a checked [`FormatId`] from a constant.
+///
+/// ```compile_fail
+/// let _ = cadmpeg_ir::format_id!("Step");
+/// ```
+#[macro_export]
+macro_rules! format_id {
+    ($id:expr) => {{
+        const STATIC_FORMAT_ID: $crate::ids::FormatId =
+            match $crate::ids::FormatId::parse_static($id) {
+                Some(id) => id,
+                None => panic!("a format id is a codec id"),
+            };
+        STATIC_FORMAT_ID
+    }};
+}
+
 /// The three typed components before an identity's `#` key.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct IdentityNamespace {
@@ -1096,7 +1245,7 @@ impl IdentityNamespace {
     /// Combine a codec's format id with two admitted runtime components.
     #[must_use]
     pub fn from_components(
-        format: crate::codec::FormatId,
+        format: crate::ids::FormatId,
         scope: &IdentityComponent,
         kind: &IdentityComponent,
     ) -> Self {
@@ -1283,8 +1432,8 @@ impl IdentityKey {
     pub fn with_prefix(self, prefix: &IdentityKeyTail) -> Self {
         let prefix = prefix.as_str();
         let rest = self.as_str();
-        let total = prefix.len() + rest.len();
-        if total <= INLINE_KEY_CAP {
+        let total = prefix.len().checked_add(rest.len());
+        if let Some(total) = total.filter(|&n| n <= INLINE_KEY_CAP) {
             let mut bytes = [0_u8; INLINE_KEY_CAP];
             bytes[..prefix.len()].copy_from_slice(prefix.as_bytes());
             bytes[prefix.len()..total].copy_from_slice(rest.as_bytes());
@@ -1293,7 +1442,7 @@ impl IdentityKey {
                 len: u8::try_from(total).unwrap_or(0),
             });
         }
-        let mut text = String::with_capacity(total);
+        let mut text = total.map_or_else(String::new, String::with_capacity);
         text.push_str(prefix);
         text.push_str(rest);
         Self(IdentityKeyRepr::Owned(text.into_boxed_str()))
@@ -1455,25 +1604,33 @@ impl Identity {
         let mut d_pos = digits.len();
         let neg = index < 0;
         let mut abs = index.unsigned_abs();
-        loop {
-            d_pos -= 1;
-            let rem = u8::try_from(abs % 10).unwrap_or(0);
-            digits[d_pos] = b'0' + rem;
-            abs /= 10;
+        while let Some(next_pos) = d_pos.checked_sub(1) {
+            d_pos = next_pos;
+            let Some(rem) = abs.checked_rem(10) else {
+                break;
+            };
+            let rem = u8::try_from(rem).unwrap_or(0);
+            let Some(ch) = b'0'.checked_add(rem) else {
+                break;
+            };
+            digits[d_pos] = ch;
+            let Some(next_abs) = abs.checked_div(10) else {
+                break;
+            };
+            abs = next_abs;
             if abs == 0 {
                 break;
             }
         }
         if neg {
-            d_pos -= 1;
-            digits[d_pos] = b'-';
+            if let Some(next_pos) = d_pos.checked_sub(1) {
+                d_pos = next_pos;
+                digits[d_pos] = b'-';
+            }
         }
         let digit_bytes = &digits[d_pos..];
-        if let Some(total) = prefix_bytes
-            .len()
-            .checked_add(digit_bytes.len())
-            .filter(|&n| n <= 128)
-        {
+        let total = prefix_bytes.len().checked_add(digit_bytes.len());
+        if let Some(total) = total.filter(|&n| n <= 128) {
             let mut buf = [0_u8; 128];
             buf[..prefix_bytes.len()].copy_from_slice(prefix_bytes);
             buf[prefix_bytes.len()..total].copy_from_slice(digit_bytes);
@@ -1482,7 +1639,7 @@ impl Identity {
                 return Self(Arc::from(text));
             }
         }
-        let mut out = String::with_capacity(prefix_bytes.len() + digit_bytes.len());
+        let mut out = total.map_or_else(String::new, String::with_capacity);
         out.push_str(&prefix.0);
         if let Ok(digit_str) = std::str::from_utf8(digit_bytes) {
             out.push_str(digit_str);
@@ -1606,7 +1763,7 @@ macro_rules! id_wrapper_common {
 }
 
 macro_rules! id_type {
-    ($(#[$meta:meta])* $name:ident $(, $helper:ident)*) => {
+    ($(#[$meta:meta])* $name:ident => $kind:ident $(, $helper:ident)*) => {
         $(#[$meta])*
         #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Deserialize, cadmpeg_derive::StructuralOrd)]
         #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1615,14 +1772,7 @@ macro_rules! id_type {
 
         $crate::ids::id_wrapper_common!($name);
 
-        impl $crate::schema::rewrite::typed::RewriteIdentities for $name {
-            fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                $crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references(&self.0, ctx, visitor)
-            }
-            fn rewrite_identities(self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut $crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self, cadmpeg_core::CodecError> {
-                $crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities(self.0, ctx, map).map(Self)
-            }
-        }
+        rewrite_identity_wrapper!($name, $kind);
 
         impl serde::Serialize for $name {
             fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -1639,6 +1789,12 @@ macro_rules! id_type {
                 $crate::ids::Identity::new(value).map(Self::from)
             }
 
+            /// Borrow the key portion of this identity (after `#`), or `""` if absent.
+            #[must_use]
+            pub fn key_str(&self) -> &str {
+                self.0.key_str()
+            }
+
             $($crate::ids::id_type!(@helper $helper);)*
         }
 
@@ -1652,14 +1808,6 @@ macro_rules! id_type {
 
         impl From<&$name> for $crate::ids::Identity {
             fn from(value: &$name) -> Self { value.0.clone() }
-        }
-
-        impl From<$name> for $crate::annotations::AnnotationKey {
-            fn from(value: $name) -> Self { Self::from(value.0) }
-        }
-
-        impl From<&$name> for $crate::annotations::AnnotationKey {
-            fn from(value: &$name) -> Self { Self::from(&value.0) }
         }
 
         impl From<$crate::ids::Identity> for $name {
@@ -1708,18 +1856,7 @@ macro_rules! local_id_type {
 
         $crate::ids::id_wrapper_common!($name);
 
-        impl $crate::schema::rewrite::typed::RewriteIdentities for $name {
-            fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                $crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references(&self.0, ctx, visitor)
-            }
-            fn visit_local_members(&self, _ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                visitor(&self.0)
-            }
-            fn rewrite_identities(self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut $crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self, cadmpeg_core::CodecError> {
-                let _depth = ctx.enter_nested("typed rewrite tuple")?;
-                $crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities(self.0, ctx, map).map(Self)
-            }
-        }
+        rewrite_local_wrapper!($name);
 
         #[cfg(feature = "schema")]
         impl schemars::JsonSchema for $name {
@@ -1768,15 +1905,15 @@ macro_rules! local_id_type {
 
 id_type!(
     /// Identifies a [`crate::topology::Body`].
-    BodyId, compose
+    BodyId => Body, compose
 );
 id_type!(
     /// Identifies one feature-input topology state.
-    FeatureInputTopologyId, compose
+    FeatureInputTopologyId => Any, compose
 );
 id_type!(
     /// Identifies one feature-result topology state.
-    FeatureResultTopologyId, compose
+    FeatureResultTopologyId => Any, compose
 );
 local_id_type!(
     /// Identifies a body within one feature-input topology state.
@@ -1796,63 +1933,63 @@ local_id_type!(
 );
 id_type!(
     /// Identifies a [`crate::topology::Region`].
-    RegionId, compose
+    RegionId => Region, compose
 );
 id_type!(
     /// Identifies a [`crate::topology::Shell`].
-    ShellId, compose
+    ShellId => Shell, compose
 );
 id_type!(
     /// Identifies a [`crate::topology::Face`].
-    FaceId, compose, key
+    FaceId => Face, compose, key
 );
 id_type!(
     /// Identifies a [`crate::topology::Loop`].
-    LoopId, compose, key
+    LoopId => Loop, compose, key
 );
 id_type!(
     /// Identifies a [`crate::topology::Coedge`].
-    CoedgeId, compose, key
+    CoedgeId => Coedge, compose, key
 );
 id_type!(
     /// Identifies a [`crate::topology::Edge`].
-    EdgeId, compose, key
+    EdgeId => Edge, compose, key
 );
 id_type!(
     /// Identifies a [`crate::topology::Vertex`].
-    VertexId, compose, key
+    VertexId => Vertex, compose, key
 );
 id_type!(
     /// Identifies a [`crate::geometry::Surface`] carrier.
-    SurfaceId, compose, key
+    SurfaceId => Surface, compose, key
 );
 id_type!(
     /// Identifies a [`crate::geometry::Curve`] carrier.
-    CurveId, compose, key
+    CurveId => Curve, compose, key
 );
 id_type!(
     /// Identifies a [`crate::geometry::pcurve::Pcurve`] carrier.
-    PcurveId, compose
+    PcurveId => Pcurve, compose
 );
 id_type!(
     /// Identifies a [`crate::geometry::ProceduralSurface`] construction.
-    ProceduralSurfaceId, compose
+    ProceduralSurfaceId => ProceduralSurface, compose
 );
 id_type!(
     /// Identifies a [`crate::geometry::ProceduralCurve`] construction.
-    ProceduralCurveId, compose
+    ProceduralCurveId => ProceduralCurve, compose
 );
 id_type!(
     /// Identifies a [`crate::subd::SubdSurface`] carrier.
-    SubdId, compose, key
+    SubdId => SubdSurface, compose, key
 );
 id_type!(
     /// Identifies a [`crate::topology::Point`] carrier (a vertex position).
-    PointId, compose, key
+    PointId => Point, compose, key
 );
 id_type!(
-    /// Identifies a passthrough [`crate::unknown::UnknownRecord`].
-    UnknownId, compose
+    /// Identifies a passthrough [`crate::native::unknown::UnknownRecord`].
+    UnknownId => Native, compose
 );
 
 #[derive(
@@ -1861,7 +1998,7 @@ id_type!(
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 #[doc = "Checked native provenance identity that rewrites independently of neutral arena references."]
-pub struct NativeId(Identity);
+pub struct NativeId(pub(crate) Identity);
 
 impl NativeId {
     #[doc = "Admit a native identity with the document identity grammar."]
@@ -1876,25 +2013,6 @@ impl NativeId {
     }
 }
 
-impl crate::schema::rewrite::typed::RewriteIdentities for NativeId {
-    fn visit_identity_references(
-        &self,
-        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        _visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        Ok(())
-    }
-
-    fn rewrite_identities(
-        self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
-    ) -> Result<Self, cadmpeg_core::CodecError> {
-        crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities(self.0, ctx, map)
-            .map(Self)
-    }
-}
-
 impl std::borrow::Borrow<str> for UnknownId {
     fn borrow(&self) -> &str {
         self.as_str()
@@ -1903,67 +2021,82 @@ impl std::borrow::Borrow<str> for UnknownId {
 
 id_type!(
     /// Identifies a decoded [`crate::appearance::Appearance`] asset.
-    AppearanceId, compose, key
+    AppearanceId => Appearance, compose, key
 );
 id_type!(
     /// Identifies an [`crate::appearance::AppearanceBinding`] assignment.
-    AppearanceBindingId, compose
+    AppearanceBindingId => AppearanceBinding, compose
 );
 id_type!(
     /// Identifies a [`crate::physics::PhysicalMaterial`].
-    PhysicalMaterialId, compose
+    PhysicalMaterialId => PhysicalMaterial, compose
 );
 id_type!(
     /// Identifies a [`crate::point_cloud::PointCloud`].
-    PointCloudId, compose
+    PointCloudId => PointCloud, compose
 );
 id_type!(
     /// Identifies a [`crate::physics::MassProperties`] record.
-    MassPropertiesId, compose
+    MassPropertiesId => MassProperties, compose
 );
 id_type!(
     /// Identifies a [`crate::declared_measures::DeclaredMeasure`] record.
-    DeclaredMeasureId, compose
+    DeclaredMeasureId => DeclaredMeasure, compose
+);
+
+id_type!(
+    /// Identifies a [`crate::views::SavedView`].
+    SavedViewId => SavedView, compose
 );
 id_type!(
     /// Identifies a [`crate::physics::RigidBody`] record.
-    RigidBodyId, compose
+    RigidBodyId => RigidBody, compose
 );
 id_type!(
     /// Identifies a [`crate::physics::Collider`] record.
-    ColliderId, compose
+    ColliderId => Collider, compose
 );
 id_type!(
     /// Identifies a [`crate::physics::Articulation`] record.
-    ArticulationId, compose
+    ArticulationId => Articulation, compose
 );
 id_type!(
     /// Identifies a [`crate::physics::PhysicsScene`].
-    PhysicsSceneId, compose
+    PhysicsSceneId => PhysicsScene, compose
 );
 id_type!(
     /// Identifies a [`crate::physics::solver::SolverSettings`] record.
-    SolverSettingsId, compose
+    SolverSettingsId => SolverSettings, compose
 );
 id_type!(
     /// Identifies a linked [`crate::attributes::SourceAttribute`] record.
-    AttributeId, compose
+    AttributeId => SourceAttribute, compose
 );
 id_type!(
     /// Identifies a canonical [`crate::products::ProductDefinition`].
-    ProductDefinitionId, compose
+    ProductDefinitionId => ProductDefinition, compose
 );
 id_type!(
     /// Identifies a placed [`crate::products::Occurrence`].
-    OccurrenceId, compose
+    OccurrenceId => Occurrence, compose
 );
 id_type!(
     /// Identifies a document-level [`crate::pmi::PmiAnnotation`].
-    PmiId, compose
+    PmiId => PmiAnnotation, compose
 );
 id_type!(
     /// Identifies a [`crate::presentation::PresentationLayer`].
-    LayerId
+    LayerId => PresentationLayer
+);
+
+id_type!(
+    /// Stable tessellation identity.
+    TessellationId => Tessellation, compose
+);
+
+id_type!(
+    /// Stable identity of one neutral drawing record.
+    DrawingId => Drawing, compose
 );
 
 #[cfg(test)]

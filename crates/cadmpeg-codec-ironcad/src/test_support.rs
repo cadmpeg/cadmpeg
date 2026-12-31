@@ -378,6 +378,27 @@ fn cfb_entries<'a>(streams: &[(&str, &'a [u8])]) -> Vec<CfbEntry<'a>> {
 /// A compound file of the scene class that holds `streams`, each named by its
 /// `/`-separated path.
 pub(crate) fn scene_cfb(streams: &[(&str, &[u8])]) -> Vec<u8> {
+    cfb_with_class(
+        [
+            0x2b, 0xc5, 0x02, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46,
+        ],
+        streams,
+    )
+}
+
+/// A compound file of the drawing class (`0002c52c-...`) that holds `streams`,
+/// each named by its `/`-separated path.
+pub(crate) fn drawing_cfb(streams: &[(&str, &[u8])]) -> Vec<u8> {
+    cfb_with_class(
+        [
+            0x2c, 0xc5, 0x02, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46,
+        ],
+        streams,
+    )
+}
+
+/// A compound file with an explicit 16-byte root CLSID and `streams`.
+pub(crate) fn cfb_with_class(root_class: [u8; 16], streams: &[(&str, &[u8])]) -> Vec<u8> {
     const SECTOR: usize = 512;
     const MINI: usize = 64;
     const END_CHAIN: u32 = 0xffff_fffe;
@@ -449,9 +470,7 @@ pub(crate) fn scene_cfb(streams: &[(&str, &[u8])]) -> Vec<u8> {
         directory_entry(&mut directory, at, &entry.name, kind, child, start, size);
         directory[at * 128 + 72..at * 128 + 76].copy_from_slice(&siblings[at].to_le_bytes());
     }
-    directory[80..96].copy_from_slice(&[
-        0x2b, 0xc5, 0x02, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46,
-    ]);
+    directory[80..96].copy_from_slice(&root_class);
     sectors[SECTOR..SECTOR + directory.len()].copy_from_slice(&directory);
 
     let mut bytes = vec![0; SECTOR];

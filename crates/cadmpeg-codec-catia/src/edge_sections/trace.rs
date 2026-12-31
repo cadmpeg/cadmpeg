@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Display points of an edge from the mesh boundary that its faces share.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_core::decode::{index_from_u32, insert_unique, WorkBudget};
+use cadmpeg_core::decode::{index_from_u32, WorkBudget};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::NonNegativeReal;
 use cadmpeg_ir::topology::Sense;
 
-use crate::surface_distance::vertex_rounding;
-use crate::surfacic_mesh::{MeshIndex, INCIDENCE_MM, INDEX_CELL_MM};
+use crate::mesh_boundary::{Outline, Welded};
+use crate::mesh_index::MeshIndex;
 
 // resource-cap: MAX_TRACE_STEPS_PER_ITEM = 4
 pub(super) const MAX_TRACE_STEPS_PER_ITEM: usize = 512;
@@ -22,30 +25,24 @@ pub(super) struct Trace {
     pub(super) sag: Option<f64>,
 }
 
-struct Outline {
-    next: HashMap<u32, Option<u32>>,
-    previous: HashMap<u32, Option<u32>>,
-    sag: Option<f64>,
-}
-
 pub(super) struct Outlines {
     points: MeshIndex<'static>,
-    faces: HashMap<FaceId, Outline>,
+    /// The outline of each displayed face, and the sag of its mesh.
+    faces: HashMap<FaceId, (Outline, Option<f64>)>,
     corners: HashSet<u32>,
     neighbors: HashMap<u32, Vec<u32>>,
     budget: WorkBudget,
 }
 
-type Key = [u64; 3];
-
-fn key(point: Point3) -> Key {
-    [point.x, point.y, point.z].map(|value| (value + 0.0).to_bits())
+fn trace_budget(items: usize) -> Result<usize, CodecError> {
+    items
+        .checked_mul(MAX_TRACE_STEPS_PER_ITEM)
+        .ok_or_else(|| CodecError::malformed("CATIA edge trace work budget overflow"))
 }
 
 impl Outlines {
-    pub(super) fn new(ir: &CadIr) -> Self {
-        let mut points = Vec::new();
-        let mut welded = HashMap::<Key, u32>::new();
+    pub(super) fn new(ir: &CadIr) -> Result<Self, CodecError> {
+        let mut welded = Welded::default();
         let mut faces = HashMap::new();
         let mut neighbors = HashMap::<u32, Vec<u32>>::new();
         let mut items = 0_usize;
@@ -54,16 +51,13 @@ impl Outlines {
             let index_of = mesh
                 .vertices()
                 .into_iter()
-                .map(|point| {
-                    let point = point.get();
-                    let next = u32::try_from(points.len()).ok()?;
-                    Some(*welded.entry(key(point)).or_insert_with(|| {
-                        points.push(point);
-                        next
-                    }))
-                })
+                .map(|point| welded.vertex(point.get()))
                 .collect::<Vec<_>>();
-            items += index_of.len() + mesh.feature_edges().len() + mesh.triangle_count();
+            items = items
+                .checked_add(index_of.len())
+                .and_then(|n| n.checked_add(mesh.feature_edges().len()))
+                .and_then(|n| n.checked_add(mesh.triangle_count()))
+                .ok_or_else(|| CodecError::malformed("CATIA edge trace item count overflow"))?;
             for segment in mesh.feature_edges() {
                 let [Some(a), Some(b)] =
                     segment.map(|end| index_of.get(index_from_u32(end)).copied().flatten())
@@ -80,31 +74,13 @@ impl Outlines {
                 let Some(face) = &group.face else {
                     continue;
                 };
-                let mut directed = HashSet::new();
-                for &ordinal in &group.triangles {
-                    let Some(corners) = triangles.get(index_from_u32(ordinal)) else {
-                        continue;
-                    };
-                    let [Some(a), Some(b), Some(c)] = corners
-                        .map(|corner| index_of.get(index_from_u32(corner)).copied().flatten())
-                    else {
-                        continue;
-                    };
-                    directed.extend([(a, b), (b, c), (c, a)]);
-                }
-                let mut outline = Outline {
-                    next: HashMap::new(),
-                    previous: HashMap::new(),
-                    sag,
-                };
-                for &(from, to) in &directed {
-                    if from == to || directed.contains(&(to, from)) {
-                        continue;
-                    }
-                    link(&mut outline.next, from, to);
-                    link(&mut outline.previous, to, from);
-                }
-                faces.insert(face.clone(), outline);
+                let vertex = |corner| index_of.get(index_from_u32(corner)).copied().flatten();
+                let shown = group.triangles.iter().filter_map(|&ordinal| {
+                    let [a, b, c] = *triangles.get(index_from_u32(ordinal))?;
+                    Some([vertex(a)?, vertex(b)?, vertex(c)?])
+                });
+                let outline = Outline::new(&shown.collect::<Vec<_>>());
+                faces.insert(face.clone(), (outline, sag));
             }
         }
         for row in neighbors.values_mut() {
@@ -115,15 +91,15 @@ impl Outlines {
             .geometry
             .points
             .iter()
-            .filter_map(|point| welded.get(&key(point.position().get())).copied())
+            .filter_map(|point| welded.find(point.position().get()))
             .collect();
-        Self {
-            points: MeshIndex::new(points),
+        Ok(Self {
+            points: welded.into_index(),
             faces,
             corners,
             neighbors,
-            budget: WorkBudget::new(items.checked_mul(MAX_TRACE_STEPS_PER_ITEM).unwrap_or(items)),
-        }
+            budget: WorkBudget::new(trace_budget(items)?),
+        })
     }
 
     pub(super) fn exhausted(&self) -> bool {
@@ -141,45 +117,29 @@ impl Outlines {
         other: Option<&FaceId>,
         ends: [Point3; 2],
     ) -> Option<Trace> {
-        let outline = self.faces.get(face)?;
+        let (outline, sag) = self.faces.get(face)?;
         let other = match other {
-            Some(other) => Some(self.faces.get(other)?),
+            Some(other) => Some(&self.faces.get(other)?.0),
             None => None,
         };
-        let starts = self.sites(outline, ends[0]);
-        let stops = self.sites(outline, ends[1]);
-        let (along, against) = match sense {
-            Sense::Forward => (&outline.next, &outline.previous),
-            Sense::Reversed => (&outline.previous, &outline.next),
-        };
-        let interior = [along, against]
+        let [starts, stops] =
+            ends.map(|end| outline.sites(&self.points, end, || self.budget.charge()));
+        let forward = sense == Sense::Forward;
+        let interior = [forward, !forward]
             .into_iter()
-            .find_map(|links| {
-                starts
-                    .iter()
-                    .find_map(|&start| self.run(links, other, start, &stops))
+            .find_map(|along| {
+                starts.iter().find_map(|&start| {
+                    let mut runs = outline
+                        .walks(start, along)
+                        .filter_map(|walk| self.run(walk, other, start, &stops));
+                    runs.next().filter(|_| runs.next().is_none())
+                })
             })
             .or_else(|| self.displayed_edge(&starts, &stops))?;
         (!self.exhausted()).then_some(Trace {
             interior,
-            sag: outline.sag,
+            sag: *sag,
         })
-    }
-
-    /// The outline points within the vertex rounding of `point`, nearest first.
-    fn sites(&self, outline: &Outline, point: Point3) -> Vec<u32> {
-        let allowance = (INCIDENCE_MM + vertex_rounding(point)).min(INDEX_CELL_MM);
-        let mut sites = self
-            .points
-            .around(point, allowance)
-            .take_while(|_| self.budget.charge())
-            .filter_map(|site| u32::try_from(site).ok())
-            .filter(|site| outline.next.contains_key(site))
-            .map(|site| (self.point(site).distance(point), site))
-            .filter(|(distance, _)| *distance <= allowance)
-            .collect::<Vec<_>>();
-        sites.sort_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)));
-        sites.into_iter().map(|(_, site)| site).collect()
     }
 
     fn displayed_edge(&self, starts: &[u32], stops: &[u32]) -> Option<Vec<Point3>> {
@@ -201,7 +161,11 @@ impl Outlines {
         let mut interior = Vec::new();
         let (mut before, mut at) = (start, first);
         for _ in 0..=self.neighbors.len() {
-            if !self.budget.charge_by(1 + stops.len()) {
+            let Some(cost) = stops.len().checked_add(1) else {
+                self.budget.exhaust();
+                return None;
+            };
+            if !self.budget.charge_by(cost) {
                 return None;
             }
             if stops.contains(&at) {
@@ -221,18 +185,21 @@ impl Outlines {
 
     fn run(
         &self,
-        links: &HashMap<u32, Option<u32>>,
+        walk: impl Iterator<Item = u32>,
         other: Option<&Outline>,
         start: u32,
         stops: &[u32],
     ) -> Option<Vec<Point3>> {
         let mut interior = Vec::new();
         let mut at = start;
-        for _ in 0..links.len() {
-            if !self.budget.charge_by(1 + stops.len()) {
+        for next in walk {
+            let Some(cost) = stops.len().checked_add(1) else {
+                self.budget.exhaust();
+                return None;
+            };
+            if !self.budget.charge_by(cost) {
                 return None;
             }
-            let next = (*links.get(&at)?)?;
             if other.is_some_and(|other| !other.joins(at, next)) {
                 return None;
             }
@@ -249,14 +216,13 @@ impl Outlines {
     }
 }
 
-impl Outline {
-    fn joins(&self, a: u32, b: u32) -> bool {
-        [(a, b), (b, a)]
-            .iter()
-            .any(|(from, to)| self.next.get(from) == Some(&Some(*to)))
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::{trace_budget, MAX_TRACE_STEPS_PER_ITEM};
 
-fn link(links: &mut HashMap<u32, Option<u32>>, from: u32, to: u32) {
-    insert_unique(links, from, to);
+    #[test]
+    fn trace_budget_rejects_overflow_instead_of_clamping() {
+        assert_eq!(trace_budget(3).expect("fits"), 3 * MAX_TRACE_STEPS_PER_ITEM);
+        assert!(trace_budget(usize::MAX / MAX_TRACE_STEPS_PER_ITEM + 1).is_err());
+    }
 }

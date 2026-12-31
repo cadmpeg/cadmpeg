@@ -45,7 +45,7 @@ fn compound_refused_dimension_lane(display: f64, reach: f64) -> (FeatureInputLan
                 crate::records::SketchInputKind::Point,
             );
             point.feature_ref = Some("sketch".into());
-            point.coordinates_m = cadmpeg_ir::units::FiniteVector::new(coordinates);
+            point.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new(coordinates);
             point
         })
         .collect();

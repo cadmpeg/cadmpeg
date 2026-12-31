@@ -154,10 +154,11 @@ fn a_contour_flange_states_the_side_of_its_first_picked_curve() {
         assert_eq!(stored.is_object(), side.is_none(), "{sheet}");
         assert!(flange["bend"]["radius"].is_null(), "{sheet}");
         assert_eq!(flange["bend"]["radius_side"], "inside", "{sheet}");
-        let rule = rows(&ir["design"]["sheet_metal_rules"])
-            .iter()
-            .find(|rule| rule["id"] == flange["rule"])
-            .unwrap_or_else(|| panic!("the rule of {sheet}"));
+        let rule = cadmpeg_test_support::wire::row(
+            &ir["design"]["sheet_metal_rules"],
+            "id",
+            flange["rule"].as_str().expect("rule id"),
+        );
         for value in [&rule["thickness"], &rule["bend"]["radius"]] {
             assert!((scalar(&ir, value) - 2.5).abs() < 1e-9, "{rule}");
         }

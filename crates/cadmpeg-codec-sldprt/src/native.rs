@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! SOLIDWORKS native feature-history records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 #![deny(clippy::disallowed_methods)]
 
 use serde::{ser::SerializeMap, Deserialize, Serialize};
@@ -126,10 +127,20 @@ fn set_arena_of_large_records<T: Serialize + Sync>(
     let (schedule, chunk) = if records.len() >= SERIALIZE_CHUNK {
         (Schedule::default(), SERIALIZE_CHUNK)
     } else {
-        let workers = parallelism().min(4);
+        let workers = parallelism().clamp(1, 4);
         let schedule = Schedule::at_once(workers)
             .when(estimated_bytes.is_none_or(|bytes| bytes >= NATIVE_PAR_BYTES));
-        (schedule, records.len().div_ceil(workers).max(1))
+        let chunk = if records.is_empty() {
+            1
+        } else {
+            records
+                .len()
+                .checked_sub(1)
+                .and_then(|n| n.checked_div(workers))
+                .and_then(|q| q.checked_add(1))
+                .unwrap_or(1)
+        };
+        (schedule, chunk)
     };
     namespace.set_arena_forked(ctx, schedule, name, records, chunk)
 }
@@ -155,11 +166,13 @@ macro_rules! lane_family {
                 )
             },
             len: |model| {
-                model
-                    .feature_input_lanes
-                    .iter()
-                    .map(|lane| lane.$field.len())
-                    .sum()
+                let mut total = 0_usize;
+                for lane in &model.feature_input_lanes {
+                    if let Some(next) = total.checked_add(lane.$field.len()) {
+                        total = next;
+                    }
+                }
+                total
             },
             counts_toward_emptiness: true,
         }
@@ -226,11 +239,13 @@ const SLDPRT_FAMILIES: &[SldprtFamilyRow] = &[
             )
         },
         len: |model| {
-            model
-                .feature_histories
-                .iter()
-                .map(|history| history.configurations.len())
-                .sum()
+            let mut total = 0_usize;
+            for history in &model.feature_histories {
+                if let Some(next) = total.checked_add(history.configurations.len()) {
+                    total = next;
+                }
+            }
+            total
         },
         counts_toward_emptiness: true,
     },
@@ -253,11 +268,13 @@ const SLDPRT_FAMILIES: &[SldprtFamilyRow] = &[
             )
         },
         len: |model| {
-            model
-                .feature_histories
-                .iter()
-                .map(|history| history.features.len())
-                .sum()
+            let mut total = 0_usize;
+            for history in &model.feature_histories {
+                if let Some(next) = total.checked_add(history.features.len()) {
+                    total = next;
+                }
+            }
+            total
         },
         counts_toward_emptiness: true,
     },
@@ -303,39 +320,30 @@ const SLDPRT_FAMILIES: &[SldprtFamilyRow] = &[
 const SLDPRT_CATALOGUE: Catalogue<'static, SldprtNative, (), cadmpeg_ir::NativeNamespace, ()> =
     Catalogue::new(SLDPRT_FAMILIES);
 
-const fn arena_name_eq(left: &str, right: &str) -> bool {
-    let (left, right) = (left.as_bytes(), right.as_bytes());
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut index = 0;
-    while index < left.len() {
-        if left[index] != right[index] {
-            return false;
-        }
-        index += 1;
-    }
-    true
-}
-
 const fn family_declares(name: &str) -> bool {
-    let mut index = 0;
+    let mut index = 0_usize;
     while index < SLDPRT_FAMILIES.len() {
-        if arena_name_eq(SLDPRT_FAMILIES[index].arena, name) {
+        if cadmpeg_core::bytes::bytes_eq(SLDPRT_FAMILIES[index].arena.as_bytes(), name.as_bytes()) {
             return true;
         }
-        index += 1;
+        let Some(next) = index.checked_add(1_usize) else {
+            return false;
+        };
+        index = next;
     }
     false
 }
 
 const fn pinned_declares(name: &str) -> bool {
-    let mut index = 0;
+    let mut index = 0_usize;
     while index < SLDPRT_ARENA_NAMES.len() {
-        if arena_name_eq(SLDPRT_ARENA_NAMES[index], name) {
+        if cadmpeg_core::bytes::bytes_eq(SLDPRT_ARENA_NAMES[index].as_bytes(), name.as_bytes()) {
             return true;
         }
-        index += 1;
+        let Some(next) = index.checked_add(1_usize) else {
+            return false;
+        };
+        index = next;
     }
     false
 }
@@ -344,19 +352,25 @@ const fn arena_names_agree_with_families() -> bool {
     if SLDPRT_ARENA_NAMES.len() != SLDPRT_FAMILIES.len() {
         return false;
     }
-    let mut index = 0;
+    let mut index = 0_usize;
     while index < SLDPRT_ARENA_NAMES.len() {
         if !family_declares(SLDPRT_ARENA_NAMES[index]) {
             return false;
         }
-        index += 1;
+        let Some(next) = index.checked_add(1_usize) else {
+            return false;
+        };
+        index = next;
     }
-    let mut index = 0;
+    let mut index = 0_usize;
     while index < SLDPRT_FAMILIES.len() {
         if !pinned_declares(SLDPRT_FAMILIES[index].arena) {
             return false;
         }
-        index += 1;
+        let Some(next) = index.checked_add(1_usize) else {
+            return false;
+        };
+        index = next;
     }
     true
 }
@@ -456,11 +470,6 @@ impl SldprtNative {
             .collect::<HashSet<_>>();
         check_parents!("configuration", history_ids, configurations)?;
         check_parents!("feature", history_ids, features)?;
-        let mut features_by_id = HashMap::new();
-        for record in &features {
-            features_by_id.entry(record.id.as_str()).or_insert(record);
-        }
-        let feature_ids = features_by_id.keys().copied().collect::<HashSet<_>>();
         let lane_ids = native
             .feature_input_lanes
             .iter()
@@ -536,28 +545,8 @@ impl SldprtNative {
         for history in &mut native.feature_histories {
             history.configurations = children(&configurations_by_parent, &history.id);
             history.configurations.sort_by_key(|left| left.ordinal);
-            if let Some(pair) = history
-                .configurations
-                .windows(2)
-                .find(|pair| pair[0].ordinal == pair[1].ordinal)
-            {
-                return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                    "SolidWorks history {} repeats configuration ordinal {}",
-                    history.id, pair[1].ordinal
-                )));
-            }
             history.features = children(&features_by_parent, &history.id);
             history.features.sort_by_key(|left| left.ordinal);
-            if let Some(pair) = history
-                .features
-                .windows(2)
-                .find(|pair| pair[0].ordinal == pair[1].ordinal)
-            {
-                return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                    "SolidWorks history {} repeats feature ordinal {}",
-                    history.id, pair[1].ordinal
-                )));
-            }
         }
         for lane in &mut native.feature_input_lanes {
             lane.classes = children(&classes_by_parent, &lane.id);
@@ -578,58 +567,14 @@ impl SldprtNative {
             lane.edge_selections.sort_by_key(|left| left.ordinal);
             lane.surface_selections = children(&surface_selections_by_parent, &lane.id);
             lane.surface_selections.sort_by_key(|left| left.ordinal);
-            check_lane(lane, &feature_ids)?;
-            check_body_selections(&native.feature_histories, lane)?;
-            let lane_features = LazyCell::new(|| FeatureIndex::for_lane(&features, lane));
-            for record in &lane.edge_selections {
-                if edge_selection_disagrees_with_payload(lane, record, &lane_features) {
-                    return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                        "feature-input edge selection {} disagrees with its payload",
-                        record.id
-                    )));
-                }
-                let references = match usize::try_from(record.offset) {
-                    Ok(offset) => {
-                        let variable_fillet =
-                            features_by_id.get(record.feature_ref.as_str()).is_some_and(
-                                |feature| crate::history::project::modify::variable_fillet(feature),
-                            );
-                        crate::resolved_features::selections::compact_edge_reference_list_for_feature(
-                            &lane.native_payload, offset, variable_fillet,
-                        )
-                    }
-                    Err(_) => None,
-                };
-                let disagreement = references.unwrap_or_default() != record.references;
-                if disagreement {
-                    return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                        "feature-input edge selection {} disagrees with its payload",
-                        record.id
-                    )));
-                }
-            }
-            for record in &lane.surface_selections {
-                if surface_selection_disagrees_with_payload(lane, record, &lane_features) {
-                    return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                        "feature-input surface selection {} disagrees with its payload",
-                        record.id
-                    )));
-                }
-            }
             let mut records = children(&generated_surface_identities_by_parent, &lane.id);
             records.sort_by_key(|left| left.ordinal);
             lane.generated_surface_identities = records;
-            if generated_surface_identities_disagree_with_payload(lane)? {
-                return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                    "feature-input lane {} generated surface identities disagree with its payload",
-                    lane.id
-                )));
-            }
             lane.sketch_entities = children(&entities_by_parent, &lane.id);
             lane.sketch_entities
                 .sort_by_key(super::records::SketchInputEntity::ordinal);
         }
-        lanes::admit(&native, ctx, linear)?;
+        native.validate(ctx, linear)?;
         Ok(native)
     }
 
@@ -637,158 +582,232 @@ impl SldprtNative {
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         namespace: &mut cadmpeg_ir::NativeNamespace,
+        linear: cadmpeg_ir::scalar::PositiveLength,
     ) -> Result<(), cadmpeg_ir::NativeConvertError> {
         for history in &self.feature_histories {
             let owner = HashSet::from([history.id.as_str()]);
             check_parents!("configuration", owner, history.configurations)?;
             check_parents!("feature", owner, history.features)?;
         }
-        let features = self
-            .feature_histories
-            .iter()
-            .flat_map(|history| history.features.iter())
-            .collect::<Vec<_>>();
-        let feature_ids = features
-            .iter()
-            .map(|feature| feature.id.as_str())
-            .collect::<HashSet<_>>();
-        for lane in &self.feature_input_lanes {
-            let ids = check_lane(lane, &feature_ids)?;
-            if let Some(record) = lane
-                .relation_instances
-                .iter()
-                .find(|record| !relation_instance_shape_valid(record, &ids))
-            {
-                return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                    "feature-input relation instance {} has inconsistent ownership",
-                    record.id
-                )));
-            }
-            if let Some(record) = lane.relation_bindings.iter().find(|record| {
-                ids.scalars
-                    .get(record.scalar_ref.as_str())
-                    .is_some_and(|(_, scalar)| scalar.feature_ref != record.feature_ref)
-            }) {
-                return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                    "feature-input relation binding {} disagrees with its scalar owner",
-                    record.id
-                )));
-            }
-            check_body_selections(&self.feature_histories, lane)?;
-            let lane_features =
-                LazyCell::new(|| FeatureIndex::for_lane(features.iter().copied(), lane));
-            for record in &lane.edge_selections {
-                if edge_selection_disagrees_with_payload(lane, record, &lane_features) {
-                    return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                        "feature-input edge selection {} has inconsistent ownership",
-                        record.id
-                    )));
-                }
-            }
-            for record in &lane.surface_selections {
-                if surface_selection_disagrees_with_payload(lane, record, &lane_features) {
-                    return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                        "feature-input surface selection {} has inconsistent ownership",
-                        record.id
-                    )));
-                }
-            }
-            let sketch_entities = lane
-                .sketch_entities
-                .iter()
-                .map(|record| (record.id(), record))
-                .collect::<HashMap<_, _>>();
-            let mut entities_by_feature = HashMap::<Option<&str>, Vec<_>>::new();
-            for entity in &lane.sketch_entities {
-                entities_by_feature
-                    .entry(entity.feature_ref.as_deref())
-                    .or_default()
-                    .push(entity);
-            }
-            let handles =
-                crate::resolved_features::relation_table::LaneHandles::new(&lane.native_payload);
-            for scalar in &lane.scalars {
-                let resolved_operands =
-                    crate::resolved_features::operands::resolve_scalar_operand_markers(
-                        entities_by_feature
-                            .get(&scalar.feature_ref.as_deref())
-                            .into_iter()
-                            .flatten()
-                            .copied(),
-                        &scalar.operands,
-                        &handles,
-                    );
-                for (operand, resolved) in scalar.operands.iter().zip(resolved_operands) {
-                    if let Some(entity_ref) = operand.entity_ref.as_deref() {
-                        let Some(target) = sketch_entities.get(entity_ref) else {
-                            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                                "feature-input scalar {} references missing sketch marker {}",
-                                scalar.id, entity_ref
-                            )));
-                        };
-                        if resolved != Some(*target) {
-                            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                                "feature-input scalar {} has inconsistent sketch marker {}",
-                                scalar.id, entity_ref
-                            )));
-                        }
-                    }
-                }
-            }
-            if let Some(record) = lane.sketch_entities.iter().find(|record| {
-                record.parent() != lane.id
-                    || record
-                        .feature_ref
-                        .as_deref()
-                        .is_some_and(|feature| !feature_ids.contains(feature))
-            }) {
-                return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                    "sketch input entity {} has inconsistent lane or feature ownership",
-                    record.id()
-                )));
-            }
-            for record in &lane.sketch_entities {
-                for link in record.links() {
-                    let Some(target) = sketch_entities.get(link.entity_ref.as_str()) else {
-                        return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                            "sketch input entity {} references missing local-link target {}",
-                            record.id(),
-                            link.entity_ref
-                        )));
-                    };
-                    if target.feature_ref != record.feature_ref
-                        || target.local_id() != Some(u32::from(link.local_id))
-                    {
-                        return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                            "sketch input entity {} has inconsistent local-link target {}",
-                            record.id(),
-                            link.entity_ref
-                        )));
-                    }
-                }
-            }
-        }
-        let history_lanes = self
-            .feature_input_lanes
-            .iter()
-            .filter(|lane| !crate::resolved_features::assembly::is_supplemental_config_lane(lane))
-            .collect::<Vec<_>>();
-        let expected_classes = crate::resolved_features::classes::history_classes(
-            &self.feature_histories,
-            &history_lanes,
-        );
-        if features
-            .iter()
-            .zip(expected_classes.classes)
-            .any(|(feature, expected)| feature.input_class.as_deref() != expected)
-        {
-            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
-                "history feature classes do not match the feature-input index".into(),
-            ));
-        }
+        // A refusal of a broken owner names it, not the payload difference it makes.
+        check_lanes(&self.feature_histories, &self.feature_input_lanes)?;
+        self.validate(ctx, linear)?;
+        self.emit(ctx, namespace)
+    }
+
+    /// Writes the records as they are.
+    pub(crate) fn emit(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        namespace: &mut cadmpeg_ir::NativeNamespace,
+    ) -> Result<(), cadmpeg_ir::NativeConvertError> {
         SLDPRT_CATALOGUE.emit_all(ctx, self, namespace)?;
         Ok(())
     }
+
+    /// The rules that the records keep, on load and on store.
+    fn validate(
+        &self,
+        ctx: &DecodeContext<'_>,
+        linear: cadmpeg_ir::scalar::PositiveLength,
+    ) -> Result<(), cadmpeg_ir::NativeConvertError> {
+        for history in &self.feature_histories {
+            let configurations = history.configurations.iter().map(|record| record.ordinal);
+            check_ordinals(&history.id, "configuration", configurations)?;
+            let features = history.features.iter().map(|record| record.ordinal);
+            check_ordinals(&history.id, "feature", features)?;
+        }
+        lanes::admit(self, ctx, linear)?;
+        check_lanes(&self.feature_histories, &self.feature_input_lanes)
+    }
+}
+
+fn check_ordinals(
+    history: &str,
+    kind: &str,
+    ordinals: impl Iterator<Item = u32>,
+) -> Result<(), cadmpeg_ir::NativeConvertError> {
+    let mut seen = HashSet::new();
+    for ordinal in ordinals {
+        if !seen.insert(ordinal) {
+            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+                "SolidWorks history {history} repeats {kind} ordinal {ordinal}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The ownership and payload rules that the records of every feature-input
+/// lane keep, on load and on store.
+fn check_lanes(
+    histories: &[FeatureHistory],
+    lanes: &[FeatureInputLane],
+) -> Result<(), cadmpeg_ir::NativeConvertError> {
+    let features = histories
+        .iter()
+        .flat_map(|history| history.features.iter())
+        .collect::<Vec<_>>();
+    let feature_ids = features
+        .iter()
+        .map(|feature| feature.id.as_str())
+        .collect::<HashSet<_>>();
+    for lane in lanes {
+        let ids = check_lane(lane, &feature_ids)?;
+        if let Some(record) = lane
+            .relation_instances
+            .iter()
+            .find(|record| !relation_instance_shape_valid(record, &ids))
+        {
+            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+                "feature-input relation instance {} has inconsistent ownership",
+                record.id
+            )));
+        }
+        if let Some(record) = lane.relation_bindings.iter().find(|record| {
+            ids.scalars
+                .get(record.scalar_ref.as_str())
+                .is_some_and(|(_, scalar)| scalar.feature_ref != record.feature_ref)
+        }) {
+            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+                "feature-input relation binding {} disagrees with its scalar owner",
+                record.id
+            )));
+        }
+        check_body_selections(histories, lane)?;
+        let lane_features =
+            LazyCell::new(|| FeatureIndex::for_lane(features.iter().copied(), lane));
+        for record in &lane.edge_selections {
+            let references = match usize::try_from(record.offset) {
+                Ok(offset) => {
+                    let variable_fillet = features
+                        .iter()
+                        .find(|feature| feature.id.as_str() == record.feature_ref)
+                        .is_some_and(|feature| {
+                            crate::history::project::modify::variable_fillet(feature)
+                        });
+                    crate::resolved_features::selections::compact_edge_reference_list_for_feature(
+                        &lane.native_payload,
+                        offset,
+                        variable_fillet,
+                    )
+                }
+                Err(_) => None,
+            };
+            if edge_selection_disagrees_with_payload(lane, record, &lane_features)
+                || references.unwrap_or_default() != record.references
+            {
+                return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+                    "feature-input edge selection {} disagrees with its payload",
+                    record.id
+                )));
+            }
+        }
+        for record in &lane.surface_selections {
+            if surface_selection_disagrees_with_payload(lane, record, &lane_features) {
+                return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+                    "feature-input surface selection {} disagrees with its payload",
+                    record.id
+                )));
+            }
+        }
+        if generated_surface_identities_disagree_with_payload(lane)? {
+            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+                "feature-input lane {} generated surface identities disagree with its payload",
+                lane.id
+            )));
+        }
+        if let Some(record) = lane.sketch_entities.iter().find(|record| {
+            record.parent() != lane.id
+                || record
+                    .feature_ref
+                    .as_deref()
+                    .is_some_and(|feature| !feature_ids.contains(feature))
+        }) {
+            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+                "sketch input entity {} has inconsistent lane or feature ownership",
+                record.id()
+            )));
+        }
+        let sketch_entities = lane
+            .sketch_entities
+            .iter()
+            .map(|record| (record.id(), record))
+            .collect::<HashMap<_, _>>();
+        let mut entities_by_feature = HashMap::<Option<&str>, Vec<_>>::new();
+        for entity in &lane.sketch_entities {
+            entities_by_feature
+                .entry(entity.feature_ref.as_deref())
+                .or_default()
+                .push(entity);
+        }
+        let handles =
+            crate::resolved_features::relation_table::LaneHandles::new(&lane.native_payload);
+        for scalar in &lane.scalars {
+            let resolved_operands =
+                crate::resolved_features::operands::resolve_scalar_operand_markers(
+                    entities_by_feature
+                        .get(&scalar.feature_ref.as_deref())
+                        .into_iter()
+                        .flatten()
+                        .copied(),
+                    &scalar.operands,
+                    &handles,
+                );
+            for (operand, resolved) in scalar.operands.iter().zip(resolved_operands) {
+                if let Some(entity_ref) = operand.entity_ref.as_deref() {
+                    let Some(target) = sketch_entities.get(entity_ref) else {
+                        return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+                            "feature-input scalar {} references missing sketch marker {}",
+                            scalar.id, entity_ref
+                        )));
+                    };
+                    if resolved != Some(*target) {
+                        return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+                            "feature-input scalar {} has inconsistent sketch marker {}",
+                            scalar.id, entity_ref
+                        )));
+                    }
+                }
+            }
+        }
+        for record in &lane.sketch_entities {
+            for link in record.links() {
+                let Some(target) = sketch_entities.get(link.entity_ref.as_str()) else {
+                    return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+                        "sketch input entity {} references missing local-link target {}",
+                        record.id(),
+                        link.entity_ref
+                    )));
+                };
+                if target.feature_ref != record.feature_ref
+                    || target.local_id() != Some(u32::from(link.local_id))
+                {
+                    return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+                        "sketch input entity {} has inconsistent local-link target {}",
+                        record.id(),
+                        link.entity_ref
+                    )));
+                }
+            }
+        }
+    }
+    let history_lanes = lanes
+        .iter()
+        .filter(|lane| !crate::resolved_features::assembly::is_supplemental_config_lane(lane))
+        .collect::<Vec<_>>();
+    let expected_classes =
+        crate::resolved_features::classes::history_classes(histories, &history_lanes);
+    if features
+        .iter()
+        .zip(expected_classes.classes)
+        .any(|(feature, expected)| feature.input_class.as_deref() != expected)
+    {
+        return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
+            "history feature classes do not match the feature-input index".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn check_lane<'a>(
@@ -1125,7 +1144,8 @@ fn relation_instance_shape_valid(
                 return false;
             }
         } else {
-            if last_operand_position.is_some_and(|previous| position != previous + 1)
+            if last_operand_position
+                .is_some_and(|previous: usize| previous.checked_add(1) != Some(position))
                 || !scalar_operands_match(scalar)
             {
                 return false;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse exact raster and face bindings owned by Design `Decal` scopes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::container::ContainerScan;
 use crate::design::decode::image::embedded_image_asset;
@@ -95,22 +96,21 @@ pub(crate) fn project_decal_images(
     }
     assets.sort_by(|a, b| a.id.cmp(&b.id));
     assets.dedup_by(|a, b| a.id == b.id);
-    if !unresolved_images.is_empty() {
-        losses.push(F3dLossCode::DecalImageUnresolved.note_records(
+    losses.extend(F3dLossCode::DecalImageUnresolved.note_records_if_any(
             &unresolved_images,
             "Decal feature(s) name an image basename with no unique readable archive entry; the decoder retains an external source identity for that image.",
         ));
-    }
-    if !unresolved_definitions.is_empty() {
-        losses.push(F3dLossCode::DecalDefinitionUnresolved.note_records(
+    losses.extend(F3dLossCode::DecalDefinitionUnresolved.note_records_if_any(
             &unresolved_definitions,
             "Decal feature(s) have no decoded image definition; the decoder retains the scope identity as the external image source (DR-485).",
         ));
-    }
     Ok(assets)
 }
 
-fn unresolved_image_asset(name: Option<&str>, native: &str) -> Result<Asset, CodecError> {
+pub(super) fn unresolved_image_asset(
+    name: Option<&str>,
+    native: &str,
+) -> Result<Asset, CodecError> {
     Asset::try_new(
         ids::neutral_asset_id(native),
         name.map(str::to_owned),
@@ -118,7 +118,7 @@ fn unresolved_image_asset(name: Option<&str>, native: &str) -> Result<Asset, Cod
             .map(str::to_owned),
         AssetContent::External {
             uri: cadmpeg_core::text::NonBlankString::new(native).ok_or_else(|| {
-                CodecError::Malformed("Decal source identity must be nonempty".into())
+                CodecError::Malformed("Image source identity must be nonempty".into())
             })?,
         },
         native_record_id(native.to_owned()),
@@ -195,21 +195,17 @@ fn parse_decal_scope_prefix(
     scope_at: usize,
     layout: DesignDecalScopeLayout,
 ) -> Option<DesignDecalPrefix> {
-    if empty_prologue_end(bytes, scope_at)? != scope_at + layout.asset_reference() {
+    let asset_at = scope_at.checked_add(layout.asset_reference())?;
+    if empty_prologue_end(bytes, scope_at)? != asset_at {
         return None;
     }
     Some(DesignDecalPrefix {
         layout,
-        asset_record_index: decal_reference(
-            bytes,
-            scope_at + layout.asset_reference(),
-            layout.typed(),
-            PLACEMENT_TYPE,
-        )?,
-        scope_code: *bytes.get(scope_at + layout.scope_code())?,
+        asset_record_index: decal_reference(bytes, asset_at, layout.typed(), PLACEMENT_TYPE)?,
+        scope_code: *bytes.get(scope_at.checked_add(layout.scope_code())?)?,
         target_group_record_index: decal_reference(
             bytes,
-            scope_at + layout.target_group_reference(),
+            scope_at.checked_add(layout.target_group_reference())?,
             layout.typed(),
             TYPED_TARGET_GROUP_REFERENCE_TYPE,
         )?,
@@ -230,7 +226,7 @@ fn parse_decal_image_frame(
         let mut placements = Vec::new();
         while let Some(asset_at) = next_indexed_record_offset(bytes, position) {
             position = asset_at.checked_add(1)?;
-            if View::u32_le_at(bytes, asset_at + 7) != Some(prefix.asset_record_index) {
+            if View::u32_le_at(bytes, asset_at.checked_add(7)?) != Some(prefix.asset_record_index) {
                 continue;
             }
             let typed = prefix.layout.typed();
@@ -290,14 +286,16 @@ fn decal_placement_prefix(
     let (class_tag, after_tag) = lp_ascii_filtered_view(bytes, at, 0..=2000, u8::is_ascii_graphic)?;
     if after_tag.checked_add(4)? != at.checked_add(decal_placement::ZERO_RUN_10)?
         || View::u32_le_at(bytes, after_tag)? != asset_record_index
-        || bytes.get(at + decal_placement::ZERO_RUN_10..at + decal_placement::LEADING_REFERENCE)?
-            != [0; 10]
+        || bytes.get(
+            at.checked_add(decal_placement::ZERO_RUN_10)?
+                ..at.checked_add(decal_placement::LEADING_REFERENCE)?,
+        )? != [0; 10]
     {
         return None;
     }
     decal_reference(
         bytes,
-        at + decal_placement::LEADING_REFERENCE,
+        at.checked_add(decal_placement::LEADING_REFERENCE)?,
         typed,
         TYPED_PLACEMENT_LEADING_TYPE,
     )?;
@@ -321,8 +319,12 @@ fn covered_triangles<'a>(
             .then_some(pair)
     };
     (0..indices.len().div_ceil(12)).map(move |triangle| {
-        let first = triangle * 3;
-        Some([corner(first)?, corner(first + 1)?, corner(first + 2)?])
+        let first = triangle.checked_mul(3)?;
+        Some([
+            corner(first)?,
+            corner(first.checked_add(1)?)?,
+            corner(first.checked_add(2)?)?,
+        ])
     })
 }
 
@@ -347,7 +349,7 @@ fn parse_decal_placement_record(
         )
     };
     let byte_offset = u64::try_from(at).ok()?;
-    let vertex_count = View::u32_le_at(bytes, at + vertex_count_at)?;
+    let vertex_count = View::u32_le_at(bytes, at.checked_add(vertex_count_at)?)?;
     let pairs_at = at.checked_add(prefix_len)?;
     let pairs = bounded_len(
         u64::from(vertex_count),
@@ -357,11 +359,11 @@ fn parse_decal_placement_record(
     let mut cursor = pairs_at.checked_add(pairs.checked_mul(8)?)?;
     let pairs = bytes.get(pairs_at..cursor)?;
     let ordinal = View::u32_le_at(bytes, cursor)?;
-    cursor += 4;
+    cursor = cursor.checked_add(4)?;
     let axis = |at: usize| -> Option<[f64; 3]> {
         let mut axis = [0.0; 3];
         for (lane, value) in axis.iter_mut().enumerate() {
-            let component = View::f32_le_at(bytes, at.checked_add(lane * 4)?)?;
+            let component = View::f32_le_at(bytes, at.checked_add(lane.checked_mul(4)?)?)?;
             if !component.is_finite() {
                 return None;
             }
@@ -370,23 +372,23 @@ fn parse_decal_placement_record(
         Some(axis)
     };
     let u_axis = axis(cursor)?;
-    let v_axis = axis(cursor + 12)?;
-    cursor += 24;
-    let flag_bytes: [u8; 3] = bytes.get(cursor..cursor + 3)?.try_into().ok()?;
-    cursor += 3;
+    let v_axis = axis(cursor.checked_add(12)?)?;
+    cursor = cursor.checked_add(24)?;
+    let flag_bytes: [u8; 3] = bytes.get(cursor..cursor.checked_add(3)?)?.try_into().ok()?;
+    cursor = cursor.checked_add(3)?;
     decal_reference(bytes, cursor, typed, TYPED_PLACEMENT_SECOND_TYPE)?;
-    cursor += reference_len;
+    cursor = cursor.checked_add(reference_len)?;
     if !View::f64_le_at(bytes, cursor)?.is_finite()
-        || !View::f64_le_at(bytes, cursor + 8)?.is_finite()
+        || !View::f64_le_at(bytes, cursor.checked_add(8)?)?.is_finite()
     {
         return None;
     }
-    cursor += 16;
+    cursor = cursor.checked_add(16)?;
     let after_zeros = |at: usize, count: u8| zero_run_end(bytes, at, usize::from(count));
     let vector = |at: usize| -> Option<[f64; 3]> {
         let mut vector = [0.0; 3];
         for (lane, value) in vector.iter_mut().enumerate() {
-            *value = View::f64_le_at(bytes, at.checked_add(lane * 8)?)?;
+            *value = View::f64_le_at(bytes, at.checked_add(lane.checked_mul(8)?)?)?;
             if !value.is_finite() {
                 return None;
             }
@@ -405,8 +407,9 @@ fn parse_decal_placement_record(
             decal_reference(bytes, last_at, typed, TYPED_PLACEMENT_LAST_TYPE)?;
             let normal_at = after_zeros(last_at.checked_add(reference_len)?, normal_gap)?;
             let normal = vector(normal_at)?;
-            let origin = vector(normal_at + 24)?;
-            let (image_name, after_name) = lp_utf16_bounded(bytes, normal_at + 48, 1..=1024)?;
+            let origin = vector(normal_at.checked_add(24)?)?;
+            let (image_name, after_name) =
+                lp_utf16_bounded(bytes, normal_at.checked_add(48)?, 1..=1024)?;
             let triangle_index_count = View::u32_le_at(bytes, after_name)?;
             let indices_at = after_name.checked_add(4)?;
             let indices = bounded_len(
@@ -416,7 +419,7 @@ fn parse_decal_placement_record(
             )?;
             let end = indices_at.checked_add(indices.checked_mul(4)?)?;
             if next_indexed_record_offset(bytes, end) != Some(end)
-                || View::u32_le_at(bytes, end + 7) != Some(asset_record_index)
+                || View::u32_le_at(bytes, end.checked_add(7)?) != Some(asset_record_index)
             {
                 return None;
             }
@@ -458,37 +461,33 @@ fn parse_decal_asset_record(
             lp_ascii_filtered_view(bytes, asset_at, 0..=2000, u8::is_ascii_graphic)?;
         if View::u32_le_at(bytes, after_asset_tag)? != asset_record_index
             || bytes.get(
-                asset_at + decal_asset::ZERO_RUN_8
-                    ..asset_at + decal_asset::DESIGN_ENTITY_SUFFIX_REFERENCE,
+                asset_at.checked_add(decal_asset::ZERO_RUN_8)?
+                    ..asset_at.checked_add(decal_asset::DESIGN_ENTITY_SUFFIX_REFERENCE)?,
             )? != [0; 8]
         {
             return None;
         }
         let asset_entity_suffix = decal_reference(
             bytes,
-            asset_at + decal_asset::DESIGN_ENTITY_SUFFIX_REFERENCE,
+            asset_at.checked_add(decal_asset::DESIGN_ENTITY_SUFFIX_REFERENCE)?,
             layout.typed(),
             TYPED_ASSET_ENTITY_TYPE,
         )?;
-        let name_at = next_indexed_record_offset(bytes, asset_at + decal_asset::ZERO_RUN_8)?;
-        if name_at != asset_at + layout.asset_frame_length() {
+        let name_at =
+            next_indexed_record_offset(bytes, asset_at.checked_add(decal_asset::ZERO_RUN_8)?)?;
+        if name_at != asset_at.checked_add(layout.asset_frame_length())? {
             return None;
         }
         let (name_class_tag, after_name_tag) =
             lp_ascii_filtered_view(bytes, name_at, 0..=2000, u8::is_ascii_graphic)?;
         let name_record_index = View::u32_le_at(bytes, after_name_tag)?;
-        if bytes.get(
-            name_at + decal_name::ZERO_RUN_10..name_at + decal_name::ASSET_NAME_CODE_UNIT_COUNT,
-        )? != [0; 10]
-        {
+        let asset_name_at = name_at.checked_add(decal_name::ASSET_NAME_CODE_UNIT_COUNT)?;
+        if bytes.get(name_at.checked_add(decal_name::ZERO_RUN_10)?..asset_name_at)? != [0; 10] {
             return None;
         }
-        let (asset_name, after_asset_name) = lp_utf16_bounded(
-            bytes,
-            name_at + decal_name::ASSET_NAME_CODE_UNIT_COUNT,
-            1..=1024,
-        )?;
-        let next_at = next_indexed_record_offset(bytes, name_at + decal_name::ZERO_RUN_10)?;
+        let (asset_name, after_asset_name) = lp_utf16_bounded(bytes, asset_name_at, 1..=1024)?;
+        let next_at =
+            next_indexed_record_offset(bytes, name_at.checked_add(decal_name::ZERO_RUN_10)?)?;
         if after_asset_name != next_at {
             return None;
         }

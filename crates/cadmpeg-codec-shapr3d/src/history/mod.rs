@@ -20,15 +20,16 @@ pub(crate) mod value;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::design::container::{Container, OrderedKind};
+use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchId};
 use cadmpeg_ir::design::names::{NameEntry, NameTable};
 use cadmpeg_ir::design::refs::{EntityRef, Member};
 use cadmpeg_ir::ids::{BodyId, FaceId};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::loss::Shapr3dLossCode;
 use crate::names::{CallTable, HistoryNameTable, ReplayResult};
@@ -252,20 +253,15 @@ pub(crate) fn decode_into(
 
     if !members.is_empty() || tree.root_id.is_some() {
         let container_id = timeline_container_id();
-        ir.design.containers.push(Container::Ordered {
-            id: container_id.clone(),
-            name: None,
-            kind: OrderedKind::Timeline,
-            members,
-            folders: Vec::new(),
-            rollback: None,
-            placement: None,
-        });
         ir.design.features.extend(features);
-        let scope = ir.scope_entry(&scope_id);
-        if !scope.roots.contains(&container_id) {
-            scope.roots.push(container_id.clone());
-        }
+        ir.add_scope_timeline_members(
+            &scope_id,
+            container_id.clone(),
+            None,
+            members,
+            Vec::new(),
+            None,
+        );
         if let Some(outputs) = step_outputs.as_ref() {
             outputs.attach_outputs(
                 &tree.steps,

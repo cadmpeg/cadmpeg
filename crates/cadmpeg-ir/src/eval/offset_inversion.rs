@@ -23,8 +23,8 @@ use crate::ids::CurveId;
 use crate::index::{ModelIndex, StandardIndex};
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::scalar::{FiniteReal, NonNegativeLength};
-use crate::units::{FinitePoint3, FiniteVector3};
 
 /// Samples of the offset between two breaks of its source.
 const SAMPLES_PER_SPAN: usize = 16;
@@ -249,7 +249,8 @@ fn breaks_near(
             ))
         }
         SolvedCurveGeometry::Nurbs(curve) => {
-            let [low, high] = super::nurbs_curve_parameter_domain(curve)?.endpoints();
+            let [low, high] =
+                crate::geometry::nurbs::nurbs_curve_parameter_domain(curve)?.endpoints();
             let mut breaks = distinct_knots(source);
             breaks.retain(|knot| (low..=high).contains(knot));
             Some(breaks)

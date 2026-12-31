@@ -12,8 +12,8 @@ use cadmpeg_ir::document::Design;
 
 use super::{Patcher, Unwritable};
 use crate::equation::{self, quoted};
-use crate::history::literals::LITERAL_UNITS;
 use crate::history::literals::{dimension_display, parse_parameter_literal};
+use crate::history::literals::{EPS_STORED_DISPLAY, LITERAL_UNITS};
 
 #[derive(Debug, Clone)]
 pub(super) enum Text {
@@ -198,7 +198,7 @@ fn literal_text(value: f64, unit: &Unit, stored: &str) -> Option<String> {
         [factor] if factor.power.get() == 1 => {
             LITERAL_UNITS
                 .iter()
-                .find(|(_, symbol)| *symbol == factor.symbol)?
+                .find(|(_, symbol, count, _)| *symbol == factor.symbol && *count == 1.0)?
                 .0
         }
         _ => return None,
@@ -220,8 +220,6 @@ fn literal_text(value: f64, unit: &Unit, stored: &str) -> Option<String> {
     )
 }
 
-const STORED_SCALE_TOLERANCE: f64 = 1.0e-9;
-
 pub(super) fn stored_scale(
     stored: &str,
     before: Option<&ParameterValue>,
@@ -234,18 +232,17 @@ pub(super) fn stored_scale(
     };
     let (before, value) = (before.get(), value.get());
     let text = stored.trim();
-    let digits = text.find(|character: char| {
-        character.is_ascii_digit() || character == '-' || character == '.'
-    })?;
-    let (sign, number) = text.split_at(digits);
-    if !matches!(sign, "" | "R" | "r" | "\u{2300}" | "\u{00d8}") {
-        return None;
-    }
+    let (sign, number) =
+        if let Some((_, rest)) = crate::history::literals::strip_dimension_sign(text) {
+            (text.strip_suffix(rest).unwrap_or(""), rest)
+        } else {
+            ("", text)
+        };
     let number = number
         .parse::<f64>()
         .ok()
         .filter(|number| number.is_finite())?;
-    let same = (number - before).abs() <= STORED_SCALE_TOLERANCE * number.abs().max(before.abs());
+    let same = (number - before).abs() <= EPS_STORED_DISPLAY * number.abs().max(before.abs());
     let scaled = if same {
         value
     } else if before == 0.0 {

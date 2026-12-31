@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of path feature operand roles.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{design_stream, push_constant_finding, Ctx};
 use cadmpeg_f3d_native::records;
@@ -64,10 +65,11 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                 },
             )) => {
                 let body_count = role_count(DesignOperandRole::BODIES_A)
-                    + role_count(DesignOperandRole::BODIES_B);
+                    .checked_add(role_count(DesignOperandRole::BODIES_B));
                 let expected_body_count = usize::from(
                     *operation != records::feature::extrude::DesignExtrudeOperation::NewBody,
                 );
+                let base_group_count = 2_usize.checked_add(expected_body_count);
                 let target_groups = match travel {
                     records::feature::path_features::DesignRevolveTravel::Angle(_) => Vec::new(),
                     records::feature::path_features::DesignRevolveTravel::ToTargets(targets) => {
@@ -84,12 +86,13 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                             && group.members().len() == 1
                     })
                 };
-                let expected_group_count = 2 + expected_body_count + target_groups.len();
+                let expected_group_count =
+                    base_group_count.and_then(|count| count.checked_add(target_groups.len()));
                 let closed_groups_hold = target_groups.iter().all(target_group)
-                    && groups.len() == expected_group_count
+                    && Some(groups.len()) == expected_group_count
                     && role_count(DesignOperandRole::ROLE_0X21) == 1
                     && role_count(DesignOperandRole::PROFILE) == 1
-                    && body_count == expected_body_count;
+                    && body_count == Some(expected_body_count);
                 let closed_target_count = role_count(DesignOperandRole::ROLE_0X5);
                 let free_unclosed = unclosed
                     .iter()
@@ -105,7 +108,8 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                     && target_groups.iter().all(|record_index| {
                         target_group(record_index) || unclosed.contains(record_index)
                     })
-                    && closed_target_count + unclosed_target_count == target_groups.len()
+                    && closed_target_count.checked_add(unclosed_target_count)
+                        == Some(target_groups.len())
                     && groups
                         .iter()
                         .filter(|group| group.role() == DesignOperandRole::ROLE_0X5)
@@ -113,16 +117,21 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                             target_groups.contains(&group.record_index)
                                 && group.members().len() == 1
                         })
-                    && roles_fit_with_unclosed(
-                        &[
-                            (role_count(DesignOperandRole::ROLE_0X21), 1),
-                            (role_count(DesignOperandRole::PROFILE), 1),
-                            (body_count, expected_body_count),
-                        ],
-                        groups.len() - closed_target_count,
-                        2 + expected_body_count,
-                        free_unclosed,
-                    );
+                    && body_count
+                        .zip(groups.len().checked_sub(closed_target_count))
+                        .zip(base_group_count)
+                        .is_some_and(|((body_count, closed_total), expected_total)| {
+                            roles_fit_with_unclosed(
+                                &[
+                                    (role_count(DesignOperandRole::ROLE_0X21), 1),
+                                    (role_count(DesignOperandRole::PROFILE), 1),
+                                    (body_count, expected_body_count),
+                                ],
+                                closed_total,
+                                expected_total,
+                                free_unclosed,
+                            )
+                        });
                 scope.names_record(*angle_record_index)
                     && opposite_angle.is_none_or(|located| scope.names_record(located.value))
                     && second_side.is_none_or(|side| {
@@ -207,25 +216,33 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                             == 1
                 });
                 let body_count = role_count(DesignOperandRole::BODIES_A)
-                    + role_count(DesignOperandRole::BODIES_B);
+                    .checked_add(role_count(DesignOperandRole::BODIES_B));
                 let expected_body_count = usize::from(
                     *operation != records::feature::extrude::DesignExtrudeOperation::NewBody,
                 );
                 let guide_surface_groups = guide_profile_frame
-                    && (path_count, profile_count, guide_surface_count) == (1, 2, 1)
-                    && (groups.len(), expected_body_count) == (4, 0);
-                let guideless_groups = SWEEP_GUIDELESS_PATH_COUNTS.iter().any(|&paths| {
-                    roles_fit_with_unclosed(
-                        &[
-                            (path_count, paths),
-                            (profile_count, 1),
-                            (guide_surface_count, 0),
-                            (body_count, expected_body_count),
-                        ],
-                        groups.len(),
-                        paths + 1 + expected_body_count,
-                        unclosed.len(),
-                    )
+                    && (path_count, profile_count, guide_surface_count, body_count)
+                        == (1, 2, 1, Some(expected_body_count))
+                    && Some(groups.len()) == 4_usize.checked_add(expected_body_count);
+                let guideless_groups = body_count.is_some_and(|body_count| {
+                    SWEEP_GUIDELESS_PATH_COUNTS.iter().any(|&paths| {
+                        paths
+                            .checked_add(1)
+                            .and_then(|count| count.checked_add(expected_body_count))
+                            .is_some_and(|expected_total| {
+                                roles_fit_with_unclosed(
+                                    &[
+                                        (path_count, paths),
+                                        (profile_count, 1),
+                                        (guide_surface_count, 0),
+                                        (body_count, expected_body_count),
+                                    ],
+                                    groups.len(),
+                                    expected_total,
+                                    unclosed.len(),
+                                )
+                            })
+                    })
                 });
                 (guide_surface_groups || guideless_groups)
                     && sweep_flag_holds(scope, *operation_offset, *solid_flag)
@@ -269,7 +286,9 @@ fn roles_fit_with_unclosed(
     counts.iter().all(|(closed, expected)| closed <= expected)
         && counts.iter().map(|(closed, _)| closed).sum::<usize>() == closed_total
         && closed_total <= expected_total
-        && closed_total + unclosed >= expected_total
+        && closed_total
+            .checked_add(unclosed)
+            .is_some_and(|total| total >= expected_total)
 }
 
 const LOFT_TRAILER_MIN_DISTANCE: usize = {

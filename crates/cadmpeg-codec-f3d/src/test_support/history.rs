@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bound construction-history fixtures.
 
+use crate::design::scope_histories::{HistoryDraft, ScopeHistories};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalCoedge,
@@ -482,22 +483,37 @@ pub(crate) fn changed_boundary_operand(
     operand
 }
 
+pub(crate) fn entity_name_tag(
+    entity_kind: cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind,
+    entity_ref: i64,
+    token: &str,
+    token_integer: u32,
+    references: &[i64],
+) -> cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag {
+    cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag {
+        entity_kind,
+        entity_ref,
+        selector: 1,
+        token: token.into(),
+        token_integer,
+        discriminator: 0,
+        design_references: references.to_vec().into(),
+        ordinal: 0,
+    }
+}
+
 pub(crate) fn face_name_tag(
     face: i64,
     token: &str,
     references: &[i64],
 ) -> cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag {
-    cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag {
-        entity_kind:
-            cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind::Face,
-        entity_ref: face,
-        selector: 1,
-        token: token.into(),
-        token_integer: 0,
-        discriminator: 0,
-        design_references: references.to_vec().into(),
-        ordinal: 0,
-    }
+    entity_name_tag(
+        cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind::Face,
+        face,
+        token,
+        0,
+        references,
+    )
 }
 
 pub(crate) fn cylinder_topology(cap: i64, wall: i64, opposite: i64) -> AsmHistoricalTopology {
@@ -1011,4 +1027,45 @@ pub(crate) fn state_pair(id: &str, state_id: i64, prev_id: i64) -> AsmHistory {
             ),
         ],
     )
+}
+
+/// The test operand and topology of a body copied with all its face names.
+pub(crate) fn copied_body() -> (
+    cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    AsmHistoricalTopology,
+) {
+    let mut topology = two_tetrahedra_topology();
+    let names = (0..4).map(|face| face_name_tag(100 + face, "copied", &[face, 9]));
+    let copies = (0..4).map(|face| face_name_tag(104 + face, "copied", &[face]));
+    topology.persistent_subentity_tags = names.chain(copies).collect();
+    let mut operand = standard_prefix_operand();
+    operand.recipe_references = operand
+        .recipe_references
+        .into_iter()
+        .flat_map(|mut reference| {
+            reference.token = "copied".into();
+            let mut second = reference.clone();
+            second.design_reference = 9;
+            [reference, second]
+        })
+        .collect();
+    (operand, topology)
+}
+
+/// A draft that binds each scope to a history, by id.
+pub(crate) fn drafted_histories(
+    bindings: impl IntoIterator<Item = (String, String)>,
+) -> HistoryDraft {
+    let mut draft = HistoryDraft::default();
+    for (scope, history) in bindings {
+        draft.infer(scope, history);
+    }
+    draft
+}
+
+/// The settled histories of the same bindings.
+pub(crate) fn settled_histories(
+    bindings: impl IntoIterator<Item = (String, String)>,
+) -> ScopeHistories {
+    drafted_histories(bindings).settle(&[])
 }

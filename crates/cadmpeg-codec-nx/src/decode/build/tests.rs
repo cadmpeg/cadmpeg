@@ -93,3 +93,37 @@ fn a_face_on_a_refused_surface_stays_on_an_unknown_carrier() {
     let charge = record_charge(&result.report().losses, pos, length);
     assert!(!charge.message.contains("nx:s0:face#4"), "{charge:#?}");
 }
+
+#[test]
+fn spindle_torus_face_states_its_sheet() {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+
+    let mut nodes = XtNodes::new();
+    nodes
+        .body(2, 3, 3, 5)
+        .region(5, 2, 3, (1, 1), b'S')
+        .shell(3, 2, 5, 10);
+    nodes.torus(4, [0.0; 3], [0.0, 0.0, 1.0], 0.003, 0.005, [1.0, 0.0, 0.0]);
+    nodes.face(10, 3, 11, 4, true, (1, 1), 1);
+    nodes.loop_(11, 12, 10, 1);
+    nodes.fin(12, 11, 12, 12, 13, 1, 1, true).byte_at(22, b'?');
+    nodes.vertex(13, 12, 14).point(14, [0.008, 0.0, 0.0]);
+    let mut stream = b"PS".to_vec();
+    for text in [&b": TRANSMIT FILE (partition)"[..], b"SCH_999_999_13006"] {
+        stream.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
+        stream.extend_from_slice(text);
+    }
+    stream.extend_from_slice(&nodes.stream_body());
+    let result = decode_partition(&stream);
+    let [construction] = result.ir().geometry.procedural_surfaces.as_slice() else {
+        panic!(
+            "expected one degenerate torus construction, got {:?}",
+            result.ir().geometry.procedural_surfaces
+        );
+    };
+    assert!(matches!(
+        construction.definition(),
+        ProceduralSurfaceDefinition::DegenerateTorus { select_outer: true }
+    ));
+}

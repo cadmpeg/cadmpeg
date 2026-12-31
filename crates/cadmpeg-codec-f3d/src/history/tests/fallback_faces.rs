@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The fallback face of an Extrude bounded-face operand and its recipe lanes.
 
+use crate::design::scope_histories::HistoryDraft;
 use crate::test_support::history::referencing_history_scope;
 use crate::test_support::operand_group_frame;
-use std::collections::HashMap;
 
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::report::loss::LossNote;
@@ -11,11 +11,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::history::face_operand_history::bind_face_operand_history_candidates;
 use crate::loss::F3dLossCode;
 use crate::test_support::history::{bounded_face_operand, box_topology, recipe_operand_reference};
-use cadmpeg_f3d_native::history_records::{
-    AsmDeltaState, AsmEntityVersion, AsmHistoricalPersistentSubentityTag, AsmHistory,
-};
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistory};
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 const OPERAND: &str = "f3d:Design/BulkStream.dat:design-face-operand#110";
@@ -62,16 +59,11 @@ fn history(lanes: &[&[i64]], updated: &[i64]) -> AsmHistory {
         for face in *faces {
             topology
                 .persistent_subentity_tags
-                .push(AsmHistoricalPersistentSubentityTag {
-                    entity_kind: AsmHistoricalEntityKind::Face,
-                    entity_ref: *face,
-                    selector: 1,
-                    token: token(faces).into(),
-                    token_integer: 0,
-                    discriminator: 0,
-                    design_references: vec![300].into(),
-                    ordinal: 0,
-                });
+                .push(crate::test_support::history::face_name_tag(
+                    *face,
+                    &token(faces),
+                    &[300],
+                ));
         }
     }
     topology
@@ -132,7 +124,7 @@ fn bind(kind: DesignFeatureKind, lanes: &[&[i64]]) -> (Vec<i64>, Vec<LossNote>) 
             &[],
             &[],
             std::slice::from_ref(&history),
-            &HashMap::new(),
+            &HistoryDraft::default(),
         )
     })
     .unwrap();
@@ -179,7 +171,7 @@ fn a_face_recipe_fallback_is_kept() {
             &[],
             &[],
             std::slice::from_ref(&history),
-            &HashMap::new(),
+            &HistoryDraft::default(),
         )
     })
     .unwrap();
@@ -197,26 +189,23 @@ fn selected_start_group(
         DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
     };
     DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
-        id: "f3d:Design/BulkStream.dat:operand-group#100".into(),
-        scope_record_index: 42,
-        scope_reference_ordinal: 0,
-        record_index: 100,
         byte_offset: 1000,
         class_tag: "297".to_owned().try_into().unwrap(),
-        members: vec![cadmpeg_f3d_native::records::identity::Located {
-            value: 110,
-            offset: 1010,
-        }],
-        lost_edge_references: Vec::new(),
         frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(1008, 1048))
             .unwrap(),
-        operand_role: DesignConstructionOperandRole::ExtrudeFaces {
-            encoding: DesignExtrudeFaceEncoding::SelectedStart,
-            usage: DesignExtrudeFaceRole::Start,
-        },
         role_offset: 1030,
         paired_class_tag: "259".to_owned().try_into().unwrap(),
         paired_byte_offset: 1100,
+        ..crate::design::test_support::operand_group_draft(
+            "f3d:Design/BulkStream.dat:operand-group#100".into(),
+            42,
+            100,
+            crate::design::test_support::located_members(&[110], 1010),
+            DesignConstructionOperandRole::ExtrudeFaces {
+                encoding: DesignExtrudeFaceEncoding::SelectedStart,
+                usage: DesignExtrudeFaceRole::Start,
+            },
+        )
     })
     .unwrap()
 }
@@ -280,7 +269,7 @@ fn bind_start_encoding(
             std::slice::from_ref(&group),
             std::slice::from_ref(&recipe),
             std::slice::from_ref(&history),
-            &HashMap::new(),
+            &HistoryDraft::default(),
         )
     })
     .unwrap();

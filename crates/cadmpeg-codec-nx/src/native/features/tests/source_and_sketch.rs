@@ -71,6 +71,7 @@ fn unique_offset_data_store_rejects_a_second_matching_section() {
         object_id_table_offset: 0,
         types: Arc::from([]),
         fields: Arc::from([]),
+        type_registry_complete: false,
         store: IndexedStore::OffsetOnly {
             control: EntityRecord {
                 offset: 0,
@@ -236,7 +237,7 @@ fn nx_sketch_record_joins_exact_operation_and_ordered_input_lanes() {
         &references,
     )
     .is_empty());
-    let construction = feature_sketch_construction_inputs(&sketches, &references).unwrap();
+    let construction = feature_sketch_construction_inputs(&sketches, &references);
     assert_eq!(construction.len(), 1);
     assert_eq!(
         construction[0]
@@ -269,9 +270,7 @@ fn nx_sketch_record_joins_exact_operation_and_ordered_input_lanes() {
         2,
     )
     .unwrap();
-    assert!(feature_sketch_construction_inputs(&sketches, &malformed)
-        .unwrap()
-        .is_empty());
+    assert!(feature_sketch_construction_inputs(&sketches, &malformed).is_empty());
 }
 
 #[test]
@@ -680,7 +679,7 @@ fn nx_operation_body_operands_require_known_distinct_body_identities() {
     let operands = feature_operation_body_operands(
         &members,
         &references,
-        &OperationStores::new(&[]),
+        &OperationStores::new(&[], &[]),
         &[],
         &bindings,
     );
@@ -726,7 +725,7 @@ fn nx_operation_body_operands_require_known_distinct_body_identities() {
     assert!(feature_operation_body_operands(
         &members,
         &references,
-        &OperationStores::new(&inputs),
+        &OperationStores::new(&inputs, &blocks),
         &blocks,
         &bindings,
     )
@@ -742,7 +741,7 @@ fn nx_operation_body_operands_require_known_distinct_body_identities() {
         feature_operation_body_operands(
             &members,
             &[same_store_reference],
-            &OperationStores::new(&same_store_inputs),
+            &OperationStores::new(&same_store_inputs, &blocks),
             &blocks,
             &bindings,
         )
@@ -766,7 +765,7 @@ fn nx_operation_body_operands_require_known_distinct_body_identities() {
                 operation_label: "same-store".to_string(),
                 ..references[0].clone()
             }],
-            &OperationStores::new(&same_store_inputs),
+            &OperationStores::new(&same_store_inputs, &blocks),
             &blocks,
             &bindings,
         )
@@ -783,7 +782,7 @@ fn nx_operation_body_operands_require_known_distinct_body_identities() {
             operation_label: "same-store".to_string(),
             ..references[0].clone()
         }],
-        &OperationStores::new(&same_store_inputs),
+        &OperationStores::new(&same_store_inputs, &blocks[2..]),
         &blocks[2..],
         &bindings,
     )
@@ -793,7 +792,7 @@ fn nx_operation_body_operands_require_known_distinct_body_identities() {
     assert!(feature_operation_body_operands(
         &members,
         &references,
-        &OperationStores::new(&same_store_inputs),
+        &OperationStores::new(&same_store_inputs, &blocks),
         &blocks,
         &bindings,
     )

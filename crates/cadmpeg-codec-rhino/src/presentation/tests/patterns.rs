@@ -285,12 +285,14 @@ fn assert_install_follows_unit_binding(
     );
     let scan = crate::container::scan_owned(bytes.clone()).expect("complete pattern document");
     let mut ir = CadIr::empty();
-    let installed = install(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
-        &scan,
-        &mut ir,
-    )
+    let installed = crate::decode::with_expand_bytes(&bytes, |expand| {
+        install(
+            expand,
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            &mut ir,
+        )
+    })
     .expect("pattern install");
     let records = &ir.native.namespace_any("rhino").unwrap().arenas()[arena];
     assert_eq!(records.len(), usize::from(typed), "unit={unit:?}");
@@ -380,12 +382,14 @@ fn modern_hatch_pattern_uses_its_explicit_unit_binding() {
         );
         let scan = crate::container::scan_owned(bytes.clone()).expect("complete hatch document");
         let mut ir = CadIr::empty();
-        let installed = install(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
-            &scan,
-            &mut ir,
-        )
+        let installed = crate::decode::with_expand_bytes(&bytes, |expand| {
+            install(
+                expand,
+                cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+                &scan,
+                &mut ir,
+            )
+        })
         .expect("hatch install");
         let hatch_patterns = &ir.native.namespace_any("rhino").unwrap().arenas()["hatch_patterns"];
         assert_eq!(

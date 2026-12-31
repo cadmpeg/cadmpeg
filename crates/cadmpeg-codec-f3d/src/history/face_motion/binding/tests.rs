@@ -4,15 +4,14 @@ use super::{
     selection_among, FaceChanges, GroupFit,
 };
 use crate::history::face_motion::FaceMotion;
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalPlane,
     AsmHistoricalTopology,
 };
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::DirectionAboveEpsilon;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::DirectionAboveEpsilon;
 use std::collections::BTreeSet;
 const NORMAL_Z: Vector3 = Vector3 {
     x: 0.0,
@@ -220,18 +219,20 @@ fn a_fixed_or_unrepresentable_transformed_row_supplies_no_selection() {
     assert_eq!(select(&[1], &overflow, &[10], &input()), None);
 }
 fn member(record_index: u32, kind: &str, slots: &[i64]) -> DesignFaceOperand {
-    let mut operand: DesignFaceOperand = json::from_value(cadmpeg_core::json!({
-        "id": format!("f3d:test:face-operand#{record_index}"), "scope_record_index": 5,
-        "scope_reference_ordinal": 1, "group_record_index": 6, "group_member_ordinal": 0,
-        "record_index": record_index, "byte_offset": 0, "class_tag": "282",
-        "paired_byte_offset": 12, "paired_class_tag": "259",
-        "recipe_record_index": record_index + 3, "recipe_record_byte_offset": 24,
-        "recipe_id": "f3d:test:recipe#22", "recipe_prefix_offset": 35, "recipe_prefix_bytes": "",
-        "recipe_references": [], "recipe_kind": kind, "recipe_program_offset": 0,
-        "recipe_program": [0, -1, 3], "recipe_node_offsets": [], "recipe_nodes": [],
-        "next_record_index": record_index + 2, "next_byte_offset": 36
-    }))
-    .unwrap();
+    let mut operand = crate::design::test_support::bounded_face_operand_with(
+        &format!("f3d:test:face-operand#{record_index}"),
+        5,
+        6,
+        record_index,
+        0,
+        "f3d:test:recipe#22",
+        &cadmpeg_core::json!({
+            "class_tag": "282", "paired_byte_offset": 12,
+            "recipe_record_byte_offset": 24, "recipe_prefix_offset": 35,
+            "recipe_kind": kind, "recipe_program": [0, -1, 3],
+            "next_record_index": record_index + 2, "next_byte_offset": 36
+        }),
+    );
     operand.resolved_face_slots = slots.to_vec();
     operand
 }
@@ -262,6 +263,33 @@ fn cone_input() -> AsmHistoricalTopology {
         surface_cones: vec![cone_rows(500, -1.0, 0.5)].into(),
         ..AsmHistoricalTopology::default()
     }
+}
+#[test]
+fn a_cone_follows_an_offset_by_the_distance_between_its_surfaces() {
+    // The apex of a cone whose surface moves by 2 across itself.
+    let follows = -1.0 + 2.0 / 0.5_f64.sin();
+    let selected = |members: &[u32], distance: f64, after: &AsmHistoricalTopology| {
+        let updated = [10, 50].into_iter().collect();
+        moved_face_selection(members, &offset(distance), &updated, &cone_input(), after)
+    };
+    for distance in [2.0, -2.0] {
+        // The cone keeps its surface, moves along its axis by 2, or opens.
+        for after in [
+            cone_output(-1.0, 0.5),
+            cone_output(1.0, 0.5),
+            cone_output(follows, 0.6),
+        ] {
+            assert_eq!(selected(&[1], distance, &after), Some(vec![10]));
+            assert_eq!(selected(&[1, 2], distance, &after), None);
+        }
+        let after = cone_output(follows, 0.5);
+        assert_eq!(selected(&[1, 2], distance, &after), Some(vec![10, 50]));
+        // The offset moves each of the two faces, and the count names neither.
+        assert_eq!(selected(&[1], distance, &after), None);
+    }
+    let mut aside = cone_output(follows, 0.5);
+    aside.surface_cones[0].apex.x += 1.0;
+    assert_eq!(selected(&[1, 2], 2.0, &aside), None);
 }
 fn cone_output(apex_z: f64, half_angle: f64) -> AsmHistoricalTopology {
     AsmHistoricalTopology {
@@ -536,8 +564,8 @@ fn a_rotated_side_face_is_the_selection() {
     };
     let angle = 10.0_f64.to_radians();
     let rotation = FaceMotion::Rotate {
-        axis_origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-        axis_dir: DirectionAboveEpsilon::from(cadmpeg_ir::units::UnitVector3::Z_AXIS),
+        axis_origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        axis_dir: DirectionAboveEpsilon::from(cadmpeg_ir::scalar::UnitVector3::Z_AXIS),
         angle: cadmpeg_ir::scalar::Angle::new(angle).unwrap(),
     };
     let updated: BTreeSet<i64> = [10].into_iter().collect();
@@ -617,3 +645,28 @@ fn offset_selection_reads_held_topologies_without_materialized_history() {
 }
 
 mod merged_pieces;
+
+#[test]
+fn a_translated_or_transformed_plane_with_tangential_origin_shift_still_follows() {
+    let translated = with_plane_10(Point3::new(11.0, 2.0, 2.0), NORMAL_Z);
+    assert_eq!(
+        select(&[1], &translate(0.0, 0.0, 2.0), &[10, 20], &translated),
+        Some(vec![10])
+    );
+    let screw = complete_motion([[0., -1., 0., 2.], [1., 0., 0., -3.], [0., 0., 1., 0.25]]);
+    let transformed = with_plane_10(Point3::new(10.0, -4.0, 0.25), NORMAL_Z);
+    assert_eq!(
+        select(&[1], &screw, &[10, 20], &transformed),
+        Some(vec![10])
+    );
+    let pure_tangential = with_plane_10(Point3::new(10.0, 2.0, 0.0), NORMAL_Z);
+    assert_eq!(
+        select(
+            &[1],
+            &translate(0.0, 0.0, 0.0001),
+            &[10, 20],
+            &pure_tangential
+        ),
+        None
+    );
+}

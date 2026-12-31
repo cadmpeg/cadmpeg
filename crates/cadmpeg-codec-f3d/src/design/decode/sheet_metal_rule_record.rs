@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read the values of a sheet-metal rule record.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::scopes::shared_frames::zeros;
 use crate::layout::sheet_metal_bend_allowance as allowance_layout;
@@ -51,7 +52,10 @@ fn skip_rule_head(
     types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<()> {
     view.skip(rule_layout::ZERO_RUN_11)?;
-    zeros(view, rule_layout::ENTRY_WORD - rule_layout::ZERO_RUN_11)?;
+    zeros(
+        view,
+        rule_layout::ENTRY_WORD.checked_sub(rule_layout::ZERO_RUN_11)?,
+    )?;
     if version == 0 {
         settings_references(view, types)?;
     }
@@ -65,7 +69,7 @@ pub(super) fn first_entry_thickness(
     types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<Located<PositiveReal>> {
     skip_rule_head(&mut view, version, types)?;
-    view.skip(rule_layout::FIRST_ENTRY_NAME - rule_layout::ENTRY_WORD)?;
+    view.skip(rule_layout::FIRST_ENTRY_NAME.checked_sub(rule_layout::ENTRY_WORD)?)?;
     (text(&mut view)? == "Thickness").then_some(())?;
     positive(Located::read(&mut view, View::f64_le)?)
 }
@@ -269,7 +273,7 @@ fn settings_reference(
 
 fn text(view: &mut View<'_>) -> Option<String> {
     let unread = view.unread();
-    let (text, width) = lp_utf16_bounded(unread, 0, 0..=unread.len() / 2)?;
+    let (text, width) = lp_utf16_bounded(unread, 0, 0..=unread.len().checked_div(2)?)?;
     view.skip(width)?;
     Some(text)
 }
@@ -295,7 +299,7 @@ fn allowance<'a>(
     view.skip(allowance_layout::ZERO_RUN)?;
     zeros(
         &mut view,
-        allowance_layout::K_FACTOR - allowance_layout::ZERO_RUN,
+        allowance_layout::K_FACTOR.checked_sub(allowance_layout::ZERO_RUN)?,
     )?;
     Located::read(&mut view, |view| FiniteReal::new(view.f64_le()?))
 }

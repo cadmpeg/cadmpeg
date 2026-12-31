@@ -2,7 +2,6 @@
 //! Native display-override pose record definitions.
 
 use cadmpeg_ir::ids::OccurrenceId;
-use cadmpeg_ir::transform::Transform;
 use serde::{Deserialize, Serialize};
 
 pub const ROOT_INSTANCE_NAME: &[u8] = b"rootInstance";
@@ -31,15 +30,15 @@ impl TryFrom<[[f64; 4]; 4]> for SceneTransform {
     type Error = &'static str;
 
     fn try_from(matrix: [[f64; 4]; 4]) -> Result<Self, Self::Error> {
-        let transform = Transform::from_matrix(matrix)
-            .ok_or("scene transform requires a finite affine matrix")?;
-        if transform.rigid_deviation() > EPS_SCENE_ORTHONORMAL {
-            return Err("scene transform rotation must be orthonormal");
-        }
-        transform
-            .nearest_rigid(EPS_SCENE_ORTHONORMAL)
-            .ok_or("scene transform rotation must have determinant one")?;
-        Ok(Self(matrix))
+        super::identity::DesignAffineTransform::try_from_checked(
+            matrix,
+            |transform| {
+                transform.rigid_deviation() <= EPS_SCENE_ORTHONORMAL
+                    && transform.nearest_rigid(EPS_SCENE_ORTHONORMAL).is_some()
+            },
+            "scene transform requires a finite proper rigid affine matrix",
+        )
+        .map(|transform| Self(transform.rows()))
     }
 }
 

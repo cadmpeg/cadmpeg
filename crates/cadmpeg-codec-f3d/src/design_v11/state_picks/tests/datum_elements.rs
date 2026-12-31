@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::selection::Picked;
@@ -108,7 +109,7 @@ fn bind_input_in_states(
         &records,
         &definition,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },
@@ -167,7 +168,8 @@ fn datum_recipe_binds_one_face_of_the_entering_state_with_an_assumption() {
 #[test]
 fn datum_record_with_one_face_and_one_edge_stays_ambiguous() {
     let records = Records::default();
-    let mut slots = super::super::OperandSlots::new(&records, &HashMap::new(), &mut Vec::new());
+    let mut slots =
+        super::super::OperandSlots::new(&records, &ScopeHistories::default(), &mut Vec::new());
     let key = (STREAM, SCOPE, 101);
     slots.faces.insert(key, Some((vec![7], false)));
     slots.edges.insert(key, Some((vec![8], false)));
@@ -403,7 +405,7 @@ fn bind_datum_vertex(
         &records,
         &definition,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },
@@ -558,15 +560,17 @@ fn offset_plane_parent_verifies_oriented_planar_face_and_clears_inferred_loss() 
             field: "value.element.value.inputs.0.reference.value.picks.value.0.witness".to_owned(),
             exactness: Exactness::Inferred,
         }];
-        let mut losses = vec![F3dLossCode::WorkPlaneOffsetParentInferred.note(format!(
-            "feature {datum_id}: the plane states its offset from its parent plane"
-        ))];
+        let mut losses = vec![F3dLossCode::WorkPlaneOffsetParentInferred
+            .note(format!(
+                "feature {datum_id}: the plane states its offset from its parent plane"
+            ))
+            .about(&datum_id)];
         resolve(
             &mut ir,
             &records,
             &definition,
             &Inputs {
-                scope_histories: &HashMap::new(),
+                scope_histories: &ScopeHistories::default(),
                 body_tails: &[],
                 bound_move_faces: &BTreeSet::new(),
             },
@@ -656,5 +660,82 @@ fn offset_plane_parent_verifies_oriented_planar_face_and_clears_inferred_loss() 
             "{label}: {losses:?}"
         );
         assert!(marks.iter().any(|m| m.exactness == Exactness::Inferred));
+    }
+}
+
+#[test]
+fn a_decal_target_binds_its_face_with_its_own_assumption() {
+    for ranked in [false, true] {
+        let base = feature(
+            "f3d:model:feature#base",
+            None,
+            FeatureOperation::unresolved(OperationFamily::Extrude),
+        );
+        let mut scope = scope_at(DesignFeatureKind::Decal, SCOPE);
+        scope.datum_inputs = vec![DesignDatumInput {
+            record_index: 101,
+            entity: Some(checked_face(7, ranked)),
+            point_native_id: None,
+            position: None,
+        }];
+        let operation = json::from_value(cadmpeg_core::json!({
+            "kind": "decal", "value": {
+                "image": "f3d:model:asset#image",
+                "faces": {"at": {"kind": "input"}, "picks": {"kind": "named", "value": [{
+                    "target": {"kind": "native", "value": {}},
+                    "native": {"codec": "f3d", "value": {"kind": "integers", "value": [101]}}
+                }]}},
+                "native_options": {}, "source_settings": {}
+            }
+        }))
+        .unwrap();
+        let decal = feature("f3d:model:feature#decal", Some(&scope.id), operation);
+        let base_id = base.id.clone();
+        let topology = Topology {
+            faces: vec![bare_face("f3d:brep:entity#7")],
+            ..Topology::default()
+        };
+        let (mut ir, definition) = base_ir(vec![base, decal], Some((&base_id, topology)));
+        let mut records = Records::default();
+        records.design_parameter_scopes.push(scope);
+        let mut losses = Vec::new();
+        let mut marks = Vec::new();
+        resolve(
+            &mut ir,
+            &records,
+            &definition,
+            &Inputs {
+                scope_histories: &ScopeHistories::default(),
+                body_tails: &[],
+                bound_move_faces: &BTreeSet::new(),
+            },
+            &mut marks,
+            &mut losses,
+        )
+        .unwrap();
+        let FeatureOperation::Decal(decal) = &ir.design.features[1].definition.operation else {
+            panic!("expected Decal")
+        };
+        let Picks::Named(members) = &decal.faces.picks else {
+            panic!("expected named picks")
+        };
+        assert_binds(
+            &members.as_slice()[0],
+            &losses,
+            EntityRef::Face(FaceId::mint("f3d:brep:entity#7").unwrap()),
+            F3dLossCode::FeatureDecalTargetAssumed,
+        );
+        assert!(losses
+            .iter()
+            .all(|loss| loss.code != F3dLossCode::FeatureDatumRecipeAssumed.kind()));
+        let stated = losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::FeatureDecalTargetAssumed.kind())
+            .count();
+        assert_eq!(stated, 1);
+        assert!(marks
+            .iter()
+            .any(|mark: &Mark| mark.field.ends_with(".resolved")
+                && mark.exactness == Exactness::Inferred));
     }
 }

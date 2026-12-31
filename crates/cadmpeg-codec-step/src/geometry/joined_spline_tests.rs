@@ -64,7 +64,7 @@ fn a_spline_with_a_weight_that_is_not_positive_has_no_record() {
     let points = flat.map(|(x, y)| Point2::new(x, y)).to_vec();
     let nurbs = PcurveNurbs::from_lanes(2, knots, points, weights, false).expect("source pcurve");
     let mut emitter = crate::writer::Emitter::new();
-    assert!(!super::leaf_curve_is_supported(&curve));
+    assert!(!super::leaf_curve_is_supported(&curve, true));
     assert!(super::curve(&mut emitter, &curve).is_none());
     let pcurve = super::PcurveGeometry::Nurbs { nurbs };
     assert!(super::pcurve(&mut emitter, &pcurve).is_none());

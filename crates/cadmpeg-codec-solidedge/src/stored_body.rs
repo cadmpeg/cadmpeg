@@ -12,10 +12,9 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::Unstated;
 
 use crate::body_records;
-use crate::feature_list::{feature_id, feature_indices, Kind, Listed};
+use crate::feature_list::{apply, feature_id, feature_indices, Kind, Listed};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
@@ -85,15 +84,15 @@ pub(crate) fn project(
             .filter(|record| !record.has_other_features)
             .and_then(|record| keys.get(&record.body_id))
             .map(|body| vec![body.clone()]);
-        feature.definition.operation = FeatureOperation::Stored {
+        let operation = FeatureOperation::Stored {
             bodies: bodies.clone(),
             tessellations: Vec::new(),
             origin: StoredOrigin::Base {},
             native_options,
             source_settings: BTreeMap::new(),
         };
+        apply(feature, Ok((operation, bodies.is_none())), losses);
         if bodies.is_none() {
-            feature.unstated = Some(Unstated::Members);
             let reason = match owner_record {
                 None => "no CLSID_JMPartOwner body record names the feature as creator".to_owned(),
                 Some(record) if record.has_other_features => format!(
@@ -133,6 +132,7 @@ mod tests {
     use crate::test_support::{body_record, part_owner_bodies};
     use cadmpeg_ir::design::names::CodecName;
     use cadmpeg_ir::ids::BodyId;
+    use cadmpeg_ir::topology::Unstated;
 
     fn test_body(id: u32) -> BodyId {
         BodyId::compose(
@@ -153,10 +153,9 @@ mod tests {
             return None;
         };
         let name = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "body-function").unwrap();
-        match native_options.get(&name) {
-            Some(NativeOption::Text(Dimension::Literal(function))) => Some(function.as_str()),
-            _ => None,
-        }
+        native_options
+            .get(&name)
+            .and_then(NativeOption::literal_text)
     }
 
     fn with_owner<R>(owner_bytes: &[u8], f: impl FnOnce(&Cluster<'_>, &TypeTable) -> R) -> R {

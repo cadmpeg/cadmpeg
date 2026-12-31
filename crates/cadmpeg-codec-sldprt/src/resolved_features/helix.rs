@@ -1,13 +1,15 @@
 //! Helix polyline fitting.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::parasolid::control_vertices::construction_curve;
+use crate::resolved_features::sweeps::paths::same_point;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
-use cadmpeg_ir::math::planar::circle;
-use cadmpeg_ir::math::solve::solve_dense;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::numeric::planar::circle;
+use cadmpeg_ir::numeric::solve::solve_dense;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use std::collections::HashMap;
 
 /// The largest pivot at which the normal equations of a fit are singular.
@@ -94,10 +96,14 @@ pub(crate) fn fitted(
             .properties
             .get("Clockwise")
             .is_some_and(|value| matches!(value.as_str(), "1" | "true" | "True"));
-        let stated_taper = parameters
-            .get("D6")
-            .and_then(|value| parse_angle_rad(value))
-            .filter(|angle| angle.get() > 0.0);
+        let stated_taper = if let Some(value) = parameters.get("D6") {
+            let Some(angle) = parse_angle_rad(value).filter(|angle| angle.get() > 0.0) else {
+                continue;
+            };
+            Some(angle)
+        } else {
+            None
+        };
         let mut meshes = Vec::new();
         for (lane, objects) in &lane_objects {
             let Some(span) = objects.span(record) else {
@@ -110,9 +116,19 @@ pub(crate) fn fitted(
                 }
             }
         }
-        let [points] = meshes.as_slice() else {
+        let Some(points) = meshes.first() else {
             continue;
         };
+        let same_mesh = |other: &Vec<Point3>| {
+            other.len() == points.len()
+                && other
+                    .iter()
+                    .zip(points)
+                    .all(|(&other, &point)| same_point(other, point))
+        };
+        if !meshes.iter().skip(1).all(same_mesh) {
+            continue;
+        }
         let (Some(first), Some(last)) = (points.first(), points.last()) else {
             continue;
         };
@@ -204,13 +220,15 @@ fn linear_model(
         return Ok(None);
     }
     let mut parameters = ctx.alloc_filled(points.len(), 0.0, "fit SLDPRT helix parameters")?;
-    for (index, pair) in points.windows(2).enumerate() {
+    let mut cumulative = 0.0;
+    for (pair, slot) in points.windows(2).zip(&mut parameters[1..]) {
         let delta = Vector3::new(
             pair[1].x - pair[0].x,
             pair[1].y - pair[0].y,
             pair[1].z - pair[0].z,
         );
-        parameters[index + 1] = parameters[index] + delta.norm();
+        cumulative += delta.norm();
+        *slot = cumulative;
     }
     let sweep = std::f64::consts::TAU * revolutions.get() * if clockwise { -1.0 } else { 1.0 };
     Ok((|| {
@@ -563,7 +581,7 @@ mod tests {
     #[test]
     fn axial_sweep_measures_turns_and_rejects_degenerate_or_aliased_steps() {
         use cadmpeg_ir::math::Point3;
-        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_ir::scalar::UnitVector3;
 
         let origin = Point3::new(1.0, -2.0, 3.0);
         let axis = UnitVector3::Z_AXIS;
@@ -845,7 +863,7 @@ mod tests {
         assert!(fit(&cylinder, 3.0, ten_degrees()).is_none());
     }
 
-    fn interpolating_helix_stream(points: usize) -> Vec<u8> {
+    fn interpolating_helix_stream(points: usize, shift: f64) -> Vec<u8> {
         use std::f64::consts::TAU;
         let last = f64::from(u32::try_from(points - 1).unwrap());
         let parameters = (0..points)
@@ -919,7 +937,7 @@ mod tests {
             .map(|row| {
                 let pivot = matrix[row][row];
                 [
-                    matrix[row][points] / pivot,
+                    matrix[row][points] / pivot + shift,
                     matrix[row][points + 1] / pivot,
                     matrix[row][points + 2] / pivot,
                 ]
@@ -939,9 +957,12 @@ mod tests {
         )
     }
 
-    fn helix_with(dimensions: &[(&str, &str)]) -> (Vec<u8>, crate::records::FeatureHistory) {
+    fn helix_with(
+        dimensions: &[(&str, &str)],
+        shift: f64,
+    ) -> (Vec<u8>, crate::records::FeatureHistory) {
         let mut payload = vec![0; 16];
-        payload.extend(interpolating_helix_stream(65));
+        payload.extend(interpolating_helix_stream(65, shift));
         let record = crate::records::Feature {
             id: "coil".into(),
             parent: "history".into(),
@@ -1004,6 +1025,27 @@ mod tests {
         }
     }
 
+    /// A stated taper that is negative or not an angle is not an absent taper.
+    #[test]
+    fn a_negative_or_unreadable_taper_leaves_the_helix_unfitted() {
+        for dimensions in [
+            &[("D3", "10"), ("D5", "2"), ("D6", "-0.01°"), ("D7", "0°")][..],
+            &[("D3", "10"), ("D5", "2"), ("D6", "nope"), ("D7", "0°")][..],
+        ] {
+            let (payload, history) = helix_with(dimensions, 0.0);
+            let arena = cadmpeg_core::decode::DecodeArena::new();
+            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+                &payload,
+                &arena,
+                &cadmpeg_core::decode::DecodePolicy::service(),
+            )
+            .unwrap();
+            let lanes = [lane_of(payload.clone())];
+            let read = super::fitted(&ctx, std::slice::from_ref(&history), &lanes).unwrap();
+            assert!(!read.contains_key("coil"), "{dimensions:?} produced a fit");
+        }
+    }
+
     /// A helix of a pitch and turns shows no height.
     #[test]
     fn a_record_without_a_height_is_fitted_with_its_pitch_and_turns() {
@@ -1015,7 +1057,7 @@ mod tests {
             ),
             (&[("D5", "2"), ("D7", "0°")][..], false),
         ] {
-            let (payload, history) = helix_with(dimensions);
+            let (payload, history) = helix_with(dimensions, 0.0);
             let arena = cadmpeg_core::decode::DecodeArena::new();
             let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
                 &payload,
@@ -1033,9 +1075,48 @@ mod tests {
         }
     }
 
+    /// A second lane that stores the same helix is the same fit, not a second one.
+    #[test]
+    fn two_lanes_that_store_one_helix_keep_its_fit() {
+        let (payload, history) = helix_with(&[("D4", "5"), ("D5", "2"), ("D7", "0°")], 0.0);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &payload,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .unwrap();
+        let lanes = [lane_of(payload.clone()), lane_of(payload.clone())];
+        let read = super::fitted(&ctx, std::slice::from_ref(&history), &lanes).unwrap();
+        let radius = read.get("coil").map(|fit| fit.radius.get());
+        assert!(
+            radius.is_some_and(|radius| (radius - 10.0).abs() < 1.0e-2),
+            "{radius:?}"
+        );
+    }
+
+    /// Two lanes can store one helix with coordinates that differ in the last digit.
+    #[test]
+    fn two_lanes_whose_helices_differ_in_the_last_digit_keep_its_fit() {
+        let dimensions = &[("D4", "5"), ("D5", "2"), ("D7", "0°")];
+        let (first, history) = helix_with(dimensions, 0.0);
+        let (second, _) = helix_with(dimensions, 1.0e-11);
+        assert_ne!(first, second);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &first,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .unwrap();
+        let lanes = [lane_of(first.clone()), lane_of(second)];
+        let read = super::fitted(&ctx, std::slice::from_ref(&history), &lanes).unwrap();
+        assert!(read.contains_key("coil"));
+    }
+
     #[test]
     fn a_fit_of_points_on_the_curve_succeeds_where_one_of_its_control_vertices_fails() {
-        let bytes = interpolating_helix_stream(65);
+        let bytes = interpolating_helix_stream(65, 0.0);
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
             &bytes,
@@ -1071,7 +1152,7 @@ mod tests {
 
     #[test]
     fn control_vertices_stand_in_where_the_stream_states_no_valid_knots() {
-        let mut bytes = interpolating_helix_stream(65);
+        let mut bytes = interpolating_helix_stream(65, 0.0);
         let marker = bytes
             .windows(3)
             .position(|window| window == [0, 127, 255])

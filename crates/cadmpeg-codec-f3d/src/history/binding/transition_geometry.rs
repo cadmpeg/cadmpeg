@@ -60,12 +60,11 @@ pub(crate) fn payload_cursor<'a>(
     Some(base)
 }
 
-/// Compare two archived revisions by non-attribute payload content, streaming
-/// through [`TokenCursor`] with zero `TokenSlice` allocation.
-pub(crate) fn same_content_lease(
+fn same_tokens_lease(
     lease: &ArchiveLease<'_>,
     before: ArchiveRecordKey,
     after: ArchiveRecordKey,
+    ignore_first_ref: bool,
 ) -> bool {
     let archive = lease.archive();
     let (Some(before_name), Some(after_name)) =
@@ -82,12 +81,13 @@ pub(crate) fn same_content_lease(
     ) else {
         return false;
     };
-    let (first_left, first_right) = (left.next(), right.next());
-    match (first_left, first_right) {
-        (Some(Ok(Token::Ref(_))), Some(Ok(Token::Ref(_)))) => {}
-        (Some(Ok(a)), Some(Ok(b))) if a == b => {}
-        (None, None) => return true,
-        _ => return false,
+    if ignore_first_ref {
+        match (left.next(), right.next()) {
+            (Some(Ok(Token::Ref(_))), Some(Ok(Token::Ref(_)))) => {}
+            (Some(Ok(a)), Some(Ok(b))) if a == b => {}
+            (None, None) => return true,
+            _ => return false,
+        }
     }
     loop {
         match (left.next(), right.next()) {
@@ -98,6 +98,16 @@ pub(crate) fn same_content_lease(
     }
 }
 
+/// Compare two archived revisions by non-attribute payload content, streaming
+/// through [`TokenCursor`] with zero `TokenSlice` allocation.
+pub(crate) fn same_content_lease(
+    lease: &ArchiveLease<'_>,
+    before: ArchiveRecordKey,
+    after: ArchiveRecordKey,
+) -> bool {
+    same_tokens_lease(lease, before, after, true)
+}
+
 /// Compare two archived revisions by full payload equality (matching
 /// `before.name == after.name && payload(before) == payload(after)`).
 pub(crate) fn same_payload_lease(
@@ -105,28 +115,7 @@ pub(crate) fn same_payload_lease(
     before: ArchiveRecordKey,
     after: ArchiveRecordKey,
 ) -> bool {
-    let archive = lease.archive();
-    let (Some(before_name), Some(after_name)) =
-        (archive.record_name(before), archive.record_name(after))
-    else {
-        return false;
-    };
-    if before_name != after_name {
-        return false;
-    }
-    let (Some(mut left), Some(mut right)) = (
-        payload_cursor(lease, before, before_name),
-        payload_cursor(lease, after, after_name),
-    ) else {
-        return false;
-    };
-    loop {
-        match (left.next(), right.next()) {
-            (Some(Ok(a)), Some(Ok(b))) if a == b => {}
-            (None, None) => return true,
-            _ => return false,
-        }
-    }
+    same_tokens_lease(lease, before, after, false)
 }
 
 /// Whether the change between optional archived revisions touches attributes alone.
@@ -149,13 +138,117 @@ pub(crate) fn changes_attributes_only_lease(
     }
 }
 
-pub(crate) fn unchanged_lease<V: SlotVersions>(
+trait TransitionArchive {
+    type Key: Copy;
+
+    fn get(&self, revision: i64) -> Option<Self::Key>;
+    fn head(&self, key: Self::Key) -> &str;
+    fn is_attribute(&self, key: Self::Key) -> bool;
+    fn same_content(&self, before: Self::Key, after: Self::Key) -> bool;
+    fn changes_attributes_only(&self, before: Self::Key, after: Self::Key) -> bool;
+    fn has_neg_one_coedge(&self, key: Self::Key) -> bool;
+    fn ref_at(&self, key: Self::Key, index: usize) -> Option<i64>;
+    fn extend_nonneg_refs(&self, key: Self::Key, out: &mut BTreeSet<i64>);
+}
+
+impl TransitionArchive for &ArchiveLease<'_> {
+    type Key = ArchiveRecordKey;
+
+    fn get(&self, revision: i64) -> Option<Self::Key> {
+        self.archive().record_key(revision)
+    }
+
+    fn head(&self, key: Self::Key) -> &str {
+        self.archive()
+            .record_name(key)
+            .and_then(|name| name.split('-').next())
+            .unwrap_or("")
+    }
+
+    fn is_attribute(&self, key: Self::Key) -> bool {
+        self.archive()
+            .meta(key)
+            .is_some_and(|meta| meta.has(RevisionMeta::IS_ATTRIBUTE))
+    }
+
+    fn same_content(&self, before: Self::Key, after: Self::Key) -> bool {
+        same_content_lease(self, before, after)
+    }
+
+    fn changes_attributes_only(&self, before: Self::Key, after: Self::Key) -> bool {
+        changes_attributes_only_lease(self, Some(before), Some(after))
+    }
+
+    fn has_neg_one_coedge(&self, key: Self::Key) -> bool {
+        matches!(
+            self.chunk(key, EDGE_COEDGE).ok().flatten(),
+            Some(ChunkSummary::Ref(ChunkRef::Negative(-1)))
+        )
+    }
+
+    fn ref_at(&self, key: Self::Key, index: usize) -> Option<i64> {
+        self.chunk(key, index)
+            .ok()
+            .flatten()
+            .and_then(ChunkSummary::as_slot)
+            .map(cadmpeg_asm::history::SlotId::get)
+    }
+
+    fn extend_nonneg_refs(&self, key: Self::Key, out: &mut BTreeSet<i64>) {
+        out.extend(
+            self.archive()
+                .nonneg_refs(key)
+                .iter()
+                .map(|slot| slot.get()),
+        );
+    }
+}
+
+impl<'a> TransitionArchive for &'a HistoricalRecordArchive {
+    type Key = &'a Record;
+
+    fn get(&self, revision: i64) -> Option<Self::Key> {
+        HistoricalRecordArchive::get(self, revision)
+    }
+
+    fn head(&self, key: Self::Key) -> &str {
+        key.head()
+    }
+
+    fn is_attribute(&self, key: Self::Key) -> bool {
+        key.is_attribute()
+    }
+
+    fn same_content(&self, before: Self::Key, after: Self::Key) -> bool {
+        same_content(before, after)
+    }
+
+    fn changes_attributes_only(&self, before: Self::Key, after: Self::Key) -> bool {
+        changes_attributes_only(Some(before), Some(after))
+    }
+
+    fn has_neg_one_coedge(&self, key: Self::Key) -> bool {
+        matches!(key.chunk(EDGE_COEDGE), Some(Token::Ref(-1)))
+    }
+
+    fn ref_at(&self, key: Self::Key, index: usize) -> Option<i64> {
+        key.ref_at(index)
+    }
+
+    fn extend_nonneg_refs(&self, key: Self::Key, out: &mut BTreeSet<i64>) {
+        out.extend(key.chunks().filter_map(|token| match token {
+            Token::Ref(reference) if *reference >= 0 => Some(*reference),
+            _ => None,
+        }));
+    }
+}
+
+fn unchanged_with<V: SlotVersions, A: TransitionArchive>(
     transition: &AsmHistoricalTransition,
     older: &V,
     newer: &V,
-    lease: &ArchiveLease<'_>,
+    archive: &A,
 ) -> bool {
-    let archive = lease.archive();
     let topology = &transition.topology;
     let families = [
         &topology.bodies,
@@ -174,19 +267,14 @@ pub(crate) fn unchanged_lease<V: SlotVersions>(
     let key_of = |versions: &V, slot: &i64| {
         versions
             .revision_of(*slot)
-            .and_then(|revision| archive.record_key(revision))
-    };
-    let is_attr = |key: ArchiveRecordKey| {
-        archive
-            .meta(key)
-            .is_some_and(|meta| meta.has(RevisionMeta::IS_ATTRIBUTE))
+            .and_then(|revision| archive.get(revision))
     };
     let same = |slot: &i64| {
         key_of(older, slot)
             .zip(key_of(newer, slot))
-            .is_some_and(|(before, after)| same_content_lease(lease, before, after))
+            .is_some_and(|(before, after)| archive.same_content(before, after))
     };
-    let Some(free_edges) = inserted_saved_free_edges_lease(transition, newer, lease) else {
+    let Some(free_edges) = inserted_saved_free_edges_with(transition, newer, archive) else {
         return false;
     };
     transition.previous_state_id.is_some()
@@ -195,31 +283,27 @@ pub(crate) fn unchanged_lease<V: SlotVersions>(
                 && family.deleted.is_empty()
                 && family.updated.iter().all(same)
         })
-        && transition
-            .records
-            .inserted
-            .iter()
-            .all(|slot| free_edges.contains(slot) || key_of(newer, slot).is_some_and(is_attr))
+        && transition.records.inserted.iter().all(|slot| {
+            free_edges.contains(slot)
+                || key_of(newer, slot).is_some_and(|k| archive.is_attribute(k))
+        })
         && transition
             .records
             .deleted
             .iter()
-            .all(|slot| key_of(older, slot).is_some_and(is_attr))
+            .all(|slot| key_of(older, slot).is_some_and(|k| archive.is_attribute(k)))
         && transition.records.updated.iter().all(|slot| {
             key_of(older, slot)
                 .zip(key_of(newer, slot))
-                .is_some_and(|(before, after)| {
-                    changes_attributes_only_lease(lease, Some(before), Some(after))
-                })
+                .is_some_and(|(before, after)| archive.changes_attributes_only(before, after))
         })
 }
 
-fn inserted_saved_free_edges_lease<V: SlotVersions>(
+fn inserted_saved_free_edges_with<V: SlotVersions, A: TransitionArchive>(
     transition: &AsmHistoricalTransition,
     newer: &V,
-    lease: &ArchiveLease<'_>,
+    archive: &A,
 ) -> Option<BTreeSet<i64>> {
-    let archive = lease.archive();
     let topology = &transition.topology;
     let edges = &topology.edges.inserted;
     if topology.bodies.inserted != *edges
@@ -231,51 +315,28 @@ fn inserted_saved_free_edges_lease<V: SlotVersions>(
     let key_of = |slot: i64| {
         newer
             .revision_of(slot)
-            .and_then(|revision| archive.record_key(revision))
-    };
-    let head_of = |key: ArchiveRecordKey| {
-        archive
-            .record_name(key)
-            .and_then(|name| name.split('-').next())
-            .unwrap_or("")
+            .and_then(|revision| archive.get(revision))
     };
     let mut vertices = BTreeSet::new();
     let mut curves = BTreeSet::new();
     for &slot in edges {
         let edge = key_of(slot)?;
-        if !matches!(head_of(edge), "edge" | "tedge")
-            || !matches!(
-                lease.chunk(edge, EDGE_COEDGE).ok().flatten(),
-                Some(ChunkSummary::Ref(ChunkRef::Negative(-1)))
-            )
-        {
+        if !matches!(archive.head(edge), "edge" | "tedge") || !archive.has_neg_one_coedge(edge) {
             return None;
         }
-        let start = lease
-            .chunk(edge, EDGE_START_VERTEX)
-            .ok()
-            .flatten()
-            .and_then(ChunkSummary::as_slot)?;
-        let end = lease
-            .chunk(edge, EDGE_END_VERTEX)
-            .ok()
-            .flatten()
-            .and_then(ChunkSummary::as_slot)?;
-        let curve = lease
-            .chunk(edge, EDGE_CURVE)
-            .ok()
-            .flatten()
-            .and_then(ChunkSummary::as_slot)?;
-        vertices.extend([start.get(), end.get()]);
-        curves.insert(curve.get());
+        vertices.extend([
+            archive.ref_at(edge, EDGE_START_VERTEX)?,
+            archive.ref_at(edge, EDGE_END_VERTEX)?,
+        ]);
+        curves.insert(archive.ref_at(edge, EDGE_CURVE)?);
     }
     let mut points = BTreeSet::new();
     for &slot in &vertices {
         let vertex = key_of(slot)?;
-        if !matches!(head_of(vertex), "vertex" | "tvertex") {
+        if !matches!(archive.head(vertex), "vertex" | "tvertex") {
             return None;
         }
-        points.extend(archive.nonneg_refs(vertex).iter().map(|slot| slot.get()));
+        archive.extend_nonneg_refs(vertex, &mut points);
     }
     let within =
         |inserted: &[i64], used: &BTreeSet<i64>| inserted.iter().all(|slot| used.contains(slot));
@@ -291,6 +352,15 @@ fn inserted_saved_free_edges_lease<V: SlotVersions>(
             .copied()
             .collect()
     })
+}
+
+pub(crate) fn unchanged_lease<V: SlotVersions>(
+    transition: &AsmHistoricalTransition,
+    older: &V,
+    newer: &V,
+    lease: &ArchiveLease<'_>,
+) -> bool {
+    unchanged_with(transition, older, newer, &lease)
 }
 
 pub(crate) fn unchanged<V: SlotVersions>(
@@ -299,111 +369,5 @@ pub(crate) fn unchanged<V: SlotVersions>(
     newer: &V,
     archive: &HistoricalRecordArchive,
 ) -> bool {
-    let topology = &transition.topology;
-    let families = [
-        &topology.bodies,
-        &topology.regions,
-        &topology.shells,
-        &topology.faces,
-        &topology.loops,
-        &topology.coedges,
-        &topology.edges,
-        &topology.vertices,
-        &topology.surfaces,
-        &topology.curves,
-        &topology.pcurves,
-        &topology.points,
-    ];
-    let record = |versions: &V, slot: &i64| {
-        versions
-            .revision_of(*slot)
-            .and_then(|revision| archive.get(revision))
-    };
-    let same = |slot: &i64| {
-        record(older, slot)
-            .zip(record(newer, slot))
-            .is_some_and(|(before, after)| same_content(before, after))
-    };
-    let Some(free_edges) = inserted_saved_free_edges(transition, newer, archive) else {
-        return false;
-    };
-    transition.previous_state_id.is_some()
-        && families.iter().all(|family| {
-            family.inserted.iter().all(|slot| free_edges.contains(slot))
-                && family.deleted.is_empty()
-                && family.updated.iter().all(same)
-        })
-        && transition.records.inserted.iter().all(|slot| {
-            free_edges.contains(slot) || record(newer, slot).is_some_and(Record::is_attribute)
-        })
-        && transition
-            .records
-            .deleted
-            .iter()
-            .all(|slot| record(older, slot).is_some_and(Record::is_attribute))
-        && transition.records.updated.iter().all(|slot| {
-            record(older, slot)
-                .zip(record(newer, slot))
-                .is_some_and(|(before, after)| changes_attributes_only(Some(before), Some(after)))
-        })
-}
-
-fn inserted_saved_free_edges<V: SlotVersions>(
-    transition: &AsmHistoricalTransition,
-    newer: &V,
-    archive: &HistoricalRecordArchive,
-) -> Option<BTreeSet<i64>> {
-    let topology = &transition.topology;
-    let edges = &topology.edges.inserted;
-    if topology.bodies.inserted != *edges
-        || topology.regions.inserted != *edges
-        || topology.shells.inserted != *edges
-    {
-        return None;
-    }
-    let record = |slot: i64| {
-        newer
-            .revision_of(slot)
-            .and_then(|revision| archive.get(revision))
-    };
-    let mut vertices = BTreeSet::new();
-    let mut curves = BTreeSet::new();
-    for &slot in edges {
-        let edge = record(slot)?;
-        if !matches!(edge.head(), "edge" | "tedge")
-            || !matches!(edge.chunk(EDGE_COEDGE), Some(Token::Ref(-1)))
-        {
-            return None;
-        }
-        vertices.extend([
-            edge.ref_at(EDGE_START_VERTEX)?,
-            edge.ref_at(EDGE_END_VERTEX)?,
-        ]);
-        curves.insert(edge.ref_at(EDGE_CURVE)?);
-    }
-    let mut points = BTreeSet::new();
-    for &slot in &vertices {
-        let vertex = record(slot)?;
-        if !matches!(vertex.head(), "vertex" | "tvertex") {
-            return None;
-        }
-        points.extend(vertex.chunks().filter_map(|token| match token {
-            Token::Ref(reference) if *reference >= 0 => Some(*reference),
-            _ => None,
-        }));
-    }
-    let within =
-        |inserted: &[i64], used: &BTreeSet<i64>| inserted.iter().all(|slot| used.contains(slot));
-    (within(&topology.vertices.inserted, &vertices)
-        && within(&topology.curves.inserted, &curves)
-        && within(&topology.points.inserted, &points))
-    .then(|| {
-        edges
-            .iter()
-            .chain(&topology.vertices.inserted)
-            .chain(&topology.curves.inserted)
-            .chain(&topology.points.inserted)
-            .copied()
-            .collect()
-    })
+    unchanged_with(transition, older, newer, &archive)
 }

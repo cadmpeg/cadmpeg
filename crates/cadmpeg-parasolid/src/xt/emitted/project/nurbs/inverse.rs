@@ -4,17 +4,19 @@
 //! inverse.
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_ir::eval::{nurbs_curve_parameter_domain, nurbs_pcurve_uv, nurbs_surface_isocurve};
+use cadmpeg_ir::eval::decode;
+use cadmpeg_ir::eval::{nurbs_pcurve_uv, nurbs_surface_isocurve};
 use cadmpeg_ir::geometry::nurbs::homogeneous::{RestrictionError, RANGE_ROUNDING};
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::periods::lifted;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::super::{resolve_axis_candidates, InverseResolution};
 use super::nurbs_strict_isocurve_pcurve;
-use crate::xt::emitted::evaluate;
+use crate::xt::emitted::evaluate::{self, finite};
 
 const NURBS_ENDPOINT_TOLERANCE_MM: f64 = 1.0e-6;
 
@@ -99,7 +101,7 @@ fn extended_nurbs_isocurve_axis_candidate(
 
     let mut fixed_values = vec![fixed_domain[0], fixed_domain[1]];
     let parameter = varying_domain[0].midpoint(varying_domain[1]);
-    if let Some(point) = evaluate::nurbs_curve_point(ctx, curve, parameter)? {
+    if let Some(point) = finite(decode::nurbs_curve_point_at(ctx, curve, parameter))? {
         let tolerance = super::super::inverse_coordinate_tolerance(
             super::admitted_surface_poles(surface)
                 .map(FinitePoint3::get)
@@ -108,7 +110,12 @@ fn extended_nurbs_isocurve_axis_candidate(
         if let Some(parameters) =
             evaluate::nurbs_surface_parameter_near_point(ctx, surface, point.get(), None)?
         {
-            let mapped = evaluate::nurbs_surface_point(ctx, surface, parameters.u, parameters.v)?;
+            let mapped = finite(decode::nurbs_surface_point(
+                ctx,
+                surface,
+                parameters.u,
+                parameters.v,
+            ))?;
             if mapped.is_some_and(|mapped| Point3::distance(point.get(), mapped.get()) <= tolerance)
             {
                 fixed_values.push(match fixed_axis {
@@ -206,7 +213,7 @@ fn nurbs_curve_sample_parameters(
         }
         for index in 0..=super::super::NURBS_CACHE_SAMPLES_PER_SPAN {
             let fraction = f64::from(index) / f64::from(super::super::NURBS_CACHE_SAMPLES_PER_SPAN);
-            let parameter = cadmpeg_ir::math::interpolate(start, end, fraction)?;
+            let parameter = cadmpeg_ir::scalar::interpolate(start, end, fraction)?;
             parameters.push(parameter.get());
         }
     }
@@ -243,11 +250,12 @@ impl EdgeEndpoints {
         pcurve: &PcurveGeometry,
     ) -> Result<bool, cadmpeg_core::CodecError> {
         for (parameter, point) in self.samples {
-            let Some(uv) = evaluate::pcurve_uv(ctx, pcurve, parameter)? else {
+            let Some(uv) = finite(decode::pcurve_uv(ctx, pcurve, parameter))? else {
                 return Ok(false);
             };
             let uv = uv.get();
-            let Some(mapped) = evaluate::nurbs_surface_point(ctx, surface, uv.u, uv.v)? else {
+            let Some(mapped) = finite(decode::nurbs_surface_point(ctx, surface, uv.u, uv.v))?
+            else {
                 return Ok(false);
             };
             if Point3::distance(point, mapped.get()) > self.tolerance {
@@ -298,11 +306,11 @@ pub(crate) fn pcurve_vertex_miss(
 ) -> Result<Option<f64>, cadmpeg_core::CodecError> {
     let mut ends = [Point3::new(0.0, 0.0, 0.0); 2];
     for (end, parameter) in ends.iter_mut().zip(range) {
-        let Some(uv) = evaluate::pcurve_uv(ctx, pcurve, parameter)? else {
+        let Some(uv) = finite(decode::pcurve_uv(ctx, pcurve, parameter))? else {
             return Ok(None);
         };
         let uv = uv.get();
-        let Some(mapped) = evaluate::nurbs_surface_point(ctx, surface, uv.u, uv.v)? else {
+        let Some(mapped) = finite(decode::nurbs_surface_point(ctx, surface, uv.u, uv.v))? else {
             return Ok(None);
         };
         *end = mapped.get();
@@ -319,10 +327,10 @@ fn nurbs_edge_endpoints_on_surface(
     curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     range: [f64; 2],
 ) -> Result<Option<EdgeEndpoints>, cadmpeg_core::CodecError> {
-    let Some(first) = evaluate::nurbs_curve_point(ctx, curve, range[0])? else {
+    let Some(first) = finite(decode::nurbs_curve_point_at(ctx, curve, range[0]))? else {
         return Ok(None);
     };
-    let Some(last) = evaluate::nurbs_curve_point(ctx, curve, range[1])? else {
+    let Some(last) = finite(decode::nurbs_curve_point_at(ctx, curve, range[1]))? else {
         return Ok(None);
     };
     let endpoints = EdgeEndpoints::new(surface, [(range[0], first.get()), (range[1], last.get())]);
@@ -333,7 +341,12 @@ fn nurbs_edge_endpoints_on_surface(
         else {
             return Ok(false);
         };
-        let Some(mapped) = evaluate::nurbs_surface_point(ctx, surface, parameters.u, parameters.v)?
+        let Some(mapped) = finite(decode::nurbs_surface_point(
+            ctx,
+            surface,
+            parameters.u,
+            parameters.v,
+        ))?
         else {
             return Ok(false);
         };
@@ -351,13 +364,21 @@ fn nurbs_curve_surface_deviation(
     curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     range: [f64; 2],
 ) -> Result<Option<f64>, NurbsPcurveFailure> {
-    let Some(parameters) = nurbs_curve_sample_parameters(curve, range) else {
+    let Some(mut parameters) = nurbs_curve_sample_parameters(curve, range) else {
         return Ok(None);
     };
+    for index in 1..parameters.len() {
+        if let Some(mid) =
+            cadmpeg_ir::scalar::interpolate(parameters[index - 1], parameters[index], 0.5)
+        {
+            parameters.push(mid.get());
+        }
+    }
+    parameters.sort_by(f64::total_cmp);
     let mut seed = None;
     let mut maximum = 0.0_f64;
     for parameter in parameters {
-        let Some(point) = evaluate::nurbs_curve_point(ctx, curve, parameter)? else {
+        let Some(point) = finite(decode::nurbs_curve_point_at(ctx, curve, parameter))? else {
             return Ok(None);
         };
         let projected = match seed {
@@ -374,8 +395,12 @@ fn nurbs_curve_surface_deviation(
             return Ok(None);
         };
         let parameters = parameters.get();
-        let Some(surface_point) =
-            evaluate::nurbs_surface_point(ctx, surface, parameters.u, parameters.v)?
+        let Some(surface_point) = finite(decode::nurbs_surface_point(
+            ctx,
+            surface,
+            parameters.u,
+            parameters.v,
+        ))?
         else {
             return Ok(None);
         };
@@ -394,14 +419,19 @@ fn nurbs_pole_parameters(
 ) -> Result<Option<cadmpeg_ir::math::Point2>, cadmpeg_core::CodecError> {
     let unseeded = |ctx| {
         evaluate::nurbs_surface_parameter_near_point(ctx, surface, point, None)
-            .map(|parameters| parameters.map(cadmpeg_ir::units::FinitePoint2::get))
+            .map(|parameters| parameters.map(cadmpeg_ir::scalar::FinitePoint2::get))
     };
     let Some(seed) = seed else {
         return unseeded(ctx);
     };
     let miss = |parameters: cadmpeg_ir::math::Point2| {
-        evaluate::nurbs_surface_point(ctx, surface, parameters.u, parameters.v)
-            .map(|mapped| mapped.map(|mapped| Point3::distance(point, mapped.get())))
+        finite(decode::nurbs_surface_point(
+            ctx,
+            surface,
+            parameters.u,
+            parameters.v,
+        ))
+        .map(|mapped| mapped.map(|mapped| Point3::distance(point, mapped.get())))
     };
     let tolerance = super::super::looser_tolerance(
         super::super::looser_tolerance(
@@ -413,7 +443,7 @@ fn nurbs_pole_parameters(
     let periods = surface.parameter_periods();
     let nearest = |parameters| lifted(parameters, seed, periods);
     let seeded = evaluate::nurbs_surface_parameter_near_point(ctx, surface, point, Some(seed))?
-        .map(cadmpeg_ir::units::FinitePoint2::get)
+        .map(cadmpeg_ir::scalar::FinitePoint2::get)
         .map(nearest);
     let seeded_miss = match seeded {
         Some(parameters) => miss(parameters)?,
@@ -464,10 +494,10 @@ fn nurbs_degree_one_cache_lanes(
     };
     let mut fit_tolerance = 0.0_f64;
     for parameter in parameters {
-        let Some(model_point) = evaluate::nurbs_curve_point(ctx, curve, parameter)? else {
+        let Some(model_point) = finite(decode::nurbs_curve_point_at(ctx, curve, parameter))? else {
             return Ok(None);
         };
-        let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(nurbs_pcurve_uv(
+        let Some(uv) = finite(nurbs_pcurve_uv(
             ctx,
             1,
             curve.knots(),
@@ -478,7 +508,8 @@ fn nurbs_degree_one_cache_lanes(
         else {
             return Ok(None);
         };
-        let Some(mapped_point) = evaluate::nurbs_surface_point(ctx, surface, uv.u, uv.v)? else {
+        let Some(mapped_point) = finite(decode::nurbs_surface_point(ctx, surface, uv.u, uv.v))?
+        else {
             return Ok(None);
         };
         fit_tolerance = fit_tolerance.max(Point3::distance(model_point.get(), mapped_point.get()));
@@ -517,9 +548,14 @@ pub(crate) fn derive_nurbs_edge_pcurve(
         return Ok(NurbsPcurveResolution::OffSurface);
     };
     // A caller that measures the pcurve itself needs no foot of each sample.
-    if !measured && nurbs_curve_surface_deviation(ctx, surface, curve, range)?.is_none() {
-        return Ok(NurbsPcurveResolution::NoMatch);
-    }
+    let deviation = if measured {
+        0.0
+    } else {
+        let Some(deviation) = nurbs_curve_surface_deviation(ctx, surface, curve, range)? else {
+            return Ok(NurbsPcurveResolution::NoMatch);
+        };
+        deviation
+    };
     let isocurve = match nurbs_isocurve_pcurve(ctx, surface, curve)? {
         InverseResolution::Unique(geometry) => {
             if endpoints.reproduced_by(ctx, surface, &geometry)? {
@@ -537,7 +573,7 @@ pub(crate) fn derive_nurbs_edge_pcurve(
             match nurbs_degree_one_cache_pcurve(ctx, surface, curve, range)? {
                 Some((geometry, fit_tolerance)) => NurbsPcurveResolution::Cache {
                     geometry,
-                    fit_tolerance,
+                    fit_tolerance: fit_tolerance.max(deviation),
                 },
                 None => NurbsPcurveResolution::NoMatch,
             }
@@ -617,10 +653,10 @@ pub(crate) fn ruled_surface_line_pcurve(
             };
             let (u0, v0) = parameters(varying_min);
             let (u1, v1) = parameters(varying_max);
-            let Some(first) = evaluate::nurbs_surface_point(ctx, surface, u0, v0)? else {
+            let Some(first) = finite(decode::nurbs_surface_point(ctx, surface, u0, v0))? else {
                 return Ok(None);
             };
-            let Some(second) = evaluate::nurbs_surface_point(ctx, surface, u1, v1)? else {
+            let Some(second) = finite(decode::nurbs_surface_point(ctx, surface, u1, v1))? else {
                 return Ok(None);
             };
             Ok(Some((first, second)))

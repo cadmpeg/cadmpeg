@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "cadmpeg-codec-qif"
+description = "Read and write ISO 23952 Quality Information Framework (QIF) XML documents."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+
+[dependencies]
+cadmpeg-core.workspace = true
+cadmpeg-ir.workspace = true
+roxmltree.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+cadmpeg-check.workspace = true
+cadmpeg-test-features.workspace = true
+cadmpeg-test-support.workspace = true
+
+[lints]
+workspace = true

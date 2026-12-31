@@ -13,8 +13,10 @@ use cadmpeg_ir::products::{self, Occurrence, ProductDefinition};
 use cadmpeg_ir::CadIr;
 
 use crate::loss::StepLossCode;
-use crate::test_support::exchange::{decode_inline, export, written_record};
-use crate::test_support::exchange::{decode_source, written_step};
+use crate::test_support::exchange::{
+    decode_inline, decode_patched, decode_source, export, product_chain, written_record,
+    written_step,
+};
 use crate::test_support::external_part::assembly;
 use crate::test_support::{assert_valid, reports_loss, retains_record_number};
 use crate::StepSchema;
@@ -22,6 +24,15 @@ use crate::StepSchema;
 fn owned_by_root(ir: &CadIr, occurrence: &Occurrence) -> bool {
     products::owner(&ir.model.product_definitions, &occurrence.id)
         .is_some_and(ProductDefinition::is_root)
+}
+
+#[track_caller]
+fn occurrence_named<'a>(ir: &'a CadIr, name: &str) -> &'a Occurrence {
+    ir.model
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.name.as_deref() == Some(name))
+        .unwrap_or_else(|| panic!("missing occurrence {name:?}"))
 }
 
 const PRODUCT_STRING_LIMIT_SOURCE: &[u8] = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=APPLICATION_CONTEXT('mechanical design');#2=PRODUCT_CONTEXT('',#1,'mechanical');#3=PRODUCT('P','Part name','',(#2));#4=PRODUCT_DEFINITION_FORMATION('','',#3);#5=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');#6=PRODUCT_DEFINITION('part','Description',#4,#5);#7=PRODUCT('C','Child name','',(#2));#8=PRODUCT_DEFINITION_FORMATION('','',#7);#9=PRODUCT_DEFINITION('child','',#8,#5);#10=NEXT_ASSEMBLY_USAGE_OCCURRENCE('u','Child instance','',#6,#9,$);ENDSEC;END-ISO-10303-21;";
@@ -235,24 +246,16 @@ fn ps02_item_defined_transform_items_follow_relationship_endpoint_contexts() {
 
 #[test]
 fn occurrence_transform_requires_direct_definition_representation_endpoints() {
-    let source = include_str!("../../../tests/fixtures/ap242_assembly.p21")
-    .replace(
-        "#37=(REPRESENTATION_RELATIONSHIP('','',#23,#22) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#36) SHAPE_REPRESENTATION_RELATIONSHIP());",
-        "#37=(REPRESENTATION_RELATIONSHIP('','',#40,#22) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#36) SHAPE_REPRESENTATION_RELATIONSHIP());",
-    )
-    .replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#40=SHAPE_REPRESENTATION('placed child',(),#21);\n#41=SHAPE_REPRESENTATION_RELATIONSHIP('','',#23,#40);\nENDSEC;\nEND-ISO-10303-21;",
+    let result = decode_patched(
+        include_str!("../../../tests/fixtures/ap242_assembly.p21"),
+        &[(
+            "#37=(REPRESENTATION_RELATIONSHIP('','',#23,#22) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#36) SHAPE_REPRESENTATION_RELATIONSHIP());",
+            "#37=(REPRESENTATION_RELATIONSHIP('','',#40,#22) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#36) SHAPE_REPRESENTATION_RELATIONSHIP());",
+        )],
+        "#40=SHAPE_REPRESENTATION('placed child',(),#21);\n#41=SHAPE_REPRESENTATION_RELATIONSHIP('','',#23,#40);",
     );
-    let result = decode_source(source);
 
-    let child = result
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .find(|occurrence| occurrence.name.as_deref() == Some("Placed child"))
-        .expect("unresolved child occurrence remains represented");
+    let child = occurrence_named(result.ir(), "Placed child");
     assert_eq!(child.transform, None);
     assert!(result.report().losses.iter().any(|loss| {
         loss.code == StepLossCode::NauoPlacementUnresolved.kind()
@@ -263,24 +266,22 @@ fn occurrence_transform_requires_direct_definition_representation_endpoints() {
 
 #[test]
 fn occurrence_transform_accepts_cartesian_operator_endpoints() {
-    let source = include_str!("../../../tests/fixtures/ap242_assembly.p21")
-        .replace(
-            "#34=AXIS2_PLACEMENT_3D('',#30,#32,#33);",
-            "#34=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',#33,$,#30,1.,#32);",
-        )
-        .replace(
-            "#35=AXIS2_PLACEMENT_3D('',#31,#32,#33);",
-            "#35=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',#33,$,#31,1.,#32);",
-        );
-    let result = decode_source(source.into_bytes());
+    let result = decode_patched(
+        include_str!("../../../tests/fixtures/ap242_assembly.p21"),
+        &[
+            (
+                "#34=AXIS2_PLACEMENT_3D('',#30,#32,#33);",
+                "#34=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',#33,$,#30,1.,#32);",
+            ),
+            (
+                "#35=AXIS2_PLACEMENT_3D('',#31,#32,#33);",
+                "#35=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',#33,$,#31,1.,#32);",
+            ),
+        ],
+        "",
+    );
 
-    let child = result
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .find(|occurrence| occurrence.name.as_deref() == Some("Placed child"))
-        .expect("placed child occurrence");
+    let child = occurrence_named(result.ir(), "Placed child");
     assert_eq!(child.transform.unwrap().rows()[0][3], 25.0);
     assert!(!result
         .report()
@@ -291,7 +292,8 @@ fn occurrence_transform_accepts_cartesian_operator_endpoints() {
 
 #[test]
 fn a_component_linked_to_an_external_file_is_an_external_definition() {
-    use cadmpeg_ir::products::{ExternalDocument, Storage};
+    use cadmpeg_ir::products::Storage;
+    use cadmpeg_ir::ExternalDocument;
 
     let result = decode_inline(&assembly(
         "#2300=DOCUMENT_TYPE('');
@@ -500,17 +502,11 @@ fn complex_product_relationships_preserve_mapped_occurrence_placement() {
     )
     .replace(
         "#40=MAPPED_ITEM('Mapped child',#39,#35);",
-        "#40=(MAPPED_ITEM('Mapped child',#39,#35) REPRESENTATION_ITEM());",
+        "#40=(MAPPED_ITEM(#39,#35) REPRESENTATION_ITEM('Mapped child'));",
     );
     let result = decode_source(source);
 
-    let child = result
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .find(|occurrence| occurrence.name.as_deref() == Some("Mapped child"))
-        .expect("mapped child occurrence");
+    let child = occurrence_named(result.ir(), "Mapped child");
     assert_eq!(child.transform.unwrap().rows()[0][3], 40.0);
     assert_eq!(child.transform.unwrap().rows()[1][3], 5.0);
 }
@@ -554,12 +550,11 @@ fn ps03_repeated_mapped_body_placements_require_one_cadir_transform() {
 
 #[test]
 fn nested_drawing_mapped_items_do_not_place_exact_bodies() {
-    let source = include_str!("../../../tests/fixtures/ap242_vertex_loop.p21")
-    .replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#20=ITEM('camera mapping');\n#21=REPRESENTATION_MAP(#20,#19);\n#22=MAPPED_ITEM('',#21,#6);\n#23=GEOMETRIC_SET('Drawing items',(#22));\n#24=DRAUGHTING_MODEL('Drawing',(#23),#2);\nENDSEC;\nEND-ISO-10303-21;",
+    let result = decode_patched(
+        include_str!("../../../tests/fixtures/ap242_vertex_loop.p21"),
+        &[],
+        "#20=ITEM('camera mapping');\n#21=REPRESENTATION_MAP(#20,#19);\n#22=MAPPED_ITEM('',#21,#6);\n#23=GEOMETRIC_SET('Drawing items',(#22));\n#24=DRAUGHTING_MODEL('Drawing',(#23),#2);",
     );
-    let result = decode_source(source);
 
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert!(result.ir().geometry.bodies[0].transform.is_none());
@@ -1094,12 +1089,11 @@ fn product_definition_subtypes_preserve_assembly_occurrences() {
 
 #[test]
 fn geometric_bounded_surface_representation_reaches_its_product() {
-    let source = include_str!("../../../tests/fixtures/ap242_geometric_set.p21")
-    .replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#20=PRODUCT('P','bounded part','',());\n#21=PRODUCT_DEFINITION_FORMATION('','',#20);\n#22=APPLICATION_CONTEXT('mechanical design');\n#23=PRODUCT_DEFINITION_CONTEXT('part definition',#22,'design');\n#24=PRODUCT_DEFINITION('part','',#21,#23);\n#25=PRODUCT_DEFINITION_SHAPE('','',#24);\n#26=SHAPE_DEFINITION_REPRESENTATION(#25,#13);\nENDSEC;\nEND-ISO-10303-21;",
+    let decoded = decode_patched(
+        include_str!("../../../tests/fixtures/ap242_geometric_set.p21"),
+        &[],
+        &product_chain(20, "bounded part", 13),
     );
-    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().model.product_definitions.len(), 1);
     assert_eq!(decoded.ir().model.product_definitions[0].bodies.len(), 1);
@@ -1111,12 +1105,15 @@ fn geometric_bounded_surface_representation_reaches_its_product() {
 
 #[test]
 fn shape_representation_relationship_reaches_its_product_body() {
-    let source = include_str!("../../../tests/fixtures/ap242_geometric_set.p21")
-    .replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#14=PRODUCT('P','related shape part','',());\n#15=PRODUCT_DEFINITION_FORMATION('','',#14);\n#16=APPLICATION_CONTEXT('mechanical design');\n#17=PRODUCT_DEFINITION_CONTEXT('part definition',#16,'design');\n#18=PRODUCT_DEFINITION('part','',#15,#17);\n#19=PRODUCT_DEFINITION_SHAPE('','',#18);\n#20=SHAPE_DEFINITION_REPRESENTATION(#19,#21);\n#21=SHAPE_REPRESENTATION('',(),#2);\n#22=SHAPE_REPRESENTATION_RELATIONSHIP('','',#21,#13);\nENDSEC;\nEND-ISO-10303-21;",
+    let extra = format!(
+        "{}\n#21=SHAPE_REPRESENTATION('',(),#2);\n#22=SHAPE_REPRESENTATION_RELATIONSHIP('','',#21,#13);",
+        product_chain(14, "related shape part", 21)
     );
-    let decoded = decode_source(source);
+    let decoded = decode_patched(
+        include_str!("../../../tests/fixtures/ap242_geometric_set.p21"),
+        &[],
+        &extra,
+    );
 
     assert_eq!(decoded.ir().model.product_definitions.len(), 1);
     assert_eq!(decoded.ir().model.product_definitions[0].bodies.len(), 1);
@@ -1133,12 +1130,15 @@ fn shape_representation_relationship_reaches_its_product_body() {
 
 #[test]
 fn complex_shape_representation_relationship_inherits_references() {
-    let source = include_str!("../../../tests/fixtures/ap242_geometric_set.p21")
-    .replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#14=PRODUCT('P','complex related shape part','',());\n#15=PRODUCT_DEFINITION_FORMATION('','',#14);\n#16=APPLICATION_CONTEXT('mechanical design');\n#17=PRODUCT_DEFINITION_CONTEXT('part definition',#16,'design');\n#18=PRODUCT_DEFINITION('part','',#15,#17);\n#19=PRODUCT_DEFINITION_SHAPE('','',#18);\n#20=SHAPE_DEFINITION_REPRESENTATION(#19,#21);\n#21=SHAPE_REPRESENTATION('',(),#2);\n#22=(REPRESENTATION_RELATIONSHIP('','',#21,#13) SHAPE_REPRESENTATION_RELATIONSHIP());\nENDSEC;\nEND-ISO-10303-21;",
+    let extra = format!(
+        "{}\n#21=SHAPE_REPRESENTATION('',(),#2);\n#22=(REPRESENTATION_RELATIONSHIP('','',#21,#13) SHAPE_REPRESENTATION_RELATIONSHIP());",
+        product_chain(14, "complex related shape part", 21)
     );
-    let decoded = decode_source(source);
+    let decoded = decode_patched(
+        include_str!("../../../tests/fixtures/ap242_geometric_set.p21"),
+        &[],
+        &extra,
+    );
 
     assert_eq!(decoded.ir().model.product_definitions.len(), 1);
     assert_eq!(decoded.ir().model.product_definitions[0].bodies.len(), 1);
@@ -1294,4 +1294,204 @@ fn missing_product_identifier_does_not_become_a_part_number() {
         .find(|product| product.label.as_deref() == Some("Part"))
         .expect("product");
     assert_eq!(product.part_number, None);
+}
+
+#[test]
+fn complex_mapped_item_with_two_own_attributes_places_occurrence() {
+    let source = include_str!("../../../tests/fixtures/ap242_mapped_assembly.p21").replace(
+        "#40=MAPPED_ITEM('Mapped child',#39,#35);",
+        "#40=(GEOMETRIC_REPRESENTATION_ITEM() MAPPED_ITEM(#39,#35) REPRESENTATION_ITEM('Mapped child'));",
+    );
+    let result = decode_source(source);
+    let child = occurrence_named(result.ir(), "Mapped child");
+    let transform = child.transform.expect("complex MAPPED_ITEM placement");
+    assert_eq!(transform.rows()[0][3], 40.0);
+    assert_eq!(transform.rows()[1][3], 5.0);
+}
+
+#[test]
+fn non_finite_mapped_item_placement_warns_instead_of_refusing_file() {
+    let source = include_str!("../../../tests/fixtures/ap242_mapped_assembly.p21").replace(
+        "#30=CARTESIAN_POINT('',(0.,0.,0.));\n#31=CARTESIAN_POINT('',(40.,5.,0.));",
+        "#30=CARTESIAN_POINT('',(1.0E308,0.,0.));\n#31=CARTESIAN_POINT('',(-1.0E308,0.,0.));",
+    );
+    let result = <crate::StepCodec as cadmpeg_ir::codec::Codec>::decode(
+        &crate::StepCodec::default(),
+        &mut std::io::Cursor::new(source),
+        &cadmpeg_ir::codec::DecodeOptions::default(),
+    )
+    .expect("non-finite MAPPED_ITEM placement should warn, not refuse the file");
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("MAPPED_ITEM #40")));
+}
+
+#[test]
+fn shared_unowned_representation_chain_does_not_exhaust_entity_budget() {
+    use std::fmt::Write as _;
+
+    let defs = 30u64;
+    let chain = 30u64;
+    let mut data = String::from(
+        "#1=APPLICATION_CONTEXT('mechanical design');\n\
+         #2=PRODUCT_CONTEXT('',#1,'mechanical');\n\
+         #3=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');\n\
+         #4=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
+         #5=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#4)) REPRESENTATION_CONTEXT('m','3D'));\n",
+    );
+    let unowned_start = 1000u64;
+    for i in 0..chain {
+        let id = unowned_start + i;
+        writeln!(data, "#{id}=SHAPE_REPRESENTATION('',(),#5);").unwrap();
+        if i + 1 < chain {
+            let rel = 2000u64 + i;
+            writeln!(
+                data,
+                "#{rel}=SHAPE_REPRESENTATION_RELATIONSHIP('','',#{id},#{});",
+                id + 1
+            )
+            .unwrap();
+        }
+    }
+    for i in 0..defs {
+        let base = 3000u64 + i * 10;
+        writeln!(
+            data,
+            "#{base}=PRODUCT('P{i}','P{i}','',(#2));\n\
+             #{}=PRODUCT_DEFINITION_FORMATION('','',#{base});\n\
+             #{}=PRODUCT_DEFINITION('d','',#{},#3);\n\
+             #{}=PRODUCT_DEFINITION_SHAPE('','',#{});\n\
+             #{}=SHAPE_REPRESENTATION('',(),#5);\n\
+             #{}=SHAPE_DEFINITION_REPRESENTATION(#{},#{});\n\
+             #{}=SHAPE_REPRESENTATION_RELATIONSHIP('','',#{},#{unowned_start});",
+            base + 1,
+            base + 2,
+            base + 1,
+            base + 3,
+            base + 2,
+            base + 4,
+            base + 5,
+            base + 3,
+            base + 4,
+            base + 6,
+            base + 4,
+        )
+        .unwrap();
+    }
+    let source = format!(
+        "ISO-10303-21;HEADER;FILE_DESCRIPTION(('t'),'2;1');FILE_NAME('t','2026-07-14T00:00:00',('c'),('c'),'c','','');FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));ENDSEC;DATA;{data}ENDSEC;END-ISO-10303-21;"
+    );
+    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+    policy.limits.max_entities = 600;
+    crate::test_support::with_policy_context(source.as_bytes(), &policy, |source, ctx| {
+        let (exchange, _) = crate::parse::parse_inner(source, ctx).expect("parses");
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        let (geometry, _) = crate::reader::geometry::decode(&exchange, &mut ir, ctx).unwrap();
+        let index = crate::reader::index::CarrierIndex::from_ir(&ir);
+        let topology = crate::reader::topology::decode(&exchange, &mut ir, &index, ctx).unwrap();
+        let mut admitted = 0;
+        super::decode(
+            &exchange,
+            &geometry.value,
+            &topology.value,
+            &mut ir,
+            ctx,
+            &mut admitted,
+            super::MAX_OCCURRENCES,
+        )
+        .expect("shared unowned chain should not multiply entity charges");
+    });
+}
+
+#[test]
+fn ambiguous_nauo_keeps_valid_child_subtree() {
+    let source = "ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('test'),'2;1');
+FILE_NAME('t','2026-07-14T00:00:00',('c'),('c'),'c','','');
+FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));
+ENDSEC;
+DATA;
+#1=APPLICATION_CONTEXT('mechanical design');
+#2=PRODUCT_CONTEXT('',#1,'mechanical');
+#3=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');
+#4=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#5=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#4)) REPRESENTATION_CONTEXT('m','3D'));
+#10=PRODUCT('ROOT','Root','',(#2));
+#11=PRODUCT_DEFINITION_FORMATION('','',#10);
+#12=PRODUCT_DEFINITION('root','',#11,#3);
+#13=PRODUCT_DEFINITION_SHAPE('','',#12);
+#20=PRODUCT('SUB','Sub','',(#2));
+#21=PRODUCT_DEFINITION_FORMATION('','',#20);
+#22=PRODUCT_DEFINITION('sub','',#21,#3);
+#23=PRODUCT_DEFINITION_SHAPE('','',#22);
+#30=PRODUCT('PART','Part','',(#2));
+#31=PRODUCT_DEFINITION_FORMATION('','',#30);
+#32=PRODUCT_DEFINITION('part','',#31,#3);
+#33=PRODUCT_DEFINITION_SHAPE('','',#32);
+#40=NEXT_ASSEMBLY_USAGE_OCCURRENCE('u1','sub-in-root','',#12,#22,$);
+#41=PRODUCT_DEFINITION_SHAPE('','',#40);
+#42=NEXT_ASSEMBLY_USAGE_OCCURRENCE('u2','part-in-sub','',#22,#32,$);
+#43=PRODUCT_DEFINITION_SHAPE('','',#42);
+#50=SHAPE_REPRESENTATION('r',(),#5);
+#51=SHAPE_REPRESENTATION('s',(),#5);
+#52=SHAPE_REPRESENTATION('p',(),#5);
+#53=SHAPE_DEFINITION_REPRESENTATION(#13,#50);
+#54=SHAPE_DEFINITION_REPRESENTATION(#23,#51);
+#55=SHAPE_DEFINITION_REPRESENTATION(#33,#52);
+#60=CARTESIAN_POINT('',(0.,0.,0.));
+#61=CARTESIAN_POINT('',(10.,0.,0.));
+#62=CARTESIAN_POINT('',(20.,0.,0.));
+#63=DIRECTION('',(0.,0.,1.));
+#64=DIRECTION('',(1.,0.,0.));
+#65=AXIS2_PLACEMENT_3D('',#60,#63,#64);
+#66=AXIS2_PLACEMENT_3D('',#61,#63,#64);
+#67=AXIS2_PLACEMENT_3D('',#62,#63,#64);
+#70=ITEM_DEFINED_TRANSFORMATION('','',#65,#66);
+#71=(REPRESENTATION_RELATIONSHIP('','',#51,#50) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#70) SHAPE_REPRESENTATION_RELATIONSHIP());
+#72=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#71,#41);
+#73=ITEM_DEFINED_TRANSFORMATION('','',#65,#67);
+#74=(REPRESENTATION_RELATIONSHIP('','',#51,#50) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#73) SHAPE_REPRESENTATION_RELATIONSHIP());
+#75=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#74,#41);
+#76=ITEM_DEFINED_TRANSFORMATION('','',#65,#66);
+#77=(REPRESENTATION_RELATIONSHIP('','',#52,#51) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#76) SHAPE_REPRESENTATION_RELATIONSHIP());
+#78=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#77,#43);
+ENDSEC;
+END-ISO-10303-21;";
+    let result = decode_source(source.as_bytes());
+    let occ_ids: Vec<_> = result
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .map(|occ| occ.id.as_str())
+        .collect();
+    assert!(
+        !occ_ids.iter().any(|id| id.ends_with("#40")),
+        "ambiguous NAUO #40 must not be admitted: {occ_ids:?}"
+    );
+    assert!(
+        occ_ids.iter().any(|id| id.ends_with("#42")),
+        "valid child NAUO #42 under SubAssembly must still be emitted: {occ_ids:?}"
+    );
+}
+
+#[test]
+fn conflicting_standalone_mapped_items_remain_opaque() {
+    let result = decode_source(include_bytes!(
+        "tests/data/ps03_repeated_mapped_placements.p21"
+    ));
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| { loss.code == StepLossCode::BodyConflictingMappedPlacements.kind() }));
+    for id in [39u64, 40] {
+        assert!(
+            crate::test_support::retains_record_number(result.ir(), id),
+            "conflicting MAPPED_ITEM #{id} must remain preserved as an opaque record"
+        );
+    }
 }

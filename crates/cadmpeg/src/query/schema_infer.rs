@@ -17,8 +17,8 @@ use serde_json::Value;
 use cadmpeg_ir::ids::is_valid_identity;
 
 use super::document::CadirDocument;
-use super::item::{field_cell, unknown_arena, ParsedArena};
-use super::{cell, print_json};
+use super::item::{raw_field_cell, unknown_arena, ParsedArena};
+use super::print_json;
 use crate::application::refusal::ApplicationError;
 
 const EXAMPLE_MAX: usize = 80;
@@ -58,18 +58,25 @@ fn project(arena: Option<&str>, json: bool, doc: &CadirDocument) -> Result<()> {
         print_json("schema", json_payload(&target.dotted(), entry_count, &rows))?;
         return Ok(());
     }
-    println!("path\tpresence\ttype\texample\trelation");
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    super::write_tsv_row(
+        &mut out,
+        ["path", "presence", "type", "example", "relation"],
+    )?;
     for row in &rows {
-        println!(
-            "{}\t{}/{}\t{}\t{}\t{}",
-            cell(&row.path),
-            row.present,
-            entry_count,
-            cell(&row.type_label),
-            row.example,
-            row.relation.map_or("", Relation::as_str)
-        );
+        let presence = format!("{}/{}", row.present, entry_count);
+        super::write_tsv_row(
+            &mut out,
+            [
+                row.path.as_str(),
+                presence.as_str(),
+                row.type_label.as_str(),
+                row.example.as_str(),
+                row.relation.map_or("", Relation::as_str),
+            ],
+        )?;
     }
+    std::io::Write::flush(&mut out)?;
     if entry_count == 0 {
         eprintln!("(arena is empty)");
     } else {
@@ -248,7 +255,7 @@ fn ingest_node(
 }
 
 fn example_cell(value: &Value) -> String {
-    let text = field_cell(value);
+    let text = raw_field_cell(value);
     if text.chars().count() <= EXAMPLE_MAX {
         return text;
     }

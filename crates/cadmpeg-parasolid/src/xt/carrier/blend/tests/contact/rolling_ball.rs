@@ -248,17 +248,20 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
             crate::xt::carrier::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK,
         );
         let continuation_parameters =
-        crate::xt::carrier::blend::blend_surface_parameters_for_fit_with_source_continuation_and_budget(
-            &cadmpeg_ir::index::ModelIndex::build(&ir),
-            &surface,
-            outside_boundary_point,
-            None,
-            1.0e-8,
-            BlendParameterGrid::Disabled,
-            &geometry_budget,
-        )
-        .expect("evaluation stays within session limits")
-        .expect("bounded source continuation admits the certified section point");
+            crate::xt::carrier::blend::blend_surface_parameters_for_fit_with_grid_and_budget(
+                &cadmpeg_ir::index::ModelIndex::build(&ir),
+                &surface,
+                outside_boundary_point,
+                None,
+                1.0e-8,
+                (
+                    BlendParameterGrid::Disabled,
+                    crate::xt::carrier::blend::BlendSectionDomain::SourceContinuation,
+                ),
+                &geometry_budget,
+            )
+            .expect("evaluation stays within session limits")
+            .expect("bounded source continuation admits the certified section point");
         assert!((continuation_parameters.u - expected.u).abs() < 1.0e-8);
         assert!((continuation_parameters.v - (1.0 + OUTSIDE_BLEND_SECTION_DELTA)).abs() < 1.0e-8);
 
@@ -451,7 +454,7 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
         origin.x += 1.0e12;
         origin.y += 1.0e12;
         origin.z += 1.0e12;
-        let origin = cadmpeg_ir::units::FinitePoint3::new(origin).unwrap();
+        let origin = cadmpeg_ir::scalar::FinitePoint3::new(origin).unwrap();
         *line_curve = cadmpeg_ir::geometry::analytic::LineCurve::new(origin, direction);
         *cache = geometry;
         let translated_point =
@@ -1425,6 +1428,130 @@ fn a_grid_place_within_a_wide_tolerance_is_not_the_answer() {
             assert!((found.u - turn).abs() < 1.0e-6, "{found:?}");
         }
     });
+}
+
+#[test]
+fn curved_spline_spine_blend_converges_from_every_grid_start() {
+    use crate::xt::carrier::blend::{
+        blend_surface_parameter_grid_with_index_and_budget,
+        blend_surface_parameters_from_grid_for_fit_and_budget, BlendSectionDomain,
+    };
+    use crate::xt::carrier::geometry_work::{GeometryWorkBudget, MAX_ADAPTIVE_GEOMETRY_WORK};
+
+    crate::test_support::with_decode_context(|ctx| {
+        let (ir, surface) = ring_blend(false);
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
+        let grid = blend_surface_parameter_grid_with_index_and_budget(&index, &surface, 0, &budget)
+            .unwrap()
+            .unwrap();
+        // ring_blend(false) defines interior frames (v = 0.25, 0.5, 0.75) across all 9 u stations.
+        assert_eq!(grid.len(), 9 * 3);
+        for &(parameters, target) in &grid {
+            let found = blend_surface_parameters_from_grid_for_fit_and_budget(
+                &index,
+                &surface,
+                target,
+                1.0e-7,
+                &grid,
+                BlendSectionDomain::Canonical,
+                &budget,
+            )
+            .unwrap()
+            .unwrap_or_else(|| panic!("grid start {parameters:?} must converge"));
+            let eval = blend_surface_point(ctx, &ir, &surface, found.u, found.v)
+                .unwrap()
+                .unwrap();
+            assert!(
+                Point3::distance(eval, target) <= 1.0e-7,
+                "start {parameters:?} -> {found:?} missed target"
+            );
+        }
+        let u_mid = f64::midpoint(grid[0].0.u, grid[grid.len() - 1].0.u) * 0.37;
+        let v_mid = 0.625;
+        let off_grid = blend_surface_point(ctx, &ir, &surface, u_mid, v_mid)
+            .unwrap()
+            .unwrap();
+        let found = blend_surface_parameters_from_grid_for_fit_and_budget(
+            &index,
+            &surface,
+            off_grid,
+            1.0e-7,
+            &grid,
+            BlendSectionDomain::Canonical,
+            &budget,
+        )
+        .unwrap()
+        .expect("off-grid midpoint target must converge");
+        let eval = blend_surface_point(ctx, &ir, &surface, found.u, found.v)
+            .unwrap()
+            .unwrap();
+        assert!(Point3::distance(eval, off_grid) <= 1.0e-7);
+    });
+}
+
+#[test]
+fn degree_1_spine_with_valid_contacts_skips_recentering() {
+    use crate::xt::carrier::blend::{
+        blend_section_frame_with_index_and_budget_and_options,
+        model_curve_point_with_index_and_budget, model_curve_tangent_with_index_and_budget,
+        parameter_on_spine,
+    };
+    use crate::xt::carrier::geometry_work::GeometryWorkBudget;
+
+    const LIMIT: usize = 1 << 20;
+    let (line_ir, surface) = two_plane_blend(Vector3::new(0.0, 0.0, 1.0));
+    let mut deg1_ir = line_ir.clone();
+    let spine = deg1_ir
+        .geometry
+        .curves
+        .iter_mut()
+        .find(|curve| curve.id.as_str() == "test:model:entity#synthetic:spine")
+        .unwrap();
+    spine.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 10.0, 10.0],
+            vec![Point3::new(2.0, 2.0, 0.0), Point3::new(2.0, 2.0, 10.0)],
+            None,
+            false,
+        )
+        .unwrap(),
+    ));
+    let frame_work = |ir: &cadmpeg_ir::document::CadIr| {
+        crate::test_support::with_decode_context(|ctx| {
+            let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+            let spine_id = &ir
+                .geometry
+                .curves
+                .iter()
+                .find(|curve| curve.id.as_str() == "test:model:entity#synthetic:spine")
+                .unwrap()
+                .id;
+            let spine_budget = GeometryWorkBudget::from_context(ctx, LIMIT);
+            let u = parameter_on_spine(&index, spine_id, 5.0, &spine_budget).unwrap();
+            let _ = model_curve_point_with_index_and_budget(&index, spine_id, u, &spine_budget)
+                .unwrap();
+            let _ = model_curve_tangent_with_index_and_budget(&index, spine_id, u, &spine_budget)
+                .unwrap();
+            let spine_work = LIMIT - spine_budget.remaining();
+            let budget = GeometryWorkBudget::from_context(ctx, LIMIT);
+            let mut seeds = Default::default();
+            let frame = blend_section_frame_with_index_and_budget_and_options(
+                &index, &surface, 5.0, 0, true, &mut seeds, &budget,
+            )
+            .unwrap()
+            .expect("valid contacts yield a section frame");
+            (frame, (LIMIT - budget.remaining()) - spine_work)
+        })
+    };
+    let (line_frame, line_work) = frame_work(&line_ir);
+    let (deg1_frame, deg1_work) = frame_work(&deg1_ir);
+    assert_eq!(
+        deg1_work, line_work,
+        "degree-1 spine with valid contacts must skip recentering: deg1_work={deg1_work}, line_work={line_work}"
+    );
+    assert!(Point3::distance(deg1_frame.0 .0, line_frame.0 .0) < 1.0e-12);
 }
 
 #[test]

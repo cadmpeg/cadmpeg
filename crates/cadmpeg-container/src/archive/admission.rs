@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Caller-specific ZIP footer resource admission.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use cadmpeg_core::decode::{u64_from_index, View};
 
 use super::locate::{candidates, footer, Uncharged};
@@ -28,7 +29,9 @@ impl super::ArchiveSnapshot<'_> {
             }) else {
                 continue;
             };
-            let wide_record = candidate.locator().map_or(0, |locator| locator - claim.end);
+            let wide_record = candidate
+                .locator()
+                .map_or(Some(0), |locator| locator.checked_sub(claim.end))?;
             if claim.entries > members_limit || claim.size.max(wide_record) > directory_limit {
                 return None;
             }

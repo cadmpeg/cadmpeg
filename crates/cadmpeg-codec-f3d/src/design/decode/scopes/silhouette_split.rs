@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::point_direction::{
-    point_direction_carrier_at, selector_identity, PointDirectionBoundary,
-};
+use super::point_direction::{indexed_single_input_carrier, selector_identity};
 use crate::design::decode::text::fixed_guid_end;
 use crate::layout::silhouette_split_selection_prefix as selection;
 use crate::loss::F3dLossCode;
@@ -55,7 +54,8 @@ pub(super) fn decode(
 fn prefix(bytes: &[u8], scope: &DesignParameterScope) -> Option<(u32, u32, u32)> {
     let count_at = scope.reference_count_offset();
     let first_offset = count_at.checked_add(5)?;
-    let last_offset = first_offset.checked_add(u64_from_index(3 * LOCAL_REFERENCE_LEN))?;
+    let last_offset =
+        first_offset.checked_add(u64_from_index(const { 3 * LOCAL_REFERENCE_LEN }))?;
     if !scope
         .reference_members()
         .offsets()
@@ -105,33 +105,14 @@ fn direction_carrier(
     carrier: u32,
     selector: u32,
 ) -> Result<Option<DesignSilhouetteDirection>, CodecError> {
-    let Some((guid, version)) = types.get(u64::from(carrier)) else {
-        return Ok(None);
-    };
-    if !guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID) || version != 4 {
-        return Ok(None);
-    }
-    let mut frames = records.frames(carrier);
-    let (Some((start, end)), None) = (frames.next(), frames.next()) else {
-        return Ok(None);
-    };
-    let Some(decoded) = point_direction_carrier_at(
-        ctx,
-        bytes,
-        start,
-        PointDirectionBoundary::Indexed(end),
-        carrier,
-        version,
-    )?
+    let Some((decoded, version, target)) =
+        indexed_single_input_carrier(ctx, bytes, records, types, carrier, |guid, version| {
+            guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID) && version == 4
+        })?
     else {
         return Ok(None);
     };
-    let [input] = decoded.inputs.as_slice() else {
-        return Ok(None);
-    };
-    if !decoded.inputs_complete
-        || input.value.local().map(|(target, _)| target) != Some(u64::from(selector))
-    {
+    if target != selector {
         return Ok(None);
     }
     let (Some(position), Some(direction), Some(reference_type)) =

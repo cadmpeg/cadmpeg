@@ -13,6 +13,10 @@ pub(crate) const FORMAT: &str = "3dxml";
 
 /// Registry-owned dialect id `3dxml:archive`.
 pub(crate) const ID_3DXML_ARCHIVE: DialectId = cadmpeg_core::dialect_id!("3dxml:archive");
+/// Registry-owned dialect id `3dxml:authored`.
+pub(crate) const ID_3DXML_AUTHORED: DialectId = cadmpeg_core::dialect_id!("3dxml:authored");
+/// Registry-owned dialect id `3dxml:3dxc`.
+pub(crate) const ID_3DXML_3DXC: DialectId = cadmpeg_core::dialect_id!("3dxml:3dxc");
 /// Registry-owned dialect id `3dxml:xml`.
 pub(crate) const ID_3DXML_XML: DialectId = cadmpeg_core::dialect_id!("3dxml:xml");
 /// Registry-owned dialect id `3dxml:unknown`.

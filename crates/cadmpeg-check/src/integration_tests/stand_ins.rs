@@ -577,7 +577,7 @@ fn cubes_on_one_edge(cubes: usize) -> (Value, Vec<String>) {
             text = text.replace(&format!("\"{id}\""), &format!("\"{first}\""));
         }
         let text = text.replace(":cube:", &format!(":fan-{at}:"));
-        let geometry: cadmpeg_ir::document::Topology = serde_json::from_str(&text).unwrap();
+        let geometry: cadmpeg_ir::brep::Topology = serde_json::from_str(&text).unwrap();
         ring.extend(
             geometry
                 .coedges

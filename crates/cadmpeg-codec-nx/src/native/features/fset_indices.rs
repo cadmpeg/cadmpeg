@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact FSET counted and empty lanes with unresolved index targets.
 
-use super::{format_feature_history_id, try_visit_feature_history_operation_records};
+use super::collect_operation_records;
 use crate::container::Container;
-use crate::om::compact::{
-    CompactIndexAtom, CountedIndexMembers, LocatedCompactIndex, RawCompactIndex,
-};
+use crate::om::compact::{CountedIndexMembers, LocatedCompactIndex, RawCompactIndex};
 use crate::om::fset_indices::{FsetIndexLane, FsetIndexValues};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -58,11 +56,12 @@ impl TryFrom<LaneWire> for FeatureFsetIndexLane {
                 let members = members
                     .into_iter()
                     .map(|member| {
-                        Ok(LocatedCompactIndex {
-                            atom: CompactIndexAtom::from_wire(member.value, &member.raw_index)
-                                .map_err(|error| format!("members.raw_index: {error}"))?,
-                            offset: member.source_offset,
-                        })
+                        LocatedCompactIndex::from_wire(
+                            member.value,
+                            &member.raw_index,
+                            member.source_offset,
+                            "members.raw_index",
+                        )
                     })
                     .collect::<Result<Vec<_>, String>>()?;
                 let members = CountedIndexMembers::<_, 1>::new(members).map_err(str::to_owned)?;
@@ -143,26 +142,21 @@ impl Serialize for FeatureFsetIndexLane {
 pub(in crate::native) fn feature_fset_index_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureFsetIndexLane>, CodecError> {
-    let mut lanes = Vec::new();
-    try_visit_feature_history_operation_records(
+    collect_operation_records(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
-            let Some(lane) = FsetIndexLane::read(record.payload_view(), entry_offset)? else {
-                return Ok(());
-            };
-            let id =
-                format_feature_history_id("fset-index-lane", section_key, operation_ordinal, None);
-            let operation_label =
-                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
-            lanes.push(FeatureFsetIndexLane {
-                id,
-                operation_label,
-                lane,
-            });
-            Ok(())
+        "fset-index-lane",
+        |_section, record, entry_offset, _, (id, operation_label)| {
+            Ok(
+                FsetIndexLane::read(record.payload_view(), entry_offset)?.map(|lane| {
+                    FeatureFsetIndexLane {
+                        id,
+                        operation_label,
+                        lane,
+                    }
+                }),
+            )
         },
-    )?;
-    Ok(lanes)
+    )
 }
 
 #[cfg(test)]

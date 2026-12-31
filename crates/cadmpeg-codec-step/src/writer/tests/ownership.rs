@@ -64,13 +64,13 @@ fn an_unwritten_vertex_does_not_promote_its_support_point() {
 fn independent_curve_preserves_its_active_parameter_interval() {
     let mut ir = CadIr::empty();
     ir.geometry.curves.push(Curve {
-        parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new([2.0, 3.0]),
+        parameter_range: cadmpeg_ir::scalar::IncreasingParameterInterval::new([2.0, 3.0]),
         ..Curve::new(
             CurveId::mint("test:model:curve#active").unwrap(),
             CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::new(
-                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-                    cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0))
+                    cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                    cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0))
                         .unwrap(),
                 ),
             )),
@@ -135,8 +135,8 @@ fn independent_exact_surface_preserves_its_active_uv_rectangle() {
             ProceduralSurface::new(
                 "test:model:procedural_surface#active".try_into().unwrap(),
                 ProceduralSurfaceDefinition::Exact(ExactSurfacePayload::from_intervals(
-                    cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 3.0]).unwrap(),
-                    cadmpeg_ir::topology::IncreasingParameterInterval::new([1.0, 4.0]).unwrap(),
+                    cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, 3.0]).unwrap(),
+                    cadmpeg_ir::scalar::IncreasingParameterInterval::new([1.0, 4.0]).unwrap(),
                 )),
                 None,
             ),
@@ -267,8 +267,8 @@ fn standalone_subset_curve_does_not_export_its_untrimmed_basis_as_a_root() {
         basis,
         CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::new(
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-                cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
             ),
         )),
     ));
@@ -316,8 +316,8 @@ fn failed_composite_curve_does_not_export_its_children_as_roots() {
             child.clone(),
             CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::new(
-                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-                    cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0))
+                    cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                    cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0))
                         .unwrap(),
                 ),
             )),

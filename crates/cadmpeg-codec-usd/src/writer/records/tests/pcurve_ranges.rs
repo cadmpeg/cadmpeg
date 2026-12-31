@@ -5,11 +5,11 @@ use std::f64::consts::TAU;
 use cadmpeg_ir::geometry::pcurve::{
     CirclePcurve, LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, TrimmedPcurve,
 };
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::topology::{PcurveUse, Sense};
-use cadmpeg_ir::units::FiniteVector;
 
 use super::super::{pcurve_nurbs, use_range, UseRange};
 

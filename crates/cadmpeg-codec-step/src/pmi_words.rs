@@ -4,10 +4,58 @@
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::parameter::Deviations;
+use cadmpeg_ir::design::parameter::FitStandard;
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
 use cadmpeg_ir::pmi::zones::ToleranceZoneForm;
-use cadmpeg_ir::pmi::{DatumTargetForm, DimensionModifier, FitStandard, PmiQuantity, PmiValue};
-use cadmpeg_ir::scalar::{Length, PositiveLength};
+use cadmpeg_ir::pmi::{
+    DatumTargetForm, DimensionModifier, GeometricToleranceKind, PmiQuantity, PmiValue,
+};
+use cadmpeg_ir::products::{AngularGeneral, GeneralTolerance, LinearGeneral, LinearGeneralClass};
+use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
+
+/// AP242 geometric tolerance entity names, neutral kinds, and whether the
+/// entity is a subtype of `GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE`.
+const TOLERANCES: &[(&str, GeometricToleranceKind, bool)] = {
+    use GeometricToleranceKind as K;
+    &[
+        ("STRAIGHTNESS_TOLERANCE", K::Straightness, false),
+        ("FLATNESS_TOLERANCE", K::Flatness, false),
+        ("ROUNDNESS_TOLERANCE", K::Roundness, false),
+        ("CYLINDRICITY_TOLERANCE", K::Cylindricity, false),
+        ("COAXIALITY_TOLERANCE", K::Coaxiality, true),
+        ("LINE_PROFILE_TOLERANCE", K::LineProfile, false),
+        ("SURFACE_PROFILE_TOLERANCE", K::SurfaceProfile, false),
+        ("ANGULARITY_TOLERANCE", K::Angularity, true),
+        ("PERPENDICULARITY_TOLERANCE", K::Perpendicularity, true),
+        ("PARALLELISM_TOLERANCE", K::Parallelism, true),
+        ("POSITION_TOLERANCE", K::Position, false),
+        ("CONCENTRICITY_TOLERANCE", K::Concentricity, true),
+        ("SYMMETRY_TOLERANCE", K::Symmetry, true),
+        ("CIRCULAR_RUNOUT_TOLERANCE", K::CircularRunout, true),
+        ("TOTAL_RUNOUT_TOLERANCE", K::TotalRunout, true),
+    ]
+};
+
+pub(crate) fn tolerance_kind(name: &str) -> Option<GeometricToleranceKind> {
+    TOLERANCES
+        .iter()
+        .find(|(entity, _, _)| *entity == name)
+        .map(|(_, kind, _)| kind.clone())
+}
+
+pub(crate) fn tolerance_entity(kind: &GeometricToleranceKind) -> Option<&'static str> {
+    TOLERANCES
+        .iter()
+        .find(|(_, candidate, _)| candidate == kind)
+        .map(|(entity, _, _)| *entity)
+}
+
+pub(crate) fn tolerance_needs_datums(kind: &GeometricToleranceKind) -> bool {
+    TOLERANCES
+        .iter()
+        .any(|(_, candidate, needs_datums)| candidate == kind && *needs_datums)
+}
 
 const TOLERANCE_MODIFIERS: &[(&str, ToleranceModifier)] = &[
     ("ANY_CROSS_SECTION", ToleranceModifier::AnyCrossSection),
@@ -406,4 +454,126 @@ pub(crate) fn fit_standard(source: &str) -> Option<FitStandard> {
 
 pub(crate) fn is_fit_standard(source: &str) -> bool {
     typed_fit_standard(source).is_some()
+}
+
+/// The name of a `PROPERTY_DEFINITION` and the `DESCRIPTIVE_REPRESENTATION_ITEM`
+/// dimensional note text used to carry product-scoped general tolerance rules
+/// and dimension inheritance in AP242 Edition 2 and Edition 3.
+pub(crate) const GENERAL_TOLERANCE: &str = "general tolerance";
+
+/// The name of a `PROPERTY_DEFINITION` on a dimensional characteristic that
+/// stores the lookup decimal-place key for a `by_decimals` general tolerance.
+pub(crate) const GENERAL_TOLERANCE_DECIMALS: &str = "general tolerance decimals";
+
+pub(crate) fn is_general_tolerance_property(name: &str) -> bool {
+    let name = name.trim();
+    name.eq_ignore_ascii_case(GENERAL_TOLERANCE)
+        || name.eq_ignore_ascii_case(GENERAL_TOLERANCE_DECIMALS)
+}
+
+pub(crate) fn is_general_tolerance_note(text: &str) -> bool {
+    text.trim().eq_ignore_ascii_case(GENERAL_TOLERANCE)
+}
+
+pub(crate) const ISO_2768_CLASS: &str = "iso 2768 class";
+pub(crate) const LINEAR_UNIFORM: &str = "linear uniform";
+pub(crate) const LINEAR_ISO_2768: &str = "linear iso 2768";
+pub(crate) const LINEAR_BY_DECIMALS: &str = "linear by decimals";
+pub(crate) const ANGULAR_UNIFORM: &str = "angular uniform";
+pub(crate) const ANGULAR_BY_DECIMALS: &str = "angular by decimals";
+pub(crate) const GENERAL_TOLERANCE_ENTRY: &str = "entry";
+pub(crate) const GENERAL_TOLERANCE_DECIMALS_ITEM: &str = "decimals";
+pub(crate) const GENERAL_TOLERANCE_LOWER: &str = "lower deviation";
+pub(crate) const GENERAL_TOLERANCE_UPPER: &str = "upper deviation";
+
+pub(crate) fn iso2768_class_code(class: LinearGeneralClass) -> &'static str {
+    match class {
+        LinearGeneralClass::Fine => "f",
+        LinearGeneralClass::Medium => "m",
+        LinearGeneralClass::Coarse => "c",
+        LinearGeneralClass::VeryCoarse => "v",
+    }
+}
+
+pub(crate) fn iso2768_class_from_code(code: &str) -> Option<LinearGeneralClass> {
+    match code.trim().to_ascii_lowercase().as_str() {
+        "f" | "fine" => Some(LinearGeneralClass::Fine),
+        "m" | "medium" => Some(LinearGeneralClass::Medium),
+        "c" | "coarse" => Some(LinearGeneralClass::Coarse),
+        "v" | "very coarse" | "very_coarse" => Some(LinearGeneralClass::VeryCoarse),
+        _ => None,
+    }
+}
+
+/// ISO 2768-1 table 1 nominal ranges and symmetric deviations, in millimetres.
+const ISO_2768_RANGES: [[f64; 2]; 8] = [
+    [0.5, 3.0],
+    [3.0, 6.0],
+    [6.0, 30.0],
+    [30.0, 120.0],
+    [120.0, 400.0],
+    [400.0, 1000.0],
+    [1000.0, 2000.0],
+    [2000.0, 4000.0],
+];
+
+const ISO_2768_DEVIATIONS: [(LinearGeneralClass, [f64; 8]); 4] = [
+    (
+        LinearGeneralClass::Fine,
+        [0.05, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 0.0],
+    ),
+    (
+        LinearGeneralClass::Medium,
+        [0.1, 0.1, 0.2, 0.3, 0.5, 0.8, 1.2, 2.0],
+    ),
+    (
+        LinearGeneralClass::Coarse,
+        [0.2, 0.3, 0.5, 0.8, 1.2, 2.0, 3.0, 4.0],
+    ),
+    (
+        LinearGeneralClass::VeryCoarse,
+        [0.0, 0.5, 1.0, 1.5, 2.5, 4.0, 6.0, 8.0],
+    ),
+];
+
+/// Resolves the symmetric ISO 2768-1 table 1 deviation for `size` (in mm).
+/// Returns `None` for out-of-range sizes or empty table cells.
+pub(crate) fn iso2768_deviations(class: LinearGeneralClass, size: f64) -> Option<Deviations> {
+    let abs = size.abs();
+    let index = ISO_2768_RANGES
+        .iter()
+        .position(|[above, up_to]| abs > *above && abs <= *up_to)?;
+    let (_, row) = ISO_2768_DEVIATIONS
+        .iter()
+        .find(|(candidate, _)| *candidate == class)?;
+    let half = row[index];
+    if half <= 0.0 {
+        return None;
+    }
+    Some(Deviations {
+        lower: FiniteReal::new(-half)?,
+        upper: FiniteReal::new(half)?,
+    })
+}
+
+/// Resolves the deviations implied by `general` for a dimension of `quantity`,
+/// optional lookup `decimals`, and optional nominal value `size`.
+pub(crate) fn resolve_general_deviations(
+    general: &GeneralTolerance,
+    quantity: PmiQuantity,
+    decimals: Option<u8>,
+    size: Option<f64>,
+) -> Option<Deviations> {
+    match quantity {
+        PmiQuantity::Length => match general.linear.as_ref()? {
+            LinearGeneral::Iso2768(class) => iso2768_deviations(*class, size?),
+            LinearGeneral::ByDecimals(entries) => entries.get(&decimals?).cloned(),
+            LinearGeneral::Uniform(deviations) => Some(deviations.clone()),
+        },
+        PmiQuantity::Angle => match general.angular.as_ref()? {
+            AngularGeneral::ByDecimals(entries) => entries.get(&decimals?).cloned(),
+            AngularGeneral::Uniform(deviations) => Some(deviations.clone()),
+        },
+        PmiQuantity::Ratio | PmiQuantity::Area => None,
+    }
 }

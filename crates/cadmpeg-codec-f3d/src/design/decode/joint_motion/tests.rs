@@ -103,9 +103,15 @@ fn the_version_of_a_joint_record_is_that_of_its_own_stream() {
         row("Design1", "0F1E2D3C-4B5A-4978-8695-A4B3C2D1E0F0", 5),
         row("Design1", &joint.to_lowercase(), 3),
     ];
-    assert_eq!(super::joint_record_version(&scope(100), &types), Some(3));
-    assert_eq!(super::joint_record_version(&scope(101), &types), None);
+    let alone = [types[0].clone(), types[2].clone()];
+    assert_eq!(super::joint_record_version(&scope(100), &alone), Some(3));
+    assert_eq!(super::joint_record_version(&scope(101), &alone), None);
     assert_eq!(super::joint_record_version(&scope(100), &types[..2]), None);
+    let [_, untyped, own] = types;
+    for second in [untyped, row("Design1", joint, 4)] {
+        let twice = [own.clone(), second];
+        assert_eq!(super::joint_record_version(&scope(100), &twice), None);
+    }
 }
 
 #[test]
@@ -640,4 +646,18 @@ fn a_motion_record_of_a_joint_in_another_document_is_named_for_what_it_states() 
         crate::loss::F3dLossCode::AssemblyJointMotionRecordUnbound.kind()
     );
     assert!(super::external_motion_loss(&[]).is_none());
+}
+
+#[test]
+fn a_long_list_of_skipped_motion_records_is_capped() {
+    let skipped = (0..100)
+        .map(|record_index| super::SkippedMotion {
+            stream: "s".to_owned(),
+            record_index,
+        })
+        .collect::<Vec<_>>();
+    let loss = super::motion_record_loss(&skipped).expect("a loss");
+    assert!(loss.message.contains("100 joint motion record(s)"));
+    assert!(!loss.message.contains("s#99"), "{}", loss.message);
+    assert!(loss.message.contains("more"), "{}", loss.message);
 }

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::super::fillet_set::fillet_set_list;
+use super::super::fillet_set::{
+    fillet_scope_prefix, fillet_set_list, SCOPE_TYPE_GUID, SET_TYPE_GUID,
+};
 use super::super::full_round::full_round_list;
+use crate::design::decode::meta::StreamTypes;
 use cadmpeg_f3d_native::records::feature::full_round::DesignFullRoundList;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
@@ -34,6 +37,15 @@ fn reference(record_index: u32) -> Vec<u8> {
     let mut out = vec![1];
     out.extend_from_slice(&record_index.to_le_bytes());
     out.extend_from_slice(&[0; 6]);
+    out
+}
+
+fn typed_reference(record_index: u32) -> Vec<u8> {
+    let mut out = vec![1];
+    out.extend_from_slice(&u64::from(record_index).to_le_bytes());
+    out.extend_from_slice(&36_u32.to_le_bytes());
+    out.extend_from_slice(SET_TYPE_GUID.as_bytes());
+    out.extend_from_slice(&[0; 2]);
     out
 }
 
@@ -115,11 +127,16 @@ struct Fixture {
 }
 
 fn fixture(count: u32) -> Fixture {
+    fixture_with(count, reference, reference)
+}
+
+/// A fixture whose two lists of the prefix store `set` and `group` references.
+fn fixture_with(count: u32, set: fn(u32) -> Vec<u8>, group: fn(u32) -> Vec<u8>) -> Fixture {
     let mut bytes = header(b"336", SCOPE);
     bytes.extend_from_slice(&[0; 10]);
     bytes.extend_from_slice(&count.to_le_bytes());
     for ordinal in 0..count {
-        bytes.extend(reference(set_index(ordinal)));
+        bytes.extend(set(set_index(ordinal)));
     }
     let compatibility = bytes.len();
     bytes.extend_from_slice(&2_u32.to_le_bytes());
@@ -127,7 +144,7 @@ fn fixture(count: u32) -> Fixture {
     bytes.extend_from_slice(&[1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     bytes.extend_from_slice(&count.to_le_bytes());
     for ordinal in 0..count {
-        bytes.extend(reference(group_index(ordinal)));
+        bytes.extend(group(group_index(ordinal)));
     }
     bytes.extend_from_slice(&36_u32.to_le_bytes());
     let mut scope = DesignParameterScope::try_empty(
@@ -145,6 +162,7 @@ fn fixture(count: u32) -> Fixture {
                         .chain([UNLISTED_GROUP])
                         .collect(),
                 );
+            draft.paired_byte_offset = 400;
             draft.layout_fixture_frame();
         })
         .unwrap();
@@ -194,7 +212,7 @@ fn fixture(count: u32) -> Fixture {
 
 fn read(bytes: &[u8], scope: &DesignParameterScope) -> Option<DesignFullRoundList> {
     let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
-    full_round_list(bytes, &records, scope)
+    full_round_list(bytes, &records, scope, &StreamTypes::default())
 }
 
 #[test]
@@ -237,7 +255,15 @@ fn a_prefix_with_compatibility_word_two_names_its_full_rounds_in_list_order() {
 fn a_list_of_full_rounds_is_no_list_of_edge_sets() {
     let stored = fixture(1);
     let records = crate::design::test_support::indexed_record_offsets_for_test(&stored.bytes);
-    assert!(fillet_set_list(&stored.bytes, &records, &stored.scope, &[], &[]).is_none());
+    assert!(fillet_set_list(
+        &stored.bytes,
+        &records,
+        &stored.scope,
+        &[],
+        &[],
+        &StreamTypes::default()
+    )
+    .is_none());
 }
 
 #[test]
@@ -253,6 +279,33 @@ fn a_prefix_that_is_not_a_full_round_list_is_refused() {
         bytes[at] = value;
         assert!(read(&bytes, &stored.scope).is_none(), "{what}");
     }
+}
+
+/// A list of full rounds has no assumed reading, so a prefix that only an
+/// assumption reads gives none.
+#[test]
+fn a_full_round_list_with_an_assumed_prefix_is_refused() {
+    let compact = [(u64::from(SCOPE), (SCOPE_TYPE_GUID, 2))];
+    let compact = compact.into_iter().collect::<StreamTypes<'_>>();
+    let untyped = StreamTypes::default();
+    let reads = |stored: &Fixture, types: &StreamTypes<'_>| {
+        assert!(fillet_scope_prefix(&stored.bytes, &stored.scope, types).is_some());
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&stored.bytes);
+        full_round_list(&stored.bytes, &records, &stored.scope, types).is_some()
+    };
+    for (run, expected) in [([1, 1], true), ([0, 1], false), ([1, 0], false)] {
+        let mut stored = fixture(1);
+        stored.bytes[stored.flag_run..stored.flag_run + 2].copy_from_slice(&run);
+        assert_eq!(reads(&stored, &compact), expected, "{run:?}");
+    }
+    assert!(!reads(
+        &fixture_with(1, typed_reference, reference),
+        &untyped
+    ));
+    assert!(!reads(
+        &fixture_with(1, reference, typed_reference),
+        &untyped
+    ));
 }
 
 /// Each byte of `offsets`, relative to `start`, is part of the form.

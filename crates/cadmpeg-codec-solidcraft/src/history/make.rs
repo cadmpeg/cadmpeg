@@ -7,18 +7,19 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{
-    ContainerId, FeatureId, ParameterId, SketchConstraintId, SketchEntityId, SketchId,
+    CableRouteId, ConfigurationRulesId, ContactSetId, ContainerId, FeatureId, MotionStudyId,
+    MotionTraceId, ParameterId, SketchConstraintId, SketchEntityId, SketchId, WeldId,
 };
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, Targets,
+    state_option, BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, Targets,
 };
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::ids::{AttributeId, IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 use serde_json::Value;
 
 use super::sketch::{Frame, V3};
@@ -42,6 +43,12 @@ minter!(parameter_id, ParameterId, "parameter");
 minter!(product_id, ProductDefinitionId, "product");
 minter!(occurrence_id, OccurrenceId, "occurrence");
 minter!(attribute_id, AttributeId, "attribute");
+minter!(weld_id, WeldId, "weld");
+minter!(route_id, CableRouteId, "cable-route");
+minter!(study_id, MotionStudyId, "motion-study");
+minter!(trace_id, MotionTraceId, "motion-trace");
+minter!(contact_id, ContactSetId, "contact-set");
+minter!(rules_id, ConfigurationRulesId, "configuration-rules");
 
 pub(super) fn container_id(key: &str) -> Option<ContainerId> {
     ContainerId::mint(format!("solidcraft:design:container#{key}")).ok()
@@ -184,6 +191,14 @@ pub(super) fn boolean_op(record: &Value) -> Option<BooleanOp> {
         .map(|(_, op)| op)
 }
 
+pub(super) fn unknown_operation(record: &Value) -> bool {
+    match record.get("operation") {
+        None | Some(Value::Null) => false,
+        Some(Value::String(name)) if name == "new_body" => false,
+        Some(_) => boolean_op(record).is_none(),
+    }
+}
+
 pub(super) fn output(record: &Value, bodies: &super::bind::BodyNames) -> SolidOutput {
     let solid_extrude = record["type"] == "extrude"
         && (record["operation"] == "new_body" || boolean_op(record).is_some())
@@ -192,14 +207,19 @@ pub(super) fn output(record: &Value, bodies: &super::bind::BodyNames) -> SolidOu
             Some("all" | "curves" | "sided_curves")
         )
         && record["thin"].is_null();
-    SolidOutput {
-        body: solid_extrude.then_some(BodyForm::Solid),
-        boolean: Some(
+    let boolean = if unknown_operation(record) {
+        None
+    } else {
+        Some(
             boolean_op(record).map_or(Boolean::NewBody, |op| Boolean::Apply {
                 op,
                 targets: Some(body_targets(record, bodies)),
             }),
-        ),
+        )
+    };
+    SolidOutput {
+        body: solid_extrude.then_some(BodyForm::Solid),
+        boolean,
         ..SolidOutput::new()
     }
 }
@@ -207,15 +227,17 @@ pub(super) fn output(record: &Value, bodies: &super::bind::BodyNames) -> SolidOu
 pub(super) fn body_targets(record: &Value, bodies: &super::bind::BodyNames) -> Targets {
     let listed = record
         .get("targets")
-        .filter(|names| names.as_array().is_some_and(|names| !names.is_empty()))
+        .filter(|names| !names.is_null() && names.as_array().is_none_or(|names| !names.is_empty()))
         .or_else(|| record.get("participants"));
-    let Some(names) = listed
-        .and_then(Value::as_array)
-        .filter(|names| !names.is_empty())
-    else {
+    let Some(listed) = listed.filter(|value| !value.is_null()) else {
         return Targets::unread(Anchor::Input);
     };
-    if names[..] == [json!("*")] {
+    let Some(names) = listed.as_array() else {
+        bodies.note_unread();
+        return unread(listed.to_string())
+            .map_or_else(|| Targets::unread(Anchor::Input), Targets::Selected);
+    };
+    if names.is_empty() || names[..] == [json!("*")] {
         return Targets::unread(Anchor::Input);
     }
     bodies
@@ -224,15 +246,7 @@ pub(super) fn body_targets(record: &Value, bodies: &super::bind::BodyNames) -> T
 }
 
 pub(super) fn option(value: &Value) -> Option<NativeOption> {
-    Some(match value {
-        Value::Bool(value) => NativeOption::Bool(Dimension::Literal(*value)),
-        Value::Number(number) => match number.as_i64() {
-            Some(integer) => NativeOption::Integer(Dimension::Literal(integer)),
-            None => NativeOption::Real(Dimension::Literal(FiniteReal::new(number.as_f64()?)?)),
-        },
-        Value::String(value) => NativeOption::text(value.as_str()),
-        Value::Null | Value::Array(_) | Value::Object(_) => return None,
-    })
+    NativeOption::from_json_scalar(value)
 }
 
 const NATIVE_TEXT_LIMIT: usize = 1024;
@@ -258,7 +272,9 @@ pub(super) fn options(record: &Value, skip: &[&str]) -> Stated {
         };
         match codec_name(key).zip(option) {
             Some((name, option)) => {
-                stated.options.insert(name, option);
+                if !state_option(&mut stated.options, name, option) {
+                    stated.omitted.push(key.clone());
+                }
             }
             None => stated.omitted.push(key.clone()),
         }
@@ -268,9 +284,23 @@ pub(super) fn options(record: &Value, skip: &[&str]) -> Stated {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_ir::design::options::BodyForm;
+    use cadmpeg_ir::design::options::{BodyForm, NativeOption, Targets};
 
-    use super::{json, output};
+    use super::{body_targets, json, option, output};
+
+    #[test]
+    fn an_unsigned_above_i64_keeps_its_decimal() {
+        assert_eq!(
+            option(&json!(i64::MAX)),
+            Some(NativeOption::Integer(
+                cadmpeg_ir::design::dimension::Dimension::Literal(i64::MAX)
+            ))
+        );
+        assert_eq!(
+            option(&json!(u64::MAX)),
+            Some(NativeOption::text("18446744073709551615"))
+        );
+    }
 
     #[test]
     fn solid_extrudes_require_a_known_operation_and_profile() {
@@ -291,5 +321,28 @@ mod tests {
             ambiguous[key] = value;
             assert_eq!(output(&ambiguous, &bodies).body, None, "{ambiguous}");
         }
+    }
+
+    #[test]
+    fn unread_body_targets_keep_the_stated_text() {
+        let bodies = super::super::bind::BodyNames::default();
+        assert_eq!(
+            body_targets(&json!({"targets": ["*"]}), &bodies),
+            Targets::unread(super::Anchor::Input)
+        );
+        assert_eq!(bodies.take_unread(), 0);
+        for empty in [json!({"participants": []}), json!({"targets": []})] {
+            assert_eq!(
+                body_targets(&empty, &bodies),
+                Targets::unread(super::Anchor::Input)
+            );
+            assert_eq!(bodies.take_unread(), 0);
+        }
+        let Targets::Selected(selection) = body_targets(&json!({"targets": 42}), &bodies) else {
+            panic!("expected unread selected targets for non-array targets");
+        };
+        let native = selection.native.expect("native target text should be kept");
+        assert_eq!(native.as_slice(), ["42"]);
+        assert_eq!(bodies.take_unread(), 1);
     }
 }

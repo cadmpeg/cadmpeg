@@ -1,6 +1,6 @@
 # cadmpeg-codec-3dxml
 
-Read-only decoder for Dassault Systèmes 3DXML archives and standalone XML documents (`.3dxml`) into `cadmpeg-ir`.
+Read-only decoder for Dassault Systèmes 3DXML archives, authored v4.x/v5.x 3DXML packages, CATIA V6 / 3DEXPERIENCE `.3dxc` exchange packages, and standalone XML documents (`.3dxml`, `.3dxc`) into `cadmpeg-ir`.
 
 <!-- generated: capability 3dxml -->
 

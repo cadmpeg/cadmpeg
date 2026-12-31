@@ -12,6 +12,7 @@ use crate::design::configuration::{
 };
 use crate::design::construction::SourceMode;
 use crate::design::container::Container;
+use crate::design::evaluation::CurrentState;
 use crate::design::feature::{
     Driver, Feature, FeatureDefinition, FeatureOperation, FuzzyTolerance, Link, StoredOrigin,
 };
@@ -39,7 +40,7 @@ walk_fields! {
         native_ref: _,
         unstated: _,
     }
-    struct ArrangementMove { occurrences: _, step }
+    struct ArrangementMove { occurrences, step }
     struct DesignConfiguration, scoped {
         parent,
         active_arrangements,
@@ -104,6 +105,9 @@ walk_fields! {
         Extract(f0),
         TransformBodies(f0),
         Flex(f0),
+        CellField(f0),
+        LivingHinge(f0),
+        PlateJoint(f0),
         MoveFaces(f0),
         DeleteFaces(f0),
         ReplaceFaces(f0),
@@ -131,7 +135,7 @@ walk_fields! {
         MaterialRemoval,
         Stored { bodies: _, tessellations, origin, native_options, source_settings },
         Unresolved { family: _, native_options, source_settings },
-        Native { kind: _, marker: _, native_options, source_settings },
+        Native { kind: _, marker: _, geometry: _, native_options, source_settings },
     }
     struct Link {
         document,
@@ -180,16 +184,16 @@ walk_fields! {
     struct ParameterProgram, scoped { id: _, scope: _, owner, stage: _, name: _, body }
     enum ProgramBody {
         Neutral(f0),
-        Source { dialect: _, tokens: _ },
+        Source { dialect: _, tokens },
     }
-    enum Statement, nested { Assign { target: _, value }, If { condition, then, otherwise } }
+    enum Statement, nested { Assign { target, value }, If { condition, then, otherwise } }
     struct DesignScope {
         definition,
         roots,
         active_configuration,
         active_arrangements,
         occurrences,
-        current: _,
+        current,
         unproduced: _,
         unstated: _,
     }
@@ -216,9 +220,9 @@ walk_fields! {
     }
     enum ThinEnds { Capped(f0), Merged }
     struct ThinWall { thickness, start, ends, corner_round }
-    struct ArrangementAppearance { path: _, appearance, transparency: _ }
+    struct ArrangementAppearance { path, appearance, transparency: _ }
     struct InstanceAppearance { appearance, precedence: _ }
-    struct NestedArrangement { path: _, arrangement }
+    struct NestedArrangement { path, arrangement }
     enum ArrangementRef { Local(arrangement), Named(_) }
     enum ConfigurationRef { Local(configuration), Named(_) }
     enum MaterialRef { Material(material), Named(_) }
@@ -237,6 +241,28 @@ walk_fields! {
     enum Member { Feature(feature), Container(container) }
     enum Driver { Feature(feature), Native(_) }
     enum ParameterOwner { Feature(feature), Container(container), Attribute(_) }
+}
+
+impl Walk for CurrentState {
+    fn walk<'a, V: Visit<'a>>(
+        &'a self,
+        _: &DecodeContext<'_>,
+        visit: &mut V,
+    ) -> Result<(), CodecError> {
+        self.poses
+            .keys()
+            .try_for_each(|path| visit.occurrence_path(path))
+    }
+}
+
+impl WalkMut for CurrentState {
+    fn walk_mut<V: VisitMut>(
+        &mut self,
+        _: &DecodeContext<'_>,
+        _: &mut V,
+    ) -> Result<(), CodecError> {
+        Ok(())
+    }
 }
 
 /// The definition of an override belongs to the feature it overrides, so the

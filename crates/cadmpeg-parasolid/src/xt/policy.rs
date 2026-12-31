@@ -8,16 +8,15 @@
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
-use cadmpeg_ir::topology::BodyKind;
-use cadmpeg_ir::{Exactness, SourceObjectAssociation};
+use cadmpeg_ir::Exactness;
 
-use super::identity::{XtIdScope, XtIdentityKind, XtProfiles, XtScopeRole};
+use super::identity::{
+    ParasolidAnnotationProfile, XtAnnotationProfile, XtAnnotationSite, XtIdScope, XtIdentityKind,
+    XtProfiles, XtScopeRole,
+};
 use crate::xmt::NonNullXmt;
 
 /// One site the generic projection mints or annotates.
-///
-/// Host-only sites are included so a policy can suppress them with
-/// [`EmittedProjectionHost::emits`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum XtProjectionSite {
     /// A BODY record.
@@ -104,6 +103,56 @@ pub enum XtProjectionSite {
     SyntheticGrouping,
 }
 
+impl XtProjectionSite {
+    /// The matching [`XtAnnotationSite`] for sites that share an annotation
+    /// label table entry.
+    #[must_use]
+    pub const fn annotation_site(self) -> Option<XtAnnotationSite> {
+        match self {
+            Self::Body => Some(XtAnnotationSite::Body),
+            Self::Region => Some(XtAnnotationSite::Region),
+            Self::Shell => Some(XtAnnotationSite::Shell),
+            Self::Face => Some(XtAnnotationSite::Face),
+            Self::Loop => Some(XtAnnotationSite::Loop),
+            Self::Coedge => Some(XtAnnotationSite::Coedge),
+            Self::Edge => Some(XtAnnotationSite::Edge),
+            Self::Vertex => Some(XtAnnotationSite::Vertex),
+            Self::Surface | Self::NurbsSurface => Some(XtAnnotationSite::NurbsSurface),
+            Self::Curve | Self::NurbsCurve => Some(XtAnnotationSite::NurbsCurve),
+            Self::BlendSurface => Some(XtAnnotationSite::BlendSurface),
+            Self::OffsetSurface => Some(XtAnnotationSite::OffsetSurface),
+            Self::SweptSurface => Some(XtAnnotationSite::SweptSurface),
+            Self::SpunSurface => Some(XtAnnotationSite::SpunSurface),
+            Self::IntersectionCurve => Some(XtAnnotationSite::Intersection),
+            Self::IntersectionPcurve => Some(XtAnnotationSite::IntersectionPcurve),
+            Self::EdgeParametricCurve | Self::EdgeParametricConstruction => {
+                Some(XtAnnotationSite::ParametricSurfaceCurve)
+            }
+            Self::ClosedEdgePoint => Some(XtAnnotationSite::ClosedEdgePoint),
+            Self::ClosedEdgeVertex => Some(XtAnnotationSite::ClosedEdgeVertex),
+            Self::UnresolvedSurface => Some(XtAnnotationSite::UnresolvedSurfaceReference),
+            Self::UnresolvedCurve => Some(XtAnnotationSite::UnresolvedCurveReference),
+            Self::UnresolvedBody => Some(XtAnnotationSite::UnresolvedBodyReference),
+            Self::UnresolvedRegion => Some(XtAnnotationSite::UnresolvedRegionReference),
+            Self::MeshSurface => Some(XtAnnotationSite::Mesh),
+            Self::PolylineCurve => Some(XtAnnotationSite::Polyline),
+            Self::DerivedPointTopology => Some(XtAnnotationSite::DerivedPointTopology),
+            Self::ShellComponent
+            | Self::Point
+            | Self::Pcurve
+            | Self::IntersectionConstruction
+            | Self::TolerantEdgeCurve
+            | Self::BlendConstruction
+            | Self::OffsetConstruction
+            | Self::SweptConstruction
+            | Self::SpunConstruction
+            | Self::SurfaceFrame
+            | Self::RetainedStream
+            | Self::SyntheticGrouping => None,
+        }
+    }
+}
+
 /// How one site's identity key is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum XtKeySources {
@@ -140,13 +189,6 @@ impl XtExactness {
             Self::Unknown => Exactness::Unknown,
         }
     }
-}
-
-/// One retained stream record a policy admits.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct XtRetainedRecord {
-    pub(crate) stream: usize,
-    pub(crate) range: std::ops::Range<usize>,
 }
 
 /// One candidate record a site's identity key may read.
@@ -201,11 +243,6 @@ pub trait EmittedProjectionHost {
         None
     }
 
-    /// Whether the projection emits one site.
-    fn emits(&self, _site: XtProjectionSite) -> bool {
-        true
-    }
-
     /// The annotation label of one site, when the policy fixes it.
     ///
     /// `None` keeps the caller's default label.
@@ -231,45 +268,6 @@ pub trait EmittedProjectionHost {
     fn stream_handle(&self, ordinal: usize, kind_label: &str) -> Result<StreamHandle, CodecError> {
         self.profiles().identity.stream_handle(ordinal, kind_label)
     }
-
-    /// The retained record of one stream, when the policy admits one.
-    fn retained_stream(&self, _stream_index: usize) -> Option<XtRetainedRecord> {
-        None
-    }
-
-    /// Whether one stream's data is retained in its unknown record.
-    fn retain_projected_stream(&self, _stream_index: usize) -> bool {
-        true
-    }
-
-    /// The emitted body kind of one typed body record.
-    fn body_kind(&self, kind: BodyKind) -> BodyKind {
-        kind
-    }
-
-    /// The source object association of one site, when it states one.
-    fn source_object(
-        &self,
-        _site: XtProjectionSite,
-        association: Option<SourceObjectAssociation>,
-    ) -> Option<SourceObjectAssociation> {
-        association
-    }
-
-    /// Whether the projection admits one emitted entity.
-    fn admit_entity(&self, _site: XtProjectionSite) -> bool {
-        true
-    }
-
-    /// Whether the projection emits derived point-only topology.
-    fn derived_point_topology(&self) -> bool {
-        true
-    }
-
-    /// Whether the projection annotates stored surface frames.
-    fn annotate_surface_frame(&self) -> bool {
-        true
-    }
 }
 
 /// The default emitted-projection policy: the shared output of the generic
@@ -284,20 +282,6 @@ impl<'a> ParasolidProjectionPolicy<'a> {
     #[must_use]
     pub const fn new(profiles: XtProfiles<'a>) -> Self {
         Self { profiles }
-    }
-}
-
-const fn default_label(site: XtProjectionSite) -> Option<&'static str> {
-    match site {
-        XtProjectionSite::Body => Some("BODY"),
-        XtProjectionSite::Region => Some("REGION"),
-        XtProjectionSite::Shell => Some("SHELL"),
-        XtProjectionSite::Face => Some("FACE"),
-        XtProjectionSite::Loop => Some("LOOP"),
-        XtProjectionSite::Coedge => Some("FIN"),
-        XtProjectionSite::Edge => Some("EDGE"),
-        XtProjectionSite::Point => Some("POINT"),
-        _ => None,
     }
 }
 
@@ -370,7 +354,19 @@ impl EmittedProjectionHost for ParasolidProjectionPolicy<'_> {
     }
 
     fn annotation_label(&self, site: XtProjectionSite) -> Option<&'static str> {
-        default_label(site)
+        match site {
+            XtProjectionSite::Body
+            | XtProjectionSite::Region
+            | XtProjectionSite::Shell
+            | XtProjectionSite::Face
+            | XtProjectionSite::Loop
+            | XtProjectionSite::Coedge
+            | XtProjectionSite::Edge => site
+                .annotation_site()
+                .map(|ann| ParasolidAnnotationProfile.label(ann)),
+            XtProjectionSite::Point => Some("POINT"),
+            _ => None,
+        }
     }
 
     fn annotation_exactness(&self, site: XtProjectionSite) -> Option<XtExactness> {
@@ -379,6 +375,39 @@ impl EmittedProjectionHost for ParasolidProjectionPolicy<'_> {
 
     fn annotation_fields(&self, site: XtProjectionSite) -> &'static [(&'static str, XtExactness)] {
         default_fields(site)
+    }
+}
+
+/// [`ParasolidProjectionPolicy`] that selects [`XtKeySources::Composite`]
+/// whenever a candidate carries composite key data.
+pub struct CompositeProjectionPolicy<'a>(pub ParasolidProjectionPolicy<'a>);
+
+impl EmittedProjectionHost for CompositeProjectionPolicy<'_> {
+    fn profiles(&self) -> XtProfiles<'_> {
+        self.0.profiles()
+    }
+
+    fn identity_key(
+        &self,
+        site: XtProjectionSite,
+        candidate: &IdentityCandidate<'_>,
+    ) -> XtKeySources {
+        if candidate.composite.is_some() {
+            return XtKeySources::Composite;
+        }
+        self.0.identity_key(site, candidate)
+    }
+
+    fn annotation_label(&self, site: XtProjectionSite) -> Option<&'static str> {
+        self.0.annotation_label(site)
+    }
+
+    fn annotation_exactness(&self, site: XtProjectionSite) -> Option<XtExactness> {
+        self.0.annotation_exactness(site)
+    }
+
+    fn annotation_fields(&self, site: XtProjectionSite) -> &'static [(&'static str, XtExactness)] {
+        self.0.annotation_fields(site)
     }
 }
 

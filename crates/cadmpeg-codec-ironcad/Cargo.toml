@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "cadmpeg-codec-ironcad"
-description = "Read IronCAD scene files."
+description = "Read IronCAD scene (.ics) and 2D drawing (.icd) files."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Certify a Join whose blind end is buried in existing material.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{
-    face_cap, face_is_unchanged, oriented_loops, outlines_agree, parallel_plane, regions_where,
-    sample_regions, trimmed_selection, unique_state_pair_with_envelopes, Agreement, Cap,
-    HistoricalTopologyIndex, NetOutline, ParallelPlane, PlaneFrame, Sampled, Step, PARALLEL_CAP,
+    face_cap, face_is_unchanged, oriented_loops, outlines_agree, parallel_plane, parallel_vectors,
+    regions_where, sample_regions, trimmed_selection, unique_state_pair_with_envelopes, Agreement,
+    Cap, HistoricalTopologyIndex, NetOutline, ParallelPlane, PlaneFrame, Sampled, Step,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::atomic_sketch_regions;
@@ -23,11 +25,10 @@ use cadmpeg_f3d_native::history_records::{
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::topology::BodyKind;
 
-const STRAIGHT_EDGE: f64 = 1.0e-9;
 // resource-cap: MAX_JOIN_ENVELOPE_COMPARISONS = 4
 const MAX_JOIN_ENVELOPE_COMPARISONS: usize = 50_000_000;
 
@@ -109,12 +110,24 @@ fn rectangle(cap: &Cap, end: f64, tolerance: f64) -> Option<(Box3, Vec<PlanarSeg
         Point2::new(high[0], high[1]),
         Point2::new(low[0], high[1]),
     ];
-    let sides: Vec<_> = (0..4)
-        .map(|i| PlanarSegment::Line {
-            start: corners[i],
-            end: corners[(i + 1) % 4],
-        })
-        .collect();
+    let sides = vec![
+        PlanarSegment::Line {
+            start: corners[0],
+            end: corners[1],
+        },
+        PlanarSegment::Line {
+            start: corners[1],
+            end: corners[2],
+        },
+        PlanarSegment::Line {
+            start: corners[2],
+            end: corners[3],
+        },
+        PlanarSegment::Line {
+            start: corners[3],
+            end: corners[0],
+        },
+    ];
     (cap.pieces.iter().all(|piece| {
         matches!(piece, PlanarSegment::Line { .. }) && piece.covered_by(&sides, tolerance)
     }) && sides
@@ -307,34 +320,6 @@ fn outside_segments(
     pieces
 }
 
-fn straight(
-    topology: &AsmHistoricalTopology,
-    edge: i64,
-    from: Point3,
-    to: Point3,
-    tolerance: f64,
-) -> bool {
-    let Some(binding) = unique(topology.edge_curves.iter().filter(|row| row.entity == edge)) else {
-        return false;
-    };
-    let Some(axis) = unique(
-        topology
-            .curve_axes
-            .iter()
-            .filter(|row| Some(row.curve) == binding.carrier),
-    ) else {
-        return false;
-    };
-    let direction = axis.direction;
-    let chord = to.vector_from(from);
-    direction.norm() > 0.0
-        && chord.norm() > tolerance
-        && direction.cross(chord).norm() <= STRAIGHT_EDGE * direction.norm() * chord.norm()
-        && [from, to].into_iter().all(|point| {
-            point.vector_from(axis.origin).cross(direction).norm() <= tolerance * direction.norm()
-        })
-}
-
 fn parity(
     pieces: &[PlanarSegment],
     tolerance: f64,
@@ -356,14 +341,14 @@ fn parity(
             if !budget.charge_by(pieces.len().checked_add(outline.len())?) {
                 return None;
             }
-            let count = pieces
+            let odd = pieces
                 .iter()
                 .filter(|source| fragment.covered_by([*source], tolerance))
-                .count();
+                .fold(false, |odd, _| !odd);
             let same = |other: &PlanarSegment| {
                 fragment.same_points(other, |a, b| super::distance(a, b) <= tolerance)
             };
-            if count % 2 == 1 && !outline.iter().any(same) {
+            if odd && !outline.iter().any(same) {
                 outline.push(fragment);
             }
         }
@@ -418,7 +403,7 @@ fn outside_agrees(
                 return false;
             };
             let index = match planes.iter().position(|row| {
-                (row.normal.dot(normal).abs() - 1.0).abs() <= PARALLEL_CAP
+                parallel_vectors(row.normal, normal)
                     && plane.origin.vector_from(row.origin).dot(normal).abs() <= tolerance
             }) {
                 Some(index) => index,
@@ -426,6 +411,7 @@ fn outside_agrees(
                     let Some(frame) = PlaneFrame::of_plane(plane.origin, plane.normal) else {
                         return false;
                     };
+                    let index = planes.len();
                     planes.push(PlaneEdges {
                         origin: plane.origin,
                         normal: frame.normal(),
@@ -433,7 +419,7 @@ fn outside_agrees(
                         pieces: [Vec::new(), Vec::new()],
                         unchanged: [FastSet::default(), FastSet::default()],
                     });
-                    planes.len() - 1
+                    index
                 }
             };
             let target = &mut planes[index];
@@ -455,7 +441,7 @@ fn outside_agrees(
                 if prism.contains(envelope, tolerance) {
                     continue;
                 }
-                if straight(topology, edge, from, to, tolerance) {
+                if super::edge_is_straight(&topology_index, edge, from, to, tolerance) {
                     for (a, b) in outside_segments(from, to, frame, prism, tolerance) {
                         if a.vector_from(b).norm() > tolerance {
                             target.pieces[side].push(PlanarSegment::Line {
@@ -553,14 +539,14 @@ fn comparison_allowance(
         ]
         .into_iter()
         .flat_map(|rows| rows.iter())
-        .try_fold(0usize, |total, row| {
+        .try_fold(0_usize, |total, row| {
             total.checked_add(row.member_refs.len())
         });
         let references = references?;
         size = size.max(references);
     }
     size.checked_mul(size)
-        .and_then(|square| square.checked_mul(32))
+        .and_then(|square| square.checked_mul(32_usize))
         .filter(|work| *work <= MAX_JOIN_ENVELOPE_COMPARISONS)
 }
 
@@ -664,8 +650,9 @@ pub(in crate::design::profile_select) fn candidate(
         return Ok(None);
     }
     let work = resolution.profile_work.with_isolated_flags();
-    let Some(initial) = atomic_sketch_regions(sketch, &members, tolerance, &work, resolution.ctx)?
-    else {
+    let initial = atomic_sketch_regions(sketch, &members, tolerance, &work, resolution.ctx)?;
+    resolution.profile_work.note_skips_of(&work);
+    let Some(initial) = initial else {
         return Ok(None);
     };
 
@@ -673,14 +660,15 @@ pub(in crate::design::profile_select) fn candidate(
         return Ok(None);
     }
     let initial_sampled = sample_regions(&initial, tolerance, &work);
-    let Some(regions) = atomic_sketch_regions(
+    let regions = atomic_sketch_regions(
         sketch,
         resolution.entities,
         tolerance,
         &work,
         resolution.ctx,
-    )?
-    else {
+    )?;
+    resolution.profile_work.note_skips_of(&work);
+    let Some(regions) = regions else {
         return Ok(None);
     };
     let sampled = sample_regions(&regions, tolerance, &work);

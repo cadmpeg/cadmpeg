@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The face or the vertex in another occurrence that limits an Extrude.
 
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 use serde::{Deserialize, Serialize};
 
 use crate::records::feature::input_state::DesignInputEntity;
 use crate::records::mesh::DesignOccurrenceKey;
 use crate::records::sketch_placement::SketchPlacementMatrix;
 
-const MM_PER_CM: f64 = 10.0;
+use crate::records::DESIGN_LENGTH_TO_MILLIMETRE;
 
 /// The place of a component in the root component when a pick was made.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -35,7 +35,7 @@ impl DesignOccurrencePlace {
     fn placement_mm(&self) -> Option<Transform> {
         let [mut first, mut second, mut third, _] = self.placement.rows();
         for row in [&mut first, &mut second, &mut third] {
-            row[3] *= MM_PER_CM;
+            row[3] *= DESIGN_LENGTH_TO_MILLIMETRE;
         }
         Transform::affine([first, second, third])
     }

@@ -6,6 +6,8 @@
 //! and the catalog of §7.3 and the value block of §7.4, so one reader gives the
 //! design of both.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod classes;
 
 use std::borrow::Cow;
@@ -76,6 +78,9 @@ const MAX_LOCATION_NODES_PER_RECORD: usize = 64;
 pub(crate) struct DesignSource<'a> {
     bytes: Cow<'a, [u8]>,
     streams: Vec<(u64, u64)>,
+    /// A design run could not be restated completely: omitted unnamed fields,
+    /// parallel lists, or malformed identifier references.
+    unread_count: u64,
 }
 
 impl<'a> DesignSource<'a> {
@@ -88,32 +93,43 @@ impl<'a> DesignSource<'a> {
         let mut source = Self {
             bytes: Cow::Borrowed(data),
             streams: Vec::new(),
+            unread_count: 0,
         };
         for run in designs(ctx, data, runs, outer)? {
-            let restated = run
-                .proxy_records()
-                .filter(|proxies| !proxies.is_empty())
-                .and_then(restate_proxies)
-                .or_else(|| run.records().and_then(restate))
+            let restated =
+                if let Some(proxies) = run.proxy_records().filter(|proxies| !proxies.is_empty()) {
+                    restate_proxies(proxies).map(|stream| (stream, 0))
+                } else {
+                    run.records().and_then(restate_with_unread)
+                }
                 .zip(run.catalog_offset());
-            let Some((stream, run)) = restated else {
+            let Some(((stream, unread), run)) = restated else {
                 continue;
             };
+            source.unread_count = source.unread_count.checked_add(unread).ok_or_else(|| {
+                CodecError::Malformed("CATIA legacy unread count overflow".to_owned())
+            })?;
             let copied = if source.streams.is_empty() {
                 data.len()
             } else {
                 0
             };
-            ctx.retain_bytes(
-                u64_from_index(copied) + u64_from_index(stream.len()),
-                "restate a CATIA legacy design run",
-            )?;
+            let retained = u64_from_index(copied)
+                .checked_add(u64_from_index(stream.len()))
+                .ok_or_else(|| {
+                    CodecError::Malformed("CATIA legacy restated stream length overflow".to_owned())
+                })?;
+            ctx.retain_bytes(retained, "restate a CATIA legacy design run")?;
             source
                 .streams
                 .push((u64_from_index(source.bytes.len()), u64_from_index(run)));
             source.bytes.to_mut().extend(stream);
         }
         Ok(source)
+    }
+
+    pub(crate) fn unread_count(&self) -> u64 {
+        self.unread_count
     }
 
     pub(crate) fn bytes(&self) -> &[u8] {
@@ -142,8 +158,9 @@ fn designs<'r, 'a>(
             .filter(|run| container_of(run) == Some(class))
             .collect::<Vec<_>>()
     };
-    let has_entity_table =
-        || -> Result<bool, CodecError> { Ok(!entity_table::parse_runs(ctx, data)?.is_empty()) };
+    let has_entity_table = || -> Result<bool, CodecError> {
+        Ok(!entity_table::parse_runs(ctx, data)?.runs.is_empty())
+    };
     let mut selected = held(PART_CONTAINER);
     if selected.is_empty() {
         selected = runs
@@ -187,21 +204,28 @@ fn designs<'r, 'a>(
     Ok(selected)
 }
 
+#[cfg(test)]
 fn restate(design: &DesignRecords<'_>) -> Option<Vec<u8>> {
+    restate_with_unread(design).map(|(stream, _)| stream)
+}
+
+fn restate_with_unread(design: &DesignRecords<'_>) -> Option<(Vec<u8>, u64)> {
     (!design.records.is_empty()).then_some(())?;
-    let mut names = Names::new();
+    let mut names = Names::new()?;
     let mut locations = Locations::new(&design.records);
     let product_catalog = product_catalog(&design.records);
     let mut entities = Vec::new();
     let mut objects = Vec::new();
+    let mut unread = 0_u64;
     for record in &design.records {
         let location = locations.of(record);
-        entities.extend(entity(record, location.as_ref(), &mut names)?);
+        entities.extend(entity(record, location.as_ref(), &mut names, &mut unread)?);
         objects.extend(object(
             record,
             location.as_ref(),
             product_catalog,
             &mut names,
+            &mut unread,
         )?);
     }
     let mut stream = entities;
@@ -220,14 +244,14 @@ fn restate(design: &DesignRecords<'_>) -> Option<Vec<u8>> {
         stream.push(NULL);
     }
     stream.extend(names.catalog()?);
-    Some(stream)
+    Some((stream, unread))
 }
 
 fn restate_proxies(proxies: &[ProxyRecord<'_>]) -> Option<Vec<u8>> {
     (!proxies.is_empty()).then_some(())?;
-    let mut names = Names::new();
-    let class = names.token(PROXY_CLASS);
-    let second = names.token(PROXY_SECOND);
+    let mut names = Names::new()?;
+    let class = names.token(PROXY_CLASS)?;
+    let second = names.token(PROXY_SECOND)?;
     let mut entities = Vec::new();
     let mut objects = Vec::new();
     for proxy in proxies {
@@ -292,21 +316,21 @@ fn length(length: usize) -> Option<[u8; 4]> {
     Some(u32::try_from(length).ok()?.to_le_bytes())
 }
 
-fn identity(value: u32) -> Vec<u8> {
+fn identity(value: u32) -> Option<Vec<u8>> {
     let [low, page, ..] = value.to_le_bytes();
     match value {
-        0..=79 => vec![0x81 + low],
-        80..=5119 => vec![0xd1 + page, low],
+        0..=79 => Some(vec![0x81_u8.checked_add(low)?]),
+        80..=5119 => Some(vec![0xd1_u8.checked_add(page)?, low]),
         _ => {
             let mut token = vec![0x80];
             token.extend(value.to_le_bytes());
-            token
+            Some(token)
         }
     }
 }
 
 fn count(items: usize) -> Option<Vec<u8>> {
-    let mut token = identity(u32::try_from(items).ok()?);
+    let mut token = identity(u32::try_from(items).ok()?)?;
     token.push(ITEMS);
     Some(token)
 }
@@ -318,40 +342,45 @@ struct Names {
 }
 
 impl Names {
-    fn new() -> Self {
+    fn new() -> Option<Self> {
         let mut names = Self {
             entries: Vec::new(),
             places: HashMap::new(),
             last: 0,
         };
         for name in CATALOG_OPENING {
-            names.place(name);
+            names.place(name)?;
         }
-        names
+        Some(names)
     }
 
-    fn place(&mut self, name: &str) -> u32 {
+    fn place(&mut self, name: &str) -> Option<u32> {
         if let Some(place) = self.places.get(name) {
-            return *place;
+            return Some(*place);
         }
+        let next = self.last.checked_add(1)?;
         self.entries.push(name.to_owned());
-        self.last += 1;
-        self.places.insert(name.to_owned(), self.last);
-        self.last
+        self.last = next;
+        self.places.insert(name.to_owned(), next);
+        Some(next)
     }
 
-    fn token(&mut self, name: &str) -> [u8; 5] {
-        let [a, b, c, d] = self.place(name).to_le_bytes();
-        [0x32, a, b, c, d]
+    fn token(&mut self, name: &str) -> Option<[u8; 5]> {
+        let [a, b, c, d] = self.place(name)?.to_le_bytes();
+        Some([0x32, a, b, c, d])
     }
 
     fn catalog(&self) -> Option<Vec<u8>> {
         (self.entries.len() <= CATALOG_ENTRIES).then_some(())?;
-        let mut body = identity(self.last);
+        let mut body = identity(self.last)?;
         for entry in &self.entries {
-            match u8::try_from(entry.len() + 1) {
-                Ok(length) => body.push(length),
-                Err(_) => {
+            match entry
+                .len()
+                .checked_add(1)
+                .and_then(|len| u8::try_from(len).ok())
+            {
+                Some(length) => body.push(length),
+                None => {
                     body.push(0);
                     body.extend(length(entry.len())?);
                 }
@@ -370,6 +399,7 @@ fn entity(
     record: &DesignRecord<'_>,
     location: Option<&Location>,
     names: &mut Names,
+    unread: &mut u64,
 ) -> Option<Vec<u8>> {
     let (class, second) = match (&record.class, record.value_name) {
         (_, Some(name)) => (
@@ -386,17 +416,17 @@ fn entity(
     } else {
         let flags = if record.value_name.is_some() { 0 } else { 0x08 };
         definition.extend([0x00, flags]);
-        definition.extend(names.token(class));
-        definition.extend(names.token(if second.is_empty() { class } else { second }));
+        definition.extend(names.token(class)?);
+        definition.extend(names.token(if second.is_empty() { class } else { second })?);
     }
     definition.push(0xea);
     definition.extend(record.entity_id.to_le_bytes());
     let mut properties = Vec::new();
     for field in &record.fields {
-        properties.extend(property(field, names)?);
+        properties.extend(property(field, names, unread)?);
     }
     if let Some(location) = location {
-        properties.extend(names.token(LABEL));
+        properties.extend(names.token(LABEL)?);
         properties.extend([NO_SELECTOR, 0xe8, LIST, OCTETS_KIND, NO_LAYOUT]);
         properties.extend(count(location.label.len())?);
         properties.extend_from_slice(location.label.as_bytes());
@@ -407,9 +437,9 @@ fn entity(
     body.extend(framed(VALUES, &properties)?);
     if let Some(typed) = record.value_name.and(record.typed()) {
         body.extend([NO_SELECTOR, typed.kind, 0x81]);
-        body.extend(names.token(class));
+        body.extend(names.token(class)?);
         if let Some(value) = typed.value {
-            body.extend(scalar(value, names));
+            body.extend(scalar(value, names)?);
         }
     }
     framed(ENTITY_TABLE, &body)
@@ -432,13 +462,14 @@ fn value_class<'r>(typed: &Typed<'r>) -> &'r str {
     }
 }
 
-fn scalar(value: Scalar<'_>, names: &mut Names) -> Vec<u8> {
+fn scalar(value: Scalar<'_>, names: &mut Names) -> Option<Vec<u8>> {
     match value {
-        Scalar::Real(value) => real(value),
+        Scalar::Real(value) => Some(real(value)),
         Scalar::Integer(value) => identity(value.cast_unsigned()),
-        Scalar::Text(name) => {
-            text(name).map_or_else(|| vec![NULL], |name| names.token(&name).to_vec())
-        }
+        Scalar::Text(name) => match text(name) {
+            Some(name) => Some(names.token(&name)?.to_vec()),
+            None => Some(vec![NULL]),
+        },
     }
 }
 
@@ -451,20 +482,21 @@ fn real(value: f64) -> Vec<u8> {
     token
 }
 
-fn property(field: &Field<'_>, names: &mut Names) -> Option<Vec<u8>> {
+fn property(field: &Field<'_>, names: &mut Names, unread: &mut u64) -> Option<Vec<u8>> {
     let Some(role) = text(field.role) else {
+        *unread = unread.checked_add(1)?;
         return Some(Vec::new());
     };
     let mut items = Vec::new();
     let (list, length) = match &field.value {
         FieldValue::Integers(values) => {
             for value in values {
-                items.extend(identity(value.cast_unsigned()));
+                items.extend(identity(value.cast_unsigned())?);
             }
             (true, values.len())
         }
         FieldValue::Integer(value) => {
-            items.extend(identity(value.cast_unsigned()));
+            items.extend(identity(value.cast_unsigned())?);
             (false, 1)
         }
         FieldValue::Reals(values) => {
@@ -475,7 +507,7 @@ fn property(field: &Field<'_>, names: &mut Names) -> Option<Vec<u8>> {
         }
         FieldValue::Texts(texts) => {
             for text in texts {
-                items.extend(scalar(Scalar::Text(*text), names));
+                items.extend(scalar(Scalar::Text(*text), names)?);
             }
             (field.is_list(), texts.len())
         }
@@ -496,7 +528,7 @@ fn property(field: &Field<'_>, names: &mut Names) -> Option<Vec<u8>> {
         }
         FieldValue::Other => (false, 0),
     };
-    let mut property = names.token(&role).to_vec();
+    let mut property = names.token(&role)?.to_vec();
     let flags = if list { LIST } else { ONE };
     property.extend([NO_SELECTOR, 0xe8, flags, field.kind, NO_LAYOUT]);
     if list {
@@ -514,6 +546,7 @@ fn object(
     location: Option<&Location>,
     product_catalog: Option<ProductCatalog>,
     names: &mut Names,
+    unread: &mut u64,
 ) -> Option<Vec<u8>> {
     let object = record.object.as_ref();
     let mut body = Vec::new();
@@ -538,26 +571,30 @@ fn object(
     if let Some(persistent) = persistent {
         lead |= IDENTITY_SLOT;
         head.push(IDENTITY_MARKER);
-        head.extend(head_reference(persistent)?);
+        head.extend(reference_token(persistent, unread)?);
     }
     if let Some(Reference::Entity(owner)) = object.and_then(|object| object.owner) {
         lead |= OWNER_SLOT;
-        head.extend(identity(owner));
+        head.extend(identity(owner)?);
     }
     body.push(lead);
     body.extend(head);
     let mut payload = Vec::new();
     if let Some(location) = location {
-        payload.extend(names.token(ENTITIES));
+        payload.extend(names.token(ENTITIES)?);
         payload.extend(count(location.entities.len())?);
         for entity in &location.entities {
-            payload.extend(identity(*entity));
+            payload.extend(identity(*entity)?);
             payload.push(NO_SELECTOR);
         }
     } else {
         for (name, value) in object.map_or(&[][..], |object| &object.fields) {
-            payload.extend(names.token(&String::from_utf8_lossy(name)));
-            payload.extend(self::value(value, names)?);
+            if matches!(value, Value::ParallelLists) {
+                *unread = unread.checked_add(1)?;
+                continue;
+            }
+            payload.extend(names.token(&String::from_utf8_lossy(name))?);
+            payload.extend(self::value(value, names, unread)?);
         }
     }
     payload.push(NULL);
@@ -565,14 +602,14 @@ fn object(
     framed(OBJECT, &body)
 }
 
-fn value(value: &Value<'_>, names: &mut Names) -> Option<Vec<u8>> {
+fn value(value: &Value<'_>, names: &mut Names, unread: &mut u64) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     match value {
         Value::One(item) => {
             if item.field.is_some() {
                 bytes.push(0xfd);
             }
-            bytes.extend(member(*item, names)?);
+            bytes.extend(member(*item, names, unread)?);
         }
         Value::List(items) => {
             bytes.extend(count(items.len())?);
@@ -582,13 +619,14 @@ fn value(value: &Value<'_>, names: &mut Names) -> Option<Vec<u8>> {
                         if item.field.is_some() {
                             bytes.push(0x09);
                         }
-                        bytes.extend(member(*item, names)?);
+                        bytes.extend(member(*item, names, unread)?);
                     }
-                    None => bytes.extend(identity(0)),
+                    None => bytes.extend(identity(0)?),
                 }
                 bytes.push(NO_SELECTOR);
             }
         }
+        Value::ParallelLists => return None,
     }
     Some(bytes)
 }
@@ -606,56 +644,46 @@ fn identity_item(bytes: Option<&[u8]>) -> Option<Vec<u8>> {
     Some(item)
 }
 
-fn head_reference(reference: Reference<'_>) -> Option<Vec<u8>> {
+fn reference_token(reference: Reference<'_>, unread: &mut u64) -> Option<Vec<u8>> {
     let mut token = Vec::new();
     match reference {
-        Reference::Entity(entity) => token.extend(identity(entity)),
+        Reference::Entity(entity) => token.extend(identity(entity)?),
         Reference::Document(link) => {
             token.push(0xe5);
             token.extend(length(link.len())?);
             token.extend_from_slice(link);
-            token.extend(identity(0));
+            token.extend(identity(0)?);
         }
         Reference::Identifier(bytes) if bytes.len() == 16 => {
             token.push(0xf6);
             token.extend_from_slice(bytes);
-            token.extend(identity(0));
+            token.extend(identity(0)?);
         }
         Reference::Identifier(_) => {
+            *unread = unread.checked_add(1)?;
             token.extend([0xe5, 0, 0, 0, 0]);
-            token.extend(identity(0));
+            token.extend(identity(0)?);
         }
     }
     Some(token)
 }
 
 /// `(E5 <length:u32le> <identity>)? <entity> <field>?`.
-fn member(item: Item<'_>, names: &mut Names) -> Option<Vec<u8>> {
-    let external = |link: &[u8]| {
-        let mut token = vec![0xe5];
-        token.extend(length(link.len())?);
-        token.extend_from_slice(link);
-        token.extend(identity(0));
-        Some(token)
-    };
-    let mut token = match item.reference {
-        Reference::Entity(entity) => identity(entity),
-        Reference::Document(link) => external(link)?,
-        Reference::Identifier(_) => external(&[])?,
-    };
+fn member(item: Item<'_>, names: &mut Names, unread: &mut u64) -> Option<Vec<u8>> {
+    let mut token = reference_token(item.reference, unread)?;
     if let Some(field) = item.field {
-        token.extend(names.token(&String::from_utf8_lossy(field)));
+        token.extend(names.token(&String::from_utf8_lossy(field))?);
     }
     Some(token)
 }
 
 fn display(properties: &[DisplayProperty<'_>], names: &mut Names) -> Option<Vec<u8>> {
-    let mut group = identity(u32::try_from(properties.len()).ok()?);
+    let mut group = identity(u32::try_from(properties.len()).ok()?)?;
     for property in properties {
-        group.extend(names.token(&String::from_utf8_lossy(property.name)));
+        group.extend(names.token(&String::from_utf8_lossy(property.name))?);
         match property.inline {
             Some(bytes) => {
-                let code = 0xe7 + u8::try_from(bytes.len()).ok()?;
+                let code = 0xe7_u8.checked_add(u8::try_from(bytes.len()).ok()?)?;
                 group.extend([0x8e, code, 0x84]);
                 group.extend_from_slice(bytes);
             }
@@ -716,51 +744,47 @@ impl<'r> Locations<'r> {
         let limit = self.room.min(MAX_LOCATION_NODES);
         let mut room = limit;
         let location = self.opened(record.entity_id, &mut room);
-        self.room -= limit - room;
+        let used = limit.checked_sub(room)?;
+        self.room = self.room.checked_sub(used)?;
         location
     }
 
     fn opened(&self, root: u32, room: &mut usize) -> Option<Location> {
-        enum Step {
-            Open(u32),
-            Close,
-        }
-        *room = room.checked_sub(1)?;
         let mut label = "2".to_owned();
         let mut entities = Vec::new();
-        let mut depth = 0;
-        let mut steps = vec![Step::Open(root)];
-        while let Some(step) = steps.pop() {
-            let Step::Open(id) = step else {
-                label.push(')');
-                depth -= 1;
-                continue;
-            };
-            let node = self.nodes.get(&id)?;
-            *room = room.checked_sub(node.children.len())?;
-            depth += 1;
-            (depth <= MAX_LOCATION_DEPTH).then_some(())?;
-            label.push('(');
-            match (node.entity, &*node.key) {
-                (Some(entity), key) => {
-                    entities.push(entity);
-                    match key {
-                        NodeKey::None => label.push('E'),
-                        NodeKey::Text(key) if !key.contains(['(', ')', '#']) => {
-                            label.push_str("E,");
-                            label.push_str(key);
+        crate::naming_report::walk_location(
+            root,
+            room,
+            MAX_LOCATION_DEPTH,
+            |id| {
+                let node = self.nodes.get(&id)?;
+                Some((node, node.children.iter().copied()))
+            },
+            |event| {
+                match event {
+                    crate::naming_report::WalkEvent::Open { value: node, .. } => {
+                        label.push('(');
+                        match (node.entity, &*node.key) {
+                            (Some(entity), key) => {
+                                entities.push(entity);
+                                match key {
+                                    NodeKey::None => label.push('E'),
+                                    NodeKey::Text(key) if !key.contains(['(', ')', '#']) => {
+                                        label.push_str("E,");
+                                        label.push_str(key);
+                                    }
+                                    NodeKey::Text(_) | NodeKey::Numbers => label.push(UNREAD),
+                                }
+                            }
+                            (None, NodeKey::None) => label.push('S'),
+                            (None, _) => label.push(UNREAD),
                         }
-                        NodeKey::Text(_) | NodeKey::Numbers => label.push(UNREAD),
                     }
+                    crate::naming_report::WalkEvent::Close { .. } => label.push(')'),
                 }
-                (None, NodeKey::None) => label.push('S'),
-                (None, _) => label.push(UNREAD),
-            }
-            steps.push(Step::Close);
-            for child in node.children.iter().rev() {
-                steps.push(Step::Open((*child)?));
-            }
-        }
+                Some(())
+            },
+        )?;
         Some(Location { label, entities })
     }
 }
@@ -775,7 +799,7 @@ fn node<'r>(record: &'r DesignRecord<'_>) -> Option<Node<'r>> {
         let items = match field {
             Some((_, Value::One(item))) => vec![Some(*item)],
             Some((_, Value::List(items))) => items.clone(),
-            None => Vec::new(),
+            Some((_, Value::ParallelLists)) | None => Vec::new(),
         };
         let entity = |item: Option<Item<'_>>| match item?.reference {
             Reference::Entity(entity) => Some(entity),

@@ -2,7 +2,8 @@
 //! Headers of the section tables that carry no name.
 
 use crate::psb;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
+use cadmpeg_core::decode::View;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct TableHeader<'a> {
@@ -15,19 +16,16 @@ pub(super) struct TableHeader<'a> {
 
 impl<'a> TableHeader<'a> {
     pub(super) fn at(payload: &'a [u8], offset: usize) -> Option<Self> {
-        (payload.get(offset) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-        let (declared_count, class_start) = psb::compact_int(payload, offset + 1);
-        (payload.get(class_start) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-        let (class, class_end) = psb::reference_id(payload, class_start + 1).ok()?;
-        let rows_start = class_end + 2;
-        (payload.get(class_end..rows_start) == Some(&[psb::token::ARRAY_CLOSE, 0xe2]))
-            .then_some(())?;
+        let mut view = View::over_retained(payload);
+        view.seek(offset)?;
+        let header = psb::raw_array_header(&mut view, psb::complete_compact, psb::reference)?;
+        psb::expect(&mut view, &[0xe2])?;
         Some(Self {
             offset,
-            declared_count,
-            class,
-            class_bytes: payload.get(class_start..class_end)?,
-            rows_start,
+            declared_count: header.count,
+            class: header.class,
+            class_bytes: header.class_bytes,
+            rows_start: view.position(),
         })
     }
 
@@ -39,11 +37,30 @@ impl<'a> TableHeader<'a> {
         (start..end).filter_map(|offset| Self::at(payload, offset))
     }
 
-    pub(super) fn first(payload: &'a [u8], start: usize, end: usize, class: u32) -> Option<Self> {
-        Self::all(payload, start, end).find(|header| header.class == class)
-    }
-
     pub(super) fn sole(payload: &'a [u8], start: usize, end: usize, class: u32) -> Option<Self> {
         exactly_one(Self::all(payload, start, end).filter(|header| header.class == class))
+    }
+
+    pub(super) fn row_class(self, payload: &'a [u8], end: usize) -> Option<(&'a [u8], usize)> {
+        let (_, after) = psb::entity_ref(payload, self.rows_start)?;
+        (after <= end).then_some((payload.get(self.rows_start..after)?, after))
+    }
+
+    pub(super) fn sole_positional(
+        payload: &'a [u8],
+        start: usize,
+        end: usize,
+        class: u32,
+    ) -> Option<(Self, usize)> {
+        let header = Self::sole(payload, start, end, class)?;
+        let (_, rows_start) = header.row_class(payload, end)?;
+        Some((header, rows_start))
+    }
+
+    pub(super) fn skip_named_wrapper(payload: &[u8], cursor: usize) -> Option<usize> {
+        let mut view = View::over_retained(payload);
+        view.seek(cursor)?;
+        psb::skip_wrapper(&mut view, &[0xf1, 0xf3], &[0x04, 0x05])?;
+        Some(view.position())
     }
 }

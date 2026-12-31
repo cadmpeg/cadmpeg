@@ -12,6 +12,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use crate::design::decode::operands::tracked_curves::TrackedCurve;
 use crate::design::extrude_travel::{self, ExtrudeTravel};
 use crate::design::feature_project::extrude::extrude_profile;
+use crate::design::scope_members::{Operands, ScopeGroups};
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
@@ -74,6 +75,8 @@ pub(crate) fn read<'a>(
                     .flatten(),
             );
     }
+    let groups = ScopeGroups::of(sources.groups);
+    let faces = Operands::of(sources.faces);
     let mut extrusions = Vec::new();
     for scope in scopes {
         let stream = native_stream(&scope.id);
@@ -84,18 +87,10 @@ pub(crate) fn read<'a>(
         if scope.extrude_prologue().is_none() || !authored.contains_key(&key) {
             continue;
         }
-        let groups = sources.groups.iter().filter(|group| {
-            native_stream(&group.id) == stream && group.scope_record_index == scope.record_index
-        });
+        let own_groups = groups.of_scope(scope).iter().copied();
         let parameters = owned.get(&(stream, scope.record_index));
-        let travel = extrude_travel::read(scope, groups, parameters.map_or(&[], Vec::as_slice));
-        let profile = extrude_profile(
-            ctx,
-            scope,
-            sources.groups,
-            sources.faces,
-            sources.placements,
-        )?;
+        let travel = extrude_travel::read(scope, own_groups, parameters.map_or(&[], Vec::as_slice));
+        let profile = extrude_profile(ctx, scope, &groups, &faces, sources.placements)?;
         if let (Some(travel), Some(profile)) = (travel, profile) {
             extrusions.push(Extrusion {
                 scope,

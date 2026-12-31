@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_members::{Operands, ScopeGroups};
 use crate::test_support::history::referencing_history_scope;
 use cadmpeg_core::serde_erase::json;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -800,7 +801,8 @@ fn bind_noting(
     operands: &[DesignFaceOperand],
     contradicted: &mut HashSet<String>,
 ) -> Vec<LossNote> {
-    let scope_histories = HashMap::from([(scope.id.clone(), history.id.clone())]);
+    let scope_histories =
+        crate::test_support::history::settled_histories([(scope.id.clone(), history.id.clone())]);
     let mut extrusions = features
         .iter()
         .map(|extrude| extrusion(scope, extrude.profile.clone(), extrude.travel.clone()))
@@ -809,8 +811,8 @@ fn bind_noting(
         bind_extrude_face_profile_sets(
             &mut extrusions,
             &FaceProfileSetResolution {
-                groups,
-                operands,
+                groups: &ScopeGroups::of(groups),
+                operands: &Operands::of(operands),
                 histories: std::slice::from_ref(history),
                 scope_histories: &scope_histories,
                 linear_tolerance: TOLERANCE,
@@ -1042,7 +1044,8 @@ fn a_disputed_cap_keeps_the_deleted_faces_from_proving_with_a_loss() {
 fn a_capped_search_keeps_the_profile_native_with_a_loss() {
     let scope = scope();
     let history = cut_history();
-    let scope_histories = HashMap::from([(scope.id.clone(), history.id.clone())]);
+    let scope_histories =
+        crate::test_support::history::settled_histories([(scope.id.clone(), history.id.clone())]);
     let operands = [operand(110, 0, vec![]), operand(111, 1, vec![])];
     let mut feature = extrude(blind());
     let mut extrusion = extrusion(&scope, feature.profile, feature.travel.clone());
@@ -1050,8 +1053,8 @@ fn a_capped_search_keeps_the_profile_native_with_a_loss() {
         bind_one(
             &mut extrusion,
             &FaceProfileSetResolution {
-                groups: &[group()],
-                operands: &operands,
+                groups: &ScopeGroups::of(&[group()]),
+                operands: &Operands::of(&operands),
                 histories: std::slice::from_ref(&history),
                 scope_histories: &scope_histories,
                 linear_tolerance: TOLERANCE,

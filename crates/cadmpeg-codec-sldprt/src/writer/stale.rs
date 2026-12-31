@@ -10,7 +10,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 
-use cadmpeg_ir::codec::write::evaluation_stale;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
@@ -117,7 +117,11 @@ impl StaleStates {
                          no named configuration row to mark"
                     .to_owned(),
             };
-            losses.extend(evaluation_stale("SLDPRT", &reason, edits.iter().cloned()));
+            losses.extend(ListedExportLoss::EvaluationStale.note(
+                "SLDPRT",
+                &reason,
+                edits.iter().cloned(),
+            ));
         }
         let unmarked = self
             .evaluations
@@ -125,7 +129,7 @@ impl StaleStates {
             .filter(|(name, _)| name.as_ref().is_none_or(|name| !marked.contains(name)))
             .flat_map(|(_, evaluations)| evaluations.iter().cloned())
             .collect::<Vec<_>>();
-        losses.extend(evaluation_stale(
+        losses.extend(ListedExportLoss::EvaluationStale.note(
             "SLDPRT",
             "writes these Stale or Failed states with no configuration row that takes their \
              stale mark",
@@ -190,11 +194,14 @@ fn marked(
     if edits.is_empty() {
         return Some((payload.to_vec(), marked));
     }
-    edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
-    let mut output = text.to_owned();
-    for (range, replacement) in edits {
-        output.replace_range(range, &replacement);
-    }
+    let mut splices = edits
+        .into_iter()
+        .map(|(range, replacement)| cadmpeg_core::bytes::Splice {
+            range,
+            with: std::borrow::Cow::Owned(replacement.into_bytes()),
+        })
+        .collect::<Vec<_>>();
+    let output = cadmpeg_core::bytes::splice_str(text, &mut splices).ok()?;
     Some((crate::container::xml_bytes(payload, &output), marked))
 }
 

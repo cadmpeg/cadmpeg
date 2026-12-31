@@ -79,3 +79,31 @@ fn decode_rejects_consecutive_point_members_in_a_composite_with_curve_members() 
         1
     );
 }
+
+#[test]
+fn noncanonical_composite_metadata_losses_carry_provenance() {
+    use crate::test_support::source_tag;
+
+    let result = decode(owned_test_file_with_global(
+        &[
+            OwnedTestEntity::new(110, 0, "L1", "00000000", "110,0,0,0,1,0,0;"),
+            OwnedTestEntity::new(110, 0, "L2", "00000000", "110,1,0,0,2,0,0;"),
+            OwnedTestEntity::new(102, 0, "COMP", "00000000", "102,2,1,3;"),
+        ],
+        GLOBAL_V5_0,
+    ));
+    let noncanonical: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == IgesLossCode::DirectoryMetadataNoncanonical.kind())
+        .collect();
+    assert!(!noncanonical.is_empty(), "{:#?}", result.report().losses);
+    for loss in noncanonical {
+        assert_eq!(
+            source_tag(loss),
+            Some("directory_entry:D5"),
+            "missing provenance on {loss:#?}"
+        );
+    }
+}

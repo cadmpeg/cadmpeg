@@ -427,8 +427,8 @@ fn reversed_intcurve_context_uses_the_parsed_cache_domain() {
         let refs = |values: &[i64]| values.iter().copied().map(Token::Ref).collect();
         let records = [
             record(0, "face", refs(&[-1, -1, -1, -1, 1])),
-            record(1, "loop", refs(&[-1, -1, -1, -1, 2])),
-            record(2, "coedge", refs(&[-1, -1, -1, 2, -1, -1, 3])),
+            record(1, "loop", refs(&[-1, -1, -1, -1, 2, 0])),
+            record(2, "coedge", refs(&[-1, -1, -1, 2, -1, -1, 3, -1, 1])),
             record(3, "edge", refs(&[-1, -1, -1, -1, -1, -1, -1, -1, 4])),
             record(4, "intcurve", curve_tokens),
         ];
@@ -551,8 +551,8 @@ fn decode_one_edge(curve_tokens: Vec<Token>) -> Result<AsmBrep, cadmpeg_core::Co
     let refs = |values: &[i64]| values.iter().copied().map(Token::Ref).collect();
     let records = [
         record(0, "face", refs(&[-1, -1, -1, -1, 1, 6, -1, 5])),
-        record(1, "loop", refs(&[-1, -1, -1, -1, 2])),
-        record(2, "coedge", refs(&[-1, -1, -1, 2, -1, -1, 3])),
+        record(1, "loop", refs(&[-1, -1, -1, -1, 2, 0])),
+        record(2, "coedge", refs(&[-1, -1, -1, 2, -1, -1, 3, -1, 1])),
         record(3, "edge", refs(&[-1, -1, -1, -1, -1, -1, -1, -1, 4])),
         record(4, "intcurve", curve_tokens),
         record(5, "unknown-surface", vec![]),
@@ -1127,7 +1127,7 @@ fn a_tolerant_coedge_interval_off_its_knot_domain_by_noise_names_the_domain_end(
     )
     .unwrap();
     let interval =
-        |start: f64, end: f64| cadmpeg_ir::topology::ParameterInterval::new([start, end]).unwrap();
+        |start: f64, end: f64| cadmpeg_ir::scalar::ParameterInterval::new([start, end]).unwrap();
     let noisy = interval(0.995_674_133_300_731_2, upper + 2.0e-13);
     assert_eq!(
         clamp_to_knot_domain(noisy, &curve).endpoints(),
@@ -1736,7 +1736,7 @@ fn a_cacheless_sum_of_a_conic_and_a_line_can_be_fitted() {
         assert_eq!(
             conic
                 .parameter_range
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+                .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
             Some(range)
         );
         assert_eq!(line.parameter_range, None);
@@ -1791,4 +1791,204 @@ fn a_refused_blend_is_not_counted_as_partial() {
     assert_eq!(emit(2.0), Some(1));
 }
 
+#[test]
+fn partial_inline_pcurve_metadata_reports_dropped_tail_flags() {
+    use crate::brep::dense::{IdCache, ReachableBits, RecordTableView, R_PCURVE};
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+
+    let pcurve = Record {
+        index: 1,
+        name: "pcurve".into(),
+        tokens: vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::Long(0),
+            Token::True,
+            Token::True,
+            Token::False,
+            Token::True,
+            Token::False,
+            Token::Long(0),
+            Token::Long(0),
+        ]
+        .into(),
+        offset: 0,
+        len: 0,
+    };
+    let records = [pcurve];
+    let view = RecordTableView::new(None, &records).unwrap();
+    let mut reach = ReachableBits::new(&view, false);
+    reach.insert(0, R_PCURVE);
+    let mut carriers = Carriers::default();
+    carriers.pcurve_geo.insert(
+        crate::brep::PcurveRecordIndex(1),
+        PcurveGeometry::Line(LinePcurve::U_AXIS),
+    );
+    let mut id_cache = IdCache::new(crate::asm_format!("f3d"), &view);
+    let mut out = AsmBrep::default();
+    super::emit_pcurves_dense(
+        &mut out,
+        &records,
+        &view,
+        &mut carriers,
+        &mut reach,
+        &mut id_cache,
+    )
+    .unwrap();
+    assert_eq!(out.pcurves.len(), 1);
+    let losses = out.losses();
+    assert!(
+        !losses.is_empty(),
+        "four inline pcurve tail flags were dropped without a loss: {:?}",
+        out.pcurves[0].metadata
+    );
+}
+
+#[test]
+fn body_with_undecodable_transform_reports_a_loss() {
+    let source = String::from_utf8(crate::brep::tests::CONE_WITH_POINT_APEX_SAT.to_vec())
+        .unwrap()
+        .replace(
+            "body $-1 -1 $-1 $1 $-1 $-1 #",
+            "body $-1 -1 $-1 $1 $-1 $20 #",
+        )
+        .replace(
+            "End-of-ASM-data \n",
+            "transform $-1 -1 1 0 0 0 1 0 0 0 1 0 0 0 0 no_rotate no_reflect no_shear #\nEnd-of-ASM-data \n",
+        );
+    let bytes = source.as_bytes();
+    let brep = crate::test_support::with_service_context(bytes, |ctx| {
+        let parsed = crate::sat::parse(ctx, bytes).expect("synthetic SAT stream");
+        let header = parsed.header.as_kernel_header();
+        crate::brep::decode_with_header(
+            ctx,
+            &parsed.records,
+            bytes,
+            Some(&header),
+            "stream",
+            crate::asm_format!("f3d"),
+            crate::brep::DecodePurpose::Model,
+        )
+        .expect("decode succeeds")
+    })
+    .expect("service context");
+    assert_eq!(brep.bodies.len(), 1);
+    assert!(brep.bodies[0].transform.is_none());
+    assert!(
+        brep.transform_hints.is_empty(),
+        "undecodable body transform must not emit transform_hints: {:?}",
+        brep.transform_hints
+    );
+    assert!(
+        !brep.losses().is_empty() || !brep.unknowns.is_empty(),
+        "undecodable body transform (scale=0) was silently dropped with no loss or retained record"
+    );
+}
+
 mod cached_blends;
+
+#[test]
+fn an_ellipse_with_the_larger_second_semiaxis_keeps_its_points_at_the_edge_ends() {
+    use crate::fast_hash::FastMap;
+
+    let format = crate::asm_format!("f3d");
+    let record = |index, name: &str, tokens: Vec<Token>| Record {
+        index,
+        name: name.into(),
+        tokens: tokens.into(),
+        offset: 0,
+        len: 0,
+    };
+    let ellipse = record(
+        10,
+        "ellipse",
+        vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::Position([1.0, 0.0, 0.0]),
+            Token::Vector3([0.0, 0.0, 1.0]),
+            Token::Vector3([2.0, 0.0, 0.0]),
+            Token::Double(1.5),
+        ],
+    );
+    for reversed in [false, true] {
+        let edge = record(
+            20,
+            "edge",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(30),
+                Token::Double(0.3),
+                Token::Ref(31),
+                Token::Double(1.2),
+                Token::Ref(-1),
+                Token::Ref(10),
+                if reversed { Token::True } else { Token::False },
+            ],
+        );
+        let records = [ellipse.clone(), edge];
+        let by_index = records
+            .iter()
+            .map(|r| (i64::try_from(r.index).unwrap(), r))
+            .collect::<FastMap<_, _>>();
+        let reach = Reachable {
+            edges: FastSet::from_iter([20]),
+            vertices: FastSet::from_iter([30, 31]),
+            curves: FastSet::from_iter([10]),
+            ..Reachable::default()
+        };
+        let mut out = AsmBrep::default();
+        let reversed_refs = if reversed {
+            FastSet::from_iter([10])
+        } else {
+            FastSet::default()
+        };
+        emit_edges(
+            &mut out,
+            &records,
+            &by_index,
+            &reach,
+            CurveSenseRefs {
+                reversed_curve_refs: &reversed_refs,
+                forward_curve_refs: &FastSet::default(),
+            },
+            format,
+        )
+        .unwrap();
+        let [emitted] = out.edges.as_slice() else {
+            panic!("one edge")
+        };
+        let mut geometry =
+            crate::brep::geometry::decode_curve(&ellipse).expect("the ellipse is read");
+        if reversed {
+            crate::brep::geometry::reverse_curve_geometry(&mut geometry);
+        }
+        let CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(carrier)) = geometry else {
+            panic!("ellipse carrier")
+        };
+        let frame = carrier.frame();
+        let [x, y] = [*frame.reference(), frame.binormal()].map(cadmpeg_ir::math::Vector3::from);
+        let sense = if reversed { -1.0 } else { 1.0 };
+        for (parameter, stored) in emitted
+            .param_range()
+            .unwrap()
+            .get()
+            .into_iter()
+            .zip([0.3, 1.2])
+        {
+            let got = carrier
+                .center()
+                .get()
+                .translated(x, carrier.major_radius().get() * parameter.cos());
+            let got = got.translated(y, carrier.minor_radius().get() * parameter.sin());
+            let t: f64 = sense * stored;
+            // center + major cos t + ratio (axis x major) sin t, in millimetres
+            let want = cadmpeg_ir::math::Point3::new(10.0 + 20.0 * t.cos(), 30.0 * t.sin(), 0.0);
+            assert!(got.distance(want) < 1e-9, "{reversed} {got:?} {want:?}");
+        }
+    }
+}

@@ -427,3 +427,181 @@ fn design_edits_are_written_to_a_stream_whose_name_its_record_ids_escape() {
     assert!((radius.get() - 35.0).abs() <= 1e-9);
     assert_eq!(native.sketch_relations[0].definition.state(), 0x40);
 }
+
+#[test]
+fn each_design_edit_family_round_trips_alone() {
+    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
+    let base = decode_full(&source);
+    let base_native = f3d_native(base.ir());
+    let families = [
+        "persistent_reference",
+        "construction_recipe",
+        "body_member",
+        "entity_header",
+        "design_type",
+        "sketch_point",
+        "sketch_curve",
+        "sketch_relation",
+    ];
+    for family in families {
+        let (mut edited, _, fidelity) = base.clone().into_parts();
+        update_f3d_native(&mut edited, |native| match family {
+            "persistent_reference" => native.persistent_references[0].value = 9_001,
+            "construction_recipe" => {
+                let recipe = &mut native.construction_recipes[0];
+                recipe.record_index = recipe.record_index.map(|index| {
+                    cadmpeg_f3d_native::records::identity::RecordedValue {
+                        value: 777,
+                        ..index
+                    }
+                });
+            }
+            "body_member" => native.design_body_members[0].flags = 7,
+            "entity_header" => {
+                native
+                    .design_entity_headers
+                    .iter_mut()
+                    .find_map(|header| header.sketch_references_mut())
+                    .expect("a sketch entity header")
+                    .record_reference = Some(585);
+            }
+            "design_type" => {
+                native
+                    .design_types
+                    .iter_mut()
+                    .find(|design_type| design_type.entities.values().copied().eq([33, 44]))
+                    .expect("the relation design type")
+                    .set_version(9);
+            }
+            "sketch_point" => {
+                let point = &mut native.sketch_points[0];
+                let mut coordinates = point.coordinates();
+                coordinates.u = 12.5;
+                point.try_set_coordinates(coordinates).unwrap();
+            }
+            "sketch_curve" => {
+                native.sketch_curve_identities[0].geometry = Some(
+                    SketchCurveGeometry::arc(
+                        cadmpeg_ir::math::Point3::new(10.0, 20.0, 0.0),
+                        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                        35.0,
+                        0.25,
+                        2.75,
+                    )
+                    .expect("edited arc"),
+                );
+            }
+            "sketch_relation" => {
+                let relation = &mut native.sketch_relations[0];
+                relation.definition =
+                    SketchRelationDefinition::new(0x40, relation.definition.pattern().cloned())
+                        .expect("valid relation definition");
+            }
+            other => panic!("unexpected family {other}"),
+        });
+        let round_trip = rewrite_and_decode_full(&edited, &fidelity, family);
+        let native = f3d_native(round_trip.ir());
+        assert_eq!(
+            native.persistent_references[0].value,
+            if family == "persistent_reference" {
+                9_001
+            } else {
+                base_native.persistent_references[0].value
+            },
+            "{family}"
+        );
+        assert_eq!(
+            native.construction_recipes[0]
+                .record_index
+                .map(|index| index.value),
+            if family == "construction_recipe" {
+                Some(777)
+            } else {
+                base_native.construction_recipes[0]
+                    .record_index
+                    .map(|index| index.value)
+            },
+            "{family}"
+        );
+        assert_eq!(
+            native.design_body_members[0].flags,
+            if family == "body_member" {
+                7
+            } else {
+                base_native.design_body_members[0].flags
+            },
+            "{family}"
+        );
+        let header_ref = native
+            .design_entity_headers
+            .iter()
+            .find_map(|header| header.sketch_references())
+            .and_then(|list| list.record_reference);
+        let base_header_ref = base_native
+            .design_entity_headers
+            .iter()
+            .find_map(|header| header.sketch_references())
+            .and_then(|list| list.record_reference);
+        assert_eq!(
+            header_ref,
+            if family == "entity_header" {
+                Some(585)
+            } else {
+                base_header_ref
+            },
+            "{family}"
+        );
+        let type_version = native
+            .design_types
+            .iter()
+            .find(|design_type| design_type.entities.values().copied().eq([33, 44]))
+            .map(|design_type| design_type.version);
+        let base_type_version = base_native
+            .design_types
+            .iter()
+            .find(|design_type| design_type.entities.values().copied().eq([33, 44]))
+            .map(|design_type| design_type.version);
+        assert_eq!(
+            type_version,
+            if family == "design_type" {
+                Some(9)
+            } else {
+                base_type_version
+            },
+            "{family}"
+        );
+        let expected_u = if family == "sketch_point" {
+            12.5
+        } else {
+            base_native.sketch_points[0].coordinates().u
+        };
+        assert!(
+            (native.sketch_points[0].coordinates().u - expected_u).abs() <= 1e-9,
+            "{family}"
+        );
+        if family == "sketch_curve" {
+            let Some(SketchCurveGeometry::Arc { radius, .. }) =
+                &native.sketch_curve_identities[0].geometry
+            else {
+                panic!("the rewritten sketch curve is an arc");
+            };
+            assert!((radius.get() - 35.0).abs() <= 1e-9, "{family}");
+        } else {
+            assert_eq!(
+                native.sketch_curve_identities[0].geometry,
+                base_native.sketch_curve_identities[0].geometry,
+                "{family}"
+            );
+        }
+        assert_eq!(
+            native.sketch_relations[0].definition.state(),
+            if family == "sketch_relation" {
+                0x40
+            } else {
+                base_native.sketch_relations[0].definition.state()
+            },
+            "{family}"
+        );
+    }
+}

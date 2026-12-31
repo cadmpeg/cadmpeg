@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The files beside a decoded input that it names by path.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::text::percent_decoded;
 use std::fs::File;
 use std::io::Read;
@@ -52,6 +54,10 @@ impl Directory {
 }
 
 impl Companions for Directory {
+    fn root_id(&self) -> Option<String> {
+        Some(self.input.to_string_lossy().into_owned())
+    }
+
     fn locate(&self, anchor: Option<&str>, path: &str) -> Result<String, CompanionError> {
         Ok(self.resolve(anchor, path)?.to_string_lossy().into_owned())
     }
@@ -65,8 +71,12 @@ impl Companions for Directory {
         let resolved = self.resolve(anchor, path)?;
         let file = File::open(&resolved)?;
         let mut bytes = Vec::new();
-        file.take(max_bytes.checked_add(1).unwrap_or(max_bytes))
-            .read_to_end(&mut bytes)?;
+        let take_limit = max_bytes.checked_add(1_u64).ok_or_else(|| {
+            CompanionError::Unread(format!(
+                "exceeds the remaining input budget of {max_bytes} bytes"
+            ))
+        })?;
+        file.take(take_limit).read_to_end(&mut bytes)?;
         if cadmpeg_core::decode::u64_from_index(bytes.len()) > max_bytes {
             return Err(CompanionError::Unread(format!(
                 "exceeds the remaining input budget of {max_bytes} bytes"
