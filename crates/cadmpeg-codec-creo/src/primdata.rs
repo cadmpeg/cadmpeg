@@ -288,9 +288,6 @@ pub(crate) fn scalar_arrays(data: &[u8]) -> Vec<PrimitiveScalarArray> {
         let Some(marker_len) = name.len().checked_add(3) else {
             continue;
         };
-        let Some(name_end) = 2_usize.checked_add(name.len()) else {
-            continue;
-        };
         let Some(last) = marker_len.checked_sub(1) else {
             continue;
         };
@@ -298,10 +295,9 @@ pub(crate) fn scalar_arrays(data: &[u8]) -> Vec<PrimitiveScalarArray> {
         let Some(marker_slice) = marker.get_mut(..marker_len) else {
             continue;
         };
-        let Some(name_dst) = marker_slice.get_mut(2..name_end) else {
+        if cadmpeg_core::bytes::overwrite(marker_slice, 2, name).is_err() {
             continue;
-        };
-        name_dst.copy_from_slice(name);
+        }
         marker_slice[0] = psb::token::NAMED_RECORD;
         marker_slice[1] = 0x06;
         let Some(last_dst) = marker_slice.get_mut(last) else {
