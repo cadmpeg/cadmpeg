@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 pub(in crate::native) type OmOperationStateJournalGroup = OmOperationStateRecord<JournalGroup>;
 
-struct JournalRows<'a>(&'a JournalGroup);
+pub(crate) struct JournalRows<'a>(&'a JournalGroup);
 
 impl Serialize for JournalRows<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
