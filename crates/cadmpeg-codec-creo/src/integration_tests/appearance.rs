@@ -37,11 +37,9 @@ fn neutral_part_color_survives_the_full_decode_and_has_no_geometry_dependency() 
         ir.model.appearance_bindings.first().unwrap().target,
         AppearanceTarget::Definition(definition).into()
     );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == CreoLossCode::AppearanceNameInferred.kind()));
+    assert!(result.report().losses.iter().any(|loss| loss.code
+        == CreoLossCode::AppearanceNameInferred.kind()
+        && loss.is_about(&ir.model.appearances[0].id)));
 }
 
 #[test]
