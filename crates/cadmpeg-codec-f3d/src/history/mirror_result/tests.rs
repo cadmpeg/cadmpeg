@@ -124,16 +124,18 @@ fn bound(faces: &[i64]) -> (Option<Vector3>, Vec<cadmpeg_ir::report::loss::LossK
         }))
         .unwrap(),
     );
-    let group = json::from_value(cadmpeg_core::json!({
-        "id": "f3d:Design/BulkStream.dat:group#30", "scope_record_index": 42,
-        "scope_reference_ordinal": 0, "record_index": 30, "byte_offset": 0,
-        "class_tag": "282", "members": [40], "member_offsets": [0],
-        "frame": {"member_count_offset": 0, "opaque_index": 1,
-            "opaque_index_offset": 18, "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 22, "variant": false},
-        "role": 21_474_836_480u64, "role_offset": 0,
-        "paired_class_tag": "261", "paired_byte_offset": 0
-    }))
+    let group = json::from_value(crate::test_support::history::operand_group_with(
+        "f3d:Design/BulkStream.dat:group#30",
+        42,
+        &[40],
+        &cadmpeg_core::json!({
+            "record_index": 30,
+            "class_tag": "282",
+            "role": 21_474_836_480u64,
+            "paired_class_tag": "261",
+            "paired_byte_offset": 0,
+        }),
+    ))
     .unwrap();
     let operand = json::from_value(cadmpeg_core::json!({
         "id": "f3d:Design/BulkStream.dat:design-face-operand#40",

@@ -13,6 +13,7 @@ use crate::word::{
     self, word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN,
 };
 use cadmpeg_core::text::lower_hex;
+use cadmpeg_ir::scalar::Angle;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
@@ -610,10 +611,23 @@ pub(crate) enum WalkedSweepCurve {
     Class(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct WalkedSweepOptions {
     pub(crate) thin: Option<u32>,
     pub(crate) diameter_m: Option<f64>,
+    pub(crate) twist: SweepTwist,
+}
+
+/// What the options of a sweep state about the turn of its section along the path.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) enum SweepTwist {
+    /// The options do not have the form that holds a twist.
+    #[default]
+    Unstated,
+    /// The whole turn, right-handed about the direction of the path.
+    Angle(Angle),
+    /// The options have the form that holds a twist, and their values differ or are negative.
+    Conflicting,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1078,6 +1092,29 @@ pub(crate) struct GuideContour {
     pub(crate) curves: Vec<u32>,
 }
 
+/// The fixed face of an object of a flat pattern.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FixedFace {
+    pub(crate) list: Vec<u32>,
+    /// Whether the second component of the object names another face.
+    pub(crate) differs: bool,
+}
+
+impl FixedFace {
+    /// The face that the two components of the object name: that of the first one.
+    pub(crate) fn of(first: Option<WalkedEntity>, second: Option<&WalkedEntity>) -> Option<Self> {
+        let Some(WalkedEntity::Face(list)) = first else {
+            return None;
+        };
+        let differs = match second {
+            None => false,
+            Some(WalkedEntity::Face(other)) => *other != list,
+            Some(_) => return None,
+        };
+        Some(Self { list, differs })
+    }
+}
+
 impl WalkedEntity {
     /// Whether the entity is a body of this part.
     pub(crate) fn is_body(&self) -> bool {
@@ -1480,7 +1517,7 @@ pub(crate) struct Reader<'b> {
     pub(crate) end_direction: Option<[f64; 3]>,
     pub(crate) threads: Vec<WalkedThread>,
     /// The fixed face of each flat pattern object read, with its name, in stream order.
-    pub(crate) flat_faces: Vec<(String, Option<Vec<u32>>)>,
+    pub(crate) flat_faces: Vec<(String, Option<FixedFace>)>,
     /// The edge of each edge record of an edge flange, with the name of the flange, in stream order.
     pub(crate) flange_edges: Vec<(String, Option<WalkedEntity>)>,
     pub(crate) lines: Vec<WalkedLine>,

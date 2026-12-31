@@ -98,10 +98,7 @@ fn sweep_does_not_prove_orientation_from_a_different_walked_path() {
     let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
     let sweep = crate::carchive::reader::WalkedSweep {
         curve: crate::carchive::reader::WalkedSweepCurve::None,
-        options: Some(crate::carchive::reader::WalkedSweepOptions {
-            thin: None,
-            diameter_m: None,
-        }),
+        options: Some(crate::carchive::reader::WalkedSweepOptions::default()),
         name: "Last".to_owned(),
         section: crate::carchive::reader::WalkedSweepSection::Unread,
         path: Some(7),

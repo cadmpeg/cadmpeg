@@ -51,7 +51,7 @@ fn stated_band(first: f64, second: f64, stated: [f64; 2], same_way: bool) -> Cad
 fn with_ring_lines(mut ir: CadIr, origins: [Point2; 2], uses: [Option<[f64; 2]>; 2]) -> CadIr {
     for ((key, origin), range) in ["low", "high"].into_iter().zip(origins).zip(uses) {
         let pcurve = Pcurve {
-            id: PcurveId::mint(format!("test:band:pcurve#{key}")).expect("identity grammar"),
+            id: PcurveId::mint(format!("test:model:pcurve#{key}")).expect("identity grammar"),
             geometry: PcurveGeometry::Line(
                 LinePcurve::try_new(origin, Point2::new(1.0, 0.0)).expect("a line pcurve"),
             ),
@@ -61,7 +61,7 @@ fn with_ring_lines(mut ir: CadIr, origins: [Point2; 2], uses: [Option<[f64; 2]>;
             .geometry
             .coedges
             .iter_mut()
-            .find(|coedge| coedge.id.as_str() == format!("test:band:coedge#{key}"))
+            .find(|coedge| coedge.id.as_str() == format!("test:model:coedge#{key}"))
             .expect("the ring coedge");
         coedge.pcurves = vec![PcurveUse {
             parameter_range: range
@@ -74,8 +74,8 @@ fn with_ring_lines(mut ir: CadIr, origins: [Point2; 2], uses: [Option<[f64; 2]>;
 }
 
 fn with_compound_ring(mut ir: CadIr, key: &str) -> CadIr {
-    let name = |kind: &str| format!("test:band:{kind}#{key}-compound");
-    let ring = format!("test:band:edge#{key}");
+    let name = |kind: &str| format!("test:model:{kind}#{key}-compound");
+    let ring = format!("test:model:edge#{key}");
     let edges = &ir.geometry.edges;
     let edge = edges.iter().find(|edge| edge.id.as_str() == ring);
     let circle = edge.and_then(Edge::curve).cloned().expect("the ring curve");
@@ -124,8 +124,8 @@ fn listed_in_arena_order(mut ir: CadIr) -> CadIr {
 
 fn first_ring_listed_first(mut ir: CadIr) -> CadIr {
     let renamed = |id: &LoopId| match id.as_str() {
-        "test:band:loop#low" => LoopId::try_from("test:band:loop#a-low".to_owned()),
-        "test:band:loop#high" => LoopId::try_from("test:band:loop#b-high".to_owned()),
+        "test:model:loop#low" => LoopId::try_from("test:model:loop#a-low".to_owned()),
+        "test:model:loop#high" => LoopId::try_from("test:model:loop#b-high".to_owned()),
         _ => Ok(id.clone()),
     };
     for loop_ in &mut ir.geometry.loops {
@@ -184,7 +184,7 @@ fn a_band_listed_from_its_lower_ring_is_written_on_its_band() {
             .stated()
             .next()
             .map(LoopId::as_str),
-        Some("test:band:loop#a-low")
+        Some("test:model:loop#a-low")
     );
     assert_band_kept("lower ring first", &ir);
 }
@@ -215,7 +215,7 @@ fn assert_band_undecided(label: &str, ir: &CadIr, reason: &str) {
     let omitted = RhinoLossCode::WriterRecordOmitted.kind().to_string();
     assert!(
         losses.iter().any(|loss| loss.starts_with(&omitted)
-            && loss.contains("test:band:face#band")
+            && loss.contains("test:model:face#band")
             && loss.contains(reason)),
         "{label}: {losses:#?}"
     );
@@ -236,9 +236,9 @@ fn a_band_whose_ring_direction_is_not_decided_is_written_on_its_stated_band() {
     let code = RhinoLossCode::WriterTorusBandAssumed.kind().to_string();
     assert!(
         losses.iter().any(|loss| loss.starts_with(&code)
-            && loss.contains("test:band:face#band")
-            && loss.contains("test:band:coedge#high")
-            && loss.contains("test:band:coedge#low")),
+            && loss.contains("test:model:face#band")
+            && loss.contains("test:model:coedge#high")
+            && loss.contains("test:model:coedge#low")),
         "{losses:#?}"
     );
 }
@@ -320,7 +320,7 @@ fn a_face_left_out_charges_no_assumed_band() {
     let omitted = RhinoLossCode::WriterRecordOmitted.kind().to_string();
     assert!(
         losses.iter().any(|loss| loss.starts_with(&omitted)
-            && loss.contains("test:band:face#band")
+            && loss.contains("test:model:face#band")
             && loss.contains("exceeds one revolution")),
         "{losses:#?}"
     );
@@ -331,7 +331,7 @@ fn a_face_left_out_charges_no_assumed_band() {
         .collect::<Vec<_>>();
     assert_eq!(assumed.len(), 1, "{losses:#?}");
     assert!(
-        assumed[0].contains("test:band:face#band-twin"),
+        assumed[0].contains("test:model:face#band-twin"),
         "{losses:#?}"
     );
 }

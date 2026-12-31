@@ -1326,7 +1326,23 @@ fn changed_planes(
     faces: &cadmpeg_f3d_native::history_records::AsmHistoricalEntityDelta,
     tolerance: f64,
 ) -> Option<Vec<PlaneSides>> {
-    changed_planes_with_gaps(sketch, topologies, faces, tolerance).map(|(planes, _)| planes)
+    changed_planes_with_gaps(sketch, topologies, faces, tolerance)
+        .map(|(planes, gaps)| complete_planes(planes, &gaps, tolerance))
+}
+
+/// The planes on which every changed face has a proven cap. A plane with a gap
+/// does not show what a transition made of a point on it.
+fn complete_planes(
+    mut planes: Vec<PlaneSides>,
+    gaps: &[(f64, bool)],
+    tolerance: f64,
+) -> Vec<PlaneSides> {
+    planes.retain(|plane| {
+        !gaps
+            .iter()
+            .any(|&(offset, _)| (plane.offset - offset).abs() <= tolerance)
+    });
+    planes
 }
 
 type ChangedPlanes = (Vec<PlaneSides>, Vec<(f64, bool)>);
@@ -1379,11 +1395,6 @@ fn changed_planes_with_gaps(
             }
         }
     }
-    planes.retain(|plane| {
-        !incomplete
-            .iter()
-            .any(|&(offset, _)| (plane.offset - offset).abs() <= tolerance)
-    });
     Some((planes, incomplete))
 }
 
@@ -1450,6 +1461,7 @@ pub(super) fn removed_regions(
     let Some((planes, gaps)) = step.changed_planes_with_gaps(&before, sketch, tolerance) else {
         return Ok(None);
     };
+    let planes = complete_planes(planes, &gaps, tolerance);
     if planes.is_empty() {
         return Ok(None);
     }

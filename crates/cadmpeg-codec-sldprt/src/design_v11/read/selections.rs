@@ -513,6 +513,23 @@ impl Read<'_> {
         Some((sketch, self.chain_curves(lane, &contour.curves, sketch)?))
     }
 
+    /// The boxes of the pieces that the body split `record` names, which stand
+    /// between the list of the bodies that it cuts and its last list. `None`
+    /// where the walk read fewer pieces than the list counts.
+    pub(in crate::design_v11) fn split_pieces(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&[crate::carchive::surface_words::PieceBox]> {
+        self.held(record, |exact, lane, span| {
+            let [_, targets, bodies] = exact.reference_lists(lane, span) else {
+                return None;
+            };
+            let boxes = exact.piece_boxes(lane, &(targets.at..bodies.at));
+            let count = boxes.first()?.count?;
+            (usize::from(count) == boxes.len()).then_some(boxes)
+        })
+    }
+
     /// The boxes of the pieces that the object of `record` holds after its
     /// lists of references, in stream order.
     pub(in crate::design_v11) fn kept_pieces(

@@ -465,7 +465,7 @@ pub(crate) fn emit_mesh_85(
     ab: usize,
     parent_transform: Option<Transform>,
     tessellations: &mut Vec<Tessellation>,
-) -> Result<TessellationId, MeshError> {
+) -> Result<(TessellationId, usize), MeshError> {
     if raw.len() < ab.checked_add(16).ok_or("offset overflow")? {
         return Err("type 85 record truncated before counts".into());
     }
@@ -515,6 +515,7 @@ pub(crate) fn emit_mesh_85(
         pos = pos.checked_add(4).ok_or("offset overflow")?;
     }
     let mut triangles = Vec::new();
+    let mut scratch = TriangulateScratch::default();
     for _ in 0..nf {
         let count = usize::try_from(View::u32_le_at(raw, pos).ok_or("bad face count")?)
             .map_err(|_| "face count overflow")?;
@@ -528,14 +529,20 @@ pub(crate) fn emit_mesh_85(
         let slice = corners
             .get(first..end)
             .ok_or("type 85 face references out-of-range corner")?;
-        fan_triangulate(ctx, work, slice, np, mirrored, &mut triangles)?;
+        triangulate_face(
+            ctx,
+            work,
+            slice,
+            &positions,
+            mirrored,
+            &mut scratch,
+            &mut triangles,
+        )?;
     }
-    Ok(push_tessellation(
-        scope,
-        positions,
-        triangles,
-        tessellations,
-    )?)
+    Ok((
+        push_tessellation(scope, positions, triangles, tessellations)?,
+        scratch.approximated,
+    ))
 }
 
 /// Budget and record-layout inputs for decoding a type-40/41 mesh.
@@ -555,7 +562,7 @@ pub(crate) fn emit_mesh_40_41(
     faces41: &[&[u8]],
     parent_transform: Option<Transform>,
     tessellations: &mut Vec<Tessellation>,
-) -> Result<TessellationId, MeshError> {
+) -> Result<(TessellationId, usize), MeshError> {
     let Mesh40Context {
         ctx,
         work,
@@ -586,6 +593,7 @@ pub(crate) fn emit_mesh_40_41(
     }
 
     let mut triangles = Vec::new();
+    let mut scratch = TriangulateScratch::default();
     for raw41 in faces41 {
         let (cnt_off, idx_off) = if is_v195_or_199 {
             (
@@ -617,25 +625,40 @@ pub(crate) fn emit_mesh_40_41(
                 .ok_or("offset overflow")?;
             ring.push(View::u32_le_at(raw41, off).ok_or("bad 41 index")?);
         }
-        fan_triangulate(ctx, work, &ring, npts, mirrored, &mut triangles)?;
+        triangulate_face(
+            ctx,
+            work,
+            &ring,
+            &positions,
+            mirrored,
+            &mut scratch,
+            &mut triangles,
+        )?;
     }
 
-    Ok(push_tessellation(
-        scope,
-        positions,
-        triangles,
-        tessellations,
-    )?)
+    Ok((
+        push_tessellation(scope, positions, triangles, tessellations)?,
+        scratch.approximated,
+    ))
 }
 
-fn fan_triangulate(
+#[derive(Default)]
+struct TriangulateScratch {
+    pts: Vec<Point3>,
+    local: Vec<[usize; 3]>,
+    approximated: usize,
+}
+
+fn triangulate_face(
     ctx: &DecodeContext<'_>,
     work: &WorkBudget,
     raw_one_based: &[u32],
-    vertex_count: usize,
+    positions: &[Point3],
     mirrored: bool,
+    scratch: &mut TriangulateScratch,
     out: &mut Vec<[u32; 3]>,
 ) -> Result<(), MeshError> {
+    let vertex_count = positions.len();
     if !work.charge_by(raw_one_based.len().max(1)) {
         return Err(MeshError::BudgetExceeded);
     }
@@ -658,12 +681,26 @@ fn fan_triangulate(
     }
     let tri_count = ring.len().checked_sub(2).ok_or("ring underflow")?;
     ctx.charge_entities(u64_from_index(tri_count), "admit vwx mesh triangles")?;
-    let Some(&v0) = ring.first() else {
-        return Ok(());
-    };
-    for pair in ring.get(1..).unwrap_or(&[]).windows(2) {
-        let v1 = pair[0];
-        let v2 = pair[1];
+    scratch.pts.clear();
+    scratch.pts.extend(
+        ring.iter()
+            .filter_map(|&idx| positions.get(usize::try_from(idx).ok()?).copied()),
+    );
+    scratch.local.clear();
+    if scratch.pts.len() != ring.len() {
+        return Err("face polygon vertex lookup failed".into());
+    }
+    if !cadmpeg_tessellate::polygon(
+        &scratch.pts,
+        cadmpeg_tessellate::POLYGON_EAR_LIMIT,
+        &mut scratch.local,
+    ) {
+        if let Some(next) = scratch.approximated.checked_add(1) {
+            scratch.approximated = next;
+        }
+    }
+    for [a, b, c] in scratch.local.iter().copied() {
+        let (v0, v1, v2) = (ring[a], ring[b], ring[c]);
         if v0 != v1 && v1 != v2 && v2 != v0 {
             if mirrored {
                 out.push([v0, v2, v1]);
@@ -1350,4 +1387,95 @@ where
     T::Error: std::fmt::Debug,
 {
     T::try_from(format!("vwx:{scope}:{suffix}")).map_err(|e| format!("{e:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{triangulate_face, TriangulateScratch};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
+    use cadmpeg_ir::math::Point3;
+
+    #[test]
+    fn concave_l_shape_face_is_ear_cut_with_correct_area() {
+        let positions = vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(4.0, 0.0, 0.0),
+            Point3::new(4.0, 1.0, 0.0),
+            Point3::new(1.0, 1.0, 0.0),
+            Point3::new(1.0, 4.0, 0.0),
+            Point3::new(0.0, 4.0, 0.0),
+        ];
+        let ring = [2_u32, 3, 4, 5, 6, 1];
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("context");
+        let work = WorkBudget::new(1024);
+        let mut tris = Vec::new();
+        let mut scratch = TriangulateScratch::default();
+        triangulate_face(
+            &ctx,
+            &work,
+            &ring,
+            &positions,
+            false,
+            &mut scratch,
+            &mut tris,
+        )
+        .expect("triangulate");
+        ctx.finish_session().expect("finish");
+        assert_eq!(scratch.approximated, 0);
+        assert_eq!(tris.len(), 4);
+        let mut area = 0.0_f64;
+        for [a, b, c] in tris {
+            let pa = positions[usize::try_from(a).unwrap()];
+            let pb = positions[usize::try_from(b).unwrap()];
+            let pc = positions[usize::try_from(c).unwrap()];
+            let cross = pb.vector_from(pa).cross(pc.vector_from(pa));
+            assert!(cross.z > 0.0, "inverted concave triangle: {cross:?}");
+            area += 0.5 * cross.z;
+        }
+        assert!((area - 7.0).abs() < 1.0e-12, "area={area}");
+    }
+
+    #[test]
+    fn self_crossing_face_keeps_mesh_and_counts_approximation() {
+        let positions = vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(3.0, 2.0, 0.0),
+            Point3::new(0.0, 2.0, 0.0),
+            Point3::new(2.0, 0.0, 0.0),
+            Point3::new(10.0, 0.0, 0.0),
+            Point3::new(11.0, 0.0, 0.0),
+            Point3::new(10.0, 1.0, 0.0),
+        ];
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("context");
+        let work = WorkBudget::new(1024);
+        let mut tris = Vec::new();
+        let mut scratch = TriangulateScratch::default();
+        triangulate_face(
+            &ctx,
+            &work,
+            &[1, 2, 3, 4],
+            &positions,
+            false,
+            &mut scratch,
+            &mut tris,
+        )
+        .expect("bowtie keeps fan triangles");
+        triangulate_face(
+            &ctx,
+            &work,
+            &[5, 6, 7],
+            &positions,
+            false,
+            &mut scratch,
+            &mut tris,
+        )
+        .expect("good triangle kept");
+        ctx.finish_session().expect("finish");
+        assert_eq!(scratch.approximated, 1);
+        assert_eq!(tris.len(), 3);
+    }
 }

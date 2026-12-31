@@ -54,6 +54,7 @@ mod surface_cuts;
 mod surfaces;
 mod sweep_edges;
 mod sweep_paths;
+mod sweep_twists;
 mod thin_cuts;
 mod thread_ends;
 mod wraps;
