@@ -2,6 +2,8 @@
 //! The instance definitions that no instance reference names, as product
 //! definitions that stand at no place.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashSet;
 
 use cadmpeg_check::checkpoint::ModelCheckpoint;
@@ -65,10 +67,10 @@ impl DecodeContext<'_> {
                 Ok(()) => claimed.extend(definition.members.iter().copied()),
                 Err(refusal) => {
                     if let Some(refusal) = refusal {
-                        self.report.phase_warnings.push(format_args!(
-                            "unplaced instance definition {}: {refusal}",
-                            definition.id()
-                        ));
+                        self.report.warn(
+                            format_args!("unplaced instance definition {}", definition.id()),
+                            refusal,
+                        );
                     }
                 }
             }

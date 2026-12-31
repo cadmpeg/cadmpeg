@@ -127,7 +127,7 @@ fn picked_from(
         state.content.as_mut().unwrap().delta.records = records;
         ir.design.evaluations.push(state);
     }
-    let histories = HashMap::from([(
+    let histories = crate::test_support::history::settled_histories([(
         scope.id.clone(),
         "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1".to_owned(),
     )]);

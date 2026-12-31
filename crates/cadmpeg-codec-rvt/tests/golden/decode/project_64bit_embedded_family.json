@@ -1,0 +1,383 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
+      "configurations": [],
+      "contact_sets": [],
+      "containers": [],
+      "evaluations": [],
+      "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
+      "names": [],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [],
+      "sketches": [],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": [],
+      "welds": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [],
+      "coedges": [],
+      "curves": [],
+      "edges": [],
+      "faces": [],
+      "loops": [],
+      "pcurves": [],
+      "points": [],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [],
+      "shells": [],
+      "subds": [],
+      "surfaces": [],
+      "vertices": []
+    },
+    "ir_version": "12",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [
+        {
+          "base_color": {
+            "a": 1.0,
+            "b": 0.5019607843137255,
+            "g": 0.3764705882352941,
+            "r": 0.25098039215686274
+          },
+          "id": "rvt:look:appearance#m-e30",
+          "name": "Concrete",
+          "properties": {},
+          "schema": "RevitMaterial",
+          "textures": []
+        }
+      ],
+      "articulations": [],
+      "assets": [
+        {
+          "content": {
+            "data": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAAAAAAAAAAAAAElFTkSuQmCC",
+            "kind": "embedded"
+          },
+          "id": "rvt:document:asset#preview",
+          "media_type": "image/png",
+          "name": "document preview"
+        }
+      ],
+      "attributes": [
+        {
+          "id": "rvt:param:attribute#m-e0-computed-params",
+          "name": "rvt.computed_not_stored_parameters",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "Area (host/computed)"
+            },
+            {
+              "kind": "string",
+              "value": "Volume (computed)"
+            },
+            {
+              "kind": "string",
+              "value": "Perimeter (computed)"
+            },
+            {
+              "kind": "string",
+              "value": "Length (computed curve/element)"
+            },
+            {
+              "kind": "string",
+              "value": "Elevation at Top"
+            },
+            {
+              "kind": "string",
+              "value": "Elevation at Bottom"
+            },
+            {
+              "kind": "string",
+              "value": "Thickness (compound host aggregate)"
+            },
+            {
+              "kind": "string",
+              "value": "Actual Tread Depth / Riser Height (computed)"
+            },
+            {
+              "kind": "string",
+              "value": "Unconnected Height (when top-constrained to a level)"
+            },
+            {
+              "kind": "string",
+              "value": "Formula-evaluated outputs (only last cached value is stored)"
+            }
+          ]
+        },
+        {
+          "id": "rvt:param:attribute#m-e10-level-elev",
+          "name": "rvt.elevation_mm",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "rvt:level:layer#m-e10"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 3048.0
+            }
+          ]
+        },
+        {
+          "id": "rvt:param:attribute#m-e10-level-story",
+          "name": "rvt.is_building_story",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "rvt:level:layer#m-e10"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "boolean",
+              "value": true
+            }
+          ]
+        }
+      ],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [
+        {
+          "id": "rvt:level:layer#m-e10",
+          "items": [],
+          "name": "Level 1"
+        }
+      ],
+      "product_definitions": [
+        {
+          "bodies": [],
+          "bom_properties": {},
+          "id": "rvt:model:product-definition#root",
+          "instance_bodies": [],
+          "kind": "assembly",
+          "occurrences": [],
+          "storage": {
+            "document": {},
+            "kind": "file"
+          }
+        },
+        {
+          "bodies": [],
+          "bom_properties": {},
+          "id": "rvt:type:product-definition#m-e21",
+          "instance_bodies": [],
+          "kind": "part",
+          "occurrences": [],
+          "source_name": "900x2100",
+          "storage": {
+            "kind": "embedded"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "saved_views": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {
+      "rvt": {
+        "materials": [
+          {
+            "color_rgb": [
+              64,
+              96,
+              128
+            ],
+            "element_id": 30,
+            "id": "rvt:param:attribute#m-e30-mat",
+            "name": "Concrete"
+          }
+        ]
+      }
+    },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "rvt.all_local_changes_saved": "false",
+        "rvt.author": "Autodesk Revit",
+        "rvt.basic_file_info_version": "14",
+        "rvt.build": "20240101_1200(x64)",
+        "rvt.central_reload_version": "1",
+        "rvt.client_app_name": "RevitApplication",
+        "rvt.content_doc_key_count": "0",
+        "rvt.dangling_ref_count": "0",
+        "rvt.dimension_count": "0",
+        "rvt.document_guid": "5062665a-0adc-4989-9c79-ce906cd5b5d7",
+        "rvt.document_increments": "1",
+        "rvt.document_kind": "project",
+        "rvt.elem_table_stride": "52",
+        "rvt.element_count": "4",
+        "rvt.face_count": "0",
+        "rvt.family.configuration_count": "0",
+        "rvt.family.doc_count": "0",
+        "rvt.family.form_count": "0",
+        "rvt.family.parameter_count": "0",
+        "rvt.family_count": "1",
+        "rvt.family_doc_count": "1",
+        "rvt.format_version": "2024",
+        "rvt.global_stream_count": "5",
+        "rvt.grid_count": "0",
+        "rvt.history_episode_count": "1",
+        "rvt.is_single_user_cloud_model": "false",
+        "rvt.level_count": "1",
+        "rvt.locale": "ENU",
+        "rvt.material_count": "1",
+        "rvt.mesh_count": "0",
+        "rvt.model_identity": "00000000-0000-0000-0000-000000000000",
+        "rvt.open_workset_default": "3",
+        "rvt.partition_count": "1",
+        "rvt.preview_height": "16",
+        "rvt.preview_width": "16",
+        "rvt.product": "Revit",
+        "rvt.product_version": "2024",
+        "rvt.project_guid": "04030201-0605-0807-090a-0b0c0d0e0f10",
+        "rvt.project_name": "Synthetic",
+        "rvt.project_number": "001",
+        "rvt.record_err_count": "0",
+        "rvt.record_ok_count": "4",
+        "rvt.record_short_count": "0",
+        "rvt.release_era": "tagged_segments_64",
+        "rvt.revit_lt_or_spark": "false",
+        "rvt.saved_view_count": "0",
+        "rvt.schedule_count": "0",
+        "rvt.schema_class_count": "26",
+        "rvt.sheet_body_count": "0",
+        "rvt.sheet_count": "0",
+        "rvt.solid_body_count": "0",
+        "rvt.tag_count": "0",
+        "rvt.text_note_count": "0",
+        "rvt.title": "Synthetic Building",
+        "rvt.type_count": "1",
+        "rvt.unread_class_count": "0",
+        "rvt.updated": "2023-02-20T08:30:00Z",
+        "rvt.view_count": "0",
+        "rvt.viewport_count": "0",
+        "rvt.wire_body_count": "0",
+        "rvt.worksharing": "Not enabled",
+        "rvt.worksharing_role": "not_enabled"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {
+              "basic_file_info_version": "14",
+              "format_version": "2024"
+            },
+            "dialect": "rvt:project"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-10,
+      "linear": 1e-6
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    },
+    "up_axis": "z"
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {
+            "basic_file_info_version": "14",
+            "format_version": "2024"
+          },
+          "dialect": "rvt:project"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": false,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {},
+      "provenance": {}
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "e1eb53d8c9959f1a5667ab1d2df98926a4211d8f1229a3cb24a5eca4b2d6383a",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

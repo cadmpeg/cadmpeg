@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrusion profile selections resolved through stored boundary loops.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
@@ -116,10 +118,24 @@ pub(crate) fn decode_profile_bodies(
                     let mut bytes = 0_u64;
                     let mut entities = 1_u64;
                     for wire in &body.wires {
-                        entities += 1 + u64_from_index(wire.edges.len());
+                        let edge_entities = u64_from_index(wire.edges.len());
+                        entities = entities
+                            .checked_add(1)
+                            .and_then(|total| total.checked_add(edge_entities))
+                            .ok_or_else(|| {
+                                CodecError::malformed(
+                                    "Inventor profile wire entity count overflows",
+                                )
+                            })?;
                         for edge in &wire.edges {
                             if let Some(spline) = &edge.spline {
-                                bytes += spline_bytes(&spline.0);
+                                bytes = bytes.checked_add(spline_bytes(&spline.0)?).ok_or_else(
+                                    || {
+                                        CodecError::malformed(
+                                            "Inventor profile spline byte count overflows",
+                                        )
+                                    },
+                                )?;
                             }
                         }
                     }
@@ -133,8 +149,14 @@ pub(crate) fn decode_profile_bodies(
                 }
                 Ok(Err(limit)) => limit,
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(_) => {
-                    decoded.undecoded += 1;
+                Err(error) => {
+                    decoded.undecoded = decoded.undecoded.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("Inventor undecoded profile body count overflows")
+                    })?;
+                    decoded.bounded.push(
+                        crate::loss::InventorLossCode::FeatureProfileBodyUndecoded
+                            .note(format!("PmDc profile body {token}:{ordinal}: {error}")),
+                    );
                     continue;
                 }
             };
@@ -186,12 +208,15 @@ fn decode_profile_body(
     }))
 }
 
-fn spline_bytes(curve: &NurbsCurve) -> u64 {
+fn spline_bytes(curve: &NurbsCurve) -> Result<u64, CodecError> {
     let poles = match curve.pole_rows() {
         NurbsPoles3::Polynomial { points } => std::mem::size_of_val(points.as_slice()),
         NurbsPoles3::Rational { points } => std::mem::size_of_val(points.as_slice()),
     };
-    u64_from_index(poles + std::mem::size_of_val(curve.knots().as_slice()))
+    let total = poles
+        .checked_add(std::mem::size_of_val(curve.knots().as_slice()))
+        .ok_or_else(|| CodecError::malformed("Inventor profile spline byte size overflows"))?;
+    Ok(u64_from_index(total))
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -280,7 +305,10 @@ fn profile_wires(
         {
             Some(members) => members,
             None => {
-                incomplete.missing_coedges += 1;
+                incomplete.missing_coedges =
+                    incomplete.missing_coedges.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("Inventor missing profile coedge count overflows")
+                    })?;
                 Vec::new()
             }
         };
@@ -296,7 +324,10 @@ fn profile_wires(
                     *vertices.get(edge.end()?.as_str())?,
                 ))
             }) else {
-                incomplete.missing_vertices += 1;
+                incomplete.missing_vertices =
+                    incomplete.missing_vertices.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("Inventor missing profile vertex count overflows")
+                    })?;
                 wire_edges.clear();
                 break;
             };
@@ -329,7 +360,7 @@ fn profile_wires(
                     Some((nurbs, interval.endpoints()))
                 })
                 .map(|(nurbs, interval)| {
-                    ctx.retain_bytes(spline_bytes(nurbs), "copy Inventor profile spline")?;
+                    ctx.retain_bytes(spline_bytes(nurbs)?, "copy Inventor profile spline")?;
                     Ok::<_, CodecError>(Box::new((nurbs.clone(), interval)))
                 })
                 .transpose()?;
@@ -508,12 +539,14 @@ impl<'a> ProfileIndex<'a> {
                         .unwrap_or(associative_id)
                         .max(associative_id);
                     for (curve, offset) in definition.into_iter().zip(offsets) {
+                        let Some(target_id) = base_id
+                            .checked_add(BLOCK_CURVE_FIRST_ID_OFFSET)
+                            .and_then(|id| id.checked_add(i64::from(offset)))
+                        else {
+                            continue;
+                        };
                         name(
-                            (
-                                token,
-                                sketch,
-                                base_id + BLOCK_CURVE_FIRST_ID_OFFSET + i64::from(offset),
-                            ),
+                            (token, sketch, target_id),
                             crate::sketch::block_curve_id(entity, curve)
                                 .map(|id| id.as_str().to_owned()),
                         );
@@ -820,8 +853,9 @@ impl<'a> ProfileIndex<'a> {
             }) {
                 Some(index) => index,
                 None => {
+                    let index = table.len();
                     table.push(chain(&curves)?);
-                    table.len() - 1
+                    index
                 }
             };
             ring_loops.push(index);
@@ -1087,7 +1121,7 @@ fn inner_rings(nesting: &Nesting, marks: &[RingMark]) -> Vec<bool> {
                 .iter()
                 .filter(|other| marks[**other].selection == mark.selection)
                 .count();
-            mark.inner || around % 2 == 1
+            mark.inner || (around & 1) == 1
         })
         .collect()
 }
@@ -1163,8 +1197,10 @@ impl<'a> Piece<'a> {
                 let tolerance = EPS_PROFILE_WIRE_POINT_MM / radius.get();
                 let angle = |point: Point2| {
                     on_circle(point, center, radius)?;
-                    let offset = ((point.v - center.v).atan2(point.u - center.u) - start_angle)
-                        .rem_euclid(TAU);
+                    let offset = f64::rem_euclid(
+                        (point.v - center.v).atan2(point.u - center.u) - start_angle,
+                        TAU,
+                    );
                     let offset = if offset > TAU - tolerance {
                         0.0
                     } else {
@@ -1195,14 +1231,14 @@ impl<'a> Piece<'a> {
                     let middle = frame.uv(edge.middle?)?;
                     on_circle(middle, center, radius)?;
                     let (first, last) = (at(start), at(end));
-                    let ccw = |from: f64, to: f64| (to - from).rem_euclid(TAU);
+                    let ccw = |from: f64, to: f64| f64::rem_euclid(to - from, TAU);
                     let from = if ccw(first, at(middle)) < ccw(first, last) {
                         first
                     } else {
                         last
                     };
                     let to = if from == first { last } else { first };
-                    let from = from.rem_euclid(TAU);
+                    let from = f64::rem_euclid(from, TAU);
                     let span = ccw(from, to);
                     (span > tolerance).then_some(())?;
                     ([from, from + span], false)

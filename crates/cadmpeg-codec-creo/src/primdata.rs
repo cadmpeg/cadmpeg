@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed geometry arrays from expanded `SolidPrimdata` sections.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::{psb, scalar};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::FiniteVector;
@@ -223,9 +225,8 @@ fn triangle_strip(
 ) -> Result<Option<PrimitiveTriangleStrip>, TriangleStripError> {
     const ACCUM: &[u8] = b"\xe0\x01p_accum_set_size\0";
     let strip_lengths = || {
-        let opener = cadmpeg_core::bytes::find(record, ACCUM)? + ACCUM.len();
-        (record.get(opener) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-        let (count, start) = psb::compact_int(record, opener + 1)?;
+        let opener = cadmpeg_core::bytes::find(record, ACCUM)?.checked_add(ACCUM.len())?;
+        let (count, start) = psb::array_count_at(record, opener)?;
         let mut cursor = psb::Cursor::at(record, start);
         let mut previous = 0;
         (0..count)
@@ -252,7 +253,9 @@ pub(crate) fn triangle_strips(data: &[u8]) -> PrimitiveTriangleStripScan {
     const RECORD: &[u8] = b"value(prim_tristripsetwithatt)\0";
     let mut scan = PrimitiveTriangleStripScan::default();
     for offset in cadmpeg_core::bytes::find_iter(data, RECORD) {
-        let end = cadmpeg_core::bytes::find_from(data, b"\xe0\x00value(", offset + RECORD.len())
+        let end = offset
+            .checked_add(RECORD.len())
+            .and_then(|start| cadmpeg_core::bytes::find_from(data, b"\xe0\x00value(", start))
             .unwrap_or(data.len());
         match triangle_strip(&data[offset..end], offset) {
             Ok(strip) => scan.strips.extend(strip),
@@ -281,29 +284,47 @@ pub(crate) fn scalar_arrays(data: &[u8]) -> Vec<PrimitiveScalarArray> {
     let mut arrays = Vec::new();
     for field in FIELDS {
         let name = field.as_str().as_bytes();
-        let marker_len = name.len() + 3;
+        let Some(marker_len) = name.len().checked_add(3) else {
+            continue;
+        };
+        let Some(last) = marker_len.checked_sub(1) else {
+            continue;
+        };
         let mut marker = [0u8; 40];
-        marker[0] = psb::token::NAMED_RECORD;
-        marker[1] = 0x06;
-        marker[2..2 + name.len()].copy_from_slice(name);
-        marker[marker_len - 1] = 0;
-        for offset in cadmpeg_core::bytes::find_iter(data, &marker[..marker_len]) {
-            let opener = offset + marker_len;
-            if data.get(opener) != Some(&psb::token::ARRAY_OPEN) {
-                continue;
-            }
-            let Some((count, start)) = psb::compact_int(data, opener + 1) else {
+        let Some(marker_slice) = marker.get_mut(..marker_len) else {
+            continue;
+        };
+        if cadmpeg_core::bytes::overwrite(marker_slice, 2, name).is_err() {
+            continue;
+        }
+        marker_slice[0] = psb::token::NAMED_RECORD;
+        marker_slice[1] = 0x06;
+        let Some(last_dst) = marker_slice.get_mut(last) else {
+            continue;
+        };
+        *last_dst = 0;
+        for offset in cadmpeg_core::bytes::find_iter(data, marker_slice) {
+            let Some(opener) = offset.checked_add(marker_len) else {
                 continue;
             };
-            let Some(capacity) =
-                cadmpeg_core::decode::bounded_len(u64::from(count), 1, data.len() - start)
+            let Some((count, start)) = psb::array_count_at(data, opener) else {
+                continue;
+            };
+            let Some(remaining) = data.len().checked_sub(start) else {
+                continue;
+            };
+            let Some(capacity) = cadmpeg_core::decode::bounded_len(u64::from(count), 1, remaining)
             else {
                 continue;
             };
             let mut values = Vec::new();
             let mut cursor = psb::Cursor::at(data, start);
             while values.len() < capacity {
-                if capacity - values.len() >= 3 && cursor.take_slice_if(&[0x00, 0x28, 0x00]) {
+                if capacity
+                    .checked_sub(values.len())
+                    .is_some_and(|left| left >= 3)
+                    && cursor.take_slice_if(&[0x00, 0x28, 0x00])
+                {
                     values.extend([FiniteReal::ZERO, FiniteReal::ONE, FiniteReal::ZERO]);
                     continue;
                 }
@@ -330,7 +351,7 @@ pub(crate) fn scalar_arrays(data: &[u8]) -> Vec<PrimitiveScalarArray> {
 
 fn primitive_scalar(data: &[u8], offset: usize) -> Option<(f64, usize)> {
     match data.get(offset..)? {
-        [0x00, ..] => Some((0.0, offset + 1)),
+        [0x00, ..] => Some((0.0, offset.checked_add(1)?)),
         [head @ (0x36..=0x3d | 0x46..=0x4d), b1, b2, b3, ..] => {
             let ieee_high = if *head >= 0x46 {
                 head.checked_sub(7)?
@@ -340,7 +361,7 @@ fn primitive_scalar(data: &[u8], offset: usize) -> Option<(f64, usize)> {
             // Compact exponent byte is remapped into the IEEE high byte; the
             // four-byte argument is assembled, not a contiguous in-order window.
             let value = f64::from(scalar::be_f32([ieee_high, *b1, *b2, *b3]));
-            Some((value, offset + 4))
+            Some((value, offset.checked_add(4)?))
         }
         _ => None,
     }

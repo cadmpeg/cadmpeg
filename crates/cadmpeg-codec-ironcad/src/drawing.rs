@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `IronCAD` 2D drawing (`.icd`) container inspection and metadata decode.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::compound::ledger::StreamLedger;
@@ -209,14 +211,7 @@ pub(crate) fn decode(
 }
 
 fn drawing_units(payload: &[u8], losses: &mut Vec<LossNote>) -> Option<UnitSystem> {
-    let parsed = units::scene_units(payload);
-    if parsed.units.is_none()
-        && parsed.conflicts.is_empty()
-        && parsed.unrecognized.len() == 1
-        && parsed.unrecognized[0].contains("holds no unit entry")
-    {
-        return None;
-    }
+    let parsed = units::scene_units(payload)?;
     for note in parsed.unrecognized {
         losses.push(IronCadLossCode::UnitsUnrecognized.note(format!("`{DOCUMENT_DATA}`: {note}")));
     }
@@ -321,7 +316,7 @@ fn collect_ascii_runs(bytes: &[u8], out: &mut Vec<String>) {
                 start = Some(idx);
             }
         } else if let Some(begin) = start.take() {
-            if idx - begin >= 4 {
+            if idx.checked_sub(begin).is_some_and(|len| len >= 4) {
                 if let Ok(text) = std::str::from_utf8(&bytes[begin..idx]) {
                     out.push(text.to_owned());
                 }
@@ -329,7 +324,7 @@ fn collect_ascii_runs(bytes: &[u8], out: &mut Vec<String>) {
         }
     }
     if let Some(begin) = start {
-        if bytes.len() - begin >= 4 {
+        if bytes.len().checked_sub(begin).is_some_and(|len| len >= 4) {
             if let Ok(text) = std::str::from_utf8(&bytes[begin..]) {
                 out.push(text.to_owned());
             }
@@ -342,7 +337,10 @@ fn collect_utf16le_runs(bytes: &[u8], out: &mut Vec<String>) {
         let mut current = String::new();
         let mut at = phase;
         while let Some(unit) = View::u16_le_at(bytes, at) {
-            at += 2;
+            let Some(next) = at.checked_add(2) else {
+                break;
+            };
+            at = next;
             if (0x0020..=0x007e).contains(&unit) {
                 if let Some(ch) = char::from_u32(u32::from(unit)) {
                     current.push(ch);
@@ -361,10 +359,14 @@ fn collect_utf16le_runs(bytes: &[u8], out: &mut Vec<String>) {
 
 fn extract_ics_references(text: &str, scan: &mut DrawingScan) {
     let lower = text.to_ascii_lowercase();
-    let mut search = 0;
+    let mut search = 0_usize;
     while let Some(pos) = lower[search..].find(".ics") {
-        let ext_start = search + pos;
-        let ext_end = ext_start + 4;
+        let Some(ext_start) = search.checked_add(pos) else {
+            break;
+        };
+        let Some(ext_end) = ext_start.checked_add(4) else {
+            break;
+        };
         let boundary_ok = text
             .as_bytes()
             .get(ext_end)
@@ -378,7 +380,7 @@ fn extract_ics_references(text: &str, scan: &mut DrawingScan) {
                         '"' | '\'' | '<' | '>' | '|' | ';' | ',' | '?' | '*' | '\t'
                     )
                 })
-                .map_or(0, |idx| idx + 1);
+                .map_or(0, |idx| idx.checked_add(1).unwrap_or(prefix.len()));
             let candidate = text[start..ext_end].trim();
             let candidate = trim_leading_label(candidate);
             if is_plausible_ics_path(candidate) {
@@ -403,7 +405,12 @@ fn is_plausible_ics_path(candidate: &str) -> bool {
     if candidate.len() <= 4 || candidate.len() > 512 {
         return false;
     }
-    let stem = &candidate[..candidate.len() - 4];
+    let Some(stem_end) = candidate.len().checked_sub(4) else {
+        return false;
+    };
+    let Some(stem) = candidate.get(..stem_end) else {
+        return false;
+    };
     let last_segment = path_basename(stem);
     !last_segment.is_empty() && last_segment.bytes().any(|b| b.is_ascii_alphanumeric())
 }
@@ -542,8 +549,11 @@ fn emit_drawings(
         drawing.name = Some(name.clone());
         drawing.unstated = Some(Unstated::Members);
         ir.model.drawings.push(drawing);
+        let number = idx
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("drawing sheet index overflow".to_owned()))?;
         sheet_refs.push(SetSheet {
-            number: NonBlankString::new((idx + 1).to_string()),
+            number: NonBlankString::new(number.to_string()),
             ..SetSheet::new(id)
         });
     }
@@ -690,14 +700,13 @@ fn path_basename(path: &str) -> &str {
 }
 
 fn format_named_list(items: &[String]) -> String {
-    if items.len() <= NAMED_LIST_LIMIT {
-        items.join(", ")
-    } else {
+    if let Some(more) = items.len().checked_sub(NAMED_LIST_LIMIT).filter(|&n| n > 0) {
         format!(
-            "{}, ... (+{} more)",
-            items[..NAMED_LIST_LIMIT].join(", "),
-            items.len() - NAMED_LIST_LIMIT
+            "{}, ... (+{more} more)",
+            items[..NAMED_LIST_LIMIT].join(", ")
         )
+    } else {
+        items.join(", ")
     }
 }
 

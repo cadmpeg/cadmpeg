@@ -3,6 +3,8 @@
 //! (`moCoordSys_c`, `moCoordSysRef_w`, `moCompCoordSys_c`), row dimensions
 //! (`moAllRangeDim_c`), and skipped instance items (`moTablePatternItemId_c`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::frame::frame;
 use super::super::sketch::three_sentinel_head_at;
 use super::{feature, objat, PATTERN_INSTANCE_LIMIT, UCS};
@@ -90,8 +92,11 @@ pub(crate) fn compcoordsys(r: &mut Reader<'_>) -> Res<V> {
     if !three_sentinel_head_at(r, r.p) {
         return Err(bad(format!("compcoordsys handle block at +{}", r.p)));
     }
-    let version = r.pu32(r.p + sentinel_box::VERSION)?;
-    r.p += sentinel_box::BOX;
+    let version_at =
+        r.p.checked_add(sentinel_box::VERSION)
+            .ok_or_else(|| bad("compcoordsys handle version"))?;
+    let version = r.pu32(version_at)?;
+    r.skip(sentinel_box::BOX);
     r.expect_bytes(&[0xff; 4], "compcoordsys handle -1")?;
     let transform = frame(r, "coordinate system component frame")?;
     r.expect_bytes(&[0], "compcoordsys closing zero")?;
@@ -247,7 +252,7 @@ pub(super) fn table_pattern_fields(
         let (Some(x), Some(y)) = (row_cell_length(x_entry), row_cell_length(y_entry)) else {
             return Err(bad("table pattern row coordinate parameters"));
         };
-        if reader.parameters.len() != param_from + 2 {
+        if reader.parameters.len().checked_sub(param_from) != Some(2) {
             return Err(bad("table pattern row coordinate parameters"));
         }
         points.push([x, y]);

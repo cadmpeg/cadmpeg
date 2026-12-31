@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ISO 23952 QIF document decode and CADIR v11 lowering.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,12 +24,24 @@ use crate::container::{self, insert_attribute, MAX_QIF_XML_BYTES};
 use crate::dialect;
 use crate::ids;
 use crate::loss::QifLossCode;
+use crate::model::{
+    QifCharacteristicRecord, QifDatumRecord, QifDocumentRecord, QifFeatureRecord, QifPlanRecord,
+    QifProductMetaRecord, QifResourceRecord, QifResultsRecord, QifRuleRecord, QifStatisticsRecord,
+    ARENA_CHARACTERISTICS, ARENA_DATUMS, ARENA_DOCUMENTS, ARENA_FEATURES, ARENA_PLANS,
+    ARENA_PRODUCT_META, ARENA_RESOURCES, ARENA_RESULTS, ARENA_RULES, ARENA_STATISTICS,
+};
+use crate::validate::{validate_offline, OfflineSchemaCatalog};
 use crate::xml::{
     self, ComponentTarget, QifDocument, QifPointCloud, QifProduct, QifSurfaceMesh, RawTransform,
     RootProductRef,
 };
+use cadmpeg_ir::native::NativeToken;
 
-pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+pub(crate) fn decode(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    root: View<'_>,
+) -> Result<Decoded, CodecError> {
     let view = container::open(root)?;
     let bytes = view.window();
     let mut losses = Vec::new();
@@ -135,14 +148,15 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     record_document_attributes(&doc, mm_per_unit, &mut attributes);
 
     let mut ir = CadIr::empty();
-    lower_model(
+    let (brep_result, pmi_result) = lower_model(
         &doc,
         mm_per_unit,
         unit_system.as_ref(),
         &mut ir,
         &mut losses,
     );
-    emit_pending_losses(&doc, &mut losses);
+    store_native_exchange(ctx, token, &doc, &mut ir, &mut losses)?;
+    emit_pending_losses(&doc, &brep_result, &pmi_result, &mut losses);
 
     ir.source = Some(SourceMeta::classified(layers, attributes));
     ir.finalize();
@@ -159,10 +173,147 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     })
 }
 
+fn store_native_exchange(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    doc: &QifDocument,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let exchange = &doc.exchange;
+    let ns = ir.native.own_mut(token);
+
+    let set_err = |arena: &str, err: cadmpeg_ir::native::NativeConvertError| {
+        CodecError::malformed(format!(
+            "failed to record QIF native arena `{arena}`: {err}"
+        ))
+    };
+
+    ns.set_arena(
+        ctx,
+        ARENA_DOCUMENTS,
+        &[QifDocumentRecord::from_context(exchange.context.clone())],
+    )
+    .map_err(|e| set_err(ARENA_DOCUMENTS, e))?;
+
+    if !exchange.product_meta.nodes.is_empty()
+        || !exchange.product_meta.components.is_empty()
+        || !exchange.product_meta.assembly_paths.is_empty()
+    {
+        ns.set_arena(
+            ctx,
+            ARENA_PRODUCT_META,
+            &[QifProductMetaRecord::new(exchange.product_meta.clone())],
+        )
+        .map_err(|e| set_err(ARENA_PRODUCT_META, e))?;
+    }
+
+    if !exchange.datums.definitions.is_empty()
+        || !exchange.datums.targets.is_empty()
+        || !exchange.datums.reference_frames.is_empty()
+    {
+        ns.set_arena(
+            ctx,
+            ARENA_DATUMS,
+            &[QifDatumRecord::new(exchange.datums.clone())],
+        )
+        .map_err(|e| set_err(ARENA_DATUMS, e))?;
+    }
+
+    if !exchange.features.definitions.is_empty()
+        || !exchange.features.nominals.is_empty()
+        || !exchange.features.items.is_empty()
+    {
+        ns.set_arena(
+            ctx,
+            ARENA_FEATURES,
+            &[QifFeatureRecord::new(exchange.features.clone())],
+        )
+        .map_err(|e| set_err(ARENA_FEATURES, e))?;
+    }
+
+    if !exchange.characteristics.definitions.is_empty()
+        || !exchange.characteristics.nominals.is_empty()
+        || !exchange.characteristics.items.is_empty()
+    {
+        ns.set_arena(
+            ctx,
+            ARENA_CHARACTERISTICS,
+            &[QifCharacteristicRecord::new(
+                exchange.characteristics.clone(),
+            )],
+        )
+        .map_err(|e| set_err(ARENA_CHARACTERISTICS, e))?;
+    }
+
+    if !exchange.resources.devices.is_empty()
+        || !exchange.resources.fixtures.is_empty()
+        || !exchange.resources.sensors.is_empty()
+        || !exchange.resources.rooms.is_empty()
+    {
+        ns.set_arena(
+            ctx,
+            ARENA_RESOURCES,
+            &[QifResourceRecord::new(exchange.resources.clone())],
+        )
+        .map_err(|e| set_err(ARENA_RESOURCES, e))?;
+    }
+
+    if !exchange.rules.plan_creation_rules.is_empty() || !exchange.rules.refinement_rules.is_empty()
+    {
+        ns.set_arena(
+            ctx,
+            ARENA_RULES,
+            &[QifRuleRecord::new(exchange.rules.clone())],
+        )
+        .map_err(|e| set_err(ARENA_RULES, e))?;
+    }
+
+    if !exchange.plans.is_empty() {
+        let records: Vec<QifPlanRecord> = exchange
+            .plans
+            .iter()
+            .cloned()
+            .map(QifPlanRecord::new)
+            .collect();
+        ns.set_arena(ctx, ARENA_PLANS, &records)
+            .map_err(|e| set_err(ARENA_PLANS, e))?;
+    }
+
+    if !exchange.results.is_empty() {
+        let records: Vec<QifResultsRecord> = exchange
+            .results
+            .iter()
+            .cloned()
+            .map(QifResultsRecord::new)
+            .collect();
+        ns.set_arena(ctx, ARENA_RESULTS, &records)
+            .map_err(|e| set_err(ARENA_RESULTS, e))?;
+    }
+
+    if !exchange.statistics.is_empty() {
+        let records: Vec<QifStatisticsRecord> = exchange
+            .statistics
+            .iter()
+            .cloned()
+            .map(QifStatisticsRecord::new)
+            .collect();
+        ns.set_arena(ctx, ARENA_STATISTICS, &records)
+            .map_err(|e| set_err(ARENA_STATISTICS, e))?;
+    }
+
+    let report = validate_offline(exchange, &OfflineSchemaCatalog::default_qif3());
+    for diag in &report.diagnostics {
+        losses.push(diag.to_loss_note());
+    }
+    Ok(())
+}
+
 fn resolve_units(doc: &QifDocument, losses: &mut Vec<LossNote>) -> (f64, Option<UnitSystem>) {
     let has_spatial = !doc.product.surface_meshes.is_empty()
         || !doc.product.point_clouds.is_empty()
         || !doc.product.transforms.is_empty()
+        || !doc.exact_brep.is_empty()
         || doc
             .product
             .components
@@ -205,13 +356,26 @@ fn lower_model(
     unit_system: Option<&UnitSystem>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
+) -> (
+    crate::brep_lower::BrepLowerResult,
+    crate::pmi_lower::PmiLowerResult,
 ) {
     let product = &doc.product;
     let has_products = !product.parts.is_empty() || !product.assemblies.is_empty();
     let has_meshes = !product.surface_meshes.is_empty() || !product.face_meshes.is_empty();
     let has_clouds = !product.point_clouds.is_empty();
-    if !has_products && !has_meshes && !has_clouds {
-        return;
+    let has_exact_brep = !doc.exact_brep.is_empty();
+    let has_views = !product.saved_views.is_empty();
+    if !has_products && !has_meshes && !has_clouds && !has_exact_brep && !has_views {
+        let pmi_result = crate::pmi_lower::lower_pmi(
+            &doc.exchange,
+            &doc.pmi_extras,
+            &crate::brep_lower::QifTopologyMap::default(),
+            mm_per_unit,
+            doc.units.angular_rad_per_unit,
+            ir,
+        );
+        return (crate::brep_lower::BrepLowerResult::default(), pmi_result);
     }
 
     // Build lookup maps for QIF Parts and Assemblies.
@@ -447,7 +611,7 @@ fn lower_model(
     let point_cloud_owner = build_point_cloud_owner_map(product, &internal_def_ids);
 
     // Lower SurfaceMesh and FaceMesh tessellations.
-    lower_meshes(
+    let (emitted_surface_meshes, emitted_face_meshes) = lower_meshes(
         product,
         mm_per_unit,
         &root_def_id,
@@ -466,10 +630,70 @@ fn lower_model(
         losses,
     );
 
+    // Lower exact B-rep geometry & topology.
+    let part_body_ids: Vec<(u64, Vec<u64>)> = product
+        .parts
+        .iter()
+        .map(|p| (p.id, p.body_ids.clone()))
+        .collect();
+    let assembly_body_ids: Vec<(u64, Vec<u64>)> = product
+        .assemblies
+        .iter()
+        .map(|a| (a.id, a.body_ids.clone()))
+        .collect();
+    let body_owners = crate::brep_lower::BodyOwners {
+        part_body_ids: &part_body_ids,
+        assembly_body_ids: &assembly_body_ids,
+        root_def_id: &root_def_id,
+    };
+    let brep_result = crate::brep_lower::lower_exact_brep(
+        &doc.exact_brep,
+        mm_per_unit,
+        doc.units.angular_rad_per_unit,
+        &body_owners,
+        &mut defs_by_id,
+        ir,
+    );
+
+    // Lower semantic PMI/GD&T bound to lowered B-rep topology IDs.
+    let pmi_result = crate::pmi_lower::lower_pmi(
+        &doc.exchange,
+        &doc.pmi_extras,
+        &brep_result.map,
+        mm_per_unit,
+        doc.units.angular_rad_per_unit,
+        ir,
+    );
+
+    // Lower deduplicated color/transparency appearances.
+    let emitted_occurrences: BTreeSet<cadmpeg_ir::ids::OccurrenceId> =
+        occurrences.iter().map(|o| o.id.clone()).collect();
+    crate::appearances::lower_appearances(
+        &product.appearances,
+        &crate::appearances::AppearanceLowerCtx {
+            topo_map: &brep_result.map,
+            emitted_surface_meshes: &emitted_surface_meshes,
+            emitted_face_meshes: &emitted_face_meshes,
+            defs_by_id: &defs_by_id,
+            emitted_occurrences: &emitted_occurrences,
+        },
+        ir,
+    );
+
+    // Lower `<ViewSet>` saved views.
+    crate::views::lower_saved_views(
+        &product.saved_views,
+        mm_per_unit,
+        doc.units.angular_rad_per_unit,
+        ir,
+    );
+
     ir.model
         .product_definitions
         .extend(defs_by_id.into_values());
     ir.model.occurrences.extend(occurrences);
+
+    (brep_result, pmi_result)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -806,19 +1030,41 @@ fn lower_meshes(
     surface_owner: &BTreeMap<u64, ProductDefinitionId>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) {
+) -> (BTreeSet<u64>, BTreeSet<u64>) {
     let surface_by_id: BTreeMap<u64, &QifSurfaceMesh> = product
         .surface_meshes
         .iter()
         .map(|mesh| (mesh.id, mesh))
         .collect();
     let mut consumed_surface_ids: BTreeSet<u64> = BTreeSet::new();
+    let mut emitted_surface_meshes: BTreeSet<u64> = BTreeSet::new();
+    let mut emitted_face_meshes: BTreeSet<u64> = BTreeSet::new();
 
     for mesh in &product.surface_meshes {
         if mesh.has_binary_vertices || mesh.has_binary_triangles {
+            let detail = if mesh.binary_pending_reasons.is_empty() {
+                "stores binary vertex/triangle arrays that are not decoded".to_owned()
+            } else {
+                mesh.binary_pending_reasons.join("; ")
+            };
+            losses.push(
+                QifLossCode::BinaryMeshPending
+                    .note(format!("QIF SurfaceMesh id={} {detail}", mesh.id)),
+            );
+            continue;
+        }
+        if !mesh.binary_pending_reasons.is_empty() {
             losses.push(QifLossCode::BinaryMeshPending.note(format!(
-                "QIF SurfaceMesh id={} stores binary vertex/triangle arrays that are not decoded",
-                mesh.id
+                "QIF SurfaceMesh id={} {}",
+                mesh.id,
+                mesh.binary_pending_reasons.join("; ")
+            )));
+        }
+        if !mesh.binary_invalid_reasons.is_empty() {
+            losses.push(QifLossCode::MeshInvalid.note(format!(
+                "QIF SurfaceMesh id={} {}",
+                mesh.id,
+                mesh.binary_invalid_reasons.join("; ")
             )));
             continue;
         }
@@ -846,15 +1092,29 @@ fn lower_meshes(
             losses,
         ) {
             consumed_surface_ids.insert(mesh.id);
+            emitted_surface_meshes.insert(mesh.id);
             ir.model.tessellations.push(tess);
         }
     }
 
     for face_mesh in &product.face_meshes {
         if face_mesh.has_binary_triangles {
-            losses.push(QifLossCode::BinaryMeshPending.note(format!(
-                "QIF FaceMesh id={} stores binary triangle arrays that are not decoded",
-                face_mesh.id
+            let detail = if face_mesh.binary_pending_reasons.is_empty() {
+                "stores binary triangle arrays that are not decoded".to_owned()
+            } else {
+                face_mesh.binary_pending_reasons.join("; ")
+            };
+            losses.push(
+                QifLossCode::BinaryMeshPending
+                    .note(format!("QIF FaceMesh id={} {detail}", face_mesh.id)),
+            );
+            continue;
+        }
+        if !face_mesh.binary_invalid_reasons.is_empty() {
+            losses.push(QifLossCode::MeshInvalid.note(format!(
+                "QIF FaceMesh id={} {}",
+                face_mesh.id,
+                face_mesh.binary_invalid_reasons.join("; ")
             )));
             continue;
         }
@@ -905,9 +1165,12 @@ fn lower_meshes(
             },
             losses,
         ) {
+            emitted_face_meshes.insert(face_mesh.id);
             ir.model.tessellations.push(tess);
         }
     }
+
+    (emitted_surface_meshes, emitted_face_meshes)
 }
 
 struct MeshBuildInput<'a> {
@@ -1426,16 +1689,33 @@ fn format_count_map(map: &BTreeMap<String, u64>) -> String {
         .join(",")
 }
 
-fn emit_pending_losses(doc: &QifDocument, losses: &mut Vec<LossNote>) {
+fn emit_pending_losses(
+    doc: &QifDocument,
+    brep_result: &crate::brep_lower::BrepLowerResult,
+    pmi_result: &crate::pmi_lower::PmiLowerResult,
+    losses: &mut Vec<LossNote>,
+) {
     let p = &doc.product;
-    let has_exact_brep = p.surface_exact_count > 0
+    let has_exact_brep_inventory = p.surface_exact_count > 0
         || p.curve12_count > 0
         || p.curve13_count > 0
         || p.face_count > 0
         || p.edge_count > 0
         || p.vertex_count > 0
         || (p.body_count > 0 && p.surface_mesh_count == 0 && p.face_mesh_count == 0);
-    if has_exact_brep {
+    if !brep_result.unlowered_reasons.is_empty() {
+        let preview = brep_result
+            .unlowered_reasons
+            .iter()
+            .take(4)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("; ");
+        losses.push(QifLossCode::BrepDecodePending.note(format!(
+            "QIF exact B-rep contains {} unlowered element(s): {preview}",
+            brep_result.unlowered_reasons.len()
+        )));
+    } else if has_exact_brep_inventory && doc.exact_brep.is_empty() {
         losses.push(QifLossCode::BrepDecodePending.note(format!(
             "QIF exact B-rep geometry and topology ({} body(ies), {} face(s), {} exact surface(s), {} curve(s)) are not decoded into neutral B-rep",
             p.body_count,
@@ -1445,22 +1725,17 @@ fn emit_pending_losses(doc: &QifDocument, losses: &mut Vec<LossNote>) {
         )));
     }
 
-    let pmi = &doc.pmi;
-    let has_pmi = pmi.datum_definition_count > 0
-        || pmi.datum_reference_frame_count > 0
-        || pmi.feature_definition_count > 0
-        || pmi.feature_nominal_count > 0
-        || pmi.feature_item_count > 0
-        || pmi.characteristic_definition_count > 0
-        || pmi.characteristic_nominal_count > 0
-        || pmi.characteristic_item_count > 0;
-    if has_pmi {
+    if !pmi_result.unlowered_reasons.is_empty() {
+        let preview = pmi_result
+            .unlowered_reasons
+            .iter()
+            .take(4)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("; ");
         losses.push(QifLossCode::PmiDecodePending.note(format!(
-            "QIF PMI/GD&T records ({} datum(s), {} DRF(s), {} feature item(s), {} characteristic item(s)) are not lowered into neutral PMI annotations",
-            pmi.datum_definition_count,
-            pmi.datum_reference_frame_count,
-            pmi.feature_item_count,
-            pmi.characteristic_item_count
+            "QIF PMI/GD&T contains {} unlowered record(s): {preview}",
+            pmi_result.unlowered_reasons.len()
         )));
     }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Named WAVE cache prefix and exact bounded payload with an unassigned tail.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
@@ -43,15 +44,12 @@ pub(crate) struct LinkedFacePayload(
     #[serde(deserialize_with = "deserialize_payload")] NativeBytes<Vec<u8>>,
 );
 
-fn deserialize_payload<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<NativeBytes<Vec<u8>>, D::Error> {
-    super::operation_core::deserialize_validated_bytes(d, |bytes| {
-        read(bytes)
-            .map(|_| ())
-            .ok_or("linked_face_payload: invalid named cache prefix in bounded payload")
-    })
-}
+cadmpeg_core::validated_field!(
+    deserialize_payload,
+    NativeBytes<Vec<u8>> => NativeBytes<Vec<u8>>,
+    |bytes: NativeBytes<Vec<u8>>| read(&bytes).is_some().then_some(bytes),
+    "linked_face_payload: invalid named cache prefix in bounded payload"
+);
 impl LinkedFacePayload {
     pub(crate) fn as_bytes(&self) -> &[u8] {
         &self.0
@@ -137,8 +135,9 @@ pub(crate) fn payload_for_decode(
         .into_iter()
         .zip(CLASSES)
         .all(|(index, expected)| {
-            classes
-                .get(usize::from(index) - 1)
+            usize::from(index)
+                .checked_sub(1)
+                .and_then(|idx| classes.get(idx))
                 .is_some_and(|class| class.name == expected)
         })
     {

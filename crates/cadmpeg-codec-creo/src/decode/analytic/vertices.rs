@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Line/conic intersections and solved topological vertices.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::vecmath::points_agree_within;
 use crate::vecmath::unit_length;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -387,18 +389,20 @@ fn incident_analytic_vertex_domain(
     curves: &[&CurveGeometry],
 ) -> Result<Vec<[f64; 3]>, cadmpeg_core::CodecError> {
     let mut candidates = Vec::new();
-    for first in 0..curves.len() {
-        for second in first + 1..curves.len() {
-            let conic_points = conic_conic_intersections(ctx, curves[first], curves[second])?;
-            for point in line_line_intersection(curves[first], curves[second])
+    let mut rest = curves;
+    while let Some((first, tail)) = rest.split_first() {
+        for second in tail {
+            let conic_points = conic_conic_intersections(ctx, first, second)?;
+            for point in line_line_intersection(first, second)
                 .into_iter()
-                .chain(line_conic_intersections(curves[first], curves[second]))
-                .chain(line_conic_intersections(curves[second], curves[first]))
+                .chain(line_conic_intersections(first, second))
+                .chain(line_conic_intersections(second, first))
                 .chain(conic_points)
             {
                 candidates.push(point);
             }
         }
+        rest = tail;
     }
     candidates.retain(|point| {
         curves
@@ -475,6 +479,13 @@ pub(in crate::decode) struct SolvedTopologicalVertices {
     pub(in crate::decode) diagnostics: TopologicalVertexSolveDiagnostics,
 }
 
+fn bump_vertex_count(counter: &mut usize, delta: usize) -> Result<(), cadmpeg_core::CodecError> {
+    *counter = counter.checked_add(delta).ok_or_else(|| {
+        cadmpeg_core::CodecError::malformed("Creo topological vertex diagnostic counter overflow")
+    })?;
+    Ok(())
+}
+
 pub(in crate::decode) fn solve_topological_vertices(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -505,20 +516,35 @@ pub(in crate::decode) fn solve_topological_vertices(
         if incident_carriers.is_empty() {
             continue;
         }
-        diagnostics.carrier_incident_vertices += 1;
+        bump_vertex_count(&mut diagnostics.carrier_incident_vertices, 1_usize)?;
         let (point, carrier_diagnostics) =
             solve_carriers_with_diagnostics(ctx, &incident_carriers)?;
-        diagnostics.carrier_pair_candidates += carrier_diagnostics.pair_intersections;
-        diagnostics.carrier_triple_candidates += carrier_diagnostics.triple_intersections;
-        diagnostics.carrier_valid_candidates += carrier_diagnostics.valid_candidates;
+        bump_vertex_count(
+            &mut diagnostics.carrier_pair_candidates,
+            carrier_diagnostics.pair_intersections,
+        )?;
+        bump_vertex_count(
+            &mut diagnostics.carrier_triple_candidates,
+            carrier_diagnostics.triple_intersections,
+        )?;
+        bump_vertex_count(
+            &mut diagnostics.carrier_valid_candidates,
+            carrier_diagnostics.valid_candidates,
+        )?;
         match carrier_diagnostics.unique_solutions {
             0 => {
                 match carrier_failure_kind(carrier_diagnostics) {
                     CarrierFailureKind::NoGeometricCandidate => {
-                        diagnostics.carrier_no_geometric_candidate_vertices += 1;
+                        bump_vertex_count(
+                            &mut diagnostics.carrier_no_geometric_candidate_vertices,
+                            1_usize,
+                        )?;
                     }
                     CarrierFailureKind::NoValidCandidate => {
-                        diagnostics.carrier_no_valid_candidate_vertices += 1;
+                        bump_vertex_count(
+                            &mut diagnostics.carrier_no_valid_candidate_vertices,
+                            1_usize,
+                        )?;
                     }
                 }
                 if diagnostics.carrier_rejection_samples.len() < CARRIER_VERTEX_SAMPLE_LIMIT {
@@ -543,7 +569,10 @@ pub(in crate::decode) fn solve_topological_vertices(
                     carrier_points.insert(vertex.id.get(), point);
                 }
             }
-            _ => diagnostics.carrier_ambiguous_candidate_vertices += 1,
+            _ => bump_vertex_count(
+                &mut diagnostics.carrier_ambiguous_candidate_vertices,
+                1_usize,
+            )?,
         }
     }
     diagnostics.carrier_points = carrier_points.len();
@@ -583,7 +612,7 @@ pub(in crate::decode) fn solve_topological_vertices(
             row.directions,
             &fixed_points,
         ) {
-            diagnostics.pcurve_fixed_endpoint_conflicts += 1;
+            bump_vertex_count(&mut diagnostics.pcurve_fixed_endpoint_conflicts, 1_usize)?;
             continue;
         }
         let ordered = directed_pcurve_points(row.directions, points);
@@ -611,13 +640,20 @@ pub(in crate::decode) fn solve_topological_vertices(
             };
             let endpoint = match row.directions {
                 [0x01, 0xf6] => endpoint,
-                [0xf6, 0x01] => 1 - endpoint,
+                [0xf6, 0x01] => 1_usize.checked_sub(endpoint).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed(
+                        "Creo cap ruling endpoint index out of range",
+                    )
+                })?,
                 _ => continue,
             };
             let Some(vertices) = edge_start_vertices.get(&row.id) else {
                 continue;
             };
-            let vertex = vertices[endpoint].get();
+            let Some(vertex_id) = vertices.get(endpoint) else {
+                continue;
+            };
+            let vertex = vertex_id.get();
             pcurve_endpoint_candidates
                 .entry(vertex)
                 .or_default()
@@ -643,12 +679,12 @@ pub(in crate::decode) fn solve_topological_vertices(
                     model_points_agree_within(existing, point, EPS_CURVE_SAMPLE)
                 })
             {
-                diagnostics.pcurve_fixed_endpoint_conflicts += 1;
+                bump_vertex_count(&mut diagnostics.pcurve_fixed_endpoint_conflicts, 1_usize)?;
             }
             continue;
         }
         fixed_points.insert(vertex, point);
-        diagnostics.directed_endpoint_assignments += 1;
+        bump_vertex_count(&mut diagnostics.directed_endpoint_assignments, 1_usize)?;
     }
     let mut constraints = Vec::new();
     let mut authoritative_points = BTreeMap::new();
@@ -660,20 +696,20 @@ pub(in crate::decode) fn solve_topological_vertices(
             if ambiguous && !complete {
                 continue;
             }
-            diagnostics.pcurve_constraints += 1;
+            bump_vertex_count(&mut diagnostics.pcurve_constraints, 1_usize)?;
             constraints.push((vertices, points));
             if ambiguous {
                 continue;
             }
             for (vertex, point) in vertices.into_iter().zip(ordered) {
-                diagnostics.directed_endpoint_assignments += 1;
+                bump_vertex_count(&mut diagnostics.directed_endpoint_assignments, 1_usize)?;
                 fixed_points.entry(vertex).or_insert(point);
                 if authoritative && !ambiguous {
                     authoritative_points.entry(vertex).or_insert(point);
                 }
             }
         } else {
-            diagnostics.pcurve_constraints += 1;
+            bump_vertex_count(&mut diagnostics.pcurve_constraints, 1_usize)?;
             constraints.push((vertices, points));
         }
     }
@@ -700,7 +736,7 @@ pub(in crate::decode) fn solve_topological_vertices(
         else {
             continue;
         };
-        diagnostics.nurbs_endpoint_constraints += 1;
+        bump_vertex_count(&mut diagnostics.nurbs_endpoint_constraints, 1_usize)?;
         constraints.push((vertices, points));
     }
     let mut analytic_curves = BTreeMap::new();
@@ -1105,7 +1141,7 @@ mod tests {
                 curve_id,
             )
             .expect("compose the non-visible identity");
-            let scanned = crate::uniqueness::exactly_one(
+            let scanned = cadmpeg_core::decode::exactly_one(
                 ir.geometry
                     .curves
                     .iter()

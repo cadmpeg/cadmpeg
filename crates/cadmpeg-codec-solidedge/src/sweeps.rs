@@ -8,6 +8,7 @@
 //!
 //! A feature whose traces or sections do not read stays unresolved and
 //! adds `feature.extent-unread`.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::extents::{output, FeatureSlots};
 use crate::feature_list::{
@@ -21,8 +22,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::Law;
 use cadmpeg_ir::design::ops::swept::{
-    Guide, Loft, LoftShape, ScalingLaw, Section, SectionForm, Spine, SpineLimits, Sweep,
-    SweepControls, SweepGuide, SweepSection,
+    Guide, Loft, LoftShape, ScalingLaw, Section, Spine, SpineLimits, Sweep, SweepControls,
+    SweepGuide, SweepSection,
 };
 use cadmpeg_ir::design::selection::OrderedSelection;
 use cadmpeg_ir::document::CadIr;
@@ -165,11 +166,30 @@ fn sweep(
     let path = trace(cluster, types, listed, ir, object.id, *path, "path")?;
     let mut incomplete = !path.stated;
     let mut dropped = path.losses;
-    let mut sections = lists
-        .sections
-        .iter()
-        .map(|id| profiles_selection(ir, cluster, types, owner, &[*id], false, "section"))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut sections = Vec::with_capacity(lists.sections.len());
+    let mut has_readable_section = false;
+    for id in &lists.sections {
+        match profiles_selection(ir, cluster, types, owner, &[*id], false, "section") {
+            Ok(selection) => {
+                has_readable_section = true;
+                sections.push(selection);
+            }
+            Err(reason) => {
+                incomplete = true;
+                dropped.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
+                    "a section of sweep feature object {:#x} does not read: {reason}; the sweep keeps its other sections",
+                    object.id
+                )));
+                sections.push(cadmpeg_ir::design::selection::Selection::new(
+                    cadmpeg_ir::design::selection::Anchor::Input,
+                    cadmpeg_ir::design::selection::Picks::Unread,
+                ));
+            }
+        }
+    }
+    if !has_readable_section {
+        return Err("the sweep stores no readable section profile".to_owned());
+    }
     let mut guide_curves = Vec::new();
     for guide in guides {
         match trace(cluster, types, listed, ir, object.id, *guide, "guide") {
@@ -219,10 +239,7 @@ fn sweep(
     } else {
         sections.push(last);
         FeatureOperation::Loft(Box::new(Loft {
-            sections: sections
-                .into_iter()
-                .map(|section| Section::new(SectionForm::Profile(section)))
-                .collect(),
+            sections: sections.into_iter().map(Section::of).collect(),
             spine: Some(Spine::Path {
                 path: path.selection,
                 controls: Box::new(controls),

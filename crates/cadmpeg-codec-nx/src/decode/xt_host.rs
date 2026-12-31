@@ -5,6 +5,8 @@
 //! selection policy, and loss vocabulary. This module holds the state those
 //! phases share across one driver decode and implements [`XtHostHooks`] over it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -14,7 +16,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::queries::carrier_use::drop_unused_carriers;
+use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, CarrierArena};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::AnnotationBuilder;
@@ -170,10 +172,13 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
             }
         }
         // The records whose face no stream holds.
-        unresolved += faces
+        let unplaced = faces
             .iter()
             .filter(|(name, color)| color.is_some() && !placed.contains(*name))
             .count();
+        unresolved = unresolved
+            .checked_add(unplaced)
+            .ok_or_else(|| CodecError::malformed("NX unresolved display color count overflow"))?;
         if unresolved != 0 {
             self.attach_losses
                 .push(NxLossCode::DisplayColorUnresolved.note(format!(
@@ -465,7 +470,20 @@ impl XtHostHooks for NxXtHost<'_, '_> {
         unknowns: &mut Vec<UnknownRecord>,
     ) -> Result<(), CodecError> {
         if std::mem::take(&mut self.carriers_unpruned) {
-            drop_unused_carriers(ctx, ir, unknowns, |_| true)?;
+            let dropped = drop_unused_carriers(ctx, ir, &[], |_| true)?;
+            let count = |arena| dropped.iter().filter(|c| c.arena == arena).count();
+            let (surfaces, curves) = (count(CarrierArena::Surfaces), count(CarrierArena::Curves));
+            let (proc_surfaces, proc_curves) = (
+                count(CarrierArena::ProceduralSurfaces),
+                count(CarrierArena::ProceduralCurves),
+            );
+            if surfaces != 0 || curves != 0 || proc_surfaces != 0 || proc_curves != 0 {
+                self.attach_losses.push(
+                    NxLossCode::GeometryCarrierNotTransferred.note(format!(
+                        "{surfaces} surface carrier(s) and {curves} curve carrier(s) ({proc_surfaces} procedural surface(s), {proc_curves} procedural curve(s)) that no emitted face, edge, or construction references are not transferred."
+                    )),
+                );
+            }
         }
         let Some(model) = self.native_model.as_ref() else {
             return Err(CodecError::malformed("NX native model is not extracted"));

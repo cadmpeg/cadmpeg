@@ -78,7 +78,7 @@ fn trimmed_loop(
         .iter()
         .map(|curve| curve.geometry.segment())
         .collect::<Option<Vec<_>>>();
-    if !segments.is_some_and(|segments| cross(&segments, resolution.linear_tolerance)) {
+    if segments.is_none_or(|segments| !cross(&segments, resolution.linear_tolerance)) {
         return Ok(None);
     }
     let own = curves.into_iter().cloned().collect::<Vec<SketchEntity>>();

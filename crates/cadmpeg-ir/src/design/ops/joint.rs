@@ -11,11 +11,14 @@ use crate::design::dimension::Dimension;
 use crate::design::ops::shared::{
     Alignment, AxisLimits, Bounds, DriveAxis, Joint, JointConnector, JointKind, JointMotion,
 };
+use crate::design::options::NativeOption;
 use crate::design::selection::{
     Anchor, OccurrencePath, PickContext, PickTarget, Picked, Picks, Selection, StepRef,
 };
 use crate::ids::OccurrenceId;
+use crate::math::portable::Portable;
 use crate::math::Vector3;
+use crate::scalar::{Angle, Length};
 use crate::transform::Transform;
 
 #[cfg(test)]
@@ -41,19 +44,48 @@ impl JointConnector {
         })
     }
 
+    /// The path of the component that the connector's first pick with an
+    /// occurrence path is on. `None` where no pick has one.
+    #[must_use]
+    pub fn component_path(&self) -> Option<&OccurrencePath> {
+        let inputs = match self {
+            Self::Frame(value) => &value.inputs,
+            Self::Plane(value) => &value.inputs,
+            Self::Axis(value) => &value.inputs,
+            Self::Direction(value) => &value.inputs,
+            Self::Point(value) => &value.inputs,
+            Self::Entity(selection) => {
+                return match &selection.picks {
+                    Picks::Named(picks) => picks.as_slice().iter().find_map(occurrence),
+                    _ => None,
+                }
+            }
+        };
+        inputs.iter().flat_map(picks).find_map(occurrence)
+    }
+
     /// The path of the component this frame moves with, and the frame in the
     /// coordinates of that component's definition. No path is the definition
-    /// that owns the joint. The first pick with an occurrence path names the
-    /// component. The steps give the frame of a whole component, and
-    /// `resolved` the frame of any other pick. `None` for a connector of
-    /// another kind, and where the component or the frame is not stated.
+    /// that owns the joint: the connector has no pick, or picks an element of
+    /// that definition. The first pick with an occurrence path
+    /// names the component. The steps give the frame of a whole component,
+    /// and `resolved` the frame of any other pick. `None` for a connector of
+    /// another kind, and where the component or the frame is not stated: a
+    /// pick known only by its native name does not say what holds it.
     #[must_use]
     pub fn component_frame(&self) -> Option<(Option<&OccurrencePath>, Transform)> {
         let Self::Frame(frame) = self else {
             return None;
         };
-        let path = frame.inputs.iter().flat_map(picks).find_map(occurrence);
-        if path.is_none() && !frame.inputs.is_empty() {
+        let path = self.component_path();
+        let own = |input: &ConstructionInput| {
+            let picks = picks(input);
+            !picks.is_empty()
+                && picks.iter().all(|pick| {
+                    pick.context.is_none() && !matches!(pick.target, PickTarget::Native { .. })
+                })
+        };
+        if path.is_none() && !frame.inputs.iter().all(own) {
             return None;
         }
         let whole = match frame.inputs.as_slice() {
@@ -91,7 +123,92 @@ impl JointConnector {
     }
 }
 
+/// Two steps that move the connector frames of a joint to frames that coincide
+/// where each free coordinate of the joint is zero.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Meeting {
+    /// The step after the frame of the first connector: the offset that the
+    /// motion locks.
+    pub first: Transform,
+    /// The step after the frame of the second connector: the locked angle and
+    /// the half turn of opposed frames, both taken back.
+    pub second: Transform,
+    /// The number of offsets on coordinates that the motion leaves, which no
+    /// step holds.
+    pub free_offsets: usize,
+}
+
+/// The value of a literal, or `absent` where there is none. `None` for a value
+/// that a parameter holds.
+fn literal<Q: Copy>(
+    stated: Option<&Dimension<Q>>,
+    value: impl Fn(Q) -> f64,
+    absent: impl FnOnce() -> Option<f64>,
+) -> Option<f64> {
+    match stated {
+        None => absent(),
+        Some(Dimension::Literal(stated)) => Some(value(*stated)),
+        Some(Dimension::Parameter(_) | Dimension::Negated(_)) => None,
+    }
+}
+
 impl Joint {
+    /// How the connector frames of the joint meet, with the sense that
+    /// `placement`, the transform of an occurrence, shows where the joint
+    /// states none. `None` where a parameter holds a locked offset.
+    pub fn meeting(
+        &self,
+        placement: impl Fn(&OccurrenceId) -> Option<Transform>,
+    ) -> Option<Meeting> {
+        let JointKind::Motion { motion, offset, .. } = &self.kind else {
+            return Some(Meeting {
+                first: Transform::identity(),
+                second: Transform::identity(),
+                free_offsets: 0,
+            });
+        };
+        let along = |axis| DriveAxis::Translation { axis };
+        let about = DriveAxis::Rotation { axis: FrameAxis::Z };
+        let along_axis = |stated: &Option<Dimension<Length>>| {
+            literal(stated.as_ref(), Length::get, || Some(0.0))
+        };
+        let angle = literal(offset.angle.as_ref(), Angle::get, || Some(0.0));
+        let mut locked = [0.0; 4];
+        let mut free_offsets = 0;
+        for (slot, (freedom, stated)) in locked.iter_mut().zip([
+            (along(FrameAxis::X), along_axis(&offset.x)),
+            (along(FrameAxis::Y), along_axis(&offset.y)),
+            (along(FrameAxis::Z), along_axis(&offset.z)),
+            (about, angle),
+        ]) {
+            if motion.leaves(freedom) == Some(false) {
+                *slot = stated?;
+            } else {
+                free_offsets += usize::from(stated != Some(0.0));
+            }
+        }
+        let [x, y, z, angle] = locked;
+        let (sin, cos) = if self.half_turned(&placement) {
+            (0.0, -1.0)
+        } else {
+            angle.portable_sin_cos()
+        };
+        let over = if self.opposed(&placement) == Some(true) {
+            -1.0
+        } else {
+            1.0
+        };
+        Some(Meeting {
+            first: Transform::affine([[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]])?,
+            second: Transform::affine([
+                [cos, sin, 0.0, 0.0],
+                [-over * sin, over * cos, 0.0, 0.0],
+                [0.0, 0.0, over, 0.0],
+            ])?,
+            free_offsets,
+        })
+    }
+
     /// The frames of the two connectors where `placement`, the transform of
     /// an occurrence, puts them. `None` for a connector that states no frame
     /// in a component, and for a path with a step that has no transform.
@@ -150,6 +267,49 @@ impl Joint {
             && self
                 .placed_frames(placement)
                 .is_some_and(|frames| reversed(&frames, FrameAxis::X) == Some(true))
+    }
+
+    /// Whether the joint is the same joint with its connectors exchanged and
+    /// both frames turned half a turn about an axis normal to that of the
+    /// motion: the coordinate, the limits, and the drives keep their values.
+    /// A coordinate of another motion is measured in the first frame alone.
+    #[must_use]
+    pub fn reverses(&self) -> bool {
+        let JointKind::Motion {
+            motion,
+            axes: None,
+            limits,
+            drives,
+            ..
+        } = &self.kind
+        else {
+            return false;
+        };
+        match motion {
+            JointMotion::Rigid => true,
+            JointMotion::Revolute { axis }
+            | JointMotion::Slider { axis }
+            | JointMotion::Cylindrical { axis } => limits
+                .iter()
+                .map(AxisLimits::freedom)
+                .chain(drives.iter().map(|drive| drive.axis))
+                .all(|freedom| match freedom {
+                    DriveAxis::Rotation { axis: about } => about == *axis,
+                    DriveAxis::Translation { axis: along } => along == *axis,
+                }),
+            JointMotion::Planar { .. } => limits.is_empty() && drives.is_empty(),
+            // An angle of a ball joint bounds a cone about an axis of the
+            // first frame.
+            JointMotion::Ball => {
+                limits.is_empty()
+                    && drives.is_empty()
+                    && !self
+                        .native_options
+                        .values()
+                        .any(|option| matches!(option, NativeOption::Angle(_)))
+            }
+            JointMotion::PinSlot { .. } | JointMotion::Native(_) => false,
+        }
     }
 
     fn sense_axis(&self) -> Option<FrameAxis> {
@@ -252,6 +412,63 @@ impl AxisLimits {
     }
 }
 
+/// The rounding of an angle that a placement gives, in turns.
+const TURN_ROUNDING: f64 = 1e-6;
+
+/// `angle` with the whole turns, each of `turn`, that put it nearest to the
+/// range between the bounds `low` and `high`, and the fewest of them. An angle
+/// that a rounded placement puts just outside a bound is at the bound.
+#[must_use]
+pub fn turn_within(angle: f64, [low, high]: [Option<f64>; 2], turn: f64) -> f64 {
+    let rounding = turn * TURN_ROUNDING;
+    let below = low.map_or(0.0, |low| low - angle - rounding);
+    let above = high.map_or(0.0, |high| angle - high - rounding);
+    // The turns that bring the angle past the bound that it misses.
+    let past = if below > 0.0 {
+        (below / turn).ceil()
+    } else if above > 0.0 {
+        -(above / turn).ceil()
+    } else {
+        return angle;
+    };
+    let outside = |angle: f64| {
+        let below = low.map_or(0.0, |low| low - angle);
+        below.max(high.map_or(0.0, |high| angle - high)).max(0.0)
+    };
+    let before = angle + (past - past.signum()) * turn;
+    let past = angle + past * turn;
+    if outside(past) < outside(before) {
+        past
+    } else {
+        before
+    }
+}
+
+impl DriveAxis {
+    /// Whether the freedom is a rotation.
+    #[must_use]
+    pub const fn is_rotation(self) -> bool {
+        matches!(self, Self::Rotation { .. })
+    }
+
+    /// The coordinate of this freedom where the second frame of a joint is at
+    /// `placed` in the coordinates of the first and no other rotation
+    /// parts them: radians in (-π, π], or millimetres.
+    #[must_use]
+    pub fn coordinate(self, placed: &Transform) -> f64 {
+        let rows = placed.affine_rows();
+        let (Self::Rotation { axis } | Self::Translation { axis }) = self;
+        let along = AXES.iter().position(|other| *other == axis).unwrap_or(0);
+        match self {
+            Self::Rotation { .. } => {
+                let [first, second] = [(along + 1) % 3, (along + 2) % 3];
+                rows[second][first].portable_atan2(rows[first][first])
+            }
+            Self::Translation { .. } => rows[along][3],
+        }
+    }
+}
+
 impl JointMotion {
     /// Whether the motion leaves `freedom`. `None` for a motion whose
     /// meaning is not established.
@@ -271,6 +488,16 @@ impl JointMotion {
             Self::PinSlot { axis, slide } => along == if turns { *axis } else { *slide },
             Self::Native(_) => return None,
         })
+    }
+
+    /// The one rotation, or the one translation, that the motion leaves.
+    /// `None` where it leaves none or more than one.
+    #[must_use]
+    pub fn sole(&self, rotation: bool) -> Option<DriveAxis> {
+        let mut left = DriveAxis::ALL.into_iter().filter(|freedom| {
+            freedom.is_rotation() == rotation && self.leaves(*freedom) == Some(true)
+        });
+        left.next().filter(|_| left.next().is_none())
     }
 
     /// The motion that leaves the freedoms `free` holds and no other, or
@@ -302,20 +529,46 @@ impl JointMotion {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reversed;
 
+/// Whether a lower value lies above an upper value, which is a range that
+/// holds no value.
+#[must_use]
+pub fn bounds_reversed<V: PartialOrd>(min: &V, max: &V) -> bool {
+    min > max
+}
+
 impl<Q: PartialOrd> Bounds<Q> {
+    /// The range between two bounds, each with its value where it is known,
+    /// or `None` where neither is stated.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a known lower value above the known upper value, which holds
+    /// no value.
+    pub fn dimensioned<V: PartialOrd>(
+        min: Option<(Dimension<Q>, Option<V>)>,
+        max: Option<(Dimension<Q>, Option<V>)>,
+    ) -> Result<Option<Self>, Reversed> {
+        if matches!((&min, &max), (Some((_, Some(min))), Some((_, Some(max)))) if bounds_reversed(min, max))
+        {
+            return Err(Reversed);
+        }
+        Ok((min.is_some() || max.is_some()).then(|| Self {
+            min: min.map(|(bound, _)| bound),
+            max: max.map(|(bound, _)| bound),
+        }))
+    }
+
     /// The range between two literal bounds, or `None` where neither is
     /// stated.
     ///
     /// # Errors
     ///
     /// Refuses a lower bound above the upper bound, which holds no value.
-    pub fn literal(min: Option<Q>, max: Option<Q>) -> Result<Option<Self>, Reversed> {
-        if matches!((&min, &max), (Some(min), Some(max)) if min > max) {
-            return Err(Reversed);
-        }
-        Ok((min.is_some() || max.is_some()).then(|| Self {
-            min: min.map(Dimension::Literal),
-            max: max.map(Dimension::Literal),
-        }))
+    pub fn literal(min: Option<Q>, max: Option<Q>) -> Result<Option<Self>, Reversed>
+    where
+        Q: Copy,
+    {
+        let bound = |value| (Dimension::Literal(value), Some(value));
+        Self::dimensioned(min.map(bound), max.map(bound))
     }
 }

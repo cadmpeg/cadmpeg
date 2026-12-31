@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch native identity, table headers, and feature-definition record ids.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
@@ -11,7 +13,7 @@ use crate::container::ContainerScan;
 
 use super::feature_history::outputs::{has_rejected_state, owned_section_feature_id};
 use super::native_records::{CreoSketchBucketHeader, CreoSketchTableHeader, CreoSketchTableKind};
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 pub(super) fn feature_definition_has_sketch_design(
     definition: &crate::feature::definitions::FeatureDefinition,
@@ -184,9 +186,12 @@ pub(super) fn binary_flag_value(flag: crate::feature::definitions::BinaryFlag) -
 
 /// How many definitions share each identity. A later edit of `scan` needs a new map.
 pub(super) fn definition_id_counts(scan: &ContainerScan) -> BTreeMap<u32, usize> {
-    let mut counts = BTreeMap::new();
+    let mut counts = BTreeMap::<u32, usize>::new();
     for definition in &scan.features.definitions {
-        *counts.entry(definition.identity.id()).or_default() += 1;
+        let count = counts.entry(definition.identity.id()).or_default();
+        if let Some(next) = count.checked_add(1) {
+            *count = next;
+        }
     }
     counts
 }

@@ -18,6 +18,8 @@
 //! of a timeline before its first rolled-back item. A timeline whose items
 //! carry no rolled-back flag is built through its last item.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -296,7 +298,9 @@ fn rollback(
     let built_through = rolled_back
         .iter()
         .rposition(|flag| *flag == Some(false))
-        .map_or(0, |last| last + 1);
+        .map_or(0_usize, |last| {
+            last.checked_add(1_usize).unwrap_or(rolled_back.len())
+        });
     let contradicted = rolled_back
         .iter()
         .take(built_through)
@@ -310,7 +314,7 @@ fn rollback(
         .iter()
         .skip(built_through)
         .position(|flag| *flag == Some(true))
-        .map(|after| built_through + after)
+        .and_then(|after| built_through.checked_add(after))
     else {
         if built_through < rolled_back.len() && !contradicted {
             losses.push(F3dLossCode::HistoryRollbackUnread.note(format!(
@@ -343,26 +347,22 @@ fn folders(
 ) -> Vec<Folder> {
     let mut runs = Vec::new();
     for group in groups {
-        let placed = group
+        let mut placed = group
             .members
             .iter()
             .filter_map(|member| positions.get(&u64::from(*member)).copied())
             .collect::<Vec<_>>();
-        let (Some(first), Some(last)) = (
-            placed.iter().map(|(first, _)| *first).min(),
-            placed.iter().map(|(_, last)| *last).max(),
-        ) else {
+        placed.sort_unstable();
+        let (Some(&(first, _)), Some(&(_, last))) = (placed.first(), placed.last()) else {
             continue;
         };
-        let held = placed
-            .iter()
-            .map(|(first, last)| last - first + 1)
-            .sum::<usize>();
         let (Ok(first), Ok(last)) = (u32::try_from(first), u32::try_from(last)) else {
             continue;
         };
         if placed.len() != group.members.len()
-            || usize::try_from(last - first).ok() != Some(held - 1)
+            || placed
+                .windows(2)
+                .any(|pair| pair[0].1.checked_add(1_usize) != Some(pair[1].0))
         {
             losses.push(F3dLossCode::HistoryTimelineGroupUnread.note(format!(
                 "timeline {id}: the members of group {} are no run of its items; they stand in no folder",
@@ -567,7 +567,9 @@ fn unprojected_item(
                 "the design operation is the Remove of a component occurrence and does not state which occurrence it removes"
             };
             losses.push(
-                F3dLossCode::FeatureNativeValueOmitted.note(format!("feature {id}: {reason}.")),
+                F3dLossCode::FeatureNativeValueOmitted
+                    .note(format!("feature {id}: {reason}."))
+                    .with_entity(id.as_str()),
             );
         }
     }

@@ -2,8 +2,7 @@
 //! Counterbore dimensions, axis placement, and source cylinder geometry.
 
 use crate::axis::Axis;
-use crate::vecmath::normalize;
-use crate::vecmath::unit_length;
+use crate::vecmath::{dot, normalize, unit_length};
 use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,7 +21,10 @@ use super::drilled::paired_corner_envelope_axis_spans;
 use super::patches::{envelope_scale, PatchRanges};
 use crate::decode::analytic::planes::{placed_planes, reconciled_model_plane};
 use crate::decode::source_carriers::SourceUnitCarriers;
-use crate::uniqueness::{all_equal, exactly_one};
+use crate::uniqueness::all_equal;
+use cadmpeg_core::decode::exactly_one;
+
+pub(in crate::decode) mod section;
 
 const EPS_COUNTERBORE_GEOMETRY: f64 = 1.0e-9;
 const EPS_COUNTERBORE_EXACT_GEOMETRY: f64 = 1.0e-12;
@@ -69,41 +71,14 @@ pub(in crate::decode) fn counterbore_dimensions(
     }) {
         generated_radii.push(radius);
     }
-    let tables = scan
-        .features
-        .definitions
-        .iter()
-        .filter(|definition| definition.identity.id() == 911)
-        .filter_map(|definition| Some((definition.offset, definition.dimensions.as_ref()?)))
-        .collect::<Vec<_>>();
-    let has_feat_defs = scan
-        .framing
-        .sections
-        .iter()
-        .any(|section| section.name() == "FeatDefs");
-    let own_entry = super::drilled::current_definitions::current_entry_range(scan, feature_id);
-    let own = tables
-        .iter()
-        .filter(|(offset, _)| {
-            own_entry
-                .as_ref()
-                .is_some_and(|entry| entry.contains(offset))
-        })
-        .map(|(_, table)| *table)
-        .collect::<Vec<_>>();
-    // A FeatDefs section that names no range for this hole contributes no table.
-    // An entry that holds no 911 table, and a file with no FeatDefs section, are
-    // proved from every 911 table.
-    let proving = if has_feat_defs && own_entry.is_none() {
-        Vec::new()
-    } else if own.is_empty() {
-        tables.into_iter().map(|(_, table)| table).collect()
-    } else {
-        own.clone()
+    let sections = section::dimension_sections(scan, feature_id);
+    let proving = || {
+        sections
+            .proving
+            .iter()
+            .filter_map(|section| section.dimensions.as_ref())
     };
-    if let Some(dimensions) =
-        counterbore_dimension_values(proving.iter().copied(), &generated_radii)
-    {
+    if let Some(dimensions) = counterbore_dimension_values(proving(), &generated_radii) {
         return Some(dimensions);
     }
     let sources = counterbore_cylinder_sources(scan, feature_id)?;
@@ -122,9 +97,14 @@ pub(in crate::decode) fn counterbore_dimensions(
     };
     let source_spans = [source_span(first_source), source_span(second_source)];
     if source_spans.iter().any(Option::is_some) {
-        counterbore_envelope_dimension_values(proving.into_iter(), &source_spans)
+        counterbore_envelope_dimension_values(proving(), &source_spans)
     } else {
-        counterbore_unenveloped_dimension_values(own.into_iter())
+        counterbore_unenveloped_dimension_values(
+            sections
+                .own
+                .iter()
+                .filter_map(|section| section.dimensions.as_ref()),
+        )
     }
 }
 
@@ -795,7 +775,7 @@ pub(in crate::decode) fn counterbore_directed_span(
         bore.1.y - counterbore.1.y,
         bore.1.z - counterbore.1.z,
     ];
-    let length = delta.iter().map(|value| value * value).sum::<f64>().sqrt();
+    let length = dot(delta, delta).sqrt();
     let scale = [
         counterbore.1.x,
         counterbore.1.y,
@@ -816,12 +796,7 @@ pub(in crate::decode) fn counterbore_directed_span(
     [counterbore.2, bore.2]
         .iter()
         .all(|axis| {
-            let alignment = direction
-                .iter()
-                .zip(axis)
-                .map(|(left, right)| left * right)
-                .sum::<f64>()
-                .abs();
+            let alignment = dot(direction, *axis).abs();
             (alignment - 1.0).abs() <= EPS_COUNTERBORE_GEOMETRY
         })
         .then_some(())?;
@@ -871,22 +846,13 @@ pub(in crate::decode) fn cylinder_plane_boundary_circles(
                     let axis = unit_length(*circle_curve.frame().axis());
                     let plane = reconciled_model_plane(&local_planes, ir, source_carriers, other)?;
                     let normal = normalize(plane.normal)?;
-                    let alignment = axis
-                        .iter()
-                        .zip(normal)
-                        .map(|(left, right)| left * right)
-                        .sum::<f64>()
-                        .abs();
-                    let distance = [
+                    let alignment = dot(axis, normal).abs();
+                    let delta = [
                         center.x - plane.origin[0],
                         center.y - plane.origin[1],
                         center.z - plane.origin[2],
-                    ]
-                    .iter()
-                    .zip(normal)
-                    .map(|(delta, normal)| delta * normal)
-                    .sum::<f64>()
-                    .abs();
+                    ];
+                    let distance = dot(delta, normal).abs();
                     let scale = [
                         center.x,
                         center.y,
@@ -923,14 +889,7 @@ pub(in crate::decode) fn cylinder_plane_boundary_circles(
                 && candidate.iter().zip(&first).all(|(left, right)| {
                     left.0 == right.0
                         && left.1 == right.1
-                        && left
-                            .2
-                            .iter()
-                            .zip(right.2)
-                            .map(|(left, right)| left * right)
-                            .sum::<f64>()
-                            .abs()
-                            >= 1.0 - EPS_COUNTERBORE_GEOMETRY
+                        && dot(left.2, right.2).abs() >= 1.0 - EPS_COUNTERBORE_GEOMETRY
                 });
             if !same {
                 return None;
@@ -959,24 +918,22 @@ fn counterbore_end_circles(
             let counterbore_shoulder =
                 exactly_one(counterbore.iter().filter(|circle| circle.0 == shoulder))?;
             let bore_shoulder = exactly_one(bore.iter().filter(|circle| circle.0 == shoulder))?;
-            let distance = [
-                entry.1.x - counterbore_shoulder.1.x,
-                entry.1.y - counterbore_shoulder.1.y,
-                entry.1.z - counterbore_shoulder.1.z,
-            ]
-            .iter()
-            .map(|value| value * value)
-            .sum::<f64>()
-            .sqrt();
-            let apart = [
-                counterbore_shoulder.1.x - bore_shoulder.1.x,
-                counterbore_shoulder.1.y - bore_shoulder.1.y,
-                counterbore_shoulder.1.z - bore_shoulder.1.z,
-            ]
-            .iter()
-            .map(|value| value * value)
-            .sum::<f64>()
-            .sqrt();
+            let distance = {
+                let d = [
+                    entry.1.x - counterbore_shoulder.1.x,
+                    entry.1.y - counterbore_shoulder.1.y,
+                    entry.1.z - counterbore_shoulder.1.z,
+                ];
+                dot(d, d).sqrt()
+            };
+            let apart = {
+                let d = [
+                    counterbore_shoulder.1.x - bore_shoulder.1.x,
+                    counterbore_shoulder.1.y - bore_shoulder.1.y,
+                    counterbore_shoulder.1.z - bore_shoulder.1.z,
+                ];
+                dot(d, d).sqrt()
+            };
             let scale = [
                 entry.1.x,
                 entry.1.y,

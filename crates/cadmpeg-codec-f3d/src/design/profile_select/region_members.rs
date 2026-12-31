@@ -2,7 +2,7 @@
 //! Resolve counted partial-curve member rings to atomic regions.
 
 use super::stored_rings::Ring;
-use super::{sole_member_curve, ScopedExtrudeProfileResolution};
+use super::{sole_member_curve_indexed, ScopedExtrudeProfileResolution};
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
@@ -49,6 +49,7 @@ struct Members<'a> {
     regions: Vec<&'a DesignSketchProfileRegion>,
     sketch: &'a Sketch,
     curves: &'a [SketchCurveIdentity],
+    curve_index: crate::design::sketch_curves::SketchCurveIndex<'a>,
     entities: &'a [SketchEntity],
 }
 
@@ -68,6 +69,7 @@ impl<'a> Members<'a> {
             regions: selection.resolution_regions()?,
             sketch,
             curves,
+            curve_index: crate::design::sketch_curves::SketchCurveIndex::for_slice(curves),
             entities,
         })
     }
@@ -77,14 +79,15 @@ impl<'a> Members<'a> {
     }
 
     fn entity(&self, member: &DesignSketchProfileRegionMember) -> Option<&'a SketchEntityId> {
-        let Self {
-            sketch,
-            curves,
-            entities,
-            ..
-        } = *self;
-        sole_member_curve(self.stream, self.owner, member, sketch, curves, entities)
-            .map(SketchEntity::id)
+        sole_member_curve_indexed(
+            self.stream,
+            self.owner,
+            member,
+            self.sketch,
+            &self.curve_index,
+            self.entities,
+        )
+        .map(SketchEntity::id)
     }
 
     fn use_of(&self, member: &DesignSketchProfileRegionMember) -> Option<SketchEntityUse> {
@@ -542,9 +545,11 @@ pub(super) fn exterior_curves(
         .flat_map(|ring| &ring.members)
         .peekable();
     members.peek()?;
+    let index = crate::design::sketch_curves::SketchCurveIndex::for_slice(curves);
     let named = members
         .filter_map(|member| {
-            sole_member_curve(stream, owner, member, sketch, curves, entities).map(SketchEntity::id)
+            sole_member_curve_indexed(stream, owner, member, sketch, &index, entities)
+                .map(SketchEntity::id)
         })
         .filter(|id| {
             entities
@@ -869,6 +874,33 @@ pub(super) fn resolve_arc_bridges(
 
 #[cfg(test)]
 mod tests;
+
+/// The curves that each stored boundary loop of `profile` names, and the
+/// curves that `sketch` gained after the selection was stored.
+pub(super) fn stored_loops(
+    stream: &str,
+    profile: &DesignSketchProfileOperand,
+    sketch: &Sketch,
+    curves: &[SketchCurveIdentity],
+    entities: &[SketchEntity],
+) -> Option<super::cap_regions::StoredLoops> {
+    let members = Members::of(stream, profile, sketch, curves, entities)?;
+    let named = members
+        .selection
+        .regions
+        .iter()
+        .map(|ring| {
+            ring.members
+                .iter()
+                .filter_map(|member| members.entity(member).cloned())
+                .collect()
+        })
+        .collect();
+    Some(super::cap_regions::StoredLoops {
+        named,
+        later: later_curves(&members),
+    })
+}
 
 fn later_curves(members: &Members<'_>) -> HashSet<SketchEntityId> {
     let named = members

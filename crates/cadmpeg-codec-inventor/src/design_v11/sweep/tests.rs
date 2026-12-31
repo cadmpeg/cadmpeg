@@ -120,15 +120,19 @@ fn partial_projection_emits_unread_selections_and_losses() {
         let mut losses = Vec::new();
         crate::design_v11::project_history(&ctx, &mut ir, reads, false, &mut losses)
             .expect("history");
-        let mut inventory = FeatureInventory::default();
+        let mut inventory = crate::feature::FeatureInventory::default();
         inventory.features.push(source);
         inventory.properties.extend(properties);
+        let index = FinishIndex::new(
+            &inventory,
+            &[],
+            reads.parameters,
+            crate::design_v11::operations::selections::SketchData::default(),
+        );
         project(
             &ctx,
             &mut ir,
-            &inventory,
-            &[],
-            reads,
+            &index,
             &std::collections::BTreeMap::new(),
             &mut losses,
         )
@@ -173,7 +177,7 @@ fn partial_projection_emits_unread_selections_and_losses() {
         assert_eq!(
             losses
                 .iter()
-                .any(|note| note.message.contains("1 further section selection")),
+                .any(|note| note.message.contains("1 further rings of the profile")),
             further
         );
     }
@@ -188,8 +192,12 @@ fn resolved_selections_emit_sketch_picks_and_the_open_rail_effect() {
     let (_, mut properties) = sweep_fixture();
     properties.push(test_property(6, selection_kind(53)));
     let source = test_feature(20, 16, &[(0, 0), (1, 2), (2, 1), (11, 6), (15, 4)]);
-    let (feature, losses) =
-        project_one_feature(project, "Sweep", source, properties, |inventory| {
+    let (feature, losses) = project_one_feature(
+        |ctx, ir, _, index, selections, losses| project(ctx, ir, index, selections, losses),
+        "Sweep",
+        source,
+        properties,
+        |inventory| {
             let sketch = mint::<SketchId>("inventor:design:sketch#synthetic");
             let curve = mint::<SketchEntityId>("inventor:design:sketch-entity#synthetic");
             let profile_record = property_at(&inventory.properties, 3).expect("profile record");
@@ -216,7 +224,8 @@ fn resolved_selections_emit_sketch_picks_and_the_open_rail_effect() {
                 }),
             );
             resolved
-        });
+        },
+    );
     let FeatureOperation::Sweep(sweep) = &feature.definition.operation else {
         panic!("typed partial feature")
     };

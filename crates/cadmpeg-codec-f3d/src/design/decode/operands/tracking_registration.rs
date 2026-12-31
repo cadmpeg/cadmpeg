@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Registration admission for construction tracking wrappers and carriers.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use crate::metastream::MetaStream;
 use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
 use cadmpeg_f3d_native::records::references::DesignClassTag;
@@ -87,7 +88,10 @@ impl Registry {
         else {
             return false;
         };
-        let Some(next) = self.meta.records.get(index + 1) else {
+        let Some(next) = index
+            .checked_add(1_usize)
+            .and_then(|next| self.meta.records.get(next))
+        else {
             return false;
         };
         let Some(ordinal) = transform.following_class_tag.dynamic_ordinal() else {

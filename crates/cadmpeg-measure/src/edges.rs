@@ -9,6 +9,8 @@
 //! An edge with no vertex admits its curve record's whole domain where the
 //! record is closed.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::boundary::EdgeGeometry;
 use crate::value::BoundaryBox;
 use crate::value::BoxValue;
@@ -28,7 +30,7 @@ use crate::canonical::{exactness, Carrier};
 use crate::context::{Eval, Work};
 use crate::failure::{settle, Measure, MeasureFailure, Missing, Outcome};
 use crate::geom::{combine, Aabb};
-use crate::length::{curve_length, Length};
+use crate::length::{curve_length, quadrature_length, Length};
 use crate::owners::Owners;
 use crate::quadrature::{extrema, integrate_point, RuleSpec, Target, GK15};
 use crate::reason::UnavailableReason;
@@ -298,15 +300,9 @@ fn pcurve_trace<'a>(
             &GK15,
             RuleSpec::gk15(Target::outer([scale])),
         )?;
-        if !integral.converged {
-            return Err(MeasureFailure::unavailable(
-                UnavailableReason::QuadratureNotConverged,
-                None,
-                "the length quadrature did not converge",
-            ));
-        }
-        length.value += integral.value[0];
-        length.numeric_error += integral.error[0];
+        let part = quadrature_length(integral, None)?;
+        length.value += part.value;
+        length.numeric_error += part.numeric_error;
     }
     let degenerate = single_vertex(edge) && length.value <= ends.alpha;
     if degenerate {
@@ -419,7 +415,7 @@ fn interval(
     let t_start = parameter(start, seed)?;
     let t_end = parameter(end, domain.map_or(t_start, |[_, upper]| upper))?;
     if let Some(period) = chart.period() {
-        let span = (t_end - t_start).rem_euclid(period);
+        let span = f64::rem_euclid(t_end - t_start, period);
         if span == 0.0 {
             return Err(unresolved(
                 "the vertices of an open edge invert to one parameter",

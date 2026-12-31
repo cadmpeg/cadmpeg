@@ -77,7 +77,8 @@ fn slot<'a>(
     slot: usize,
     records: &PropertyIndex<'a>,
 ) -> Option<&'a PmDcFeatureProperty> {
-    resolve(source, *source.properties.references().get(slot)?, records)
+    let reference = super::slot_reference(source, slot)?;
+    resolve(source, reference, records)
 }
 
 fn selection<'a>(
@@ -323,37 +324,19 @@ pub(super) fn project(
 #[cfg(test)]
 mod tests;
 
-pub(super) fn parser(type_id: [u8; 16]) -> Option<super::PropertyParser> {
+pub(super) fn parser(type_id: [u8; 16]) -> Option<super::PropertyDispatch> {
     match type_id {
-        TRANSFORM_LIST_TYPE => Some(parse_transform_list),
-        BODY_SELECTION_TYPE => Some(parse_body_selection),
-        MOTION_MODE_TYPE => Some(parse_mode),
+        TRANSFORM_LIST_TYPE => Some(super::PropertyDispatch::References(
+            PmDcFeatureReferenceFamily::TransformList,
+        )),
+        BODY_SELECTION_TYPE => Some(super::PropertyDispatch::References(
+            PmDcFeatureReferenceFamily::BodySelection,
+        )),
+        MOTION_MODE_TYPE => Some(super::PropertyDispatch::Enumeration(
+            PmDcFeatureEnumFamily::Motion,
+        )),
         _ => None,
     }
-}
-
-fn parse_transform_list(
-    _: &DecodeContext<'_>,
-    source: cadmpeg_core::decode::View<'_>,
-    version: u8,
-) -> Result<super::PmDcFeaturePropertyPayload, CodecError> {
-    super::parse_references(source, version, PmDcFeatureReferenceFamily::TransformList)
-}
-
-fn parse_body_selection(
-    _: &DecodeContext<'_>,
-    source: cadmpeg_core::decode::View<'_>,
-    version: u8,
-) -> Result<super::PmDcFeaturePropertyPayload, CodecError> {
-    super::parse_references(source, version, PmDcFeatureReferenceFamily::BodySelection)
-}
-
-fn parse_mode(
-    _: &DecodeContext<'_>,
-    source: cadmpeg_core::decode::View<'_>,
-    version: u8,
-) -> Result<super::PmDcFeaturePropertyPayload, CodecError> {
-    super::parse_enumeration(source, version, PmDcFeatureEnumFamily::Motion)
 }
 
 pub(crate) fn property_is_valid<'a>(
@@ -370,7 +353,7 @@ pub(crate) fn property_is_valid<'a>(
         PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::FeatureDimensions,
             ..
-        } => (super::FEATURE_DIMENSIONS_TYPE, None),
+        } => (crate::pmdc::class_offsets::FEATURE_DIMENSIONS_TYPE, None),
         PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::TransformList,
             ..
@@ -382,9 +365,13 @@ pub(crate) fn property_is_valid<'a>(
         PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::FaceCollection,
             ..
-        } => (super::FACE_COLLECTION_TYPE, Some(super::FACE_ITEM_TYPE)),
+        } => (
+            super::FACE_COLLECTION_TYPE,
+            Some(crate::pmdc::class_offsets::FACE_ITEM_TYPE),
+        ),
         PmDcFeaturePropertyKind::FaceItem { index_references } => {
-            return type_id_eq(id, super::FACE_ITEM_TYPE) && index_references.marker() == 2;
+            return type_id_eq(id, crate::pmdc::class_offsets::FACE_ITEM_TYPE)
+                && index_references.marker() == 2;
         }
         PmDcFeaturePropertyKind::Enumeration {
             family: PmDcFeatureEnumFamily::Motion,
@@ -398,18 +385,18 @@ pub(crate) fn property_is_valid<'a>(
         }
         PmDcFeaturePropertyKind::Boolean { .. } => {
             return type_id_eq(id, super::BOOLEAN_TYPE)
-                || type_id_eq(id, super::split::SPLIT_BOOLEAN_TYPE);
+                || type_id_eq(id, crate::pmdc::class_offsets::SPLIT_BOOLEAN_TYPE);
         }
         _ => {
             return ![
                 super::OBJECT_COLLECTION_TYPE,
-                super::FEATURE_DIMENSIONS_TYPE,
+                crate::pmdc::class_offsets::FEATURE_DIMENSIONS_TYPE,
                 super::SURFACE_BODY_TYPE,
                 super::BOOLEAN_TYPE,
                 TRANSFORM_LIST_TYPE,
                 BODY_SELECTION_TYPE,
                 super::FACE_COLLECTION_TYPE,
-                super::FACE_ITEM_TYPE,
+                crate::pmdc::class_offsets::FACE_ITEM_TYPE,
                 MOTION_MODE_TYPE,
             ]
             .into_iter()

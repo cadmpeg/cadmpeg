@@ -1,7 +1,7 @@
 //! The most bodies, faces and identifiers a record can state, which each reader of one record
 //! takes alike.
 
-use crate::carchive::reader::V;
+use crate::carchive::reader::{Stop, V};
 use crate::carchive::rules::feature::{self, bounding_box, guid_pairs, matrixhelper, mirror_faces};
 use crate::carchive::rules::refs::pmark_close_refs_at;
 use crate::carchive::rules::sketch;
@@ -54,6 +54,34 @@ fn a_body_selector_can_hold_more_than_64_identifiers() {
     read_with_classes(&bytes, classes, 2, None, |reader| {
         assert!(sketch::body_selector_at(reader, 0));
         assert!(bounding_box::body_selector_at(reader, false));
+    });
+}
+
+#[test]
+fn a_body_selector_with_an_identifier_word_is_recognized() {
+    let mut bytes = Vec::new();
+    push_fields(&mut bytes, "00*4 u32:1 u32:7 u32:0x1234 00*8 01 80");
+    let classes = HashMap::from([(1, "moCompSolidBody_c".into())]);
+    read_with_classes(&bytes, classes, 2, None, |reader| {
+        assert!(sketch::body_selector_at(reader, 4));
+    });
+}
+
+#[test]
+fn patternparam_restores_mate_flag_on_error() {
+    let mut bytes = Vec::new();
+    // Null count, null spacing, valid first direction (Ref 5), valid non-null second direction
+    // (inline empty suObArray: 02 80 00 00) after u16 0, then a Ref_w class tag (01 80) whose read
+    // stops inside the `more` loop.
+    push_fields(&mut bytes, "00 00 00 00 05 00 00 00 02 80 00 00 01 80");
+    let classes = HashMap::from([(1, "moLineRef_w".into()), (2, "suObArray".into())]);
+    read_with_classes(&bytes, classes, 6, Some(12_000), |reader| {
+        reader.objs.insert(5, "moLineRef_w".into());
+        reader.st.mate = false;
+        let err =
+            feature::patternparam(reader).expect_err("truncated pattern `more` ref must stop");
+        assert!(matches!(err, Stop::End(14)), "unexpected error: {err:?}");
+        assert!(!reader.st.mate, "patternparam leaked st.mate on error");
     });
 }
 
@@ -134,4 +162,54 @@ fn the_second_hop_group_of_a_mark_record_can_hold_more_than_64_hops() {
         feature::pmark_range(reader, 0, 1, 0).map(|_| reader.p)
     });
     assert_eq!(end.expect("the mark record"), bytes.len() - 2);
+}
+
+#[test]
+fn a_body_selector_with_zero_first_trailing_word_is_recognized() {
+    let mut bytes = Vec::new();
+    push_fields(&mut bytes, "00*4 u32:1 u32:7 u32:0 00*8 01 80");
+    let classes = HashMap::from([(1, "moCompSolidBody_c".into())]);
+    read_with_classes(&bytes, classes, 2, None, |reader| {
+        assert!(sketch::body_selector_at(reader, 4));
+    });
+}
+
+#[test]
+fn a_body_selector_can_repeat_its_identifier_and_holds_no_zero_identifier() {
+    let selector_at = |fields: &str| {
+        let mut bytes = Vec::new();
+        push_fields(&mut bytes, fields);
+        let classes = HashMap::from([(1, "moCompSolidBody_c".into())]);
+        read_with_classes(&bytes, classes, 2, None, |reader| {
+            sketch::body_selector_at(reader, 0)
+        })
+    };
+    assert!(selector_at("u32:1 u32:7 u32:9 u32:7 u32:56 01 80"));
+    assert!(selector_at("u32:2 u32:7 u32:8 u32:9 u32:7 u32:56 01 80"));
+    assert!(!selector_at("u32:1 u32:7 u32:9 u32:8 u32:56 01 80"));
+    assert!(!selector_at("u32:2 u32:7 u32:0 u32:9 00*8 01 80"));
+    assert!(!selector_at("u32:1 u32:0 u32:9 00*8 01 80"));
+}
+
+#[test]
+fn framedfeature_propagates_depth_limit_from_sketch_pattern_attempt() {
+    use crate::carchive::reader::Reader;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let mut bytes = Vec::new();
+    push_fields(&mut bytes, "01 80 00*8");
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::desktop();
+    policy.limits.max_recursion_depth = 0;
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let classes = HashMap::from([(1, "moNodeName_c".into())]);
+    let mut reader = Reader::new(&ctx, &bytes, 0, classes, 2, Some(12_000));
+    reader.trace.push(crate::carchive::reader::Trace {
+        class: "moSketchPattern_c".into(),
+        body: 0,
+        at: 0,
+    });
+    let err = feature::framedfeature(&mut reader).expect_err("depth limit must propagate");
+    assert!(matches!(err, Stop::DepthLimit), "unexpected error: {err:?}");
+    assert_eq!(reader.p, 0);
 }

@@ -5511,7 +5511,7 @@ Parsed by:
 
 Unstated regions:
 
-- `4..124` (120 B): fifteen f64 values; the rule reads none of them (DR-1178).
+- `4..124` (120 B): Fifteen f64 values: two unit normals and three points. The rule reads none of them.
 
 ## `corner_relief_tail`
 
@@ -6301,7 +6301,7 @@ Parsed by:
 | 0 | 4 | `first_flag` | `u32` | little | spec | Equals the second flag, except that it is 0 where the second flag is 1. |
 | 4 | 4 | `side_flag` | `u32` | little | spec | 1 places the thickness along the profile's oriented normal; 0 places it against the normal. |
 | 8 | 4 | `one_first` | `u32` | little | spec | The other two words are · value `1` |
-| 12 | 4 | `one_second` | `u32` | little | spec | The other two words are · value `1` |
+| 12 | 4 | `one_second` | `u32` | little | spec | 1, or 0x101 where its second byte is a flag. |
 | 16 | 5 | `zero_run` | `bytes[5]` | little | spec | words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes · value `[0, 0, 0, 0, 0]` |
 | 21 | 8 | `first_gap` | `f64` | little | spec | words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes |
 | 29 | 2 | `gap_separator` | `bytes[2]` | little | spec | words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes · value `[0, 0]` |
@@ -6320,17 +6320,18 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 8 | `angle` | `f64` | little | spec | Radians. |
-| 8 | 8 | `constant` | `f64` | little | spec | The f64 0.5. |
+| 8 | 8 | `relief_ratio` | `f64` | little | spec | an f64 relief ratio, two f64 lengths in metres |
 | 16 | 8 | `first_length` | `f64` | little | spec | Metres. Equal to the second length where the first flag is 1. |
 | 24 | 8 | `radius` | `f64` | little | spec | Metres. |
 | 32 | 4 | `first_flag` | `u32` | little | spec | The word at +32 is `0` or `1` |
-| 36 | 4 | `zero_word` | `u32` | little | spec | the word at +36 is `0` · value `0` |
-| 40 | 4 | `bend_position` | `u32` | little | spec | 1 is material inside the plane of the edge, 2 is material outside it. |
+| 36 | 4 | `second_flag` | `u32` | little | spec | Its meaning is open (DR-1172). |
+| 40 | 4 | `bend_position` | `u32` | little | spec | 1 is material inside the plane of the edge, 2 is material outside it, 3 is a bend that starts at the edge, 6 is the outer sharp at the edge. |
+| 48 | 16 | `zero_words` | `bytes[16]` | little | spec | the four words from +48 are `0` |
 | 64 | 4 | `height_datum` | `u32` | little | spec | 1 measures from the intersection of the outer faces, 0 from the intersection of the inner faces. |
 
 Unstated regions:
 
-- `44..64` (20 B): Five u32 words that the specification does not state.
+- `44..48` (4 B): A u32 word of `0`, `1` or `2` whose meaning is open (DR-1172).
 
 ## `sheet_metal_edge_flange_pick_points`
 
@@ -7479,6 +7480,50 @@ Parsed by:
 Unstated regions:
 
 - `100..186` (86 B): Undecoded bytes between the translation and the closing bytes.
+
+## `held_point`
+
+Spec §Structural members · layout: byte offsets · size: 60 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/reader.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `run` | `bytes[12]` | little | spec | A reference that holds a point writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1` and the point · value `[199, 207, 255, 255, 199, 207, 255, 255, 199, 207, 255, 255]` |
+| 12 | 4 | `zero` | `u32` | little | spec | A reference that holds a point writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1` and the point |
+| 16 | 4 | `version` | `u32` | little | spec | A reference that holds a point writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1` and the point |
+| 20 | 12 | `zeros` | `bytes[12]` | little | spec | A reference that holds a point writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1` and the point |
+| 32 | 4 | `minus_one` | `bytes[4]` | little | spec | A reference that holds a point writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1` and the point · value `[255, 255, 255, 255]` |
+| 36 | 24 | `point` | `f64[3]` | little | spec | A reference that holds a point writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1` and the point |
+
+## `held_point_old`
+
+Spec §Structural members · layout: byte offsets · size: 48 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/reader.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `run` | `bytes[8]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point · value `[199, 207, 255, 255, 199, 207, 255, 255]` |
+| 8 | 4 | `zero` | `u32` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point |
+| 12 | 4 | `version` | `u32` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point |
+| 16 | 8 | `zeros` | `bytes[8]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point |
+| 24 | 24 | `point` | `f64[3]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point |
+
+## `loft_group_member_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 142 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/loft.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 66 | `zeros_first` | `bytes[66]` | n/a | spec | 142 bytes stand between them: 66 zero bytes, the five bytes `02 00 00 00 02` and 71 zero bytes |
+| 66 | 5 | `words` | `bytes[5]` | n/a | spec | 142 bytes stand between them: 66 zero bytes, the five bytes `02 00 00 00 02` and 71 zero bytes · value `[2, 0, 0, 0, 2]` |
+| 71 | 71 | `zeros_last` | `bytes[71]` | n/a | spec | 142 bytes stand between them: 66 zero bytes, the five bytes `02 00 00 00 02` and 71 zero bytes |
 
 ## Not tabulated
 

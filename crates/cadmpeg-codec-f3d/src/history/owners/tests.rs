@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::scope_histories::HistoryDraft;
 use crate::design::test_support::{
     component_naming_space, placed_sketch, synthetic_feature_timelines,
 };
@@ -28,6 +29,7 @@ struct Document {
     implicit_roots: BTreeSet<ProductDefinitionId>,
     components: HashMap<String, StoredOwner>,
     changed: BTreeMap<String, HistoryOwner>,
+    settled: Option<ScopeHistories>,
 }
 impl Document {
     fn new(scopes: impl IntoIterator<Item = (u32, DesignFeatureKind)>) -> Self {
@@ -57,6 +59,7 @@ impl Document {
             implicit_roots: BTreeSet::new(),
             components: HashMap::new(),
             changed: BTreeMap::new(),
+            settled: None,
         }
     }
 
@@ -95,6 +98,24 @@ impl Document {
         self.scope(record).output_bodies.push(body);
     }
 
+    fn derived_histories(&self) -> HistoryDraft {
+        let native = &self.native;
+        crate::history::scope_histories::read(
+            &native.design_parameter_scopes,
+            &native.design_body_bindings,
+            &native.design_body_recipe_operands,
+            crate::history::edge_recipe_scope::Sources {
+                operands: &native.design_edge_operands,
+                recipes: &native.construction_recipes,
+                tags: &native.persistent_subentity_tags,
+                primary_brep: None,
+            },
+            &native.asm_histories,
+            &native.design_feature_timelines,
+            &mut Vec::new(),
+        )
+    }
+
     fn read(&self) -> (Vec<Owned>, Vec<LossNote>) {
         let mut losses = Vec::new();
         let sources = Sources {
@@ -122,20 +143,10 @@ impl Document {
             },
             &mut Vec::new(),
         );
-        let scope_histories = crate::history::scope_histories::bind_scope_histories(
-            &native.design_parameter_scopes,
-            &native.design_body_bindings,
-            &native.design_body_recipe_operands,
-            crate::history::edge_recipe_scope::Sources {
-                operands: &native.design_edge_operands,
-                recipes: &native.construction_recipes,
-                tags: &native.persistent_subentity_tags,
-                primary_brep: None,
-            },
-            &native.asm_histories,
-            &native.design_feature_timelines,
-            &mut Vec::new(),
-        );
+        let scope_histories = self
+            .settled
+            .clone()
+            .unwrap_or_else(|| self.derived_histories().settle(&[]));
         let owned =
             super::read(native, &sources, &parameters, &scope_histories, &mut losses).unwrap();
         (owned, losses)
@@ -590,18 +601,19 @@ fn changed(
     inactive: &[u32],
     owners: &[PairOwner],
 ) -> BTreeMap<String, HistoryOwner> {
-    let scope_histories = document
-        .native
-        .design_parameter_scopes
-        .iter()
-        .filter(|scope| bound.contains(&scope.record_index))
-        .map(|scope| {
-            (
-                scope.id.clone(),
-                "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1".to_owned(),
-            )
-        })
-        .collect();
+    let scope_histories = crate::test_support::history::settled_histories(
+        document
+            .native
+            .design_parameter_scopes
+            .iter()
+            .filter(|scope| bound.contains(&scope.record_index))
+            .map(|scope| {
+                (
+                    scope.id.clone(),
+                    "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1".to_owned(),
+                )
+            }),
+    );
     let history_owners = owners
         .iter()
         .map(|owner| {

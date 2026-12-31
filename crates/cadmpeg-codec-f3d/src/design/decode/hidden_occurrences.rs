@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hidden-occurrence records: the display visibility of a component
 //! occurrence.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -77,12 +78,10 @@ pub(crate) fn decode_hidden_occurrences(
             &mut unread,
         ));
     }
-    if !unread.is_empty() {
-        losses.push(F3dLossCode::OccurrenceVisibilityNative.note_records(
-            &unread.iter().map(String::as_str).collect(),
-            "hidden-occurrence record(s) state no path that the decoder reads; the occurrences they hide stay shown.",
-        ));
-    }
+    losses.extend(F3dLossCode::OccurrenceVisibilityNative.note_records_if_any(
+        &unread.iter().map(String::as_str).collect(),
+        "hidden-occurrence record(s) state no path that the decoder reads; the occurrences they hide stay shown.",
+    ));
     Ok(out)
 }
 
@@ -121,7 +120,10 @@ fn decode_stream_with_records(
     for &entity in entities {
         let id = format!("{stream}:design-hidden-occurrence#{entity}");
         let read = records.offsets(entity).first().and_then(|&start| {
-            let end = records.next_offset(start + 1).unwrap_or(bytes.len());
+            let end = start
+                .checked_add(1)
+                .and_then(|next| records.next_offset(next))
+                .unwrap_or(bytes.len());
             hidden_path(&bytes[start..end], occurrences, definitions)
         });
         let Some((target, ancestors, part)) = read else {
@@ -246,7 +248,7 @@ pub(crate) struct HiddenBinding {
 impl HiddenBinding {
     pub(crate) fn losses(&self) -> Vec<LossNote> {
         let note = |records: &NamedRecords, code: F3dLossCode, message: &str| {
-            (!records.is_empty()).then(|| code.note_records(records, message))
+            code.note_records_if_any(records, message)
         };
         [
             note(

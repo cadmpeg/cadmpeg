@@ -28,11 +28,11 @@ fn ref_error(
     target_kind: impl fmt::Display,
     target: &str,
 ) {
-    super::record_finding(
+    crate::validate::record_missing(
         findings,
         Check::ReferentialIntegrity,
-        Severity::Error,
-        Some(owner),
+        owner,
+        target,
         cadmpeg_ir::rule!(
             "topology.references-missing",
             "references missing {target_kind} `{target}`"

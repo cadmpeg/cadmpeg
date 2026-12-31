@@ -64,7 +64,7 @@ checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
 
 [[package]]
 name = "cadmpeg-asm"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
@@ -74,7 +74,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-brep"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -82,7 +82,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-check"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-3dxml"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-alibre"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-container",
@@ -116,7 +116,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-brep"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-brep",
  "cadmpeg-core",
@@ -126,7 +126,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-brlcad"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-c3d"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -143,7 +143,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-catia"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-check",
  "cadmpeg-core",
@@ -156,7 +156,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-catiav4"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -164,7 +164,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-cgr"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -172,7 +172,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-ckd"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -181,7 +181,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-cocreate"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-creo"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -202,7 +202,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-dgn"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -211,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-dwf"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -221,23 +221,28 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-dwg"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
+ "cadmpeg-asm",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "encoding_rs",
+ "libm",
+ "memchr",
 ]
 
 [[package]]
 name = "cadmpeg-codec-dxf"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
+ "cadmpeg-asm",
  "cadmpeg-core",
  "cadmpeg-ir",
 ]
 
 [[package]]
 name = "cadmpeg-codec-edrawings"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -246,7 +251,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-f3d"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-check",
@@ -269,7 +274,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-fbx"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -278,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-freecad"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-brep",
  "cadmpeg-container",
@@ -295,7 +300,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-idf"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -303,7 +308,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-idx"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -312,7 +317,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-ifc"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -321,7 +326,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-iges"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-check",
  "cadmpeg-core",
@@ -336,7 +341,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-inventor"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-check",
@@ -351,7 +356,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-ironcad"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-container",
@@ -362,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-jt"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -371,7 +376,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-kompas"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -380,8 +385,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-mjcf"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-mechanism",
+]
+
+[[package]]
 name = "cadmpeg-codec-nwd"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -390,7 +404,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-nx"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -409,7 +423,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-onshape"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "base64",
  "cadmpeg-container",
@@ -422,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-openscad"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -431,7 +445,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-plasticity"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -442,7 +456,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-pln"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -450,7 +464,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-prc"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -460,7 +474,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-pvz"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -470,16 +484,19 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-qif"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "roxmltree",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
 name = "cadmpeg-codec-rhino"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-check",
  "cadmpeg-container",
@@ -497,16 +514,20 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-rvt"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "crc32fast",
+ "flate2",
+ "libm",
+ "memchr",
 ]
 
 [[package]]
 name = "cadmpeg-codec-sat"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-core",
@@ -515,7 +536,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-scdoc"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -525,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-shapr3d"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -536,7 +557,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-skp"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -549,7 +570,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-sldprt"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-check",
  "cadmpeg-container",
@@ -570,7 +591,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-slvs"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -578,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-solidcraft"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -591,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-solidedge"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-check",
  "cadmpeg-container",
@@ -603,7 +624,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-step"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "base64",
  "cadmpeg-check",
@@ -623,7 +644,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-svg"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -632,7 +653,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-topsolid"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -642,7 +663,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-u3d"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -651,8 +672,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-urdf"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-mechanism",
+]
+
+[[package]]
 name = "cadmpeg-codec-usd"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -660,13 +690,15 @@ dependencies = [
  "cadmpeg-lower",
  "cadmpeg-tessellate",
  "crc32fast",
+ "serde",
+ "serde_json",
  "unicode-ident",
  "zmij",
 ]
 
 [[package]]
 name = "cadmpeg-codec-vda"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -674,7 +706,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-vwx"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -686,7 +718,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-wire"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -694,7 +726,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-xt"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -703,7 +735,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-zw3d"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -711,7 +743,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-container"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -723,7 +755,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-core"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-derive",
  "flate2",
@@ -741,11 +773,11 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-derive"
-version = "0.7.18"
+version = "0.7.19"
 
 [[package]]
 name = "cadmpeg-f3d-native"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-core",
@@ -789,6 +821,7 @@ dependencies = [
  "cadmpeg-codec-ironcad",
  "cadmpeg-codec-jt",
  "cadmpeg-codec-kompas",
+ "cadmpeg-codec-mjcf",
  "cadmpeg-codec-nwd",
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
@@ -812,6 +845,7 @@ dependencies = [
  "cadmpeg-codec-svg",
  "cadmpeg-codec-topsolid",
  "cadmpeg-codec-u3d",
+ "cadmpeg-codec-urdf",
  "cadmpeg-codec-usd",
  "cadmpeg-codec-vda",
  "cadmpeg-codec-vwx",
@@ -831,7 +865,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-ir"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "base64",
  "cadmpeg-core",
@@ -847,7 +881,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-jt"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -858,7 +892,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-lower"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-check",
  "cadmpeg-core",
@@ -869,7 +903,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-measure"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -878,8 +912,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-mechanism"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-measure",
+ "cadmpeg-tessellate",
+]
+
+[[package]]
 name = "cadmpeg-parasolid"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
@@ -891,7 +935,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-protein"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -903,7 +947,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-tessellate"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",

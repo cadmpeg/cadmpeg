@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Persistent polyedge-reference construction decoding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::loss::Diagnostics;
 use std::ops::Range;
@@ -11,11 +12,12 @@ use cadmpeg_ir::scalar::FiniteVector;
 
 use crate::mesh::MeshExpand;
 
-use crate::chunks::{chunk_at, long_chunk_at, ArchiveVersion, FramingError};
+use crate::chunks::{open_versioned_anonymous, ArchiveVersion, FramingError};
 use crate::class_wrapper::parse_class_wrapper;
 use crate::wire::Uuid;
 use cadmpeg_core::decode::collect::ExactVec;
 
+#[cfg(test)]
 const ANONYMOUS: u32 = 0x4000_8000;
 const ITEM_CAP: usize = 1 << 20;
 
@@ -75,12 +77,6 @@ fn req_i32(view: &mut View<'_>) -> Result<i32, FramingError> {
         .map_err(|_| FramingError::structural(offset, "polyedge record truncated"))
 }
 
-fn req_f64(view: &mut View<'_>) -> Result<f64, FramingError> {
-    let offset = view.position();
-    view.req_f64_le()
-        .map_err(|_| FramingError::structural(offset, "polyedge record truncated"))
-}
-
 fn req_uuid(view: &mut View<'_>) -> Result<Uuid, FramingError> {
     let offset = view.position();
     let bytes = view
@@ -107,13 +103,9 @@ fn counted(
 ) -> Result<(usize, cadmpeg_core::decode::BoundedCount), FramingError> {
     let offset = view.position();
     let value = req_i32(view)?;
+    // discarded-value: checked_count_bytes enforces count * width <= remaining; View::counted re-derives the bound
+    let _ = crate::chunks::checked_count_bytes(value, width, view.remaining(), ITEM_CAP, offset)?;
     let count = usize::try_from(value).map_err(|_| FramingError::Overflow { offset })?;
-    if count > ITEM_CAP {
-        return Err(FramingError::unsupported(
-            offset,
-            "polyedge count exceeds cap",
-        ));
-    }
     let bound = view
         .counted(cadmpeg_core::decode::u64_from_index(count), width)
         .ok_or_else(|| {
@@ -123,10 +115,9 @@ fn counted(
 }
 
 fn interval(view: &mut View<'_>) -> Result<FiniteVector<2>, FramingError> {
-    let offset = view.position();
-    let value = [req_f64(view)?, req_f64(view)?];
-    FiniteVector::new(value)
-        .ok_or_else(|| FramingError::structural(offset, "polyedge interval is not finite"))
+    let first = crate::wire::read_finite_view(view, "polyedge interval")?;
+    let second = crate::wire::read_finite_view(view, "polyedge interval")?;
+    Ok(FiniteVector::from([first, second]))
 }
 
 fn segment(
@@ -135,20 +126,19 @@ fn segment(
     range: Range<usize>,
     archive: ArchiveVersion,
 ) -> Result<Segment<PersistentReference, FiniteVector<2>>, FramingError> {
-    let chunk = long_chunk_at(
+    let (chunk, reader, (major, minor)) = open_versioned_anonymous(
         data,
         range.start,
         range.end,
         archive,
-        ANONYMOUS,
         "invalid polyedge-segment framing",
     )?;
     let mut body = root
-        .child(chunk.body().start, chunk.body().end)
+        .child(reader.position(), chunk.body().end)
         .ok_or_else(|| {
             FramingError::structural(chunk.body().start, "polyedge segment body out of range")
         })?;
-    if req_i32(&mut body)? != 1 || req_i32(&mut body)? < 0 {
+    if major != 1 || minor < 0 {
         return Err(FramingError::unsupported(
             chunk.body().start,
             "unsupported polyedge-segment version",
@@ -209,7 +199,9 @@ pub(crate) fn decode(
     let expected_parameters = if segment_count == 0 {
         0
     } else {
-        segment_count + 1
+        segment_count.checked_add(1).ok_or(FramingError::Overflow {
+            offset: param_offset,
+        })?
     };
     if parameter_count != expected_parameters {
         return Err(FramingError::structural(
@@ -222,13 +214,7 @@ pub(crate) fn decode(
     let mut previous: Option<FiniteReal> = None;
     for _ in 0..parameter_count {
         let offset = body.position();
-        let value = req_f64(&mut body)?;
-        let Some(value) = FiniteReal::new(value) else {
-            return Err(FramingError::structural(
-                offset,
-                "invalid polyedge parameter",
-            ));
-        };
+        let value = crate::wire::read_finite_view(&mut body, "polyedge parameter")?;
         if previous.is_some_and(|last| value.get() <= last.get()) {
             return Err(FramingError::structural(
                 offset,
@@ -248,7 +234,7 @@ pub(crate) fn decode(
         ExactVec::<Segment<PersistentReference, FiniteVector<2>>>::new(segment_bound);
     for _ in 0..segment_count {
         let start = body.position();
-        let wrapper = chunk_at(data, start, range.end, archive, false)?;
+        let wrapper = crate::chunks::chunk_at(data, start, range.end, archive, false)?;
         let class = parse_class_wrapper(data, start..wrapper.next_offset(), archive, warnings)?;
         if class.class_uuid != SEGMENT_CLASS {
             return Err(FramingError::structural(
@@ -264,7 +250,11 @@ pub(crate) fn decode(
                 archive,
             )?)
             .map_err(|error| refused(body.position(), &error))?;
-        body.skip(wrapper.next_offset() - start).ok_or_else(|| {
+        let consumed = wrapper
+            .next_offset()
+            .checked_sub(start)
+            .ok_or(FramingError::Overflow { offset: start })?;
+        body.skip(consumed).ok_or_else(|| {
             FramingError::structural(body.position(), "polyedge segment overruns body")
         })?;
     }

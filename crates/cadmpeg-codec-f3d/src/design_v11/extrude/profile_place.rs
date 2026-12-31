@@ -5,11 +5,7 @@
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::{
-    Members, OrderedSelection, PickContext, Picked, Picks, Witness,
-};
-use cadmpeg_ir::geometry::analytic::PlaneSurface;
-use cadmpeg_ir::geometry::InlineSurface;
+use cadmpeg_ir::design::selection::{Members, OrderedSelection, PickContext, Picked, Picks};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
@@ -20,7 +16,6 @@ use crate::design::decode::operands::limit_places::selects_profile;
 use crate::loss::F3dLossCode;
 use crate::xref::operation_pose::agree;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
-use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const HOLDER: &str = "the component that holds the profile selection";
@@ -46,8 +41,8 @@ pub(super) fn state(
         [places] if sole => Some(places),
         _ => None,
     };
-    if source.is_of_member() {
-        state_in_member(
+    if lacks_component(picks, source) {
+        state_without_component(
             stored,
             sole.as_slice(),
             picks,
@@ -71,12 +66,19 @@ pub(super) fn state(
     }
 }
 
-/// Keep the placement at the pick for a selection of an archive member. Neither
-/// the feature nor its Sketch states a component there, so the present
-/// placements reach no reader, and a component that stands as at the pick needs
-/// the placement as well. `covered` are the entries of `stored` for the groups
-/// of `picks`; they give one placement.
-fn state_in_member(
+/// Whether the feature belongs to an archive member, and it or one of `picks`
+/// states no component. A pick states one through its planar Sketch.
+fn lacks_component(picks: &[Picked], source: &Source<'_>) -> bool {
+    source.lacks_member_component()
+        || source.is_of_member() && !source.read.sketches_state_component(picks)
+}
+
+/// Keep the placement at the pick for a selection of an archive member where
+/// the feature or its Sketch states no component. The present placements then reach no reader,
+/// and a component that stands as at the pick needs the placement as well.
+/// `covered` are the entries of `stored` for the groups of `picks`; they give
+/// one placement.
+fn state_without_component(
     stored: &[DesignProfilePlaces],
     covered: &[&DesignProfilePlaces],
     picks: &[Picked],
@@ -121,17 +123,6 @@ fn picked_record(pick: &Picked) -> Option<u32> {
     u32::try_from(*record).ok()
 }
 
-/// The witness of `face`, whose plane has the outward normal of the face.
-fn outward_witness(face: &DesignInputEntity) -> Witness {
-    let mut witness = face.witness.clone();
-    if let Some(InlineSurface::Plane(plane)) = &mut witness.surface {
-        if face.reversed {
-            *plane = PlaneSurface::new(plane.origin(), plane.frame().with_axis_reversed());
-        }
-    }
-    witness
-}
-
 /// State the faces of another component that the picks of `profile` select: the
 /// occurrence that holds them, and their outward surfaces in its frame. Returns whether
 /// each pick has one.
@@ -162,7 +153,7 @@ pub(super) fn state_faces(
             let face = faces.iter().find(|face| face.record_index == record)?;
             Some(Picked {
                 context: context.clone(),
-                witness: Some(outward_witness(&face.face)),
+                witness: Some(face.face.outward_witness()),
                 ..pick.clone()
             })
         })
@@ -201,7 +192,7 @@ pub(super) fn charge_unplaced_faces(source: &Source<'_>, losses: &mut Vec<LossNo
         losses.push(F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
             "Feature {} keeps its profile as a native pick: the occurrence of the component that holds its faces does not read.",
             source.feature
-        )));
+        )).with_entity(source.feature.as_str()));
     }
 }
 
@@ -241,12 +232,12 @@ pub(in crate::design_v11) fn state_revolve(
         }
         _ => None,
     };
-    if source.is_of_member() {
+    if lacks_component(&picks, source) {
         let covered: &[_] = match &pair {
             Some(pair) => pair,
             None => &[],
         };
-        state_in_member(
+        state_without_component(
             stored,
             covered,
             &picks,
@@ -290,17 +281,18 @@ pub(in crate::design_v11) fn state_revolve(
 
 pub(in crate::design_v11) fn charge(source: &mut Source<'_>) {
     let stored = source.scope.operand_places.as_slice();
-    let known = if source.is_of_member() {
-        stored.iter().all(coincides)
-    } else {
-        stored.iter().all(|places| stands(places, source))
-    };
-    if !known {
+    if !stored.iter().all(|places| stands(places, source)) {
         source.unread.push(OPERAND_HOLDER);
     }
 }
 
+/// Whether an operand group whose picks state no context needs none. In an
+/// archive member nothing shows that the picks state their component, so only
+/// one frame at the pick settles it.
 fn stands(places: &DesignProfilePlaces, source: &Source<'_>) -> bool {
+    if source.is_of_member() {
+        return coincides(places);
+    }
     source
         .read
         .place_stands(places, (source.component, None), agree)

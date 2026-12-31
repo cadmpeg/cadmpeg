@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::ops::sketch::SketchPlane;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::limit_order::OpenChain;
 use super::{
-    multi_profile_slots, Cluster, Dimension, FeatureSlots, Object, PlanarCurve, ProfileRun,
-    TypeTable,
+    multi_profile_slots, Cluster, Dimension, FeatureSlots, FrameValue, Object, PlanarCurve,
+    ProfileRun, SketchId, TypeTable,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::sketches::current_members::curve_ends;
@@ -51,12 +54,24 @@ impl OpenSide {
     }
 }
 
+/// What the profiles of a feature state about an open profile.
+#[derive(Debug, Default)]
+pub(super) struct OpenProfile {
+    options: BTreeMap<CodecName, NativeOption>,
+    assumed: Assumed,
+    /// The open chains. A closed profile has none.
+    pub(super) chains: Vec<OpenChain>,
+    /// Whether the feature works on the right of the walk of each chain.
+    /// `None` where the side is an assumption.
+    pub(super) right: Option<bool>,
+}
+
 fn chain_side(
     curves: &[(u32, PlanarCurve)],
     unread: bool,
     clockwise: &BTreeSet<u32>,
     written: &[u32],
-) -> Result<Option<OpenSide>, String> {
+) -> Result<Option<(OpenSide, Vec<OpenChain>)>, String> {
     let mut unread = unread;
     let mut members = Vec::new();
     let mut ends = Vec::new();
@@ -79,7 +94,8 @@ fn chain_side(
         Chain::Branched(part) => {
             let mut at = part.iter().flat_map(|i| joints[*i]).collect::<Vec<_>>();
             at.sort_unstable();
-            at.chunk_by(|a, b| a == b).any(|at| at.len() % 2 == 1)
+            at.chunk_by(|a, b| a == b)
+                .any(|at| !at.len().is_multiple_of(2))
         }
     });
     if found.is_empty() {
@@ -89,12 +105,24 @@ fn chain_side(
         return Err("a profile member does not read, so the profile can be open".into());
     }
     let member_keys: Vec<u32> = members.iter().map(|(key, _)| *key).collect();
+    let drawn: Vec<PlanarCurve> = members
+        .iter()
+        .map(|(key, curve)| {
+            let mut curve = (*curve).clone();
+            if clockwise.contains(key) {
+                crate::sketches::exchange_ends(&mut curve);
+            }
+            curve
+        })
+        .collect();
+    let mut open_chains = Vec::new();
     let mut result = None;
     for chain in found {
         let Chain::Open(links) = chain else {
             return Err("profile members branch at an endpoint".into());
         };
         let orientation = orient_open_chain(&links, &member_keys, written, clockwise)?;
+        open_chains.push(OpenChain::new(&links, orientation.against_links, &drawn));
         let settled = links.iter().all(|link| {
             matches!(
                 members[link.curve].1,
@@ -117,7 +145,7 @@ fn chain_side(
                 .ok_or("separate open chains select different sides")?,
         );
     }
-    Ok(result)
+    Ok(result.map(|side| (side, open_chains)))
 }
 
 fn open_chain(
@@ -125,9 +153,9 @@ fn open_chain(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     profiles: &[u32],
-) -> Result<Option<OpenSide>, String> {
+) -> Result<Option<(OpenSide, Vec<OpenChain>)>, String> {
     let mut order = Vec::new();
-    let mut grouped = BTreeMap::<cadmpeg_ir::design::ids::SketchId, Vec<u32>>::new();
+    let mut grouped = BTreeMap::<SketchId, Vec<u32>>::new();
     let mut ungrouped = Vec::new();
     for &profile in profiles {
         if let Some(sketch) = crate::sketches::sketch_of_profile(ir, profile) {
@@ -143,9 +171,8 @@ fn open_chain(
         }
     }
     let mut result = None;
-    let mut merge_profiles = |profiles: &[u32],
-                              sketch: Option<&cadmpeg_ir::design::ids::SketchId>|
-     -> Result<(), String> {
+    let mut open_chains = Vec::new();
+    let mut merge_profiles = |profiles: &[u32], sketch: Option<&SketchId>| -> Result<(), String> {
         let mut curves = Vec::new();
         let mut seen = BTreeSet::new();
         let mut unread = false;
@@ -178,7 +205,12 @@ fn open_chain(
                 crate::sketches::written_members(ir, profiles[0], curves.iter().map(|(k, _)| *k))
             }
         };
-        if let Some(mut side) = chain_side(&curves, unread, &clockwise, &written)? {
+        if let Some((mut side, found)) = chain_side(&curves, unread, &clockwise, &written)? {
+            let frame = sketch.and_then(|id| sketch_frame(ir, id));
+            for mut chain in found {
+                chain.frame.clone_from(&frame);
+                open_chains.push(chain);
+            }
             side.assumed.separate = result.is_some();
             result = Some(
                 side.join(result)
@@ -193,7 +225,15 @@ fn open_chain(
     for profile in ungrouped {
         merge_profiles(&[profile], None)?;
     }
-    Ok(result)
+    Ok(result.map(|side| (side, open_chains)))
+}
+
+fn sketch_frame(ir: &CadIr, id: &SketchId) -> Option<FrameValue> {
+    let sketch = ir.design.sketches.iter().find(|sketch| sketch.id == *id)?;
+    match &sketch.plane {
+        SketchPlane::Placed(plane) => plane.resolved.clone(),
+        SketchPlane::Block => None,
+    }
 }
 
 /// State the side that [`read`] gives on the native options `target` of a
@@ -201,13 +241,15 @@ fn open_chain(
 /// says that the material of several chains is an assumption for the feature.
 /// Return whether the feature states an open-profile side.
 pub(super) fn state(
-    side: Result<(BTreeMap<CodecName, NativeOption>, Assumed), String>,
+    side: Result<OpenProfile, String>,
     object: u32,
     charge_chains: bool,
     target: &mut NativeOptions,
     losses: &mut Vec<LossNote>,
 ) -> bool {
-    let (options, assumed) = match side {
+    let OpenProfile {
+        options, assumed, ..
+    } = match side {
         Ok(read) => read,
         Err(reason) => {
             losses.push(
@@ -240,10 +282,9 @@ pub(super) fn read(
     end: usize,
     profiles: &[u32],
     run: &ProfileRun<'_>,
-) -> Result<(BTreeMap<CodecName, NativeOption>, Assumed), String> {
-    let mut options = BTreeMap::new();
-    let Some(open) = open_chain(ir, cluster, types, profiles)? else {
-        return Ok((options, Assumed::default()));
+) -> Result<OpenProfile, String> {
+    let Some((open, chains)) = open_chain(ir, cluster, types, profiles)? else {
+        return Ok(OpenProfile::default());
     };
     if run.stored != run.profiles_read {
         return Err("not every profile reads".into());
@@ -266,8 +307,14 @@ pub(super) fn read(
     let key = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), KEY)
         .ok_or("invalid open-profile side key")?;
     let text = NonBlankString::new(side.to_owned()).ok_or("empty open-profile side token")?;
-    options.insert(key, NativeOption::Text(Dimension::Literal(text)));
-    Ok((options, open.assumed))
+    let assumed = open.assumed;
+    let side_assumed = assumed.walk || (!run.cut && (assumed.shared || assumed.separate));
+    Ok(OpenProfile {
+        options: BTreeMap::from([(key, NativeOption::Text(Dimension::Literal(text)))]),
+        assumed,
+        chains,
+        right: (!side_assumed).then_some(right),
+    })
 }
 
 #[cfg(test)]
@@ -291,7 +338,8 @@ mod tests {
         let mut written = curves.iter().map(|(key, _)| *key).collect::<Vec<_>>();
         written.sort_unstable();
         let clockwise = clockwise.iter().copied().collect();
-        chain_side(curves, unread, &clockwise, &written)
+        let found = chain_side(curves, unread, &clockwise, &written)?;
+        Ok(found.map(|(side, _)| side))
     }
 
     fn line(key: u32, a: [f64; 2], b: [f64; 2]) -> (u32, PlanarCurve) {

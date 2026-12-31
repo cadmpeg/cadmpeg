@@ -4,7 +4,7 @@
 //! parameters they bind.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::brep::Topology;
@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId, SketchId}
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::parameter::DimensionDisplay;
-use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
+use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, PrincipalEntity};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ProductDefinition;
@@ -60,6 +60,7 @@ pub(super) struct Typed<'a> {
     pub(super) named: Vec<(FeatureId, FeatureId)>,
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
     pub(super) corner_breaks: break_corner::Stated,
+    pub(super) flange_edges: BTreeMap<FeatureId, Vec<Picked>>,
     pub(super) external: Vec<ProductDefinition>,
 }
 
@@ -218,6 +219,12 @@ pub(super) fn project<'a>(
         .filter(|active| scope.configured.iter().any(|(id, _)| id == *active))
         .and_then(|active| stated.configuration_nodes.get(active))
         .unwrap_or(&stated.nodes);
+    let drawn_by = sketches.records.iter().filter_map(|sketch| {
+        let record = stated.row_relations.sketch_features.get(&sketch.id)?;
+        let feature = timeline.features_by_record.get(record)?;
+        (feature != &sketch.owner).then(|| (sketch.owner.clone(), feature.clone()))
+    });
+    let drawn_by = drawn_by.collect();
     let mut context = swept::Context {
         read,
         compare_keywords: scope.active.is_some(),
@@ -229,6 +236,7 @@ pub(super) fn project<'a>(
         named: RefCell::default(),
         stated_profiles: stated_profiles(active_nodes),
         sketch_aliases: sketch_aliases(active_nodes, &stated.sketches),
+        drawn_by,
         spatial: &sketches.spatial,
         sketch_of: timeline
             .features
@@ -242,6 +250,10 @@ pub(super) fn project<'a>(
         merged: &sketches.merged,
         helper_points: &sketches.helper_points,
         point_records: &sketches.point_records,
+        pieces: {
+            let pieces = sketches.rows.iter().filter_map(ops::outside::Row::piece);
+            pieces.map(|[_, piece]| piece).collect()
+        },
         helper_curves: &sketches.helpers.curves,
         deleted: &sketches.deleted,
         slots: &stated.row_relations.slots,
@@ -294,6 +306,7 @@ pub(super) fn project<'a>(
         .map(|(parameter, quantity)| (parameter, ValueKind::Quantity(quantity)));
     operations.bound.extend(walls);
     let corner_breaks = ops::break_corners(&timeline.features, &context, &mut operations);
+    let flange_edges = ops::flange_edges(&timeline.features, &context, &mut operations);
     let mut rows = ops::outside::rows(
         &timeline.features,
         &context,
@@ -316,6 +329,13 @@ pub(super) fn project<'a>(
         &mut operations,
         &mut rows,
     );
+    let spatial_rows = ops::spatial_rows::state(
+        &timeline.features,
+        &context,
+        &stated.row_relations,
+        &sketches.spatial,
+        &mut operations,
+    );
     let mut named = context.named.take();
     let mut configured = Vec::new();
     let mut configured_kinds = Vec::new();
@@ -334,6 +354,7 @@ pub(super) fn project<'a>(
         active.clone_from(&untyped);
         let projected = ops::project(&mut active, &context);
         push_unread(projected.table_pattern_unread_operands());
+        operations.retain_paths_of(&projected);
     }
     context.solid = Evidence::new(&no_solid, &[]);
     context.surfaces = &no_solid.surfaces;
@@ -354,6 +375,7 @@ pub(super) fn project<'a>(
         if scope.active != Some(configuration) {
             push_unread(projected.table_pattern_unread_operands());
         }
+        operations.retain_paths_of(&projected);
         conic_ratio.extend(projected.conic_ratio.iter().cloned());
         turns.extend(projected.turns.iter().cloned());
         external.extend(projected.foreign.definitions);
@@ -400,6 +422,7 @@ pub(super) fn project<'a>(
     }
     let unsized_offsets = std::mem::take(&mut rows.unsized_offsets);
     sketches.state_rows(rows);
+    sketches.unnamed_spatial = spatial_rows.apply(&mut sketches.spatial);
     sketches.constraints.extend(sized.added);
     sketches.unstated_dimensions = sized.unstated;
     sketches.unstated_dimensions.extend(unsized_offsets);
@@ -500,6 +523,7 @@ pub(super) fn project<'a>(
         named,
         inferred: operations.inferred,
         corner_breaks,
+        flange_edges,
         external: external.into_values().collect(),
     })
 }
@@ -620,10 +644,13 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         .iter()
         .map(|constraint| constraint.as_str().to_owned())
         .collect::<Vec<_>>();
+    let spatial_not_applied = sketches.spatial_not_applied.iter();
+    let spatial_not_applied = spatial_not_applied.map(|constraint| constraint.as_str().to_owned());
     let not_applied = sketches
         .not_applied
         .iter()
         .map(|constraint| constraint.as_str().to_owned())
+        .chain(spatial_not_applied)
         .collect::<Vec<_>>();
     let unstated_dimensions = sketches
         .unstated_dimensions
@@ -634,6 +661,12 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         .unnamed_references
         .iter()
         .map(|constraint| constraint.as_str().to_owned())
+        .chain(
+            sketches
+                .unnamed_spatial
+                .iter()
+                .map(|row| row.as_str().to_owned()),
+        )
         .collect::<Vec<_>>();
     let past_arcs = sketches
         .past_arcs
@@ -1134,6 +1167,7 @@ mod tests {
     fn a_row_of_no_sketch_is_reported_where_its_sketch_does_not_apply_it() {
         use crate::design_read::relations::{RowRelations, UnownedRow};
         let row = |place: u32, applied| UnownedRow {
+            stated: None,
             id: format!("sldprt:model:sketch-constraint#relation-row:1:{place}"),
             feature: None,
             applied,

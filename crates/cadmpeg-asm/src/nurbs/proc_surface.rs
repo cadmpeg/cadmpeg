@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Procedural spline-surface embedded types and their `_spl_sur` decoders.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::nurbs::blend::{
     compact_rb_blend_spl_sur, cyl_spl_sur, full_rb_blend_spl_sur, rolling_ball_side,
     unstamped_rb_blend_spl_sur, var_blend_spl_sur, vertex_blend_spl_sur, SupportCaches,
@@ -72,7 +74,7 @@ pub(crate) enum ProceduralSurfaceCache {
 }
 
 impl DecodedProceduralSurface {
-    pub(super) fn legacy(
+    pub(crate) fn legacy(
         definition: DecodedProceduralSurfaceDefinition,
         cache_fit_tolerance: Option<f64>,
     ) -> Self {
@@ -2642,7 +2644,7 @@ fn law_expression_resolving(
                 operands.push(propagate_resource!(law_expression_resolving(
                     ctx,
                     cur,
-                    depth + 1,
+                    depth.checked_add(1)?,
                     resolver
                 )?));
             }
@@ -3649,7 +3651,9 @@ fn off_spl_sur(
             Err(error) => return Some(Err(error)),
         };
         let forward_sense = matches!(
-            span.get(support_start..support_start + 2),
+            support_start
+                .checked_add(2)
+                .and_then(|end| span.get(support_start..end)),
             Some([Token::Ident(kind), Token::False]) if kind == "spline"
         );
         let support = match support {
@@ -3667,7 +3671,8 @@ fn off_spl_sur(
             | SupportSlot::DeclaredOnly
             | SupportSlot::Helix(_)
             | SupportSlot::Sum(_)
-            | SupportSlot::Blend(_) => {
+            | SupportSlot::Blend(_)
+            | SupportSlot::Extrusion(_) => {
                 return None;
             }
         };

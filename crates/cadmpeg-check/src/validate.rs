@@ -30,6 +30,7 @@ pub(crate) mod evaluation_cycles;
 mod geometry_consistency;
 mod geometry_payloads;
 mod identity_order;
+mod json_walk;
 mod native_links;
 mod physics;
 mod pmi;
@@ -59,22 +60,40 @@ use topology::graphs::{
 use topology::procedural_owners::check_procedural_owners;
 use topology::{check_subdivision_schemes, check_tolerances, check_topology_tolerances};
 
-/// Whether `message` names the record `id`: holds it as a word of its own,
-/// which punctuation can enclose.
-fn message_names(message: &str, id: &str) -> bool {
-    message.match_indices(id).any(|(at, _)| {
-        let (before, after) = (&message[..at], &message[at + id.len()..]);
-        before
-            .chars()
-            .rev()
-            .take_while(|next| !next.is_whitespace())
-            .all(|next| "([{,;:'\"`".contains(next))
-            && (after
-                .chars()
-                .take_while(|next| !next.is_whitespace())
-                .all(|next| ")]},;:.'\"`".contains(next))
-                || after.starts_with("'s "))
-    })
+/// The ids that each entity names and that a finding of one check already
+/// reports as missing.
+struct OwnerFindings {
+    check: Check,
+    missing: std::collections::HashMap<String, std::collections::HashSet<String>>,
+    seen: usize,
+}
+
+impl OwnerFindings {
+    fn of(check: Check) -> Self {
+        Self {
+            check,
+            missing: std::collections::HashMap::new(),
+            seen: 0,
+        }
+    }
+
+    fn names(&mut self, findings: &[Finding], owner: &str, target: &str) -> bool {
+        for finding in findings.iter().skip(self.seen) {
+            if finding.check != self.check {
+                continue;
+            }
+            if let (Some(entity), Some(missing)) = (&finding.entity, &finding.missing) {
+                self.missing
+                    .entry(entity.clone())
+                    .or_default()
+                    .insert(missing.clone());
+            }
+        }
+        self.seen = findings.len();
+        self.missing
+            .get(owner)
+            .is_some_and(|missing| missing.contains(target))
+    }
 }
 
 /// Keys present in both `native_options` and `source_settings` of one record.
@@ -127,6 +146,45 @@ fn record_finding(
             std::fmt::format(message.message),
         )
     });
+}
+
+pub(super) fn record_error(
+    findings: &mut Vec<Finding>,
+    check: Check,
+    entity: &str,
+    message: Ruled<'_>,
+) {
+    record_finding(findings, check, Severity::Error, Some(entity), message);
+}
+
+/// Records that `entity` names `target`, which the document does not hold where
+/// `entity` needs it.
+pub(super) fn record_missing(
+    findings: &mut Vec<Finding>,
+    check: Check,
+    entity: &str,
+    target: &str,
+    message: Ruled<'_>,
+) {
+    findings.push(Finding {
+        entity: Some(entity.to_owned()),
+        missing: Some(target.to_owned()),
+        ..Finding::new(
+            check,
+            message.rule.clone(),
+            Severity::Error,
+            std::fmt::format(message.message),
+        )
+    });
+}
+
+pub(super) fn record_warning(
+    findings: &mut Vec<Finding>,
+    check: Check,
+    entity: &str,
+    message: Ruled<'_>,
+) {
+    record_finding(findings, check, Severity::Warning, Some(entity), message);
 }
 
 fn record_related_finding(
@@ -288,7 +346,7 @@ type Detached = (
     cadmpeg_core::decode::DecodeTrace,
 );
 
-fn run_detached(
+pub(super) fn run_detached(
     checkpoint: &cadmpeg_core::decode::DecodeCheckpoint,
     run: impl FnOnce(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError>,
 ) -> Detached {
@@ -374,7 +432,9 @@ fn run_passes_on(
         if run_serial(ctx, scope, &passes[next], findings)? {
             return Ok(());
         }
-        next += 1;
+        next = next
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("validation pass index overflow"))?;
     }
     if next == passes.len() {
         return Ok(());
@@ -874,20 +934,12 @@ fn validate_with_annotations<'a, 's>(
         let checkpoint = ctx.checkpoint();
         let ann_out = std::sync::Mutex::new(None);
         let ann_task = || {
-            let arena = DecodeArena::new();
-            let ann_ctx = checkpoint.resume(&arena);
-            let mut findings = Vec::new();
-            let result = check_annotations(
-                &ann_ctx,
-                ids.native_view(),
-                annotations,
-                &all_ids,
-                &mut findings,
-            );
+            let detached = run_detached(&checkpoint, |ann_ctx, findings| {
+                check_annotations(ann_ctx, ids.native_view(), annotations, &all_ids, findings)
+            });
             *ann_out
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some((result, findings, ann_ctx.take_trace()));
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(detached);
         };
         let mut report = cadmpeg_core::parallelism::join_pool(1, &ann_task, || model(ctx))?;
         if let Some((Ok(()), mut ann_findings, trace)) = ann_out
@@ -978,6 +1030,9 @@ pub fn validate_neutral_for_decode(
     ir: &CadIr,
 ) -> Result<ValidationReport, CodecError> {
     let index = cadmpeg_ir::index::ModelIndex::build(ir);
+    if cadmpeg_core::parallelism() > 1 {
+        index.warm_geometry();
+    }
     validate_neutral_with_index_for_decode(ctx, ir, &index)
 }
 
@@ -989,6 +1044,9 @@ pub fn validate_neutral_errors_for_decode(
     ir: &CadIr,
 ) -> Result<Vec<Finding>, CodecError> {
     let index = cadmpeg_ir::index::ModelIndex::build(ir);
+    if cadmpeg_core::parallelism() > 1 {
+        index.warm_geometry();
+    }
     let mut findings = validate_model_findings_with_index(ctx, ir, &index, Scope::ErrorsOnly)?;
     findings.retain(|finding| finding.severity >= Severity::Error);
     Ok(findings)

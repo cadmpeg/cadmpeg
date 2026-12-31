@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Field access inside a fixed-size record window.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 

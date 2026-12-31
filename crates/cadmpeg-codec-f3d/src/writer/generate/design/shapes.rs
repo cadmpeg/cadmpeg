@@ -3,6 +3,8 @@
 //! document with a neutral design both write (f3d.md §3.1): sketch points and
 //! their companions, sketch curves, sketch relations and parameters.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::push_count;
 use cadmpeg_f3d_native::records::references::DesignClassTag;
@@ -94,10 +96,13 @@ impl DesignRecords {
         genesis: Option<u64>,
         named: &[(&str, u64)],
     ) -> Result<&mut Self, CodecError> {
-        self.zeros(9).byte(1).count(
-            named.len() + usize::from(genesis.is_some()),
-            "sketch property",
-        )?;
+        let property_count = named
+            .len()
+            .checked_add(usize::from(genesis.is_some()))
+            .ok_or_else(|| CodecError::NotImplemented("sketch property count overflow".into()))?;
+        self.zeros(9)
+            .byte(1)
+            .count(property_count, "sketch property")?;
         if let Some(value) = genesis {
             self.genesis(value)?;
         }

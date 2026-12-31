@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode the fixed Align prefix independently of operand interpretation.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub(crate) mod construction;
+
+const EXTENDED_SHIFT: usize = extended::LEN - compact::LEN;
 
 use crate::layout::{align_scope_extended_prefix as extended, align_scope_prefix as compact};
 use cadmpeg_core::decode::{u64_from_index, View};
@@ -16,10 +19,14 @@ pub(crate) fn align_envelope_links_hold(
     envelope: &DesignAlignEnvelope,
 ) -> bool {
     let shift = match envelope.form {
-        DesignAlignForm::Compact => 0,
-        DesignAlignForm::Extended => extended::LEN - compact::LEN,
+        DesignAlignForm::Compact => 0_usize,
+        DesignAlignForm::Extended => EXTENDED_SHIFT,
     };
-    let offset = |at| scope.byte_offset().checked_add(u64_from_index(at + shift));
+    let offset = |at: usize| {
+        scope
+            .byte_offset()
+            .checked_add(u64_from_index(at.checked_add(shift)?))
+    };
     scope.kind() == DesignFeatureKind::Align
         && Some(scope.reference_count_offset()) == offset(compact::LEN)
         && Some(envelope.first_reference.offset) == offset(compact::FIRST_REFERENCE)
@@ -50,14 +57,14 @@ pub(crate) fn decode_align_envelope(
     )
     .ok()?;
     let (form, shift) = if length == compact::LEN {
-        (DesignAlignForm::Compact, 0)
+        (DesignAlignForm::Compact, 0_usize)
     } else if length == extended::LEN {
-        (DesignAlignForm::Extended, extended::LEN - compact::LEN)
+        (DesignAlignForm::Extended, EXTENDED_SHIFT)
     } else {
         return None;
     };
     let view = View::over_retained(bytes).child(start, start.checked_add(length)?)?;
-    if empty_prologue_end(view.window(), 0)? != compact::FIRST_MARKER + shift {
+    if empty_prologue_end(view.window(), 0)? != compact::FIRST_MARKER.checked_add(shift)? {
         return None;
     }
     let at = |offset| start.checked_add(offset)?.checked_add(shift);

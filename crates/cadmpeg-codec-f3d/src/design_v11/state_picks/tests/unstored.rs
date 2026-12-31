@@ -2,6 +2,7 @@
 //! Blend picks whose entering state a later item's evaluation stores, or that
 //! the document does not store.
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::selection::Members;
 
 use super::*;
@@ -32,6 +33,7 @@ fn fillet(scope: &str, edges: Option<[&str; 2]>) -> Feature {
     let together = |index: usize, x: f64| {
         let mut pick = cadmpeg_core::json!({
             "target": {"kind": "native", "value": {}},
+            "native": {"codec": "f3d", "value": {"kind": "integers", "value": [1, 20 + index]}},
             "witness": {"point": {"x": x, "y": 0.0, "z": 0.0}, "curves": []}
         });
         if let Some(edges) = edges {
@@ -147,7 +149,7 @@ fn run(ir: &mut CadIr, scope: &ProductDefinitionId, marks: &mut Vec<Mark>) -> Ve
         &records(),
         scope,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },

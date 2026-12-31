@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scalars in complete angular two-chart and analytic-envelope streams.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{
-    decode_stateful_scalar_run, grouped_lattice_literal, named_constant, replace_constant_tail,
+    decode_stateful_scalar_run, grouped_lattice_literal, named_constant, replaced_constant,
     ScalarCache, StatefulScalarKind,
 };
 use cadmpeg_core::decode::View;
@@ -21,51 +23,27 @@ pub(crate) fn run(
 ) -> Option<(f64, usize, usize)> {
     let mut view = View::over_retained(body).child(cursor, body.len())?;
     let token = view.u8()?;
-    if let Some(value) = angle(token) {
-        return Some((value, 1, cursor + 1));
-    }
-    if token == 0x04 {
-        return Some((named_constant(0x04)?, 1, cursor + 1));
-    }
     if token == 0x00 {
-        let literal = view.u8()?;
-        let base = matches!(literal, 0x03 | 0x04 | 0x0c..=0x18)
-            .then(|| named_constant(literal))
-            .flatten()?;
-        let value = replace_constant_tail(base, &mut view, 1)?;
-        return Some((value, 1, cursor + 3));
+        let value = replaced_constant(token, &mut view, |literal| {
+            matches!(literal, 0x03 | 0x04 | 0x0c..=0x18)
+                .then(|| named_constant(literal))
+                .flatten()
+        })?;
+        return Some((value, 1, cursor.checked_add(3)?));
     }
     if matches!(token, 0x19 | 0x1a | 0x1b | 0x1d | 0x1e | 0x32 | 0x33 | 0x41) {
         let (value, end) = grouped_lattice_literal(body, cursor)?;
         return Some((value, 1, end));
-    }
-    if token == 0xea {
-        let mut image = [0; 8];
-        image[..3].copy_from_slice(view.take(3)?);
-        return Some((View::f64_be_at(&image, 0)?, 1, cursor + 4));
-    }
-    if token == 0xeb {
-        let mut image = [0; 8];
-        image[..4].copy_from_slice(view.take(4)?);
-        return View::f64_be_at(&image, 0)
-            .filter(|value| value.is_finite())
-            .map(|value| (value, 1, cursor + 5));
-    }
-    if token == 0xec {
-        let mut image = [0; 8];
-        image[..7].copy_from_slice(view.take(7)?);
-        return View::f64_be_at(&image, 0)
-            .filter(|value| value.is_finite())
-            .map(|value| (value, 1, cursor + 8));
     }
     if token == 0xee {
         let explicit = view.array::<3>()?;
         matches!(explicit[2], 0x99 | 0xff).then_some(())?;
         let mut image = [explicit[2]; 8];
         image[..3].copy_from_slice(&explicit);
+        let end = cursor.checked_add(4)?;
         return View::f64_be_at(&image, 0)
             .filter(|value| value.is_finite())
-            .map(|value| (value, 1, cursor + 4));
+            .map(|value| (value, 1, end));
     }
     decode_stateful_scalar_run(body, cursor, previous, cache, StatefulScalarKind::Pcurve)
 }
@@ -91,6 +69,7 @@ mod tests {
         assert!(run(&ec[..7], 0, None, &cache).is_none());
         let ec_inf = [0xec, 0x7f, 0xf0, 0x00, 0x00, 0x00, 0x00, 0x00];
         assert!(run(&ec_inf, 0, None, &cache).is_none());
+        assert!(run(&[0xea, 0x7f, 0xf0, 0x00], 0, None, &cache).is_none());
 
         let ee_99 = [0xee, 0x3b, 0x29, 0x99];
         assert_eq!(

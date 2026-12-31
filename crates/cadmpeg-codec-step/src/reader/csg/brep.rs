@@ -5,6 +5,7 @@
 //! runs counterclockwise about the face's outward normal, and each edge is
 //! used once in each direction. A closed side surface carries a seam: the
 //! profile segment or profile vertex the sweep starts from.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::TAU;
@@ -30,8 +31,10 @@ use cadmpeg_ir::topology::{
     LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
 };
 
+use cadmpeg_ir::transform::Turn;
+
 use super::angles::near_turn;
-use super::frame::{rotate_about, turn, unit, Frame};
+use super::frame::{unit, Frame};
 use super::profile::{Profile, Segment, PROFILE_RELATIVE_RESOLUTION};
 use crate::ids::{self, kind};
 
@@ -83,9 +86,13 @@ impl SolidBuilder {
         }
     }
 
-    fn key(&mut self) -> IdentityKey {
-        self.serial += 1;
-        IdentityKey::from(self.item).dash(self.serial)
+    fn key(&mut self) -> Result<IdentityKey, String> {
+        let next = self
+            .serial
+            .checked_add(1)
+            .ok_or_else(|| format!("CSG item #{} identity serial overflow", self.item))?;
+        self.serial = next;
+        Ok(IdentityKey::from(self.item).dash(next))
     }
 
     fn set_component(&mut self, component: usize) {
@@ -102,7 +109,7 @@ impl SolidBuilder {
         }
         let finite = FinitePoint3::new(position)
             .ok_or_else(|| format!("CSG item #{} has a non-finite vertex", self.item))?;
-        let key = self.key();
+        let key = self.key()?;
         let point = PointId::from(ids::csg(kind!("point"), key.clone()));
         let vertex = VertexId::from(ids::csg(kind!("vertex"), key));
         self.points.push(Point::new(point.clone(), finite, None));
@@ -114,16 +121,17 @@ impl SolidBuilder {
         self.positions.points()[vertex]
     }
 
-    fn curve(&mut self, geometry: SolvedCurveGeometry) -> CurveId {
-        let key = self.key();
+    fn curve(&mut self, geometry: SolvedCurveGeometry) -> Result<CurveId, String> {
+        let key = self.key()?;
         let curve = CurveId::from(ids::csg(kind!("curve"), key));
         self.curves
             .push(Curve::new(curve.clone(), CurveGeometry::Solved(geometry)));
-        curve
+        Ok(curve)
     }
 
-    fn edge(&mut self, carrier: EdgeCarrier, start: usize, end: usize) -> usize {
-        let key = self.key();
+    fn edge(&mut self, carrier: EdgeCarrier, start: usize, end: usize) -> Result<usize, String> {
+        let key = self.key()?;
+        let index = self.edges.len();
         self.edges.push(Edge {
             ends: Some(EdgeEnds::new(
                 self.vertices[start].id.clone(),
@@ -131,7 +139,7 @@ impl SolidBuilder {
             )),
             ..Edge::new(EdgeId::from(ids::csg(kind!("edge"), key)), carrier)
         });
-        self.edges.len() - 1
+        Ok(index)
     }
 
     pub(super) fn line(&mut self, start: usize, end: usize) -> Result<usize, String> {
@@ -141,9 +149,9 @@ impl SolidBuilder {
         let direction = unit(offset)
             .ok_or_else(|| format!("CSG item #{} has a zero-length edge", self.item))?;
         let line = LineCurve::try_new(from, direction).map_err(str::to_owned)?;
-        let curve = self.curve(SolvedCurveGeometry::Line(line));
+        let curve = self.curve(SolvedCurveGeometry::Line(line))?;
         let carrier = EdgeCarrier::new(Some(curve), Some([0.0, length])).map_err(str::to_owned)?;
-        Ok(self.edge(carrier, start, end))
+        self.edge(carrier, start, end)
     }
 
     /// A circular edge about `center` counterclockwise about the unit
@@ -165,13 +173,13 @@ impl SolidBuilder {
             .ok_or_else(|| format!("CSG item #{} has an arc of zero radius", self.item))?;
         let circle =
             CircleCurve::try_new(center, normal, reference, radius).map_err(str::to_owned)?;
-        let curve = self.curve(SolvedCurveGeometry::Circle(circle));
+        let curve = self.curve(SolvedCurveGeometry::Circle(circle))?;
         let carrier = if near_turn(sweep, TAU) {
             EdgeCarrier::unbounded(Some(curve))
         } else {
             EdgeCarrier::new(Some(curve), Some([0.0, sweep])).map_err(str::to_owned)?
         };
-        Ok(self.edge(carrier, start, end))
+        self.edge(carrier, start, end)
     }
 
     pub(super) fn segment_edge(
@@ -207,7 +215,7 @@ impl SolidBuilder {
         sense: Sense,
         rings: Vec<PoledRing>,
     ) -> Result<(), String> {
-        let key = self.key();
+        let key = self.key()?;
         let surface = SurfaceId::from(ids::csg(kind!("surface"), key.clone()));
         let face = FaceId::from(ids::csg(kind!("face"), key));
         self.surfaces.push(Surface::new(
@@ -216,11 +224,11 @@ impl SolidBuilder {
         ));
         let mut loop_ids = Vec::new();
         for (ring, poles) in rings {
-            let loop_key = self.key();
+            let loop_key = self.key()?;
             let loop_id = LoopId::from(ids::csg(kind!("loop"), loop_key));
             let mut coedges = Vec::new();
             for (edge, coedge_sense) in ring {
-                let coedge_key = self.key();
+                let coedge_key = self.key()?;
                 let coedge = CoedgeId::from(ids::csg(kind!("coedge"), coedge_key));
                 self.coedges.push(Coedge::new(
                     coedge.clone(),
@@ -286,8 +294,8 @@ impl SolidBuilder {
                 let pair = if index == 0 {
                     (first_shell.clone(), first_region.clone())
                 } else {
-                    let shell_key = self.key();
-                    let region_key = self.key();
+                    let shell_key = self.key()?;
+                    let region_key = self.key()?;
                     (
                         ShellId::from(ids::csg(kind!("shell"), shell_key)),
                         RegionId::from(ids::csg(kind!("region"), region_key)),
@@ -360,7 +368,8 @@ impl SolidBuilder {
 }
 
 fn in_plane(vector: Vector3, normal: Vector3) -> Vector3 {
-    vector - normal.scale(normal.dot(vector))
+    let proj = normal.scale(normal.dot(vector));
+    Vector3::new(vector.x - proj.x, vector.y - proj.y, vector.z - proj.z)
 }
 
 fn sense_of(forward: bool) -> Sense {
@@ -388,7 +397,11 @@ fn loop_edges(
         let starts = loop_vertices(builder, profile_loop)?;
         let mut ring = Vec::new();
         for (index, segment) in profile_loop.iter().enumerate() {
-            let end = starts[(index + 1) % starts.len()];
+            let end_index = index
+                .checked_add(1)
+                .and_then(|n| n.checked_rem(starts.len()))
+                .ok_or("loop vertex index overflow")?;
+            let end = starts[end_index];
             ring.push(builder.segment_edge(segment, starts[index], end)?);
         }
         edges.push(ring);
@@ -519,7 +532,10 @@ pub(super) fn extrude(
                             bottom[loop_index][index],
                             rails[index],
                             top[loop_index][index],
-                            rails[(index + 1) % count],
+                            rails[index
+                                .checked_add(1)
+                                .and_then(|n| n.checked_rem(count))
+                                .ok_or("rail index overflow")?],
                         )],
                     )?;
                     continue;
@@ -532,7 +548,10 @@ pub(super) fn extrude(
                     bottom[loop_index][index],
                     rails[index],
                     top[loop_index][index],
-                    rails[(index + 1) % count],
+                    rails[index
+                        .checked_add(1)
+                        .and_then(|n| n.checked_rem(count))
+                        .ok_or("rail index overflow")?],
                 )],
             )?;
         }
@@ -564,7 +583,8 @@ pub(super) struct Axis {
 impl Axis {
     fn radial(&self, point: Point3) -> Vector3 {
         let offset = point.vector_from(self.point);
-        offset - self.direction.scale(offset.dot(self.direction))
+        let proj = self.direction.scale(offset.dot(self.direction));
+        Vector3::new(offset.x - proj.x, offset.y - proj.y, offset.z - proj.z)
     }
 
     fn height(&self, point: Point3) -> f64 {
@@ -609,8 +629,12 @@ pub(super) fn revolve(
     let cap_normal = sweep_direction.scale(-1.0);
     let (profile, groups) = meridian(profile, axis, away, tolerance).oriented_groups(cap_normal);
     let full = near_turn(angle, TAU);
-    let place = |point: Point3| rotate_about(point, axis.point, axis.direction, angle);
-    let spin = |vector: Vector3| turn(vector, axis.direction, angle);
+    let turned = Turn::new(
+        UnitVector3::normalized(axis.direction).ok_or("the revolution axis has no direction")?,
+        angle,
+    );
+    let place = |point: Point3| turned.point(axis.point, point);
+    let spin = |vector: Vector3| turned.vector(vector);
     let on_axis = |point: Point3| axis.radial(point).norm() <= tolerance;
     let start = loop_edges(builder, &profile.loops)?;
     let end = if full {
@@ -634,7 +658,10 @@ pub(super) fn revolve(
                     builder.segment_edge(
                         &moved[index],
                         starts[index],
-                        starts[(index + 1) % starts.len()],
+                        starts[index
+                            .checked_add(1)
+                            .and_then(|n| n.checked_rem(starts.len()))
+                            .ok_or("loop vertex index overflow")?],
                     )?
                 });
             }
@@ -693,7 +720,11 @@ pub(super) fn revolve(
                 Some(_) => None,
                 None => Some(builder.vertex(segment.start())?),
             };
-            let end_pole = match rails[(index + 1) % count] {
+            let next_rail = index
+                .checked_add(1)
+                .and_then(|n| n.checked_rem(count))
+                .ok_or("rail index overflow")?;
+            let end_pole = match rails[next_rail] {
                 Some(_) => None,
                 None => Some(builder.vertex(segment.end())?),
             };
@@ -702,7 +733,7 @@ pub(super) fn revolve(
                 ring.push((rail, Sense::Forward, None));
             }
             ring.push((end[loop_index][index], Sense::Forward, end_pole));
-            if let Some(rail) = rails[(index + 1) % count] {
+            if let Some(rail) = rails[next_rail] {
                 ring.push((rail, Sense::Reversed, None));
             }
             if end_pole.is_some() && start_pole.is_none() {
@@ -760,7 +791,7 @@ fn meridian(profile: &Profile, axis: Axis, away: Vector3, tolerance: f64) -> Pro
             return known;
         }
         let order = next_order;
-        next_order += 1;
+        next_order = next_order.checked_add(1).unwrap_or(next_order);
         values.entry(ord_bits(value)).or_insert((order, value));
         value
     };
@@ -847,7 +878,12 @@ fn revolved_surface(
                 slope.atan(),
             )
             .map_err(str::to_owned)?;
-            let natural = reference - axis.direction.scale(slope);
+            let proj = axis.direction.scale(slope);
+            let natural = Vector3::new(
+                reference.x - proj.x,
+                reference.y - proj.y,
+                reference.z - proj.z,
+            );
             Ok((
                 SolvedSurfaceGeometry::Cone(surface),
                 sense_of(outward.dot(natural) > 0.0),
@@ -910,9 +946,12 @@ pub(super) fn polygon_profile(frame: &Frame, plane: ProfilePlane, corners: &[[f6
 fn closed_polyline(origin: Point3, normal: Vector3, points: &[Point3]) -> Profile {
     let count = points.len();
     let loop_segments = (0..count)
-        .map(|index| Segment::Line {
-            start: points[index],
-            end: points[(index + 1) % count],
+        .filter_map(|index| {
+            let next = index.checked_add(1)?.checked_rem(count)?;
+            Some(Segment::Line {
+                start: *points.get(index)?,
+                end: *points.get(next)?,
+            })
         })
         .collect();
     Profile {

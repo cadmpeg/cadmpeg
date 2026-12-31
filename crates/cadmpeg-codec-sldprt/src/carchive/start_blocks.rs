@@ -2,6 +2,8 @@
 //! The 74-byte start block and the vertex block of an extrusion, read from a
 //! payload at a byte offset.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 
 pub(crate) const START_VERTEX: u32 = 2;
@@ -10,12 +12,12 @@ pub(crate) const START_SURFACE: u32 = 1;
 
 pub(crate) fn block74_at(payload: &[u8], offset: usize) -> bool {
     use crate::layout::extrusion_start_block as block;
+    const TRAILING_OFFSET: usize = block::TRAILING_ZEROS - block::ANCHOR;
+    const TRAILING_LEN: usize = WORD_BLOCK_LEN - block::TRAILING_ZEROS;
     plain_block_at(payload, offset)
-        && zeros_at(
-            payload,
-            offset + block::TRAILING_ZEROS - block::ANCHOR,
-            WORD_BLOCK_LEN - block::TRAILING_ZEROS,
-        )
+        && offset
+            .checked_add(TRAILING_OFFSET)
+            .is_some_and(|at| zeros_at(payload, at, TRAILING_LEN))
 }
 
 /// The length of the block whose u32 word is followed by eight zero bytes.
@@ -26,27 +28,29 @@ pub(crate) const WORD_BLOCK_LEN: usize = crate::layout::extrusion_start_block::L
 /// zero bytes, the two u32 flags `0` or `1`, and the word `0` or `1`.
 pub(crate) fn plain_block_at(payload: &[u8], anchor: usize) -> bool {
     use crate::layout::extrusion_start_block as block;
-    let at = |field: usize| anchor + field - block::ANCHOR;
-    let flag = |field: usize| View::u32_le_at(payload, at(field)).is_some_and(|word| word <= 1);
-    payload.get(anchor..anchor + BLOCK_ANCHOR.len()) == Some(&BLOCK_ANCHOR)
-        && zeros_at(
-            payload,
-            at(block::HEAD_ZEROS),
-            block::FIRST_FLAG - block::HEAD_ZEROS,
-        )
+    let at = |field: usize| {
+        field
+            .checked_sub(block::ANCHOR)
+            .and_then(|delta| anchor.checked_add(delta))
+    };
+    let flag = |field: usize| {
+        at(field)
+            .and_then(|pos| View::u32_le_at(payload, pos))
+            .is_some_and(|word| word <= 1)
+    };
+    anchor
+        .checked_add(BLOCK_ANCHOR.len())
+        .and_then(|end| payload.get(anchor..end))
+        == Some(&BLOCK_ANCHOR)
+        && at(block::HEAD_ZEROS)
+            .is_some_and(|pos| zeros_at(payload, pos, block::FIRST_FLAG - block::HEAD_ZEROS))
         && flag(block::FIRST_FLAG)
         && flag(block::SECOND_FLAG)
-        && zeros_at(
-            payload,
-            at(block::MIDDLE_ZEROS),
-            block::POINTER_SLOT - block::MIDDLE_ZEROS,
-        )
-        && View::u16_le_at(payload, at(block::POINTER_SLOT)) == Some(0)
-        && zeros_at(
-            payload,
-            at(block::SLOT_ZEROS),
-            block::WORD - block::SLOT_ZEROS,
-        )
+        && at(block::MIDDLE_ZEROS)
+            .is_some_and(|pos| zeros_at(payload, pos, block::POINTER_SLOT - block::MIDDLE_ZEROS))
+        && at(block::POINTER_SLOT).and_then(|pos| View::u16_le_at(payload, pos)) == Some(0)
+        && at(block::SLOT_ZEROS)
+            .is_some_and(|pos| zeros_at(payload, pos, block::WORD - block::SLOT_ZEROS))
         && flag(block::WORD)
 }
 
@@ -55,9 +59,7 @@ pub(crate) fn plain_block_at(payload: &[u8], anchor: usize) -> bool {
 pub(crate) const BLOCK_ANCHOR: [u8; 6] = [1, 0, 0, 1, 0, 0];
 
 pub(crate) fn zeros_at(payload: &[u8], offset: usize, len: usize) -> bool {
-    payload
-        .get(offset..offset + len)
-        .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+    crate::word::zeros_at(payload, offset, len)
 }
 
 #[derive(Clone, Copy)]
@@ -72,12 +74,21 @@ pub(crate) struct DraftedTail {
 impl DraftedTail {
     /// Whether this drafted extrusion tail matches `payload` at `start`.
     pub(crate) fn at(self, payload: &[u8], start: usize) -> bool {
-        let Some(word) = View::u32_le_at(payload, start + self.flag) else {
+        let Some(word) = start
+            .checked_add(self.flag)
+            .and_then(|pos| View::u32_le_at(payload, pos))
+        else {
+            return false;
+        };
+        let (Some(trailing_at), Some(trailing_len)) = (
+            start.checked_add(self.trailing),
+            self.len.checked_sub(self.trailing),
+        ) else {
             return false;
         };
         zeros_at(payload, start, self.flag)
             && (word == self.value || (self.allow_zero && word == 0))
-            && zeros_at(payload, start + self.trailing, self.len - self.trailing)
+            && zeros_at(payload, trailing_at, trailing_len)
     }
 }
 
@@ -119,19 +130,24 @@ pub(crate) const DRAFTED_SECOND_SLOT: DraftedTail = {
 
 pub(crate) fn vertex_block(payload: &[u8], block: usize) -> Option<([f64; 3], usize)> {
     use crate::layout::extrusion_vertex_block_head as head;
-    if payload.get(block + head::LEAD..block + head::LEAD + VERTEX_BLOCK_LEAD.len())
-        != Some(&VERTEX_BLOCK_LEAD)
+    let lead_start = block.checked_add(head::LEAD)?;
+    let lead_end = lead_start.checked_add(VERTEX_BLOCK_LEAD.len())?;
+    if payload.get(lead_start..lead_end) != Some(&VERTEX_BLOCK_LEAD)
         || !zeros_at(
             payload,
-            block + head::LEAD_ZEROS,
+            block.checked_add(head::LEAD_ZEROS)?,
             head::TOKEN - head::LEAD_ZEROS,
         )
-        || !zeros_at(payload, block + head::ZEROS, head::LEN - head::ZEROS)
+        || !zeros_at(
+            payload,
+            block.checked_add(head::ZEROS)?,
+            head::LEN - head::ZEROS,
+        )
     {
         return None;
     }
-    let (point, point_end) = handle_run_point(payload, block + head::LEN)?;
-    block74_at(payload, point_end).then_some((point, point_end + BLOCK74_LEN))
+    let (point, point_end) = handle_run_point(payload, block.checked_add(head::LEN)?)?;
+    block74_at(payload, point_end).then_some((point, point_end.checked_add(BLOCK74_LEN)?))
 }
 
 const VERTEX_BLOCK_LEAD: [u8; 5] = [0, 0, 1, 0, 0];
@@ -143,20 +159,29 @@ const VERTEX_BLOCK_LEAD: [u8; 5] = [0, 0, 1, 0, 0];
 pub(crate) fn handle_run_point(payload: &[u8], run: usize) -> Option<([f64; 3], usize)> {
     use crate::layout::extrusion_vertex_point_tail as tail;
     let words = handle_run_len(payload, run);
-    let run_end = run + HANDLE_RUN_WORD.len() * words;
-    let point = run_end + tail::LEN + HANDLE_RUN_WORD.len() * words;
+    let run_bytes = HANDLE_RUN_WORD.len().checked_mul(words)?;
+    let run_end = run.checked_add(run_bytes)?;
+    let point = run_end.checked_add(tail::LEN)?.checked_add(run_bytes)?;
     if !HANDLE_RUN_WORDS.contains(&words)
-        || View::u32_le_at(payload, run_end + tail::ZERO_WORD) != Some(tail::ZERO_WORD_VALUE)
-        || !zeros_at(payload, run_end + tail::LEN, point - run_end - tail::LEN)
+        || View::u32_le_at(payload, run_end.checked_add(tail::ZERO_WORD)?)
+            != Some(tail::ZERO_WORD_VALUE)
+        || !zeros_at(
+            payload,
+            run_end.checked_add(tail::LEN)?,
+            point.checked_sub(run_end)?.checked_sub(tail::LEN)?,
+        )
     {
         return None;
     }
     let mut position = [0.0; 3];
     for (index, coordinate) in position.iter_mut().enumerate() {
-        *coordinate = View::f64_le_at(payload, point + index * size_of::<f64>())
-            .filter(|value| value.is_finite())?;
+        let offset = point.checked_add(index.checked_mul(size_of::<f64>())?)?;
+        *coordinate = View::f64_le_at(payload, offset).filter(|value| value.is_finite())?;
     }
-    Some((position, point + 3 * size_of::<f64>()))
+    Some((
+        position,
+        point.checked_add(3_usize.checked_mul(size_of::<f64>())?)?,
+    ))
 }
 
 /// The number of i32 `-12345` words that start at `offset`.

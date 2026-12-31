@@ -15,6 +15,7 @@
 //! metadata-only IR and blocking loss notes. `DecodeDepth::Container` reads
 //! the container only: the document states the source metadata, the active
 //! site, and the source image, and no model record.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::assembly::root_definition_id;
 use crate::brep::site::append_topology_record_losses;
@@ -477,7 +478,9 @@ fn append_mesh_body_losses(
             .enumerate()
             .filter(|(_, feature)| feature.input_class.as_deref() == Some(GRAPHICS_FOLDER_CLASS))
             .any(|(at, feature)| {
-                let next = history.features.get(at + 1);
+                let next = at
+                    .checked_add(1)
+                    .and_then(|next| history.features.get(next));
                 !closes_at_once(Some(&feature.name), next.map(|next| &*next.name))
             })
     });
@@ -661,9 +664,24 @@ fn decode_result(
 fn count_keys<K: Ord>(keys: impl IntoIterator<Item = K>) -> BTreeMap<K, usize> {
     let mut counts = BTreeMap::<K, usize>::new();
     for key in keys {
-        *counts.entry(key).or_default() += 1;
+        let entry = counts.entry(key).or_default();
+        if let Some(next) = entry.checked_add(1) {
+            *entry = next;
+        }
     }
     counts
+}
+
+fn sum_duplicate_counts<K>(counts: &BTreeMap<K, usize>) -> usize {
+    let mut total = 0_usize;
+    for &count in counts.values() {
+        if count > 1 {
+            if let Some(next) = total.checked_add(count) {
+                total = next;
+            }
+        }
+    }
+    total
 }
 
 fn has_incoherent_refs<T: Eq + Hash>(references: &[T], known: &HashSet<&T>) -> bool {
@@ -767,11 +785,7 @@ fn design_losses(
             .iter()
             .filter_map(|configuration| configuration.source_index),
     );
-    let ambiguous_configuration_sources = configuration_source_counts
-        .values()
-        .filter(|count| **count > 1)
-        .copied()
-        .sum::<usize>();
+    let ambiguous_configuration_sources = sum_duplicate_counts(&configuration_source_counts);
     if ambiguous_configuration_sources > 0 {
         report.losses.push(SldprtLossCode::ConfigAmbiguousPartition.note(format!(
                 "{ambiguous_configuration_sources} configuration record(s) share non-unique geometry partition identities."
@@ -793,16 +807,8 @@ fn design_losses(
             .filter_map(|configuration| configuration.name.as_deref())
             .filter(|name| !name.is_empty()),
     );
-    let ambiguous_configuration_names = configuration_name_counts
-        .values()
-        .filter(|count| **count > 1)
-        .copied()
-        .sum::<usize>();
-    let ambiguous_configuration_ordinals = configuration_ordinal_counts
-        .values()
-        .filter(|count| **count > 1)
-        .copied()
-        .sum::<usize>();
+    let ambiguous_configuration_names = sum_duplicate_counts(&configuration_name_counts);
+    let ambiguous_configuration_ordinals = sum_duplicate_counts(&configuration_ordinal_counts);
     if empty_configuration_names > 0
         || ambiguous_configuration_names > 0
         || ambiguous_configuration_ordinals > 0
@@ -817,13 +823,15 @@ fn design_losses(
         .iter()
         .map(|body| &body.id)
         .collect::<HashSet<_>>();
-    let mut incoherent_configuration_bodies = 0;
+    let mut incoherent_configuration_bodies = 0_usize;
     for configuration in &read.configurations {
         if has_incoherent_refs(
             configuration.bodies.as_deref().unwrap_or_default(),
             &model_body_ids,
         ) {
-            incoherent_configuration_bodies += 1;
+            if let Some(next) = incoherent_configuration_bodies.checked_add(1) {
+                incoherent_configuration_bodies = next;
+            }
         }
     }
     let unresolved_configuration_bodies = read
@@ -928,16 +936,8 @@ fn design_losses(
             .iter()
             .map(|parameter| (&parameter.owner, parameter.ordinal)),
     );
-    let duplicate_parameter_names = parameter_name_counts
-        .values()
-        .filter(|count| **count > 1)
-        .copied()
-        .sum::<usize>();
-    let duplicate_parameter_ordinals = parameter_ordinal_counts
-        .values()
-        .filter(|count| **count > 1)
-        .copied()
-        .sum::<usize>();
+    let duplicate_parameter_names = sum_duplicate_counts(&parameter_name_counts);
+    let duplicate_parameter_ordinals = sum_duplicate_counts(&parameter_ordinal_counts);
     if empty_parameter_names > 0
         || duplicate_parameter_names > 0
         || duplicate_parameter_ordinals > 0
@@ -1046,6 +1046,10 @@ fn design_losses(
         Some(native) => crate::resolved_features::selections::edge_owners::refused_selection_count(
             &native.feature_histories,
             &native.feature_input_lanes,
+            crate::design_v11::active_slot(&native.feature_histories, ir.source.as_ref()),
+            &crate::resolved_features::selections::edge_owners::records_with_named_edges(
+                &ir.design.features,
+            ),
         ),
         None => 0,
     };
@@ -1126,7 +1130,10 @@ fn unbound_feature_input_operation_objects(native: &crate::native::SldprtNative)
                         && native_object_class(&class.name).tree_node().is_none()
                 })
                 .filter_map(move |class| {
-                    let name_offset = class.offset + 6 + u64_from_index(class.name.len());
+                    let name_offset = class
+                        .offset
+                        .checked_add(6)
+                        .and_then(|n| n.checked_add(u64_from_index(class.name.len())))?;
                     names.get(&name_offset).map(|&name| (lane, class, name))
                 })
         })
@@ -1163,6 +1170,12 @@ fn unprojected_sketch_relation_records(
         .sketch_constraints
         .iter()
         .map(|constraint| constraint.id.as_str())
+        .chain(
+            read.row_relations
+                .spatial
+                .iter()
+                .map(|row| row.row.as_str()),
+        )
         .collect::<HashSet<_>>();
     let sketch_feature_refs = read
         .nodes
@@ -1201,7 +1214,7 @@ fn unprojected_sketch_relation_records(
         &native.feature_input_lanes,
     );
 
-    let mut total = 0;
+    let mut total: usize = 0;
     for lane in &native.feature_input_lanes {
         let markers_by_id = lane
             .sketch_entities
@@ -1217,6 +1230,10 @@ fn unprojected_sketch_relation_records(
                     && owned_instances.contains_key(&relation.id)
                     && !projected.contains(relation.id.as_str())
                     && !read.row_relations.unapplied.contains(&relation.id)
+                    && !read
+                        .row_relations
+                        .repeated_dimensions
+                        .contains_key(&relation.id)
             })
             .count();
         let bindings = lane
@@ -1233,7 +1250,7 @@ fn unprojected_sketch_relation_records(
                     })
             })
             .count();
-        let mut markers = 0;
+        let mut markers: usize = 0;
         for marker in &lane.sketch_entities {
             if marker
                 .feature_ref
@@ -1247,7 +1264,9 @@ fn unprojected_sketch_relation_records(
                 )
                 && !projected.contains(marker.id())
             {
-                markers += 1;
+                if let Some(next) = markers.checked_add(1) {
+                    markers = next;
+                }
             }
         }
         let lane_key = lane.key();
@@ -1265,7 +1284,10 @@ fn unprojected_sketch_relation_records(
         let unowned = |row: &&crate::design_read::relations::UnownedRow| {
             let of_sketch = row.feature.as_deref();
             let counts = of_sketch.is_none_or(|feature| sketch_feature_refs.contains(feature));
-            row.applied && counts && !constraint_ids.contains(row.id.as_str())
+            row.applied
+                && counts
+                && !constraint_ids.contains(row.id.as_str())
+                && !read.row_relations.repeated_rows.contains(&row.id)
         };
         let walked = read.row_relations.unowned.get(&lane.id);
         let walked = walked.map(|rows| rows.iter().filter(unowned).count());
@@ -1282,7 +1304,11 @@ fn unprojected_sketch_relation_records(
                 .count()
         };
         let table_rows = walked.unwrap_or_else(scanned);
-        total += instances + bindings + markers + table_rows;
+        for count in [instances, bindings, markers, table_rows] {
+            if let Some(next) = total.checked_add(count) {
+                total = next;
+            }
+        }
     }
     total
 }
@@ -1394,15 +1420,24 @@ fn assumed_face_target_message(assumed: &crate::appearance::AssumedFaceTarget) -
     )
 }
 
+fn annotation_target<'a>(
+    wants_native: bool,
+    annotations: &'a mut Annotations,
+    referenced: &'a mut Annotations,
+) -> &'a mut Annotations {
+    if wants_native {
+        annotations
+    } else {
+        referenced
+    }
+}
+
 fn active_body_streams<'a>(scan: &'a ContainerScan<'_>) -> Vec<ActiveParasolidSite<'a>> {
     let mut streams = Vec::new();
     for section in scan.sections() {
         let name = section.name().unwrap_or("");
-        if contains_ascii_case_insensitive(name, "ghost")
-            || contains_ascii_case_insensitive(name, "resolvedfeatures")
-            || container::is_stock_bodies_section(name)
+        if !container::is_admissible_body_section_for(name, true)
             || crate::container::is_embedded_document(name)
-            || crate::container::virtual_component_key(name).is_some()
         {
             continue;
         }
@@ -1461,7 +1496,7 @@ fn local_body(payload: &[u8], at: usize) -> Option<(usize, u32, usize)> {
 /// The bodies of a `LocalBodies` section, by the offset of their streams.
 fn local_bodies_entries(payload: &[u8]) -> Option<BTreeMap<usize, LocalBodyEntry>> {
     let entry_count = usize::try_from(View::u32_le_at(payload, 0)?).ok()?;
-    if entry_count > payload.len() / MIN_LOCAL_BODY_ENTRY_LEN {
+    if entry_count > payload.len().checked_div(MIN_LOCAL_BODY_ENTRY_LEN)? {
         return None;
     }
     let mut entries = BTreeMap::new();
@@ -1480,7 +1515,7 @@ fn local_bodies_entries(payload: &[u8]) -> Option<BTreeMap<usize, LocalBodyEntry
         }
         let bodies = usize::try_from(View::u32_le_at(payload, pos.checked_add(4)?)?).ok()?;
         let listed = View::u32_le_at(payload, pos)? == 0 && bodies != 0;
-        if !listed || bodies > payload.len() / MIN_LOCAL_BODY_LEN {
+        if !listed || bodies > payload.len().checked_div(MIN_LOCAL_BODY_LEN)? {
             return None;
         }
         pos = pos.checked_add(8)?;
@@ -1513,36 +1548,30 @@ fn untouched_local_body_streams<'a>(
     let mut untouched = Vec::new();
     let mut unresolved = 0usize;
     let mut unframed = 0usize;
-    for section in scan.sections() {
-        let name = section.name().unwrap_or("");
-        if !is_local_bodies_section(name) || configuration_index(name) != Some(configuration) {
-            continue;
-        }
-        let streams: Vec<_> = section
-            .ps_streams()
-            .iter()
-            .filter(|stream| !crate::parasolid::is_body_stream(&stream.header))
-            .collect();
-        if streams.is_empty() {
-            continue;
-        }
-        let Some(entries) = local_bodies_entries(section.payload()) else {
-            unframed += streams.len();
+    let mut last: Option<(String, Option<BTreeMap<usize, LocalBodyEntry>>)> = None;
+    for (site_key, stream) in local_body_streams(scan, configuration) {
+        let section_key = stream.section.site_key();
+        let entries = match &mut last {
+            Some((key, entries)) if *key == section_key => entries.as_ref(),
+            _ => {
+                let parsed = local_bodies_entries(stream.section.payload());
+                last = Some((section_key, parsed));
+                last.as_ref().and_then(|(_, entries)| entries.as_ref())
+            }
+        };
+        let Some(entries) = entries else {
+            if let Some(next) = unframed.checked_add(1) {
+                unframed = next;
+            }
             continue;
         };
-        for stream in streams {
-            match entries.get(&stream.offset).map(|entry| entry.flag) {
-                Some(0) => untouched.push((
-                    format!("{}+{}", section.site_key(), stream.offset),
-                    ActiveParasolidSite {
-                        section,
-                        payload: &stream.payload,
-                        offset: stream.offset,
-                        header: &stream.header,
-                    },
-                )),
-                Some(1) => {}
-                Some(_) | None => unresolved += 1,
+        match entries.get(&stream.offset).map(|entry| entry.flag) {
+            Some(0) => untouched.push((site_key, stream)),
+            Some(1) => {}
+            Some(_) | None => {
+                if let Some(next) = unresolved.checked_add(1) {
+                    unresolved = next;
+                }
             }
         }
     }
@@ -1717,7 +1746,10 @@ fn untaken_local_bodies_losses(
     let mut streams = BTreeMap::<usize, usize>::new();
     for (_, stream) in all_local_body_streams(scan) {
         if let Some(index) = configuration_index(stream.section.name().unwrap_or("")) {
-            *streams.entry(index).or_default() += 1;
+            let entry = streams.entry(index).or_default();
+            if let Some(next) = entry.checked_add(1) {
+                *entry = next;
+            }
         }
     }
     streams
@@ -1804,16 +1836,92 @@ fn try_decode_brep(
     let active_site = container::select_active_parasolid_site(scan).map(|site| site.site_key());
     let solves = ReplaySolves::default();
     let mut decoded_sites = Vec::new();
-    for (site, indices) in &sites {
+    let site_list: Vec<(&String, &Vec<usize>)> = sites.iter().collect();
+    let workers = cadmpeg_core::parallelism();
+    let mut pos = 0;
+    while pos < site_list.len() {
+        let (site, indices) = site_list[pos];
+        let is_active = active_site.as_ref() == Some(site);
+        if !is_active && workers > 1 && site_list.len() >= 2 {
+            let run_end = site_list[pos..]
+                .iter()
+                .position(|(candidate, _)| active_site.as_ref() == Some(*candidate))
+                .map_or(site_list.len(), |len| {
+                    pos.checked_add(len).unwrap_or(site_list.len())
+                });
+            let run = &site_list[pos..run_end];
+            if run.len() >= 2 {
+                let forked = ctx.fork_each(workers, run, |fork_ctx, &(_, indices)| {
+                    let first = indices[0];
+                    let bodies = indices
+                        .iter()
+                        .map(|&index| streams[index].body_stream())
+                        .collect::<Vec<_>>();
+                    let mut decoded = fork_ctx
+                        .run_part(|| {
+                            decode_bodies_with_solves(
+                                fork_ctx,
+                                &bodies,
+                                streams[first].source_stream(),
+                                None,
+                            )
+                        })
+                        .ok()?
+                        .ok()?;
+                    append_missing_body_loss(&bodies, &mut decoded).ok()?;
+                    Some(decoded)
+                });
+                let mut committed = 0usize;
+                for ((site, indices), result) in run.iter().zip(forked) {
+                    if !ctx.commit_fork(&result) {
+                        break;
+                    }
+                    decoded_sites.push(((*site).clone(), indices[0], result.value));
+                    if let Some(next) = committed.checked_add(1) {
+                        committed = next;
+                    }
+                }
+                for &(site, indices) in &run[committed..] {
+                    let first = indices[0];
+                    let bodies = indices
+                        .iter()
+                        .map(|&index| streams[index].body_stream())
+                        .collect::<Vec<_>>();
+                    match ctx.run_part(|| {
+                        decode_bodies_with_solves(
+                            ctx,
+                            &bodies,
+                            streams[first].source_stream(),
+                            None,
+                        )
+                    })? {
+                        Ok(mut decoded) => {
+                            append_missing_body_loss(&bodies, &mut decoded)?;
+                            decoded_sites.push((site.clone(), first, decoded));
+                        }
+                        Err(error) => {
+                            let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
+                            given_up.push(ctx.give_up_part(
+                                site_part(streams, indices),
+                                cause,
+                                error,
+                            )?);
+                        }
+                    }
+                }
+                pos = run_end;
+                continue;
+            }
+        }
         let first = indices[0];
         let replayed = ctx.wants(Product::StoredStates)
-            && active_site.as_ref() == Some(site)
+            && is_active
             && indices.iter().any(|&index| {
                 contains_ascii_case_insensitive(&streams[index].header.description, "deltas")
             });
         let decode = || {
             if let ScannedPart::Retained(source) = scan {
-                if active_site.as_ref() == Some(site) {
+                if is_active {
                     let group = indices
                         .iter()
                         .map(|&index| streams[index])
@@ -1846,6 +1954,10 @@ fn try_decode_brep(
                 given_up.push(ctx.give_up_part(site_part(streams, indices), cause, error)?);
             }
         }
+        let Some(next) = pos.checked_add(1) else {
+            break;
+        };
+        pos = next;
     }
     let given_up_partitions = partitions_given_up(scan, given_up);
     if decoded_sites.is_empty() {
@@ -2234,11 +2346,9 @@ fn merge_virtual_component_bodies(
                 if unread.is_some() {
                     return None;
                 }
-                let first = streams.first()?.site_key();
-                streams
-                    .iter()
-                    .all(|stream| stream.site_key() == first)
-                    .then_some(first)
+                cadmpeg_core::agreement::unanimous(
+                    streams.iter().map(container::ActiveParasolidSite::site_key),
+                )
             });
         decoded.losses.extend(unread);
         let Some(site) = site else {
@@ -2294,7 +2404,11 @@ fn merge_brep(target: &mut Brep, source: Brep) -> Result<(), CodecError> {
                 derived_kind,
                 $($count),*
             } = $stats;
-            $(target.stats.$count += $count;)*
+            $(
+                if let Some(next) = target.stats.$count.checked_add($count) {
+                    target.stats.$count = next;
+                }
+            )*
             (surface_solver_capped, synthetic_body_grouping, derived_kind)
         }};
     }
@@ -2715,7 +2829,9 @@ fn push_display_meshes_with_schedule(
                     )
                 });
             }
-            mesh_count += 1;
+            mesh_count = mesh_count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("display mesh count overflows"))?;
             ir.model.tessellations.push(tessellation);
         }
         let display_id = UnknownId::compose(
@@ -2814,7 +2930,10 @@ struct OverlappedScanPrefix {
 fn should_overlap_prefix(scan: &ContainerScan<'_>) -> bool {
     let mut section_count = 0_usize;
     for section in scan.sections() {
-        section_count += 1;
+        let Some(next) = section_count.checked_add(1) else {
+            return true;
+        };
+        section_count = next;
         if section_count >= 4 {
             return true;
         }
@@ -2983,11 +3102,9 @@ fn build_ir(
     let mut overlapped_active = true;
     let mut pmi_losses = Vec::new();
     let mut referenced_annotations = Annotations::default();
-    let native_annotations = if ctx.wants_native("sldprt") {
-        &mut annotations
-    } else {
-        &mut referenced_annotations
-    };
+    let wants_native = ctx.wants_native("sldprt");
+    let native_annotations =
+        annotation_target(wants_native, &mut annotations, &mut referenced_annotations);
     let (
         display_sections,
         mut histories,
@@ -3067,43 +3184,32 @@ fn build_ir(
     };
     let rollback = (part && modeling)
         .then(|| crate::rollback::read(scan, &mark_owners, &stored_marks, &mut pmi_losses));
-    let mut supplemental_config_lanes = if overlapped_active {
-        if let Some(stage2) = overlapped
-            .stage2
-            .take()
-            .filter(|stage2| ctx.accept_trace(&stage2.trace))
-        {
-            let native_annotations = if ctx.wants_native("sldprt") {
-                &mut annotations
+    let mut supplemental_config_lanes = {
+        let native_annotations =
+            annotation_target(wants_native, &mut annotations, &mut referenced_annotations);
+        if overlapped_active {
+            if let Some(stage2) = overlapped
+                .stage2
+                .take()
+                .filter(|stage2| ctx.accept_trace(&stage2.trace))
+            {
+                native_annotations.append(stage2.annotations)?;
+                stage2.supplemental_config_lanes
             } else {
-                &mut referenced_annotations
-            };
-            native_annotations.append(stage2.annotations)?;
-            stage2.supplemental_config_lanes
+                overlapped_active = false;
+                crate::resolved_features::assembly::supplemental_config_lanes(
+                    ctx,
+                    scan,
+                    native_annotations,
+                )?
+            }
         } else {
-            overlapped_active = false;
-            let native_annotations = if ctx.wants_native("sldprt") {
-                &mut annotations
-            } else {
-                &mut referenced_annotations
-            };
             crate::resolved_features::assembly::supplemental_config_lanes(
                 ctx,
                 scan,
                 native_annotations,
             )?
         }
-    } else {
-        let native_annotations = if ctx.wants_native("sldprt") {
-            &mut annotations
-        } else {
-            &mut referenced_annotations
-        };
-        crate::resolved_features::assembly::supplemental_config_lanes(
-            ctx,
-            scan,
-            native_annotations,
-        )?
     };
     if modeling {
         exact_profiles.loose_parameters =
@@ -3120,7 +3226,7 @@ fn build_ir(
     }
     let assumed = crate::resolved_features::classes::bind_history_classes(&mut histories, &lanes);
     crate::resolved_features::split::enrich(&mut histories, &lanes, &mut pmi_losses);
-    let mut design_classes = if modeling || ctx.wants_native("sldprt") {
+    let mut design_classes = if modeling || wants_native {
         crate::history::DesignClasses {
             scene: crate::tessellation::scene_feature_classes(scan),
             walked: crate::resolved_features::classes::walked_object_classes(
@@ -3137,7 +3243,7 @@ fn build_ir(
         design_classes.configured =
             crate::resolved_features::assembly::configuration_object_classes(ctx, scan)?;
     }
-    if modeling || ctx.wants_native("sldprt") {
+    if modeling || wants_native {
         let active = stream_votes::active_slot(scan, &histories);
         crate::resolved_features::construction_order::assign(
             &mut histories,
@@ -3195,11 +3301,8 @@ fn build_ir(
         &exact_profiles,
         linear,
     )?;
-    let native_annotations = if ctx.wants_native("sldprt") {
-        &mut annotations
-    } else {
-        &mut referenced_annotations
-    };
+    let native_annotations =
+        annotation_target(wants_native, &mut annotations, &mut referenced_annotations);
     let pmi_dimensions = if overlapped_active {
         if let Some(stage3) = overlapped
             .stage3
@@ -3352,6 +3455,7 @@ fn build_ir(
                 &histories,
                 sketch_lanes,
                 Some(lane_cache),
+                &mut pmi_losses,
             );
         let mut held_handles = crate::resolved_features::profiles::HeldMarkerGeometry::default();
         let solid_edges = crate::resolved_features::stream_readings::SolidEdges::new(
@@ -3396,6 +3500,7 @@ fn build_ir(
             &mut read.nodes,
             &read.sketches,
             &histories,
+            |name| exact_profiles.reused_profile(sketch_lanes, name),
         );
         let chosen = |name: &str| {
             let mut lanes = sketch_lanes.iter();
@@ -3490,6 +3595,12 @@ fn build_ir(
             &read.nodes,
             &read.parameters,
             sketch_lanes,
+        );
+        crate::resolved_features::spatial_rows::project(
+            &mut read.row_relations,
+            &read.nodes,
+            &read.spatial_sketch_entities,
+            &mut read.spatial_sketch_constraints,
         );
         (relation_points, unbound_readings, outside_profile)
     } else {
@@ -3658,7 +3769,7 @@ fn build_ir(
         admitted_entities,
         "admit SLDPRT entities",
     )?;
-    if ctx.wants_native("sldprt") {
+    if wants_native {
         native.store(ctx, ir.native.own_mut(token))?;
     }
     let mut appearance_ids: HashSet<AppearanceId, FastBuildHasher> = ir
@@ -3764,7 +3875,7 @@ fn build_ir(
             eligible_features: &native_appearance_plan.feature_sources,
             configurations: &read.configurations,
         },
-        cadmpeg_core::parallelism::Schedule::default(),
+        Schedule::at_once(cadmpeg_core::parallelism()),
     )?;
     for appearance in &ir.model.appearances {
         appearance_ids.insert(appearance.id.clone());
@@ -3787,49 +3898,37 @@ fn build_ir(
         )));
         }
     }
-    for unresolved in push.unresolved {
-        let hex = unresolved
-            .packed_hex
-            .as_deref()
-            .map_or(String::new(), |hex| format!(" packed_hex={hex}"));
-        let message = format!(
-            "unresolved appearance binding: owner_class={} identity={} appearance_index={} reason={} source_offset={}{hex}",
-            unresolved.owner_class,
-            unresolved.identity,
-            unresolved.appearance_index,
-            unresolved.reason,
-            unresolved.source_offset,
-        );
-        pmi_losses.push(SldprtLossCode::AppearanceAssignmentUnresolved.note(message));
-        retain_unresolved_appearance(
-            &mut ir,
-            &unresolved,
-            &mut appearance_ids,
-            &mut binding_ids,
-            &mut push.display_appearances,
-        );
-    }
-    for unresolved in &native_appearance_plan.unresolved_details {
-        let hex = unresolved
-            .packed_hex
-            .as_deref()
-            .map_or(String::new(), |hex| format!(" packed_hex={hex}"));
-        let message = format!(
-            "unresolved appearance binding: owner_class={} identity={} appearance_index={} reason={} source_offset={}{hex}",
-            unresolved.owner_class,
-            unresolved.identity,
-            unresolved.appearance_index,
-            unresolved.reason,
-            unresolved.source_offset,
-        );
-        pmi_losses.push(SldprtLossCode::NativeAppearanceScopeUnresolved.note(message));
-        retain_unresolved_appearance(
-            &mut ir,
-            unresolved,
-            &mut appearance_ids,
-            &mut binding_ids,
-            &mut push.display_appearances,
-        );
+    for (items, code) in [
+        (
+            push.unresolved.as_slice(),
+            SldprtLossCode::AppearanceAssignmentUnresolved,
+        ),
+        (
+            native_appearance_plan.unresolved_details.as_slice(),
+            SldprtLossCode::NativeAppearanceScopeUnresolved,
+        ),
+    ] {
+        for unresolved in items {
+            let hex = unresolved
+                .packed_hex
+                .as_deref()
+                .map_or(String::new(), |hex| format!(" packed_hex={hex}"));
+            pmi_losses.push(code.note(format!(
+                "unresolved appearance binding: owner_class={} identity={} appearance_index={} reason={} source_offset={}{hex}",
+                unresolved.owner_class,
+                unresolved.identity,
+                unresolved.appearance_index,
+                unresolved.reason,
+                unresolved.source_offset,
+            )));
+            retain_unresolved_appearance(
+                &mut ir,
+                unresolved,
+                &mut appearance_ids,
+                &mut binding_ids,
+                &mut push.display_appearances,
+            );
+        }
     }
     for assumed in &native_appearance_plan.assumed {
         pmi_losses.push(
@@ -4040,7 +4139,7 @@ fn build_ir(
         let owners = owners(scan, &native.feature_histories)?;
         bind(&mut ir.model.attributes, &owners);
     }
-    if !ctx.wants_native("sldprt") {
+    if !wants_native {
         store_referenced(ctx, token, &mut ir, &native, &mut referenced_annotations)?;
         annotations
             .append(referenced_annotations)
@@ -4205,16 +4304,16 @@ fn has_profile_input(
     scan: &ContainerScan<'_>,
     histories: &[crate::records::FeatureHistory],
 ) -> Result<bool, CodecError> {
+    let has_history = histories
+        .iter()
+        .any(|h| !h.features.is_empty() || !h.configurations.is_empty());
     for section in scan.sections().filter(|section| {
         section
             .name()
             .is_some_and(|name| contains_ascii_case_insensitive(name, "resolvedfeatures"))
     }) {
         for stream in section.ps_streams() {
-            if histories
-                .iter()
-                .any(|h| !h.features.is_empty() || !h.configurations.is_empty())
-            {
+            if has_history {
                 return Ok(true);
             }
             let source = section.source_stream();
@@ -4347,7 +4446,7 @@ fn finish_design_projection(
     let replaced = projection
         .left_out_relations
         .iter()
-        .map(cadmpeg_ir::design::ids::SketchConstraintId::as_str)
+        .map(String::as_str)
         .collect::<HashSet<_>>();
     annotations.retain_provenance(|id| !replaced.contains(id));
     let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
@@ -4415,14 +4514,14 @@ fn saved_solids(
     {
         return None;
     }
-    let mut solids = 0;
+    let mut solids = 0_usize;
     for id in current {
         let body = ir.geometry.bodies.iter().find(|body| body.id == *id)?;
         if body.unstated.is_some() {
             return None;
         }
         match body.kind {
-            cadmpeg_ir::topology::BodyKind::Solid => solids += 1,
+            cadmpeg_ir::topology::BodyKind::Solid => solids = solids.checked_add(1)?,
             cadmpeg_ir::topology::BodyKind::Sheet | cadmpeg_ir::topology::BodyKind::Wire => {}
             cadmpeg_ir::topology::BodyKind::General => return None,
         }
@@ -4553,8 +4652,8 @@ fn add_preview_metadata(
     scan: &ContainerScan,
     attributes: &mut BTreeMap<cadmpeg_core::text::NonBlankString, String>,
 ) {
-    let mut png_index = 0;
-    let mut bmp_index = 0;
+    let mut png_index: usize = 0;
+    let mut bmp_index: usize = 0;
     for section in scan.sections() {
         let payload = section.payload();
         match container::payload_family(payload) {
@@ -4575,7 +4674,9 @@ fn add_preview_metadata(
                 attributes.insert(key("compression"), fields[2].to_string());
                 attributes.insert(key("filter"), fields[3].to_string());
                 attributes.insert(key("interlace"), fields[4].to_string());
-                png_index += 1;
+                if let Some(next) = png_index.checked_add(1) {
+                    png_index = next;
+                }
             }
             container::PayloadFamily::BmpThumbnail => {
                 let (Some(width), Some(height)) =
@@ -4598,7 +4699,9 @@ fn add_preview_metadata(
                 attributes.insert(key("planes"), planes.to_string());
                 attributes.insert(key("bit_count"), bits_per_pixel.to_string());
                 attributes.insert(key("compression"), compression.to_string());
-                bmp_index += 1;
+                if let Some(next) = bmp_index.checked_add(1) {
+                    bmp_index = next;
+                }
             }
             _ => {}
         }
@@ -4700,7 +4803,10 @@ pub(crate) fn brep_losses(decoded: &mut Brep) -> Vec<cadmpeg_ir::report::loss::L
             continue;
         }
         if let Some(shell) = loop_shells.get(&coedge.owner_loop) {
-            *uses.entry((*shell, &coedge.edge)).or_insert(0usize) += 1;
+            let entry = uses.entry((*shell, &coedge.edge)).or_insert(0usize);
+            if let Some(next) = entry.checked_add(1) {
+                *entry = next;
+            }
         }
     }
     let unpaired = uses.values().filter(|count| **count != 2).count();
@@ -5464,12 +5570,18 @@ fn build_container_report(
         .iter()
         .filter(|b| b.family == container::PayloadFamily::Parasolid)
         .count()
-        + scan
-            .compound_streams
-            .iter()
-            .filter(|stream| !stream.ps_streams.is_empty())
-            .count();
-    let payload_sources = scan.blocks.len() + scan.compound_streams.len();
+        .checked_add(
+            scan.compound_streams
+                .iter()
+                .filter(|stream| !stream.ps_streams.is_empty())
+                .count(),
+        )
+        .ok_or_else(|| CodecError::malformed("Parasolid source count overflows"))?;
+    let payload_sources = scan
+        .blocks
+        .len()
+        .checked_add(scan.compound_streams.len())
+        .ok_or_else(|| CodecError::malformed("payload source count overflows"))?;
 
     let geometry_given_up =
         site_given_up || !container::unread_active_partition_sections(scan).is_empty();

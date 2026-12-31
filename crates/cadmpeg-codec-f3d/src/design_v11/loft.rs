@@ -6,7 +6,7 @@ use cadmpeg_ir::design::construction::ConstructionInput;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{
-    Guide, Loft, LoftShape, PointCondition, PointSection, Section, SectionForm, Spine,
+    Guide, Loft, LoftShape, PointCondition, PointSection, Section, Spine,
 };
 use cadmpeg_ir::design::options::SectionCondition;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -59,12 +59,15 @@ pub(super) fn loft(
         .iter()
         .filter(|group| !is_point(group))
         .map(|group| {
-            Section::new(SectionForm::Profile(
-                match source.read.profile(source.scope, group, None) {
-                    Some(profile) => profile,
-                    None => source.unread("a section"),
-                },
-            ))
+            Section::of(match source.read.profile(source.scope, group, None) {
+                Some(profile) => {
+                    if super::sheet_metal::selection_has_sketch_native_pick(&profile) {
+                        source.unread.push("the regions of the profile selection");
+                    }
+                    profile
+                }
+                None => source.unread("a section"),
+            })
         })
         .collect();
     if let Some(first) = sections.first_mut().filter(|_| open_start) {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scoped native appearance ownership.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -151,15 +153,15 @@ fn faces_of_bodies(geometry: &Topology, bodies: &BTreeSet<BodyId>) -> BTreeSet<F
 }
 
 fn body_identity(bytes: &[u8]) -> Option<u32> {
+    const ZERO_PADDING_END: usize =
+        body_prefix::ZERO_PADDING + body_prefix::ZERO_PADDING_VALUE.len();
     let bytes = bytes.get(..body_prefix::LEN)?;
     let token = View::u16_le_at(bytes, body_prefix::CLASS_TOKEN)?;
     let identity = View::u32_le_at(bytes, body_prefix::IDENTITY)?;
     (token > 0x8000
         && token != u16::MAX
-        && bytes.get(
-            body_prefix::ZERO_PADDING
-                ..body_prefix::ZERO_PADDING + body_prefix::ZERO_PADDING_VALUE.len(),
-        ) == Some(&body_prefix::ZERO_PADDING_VALUE)
+        && bytes.get(body_prefix::ZERO_PADDING..ZERO_PADDING_END)
+            == Some(&body_prefix::ZERO_PADDING_VALUE)
         && FeatureSourceId::try_from(identity).is_ok()
         && View::u32_le_at(bytes, body_prefix::IDENTITY_COPY) == Some(identity))
     .then_some(identity)
@@ -191,17 +193,17 @@ fn record_definition(
 }
 
 fn identity_head(bytes: &[u8], head: usize) -> Option<(u32, u32)> {
-    if View::u16_le_at(bytes, head + hop::ZERO)? != hop::ZERO_VALUE {
+    if View::u16_le_at(bytes, head.checked_add(hop::ZERO)?)? != hop::ZERO_VALUE {
         return None;
     }
-    let tag = View::u16_le_at(bytes, head + hop::RECORD_TAG)?;
-    let document = View::u16_le_at(bytes, head + hop::DOCUMENT)?;
+    let tag = View::u16_le_at(bytes, head.checked_add(hop::RECORD_TAG)?)?;
+    let document = View::u16_le_at(bytes, head.checked_add(hop::DOCUMENT)?)?;
     if tag & CLASS_TAG_BIT == 0 || document & CLASS_TAG_BIT != 0 || document == 0 {
         return None;
     }
-    let producer = View::u32_le_at(bytes, head + hop::PRODUCER)
+    let producer = View::u32_le_at(bytes, head.checked_add(hop::PRODUCER)?)
         .filter(|value| FeatureSourceId::try_from(*value).is_ok())?;
-    let timestamp = View::u32_le_at(bytes, head + hop::TIMESTAMP)
+    let timestamp = View::u32_le_at(bytes, head.checked_add(hop::TIMESTAMP)?)
         .filter(|value| FeatureSourceId::try_from(*value).is_ok())?;
     Some((producer, timestamp))
 }
@@ -213,7 +215,11 @@ fn abutting_identity<'a>(
 ) -> Option<(usize, Option<&'a str>)> {
     let mut unclassified = None;
     for words in 0..=IDENTITY_OWN_WORDS {
-        let Some(head) = at.checked_sub(hop::LEN + 4 * words) else {
+        let Some(head) = words
+            .checked_mul(4_usize)
+            .and_then(|word_bytes| hop::LEN.checked_add(word_bytes))
+            .and_then(|total| at.checked_sub(total))
+        else {
             continue;
         };
         if identity_head(bytes, head).is_none() {
@@ -253,12 +259,21 @@ fn faces_with_words(
         .iter()
         .filter(|identity| {
             let values = identity.values.as_slice();
-            values.len() > 4
-                && values.len() - 4 >= words
+            values
+                .len()
+                .checked_sub(4_usize)
+                .is_some_and(|tail| tail > 0 && tail >= words)
                 && values.get(1) == Some(&producer)
                 && values.get(2) == Some(&timestamp)
-                && (0..words)
-                    .all(|field| View::u32_le_at(own, 4 * field) == Some(values[4 + field]))
+                && (0..words).all(|field| {
+                    let Some(off) = field.checked_mul(4_usize) else {
+                        return false;
+                    };
+                    let Some(val_idx) = field.checked_add(4_usize) else {
+                        return false;
+                    };
+                    View::u32_le_at(own, off) == values.get(val_idx).copied()
+                })
         })
         .map(|identity| identity.target.clone())
         .collect()
@@ -269,9 +284,12 @@ fn faces_with_words(
 /// (`sldprt.md` §8). A run that compares no word names a face on the producer
 /// and the timestamp alone, which the record does not state.
 fn own_word_runs(own: &[u8]) -> impl Iterator<Item = &[u8]> {
-    (1..=own.len() / 4)
-        .rev()
-        .map(move |words| &own[..4 * words])
+    (1..=own.len() / 4).rev().map(move |words| {
+        match words.checked_mul(4_usize).and_then(|end| own.get(..end)) {
+            Some(slice) => slice,
+            None => own,
+        }
+    })
 }
 
 enum FaceScope {
@@ -297,12 +315,18 @@ fn appearance_face(
         return FaceScope::Unresolved(String::new(), "the identity object has no head");
     };
     let identity = format!("{producer}:{timestamp}");
-    let Some(own) = bytes.get(head + hop::LEN..at) else {
+    let Some(own) = head
+        .checked_add(hop::LEN)
+        .and_then(|start| bytes.get(start..at))
+    else {
         return FaceScope::Unresolved(identity, "the identity object runs past the record");
     };
     let named = match class {
         Some(name) => {
-            let Some(run) = hops::own_words(name).and_then(|words| own.get(..4 * words)) else {
+            let Some(run) = hops::own_words(name)
+                .and_then(|words| words.checked_mul(4_usize))
+                .and_then(|end| own.get(..end))
+            else {
                 return FaceScope::Unresolved(
                     identity,
                     "the class of the identity object writes other own words",
@@ -352,6 +376,14 @@ fn appearance_face(
     }
 }
 
+fn bump_unresolved(plan: &mut Plan, by: usize) {
+    if let Some(next) = plan.unresolved.checked_add(by) {
+        plan.unresolved = next;
+    } else {
+        debug_assert!(false, "unresolved appearance counter overflow");
+    }
+}
+
 fn unresolved_face_scope(
     plan: &mut Plan,
     owner_class: &str,
@@ -359,7 +391,7 @@ fn unresolved_face_scope(
     packed_hex: String,
     (identity, reason): (String, &'static str),
 ) {
-    plan.unresolved += 1;
+    bump_unresolved(plan, 1_usize);
     plan.unresolved_details
         .push(super::UnresolvedAppearanceBinding {
             owner_class: owner_class.to_owned(),
@@ -414,13 +446,17 @@ fn feature_faces(inputs: &Inputs<'_>, source: u32, timestamp: u32) -> Option<Fea
         .filter(|class| class.name == "moCompFace_c")
     {
         let part = &object[..class.content.end()];
-        let mut paths = 0;
+        let mut paths = 0_usize;
         let content = class.content.start()..class.content.end();
         for at in crate::resolved_features::selections::component_vector_markers(part, content) {
             if let Some(components) =
                 crate::resolved_features::selections::component_vector_path_at(part, at)
             {
-                paths += 1;
+                if let Some(next) = paths.checked_add(1_usize) {
+                    paths = next;
+                } else {
+                    debug_assert!(false, "component path counter overflow");
+                }
                 for component in components {
                     if let Some(pair) = View::u32_le_at(component.type_signature.as_ref(), 4)
                         .zip(View::u32_le_at(component.type_signature.as_ref(), 8))
@@ -477,7 +513,7 @@ pub(crate) fn resolve(
         let bytes = section.payload();
         let classes = crate::tessellation::class_intervals(bytes);
         let Some(bodies) = selected_bodies(ctx, bytes, &inputs.read.configurations)? else {
-            plan.unresolved += 1;
+            bump_unresolved(&mut plan, 1_usize);
             plan.unresolved_details
                 .push(super::UnresolvedAppearanceBinding {
                     owner_class: "VisualStates".to_owned(),
@@ -556,7 +592,7 @@ pub(crate) fn resolve(
                 "moCompSolidBody_c" => 2,
                 "moCompFeature_c" => 3,
                 "moCompFace_c" => 4,
-                name if name.ends_with("SurfIdRep_c") => 4,
+                name if crate::word::is_surf_id_rep_class(name) => 4,
                 _ => continue,
             };
             let Some(last_record) = class.content.end().checked_sub(record::LEN - 1) else {
@@ -647,8 +683,12 @@ pub(crate) fn resolve(
                                 .then(|| faces_of_bodies(inputs.geometry, &candidates))
                         }),
                     3 => {
-                        let source = View::u32_le_at(bytes, at + record::FEATURE_SOURCE_ID);
-                        let timestamp = View::u32_le_at(bytes, at + record::FEATURE_TIMESTAMP);
+                        let source = at
+                            .checked_add(record::FEATURE_SOURCE_ID)
+                            .and_then(|off| View::u32_le_at(bytes, off));
+                        let timestamp = at
+                            .checked_add(record::FEATURE_TIMESTAMP)
+                            .and_then(|off| View::u32_le_at(bytes, off));
                         source.zip(timestamp).and_then(|(source, timestamp)| {
                             if !eligible_pairs.contains(&(source, timestamp)) {
                                 return None;
@@ -658,7 +698,7 @@ pub(crate) fn resolve(
                                 .or_insert_with(|| feature_faces(&inputs, source, timestamp))
                                 .clone()?;
                             if !faces.uncertain.is_empty() {
-                                plan.unresolved += 1;
+                                bump_unresolved(&mut plan, 1_usize);
                                 plan.unresolved_details.push(
                                     super::UnresolvedAppearanceBinding {
                                         owner_class: "moCompFace_c".to_owned(),
@@ -670,11 +710,10 @@ pub(crate) fn resolve(
                                         source_offset: at,
                                         packed_hex: Some(format!(
                                             "{packed:08x}",
-                                            packed = View::u32_le_at(
-                                                bytes,
-                                                at + record::PACKED_COLOR
-                                            )
-                                            .unwrap_or(0)
+                                            packed = at
+                                                .checked_add(record::PACKED_COLOR)
+                                                .and_then(|off| View::u32_le_at(bytes, off))
+                                                .unwrap_or(0)
                                         )),
                                     },
                                 );
@@ -711,13 +750,15 @@ pub(crate) fn resolve(
                         );
                     }
                 } else {
-                    plan.unresolved += 1;
+                    bump_unresolved(&mut plan, 1_usize);
                     plan.unresolved_details
                         .push(super::UnresolvedAppearanceBinding {
                             owner_class: class.name.clone(),
                             identity: match rank {
                                 2 => "body".to_owned(),
-                                3 => View::u32_le_at(bytes, at + record::FEATURE_SOURCE_ID)
+                                3 => at
+                                    .checked_add(record::FEATURE_SOURCE_ID)
+                                    .and_then(|off| View::u32_le_at(bytes, off))
                                     .map(|source| source.to_string())
                                     .unwrap_or_default(),
                                 _ => "face".to_owned(),
@@ -726,7 +767,9 @@ pub(crate) fn resolve(
                             reason: "appearance target does not resolve to in-scope faces"
                                 .to_owned(),
                             source_offset: at,
-                            packed_hex: View::u32_le_at(bytes, at + record::PACKED_COLOR)
+                            packed_hex: at
+                                .checked_add(record::PACKED_COLOR)
+                                .and_then(|off| View::u32_le_at(bytes, off))
                                 .map(|packed| format!("{packed:08x}")),
                         });
                     for target in &scope {
@@ -744,11 +787,12 @@ pub(crate) fn resolve(
             }
         }
     }
-    plan.unresolved += plan
+    let missing = plan
         .faces
         .values()
         .filter(|choice| choice.definition.is_none())
         .count();
+    bump_unresolved(&mut plan, missing);
     Ok(plan)
 }
 

@@ -2,6 +2,8 @@
 //! Bounded extraction of `AutoCAD` `.dwg` preview, summary, and application
 //! metadata sections (`AcDb:Preview`, `AcDb:SummaryInfo`, `AcDb:AppInfo`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -196,7 +198,7 @@ pub(crate) fn extract_preview(
 
     let image = match best_entry {
         Some((_, code, start_abs, size)) => {
-            extract_preview_payload(ctx, root, code, start_abs, size)?
+            extract_preview_payload(ctx, root, code, start_abs, size, losses)
         }
         None => None,
     };
@@ -585,78 +587,49 @@ fn extract_preview_payload(
     code: u8,
     start_abs: u32,
     size: u32,
-) -> Result<Option<PreviewImage>, CodecError> {
+    losses: &mut Vec<LossNote>,
+) -> Option<PreviewImage> {
     let start = index_from_u32(start_abs);
     let len = index_from_u32(size);
     if len == 0 || len > MAX_PREVIEW_ASSET_BYTES {
-        return Ok(None);
+        return None;
     }
-    let Some(slice) = start
+    let slice = start
         .checked_add(len)
-        .and_then(|end| root.window().get(start..end))
-    else {
-        return Ok(None);
-    };
+        .and_then(|end| root.window().get(start..end))?;
     let len_u64 = u64_from_index(slice.len());
     if len_u64 > ctx.per_expand_allowance() {
-        return Ok(None);
+        losses.push(DwgLossCode::MetadataUnreadable.note(format!(
+            "AcDb:Preview payload ({len_u64} byte(s)) exceeds the per-expand budget"
+        )));
+        return None;
     }
+    let admit = |bytes: u64, label: &'static str, losses: &mut Vec<LossNote>| {
+        if let Err(limit) = ctx.admit_optional(bytes, 1, label) {
+            losses.push(DwgLossCode::MetadataUnreadable.note(format!(
+                "the {} budget cannot hold the DWG preview image",
+                limit.dimension.as_str()
+            )));
+            return false;
+        }
+        true
+    };
     match code {
         6 if slice.get(..4) == Some(PNG_SIGNATURE.as_slice()) => {
-            let out = ctx.retained_copy(slice, "dwg preview png")?;
-            Ok(Some(("preview.png", "image/png", out)))
+            admit(len_u64, "dwg preview png", losses)
+                .then(|| ("preview.png", "image/png", slice.to_vec()))
         }
         2 if slice.get(..4) == Some(DIB_HEADER_SIZE_LE.as_slice()) => {
-            let Some(total_len) = 14_usize.checked_add(slice.len()) else {
-                return Ok(None);
-            };
-            let Ok(file_size) = u32::try_from(total_len) else {
-                return Ok(None);
-            };
-            // endian-exception: reconstructed-scalar
-            let hdr_size = u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]);
-            let bit_count = if slice.len() >= 16 {
-                // endian-exception: reconstructed-scalar
-                u16::from_le_bytes([slice[14], slice[15]])
-            } else {
-                0
-            };
-            let colors_used = if slice.len() >= 36 {
-                // endian-exception: reconstructed-scalar
-                u32::from_le_bytes([slice[32], slice[33], slice[34], slice[35]])
-            } else {
-                0
-            };
-            let palette_entries = if colors_used != 0 {
-                colors_used
-            } else if bit_count > 0 && bit_count <= 8 {
-                1_u32 << u32::from(bit_count)
-            } else {
-                0
-            };
-            let Some(pix_off) = 14_u32.checked_add(hdr_size).and_then(|v| {
-                palette_entries
-                    .checked_mul(4)
-                    .and_then(|p| v.checked_add(p))
-            }) else {
-                return Ok(None);
-            };
-            ctx.retain_bytes(u64_from_index(total_len), "dwg preview bmp")?;
-            let mut out = Vec::new();
-            out.try_reserve_exact(total_len)
-                .map_err(|_| CodecError::Malformed("preview bmp allocation failed".into()))?;
-            out.extend_from_slice(b"BM");
-            out.extend_from_slice(&file_size.to_le_bytes());
-            out.extend_from_slice(&0_u32.to_le_bytes());
-            out.extend_from_slice(&pix_off.to_le_bytes());
-            out.extend_from_slice(slice);
-            Ok(Some(("preview.bmp", "image/bmp", out)))
+            let out = cadmpeg_ir::assets::wrap_dib_as_bmp(slice, MAX_PREVIEW_ASSET_BYTES).ok()?;
+            admit(u64_from_index(out.len()), "dwg preview bmp", losses).then_some((
+                "preview.bmp",
+                "image/bmp",
+                out,
+            ))
         }
-        3 => {
-            let out = ctx.retained_copy(slice, "dwg preview wmf")?;
-            Ok(Some(("preview.wmf", "image/wmf", out)))
-        }
-        _ => Ok(None),
+        3 => admit(len_u64, "dwg preview wmf", losses)
+            .then(|| ("preview.wmf", "image/wmf", slice.to_vec())),
+        _ => None,
     }
 }
 

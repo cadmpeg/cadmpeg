@@ -1695,5 +1695,5 @@ mod tests;
 
 mod nearest;
 mod offset;
-pub(crate) use nearest::Nappe;
+pub use nearest::Nappe;
 pub mod unsigned;

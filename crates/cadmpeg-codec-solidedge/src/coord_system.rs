@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! User coordinate systems (`CLSID_JMCoordinateSystem`, `docs/formats/solidedge.md` §8.2).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;

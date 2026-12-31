@@ -1,6 +1,8 @@
 //! The end specification blocks: an extrusion end up to a body (its handle block) and up to a
 //! face (its face reference block).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::reader::{
     bad, ForeignEntity, ForeignVertex, Reader, Res, WalkedEndSpec, WalkedEndTarget, WalkedEntity,
     WalkedStart, V,
@@ -8,7 +10,7 @@ use super::super::reader::{
 use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
     f64s, flag_run_end, is76, isblob, isclass, isver, list, objat, object_after_zeros,
-    two_handle_at, ver_or, M12345, SURFACE_BODY_HANDLE_REACH, TWO_HANDLE_RUN,
+    skip_counted_ptrs, two_handle_at, ver_or, M12345, SURFACE_BODY_HANDLE_REACH, TWO_HANDLE_RUN,
 };
 use super::refs::{handle_only, handle_only_at, handle_run, handle_run_end, refblock};
 use super::sketch;
@@ -22,22 +24,29 @@ use crate::sole::sole;
 /// bytes, an identifier, u32 `0`, i32 `-1`, u32 `0`, three i32 `-12345`, u32
 /// `0`, the version, twelve zero bytes, i32 `-1` and two u32.
 pub(crate) fn up_to_body_handle(r: &mut Reader<'_>) -> Res<()> {
-    let two_run = r.p + UP_TO_BODY_HANDLE_RUN;
+    let Some(two_run) = r.p.checked_add(UP_TO_BODY_HANDLE_RUN) else {
+        return Ok(());
+    };
     if r.zeros(r.p, 8)
-        && r.ffs(r.p + 16, 4)
+        && r.p.checked_add(16).is_some_and(|at| r.ffs(at, 4))
         && r.eq(two_run, &M12345[..8])
-        && !r.eq(two_run + 8, &M12345[8..])
-        && r.zeros(two_run + 8, 4)
-        && isver(r, two_run + 12)
-        && r.zeros(two_run + 16, 8)
-        && (objat(r, two_run + 32) || (r.zeros(two_run + 32, 4) && objat(r, two_run + 36)))
+        && two_run
+            .checked_add(8)
+            .is_some_and(|at| !r.eq(at, &M12345[8..]) && r.zeros(at, 4))
+        && two_run.checked_add(12).is_some_and(|at| isver(r, at))
+        && two_run.checked_add(16).is_some_and(|at| r.zeros(at, 8))
+        && (two_run.checked_add(32).is_some_and(|at| objat(r, at))
+            || (two_run.checked_add(32).is_some_and(|at| r.zeros(at, 4))
+                && two_run.checked_add(36).is_some_and(|at| objat(r, at))))
     {
         // Two i32 `-12345` in place of three, eight zero bytes after the version and two u32
         // before the next object or the owner's closing word.
-        r.p = two_run + 32;
+        r.p = two_run
+            .checked_add(32)
+            .ok_or_else(|| bad("up-to-body handle offset"))?;
         return Ok(());
     }
-    if !(r.zeros(r.p, 8) && r.eq(r.p + UP_TO_BODY_HANDLE_RUN, &M12345)) {
+    if !(r.zeros(r.p, 8) && r.eq(two_run, &M12345)) {
         return Ok(());
     }
     r.skip(8);
@@ -46,15 +55,20 @@ pub(crate) fn up_to_body_handle(r: &mut Reader<'_>) -> Res<()> {
     r.expect_bytes(&[0xff; 4], "up-to-body handle -1")?;
     r.expect_zeros(4, "up-to-body handle u32 0 before the run")?;
     handle_run(r)?;
-    if !r.ffs(r.p - 4, 4) {
-        if r.zeros(r.p + 8, 2) && objat(r, r.p + 10) {
+    if r.p.checked_sub(4).is_none_or(|at| !r.ffs(at, 4)) {
+        if r.p.checked_add(8).is_some_and(|at| r.zeros(at, 2))
+            && r.p.checked_add(10).is_some_and(|at| objat(r, at))
+        {
             // No closing i32 `-1`: two u32 and u16 `0` before the next object.
             r.skip(10);
             return Ok(());
         }
         // An identifier and u32 `0` in place of the closing i32 `-1` and two u32, then the next
         // object or the owner's closing word.
-        if !(r.zeros(r.p + 4, 4) && (objat(r, r.p + 8) || objat(r, r.p + 12))) {
+        if !(r.p.checked_add(4).is_some_and(|at| r.zeros(at, 4))
+            && (r.p.checked_add(8).is_some_and(|at| objat(r, at))
+                || r.p.checked_add(12).is_some_and(|at| objat(r, at))))
+        {
             return Err(bad(format!("up-to-body handle end at +{}", r.p)));
         }
     }
@@ -76,23 +90,32 @@ pub(crate) fn uptoface_at(reader: &Reader<'_>) -> bool {
 /// optionally after `00 00 01` or a flag byte `01`.
 pub(crate) fn uptoface_lead(reader: &Reader<'_>) -> Option<usize> {
     if reader.eq(reader.p, &UPTOFACE_SHORT_LEAD)
-        && objat(reader, reader.p + UPTOFACE_SHORT_LEAD.len())
+        && reader
+            .p
+            .checked_add(UPTOFACE_SHORT_LEAD.len())
+            .is_some_and(|at| objat(reader, at))
     {
         return Some(UPTOFACE_SHORT_LEAD.len());
     }
-    [0, UPTOFACE_FLAG.len(), UPTOFACE_PREFIX.len()]
+    [0_usize, UPTOFACE_FLAG.len(), UPTOFACE_PREFIX.len()]
         .into_iter()
-        .find(|&prefix| {
-            let lead = prefix + UPTOFACE_LEAD.len();
-            reader.eq(reader.p + prefix, &UPTOFACE_LEAD)
+        .find_map(|prefix| {
+            let lead = prefix.checked_add(UPTOFACE_LEAD.len())?;
+            (reader
+                .p
+                .checked_add(prefix)
+                .is_some_and(|at| reader.eq(at, &UPTOFACE_LEAD))
                 && match prefix {
                     0 => true,
                     1 => reader.eq(reader.p, &UPTOFACE_FLAG),
                     _ => reader.eq(reader.p, &UPTOFACE_PREFIX),
                 }
-                && objat(reader, reader.p + lead)
+                && reader
+                    .p
+                    .checked_add(lead)
+                    .is_some_and(|at| objat(reader, at)))
+            .then_some(lead)
         })
-        .map(|prefix| prefix + UPTOFACE_LEAD.len())
 }
 
 const UPTOFACE_OFFSET_REACH: usize = 128;
@@ -117,11 +140,13 @@ fn surface_target_end(r: &Reader<'_>) -> Option<usize> {
 pub(crate) fn uptoface(reader: &mut Reader<'_>) -> Res<()> {
     let lead = uptoface_lead(reader).unwrap_or(UPTOFACE_LEAD.len());
     reader.skip(lead);
-    let outer = reader.st.sk.uptoface_target();
-    reader.st.sk.set_uptoface_target(true);
-    let target = reader.ptr(None);
-    reader.st.sk.set_uptoface_target(outer);
-    let target = target?;
+    let target = super::with_flag(
+        reader,
+        |st| st.sk.uptoface_target(),
+        |st, v| st.sk.set_uptoface_target(v),
+        true,
+        |r| r.ptr(None),
+    )?;
     if target.obj_class() == Some("moPlaneRef_w") && reader.zeros(reader.p, 4) {
         // A plane target: its handle block and box stand in the plane, and
         // u32 `0` comes before the tail.
@@ -137,13 +162,23 @@ pub(crate) fn uptoface(reader: &mut Reader<'_>) -> Res<()> {
             return Ok(());
         }
     }
-    if reader.zeros(reader.p, 2) && reader.pf64(reader.p + 2)?.abs() == 1.0 {
+    if reader.zeros(reader.p, 2)
+        && reader
+            .p
+            .checked_add(2)
+            .is_some_and(|at| reader.pf64(at).is_ok_and(|v| v.abs() == 1.0))
+    {
         reader.skip(2); // a u16 0 can stand before the four gaps
     }
     for _ in 0..4 {
         reader.f64()?;
     }
-    if reader.eq(reader.p, &[1, 0, 0, 0]) && isblob(reader, reader.p + 4)? {
+    if reader.eq(reader.p, &[1, 0, 0, 0])
+        && reader
+            .p
+            .checked_add(4)
+            .is_some_and(|at| isblob(reader, at).unwrap_or(false))
+    {
         reader.skip(4);
         super::sketch::blob(reader)?;
         reader.expect_zeros(2, "up-to-face u16 0 after the body")?;
@@ -171,13 +206,18 @@ pub(crate) const UPTOFACE_TAIL: usize = 71;
 /// zero bytes.
 pub(crate) fn uptoface_tail_at(reader: &Reader<'_>, at: usize) -> bool {
     reader.eq(at, &[1, 0, 0])
-        && reader.pu32(at + 59).is_ok_and(|w| w <= 1)
-        && reader.zeros(at + 63, 8)
+        && at
+            .checked_add(59)
+            .is_some_and(|p| reader.pu32(p).is_ok_and(|w| w <= 1))
+        && at.checked_add(63).is_some_and(|p| reader.zeros(p, 8))
 }
 
 pub(crate) fn uptoface_tail(reader: &mut Reader<'_>) -> Res<()> {
     if reader.eq(reader.p, &UPTOFACE_SHORT_LEAD)
-        && objat(reader, reader.p + UPTOFACE_SHORT_LEAD.len())
+        && reader
+            .p
+            .checked_add(UPTOFACE_SHORT_LEAD.len())
+            .is_some_and(|at| objat(reader, at))
     {
         return uptoface(reader);
     }
@@ -191,15 +231,14 @@ pub(crate) fn uptoface_tail(reader: &mut Reader<'_>) -> Res<()> {
             .pf64(reader.p)
             .is_ok_and(|v| v.is_finite() && v != 0.0 && v.abs() < 1.0e3)
         {
-            if let Some(q) = super::feature::next_without_ff(
-                reader,
-                reader.p + 8,
-                UPTOFACE_OFFSET_REACH - 8,
-                objat,
-            ) {
-                // An offset (f64) and words without `ff` bytes up to the next object.
-                reader.jump(q)?;
-                return Ok(());
+            if let Some(start) = reader.p.checked_add(8) {
+                if let Some(q) =
+                    super::feature::next_without_ff(reader, start, UPTOFACE_OFFSET_REACH - 8, objat)
+                {
+                    // An offset (f64) and words without `ff` bytes up to the next object.
+                    reader.jump(q)?;
+                    return Ok(());
+                }
             }
         }
         return Err(bad(format!("up-to-face block tail at +{}", reader.p)));
@@ -215,21 +254,23 @@ const UP_TO_BODY_REACH: usize = 160;
 /// block and a box of four f64 and u32 `0`.
 pub(crate) fn up_to_body(r: &mut Reader<'_>) -> Res<V> {
     r.skip(9);
-    let n = r.u16()?;
-    for _ in 0..n {
-        r.ptr(None)?;
-    }
-    let two = (r.p..r.p + UP_TO_BODY_REACH).find(|&q| two_handle_at(r, q));
+    let n = skip_counted_ptrs(r, u16::MAX, "up-to-body count")?;
+    let reach =
+        r.p.checked_add(UP_TO_BODY_REACH)
+            .ok_or_else(|| bad("up-to-body reach"))?;
+    let two = (r.p..reach).find(|&q| two_handle_at(r, q));
     let three = r
-        .find(&M12345, r.p, r.p + UP_TO_BODY_REACH)
+        .find(&M12345, r.p, reach)
         .filter(|&run| two.is_none_or(|q| run < q));
     match (three, two) {
         (Some(run), _) => {
-            r.p = run + 12;
+            r.p = run
+                .checked_add(12)
+                .ok_or_else(|| bad("up-to-body run offset"))?;
             r.expect_zeros(4, "up-to-body u32 0")?;
             r.u32()?;
             r.expect_zeros(12, "up-to-body 12 zero")?;
-            if !r.ffs(r.p, 4) && r.zeros(r.p + 4, 4) {
+            if !r.ffs(r.p, 4) && r.p.checked_add(4).is_some_and(|at| r.zeros(at, 4)) {
                 // An identifier and u32 `0` in place of the i32 `-1`.
                 r.u32()?;
                 r.skip(4);
@@ -238,20 +279,27 @@ pub(crate) fn up_to_body(r: &mut Reader<'_>) -> Res<V> {
             }
         }
         (None, Some(run)) => {
-            r.p = run + TWO_HANDLE_RUN;
+            r.p = run
+                .checked_add(TWO_HANDLE_RUN)
+                .ok_or_else(|| bad("up-to-body two-handle offset"))?;
             r.u32()?;
             r.expect_zeros(8, "up-to-body 8 zero after the version")?;
         }
         (None, None) => {
-            let Some(gap) = (r.p..r.p + UP_TO_BODY_REACH).find(|&q| {
+            let Some(gap) = (r.p..reach).find(|&q| {
                 r.eq(q, &[0, 0, 1, 0])
-                    && isclass(r, q + 4, &["moContextChainComponent_c"]).unwrap_or(false)
+                    && q.checked_add(4).is_some_and(|at| {
+                        isclass(r, at, &["moContextChainComponent_c"]).unwrap_or(false)
+                    })
             }) else {
                 return Err(bad("up-to-body handle block"));
             };
             // An in-context body: values up to the support sequence (u16 `0`, u16 `1`, a context
             // component and the face geometry).
-            let words = r.slice(r.p, gap - r.p).to_vec();
+            let words_len = gap
+                .checked_sub(r.p)
+                .ok_or_else(|| bad("up-to-body words length"))?;
+            let words = r.slice(r.p, words_len).to_vec();
             r.jump(gap)?;
             let support = sketch::support(r, 1)?;
             return Ok(list(vec![
@@ -281,11 +329,14 @@ fn extrusion_block_lead(r: &Reader<'_>, at: usize) -> bool {
     const PLAIN: [u8; 8] = [0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00];
     const DRAFTED: [u8; 6] = [0x01, 0x00, 0x00, 0x01, 0x00, 0x00];
     r.eq(at, &PLAIN)
-        || (r.slice(at + 1, 1).first().is_some_and(|&byte| byte != 0) && r.eq(at + 2, &DRAFTED))
+        || (at
+            .checked_add(1)
+            .is_some_and(|p| r.slice(p, 1).first().is_some_and(|&byte| byte != 0))
+            && at.checked_add(2).is_some_and(|p| r.eq(p, &DRAFTED)))
 }
 
 pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
-    let mut place = Place::at(r);
+    let mut place = Place::at(r)?;
     let value = endspec_body(r, &mut place)?;
     let Place {
         header,
@@ -315,13 +366,16 @@ struct Place {
 }
 
 impl Place {
-    fn at(r: &Reader<'_>) -> Self {
-        Self {
+    fn at(r: &Reader<'_>) -> Res<Self> {
+        Ok(Self {
             header: r.p,
-            kind_at: r.p + 16,
+            kind_at: r
+                .p
+                .checked_add(16)
+                .ok_or_else(|| bad("endspec kind offset"))?,
             marks: [r.trace.len(), r.face_refs.len(), r.contexts.len()],
             direction: None,
-        }
+        })
     }
 }
 
@@ -364,12 +418,15 @@ fn target_of(
     let objects = r.trace.get(objects..)?;
     let first = objects.iter().position(|object| &*object.class == class)?;
     let at = objects[first].at;
-    let next = objects[first + 1..]
+    let first_next = first.checked_add(1)?;
+    let next = objects
+        .get(first_next..)?
         .iter()
         .position(|object| END_REFERENCES.contains(&&*object.class))
-        .map_or(objects.len(), |next| first + 1 + next);
+        .map_or(Some(objects.len()), |next| first_next.checked_add(next))?;
     let end = objects.get(next).map_or(r.p, |object| object.at);
-    let foreign = objects[first..next]
+    let foreign = objects
+        .get(first..next)?
         .iter()
         .any(|object| &*object.class == "moContextChainComponent_c")
         .then(|| {
@@ -454,13 +511,12 @@ fn target_of(
 pub(super) fn held_point(r: &Reader<'_>, span: std::ops::Range<usize>) -> Option<[f64; 3]> {
     let run = r.find(&M12345, span.start, span.end)?;
     let values = handle_run_end(r, run)?;
-    if !r.ffs(values - 4, 4) || values + POINT_BYTES > span.end {
+    if !r.ffs(values.checked_sub(4)?, 4) || values.checked_add(POINT_BYTES)? > span.end {
         return None;
     }
     let value = |at: usize| {
-        r.pf64(values + 8 * at)
-            .ok()
-            .filter(|value| value.is_finite())
+        let off = at.checked_mul(8).and_then(|n| values.checked_add(n))?;
+        r.pf64(off).ok().filter(|value| value.is_finite())
     };
     Some([value(0)?, value(1)?, value(2)?])
 }
@@ -475,12 +531,15 @@ const END_TYPE_LAST: u32 = 9;
 /// Whether an end spec's header and its two end types stand at `at`: u16 `0`, the direction
 /// count, the Boolean word and the reversal word, each `0` or `1`, and u16 `0`.
 fn header_at(r: &Reader<'_>, at: usize) -> bool {
-    let word = |offset: usize, last: u32| r.pu32(at + offset).is_ok_and(|word| word <= last);
+    let word = |offset: usize, last: u32| {
+        at.checked_add(offset)
+            .is_some_and(|p| r.pu32(p).is_ok_and(|word| word <= last))
+    };
     r.zeros(at, 2)
         && word(2, 1)
         && word(6, 1)
         && word(10, 1)
-        && r.zeros(at + 14, 2)
+        && at.checked_add(14).is_some_and(|p| r.zeros(p, 2))
         && word(16, END_TYPE_LAST)
         && word(20, END_TYPE_LAST)
 }
@@ -488,17 +547,25 @@ fn header_at(r: &Reader<'_>, at: usize) -> bool {
 fn directed_header(r: &Reader<'_>, at: usize) -> Option<usize> {
     std::iter::once(DIRECTED_PLANE_REST)
         .chain(0..=r.zero_run(at, DIRECTED_LINE_ZEROS))
-        .map(|lead| at + lead)
-        .find(|&lead| r.eq(lead, &DIRECTED_LEAD) && header_at(r, lead + DIRECTED_LEAD.len()))
-        .map(|lead| lead + DIRECTED_LEAD.len())
+        .filter_map(|lead| at.checked_add(lead))
+        .find(|&lead| {
+            r.eq(lead, &DIRECTED_LEAD)
+                && lead
+                    .checked_add(DIRECTED_LEAD.len())
+                    .is_some_and(|p| header_at(r, p))
+        })
+        .and_then(|lead| lead.checked_add(DIRECTED_LEAD.len()))
 }
 
 fn direction(r: &mut Reader<'_>) -> Res<()> {
     r.end_direction = None;
-    r.st.sk.set_end_direction(true);
-    let direction = r.ptr(Some(&["moDirectionSpec_c"]));
-    r.st.sk.set_end_direction(false);
-    direction?;
+    super::with_flag(
+        r,
+        |st| st.sk.end_direction(),
+        |st, v| st.sk.set_end_direction(v),
+        true,
+        |r| r.ptr(Some(&["moDirectionSpec_c"])),
+    )?;
     if handle_only_at(r) {
         handle_only(r)?;
         let plane = sketch::box_plane(r)?;
@@ -524,7 +591,7 @@ fn endspec_body(r: &mut Reader<'_>, place: &mut Place) -> Res<V> {
     if directed {
         direction(r)?;
     }
-    *place = Place::at(r);
+    *place = Place::at(r)?;
     if directed {
         place.direction = r.end_direction.take();
     }
@@ -538,13 +605,13 @@ fn endspec_body(r: &mut Reader<'_>, place: &mut Place) -> Res<V> {
         // The display object of the end's depth dimension stands in place of the two bytes.
         if !isclass(r, r.p, super::feature::dimension::DISPLAY)? {
             r.skip(2);
-            if is76(r, r.p) && is76(r, r.p + 76) {
+            if is76(r, r.p) && r.p.checked_add(76).is_some_and(|at| is76(r, at)) {
                 r.skip(76);
             }
         }
         return Ok(list(vec![V::from("depth"), V::from(typ)]));
     }
-    if typ == 4 && r.zeros(r.p, 2) && objat(r, r.p + 2) {
+    if typ == 4 && r.zeros(r.p, 2) && r.p.checked_add(2).is_some_and(|at| objat(r, at)) {
         // No surface: two zero bytes before the next object.
         r.skip(2);
         return Ok(list(vec![V::from("up-to-surface"), V::from(typ)]));
@@ -554,19 +621,22 @@ fn endspec_body(r: &mut Reader<'_>, place: &mut Place) -> Res<V> {
         let n = r.u16()?;
         for _ in 0..n {
             r.ptr(None)?;
-            if let Some(run) = r
-                .find(&M12345, r.p, r.p + SURFACE_BODY_HANDLE_REACH)
-                .filter(|&run| {
-                    r.zeros(run + 12, 4)
-                        && isver(r, run + 16)
-                        && r.zeros(run + 20, 12)
-                        && r.zeros(run + 36, 4)
-                        && r.eq(run + 40, &[1, 1, 0])
-                })
+            if let Some(run) =
+                r.p.checked_add(SURFACE_BODY_HANDLE_REACH)
+                    .and_then(|reach| r.find(&M12345, r.p, reach))
+                    .filter(|&run| {
+                        run.checked_add(12).is_some_and(|at| r.zeros(at, 4))
+                            && run.checked_add(16).is_some_and(|at| isver(r, at))
+                            && run.checked_add(20).is_some_and(|at| r.zeros(at, 12))
+                            && run.checked_add(36).is_some_and(|at| r.zeros(at, 4))
+                            && run.checked_add(40).is_some_and(|at| r.eq(at, &[1, 1, 0]))
+                    })
             {
                 // The face's handle block, then the target body in its up-to-body form (an
                 // identifier, u32 `0`, byte `1` and the bodies) in place of the face's box.
-                r.p = run + 32;
+                r.p = run
+                    .checked_add(32)
+                    .ok_or_else(|| bad("up-to-surface run offset"))?;
                 return up_to_body(r);
             }
             if !objat(r, r.p) {
@@ -575,23 +645,30 @@ fn endspec_body(r: &mut Reader<'_>, place: &mut Place) -> Res<V> {
         }
         let at = r.p;
         let short_lead = ver_or(r, 0) == EXTRUSION_OVERLAP_VERSION
-            && r.eq(
-                at + surface_tail_short::LEAD,
-                &surface_tail_short::LEAD_VALUE,
-            );
+            && at
+                .checked_add(surface_tail_short::LEAD)
+                .is_some_and(|p| r.eq(p, &surface_tail_short::LEAD_VALUE));
         if short_lead
-            && r.pf64(at + surface_tail_short::SURFACE_OFFSET)
-                .is_ok_and(f64::is_finite)
-            && r.zeros(
-                at + surface_tail_short::ZEROS,
-                surface_tail_short::FLAG - surface_tail_short::ZEROS,
-            )
-            && matches!(r.pu32(at + surface_tail_short::FLAG), Ok(0 | 1))
-            && r.zeros(
-                at + surface_tail_short::TRAILING_ZEROS,
-                surface_tail_short::LEN - surface_tail_short::TRAILING_ZEROS,
-            )
-            && isclass(r, at + surface_tail_short::LEN, &["moFromEndSpec_c"])?
+            && at
+                .checked_add(surface_tail_short::SURFACE_OFFSET)
+                .is_some_and(|p| r.pf64(p).is_ok_and(f64::is_finite))
+            && at
+                .checked_add(surface_tail_short::ZEROS)
+                .is_some_and(|p| r.zeros(p, surface_tail_short::FLAG - surface_tail_short::ZEROS))
+            && at
+                .checked_add(surface_tail_short::FLAG)
+                .is_some_and(|p| matches!(r.pu32(p), Ok(0 | 1)))
+            && at
+                .checked_add(surface_tail_short::TRAILING_ZEROS)
+                .is_some_and(|p| {
+                    r.zeros(
+                        p,
+                        surface_tail_short::LEN - surface_tail_short::TRAILING_ZEROS,
+                    )
+                })
+            && at
+                .checked_add(surface_tail_short::LEN)
+                .is_some_and(|p| isclass(r, p, &["moFromEndSpec_c"]).unwrap_or(false))
         {
             // The target's two identifiers and the 67-byte remainder of the extrusion's block,
             // up to the from-end specification.
@@ -602,8 +679,14 @@ fn endspec_body(r: &mut Reader<'_>, place: &mut Place) -> Res<V> {
         for l in [5_usize, 3] {
             // After the short tail's lead, the later tail stands only before a 76-byte block of
             // the extrusion's kind, or before the next object.
-            if r.eq(r.p + l + 4, &[0x00, 0x01, 0x00, 0x00])
-                && (!short_lead || extrusion_block_lead(r, r.p + l) || objat(r, r.p + l))
+            if r.p
+                .checked_add(l)
+                .and_then(|p| p.checked_add(4))
+                .is_some_and(|p| r.eq(p, &[0x00, 0x01, 0x00, 0x00]))
+                && (!short_lead
+                    || r.p
+                        .checked_add(l)
+                        .is_some_and(|p| extrusion_block_lead(r, p) || objat(r, p)))
             {
                 r.skip(l);
                 found = true;
@@ -613,13 +696,17 @@ fn endspec_body(r: &mut Reader<'_>, place: &mut Place) -> Res<V> {
         if short_lead && !found {
             return Err(bad(format!("up-to-surface short tail at +{at}")));
         }
-        if !found && r.eq(r.p + 8, &[1, 1, 0]) {
+        if !found && r.p.checked_add(8).is_some_and(|p| r.eq(p, &[1, 1, 0])) {
             return up_to_body(r);
         }
-        if let Some(lead) = [2_usize, 4]
-            .into_iter()
-            .find(|&lead| !found && r.zeros(r.p, lead) && r.eq(r.p + lead + 8, &[1, 1, 0]))
-        {
+        if let Some(lead) = [2_usize, 4].into_iter().find(|&lead| {
+            !found
+                && r.zeros(r.p, lead)
+                && r.p
+                    .checked_add(lead)
+                    .and_then(|p| p.checked_add(8))
+                    .is_some_and(|p| r.eq(p, &[1, 1, 0]))
+        }) {
             // u16 `0` or u32 `0` before the target body's identifier.
             r.skip(lead);
             return up_to_body(r);
@@ -635,22 +722,32 @@ fn endspec_body(r: &mut Reader<'_>, place: &mut Place) -> Res<V> {
         return Ok(list(vec![V::from("up-to-surface"), V::from(n)]));
     }
     let vertex_lead = if r.zeros(r.p, 4) {
-        Some(4)
+        Some(4_usize)
     } else {
         // u16 `0` before the vertex.
-        (r.zeros(r.p, 2) && objat(r, r.p + 2)).then_some(2)
+        (r.zeros(r.p, 2) && r.p.checked_add(2).is_some_and(|p| objat(r, p))).then_some(2_usize)
     };
     if let (3, Some(lead)) = (typ, vertex_lead) {
         r.skip(lead);
         let rf = r.ptr(None)?;
         let class = rf.obj_class().map(str::to_owned);
-        let lead = if r.eq(r.p, &[0, 0, 1, 0, 0, 0]) { 2 } else { 0 };
-        if r.eq(r.p + lead, &[1, 0, 0, 0, 0, 0, 0, 0]) && r.eq(r.p + lead + 24, &M12345) {
+        let lead: usize = if r.eq(r.p, &[0, 0, 1, 0, 0, 0]) { 2 } else { 0 };
+        if r.p
+            .checked_add(lead)
+            .is_some_and(|p| r.eq(p, &[1, 0, 0, 0, 0, 0, 0, 0]))
+            && r.p
+                .checked_add(lead)
+                .and_then(|p| p.checked_add(24))
+                .is_some_and(|p| r.eq(p, &M12345))
+        {
             // The point's handle block and the point again.
             let point =
                 r.p.checked_sub(POINT_BYTES)
                     .map(|at| r.slice(at, POINT_BYTES));
-            r.skip(lead + 8);
+            r.skip(
+                lead.checked_add(8)
+                    .ok_or_else(|| bad("up-to-vertex skip"))?,
+            );
             r.ptr(None)?;
             r.expect_zeros(14, "up-to-vertex handle zero bytes")?;
             r.expect_bytes(&M12345, "up-to-vertex handle -12345")?;
@@ -742,7 +839,10 @@ fn end_references(
         .filter(|(_, object)| END_REFERENCES.contains(&&*object.class));
     Some(
         references
-            .map(|(index, object)| target_of(r, [objects + index, faces, contexts], &object.class))
+            .map(|(index, object)| {
+                let start = objects.checked_add(index)?;
+                target_of(r, [start, faces, contexts], &object.class)
+            })
             .collect(),
     )
 }
@@ -778,7 +878,7 @@ fn keep_start(r: &mut Reader<'_>, kind_at: usize, marks: [usize; 3]) -> Res<()> 
 }
 
 fn fromendspec_body(r: &mut Reader<'_>) -> Res<V> {
-    if !r.zeros(r.p, 4) && objat(r, r.p + 4) {
+    if !r.zeros(r.p, 4) && r.p.checked_add(4).is_some_and(|at| objat(r, at)) {
         let t = r.u32()?;
         let outer = r.st.end_target;
         r.st.end_target = true;
@@ -786,18 +886,25 @@ fn fromendspec_body(r: &mut Reader<'_>) -> Res<V> {
         r.st.end_target = outer;
         let _d = target?;
         if t == 5 {
-            let fields = FROMEND_OFFSET_FIELDS
-                + if r.ver.is_none_or(|v| v >= 16000) {
-                    4
-                } else {
-                    0
-                };
-            if !objat(r, r.p + fields) && r.zeros(r.p, 4) && objat(r, r.p + 4 + fields) {
+            let fields = if r.ver.is_none_or(|v| v >= 16000) {
+                const { FROMEND_OFFSET_FIELDS + 4 }
+            } else {
+                FROMEND_OFFSET_FIELDS
+            };
+            if r.p.checked_add(fields).is_none_or(|at| !objat(r, at))
+                && r.zeros(r.p, 4)
+                && r.p
+                    .checked_add(4)
+                    .and_then(|at| at.checked_add(fields))
+                    .is_some_and(|at| objat(r, at))
+            {
                 r.skip(4);
             }
-            if r.eq(r.p + 4, &[1, 0, 0, 0])
-                && r.zeros(r.p + 8, 16)
-                && objat(r, r.p + FROMEND_OFFSET_SHORT)
+            if r.p.checked_add(4).is_some_and(|at| r.eq(at, &[1, 0, 0, 0]))
+                && r.p.checked_add(8).is_some_and(|at| r.zeros(at, 16))
+                && r.p
+                    .checked_add(FROMEND_OFFSET_SHORT)
+                    .is_some_and(|at| objat(r, at))
             {
                 // The short form: a u32, u32 `1`, eight zero bytes and the
                 // f64 offset, with no closing u32.
@@ -807,14 +914,23 @@ fn fromendspec_body(r: &mut Reader<'_>) -> Res<V> {
             }
             r.u32()?;
             r.expect_zeros(12, "fromend offset 12 zero")?;
-        } else if t == 1 && objat(r, r.p + fromend_tail(r)) {
+        } else if t == 1
+            && r.p
+                .checked_add(fromend_tail(r))
+                .is_some_and(|at| objat(r, at))
+        {
             // The target's box ends at the offset fields.
         } else if let Some(fields) = (t == 1 && objat(r, r.p))
             .then(|| r.p.checked_sub(fromend_tail(r)))
             .flatten()
             .filter(|&fields| {
                 let tail = fromend_tail(r);
-                r.zeros(fields, tail - 4) && r.pu32(fields + tail - 4).is_ok_and(|word| word <= 1)
+                tail.checked_sub(4).is_some_and(|prefix| {
+                    r.zeros(fields, prefix)
+                        && fields
+                            .checked_add(prefix)
+                            .is_some_and(|at| r.pu32(at).is_ok_and(|word| word <= 1))
+                })
             })
         {
             // The target's zero bytes ran to the next object: the offset fields (the last u32 `0`
@@ -823,17 +939,26 @@ fn fromendspec_body(r: &mut Reader<'_>) -> Res<V> {
         } else if let (1, Some(run)) = (t, plane_tail_run(r)) {
             // A plane target in its mirror form: zero bytes, then the tail
             // fields, all zero, up to the next object.
-            r.skip(run - fromend_tail(r));
+            r.skip(
+                run.checked_sub(fromend_tail(r))
+                    .ok_or_else(|| bad("fromend plane tail"))?,
+            );
         } else if t == 1 && r.zeros(r.p, 10) {
             refblock(r)?;
             f64s(r, 4)?;
             r.expect_zeros(4, "fromend face u32 0")?;
             r.u32()?;
             r.u32()?;
-            let tail = if ver_or(r, 99999) >= 16000 { 16 } else { 12 };
-            let later = r.p + 20 + tail;
+            let tail: usize = if ver_or(r, 99999) >= 16000 { 16 } else { 12 };
+            let later =
+                r.p.checked_add(20)
+                    .and_then(|p| p.checked_add(tail))
+                    .ok_or_else(|| bad("fromend tail offset"))?;
             let z = if r.zeros(r.p, 16)
-                && objat(r, r.p + 16 + tail)
+                && r.p
+                    .checked_add(16)
+                    .and_then(|p| p.checked_add(tail))
+                    .is_some_and(|at| objat(r, at))
                 && (!objat(r, later) || r.eq(later, &STRING_MARKER))
             {
                 16
@@ -843,7 +968,9 @@ fn fromendspec_body(r: &mut Reader<'_>) -> Res<V> {
             r.expect_zeros(z, "fromend zeros")?;
         } else if t == 1
             && r.eq(r.p, &[0, 0, 1, 0])
-            && isclass(r, r.p + 4, &["moContextChainComponent_c"])?
+            && r.p
+                .checked_add(4)
+                .is_some_and(|at| isclass(r, at, &["moContextChainComponent_c"]).unwrap_or(false))
         {
             sketch::support(r, 1)?;
             r.expect_bytes(&[0, 0], "fromend context u16 0")?;
@@ -856,11 +983,12 @@ fn fromendspec_body(r: &mut Reader<'_>) -> Res<V> {
                 // and 20 zero bytes after it.
                 refblock(r)?;
                 // Two values and 20 zero bytes, or the vertex's three coordinates and 16 zero bytes.
-                let coordinates = !r.zeros(r.p + 16, 8) && r.zeros(r.p + 24, 16);
+                let coordinates = r.p.checked_add(16).is_some_and(|at| !r.zeros(at, 8))
+                    && r.p.checked_add(24).is_some_and(|at| r.zeros(at, 16));
                 f64s(r, if coordinates { 3 } else { 2 })?;
                 r.expect_zeros(if coordinates { 16 } else { 20 }, "fromend vertex zeros")?;
             } else {
-                if r.zeros(r.p, 4) && r.zeros(r.p + 20, 16) {
+                if r.zeros(r.p, 4) && r.p.checked_add(20).is_some_and(|at| r.zeros(at, 16)) {
                     r.skip(4);
                 }
                 f64s(r, 2)?;
@@ -869,12 +997,18 @@ fn fromendspec_body(r: &mut Reader<'_>) -> Res<V> {
         } else {
             return Err(bad(format!("fromend form {t} at +{}", r.p)));
         }
-    } else if r.zeros(r.p, 4) && r.eq(r.p + 4, &[1, 0, 0, 0]) && r.zeros(r.p + 8, 12) {
+    } else if r.zeros(r.p, 4)
+        && r.p.checked_add(4).is_some_and(|at| r.eq(at, &[1, 0, 0, 0]))
+        && r.p.checked_add(8).is_some_and(|at| r.zeros(at, 12))
+    {
         // u32 `1` in the zero block.
         r.skip(20);
     } else {
         // The start-type word `0` is followed by a 16-byte stamp, all zero in some files.
-        if r.pu32(r.p + from_end::START_TYPE)? != from_end::START_TYPE_VALUE {
+        let start_at =
+            r.p.checked_add(from_end::START_TYPE)
+                .ok_or_else(|| bad("fromend start type offset"))?;
+        if r.pu32(start_at)? != from_end::START_TYPE_VALUE {
             return Err(bad("fromend start type zero"));
         }
         r.skip(from_end::LEN);
@@ -888,20 +1022,38 @@ fn fromendspec_body(r: &mut Reader<'_>) -> Res<V> {
         // The target's identity, then its handle block and values up to the display objects.
         let at = r.p;
         let identity = r.ptr(Some(&["moFR_c"]))?;
-        let Some(q) = (r.p..r.p + FROMEND_TARGET_REACH)
+        let reach =
+            r.p.checked_add(FROMEND_TARGET_REACH)
+                .ok_or_else(|| bad("fromend target reach"))?;
+        let Some(q) = (r.p..reach)
             .find(|&q| isclass(r, q, super::feature::dimension::DISPLAY).unwrap_or(false))
             .filter(|&q| {
                 let run = r.find(&M12345[..8], r.p, q);
-                let words = r.slice(r.p, q - r.p);
+                let Some(words_len) = q.checked_sub(r.p) else {
+                    return false;
+                };
+                let words = r.slice(r.p, words_len);
                 run.map_or(!words.contains(&0xff), |run| {
-                    !r.slice(r.p, run - r.p).contains(&0xff)
-                        && !r.slice(run + 8, q - run - 8).contains(&0xff)
+                    let Some(pre_len) = run.checked_sub(r.p) else {
+                        return false;
+                    };
+                    let Some(after) = run.checked_add(8) else {
+                        return false;
+                    };
+                    let Some(post_len) = q.checked_sub(after) else {
+                        return false;
+                    };
+                    !r.slice(r.p, pre_len).contains(&0xff)
+                        && !r.slice(after, post_len).contains(&0xff)
                 })
             })
         else {
             return Err(bad(format!("fromend target at +{at}")));
         };
-        let values = r.slice(r.p, q - r.p).to_vec();
+        let values_len = q
+            .checked_sub(r.p)
+            .ok_or_else(|| bad("fromend target values length"))?;
+        let values = r.slice(r.p, values_len).to_vec();
         r.jump(q)?;
         return Ok(V::map([
             ("offset", V::from(off)),
@@ -926,7 +1078,7 @@ fn fromend_tail(r: &Reader<'_>) -> usize {
 
 fn plane_tail_run(r: &Reader<'_>) -> Option<usize> {
     let z = r.zero_run(r.p, FROMEND_PLANE_REACH);
-    (z >= FROMEND_PLANE_RUN && objat(r, r.p + z)).then_some(z)
+    (z >= FROMEND_PLANE_RUN && r.p.checked_add(z).is_some_and(|at| objat(r, at))).then_some(z)
 }
 
 const FROMEND_PLANE_RUN: usize = 32;
@@ -936,11 +1088,13 @@ const OFFSET_END_LEAD: [u8; 6] = [1, 0, 0, 1, 0, 0];
 const OFFSET_END_REACH: usize = 160;
 
 pub(crate) fn offset_end_block(r: &Reader<'_>) -> Option<usize> {
-    let values = r.p + OFFSET_END_LEAD.len();
+    let values = r.p.checked_add(OFFSET_END_LEAD.len())?;
     if !r.eq(r.p, &OFFSET_END_LEAD) || !r.pf64(values).is_ok_and(f64::is_finite) {
         return None;
     }
-    super::feature::next_without_ff(r, values + 8, r.p + OFFSET_END_REACH - (values + 8), objat)
+    let start = values.checked_add(8)?;
+    let reach = r.p.checked_add(OFFSET_END_REACH)?.checked_sub(start)?;
+    super::feature::next_without_ff(r, start, reach, objat)
 }
 
 const REVOLVE_AXIS_LEAD: usize = 128;
@@ -948,9 +1102,12 @@ const REVOLVE_AXIS_LEAD: usize = 128;
 /// A revolve axis reference's zero bytes and axis tail (`u32 1`, u32 `0`, its handle block and
 /// values), read when they follow the reference; whether they did.
 pub(crate) fn revolve_axis_tail(r: &mut Reader<'_>) -> Res<bool> {
-    let Some(z) = (0..REVOLVE_AXIS_LEAD)
-        .find(|&z| r.zeros(r.p, z) && r.eq(r.p + z, &[1, 0, 0, 0, 0, 0, 0, 0]))
-    else {
+    let Some(z) = (0..REVOLVE_AXIS_LEAD).find(|&z| {
+        r.zeros(r.p, z)
+            && r.p
+                .checked_add(z)
+                .is_some_and(|at| r.eq(at, &[1, 0, 0, 0, 0, 0, 0, 0]))
+    }) else {
         return Ok(false);
     };
     r.skip(z);

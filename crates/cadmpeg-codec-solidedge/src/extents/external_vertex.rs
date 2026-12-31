@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored point and names of an external key-point limit (§6.2).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
@@ -18,7 +18,6 @@ use crate::slots::{named, vec3_at};
 use crate::units::MM_PER_M;
 
 pub(super) const CLASS: &str = "CLSID_JExtRefObject";
-const UNIT: usize = 2;
 const KEYS: [&str; 3] = [
     "key-point-source-document",
     "key-point-source-occurrence",
@@ -34,15 +33,12 @@ pub(super) fn point(bytes: &[u8]) -> Option<Vector3> {
 }
 
 fn text(bytes: &[u8], at: usize) -> Option<(NonBlankString, usize)> {
-    let units = View::u32_le_at(bytes, at.checked_add(external_text::UNITS)?)?;
-    let start = at.checked_add(external_text::LEN)?;
-    let end = start.checked_add(usize::try_from(units).ok()?.checked_mul(UNIT)?)?;
-    let units = bytes
-        .get(start..end)?
-        .chunks_exact(UNIT)
-        .map(|unit| View::u16_le_at(unit, 0))
-        .collect::<Option<Vec<_>>>()?;
-    Some((NonBlankString::new(String::from_utf16(&units).ok()?)?, end))
+    const _: () = assert!(matches!(
+        external_text::LEN.checked_sub(external_text::UNITS),
+        Some(4)
+    ));
+    let (text, end) = crate::counted_utf16(bytes, at.checked_add(external_text::UNITS)?)?;
+    Some((NonBlankString::new(text)?, end))
 }
 
 fn names(bytes: &[u8]) -> Option<[NonBlankString; 3]> {

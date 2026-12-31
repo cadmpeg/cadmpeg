@@ -3,6 +3,7 @@
 //!
 //! A planar sketch holds its curves in sketch millimetres and a spatial sketch
 //! in model millimetres.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::ParameterId;
@@ -268,6 +269,8 @@ impl<'a> From<&'a SketchEntity> for ArrangedEntity<'a> {
             id: &entity.id,
             sketch: &entity.sketch,
             construction: entity.construction,
+            point: false,
+            non_curve: false,
             curve: entity.geometry.curve().map(neutral_curve),
         }
     }
@@ -860,8 +863,10 @@ impl SpatialSketchGeometry {
             } => {
                 let reference_direction = reference_direction.as_raw();
                 let transverse = normal.as_raw().cross(*reference_direction);
+                let first = reference_direction.scale(at.cos());
+                let second = transverse.scale(at.sin());
                 Some(center.translated(
-                    reference_direction.scale(at.cos()) + transverse.scale(at.sin()),
+                    Vector3::new(first.x + second.x, first.y + second.y, first.z + second.z),
                     radius.get(),
                 ))
             }
@@ -874,9 +879,10 @@ impl SpatialSketchGeometry {
             } => {
                 let major = *reference_direction.as_raw();
                 let minor = normal.as_raw().cross(major);
+                let first = major.scale(radii.major().get() * at.cos());
+                let second = minor.scale(radii.minor().get() * at.sin());
                 Some(center.translated(
-                    major.scale(radii.major().get() * at.cos())
-                        + minor.scale(radii.minor().get() * at.sin()),
+                    Vector3::new(first.x + second.x, first.y + second.y, first.z + second.z),
                     1.0,
                 ))
             }

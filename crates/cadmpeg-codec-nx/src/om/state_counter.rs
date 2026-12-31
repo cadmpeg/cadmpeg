@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Framed operation-state counter rows and trailing `05..4e` row tables.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::compact::CompactIndexAtom;
 use super::discriminators::OperationStateCounterKind;
@@ -12,18 +13,18 @@ pub(super) fn read_counter_row(
     at: usize,
     base: usize,
 ) -> Option<(StateCounter<usize>, usize)> {
-    let mut width = 0;
+    let mut width: usize = 0;
     let (offset, (kind, object, introduced, modified)) =
         read_framed_row(bytes, at, base, 0x05, 0x4e, |tail, cursor| {
             let kind = OperationStateCounterKind::try_from(*tail.get(*cursor)?).ok()?;
-            *cursor += 1;
+            *cursor = cursor.checked_add(1)?;
             let object = StateIndexToken::read_at(tail, *cursor)?;
-            *cursor += object.raw().len();
+            *cursor = cursor.checked_add(object.raw().len())?;
             let introduced = CompactIndexAtom::read(tail.get(*cursor..)?)?;
-            *cursor += usize::from(introduced.byte_len());
+            *cursor = cursor.checked_add(usize::from(introduced.byte_len()))?;
             let modified = CompactIndexAtom::read(tail.get(*cursor..)?)?;
-            *cursor += usize::from(modified.byte_len());
-            width = *cursor + 1;
+            *cursor = cursor.checked_add(usize::from(modified.byte_len()))?;
+            width = cursor.checked_add(1)?;
             Some((
                 kind,
                 object,
@@ -34,6 +35,7 @@ pub(super) fn read_counter_row(
     Some((
         StateCounter {
             offset,
+            object_offset: offset.checked_add(2)?,
             kind,
             object,
             introduced,
@@ -58,10 +60,11 @@ pub(super) fn read_trailing_row_table<Row, const WINDOW: usize>(
     let mut best: Option<(usize, Run)> = None;
     for at in (0..bytes.len()).rev() {
         let run = read_row(bytes, at).and_then(|(_, width)| {
-            let end = at + width;
-            if let Some(next) = runs[end % runs.len()] {
+            let end = at.checked_add(width)?;
+            let slot = end.checked_rem(runs.len())?;
+            if let Some(next) = runs.get(slot).copied().flatten() {
                 Some(Run {
-                    rows: next.rows + 1,
+                    rows: next.rows.checked_add(1)?,
                     end: next.end,
                 })
             } else if valid_end(end) {
@@ -70,7 +73,10 @@ pub(super) fn read_trailing_row_table<Row, const WINDOW: usize>(
                 None
             }
         });
-        runs[at % runs.len()] = run;
+        let slot = at.checked_rem(runs.len())?;
+        if let Some(entry) = runs.get_mut(slot) {
+            *entry = run;
+        }
         if let Some(run) = run {
             if run.rows >= 2 && best.is_none_or(|(_, longest)| run.rows >= longest.rows) {
                 best = Some((at, run));
@@ -91,6 +97,7 @@ pub(super) fn read_trailing_row_table<Row, const WINDOW: usize>(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StateCounter<O = u64> {
     offset: O,
+    object_offset: O,
     kind: OperationStateCounterKind,
     object: StateIndexToken,
     introduced: u16,
@@ -118,7 +125,7 @@ impl<O: Copy> StateCounter<O> {
 impl StateCounter<usize> {
     pub(crate) fn into_absolute(self, base: u64) -> Option<StateCounter> {
         StateCounter::new(
-            base.checked_add(u64::try_from(self.offset).ok()?)?,
+            super::checked_relocate(base, self.offset)?,
             self.kind,
             self.object,
             self.introduced,
@@ -146,15 +153,20 @@ impl StateCounter {
     ) -> Result<Self, &'static str> {
         let introduced_len = compact_u15_len(introduced)?;
         let modified_len = compact_u15_len(modified)?;
+        let frame_len = 3_u64
+            .checked_add(cadmpeg_core::decode::u64_from_index(object.raw().len()))
+            .and_then(|n| n.checked_add(introduced_len))
+            .and_then(|n| n.checked_add(modified_len))
+            .ok_or("source_offset: counter row extent overflows")?;
         offset
-            .checked_add(
-                3 + cadmpeg_core::decode::u64_from_index(object.raw().len())
-                    + introduced_len
-                    + modified_len,
-            )
+            .checked_add(frame_len)
+            .ok_or("source_offset: counter row extent overflows")?;
+        let object_offset = offset
+            .checked_add(2)
             .ok_or("source_offset: counter row extent overflows")?;
         Ok(Self {
             offset,
+            object_offset,
             kind,
             object,
             introduced,
@@ -163,7 +175,7 @@ impl StateCounter {
     }
 
     pub(crate) fn object_offset(self) -> u64 {
-        self.offset + 2
+        self.object_offset
     }
 }
 
@@ -189,7 +201,12 @@ impl StateCounterMap {
         let mut rows = read_trailing_row_table::<_, COUNTER_WINDOW>(
             bytes,
             |slice, at| read_counter_row(slice, at, base_offset),
-            |end| bytes.len() - end <= MAX_COUNTER_TAIL_BYTES,
+            |end| {
+                bytes
+                    .len()
+                    .checked_sub(end)
+                    .is_some_and(|tail| tail <= MAX_COUNTER_TAIL_BYTES)
+            },
         )?
         .into_iter();
         Some(Self {

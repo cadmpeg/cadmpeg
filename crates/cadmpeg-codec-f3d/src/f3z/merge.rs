@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared product definitions and instance trees for decoded F3Z members.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
@@ -251,13 +253,14 @@ impl MergeSession<'_, '_> {
         let mut member_roots = std::collections::BTreeMap::new();
         let session = self.session;
         self.hold_external(&session.model_root, &mut parent_report.losses);
+        let mut index = PlacementIndex::from_model(&parent_ir.model);
         let merged = self.merge_placements(
             parent_ir,
             parent_report,
             parent_fidelity,
             table,
             placements,
-            &mut member_roots,
+            (&mut member_roots, &mut index),
         )?;
         let unresolved = std::mem::take(&mut self.unresolved);
         parent_report.losses.extend(
@@ -310,7 +313,7 @@ impl MergeSession<'_, '_> {
             &frame_transforms,
             &posed,
             &mut parent_report.losses,
-        );
+        )?;
         let placed = self::placed_documents(&parent_ir.model);
         parent_ir.model.product_definitions.retain(|definition| {
             !placed_documents.contains(&definition.id) || placed.contains(&definition.id)
@@ -341,10 +344,13 @@ impl MergeSession<'_, '_> {
         parent_fidelity: &mut cadmpeg_ir::SourceFidelity,
         table: &XrefTable,
         placements: Vec<MemberPlacement<'_>>,
-        member_roots: &mut std::collections::BTreeMap<
-            cadmpeg_ir::ids::OccurrenceId,
-            cadmpeg_ir::ids::OccurrenceId,
-        >,
+        (member_roots, index): (
+            &mut std::collections::BTreeMap<
+                cadmpeg_ir::ids::OccurrenceId,
+                cadmpeg_ir::ids::OccurrenceId,
+            >,
+            &mut PlacementIndex,
+        ),
     ) -> Result<usize, CodecError> {
         let placed = placements
             .iter()
@@ -398,27 +404,16 @@ impl MergeSession<'_, '_> {
                     path_name: &path_name,
                     message: &message_label,
                 };
-                let Some((mut component, component_poses, sources, joints, walk)) =
+                let Some(opened) =
                     self.open_member(parent_ir, parent_report, parent_fidelity, &names)?
                 else {
                     continue;
                 };
-                self.histories.insert(
-                    format!("{occurrence}@"),
-                    (reference.relative_path.as_str().to_owned(), walk),
-                );
-                self.poses
-                    .merge(component_poses, &message_label, &occurrence)?;
-                crate::cam::project::merge_native(
-                    self.session.token,
-                    &mut parent_ir.native,
-                    &mut component.ir.native,
-                );
-                self.absorb_member(
+                self.finish_opened_member(
                     parent_ir,
                     parent_report,
                     parent_fidelity,
-                    (component, sources, joints),
+                    opened,
                     &names,
                     &occurrence,
                 )?
@@ -451,7 +446,8 @@ impl MergeSession<'_, '_> {
                 };
                 counterparts.push((counterpart, root));
             }
-            let placed = in_owner_order(&parent_ir.model.product_definitions, counterparts);
+            index.sync_definitions(&parent_ir.model);
+            let placed = index.in_owner_order(counterparts);
             for (owner, root) in placed {
                 if owner.as_ref() == Some(&member.definition)
                     && !crate::xref::is_document_definition(&root.prototype)
@@ -460,15 +456,15 @@ impl MergeSession<'_, '_> {
                     member_roots.insert(root.id.clone(), placement.parent.clone());
                 }
                 if let Some(owner) = owner {
-                    crate::tree::place_in(&mut parent_ir.model, &owner, root.id.clone());
+                    index.place_in(&mut parent_ir.model, &owner, root.id.clone());
                 }
             }
             parent_ir.model.occurrences.extend(instance.occurrences);
-            let placing = parent_ir
-                .model
-                .occurrences
-                .iter_mut()
-                .find(|item| item.id == placement.parent)
+            index.sync_occurrences(&parent_ir.model);
+            let placing = index
+                .occs
+                .get(&placement.parent)
+                .and_then(|&pos| parent_ir.model.occurrences.get_mut(pos))
                 .ok_or_else(|| CodecError::malformed("missing F3Z placing occurrence"))?;
             placing.prototype = member.definition;
             self.instance_scopes
@@ -480,13 +476,20 @@ impl MergeSession<'_, '_> {
                 parent_fidelity,
                 &member.table,
                 child_placements,
-                member_roots,
+                (member_roots, index),
             )?;
             self.stack.pop();
             self.component_path_tables
                 .push((placement.parent.clone(), member.table.clone()));
-            merged += descendants + 1;
-            unresolved -= 1;
+            let added = descendants
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("F3Z merged occurrence count overflow"))?;
+            merged = merged
+                .checked_add(added)
+                .ok_or_else(|| CodecError::malformed("F3Z merged occurrence count overflow"))?;
+            unresolved = unresolved
+                .checked_sub(1)
+                .ok_or_else(|| CodecError::malformed("F3Z unresolved placement count underflow"))?;
             parent_report.notes.push(format!(
                 "xref {message_label}: merged {path_name} as occurrence {occurrence} (shared definition; {descendants} nested occurrence(s))"
             ));
@@ -534,7 +537,7 @@ impl MergeSession<'_, '_> {
             path_name: &name,
             message: &name,
         };
-        let Some((mut component, mut component_poses, sources, joints, _)) =
+        let Some((mut component, mut component_poses, sources, joints, walk)) =
             self.open_member(parent_ir, parent_report, parent_fidelity, &names)?
         else {
             return Ok(None);
@@ -549,12 +552,11 @@ impl MergeSession<'_, '_> {
             (&component_poses.operations, &component_poses.superseded),
             &mut parent_report.losses,
         )?;
-        self.poses.merge(component_poses, &name, scope)?;
-        let member = self.absorb_member(
+        let member = self.finish_opened_member(
             parent_ir,
             parent_report,
             parent_fidelity,
-            (component, sources, joints),
+            (component, component_poses, sources, joints, walk),
             &names,
             scope,
         )?;
@@ -569,6 +571,33 @@ impl MergeSession<'_, '_> {
                 .retain(|occurrence| !unplaced.contains(occurrence));
         }
         Ok(Some(member))
+    }
+
+    fn finish_opened_member(
+        &mut self,
+        parent_ir: &mut cadmpeg_ir::CadIr,
+        parent_report: &mut cadmpeg_ir::codec::DecodeBody,
+        parent_fidelity: &mut cadmpeg_ir::SourceFidelity,
+        (mut component, component_poses, sources, joints, walk): super::session::MemberDecoded,
+        names: &MemberNames<'_>,
+        scope: &str,
+    ) -> Result<MemberDefinition, CodecError> {
+        self.histories
+            .insert(format!("{scope}@"), (names.path.to_owned(), walk));
+        self.poses.merge(component_poses, names.message, scope)?;
+        crate::cam::project::merge_native(
+            self.session.token,
+            &mut parent_ir.native,
+            &mut component.ir.native,
+        );
+        self.absorb_member(
+            parent_ir,
+            parent_report,
+            parent_fidelity,
+            (component, sources, joints),
+            names,
+            scope,
+        )
     }
 
     fn open_member(
@@ -1051,7 +1080,7 @@ fn place_member_boundary_poses_cached(
 ) -> Result<usize, CodecError> {
     let mut left_identity = 0usize;
     for (boundary, table) in tables {
-        left_identity += place_contained_poses_in_members_cached(
+        let placed = place_contained_poses_in_members_cached(
             ctx,
             ir,
             table,
@@ -1063,6 +1092,9 @@ fn place_member_boundary_poses_cached(
             },
             cached,
         )?;
+        left_identity = left_identity
+            .checked_add(placed)
+            .ok_or_else(|| CodecError::malformed("F3Z posed occurrence count overflow"))?;
     }
     Ok(left_identity)
 }
@@ -1624,7 +1656,9 @@ fn place_contained_poses_in_members_cached(
             if occurrence.transform.unwrap_or_default().rows() == Transform::identity().rows()
                 && local.rows() != Transform::identity().rows()
             {
-                left_identity += 1;
+                left_identity = left_identity
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("F3Z posed occurrence count overflow"))?;
             }
             occurrence.transform = Some(local);
             posed.push(occurrence.id.clone());
@@ -1632,56 +1666,126 @@ fn place_contained_poses_in_members_cached(
     }
     pose_index.own_placed.extend(own_placed);
     pose_index.posed.extend(posed);
-    if !contained_placed.is_empty() {
-        let message = if qualified_constraints {
-            "occurrence instance(s) take component-path pose constraints in their composed owner frames; their stored placement records stay native."
-        } else {
-            "external occurrence instance(s) take the pose that the component-path carriers of the occurrences inside them store; their occurrence-placement matrices stay in the native frames."
-        };
-        losses.push(F3dLossCode::XrefContainedPose.note_records(&contained_placed, message));
-    }
-    if !disagreeing.is_empty() {
-        let message = if qualified_constraints {
-            "occurrence instance(s) keep their local placement: equally specific component-path carriers give different poses."
-        } else {
-            "external occurrence instance(s) keep their placement: the component-path carriers of the occurrences inside them give different poses."
-        };
-        losses.push(F3dLossCode::XrefContainedPoseDisagrees.note_records(&disagreeing, message));
-    }
+    let placed_message = if qualified_constraints {
+        "occurrence instance(s) take component-path pose constraints in their composed owner frames; their stored placement records stay native."
+    } else {
+        "external occurrence instance(s) take the pose that the component-path carriers of the occurrences inside them store; their occurrence-placement matrices stay in the native frames."
+    };
+    losses.extend(
+        F3dLossCode::XrefContainedPose.note_records_if_any(&contained_placed, placed_message),
+    );
+    let disagree_message = if qualified_constraints {
+        "occurrence instance(s) keep their local placement: equally specific component-path carriers give different poses."
+    } else {
+        "external occurrence instance(s) keep their placement: the component-path carriers of the occurrences inside them give different poses."
+    };
+    losses.extend(
+        F3dLossCode::XrefContainedPoseDisagrees.note_records_if_any(&disagreeing, disagree_message),
+    );
     own_counts.charge(losses);
-    if !unbound.is_empty() {
-        let message = if qualified_constraints || saved_state_native {
-            "contained component-path carrier(s) stay native: their member, target, owner scope or saved state is unresolved, or a carrier lists more of the instance's owners."
-        } else {
-            "component-path carrier(s) of occurrences inside external occurrences name no merged instance with their owner chain; they stay native."
-        };
-        losses.push(F3dLossCode::XrefContainedPoseNative.note_records(&unbound, message));
-    }
+    let unbound_message = if qualified_constraints || saved_state_native {
+        "contained component-path carrier(s) stay native: their member, target, owner scope or saved state is unresolved, or a carrier lists more of the instance's owners."
+    } else {
+        "component-path carrier(s) of occurrences inside external occurrences name no merged instance with their owner chain; they stay native."
+    };
+    losses.extend(
+        F3dLossCode::XrefContainedPoseNative.note_records_if_any(&unbound, unbound_message),
+    );
     Ok(left_identity)
 }
 
-fn in_owner_order<T>(
-    definitions: &[cadmpeg_ir::products::ProductDefinition],
-    counterparts: Vec<(cadmpeg_ir::ids::OccurrenceId, T)>,
-) -> Vec<(Option<cadmpeg_ir::ids::ProductDefinitionId>, T)> {
-    let mut owners = std::collections::HashMap::new();
-    for definition in definitions {
-        for (position, child) in definition.occurrences.iter().enumerate() {
-            owners.entry(child).or_insert((&definition.id, position));
+#[derive(Default)]
+struct PlacementIndex {
+    defs: cadmpeg_f3d_native::history_records::fast_map::FastMap<
+        cadmpeg_ir::ids::ProductDefinitionId,
+        usize,
+    >,
+    owners: cadmpeg_f3d_native::history_records::fast_map::FastMap<
+        cadmpeg_ir::ids::OccurrenceId,
+        (cadmpeg_ir::ids::ProductDefinitionId, usize),
+    >,
+    def_children:
+        Vec<cadmpeg_f3d_native::history_records::fast_map::FastSet<cadmpeg_ir::ids::OccurrenceId>>,
+    occs: cadmpeg_f3d_native::history_records::fast_map::FastMap<
+        cadmpeg_ir::ids::OccurrenceId,
+        usize,
+    >,
+    defs_indexed: usize,
+    occs_indexed: usize,
+}
+
+impl PlacementIndex {
+    fn from_model(model: &Model) -> Self {
+        let mut index = Self::default();
+        index.sync_definitions(model);
+        index.sync_occurrences(model);
+        index
+    }
+
+    fn sync_definitions(&mut self, model: &Model) {
+        for (def_idx, def) in model
+            .product_definitions
+            .iter()
+            .enumerate()
+            .skip(self.defs_indexed)
+        {
+            self.defs.insert(def.id.clone(), def_idx);
+            let mut set = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
+            for (pos, child) in def.occurrences.iter().enumerate() {
+                self.owners
+                    .entry(child.clone())
+                    .or_insert_with(|| (def.id.clone(), pos));
+                set.insert(child.clone());
+            }
+            self.def_children.push(set);
+        }
+        self.defs_indexed = model.product_definitions.len();
+    }
+
+    fn sync_occurrences(&mut self, model: &Model) {
+        for (pos, occ) in model.occurrences.iter().enumerate().skip(self.occs_indexed) {
+            self.occs.insert(occ.id.clone(), pos);
+        }
+        self.occs_indexed = model.occurrences.len();
+    }
+
+    fn in_owner_order<T>(
+        &self,
+        counterparts: Vec<(cadmpeg_ir::ids::OccurrenceId, T)>,
+    ) -> Vec<(Option<cadmpeg_ir::ids::ProductDefinitionId>, T)> {
+        let mut placed = counterparts
+            .into_iter()
+            .map(|(c, item)| {
+                let (owner, pos) = self
+                    .owners
+                    .get(&c)
+                    .map_or((None, None), |(id, pos)| (Some(id.clone()), Some(*pos)));
+                (owner, pos, item)
+            })
+            .collect::<Vec<_>>();
+        placed.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+        placed.into_iter().map(|(o, _, i)| (o, i)).collect()
+    }
+
+    fn place_in(
+        &mut self,
+        model: &mut Model,
+        owner: &cadmpeg_ir::ids::ProductDefinitionId,
+        occurrence: cadmpeg_ir::ids::OccurrenceId,
+    ) {
+        if let Some(&def_idx) = self.defs.get(owner) {
+            let def = &mut model.product_definitions[def_idx];
+            let pos = def.occurrences.len();
+            let inserted = crate::tree::place_in_if_new(def, occurrence.clone(), |_, occ| {
+                self.def_children[def_idx].insert(occ.clone())
+            });
+            if inserted {
+                self.owners
+                    .entry(occurrence)
+                    .or_insert_with(|| (owner.clone(), pos));
+            }
         }
     }
-    let mut placed = counterparts
-        .into_iter()
-        .map(|(counterpart, item)| {
-            let (owner, position) = owners.get(&counterpart).copied().unzip();
-            (owner.cloned(), position, item)
-        })
-        .collect::<Vec<_>>();
-    placed.sort_by(|left, right| (&left.0, left.1).cmp(&(&right.0, right.1)));
-    placed
-        .into_iter()
-        .map(|(owner, _, item)| (owner, item))
-        .collect()
 }
 
 impl MemberDefinition {
@@ -1902,7 +2006,9 @@ pub(super) fn rewrite_scheme_ids(
         if at < last || quoted.iter().any(|range| range.contains(&at)) {
             continue;
         }
-        let start = at + SCHEME_PREFIX.len();
+        let Some(start) = at.checked_add(SCHEME_PREFIX.len()) else {
+            continue;
+        };
         let rest = &text[start..];
         let end = rest
             .find(|c: char| c == '@' || c == ':' || c.is_whitespace())
@@ -1910,10 +2016,13 @@ pub(super) fn rewrite_scheme_ids(
         let Some((span, replacement)) = rewrite(&text[at..], &rest[..end], &rest[end..]) else {
             continue;
         };
+        let Some(next_last) = start.checked_add(span) else {
+            continue;
+        };
         let buf = out.get_or_insert_with(|| String::with_capacity(text.len()));
         buf.push_str(&text[last..start]);
         buf.push_str(&replacement);
-        last = start + span;
+        last = next_last;
     }
     out.map(|mut buf| {
         buf.push_str(&text[last..]);
@@ -1931,7 +2040,9 @@ fn rescope_text(text: &str, occurrence: &str) -> String {
                     .unwrap_or(&definition)
                     .to_owned();
                 return Some((
-                    ARCHIVE_PRODUCT_DEFINITION_ID.len() - SCHEME_PREFIX.len(),
+                    ARCHIVE_PRODUCT_DEFINITION_ID
+                        .len()
+                        .checked_sub(SCHEME_PREFIX.len())?,
                     tail,
                 ));
             }
@@ -1963,14 +2074,15 @@ pub(super) fn rescope_losses(
     losses: &mut [LossNote],
     stream_map: impl Fn(&str) -> Option<String>,
     message_map: impl Fn(&str) -> Option<String>,
-    give_up_map: impl Fn(&str) -> String,
+    id_map: impl Fn(&str) -> String,
 ) -> Result<(), CodecError> {
     for loss in losses {
         cadmpeg_ir::unknown::part::rescope_stream(loss, &stream_map)?;
         if let Some(message) = message_map(&loss.message) {
             loss.message = message;
         }
-        cadmpeg_ir::unknown::part::map_give_up(loss, |id| Ok(give_up_map(id)))?;
+        cadmpeg_ir::unknown::part::map_give_up(loss, |id| Ok(id_map(id)))?;
+        loss.map_subjects(&id_map);
     }
     Ok(())
 }
@@ -2054,7 +2166,10 @@ pub(super) fn map_arena_chunks<T: Send>(
 ) -> Result<Vec<(usize, T)>, CodecError> {
     let workers = cadmpeg_core::parallelism();
     let total: usize = arenas.iter().map(|(_, records)| records.len()).sum();
-    let size = (total / workers).clamp(16, 128);
+    let size = total
+        .checked_div(workers)
+        .ok_or_else(|| CodecError::malformed("F3Z arena chunk worker count is zero"))?
+        .clamp(16, 128);
     let chunks = arenas
         .iter()
         .enumerate()
@@ -2155,10 +2270,12 @@ mod tests {
         ];
         let definitions = [owner];
         let arena = ["a", "b", "c", "d"];
-        let placed = super::in_owner_order(
-            &definitions,
-            arena.iter().map(|name| (occurrence(name), *name)).collect(),
-        );
+        let model = cadmpeg_ir::document::Model {
+            product_definitions: definitions.to_vec(),
+            ..Default::default()
+        };
+        let placed = super::PlacementIndex::from_model(&model)
+            .in_owner_order(arena.iter().map(|name| (occurrence(name), *name)).collect());
         let names = placed.iter().map(|(_, name)| *name).collect::<Vec<_>>();
         assert_eq!(names, ["d", "b", "c", "a"]);
         assert!(placed

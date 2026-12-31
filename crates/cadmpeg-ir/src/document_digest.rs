@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The digests of a document, and the canonical JSON they are taken from.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::hash::digest::Sha256Digest;
 use crate::hash::finite_json::admission::CanonicalAdmission;
 use crate::hash::finite_json::CanonicalJsonError;
@@ -103,6 +105,7 @@ fn measured_rendering(
         sha: cadmpeg_core::digest_stream::Sha256Stream::new(),
         spool,
         batch: Vec::new(),
+        in_flight: std::collections::VecDeque::new(),
     };
     let mut measure = crate::past_bounds::Measure::new(&mut rendered);
     let written = crate::hash::finite_json::write_json_erased(
@@ -171,19 +174,43 @@ const SHARED_BATCH_BYTES: usize = 4 << 20;
 /// queues when the staging batch is empty, avoiding an extra copy.
 const ZERO_COPY_PASS_THROUGH_BYTES: usize = 512 << 10;
 
+/// Bounded ring of in-flight shared chunks eligible for zero-fault reuse once
+/// both the digest thread and spool writer release their references.
+const RENDERED_POOL_CHUNKS: usize = 8;
+
 struct Rendered<'s> {
     sha: cadmpeg_core::digest_stream::Sha256Stream,
     spool: Option<&'s dyn Spool>,
     batch: Vec<u8>,
+    in_flight: std::collections::VecDeque<std::sync::Arc<Vec<u8>>>,
 }
 
 impl Rendered<'_> {
+    fn pop_recycled(&mut self, min_cap: usize) -> Option<Vec<u8>> {
+        let pos = self
+            .in_flight
+            .iter()
+            .position(|buf| std::sync::Arc::strong_count(buf) == 1 && buf.capacity() >= min_cap)?;
+        let shared = self.in_flight.remove(pos)?;
+        let mut buf = std::sync::Arc::try_unwrap(shared).ok()?;
+        buf.clear();
+        Some(buf)
+    }
+
     fn emit_shared(&mut self, spool: &dyn Spool, buf: Vec<u8>) {
         if buf.is_empty() {
             return;
         }
+        let poolable =
+            buf.capacity() >= ZERO_COPY_PASS_THROUGH_BYTES && buf.capacity() <= SHARED_BATCH_BYTES;
         let shared = std::sync::Arc::new(buf);
         self.sha.update_shared(std::sync::Arc::clone(&shared));
+        if poolable {
+            if self.in_flight.len() >= RENDERED_POOL_CHUNKS {
+                self.in_flight.pop_front();
+            }
+            self.in_flight.push_back(std::sync::Arc::clone(&shared));
+        }
         spool.append_shared(shared);
     }
 
@@ -192,6 +219,7 @@ impl Rendered<'_> {
             let full = std::mem::take(&mut self.batch);
             self.emit_shared(spool, full);
         }
+        self.in_flight.clear();
     }
 }
 
@@ -205,14 +233,33 @@ impl crate::past_bounds::Sink for Rendered<'_> {
             return;
         }
         if self.batch.is_empty() && bytes.len() >= ZERO_COPY_PASS_THROUGH_BYTES {
-            self.emit_shared(spool, bytes.to_vec());
+            let buf = if bytes.len() <= SHARED_BATCH_BYTES {
+                if let Some(mut recycled) = self.pop_recycled(bytes.len()) {
+                    recycled.extend_from_slice(bytes);
+                    recycled
+                } else {
+                    let mut fresh = Vec::with_capacity(SHARED_BATCH_BYTES);
+                    fresh.extend_from_slice(bytes);
+                    fresh
+                }
+            } else {
+                bytes.to_vec()
+            };
+            self.emit_shared(spool, buf);
             return;
         }
         while !bytes.is_empty() {
             if self.batch.capacity() == 0 {
-                self.batch.reserve_exact(SHARED_BATCH_BYTES);
+                self.batch = self
+                    .pop_recycled(SHARED_BATCH_BYTES)
+                    .unwrap_or_else(|| Vec::with_capacity(SHARED_BATCH_BYTES));
             }
-            let take = bytes.len().min(SHARED_BATCH_BYTES - self.batch.len());
+            let Some(space) = SHARED_BATCH_BYTES.checked_sub(self.batch.len()) else {
+                let full = std::mem::take(&mut self.batch);
+                self.emit_shared(spool, full);
+                continue;
+            };
+            let take = bytes.len().min(space);
             self.batch.extend_from_slice(&bytes[..take]);
             bytes = &bytes[take..];
             if self.batch.len() == SHARED_BATCH_BYTES {
@@ -847,7 +894,7 @@ mod tests {
                 &ir
             )
             .unwrap(),
-            "28cb03b1bc527a9af60d52ee2c839d97b7c910b16db6532dcef1ec66a772b200"
+            "ecb625a43f86340b0f5beff69d67e4da2061086cdd40c25e37cc1975ce9acdc7"
         );
         assert_eq!(
             document_local_sha256(
@@ -858,7 +905,7 @@ mod tests {
                 "pin:test:source-image#0"
             )
             .unwrap(),
-            "2c9eb4b400d70b59677fbfd2dc35d8790763784634c2b495d0dfc61d8ad1110d"
+            "6672383a36600a1c199638215ce204ed90185811737d01b1531648b98c7e45a2"
         );
     }
 
@@ -935,7 +982,7 @@ mod tests {
         let independently_normalized = cloned_local_digest(&ir, "pin", "pin:test:source-image#0");
         assert_eq!(
             independently_normalized,
-            "a52a38183d343335e6eb89bc0dd4f343853a7022bc013bbe3052f1f534aed81a"
+            "eab0e98b03ef48b2af279be91e5ab0de94919e5a65bb4b4f5dca34c64291021d"
         );
         assert_eq!(
             document_local_sha256(
@@ -1590,5 +1637,61 @@ mod tests {
         )
         .unwrap();
         assert_eq!(parallel_sidecar, serial_sidecar);
+    }
+
+    #[test]
+    fn rendered_buffer_pool_recycles_and_preserves_digest() {
+        use super::{Rendered, SHARED_BATCH_BYTES};
+        use crate::past_bounds::Sink;
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Default, Debug)]
+        struct CollectSpool(Mutex<Vec<u8>>);
+        impl cadmpeg_core::decode::Spool for CollectSpool {
+            fn restart(&self) {
+                self.0.lock().unwrap().clear();
+            }
+            fn append(&self, bytes: &[u8]) {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+            }
+            fn append_shared(&self, chunk: Arc<Vec<u8>>) {
+                self.0.lock().unwrap().extend_from_slice(&chunk);
+            }
+        }
+
+        let spool = CollectSpool::default();
+        let mut rendered = Rendered {
+            sha: cadmpeg_core::digest_stream::Sha256Stream::new(),
+            spool: Some(&spool),
+            batch: Vec::new(),
+            in_flight: std::collections::VecDeque::new(),
+        };
+        let mut expected = Vec::new();
+        let payload = vec![b'x'; 1 << 20];
+        for _ in 0..10 {
+            rendered.take(&payload);
+            expected.extend_from_slice(&payload);
+        }
+        assert!(rendered.in_flight.len() <= super::RENDERED_POOL_CHUNKS);
+        rendered.flush();
+        let digest = super::Rendering(rendered.sha.finalize()).content_digest();
+        let got = spool.0.into_inner().unwrap();
+        assert_eq!(got, expected);
+        assert_eq!(digest, super::Sha256Digest::digest(&expected));
+        // Direct reuse check when a sole-owner buffer is in the pool.
+        let dummy_spool = CollectSpool::default();
+        let mut pool_check = Rendered {
+            sha: cadmpeg_core::digest_stream::Sha256Stream::new(),
+            spool: Some(&dummy_spool),
+            batch: Vec::new(),
+            in_flight: std::collections::VecDeque::new(),
+        };
+        let buf = Vec::with_capacity(SHARED_BATCH_BYTES);
+        let ptr = buf.as_ptr();
+        pool_check.in_flight.push_back(Arc::new(buf));
+        let reused = pool_check
+            .pop_recycled(SHARED_BATCH_BYTES)
+            .expect("recycled");
+        assert_eq!(reused.as_ptr(), ptr);
     }
 }

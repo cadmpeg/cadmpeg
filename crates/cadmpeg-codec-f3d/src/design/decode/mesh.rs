@@ -5,6 +5,8 @@
 //! and a typed Design graph joins the container, mesh body, owning feature,
 //! optional texture resources, and Scene state ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod frames;
 
 use cadmpeg_core::container::ContainerRole;
@@ -364,6 +366,17 @@ fn mesh_attribute_kind(attribute: &MeshAttribute) -> Option<cadmpeg_ir::design::
     )
 }
 
+fn increment_unresolved(
+    unresolved: &mut BTreeMap<MeshAttributeDomain, usize>,
+    domain: MeshAttributeDomain,
+) -> Result<(), CodecError> {
+    let count = unresolved.entry(domain).or_default();
+    *count = count
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("F3D mesh unresolved attribute count overflows"))?;
+    Ok(())
+}
+
 fn mesh_attribute_channels(
     attributes: &[MeshAttribute],
     vertices: usize,
@@ -373,7 +386,7 @@ fn mesh_attribute_channels(
     let mut channels = Vec::new();
     for attribute in attributes {
         let Some(kind) = mesh_attribute_kind(attribute) else {
-            *unresolved.entry(attribute.addressing.domain()).or_default() += 1;
+            increment_unresolved(unresolved, attribute.addressing.domain())?;
             continue;
         };
         match (
@@ -392,12 +405,12 @@ fn mesh_attribute_channels(
                     Ok(channel) => {
                         channels.push(channel);
                     }
-                    Err(_) => *unresolved.entry(MeshAttributeDomain::Vertex).or_default() += 1,
+                    Err(_) => increment_unresolved(unresolved, MeshAttributeDomain::Vertex)?,
                 }
             }
             (MeshAttributeDomain::Corner, Some(item_size), Some(_)) => {
                 let Some(selectors) = attribute.corner_selectors(vertices, triangles) else {
-                    *unresolved.entry(MeshAttributeDomain::Corner).or_default() += 1;
+                    increment_unresolved(unresolved, MeshAttributeDomain::Corner)?;
                     continue;
                 };
                 match TessellationChannel::new(
@@ -410,14 +423,14 @@ fn mesh_attribute_channels(
                     Ok(channel) => {
                         channels.push(channel);
                     }
-                    Err(_) => *unresolved.entry(MeshAttributeDomain::Corner).or_default() += 1,
+                    Err(_) => increment_unresolved(unresolved, MeshAttributeDomain::Corner)?,
                 }
             }
             (MeshAttributeDomain::Triangle, Some(item_size), Some(count))
                 if usize::try_from(count) == Ok(triangles.len()) && item_size == 4 =>
             {
                 if u32::try_from(triangles.len()).is_err() {
-                    *unresolved.entry(MeshAttributeDomain::Triangle).or_default() += 1;
+                    increment_unresolved(unresolved, MeshAttributeDomain::Triangle)?;
                     continue;
                 }
 
@@ -438,10 +451,10 @@ fn mesh_attribute_channels(
                     Ok(channel) => {
                         channels.push(channel);
                     }
-                    Err(_) => *unresolved.entry(MeshAttributeDomain::Triangle).or_default() += 1,
+                    Err(_) => increment_unresolved(unresolved, MeshAttributeDomain::Triangle)?,
                 }
             }
-            (domain, _, _) => *unresolved.entry(domain).or_default() += 1,
+            (domain, _, _) => increment_unresolved(unresolved, domain)?,
         }
     }
     Ok(channels)
@@ -668,6 +681,8 @@ fn parse_mesh_guid_record(
     })
 }
 
+const BODY_ZERO_END: usize = mesh_body::ZERO_RUN_10 + 10;
+
 fn parse_mesh_body_record(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -693,7 +708,7 @@ fn parse_mesh_body_record(
         let zero_run = if flagged {
             flagged_body::ZERO_RUN_9..flagged_body::FLAG
         } else {
-            mesh_body::ZERO_RUN_10..mesh_body::ZERO_RUN_10 + 10
+            mesh_body::ZERO_RUN_10..BODY_ZERO_END
         };
         zeros_in(record, zero_run).then_some(())?;
         let layout = MeshBodyLayout::of(flagged && !version_six);
@@ -851,7 +866,7 @@ fn parse_variable_mesh_body_at(
         let zero_run = if flagged {
             flagged_body::ZERO_RUN_9..flagged_body::FLAG
         } else {
-            mesh_body::ZERO_RUN_10..mesh_body::ZERO_RUN_10 + 10
+            mesh_body::ZERO_RUN_10..BODY_ZERO_END
         };
         zeros_in(record, zero_run).then_some(())?;
         let shifted = flagged && frame.design_type.version != 6;
@@ -968,8 +983,9 @@ fn parse_mesh_collection_record(
             mesh_collection::TEXTURE_TABLE_REFERENCE,
         )
     };
-    let counted_bodies =
-        counted_local_record_indices(record, prefix_len + mesh_collection_base::BODY_COUNT);
+    let counted_bodies = prefix_len
+        .checked_add(mesh_collection_base::BODY_COUNT)
+        .and_then(|at| counted_local_record_indices(record, at));
     let parsed = (|| {
         zeros_in(record, zero_run).then_some(())?;
         (record.get(constant_at..texture_at) == Some(&[1, 1])).then_some(())?;
@@ -993,8 +1009,8 @@ fn parse_mesh_collection_record(
             },
         )?;
         (record.get(
-            prefix_len + mesh_collection_base::ZERO_RUN_9
-                ..prefix_len + mesh_collection_base::BODY_COUNT,
+            prefix_len.checked_add(mesh_collection_base::ZERO_RUN_9)?
+                ..prefix_len.checked_add(mesh_collection_base::BODY_COUNT)?,
         ) == Some(&[0; 9]))
         .then_some(())?;
         let (body_records, owner_at) = counted_bodies?;
@@ -1461,8 +1477,8 @@ fn parse_mesh_scope_record(
             },
         )?;
         (record.get(
-            paired_relative + feature_scope_base::ZERO_RUN_8
-                ..paired_relative + feature_scope_base::SCOPE_OWNER_REFERENCE,
+            paired_relative.checked_add(feature_scope_base::ZERO_RUN_8)?
+                ..paired_relative.checked_add(feature_scope_base::SCOPE_OWNER_REFERENCE)?,
         ) == Some(&[0; 8]))
         .then_some(())?;
         let owner_at = paired_relative.checked_add(feature_scope_base::SCOPE_OWNER_REFERENCE)?;
@@ -1654,6 +1670,7 @@ fn mesh_operation_relation(
     guids: &HashMap<u32, MeshGuidRecord>,
     entries: &HashMap<u32, MeshEntryNameRecord>,
 ) -> Result<Option<MeshOperationRelation>, CodecError> {
+    const REFERENCE_LAST_OFFSET: usize = SAME_SEGMENT_REFERENCE_BYTES - 1;
     let Some(scope_record_index) = body.scope_record_index else {
         return Ok(None);
     };
@@ -1706,12 +1723,13 @@ fn mesh_operation_relation(
             byte_offset: group_identity.byte_offset(),
         };
         let crate::design::decode::operands::construction_groups::ConstructionOperandGroupParse::Complete(group) =
-            crate::design::decode::operands::construction_groups::parse_construction_operand_group(
+            crate::design::decode::operands::construction_groups::parse_construction_operand_group_with_offsets(
                 context.bytes,
                 &scope,
                 u32::try_from(ordinal)
                     .map_err(|_| malformed_frame("mesh-operation-group", group_frame.entity_id))?,
                 &header,
+                context.records,
             )
         else {
             continue;
@@ -1762,7 +1780,12 @@ fn mesh_operation_relation(
                 scope_group_reference_offset: reference.offset,
                 group_member_reference_offset: member.offset,
                 member_body_reference_offset: u64_from_index(
-                    member_frame.start + operation_member::BODY_REFERENCE,
+                    member_frame
+                        .start
+                        .checked_add(operation_member::BODY_REFERENCE)
+                        .ok_or_else(|| {
+                            malformed_frame("mesh-operation-member", member_frame.entity_id)
+                        })?,
                 ),
                 inputs: Vec::new(),
             };
@@ -1779,7 +1802,7 @@ fn mesh_operation_relation(
     };
     let reference_end = scope_frame
         .end
-        .checked_sub(SAME_SEGMENT_REFERENCE_BYTES - 1)
+        .checked_sub(REFERENCE_LAST_OFFSET)
         .ok_or_else(|| malformed_frame("mesh-cut-scope", scope_frame.entity_id))?;
     for at in scope_frame.start..reference_end {
         let Some(index) = exact_local_record_index(context.bytes, at) else {
@@ -2974,11 +2997,17 @@ impl MeshBodyIndex {
     }
 }
 
+fn mesh_body_count_checked(features: &[DesignMeshFeature]) -> Option<usize> {
+    features.iter().try_fold(0_usize, |total, feature| {
+        total
+            .checked_add(feature.bodies().len())?
+            .checked_add(feature.unjoined_bodies().len())
+    })
+}
+
+#[cfg(test)]
 fn mesh_body_count(features: &[DesignMeshFeature]) -> usize {
-    features
-        .iter()
-        .map(|feature| feature.bodies().len() + feature.unjoined_bodies().len())
-        .sum()
+    mesh_body_count_checked(features).expect("test mesh body count fits usize")
 }
 
 pub(crate) fn decode_mesh_bodies(
@@ -3044,7 +3073,9 @@ pub(crate) fn decode_mesh_bodies(
             }) else {
                 break;
             };
-            remaining -= 1;
+            remaining = remaining
+                .checked_sub(1)
+                .ok_or_else(|| CodecError::malformed("F3D joined mesh body count underflow"))?;
             let body = design_records[design_ordinal][feature_ordinal]
                 .body_at_mut(body_ordinal)
                 .ok_or_else(|| CodecError::malformed("F3D joined mesh body index is invalid"))?;
@@ -3104,7 +3135,9 @@ pub(crate) fn decode_mesh_bodies(
             .map(|entry_name| MeshContainerOutcome::Missing { entry_name }),
     );
     let features = flatten_mesh_features(design_records);
-    let body_count = (inventory_complete && collections_joined).then(|| mesh_body_count(&features));
+    let body_count = (inventory_complete && collections_joined)
+        .then(|| mesh_body_count_checked(&features))
+        .flatten();
     let joined = collections_joined
         && features
             .iter()

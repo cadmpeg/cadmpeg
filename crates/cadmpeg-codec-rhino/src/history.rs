@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Built-in history-record decoding.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::loss::Diagnostics;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -231,10 +233,15 @@ fn uuid_list(
     end: usize,
     archive: ArchiveVersion,
 ) -> Result<(Vec<Uuid>, usize), FramingError> {
-    let (mut reader, next, _) = anonymous(bytes, offset, end, archive)?;
-    let values = array(&mut reader, 16, uuid)?;
-    reader.skip_remaining()?;
-    Ok((values, next))
+    let mut reader = BoundedReader::new(bytes, offset, end)?;
+    let (chunk, mut payload, count) =
+        crate::wire::open_uuid_list(&mut reader, archive, "UUID list", VALUE_CAP)?;
+    let mut values = Vec::new();
+    for _ in 0..count {
+        values.push(uuid(&mut payload)?);
+    }
+    payload.skip_remaining()?;
+    Ok((values, chunk.next_offset()))
 }
 
 fn array<'a, T>(
@@ -250,6 +257,14 @@ fn array<'a, T>(
     Ok(values)
 }
 
+fn skip_to(reader: &mut BoundedReader<'_>, target: usize) -> Result<(), FramingError> {
+    let position = reader.position();
+    let delta = target
+        .checked_sub(position)
+        .ok_or(FramingError::Overflow { offset: position })?;
+    reader.skip(delta)
+}
+
 fn chunk_list<'a, T>(
     parent: &mut BoundedReader<'_>,
     mut list: BoundedReader<'a>,
@@ -258,7 +273,7 @@ fn chunk_list<'a, T>(
 ) -> Result<Vec<T>, FramingError> {
     let values = array(&mut list, 1, read)?;
     list.skip_remaining()?;
-    parent.skip(next - parent.position())?;
+    skip_to(parent, next)?;
     Ok(values)
 }
 
@@ -306,7 +321,7 @@ fn instance_reference(
             anonymous(bytes, reader.position(), reader.end(), archive)?;
         let evaluation = evaluation(&mut nested, 3)?;
         nested.skip_remaining()?;
-        reader.skip(nested_next - reader.position())?;
+        skip_to(&mut reader, nested_next)?;
         Some(InstanceEvaluation {
             component,
             parameter: evaluation,
@@ -344,7 +359,7 @@ fn object_reference(
     for _ in 0..path_count {
         let (value, value_next) =
             instance_reference(bytes, reader.position(), reader.end(), archive)?;
-        reader.skip(value_next - reader.position())?;
+        skip_to(&mut reader, value_next)?;
         instance_path.push(value);
     }
     if minor >= 1 {
@@ -383,7 +398,7 @@ fn object_references(
             reader.end(),
             archive,
         )?;
-        reader.skip(next - reader.position())?;
+        skip_to(reader, next)?;
         values.push(value);
     }
     Ok(values)
@@ -430,7 +445,7 @@ fn curve_proxy(
 ) -> Result<(Segment<HistoryReference>, usize), FramingError> {
     let (mut reader, next, minor) = anonymous(bytes, offset, end, archive)?;
     let (curve, curve_next) = object_reference(bytes, reader.position(), reader.end(), archive)?;
-    reader.skip(curve_next - reader.position())?;
+    skip_to(&mut reader, curve_next)?;
     let reversed = reader.bool()?;
     let full_domain = interval(&mut reader)?;
     let sub_domain = interval(&mut reader)?;
@@ -470,7 +485,7 @@ fn poly_edge(
     let mut segments = Vec::new();
     for _ in 0..segment_count {
         let (segment, segment_next) = curve_proxy(bytes, reader.position(), reader.end(), archive)?;
-        reader.skip(segment_next - reader.position())?;
+        skip_to(&mut reader, segment_next)?;
         segments.push(segment);
     }
     let parameters = array(&mut reader, 8, BoundedReader::f64)?;
@@ -499,7 +514,7 @@ fn poly_edges(
             nested.end(),
             archive,
         )?;
-        nested.skip(value_next - nested.position())?;
+        skip_to(nested, value_next)?;
         Ok(value)
     })
 }
@@ -522,11 +537,19 @@ fn subd_edge_chain(
     let count = count(&mut reader, 1)?;
     let edge_ids = array(&mut reader, 4, BoundedReader::u32)?;
     let orientations = array(&mut reader, 1, BoundedReader::u8)?;
-    let orientation_start = reader.position() - orientations.len();
+    let position = reader.position();
+    let orientation_start = position
+        .checked_sub(orientations.len())
+        .ok_or(FramingError::Overflow { offset: position })?;
     for (index, orientation) in orientations.iter().enumerate() {
         if *orientation > 1 {
+            let offset = orientation_start
+                .checked_add(index)
+                .ok_or(FramingError::Overflow {
+                    offset: orientation_start,
+                })?;
             return Err(FramingError::structural(
-                orientation_start + index,
+                offset,
                 "invalid history SubD edge orientation",
             ));
         }
@@ -571,7 +594,7 @@ fn subd_edge_chains(
                 archive,
                 warnings,
             )?;
-            nested.skip(value_next - nested.position())?;
+            skip_to(nested, value_next)?;
             Ok(value)
         },
     )
@@ -656,9 +679,9 @@ fn parse_record(
     let version = reader.i32()?;
     let command_id = uuid(&mut reader)?;
     let (descendants, next) = uuid_list(bytes, reader.position(), reader.end(), archive)?;
-    reader.skip(next - reader.position())?;
+    skip_to(&mut reader, next)?;
     let (antecedents, next) = uuid_list(bytes, reader.position(), reader.end(), archive)?;
-    reader.skip(next - reader.position())?;
+    skip_to(&mut reader, next)?;
     let values = anonymous_chunk_list(&mut reader, archive, 0, "", |nested| {
         let (value, value_next) = parse_value_with_warnings(
             ctx,
@@ -668,7 +691,7 @@ fn parse_record(
             archive,
             warnings,
         )?;
-        nested.skip(value_next - nested.position())?;
+        skip_to(nested, value_next)?;
         Ok(value)
     })?;
     let record_type = if minor >= 1 {
@@ -734,20 +757,20 @@ pub(crate) enum ProjectionError {
     Codec(CodecError),
 }
 
-fn record_keys(records: &[HistoryRecord]) -> (Vec<String>, usize) {
+fn record_keys(records: &[HistoryRecord]) -> Result<(Vec<String>, usize), CodecError> {
     let mut seen = HashSet::new();
     let mut duplicates = 0_usize;
-    let keys = records
-        .iter()
-        .map(|record| {
-            if !record.id.is_nil() && seen.contains(&record.id) {
-                duplicates += 1;
-            }
-            let place = format_args!("offset-{}", record.source_range.start);
-            crate::wire::record_key(&mut seen, record.id, place)
-        })
-        .collect();
-    (keys, duplicates)
+    let mut keys = Vec::new();
+    for record in records {
+        if !record.id.is_nil() && seen.contains(&record.id) {
+            duplicates = duplicates
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("history duplicate record count overflow"))?;
+        }
+        let place = format_args!("offset-{}", record.source_range.start);
+        keys.push(crate::wire::record_key(&mut seen, record.id, place));
+    }
+    Ok((keys, duplicates))
 }
 
 fn feature_id_text(key: &str) -> String {
@@ -769,7 +792,7 @@ pub(crate) fn project(
     records: &[HistoryRecord],
     ir: &mut cadmpeg_ir::document::CadIr,
 ) -> Result<HistoryProjection, ProjectionError> {
-    let (keys, duplicate_ids) = record_keys(records);
+    let (keys, duplicate_ids) = record_keys(records).map_err(ProjectionError::Codec)?;
     let native_ids: Vec<String> = keys.into_iter().map(|key| native_record_id(&key)).collect();
     let producers = v11::producers(records);
     let dropped_dependencies = records

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The relation that a relation record of a planar sketch states.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::ScalarDimension;
@@ -101,6 +101,10 @@ impl SketchPlaces<Planar> for Relations<'_> {
             .get(entity)
             .map(|curve| EntityClass::from(*curve))
     }
+
+    fn bounded(&self, entity: &SketchEntityId) -> Option<bool> {
+        self.curves.get(entity).map(|curve| curve.is_bounded())
+    }
 }
 
 impl Relations<'_> {
@@ -189,19 +193,24 @@ pub(super) fn binding(
     driving: Option<bool>,
     minted: &Minted,
 ) -> Option<Binding> {
-    let expected = ValueKind::Quantity(quantity);
+    use cadmpeg_ir::design::parameter::{dimension_binding, DimensionBinding};
     if context.entries.contains(parameter) {
-        let agrees = context
-            .entries
-            .held(parameter)
-            .is_none_or(|(kind, _)| *kind == expected || matches!(kind, ValueKind::Native(_)));
+        let agrees = match context.entries.held(parameter) {
+            None | Some((ValueKind::Native(_), _)) => true,
+            Some((kind, _)) => {
+                dimension_binding(Some(kind), quantity, false) == DimensionBinding::Parameter
+            }
+        };
         return agrees.then(|| (parameter.clone(), quantity, None));
     }
-    if let Some(kind) = minted.kinds.get(parameter) {
-        return (*kind == expected).then(|| (parameter.clone(), quantity, None));
-    }
-    if driving != Some(false) {
-        return None;
+    match dimension_binding(
+        minted.kinds.get(parameter),
+        quantity,
+        driving == Some(false),
+    ) {
+        DimensionBinding::Parameter => return Some((parameter.clone(), quantity, None)),
+        DimensionBinding::Unbound => return None,
+        DimensionBinding::Mint => {}
     }
     let source = context.records.parameter(parameter);
     let name = source
@@ -251,7 +260,6 @@ pub(super) fn native_name(name: &str) -> NonBlankString {
 }
 
 pub(super) fn native_options(kind: &Kind) -> NativeOptions {
-    let mut options = NativeOptions::new();
     let Kind::Native {
         native_flags,
         native_properties,
@@ -259,8 +267,18 @@ pub(super) fn native_options(kind: &Kind) -> NativeOptions {
         ..
     } = kind
     else {
-        return options;
+        return NativeOptions::new();
     };
+    stored_options(native_properties, *native_flags, operands)
+}
+
+/// What the row of a native relation stores beside its code and the records that it names.
+pub(in crate::design_v11) fn stored_options(
+    native_properties: &BTreeMap<String, String>,
+    native_flags: Option<u64>,
+    operands: &[SketchNativeOperand],
+) -> NativeOptions {
+    let mut options = NativeOptions::new();
     let mut state = |name: &str, value| {
         if let Some((name, value)) =
             CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name).zip(value)

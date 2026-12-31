@@ -4,6 +4,8 @@
 //! An entity or a constraint keeps in the record what no array holds, in the
 //! `entities` and `constraints` members, by its place in the arrays.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::json;
 use serde_json::{Map, Value};
 
@@ -71,8 +73,8 @@ struct Shape {
     scalars: Vec<f64>,
 }
 
-fn length<T>(items: &[T]) -> i64 {
-    items.iter().fold(0, |count, _| count + 1)
+fn length<T>(items: &[T]) -> Option<i64> {
+    i64::try_from(items.len()).ok()
 }
 
 fn point(value: &Value) -> Option<[f64; 2]> {
@@ -215,7 +217,11 @@ fn curve_of(kind: &str, shape: &Shape, units: f64) -> Option<Value> {
         ("nurbs", points) => {
             let (order, rest) = scalars.split_first()?;
             let degree = (0..u16::MAX).find(|degree| f64::from(*degree) + 1.0 == *order)?;
-            let (knots, weights) = rest.split_at_checked(points.len() + usize::from(degree) + 1)?;
+            let knot_len = points
+                .len()
+                .checked_add(usize::from(degree))?
+                .checked_add(1)?;
+            let (knots, weights) = rest.split_at_checked(knot_len)?;
             let poles = if weights.is_empty() {
                 let points: Vec<Value> = points.iter().map(|at| flat(*at)).collect();
                 json!({ "kind": "polynomial", "points": points })
@@ -345,7 +351,7 @@ impl Unit {
     fn factor(self, units: f64) -> f64 {
         match self {
             Self::Length => units,
-            Self::Angle => std::f64::consts::PI / 180.0,
+            Self::Angle => cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0,
             Self::None | Self::Number => 1.0,
         }
     }
@@ -421,10 +427,14 @@ fn dimension(
         .zip(&*parameters)
         .find(|(_, held)| **held == path)
         .map(|(place, _)| place);
-    let place = known.unwrap_or_else(|| {
-        parameters.push(path);
-        length(parameters) - 1
-    });
+    let place = match known {
+        Some(place) => place,
+        None => {
+            let index = length(parameters)?;
+            parameters.push(path);
+            index
+        }
+    };
     Some(Dimension {
         value: if negated { -number } else { number },
         parameter: place,
@@ -542,9 +552,15 @@ fn pack_entities(record: &mut Value, units: f64, names: &dyn Names, out: &mut Pa
             }
             None => Shape::default(),
         };
-        point_counts.push(length(&shape.points));
+        let Some(point_count) = length(&shape.points) else {
+            return;
+        };
+        let Some(scalar_count) = length(&shape.scalars) else {
+            return;
+        };
+        point_counts.push(point_count);
         points.extend(shape.points.into_iter().flatten());
-        scalar_counts.push(length(&shape.scalars));
+        scalar_counts.push(scalar_count);
         scalars.extend(shape.scalars);
         uses.push(
             match take(entity, "construction") {
@@ -580,7 +596,10 @@ fn pack_entities(record: &mut Value, units: f64, names: &dyn Names, out: &mut Pa
             roles.extend(held);
         }
     }
-    out.integers("entityIds", (0..length(&entities)).collect());
+    let Some(entity_count) = length(&entities) else {
+        return;
+    };
+    out.integers("entityIds", (0..entity_count).collect());
     out.texts("entityTypes", types);
     out.integers("entityPointCounts", point_counts);
     if !points.is_empty() {
@@ -617,7 +636,10 @@ fn pack_loops(record: &mut Value, names: &dyn Names, out: &mut Packed) {
             .then(|| at(held, "value")?.as_array())
             .flatten();
         let Some(uses) = uses else { return };
-        counts.push(length(uses));
+        let Some(use_count) = length(uses) else {
+            return;
+        };
+        counts.push(use_count);
         for use_ in uses {
             let entity = use_
                 .as_object()
@@ -682,7 +704,10 @@ fn pack_constraints(record: &mut Value, units: f64, names: &dyn Names, out: &mut
                 dimension = Some(found);
             }
             token = relation_type(&kind, &mut value);
-            operand_count = length(&operands);
+            let Some(count) = length(&operands) else {
+                return;
+            };
+            operand_count = count;
             used.extend(operands);
             take(constraint, "relation");
             if value.as_object().is_some_and(|fields| !fields.is_empty()) {
@@ -704,7 +729,10 @@ fn pack_constraints(record: &mut Value, units: f64, names: &dyn Names, out: &mut
             negated.push(place);
         }
     }
-    out.integers("constraintIds", (0..length(&constraints)).collect());
+    let Some(constraint_count) = length(&constraints) else {
+        return;
+    };
+    out.integers("constraintIds", (0..constraint_count).collect());
     out.texts("constraintTypes", types);
     out.integers("constraintOperandCounts", counts);
     out.integers(

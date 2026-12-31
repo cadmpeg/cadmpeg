@@ -10,6 +10,7 @@
 //! Each body stream is decoded independently through the shared
 //! `cadmpeg_parasolid::xt::driver::decode` path so one unreadable body charges
 //! a loss for that body without aborting the workspace.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -489,7 +490,9 @@ fn collect_shapes(
     let mut saw_payload = false;
     let outcome = db.scan_table("Shapes", |row| {
         let key = shape_key(&row, index);
-        index += 1;
+        index = index
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("Shapes row index overflow"))?;
         let Some(bytes) = row.get_bytes("ShapeData") else {
             saw_payload = true;
             losses.push(
@@ -871,8 +874,10 @@ fn decode_one_body(
     let stripped = stripped.map(|stripped| {
         if stripped.any_nonzero {
             losses.push(Shapr3dLossCode::BodyPartial.note(format!(
-                "{label}: Parasolid user-field trailer ({} word(s) per node) contains nonzero bytes not yet transferred",
-                stripped.user_field_words
+                "{label}: {}",
+                cadmpeg_parasolid::records::PrimaryReadLosses::user_field_clause(
+                    stripped.user_field_words
+                )
             )));
         }
         stripped.bytes
@@ -886,12 +891,18 @@ fn decode_one_body(
     else {
         return Ok(());
     };
-    let Some(records) = records.filter(PrimaryRecords::is_terminated) else {
+    let Some(records) = records.filter(PrimaryRecords::has_records_or_terminated) else {
         losses.push(Shapr3dLossCode::BodyUnreadable.note(format!(
             "{label}: Parasolid node sequence does not frame to its terminator"
         )));
         return Ok(());
     };
+    let unread = records.unread_losses();
+    let reported_stop = unread.stop_offset.is_some();
+    if reported_stop {
+        losses
+            .push(Shapr3dLossCode::BodyPartial.note(format!("{label}: {}", unread.stop_clause())));
+    }
     if holds_no_node(payload) || has_only_metadata_nodes(&records) {
         return Ok(());
     }
@@ -982,6 +993,7 @@ fn decode_one_body(
     for fact in facts
         .primary
         .iter()
+        .filter(|fact| !fact.is_reported_by_host(false, reported_stop))
         .chain(&facts.native)
         .chain(&facts.transfer)
     {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
 
 const STREAM: &str = "f3d:Design1/BulkStream.dat";
@@ -246,7 +247,7 @@ fn solved(
             ..sketch_line(33, 0.0)
         },
     ];
-    let scope_histories = HashMap::new();
+    let scope_histories = HistoryDraft::default();
     let header_index = crate::design::decode::operands::face_sources::indexed_operand_headers(&[]);
     let mut records = ResultRecords::new(&SourceResolutionInputs {
         scopes: &[],
@@ -379,13 +380,14 @@ fn component(context: &str, states: &[(usize, usize)]) -> Option<SourceComponent
             vec![1],
         )
     });
-    let scope_histories = HashMap::new();
+    let scope_histories = HistoryDraft::default();
     let header_index = crate::design::decode::operands::face_sources::indexed_operand_headers(&[]);
     SourceComponent::of(
         (
             LimitPlaces {
                 own: limit_place(SKETCH_COMPONENT, 1.0),
                 target: limit_place(context, 3.0),
+                confirmed: None,
             },
             false,
         ),

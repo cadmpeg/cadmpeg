@@ -1,5 +1,7 @@
 //! Feature-input lane assembly from container streams.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::markers::{admit_sketch_input_entities, reference_cells, relation_bindings};
 use super::names::{class_declarations, configuration, object_names};
 use super::parameter_classes::{stated_parameters, ConfigurationMap, StatedParameter, Statement};
@@ -795,6 +797,12 @@ pub(crate) fn configuration_object_classes(
         let declarations = super::names::class_declarations(source.payload(), &parent)?;
         let names = super::names::object_names(ctx, source.payload(), &parent)?;
         for (object, class, _) in super::classes::declared_objects(&declarations, &names) {
+            if classes
+                .get(&object)
+                .is_some_and(|existing| existing.is_none() || existing.as_deref() == Some(class))
+            {
+                continue;
+            }
             insert_consistent(&mut classes, object, class.to_owned());
         }
     }
@@ -919,7 +927,10 @@ fn feature_input_lane(
     for entity in &sketch_entities {
         let signature = usize::try_from(entity.offset())
             .ok()
-            .and_then(|offset| payload.get(offset..offset + SKETCH_MARKER.len()))
+            .and_then(|offset| {
+                let end = offset.checked_add(SKETCH_MARKER.len())?;
+                payload.get(offset..end)
+            })
             .map_or("sketch-marker", |prefix| {
                 if prefix == LEGACY_SKETCH_MARKER {
                     "ff_ff_07_00_01"

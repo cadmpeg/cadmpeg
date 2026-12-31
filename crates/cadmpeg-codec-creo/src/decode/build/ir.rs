@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Container IR bootstrap and model-entity assembly.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{
@@ -39,7 +42,6 @@ use super::report::has_transferred_geometry;
 use crate::decode::analytic::planes::placed_plane_surfaces;
 use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use crate::loss::CreoLossCode;
-use crate::uniqueness::UniqueById;
 use crate::vecmath::dot;
 
 pub(in super::super) struct BuiltIr {
@@ -441,9 +443,15 @@ fn transfer_datum_plane_surfaces(
     losses: &mut Vec<LossNote>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), CodecError> {
-    let by_id = UniqueById::new(&scan.planes.datums, |plane| plane.id);
+    let unique_ids = cadmpeg_core::decode::unique_keys(
+        scan.planes
+            .datums
+            .iter()
+            .map(|plane| plane.id)
+            .chain(scan.planes.datum_frames.iter().map(|plane| plane.row.id)),
+    );
     for plane in &scan.planes.datums {
-        if by_id.get(plane.id).is_none() {
+        if !unique_ids.contains(&plane.id) {
             losses.push(CreoLossCode::VisibGeomSurfaceAmbiguous.note(format!(
                 "ActDatums plane {} at byte {} shares its id with another plane and gives no \
                      carrier",
@@ -497,6 +505,45 @@ fn transfer_datum_plane_surfaces(
                 offset: plane.offset_in_payload,
                 tag: "datum_plane_outline",
                 object: format_args!("ActDatums:{}", plane.id),
+            },
+        )?;
+    }
+    for plane in &scan.planes.datum_frames {
+        if !unique_ids.contains(&plane.row.id) {
+            losses.push(CreoLossCode::VisibGeomSurfaceAmbiguous.note(format!(
+                "ActDatums plane {} at byte {} shares its id with another plane and gives no \
+                     carrier",
+                plane.row.id, plane.row.offset
+            )));
+            continue;
+        }
+        let id = crate::identity::compose_checked::<SurfaceId>(
+            &crate::identity::ACTDATUM_SURFACE,
+            plane.row.id,
+        )?;
+        let Some(carrier) = stated_plane(
+            losses,
+            format_args!(
+                "ActDatums plane {} at byte {}",
+                plane.row.id, plane.row.offset
+            ),
+            plane.frame.origin(),
+            plane.frame.axis(),
+            Vector3::from(plane.frame.ref_direction()),
+        ) else {
+            continue;
+        };
+        source_carriers.admit_row_surface(
+            ctx,
+            ir,
+            annotations,
+            id,
+            carrier,
+            CarrierRecord {
+                section: "ActDatums",
+                offset: plane.row.offset,
+                tag: "datum_plane_frame",
+                object: format_args!("ActDatums:{}", plane.row.id),
             },
         )?;
     }
@@ -795,7 +842,33 @@ pub(in super::super) fn build_ir(
         &brep_diagnostics,
         &mut source_carriers,
     )?);
-    let has_geometry = !ir.geometry.vertices.is_empty()
+    let blend_losses = super::design_v11::blends::settle(scan, &mut source_carriers);
+    let mut design_losses = Vec::new();
+    let definition = crate::decode::root_definition(ctx, &mut ir)?.id.clone();
+    super::super::appearance::transfer(
+        ctx,
+        scan,
+        &definition,
+        &mut ir,
+        &mut annotations,
+        &mut design_losses,
+    )?;
+    ir.model.product_definitions.sort_by(|a, b| a.id.cmp(&b.id));
+    if ctx.depth() >= DecodeDepth::Design {
+        cadmpeg_ir::changes::projection::project_layer(
+            ctx,
+            &cadmpeg_ir::codec_id!("creo"),
+            &mut ir,
+            &mut design_losses,
+            |ir, losses| {
+                super::design_v11::project(ctx, scan, &source_carriers, ir, &definition, losses)?;
+                super::super::metadata::transfer_parameters(ctx, scan, ir, losses)
+            },
+        )?;
+        super::design_v11::mark_inferred(scan, &source_carriers, &ir, &mut annotations)?;
+    }
+    let has_geometry = has_resolved_datum(&ir)
+        || !ir.geometry.vertices.is_empty()
         || !ir.geometry.curves.is_empty()
         || !ir.geometry.surfaces.is_empty()
         || !ir.model.tessellations.is_empty()
@@ -808,33 +881,17 @@ pub(in super::super) fn build_ir(
     push_length_unit_assumed_loss(scan, &source_carriers, has_geometry, &mut transfer_losses);
     collect_feature_coverage(
         scan,
+        &ir,
         source_carriers.features(),
         geometry_generator_feature_count,
         &mut coverage,
         &mut transfer_losses,
     );
-    let definition = crate::decode::root_definition(ctx, &mut ir)?.id.clone();
-    super::super::appearance::transfer(
-        ctx,
-        scan,
-        &definition,
-        &mut ir,
-        &mut annotations,
-        &mut transfer_losses,
-    )?;
-    ir.model.product_definitions.sort_by(|a, b| a.id.cmp(&b.id));
-    if ctx.depth() >= DecodeDepth::Design {
-        cadmpeg_ir::changes::projection::project_layer(
-            ctx,
-            &cadmpeg_ir::codec_id!("creo"),
-            &mut ir,
-            &mut transfer_losses,
-            |ir, losses| {
-                super::design_v11::project(ctx, scan, &source_carriers, ir, &definition, losses)
-            },
-        )?;
-        super::design_v11::mark_inferred(scan, &source_carriers, &ir, &mut annotations)?;
-    }
+    // The design projection states the assumed length unit into its own list;
+    // the note above already covers it.
+    design_losses.retain(|loss| loss.code != CreoLossCode::GeometryLengthUnitAssumed.kind());
+    transfer_losses.extend(design_losses);
+    transfer_losses.extend(blend_losses);
     let transferred_geometry = has_transferred_geometry(&ir, source_carriers.sections());
     let mut annotations = annotations.build();
     let read = source_carriers.record_ids();
@@ -848,6 +905,21 @@ pub(in super::super) fn build_ir(
         transferred_geometry,
         transfer_losses,
         given_up,
+    })
+}
+
+/// Whether a datum step states a resolved position.
+fn has_resolved_datum(ir: &CadIr) -> bool {
+    ir.design.features.iter().any(|feature| {
+        let FeatureOperation::Datum(datum) = &feature.definition.operation else {
+            return false;
+        };
+        match &datum.element {
+            DatumElement::Plane(plane) => plane.resolved.is_some(),
+            DatumElement::Frame(frame) => frame.resolved.is_some(),
+            DatumElement::Axis(axis) => axis.resolved.is_some(),
+            DatumElement::Points(points) => points.iter().any(|point| point.resolved.is_some()),
+        }
     })
 }
 

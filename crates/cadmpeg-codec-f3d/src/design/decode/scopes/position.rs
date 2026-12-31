@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::assembly_operand_paths::{
     admitted_position_path, position_operand_path, PositionLocators, PositionPath,
     WIDE_PATH_LOCATOR_TYPE_GUID,
@@ -50,11 +52,11 @@ pub(super) fn registered(
 pub(crate) fn operation_base_version<'a>(
     rows: impl IntoIterator<Item = &'a cadmpeg_f3d_native::records::entity_header::SegmentTypeData>,
 ) -> Option<u32> {
-    let mut rows = rows
-        .into_iter()
-        .filter(|row| row.is_type(OPERATION_BASE_TYPE_GUID));
-    let version = rows.next()?.version;
-    rows.next().is_none().then_some(version)
+    crate::metastream::sole_type_version(
+        rows.into_iter()
+            .map(|row| (row.module.as_str(), row.type_guid.as_str(), row.version)),
+        (OPERATION_BASE_TYPE_GUID, None),
+    )
 }
 
 pub(super) fn admits_locator_version(position: DesignPositionVersion, locator: u32) -> bool {
@@ -363,8 +365,10 @@ fn read_rows(
         path_index: None,
         occurrence: None,
     };
-    let retained_per_row = std::mem::size_of::<DesignCapturedPosition>()
-        + 4 * std::mem::size_of::<(u32, Option<usize>)>();
+    let retained_per_row = const {
+        std::mem::size_of::<DesignCapturedPosition>()
+            + 4 * std::mem::size_of::<(u32, Option<usize>)>()
+    };
     let retained = u64_from_index(count)
         .checked_mul(u64_from_index(retained_per_row))
         .ok_or_else(|| CodecError::malformed("F3D captured-position storage size overflows"))?;
@@ -386,7 +390,9 @@ fn suffix_identity_at(bytes: &[u8], end: usize, operation_base: Option<u32>) -> 
 }
 
 fn identity_before_zeros(bytes: &[u8], end: usize, zero_run: usize) -> Option<usize> {
-    let at = end.checked_sub(suffix::ZERO_TAIL - suffix::IDENTITY_LENGTH + zero_run)?;
+    let at = end.checked_sub(
+        zero_run.checked_add(const { suffix::ZERO_TAIL - suffix::IDENTITY_LENGTH })?,
+    )?;
     let mut tail = View::over_retained(bytes).child(at, end)?;
     if tail.u32_le()? != suffix::IDENTITY_LENGTH_VALUE {
         return None;
@@ -502,7 +508,7 @@ fn read_joint(
         Some(freedoms) => freedoms,
         None => read_freedoms(ctx, bytes, view)?,
     };
-    keep::<DesignCapturedJoint>(ctx, view.position() - start)?;
+    keep::<DesignCapturedJoint>(ctx, view.position().checked_sub(start)?)?;
     Some(DesignCapturedJoint {
         references,
         selector,
@@ -511,8 +517,10 @@ fn read_joint(
 }
 
 fn keep<T>(ctx: &DecodeContext<'_>, encoded: usize) -> Option<()> {
+    let encoded_twice = encoded.checked_mul(2)?;
+    let retained = std::mem::size_of::<T>().checked_add(encoded_twice)?;
     ctx.retain_bytes(
-        u64_from_index(std::mem::size_of::<T>() + 2 * encoded),
+        u64_from_index(retained),
         "retain an F3D captured-position joint",
     )
     .ok()
@@ -529,7 +537,7 @@ fn read_freedoms(
     for _ in 0..count {
         let start = view.position();
         let freedom = read_freedom(bytes, view)?;
-        keep::<DesignCapturedFreedom>(ctx, view.position() - start)?;
+        keep::<DesignCapturedFreedom>(ctx, view.position().checked_sub(start)?)?;
         freedoms.push(freedom);
     }
     Some(freedoms)

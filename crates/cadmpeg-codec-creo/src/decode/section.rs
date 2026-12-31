@@ -16,7 +16,7 @@ use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
 use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 pub(super) mod relation;
 
@@ -293,6 +293,19 @@ impl SectionGeometry {
     }
 }
 
+pub(super) fn note_construction_inferred(
+    sketch: &SketchId,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let note = crate::loss::CreoLossCode::FeatureSectionConstructionInferred.note(format!(
+        "Sketch {sketch} assumes class from profile membership for rows without a stored class, \
+         or construction for points incident only to construction rows"
+    ));
+    if !losses.contains(&note) {
+        losses.push(note);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct SectionUse {
     pub(super) entity: SketchEntityId,
@@ -303,7 +316,7 @@ pub(super) struct SectionUse {
 pub(super) struct SectionEntity {
     pub(super) id: SketchEntityId,
     pub(super) geometry: SectionGeometry,
-    pub(super) construction: bool,
+    pub(super) construction: Option<bool>,
     pub(super) endpoint_refs: Vec<String>,
     pub(super) native_ref: Option<String>,
 }
@@ -394,7 +407,7 @@ pub(super) mod test_support {
         SectionEntity {
             id: id.clone(),
             geometry,
-            construction: false,
+            construction: Some(false),
             endpoint_refs: Vec::new(),
             native_ref: None,
         }
@@ -458,7 +471,7 @@ mod tests {
             SectionEntity {
                 id: mint::<SketchEntityId>("creo:test:sketch_entity#1"),
                 geometry,
-                construction: false,
+                construction: Some(false),
                 endpoint_refs: Vec::new(),
                 native_ref: None,
             },

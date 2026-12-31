@@ -515,6 +515,7 @@ fn an_unread_distribution_keeps_the_known_run_under_the_mark() {
     let stated = document(scope).stated();
     assert!(stated.noted(F3dLossCode::FeatureRectangularPatternDistanceFormAssumed));
     assert!(stated.marked && stated.lost("the sides of the runs"));
+    assert!(stated.lost("the Compute option"));
     let FeatureOperation::Pattern(pattern) = &stated.operation else {
         panic!("typed pattern");
     };
@@ -662,7 +663,7 @@ fn the_frames_of_a_component_pattern_show_the_sides_of_its_run() {
             },
         );
         let stated = document(scope).occurrences(&["seed", "a", "b"]).stated();
-        let FeatureOperation::ComponentPattern(pattern) = stated.operation else {
+        let FeatureOperation::ComponentPattern(ref pattern) = stated.operation else {
             panic!("component pattern");
         };
         assert_eq!(
@@ -681,7 +682,40 @@ fn the_frames_of_a_component_pattern_show_the_sides_of_its_run() {
             layout.first.direction.resolved,
             UnitVector3::new(Vector3::new(1.0, 0.0, 0.0))
         );
+        assert!(
+            !stated.lost("the sides of the runs"),
+            "unexpected unread sides loss when generated instances settled sides: {:?}",
+            stated.losses
+        );
+        assert!(stated.marked && stated.lost("the Compute option"));
+        assert!(pattern.native_options.is_empty());
     }
+}
+
+#[test]
+fn the_frames_of_a_body_pattern_show_its_sides_and_not_its_compute_option() {
+    let mut scope = scope([3, 1], [1.0, 0.0], 8, false);
+    let construction = stored(&mut scope);
+    construction.set_distribution(None);
+    let frames = component_instances([0.0, 0.5, 1.0])
+        .frames()
+        .copied()
+        .collect();
+    construction
+        .try_set_instances(Some(DesignRectangularPatternInstances::Bodies(frames)))
+        .unwrap();
+    let stated = document(scope).stated();
+    let FeatureOperation::Pattern(pattern) = &stated.operation else {
+        panic!("typed pattern");
+    };
+    let PatternLayout::Linear(layout) = &pattern.layout else {
+        panic!("linear layout");
+    };
+    assert_eq!(layout.first.run.sides, Some(RunSides::One));
+    assert!(!stated.lost("the sides of the runs"));
+    assert!(stated.marked && stated.lost("the Compute option"));
+    assert!(pattern.native_options.is_empty());
+    assert!(pattern.source_settings.is_empty());
 }
 
 #[test]
@@ -704,7 +738,7 @@ fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
             .occurrences(&["seed", "a", "b"])
             .stated();
         assert!(!stated.marked && !stated.lost("a direction"));
-        let FeatureOperation::ComponentPattern(pattern) = stated.operation else {
+        let FeatureOperation::ComponentPattern(ref pattern) = stated.operation else {
             panic!("component pattern");
         };
         let [seed] = picks(&pattern.seeds) else {
@@ -914,6 +948,32 @@ fn the_assumed_sense_of_travel_is_charged_where_it_exchanges_the_copies() {
         assert_eq!(alternate, symmetric && charged, "{label}");
     }
     assert!(!stated(4, 360.0, false, &[2, 3, 4], false).noted(code));
+}
+
+#[test]
+fn a_rectangular_body_group_that_names_a_scope_seeds_the_feature_unless_its_kind_is_bodies() {
+    for (kind, features) in [(0, true), (1, true), (2, false)] {
+        let mut pattern = scope([3, 1], [1.0, 0.0], 8, false);
+        let construction = stored(&mut pattern);
+        let mut distribution = construction.distribution().unwrap().clone();
+        distribution.seed_kind.value = kind;
+        construction.set_distribution(Some(distribution));
+        let mut seed = scope_at(DesignFeatureKind::Extrude, 40);
+        seed.try_edit(|draft| draft.history_state_id = Some(3))
+            .unwrap();
+        let stated = Document::new([pattern, seed])
+            .groups([group(0, 100, &[101], DesignOperandRole::BODIES_B)])
+            .entities([entity(101, 40, None)])
+            .stated();
+        let FeatureOperation::Pattern(pattern) = stated.operation else {
+            panic!("typed pattern");
+        };
+        assert_eq!(
+            matches!(pattern.seeds, PatternSeeds::Features { .. }),
+            features,
+            "{kind}"
+        );
+    }
 }
 
 #[test]

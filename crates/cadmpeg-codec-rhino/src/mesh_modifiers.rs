@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! XML-backed mesh modifier userdata attached to object attributes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
 use crate::class_wrapper::{
@@ -222,6 +223,27 @@ pub(crate) fn parse_attribute_userdata(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Option<MeshModifiers>, FramingError> {
+    for (class, item, label) in [
+        (DISPLACEMENT_CLASS, DISPLACEMENT_ITEM, "displacement"),
+        (EDGE_SOFTENING_CLASS, EDGE_SOFTENING_ITEM, "edge-softening"),
+        (THICKENING_CLASS, THICKENING_ITEM, "thickening"),
+        (CURVE_PIPING_CLASS, CURVE_PIPING_ITEM, "curve-piping"),
+        (SHUT_LINING_CLASS, SHUT_LINING_ITEM, "shut-lining"),
+    ] {
+        if let Some(note) = crate::class_wrapper::repeated_userdata_item(
+            descriptors,
+            class,
+            item,
+            UserdataSource::Stated(MESH_MODIFIER_PLUGIN),
+            format_args!("mesh modifier {label}"),
+            "first serialized record wins",
+        ) {
+            warnings.push_coded(
+                crate::loss::RhinoLossCode::DuplicateRecordResolved,
+                note.message,
+            );
+        }
+    }
     let displacement = parse_modifier(
         ctx,
         bytes,
@@ -335,7 +357,10 @@ fn parse_xml_userdata(
     let xml = match xml_version {
         1 => {
             let bytes = settings::utf16_payload(&mut reader)?;
-            cadmpeg_core::decode::utf16le_text(bytes, bytes.len() / 2, false).map_err(|error| {
+            let code_units = bytes.len().checked_div(2).ok_or_else(|| {
+                FramingError::structural(reader.position(), "invalid UTF-16 byte length")
+            })?;
+            cadmpeg_core::decode::utf16le_text(bytes, code_units, false).map_err(|error| {
                 if crate::loss::PartError::is_limit(&error) {
                     error.into()
                 } else {
@@ -1302,6 +1327,24 @@ mod tests {
         )
         .is_none());
         assert!(ignored_warnings.is_empty());
+
+        let mut dup_warnings = Diagnostics::new();
+        let valid_disp = v2_payload("<xml><new-displacement-object-data /></xml>");
+        let _ = parse_attribute_userdata(
+            &valid_disp,
+            &[
+                descriptor(&valid_disp, Some(MESH_MODIFIER_PLUGIN)),
+                descriptor(&valid_disp, Some(MESH_MODIFIER_PLUGIN)),
+            ],
+            ArchiveVersion::V6,
+            &mut dup_warnings,
+        );
+        assert!(
+            dup_warnings.iter().any(|warning| {
+                warning.code == Some(crate::loss::RhinoLossCode::DuplicateRecordResolved)
+            }),
+            "expected DuplicateRecordResolved for repeated displacement modifier: {dup_warnings:?}"
+        );
 
         let malformed_edge = v2_payload("<xml><edge-softening-object-data>");
         let mut edge_warnings = Diagnostics::new();

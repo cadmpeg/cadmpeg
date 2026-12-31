@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The design operation of one Part Studio feature (§6).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -51,8 +53,6 @@ mod split;
 mod surface;
 
 use picks::selection;
-
-const FULL_TURN_TOLERANCE_RAD: f64 = 1e-12;
 
 pub(super) struct Context<'c, 'a> {
     pub(super) sources: &'c super::Sources<'a>,
@@ -400,14 +400,13 @@ fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusa
         Cause::Parameters | Cause::Parameter(_) | Cause::Absent
     ) {
         OnshapeLossCode::DesignOperationUnresolved
-    } else if source.kind() == Some("hole") && refusal.reason.starts_with("versioned hole row ") {
+    } else if refusal.cause == Cause::HoleVersion {
         OnshapeLossCode::HoleVersionUnsupported
     } else if source.kind() == Some("cPlane") {
         OnshapeLossCode::PlaneNotSupported
     } else if source.kind() == Some("loft") {
         OnshapeLossCode::LoftNotSupported
-    } else if matches!(refusal.cause, Cause::Form) && refusal.reason.starts_with("centered pattern")
-    {
+    } else if refusal.cause == Cause::CenteredPattern {
         OnshapeLossCode::PatternCenteredUnresolved
     } else if matches!(source.kind(), Some("linearPattern" | "circularPattern")) {
         OnshapeLossCode::PatternNotSupported
@@ -443,6 +442,37 @@ fn applied(source: &Source<'_>, op: Option<BooleanOp>) -> Reading<Boolean> {
     })
 }
 
+pub(super) fn unread_targets(
+    source: &Source<'_>,
+    key: &'static str,
+    parameter: &serde_json::Value,
+) -> Targets {
+    source.usage.remark(key, picks::UNREADABLE);
+    let native = parameter
+        .get("queries")
+        .and_then(serde_json::Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    row.get("queryString")
+                        .and_then(serde_json::Value::as_str)
+                        .filter(|text| !text.is_empty())
+                        .map(str::to_owned)
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|texts| !texts.is_empty())
+        .or_else(|| parameter.get("queries").map(|raw| vec![raw.to_string()]))
+        .and_then(|texts| texts.try_into().ok());
+    Targets::Selected(cadmpeg_ir::design::selection::Selection {
+        native,
+        ..cadmpeg_ir::design::selection::Selection::new(
+            Anchor::Input,
+            cadmpeg_ir::design::selection::Picks::Unread,
+        )
+    })
+}
+
 fn targets(source: &Source<'_>, default: &'static str, key: &'static str) -> Reading<Targets> {
     if source.flag(default)? || features::parameter(source.record, default).is_err() {
         source.usage.account(&[key]);
@@ -453,8 +483,7 @@ fn targets(source: &Source<'_>, default: &'static str, key: &'static str) -> Rea
     };
     let ids = picks::references(source, key)?;
     if ids.is_empty() && crate::reader::query::has_unresolved_ids(parameter) {
-        source.usage.remark(key, picks::UNREADABLE);
-        return Ok(Targets::unread(Anchor::Input));
+        return Ok(unread_targets(source, key, parameter));
     }
     Ok(Targets::Selected(picks::native_ids(
         &ids,
@@ -643,11 +672,7 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
     let end = match bound {
         Some("BLIND" | "SYMMETRIC") => Limit::Amount(distance(
             "depth",
-            if symmetric {
-                "TotalDistance"
-            } else {
-                "AlongDistance"
-            },
+            features::extrude_depth_role(symmetric),
             false,
         )?),
         Some("THROUGH_ALL") => Limit::ThroughAll,
@@ -906,16 +931,11 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
     let angle =
         |key, role, reverse| signed_angle(source, key, source.owned_parameter(role), reverse);
     let revolve_type = source.peek_tag("revolveType");
-    let full = revolve_type == Some("FULL") || source.flag("fullRevolve")?;
     let end_bound = source.peek_tag("endBound");
-    let blind = revolve_type == Some("ONE_DIRECTION")
-        || end_bound == Some("BLIND")
-        || end_bound.is_none() && features::parameter(source.record, "fullRevolve").is_ok();
-    if !full
-        && source
-            .quantity_value("angle", Some)
-            .is_ok_and(|angle| angle < 0.0)
-    {
+    let extent = features::revolve_extent(source.record)?;
+    let full = matches!(extent, features::RevolveExtent::Full);
+    if !full && source.revolve_angle.is_some_and(|angle| angle < 0.0) {
+        source.usage.account(&["angle"]);
         return Err(features::negative_angle());
     }
     source.usage.ignore_false(&[
@@ -935,24 +955,20 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             source.usage.account(&["revolveType"]);
         }
         Limit::ThroughAll
-    } else if blind {
+    } else {
         if revolve_type == Some("ONE_DIRECTION") {
             source.usage.account(&["revolveType"]);
         }
         if end_bound == Some("BLIND") {
             source.usage.account(&["endBound"]);
         }
-        source.usage.account(&["oppositeDirection"]);
-        let amount = angle("angle", "AlongAngle", reverse)?;
-        if matches!(amount, Dimension::Literal(angle) if
-            (angle.get().abs() - std::f64::consts::TAU).abs() <= FULL_TURN_TOLERANCE_RAD)
-        {
+        source.usage.account(&["fullRevolve", "oppositeDirection"]);
+        if source.revolve_angle.is_some_and(features::is_full_turn) {
+            source.usage.account(&["angle"]);
             Limit::ThroughAll
         } else {
-            Limit::Amount(amount)
+            Limit::Amount(angle("angle", "AlongAngle", reverse)?)
         }
-    } else {
-        return Err("endBound does not name a full or blind revolve".into());
     };
     let span = match end {
         Limit::Amount(total) if source.flag("symmetric")? => {
@@ -968,11 +984,7 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             // `angleBack` runs forward to the start, so a start behind the end
             // is one turn less against the direction.
             let back = source.quantity_value("angleBack", Some);
-            let behind = back.is_ok_and(|back| {
-                source
-                    .quantity_value("angle", Some)
-                    .is_ok_and(|end| back >= end)
-            });
+            let behind = back.is_ok_and(|back| source.revolve_angle.is_some_and(|end| back >= end));
             let start = if behind {
                 Dimension::Literal(source.quantity_value("angleBack", |back| {
                     let against = std::f64::consts::TAU - back;
@@ -1450,12 +1462,12 @@ fn loft(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperat
         sections.push(Section {
             condition: if index == 0 {
                 loft_condition(source, "startCondition", "startMagnitude", "StartMagnitude")?
-            } else if index + 1 == items.len() {
+            } else if index.checked_add(1) == Some(items.len()) {
                 loft_condition(source, "endCondition", "endMagnitude", "EndMagnitude")?
             } else {
                 None
             },
-            ..Section::new(SectionForm::Profile(selection))
+            ..Section::of(selection)
         });
     }
     if let Some(error) = first_error {

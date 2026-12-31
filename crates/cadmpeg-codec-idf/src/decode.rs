@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! IDF container inspection and document decode into [`cadmpeg_ir::CadIr`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
@@ -83,6 +85,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         attributes.insert(
             cadmpeg_core::nonblank_const!("idf.lowered_occurrence_count"),
             ir.model.occurrences.len().to_string(),
+        );
+        attributes.insert(
+            cadmpeg_core::nonblank_const!("idf.lowered_body_count"),
+            ir.geometry.bodies.len().to_string(),
         );
         emitted
     };

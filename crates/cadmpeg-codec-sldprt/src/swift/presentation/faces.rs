@@ -10,7 +10,7 @@ use crate::layout::identity_reference_header as header;
 use crate::sole::sole;
 use crate::word::{is_class_token, CLASS_TAG_BIT};
 
-const IDENTITY_CLASS_SUFFIX: &str = "IdRep_c";
+use crate::resolved_features::hops;
 const FEATURE_RECORD_CLASS: &str = "moFR_c";
 const DOCUMENT_CLASS: &str = "moExtObject_c";
 const STRING_HANDLE_CLASS: &str = "moCStringHandle_c";
@@ -21,8 +21,6 @@ const REFERENCE_CLASSES: [&str; 4] = [
     "moLoopRef_c",
     "moSilhEdgeRef_c",
 ];
-// resource-cap: MAX_REFERENCE_HOPS = 1
-const MAX_REFERENCE_HOPS: u32 = 64;
 const DOCUMENT_FORM: u16 = 2;
 const DOCUMENT_STRINGS: usize = 3;
 const DOCUMENT_BYTES_BEFORE_CONFIGURATION: [usize; 2] = [17, 18];
@@ -74,22 +72,6 @@ struct DocumentReading {
     strings: Option<usize>,
 }
 
-fn own_words(class: &str) -> Option<usize> {
-    Some(match class {
-        "moSimpleSurfIdRep_c"
-        | "moFromSktEntSurfIdRep_c"
-        | "moFilletSurfIdRep_c"
-        | "moThinOffsetSurfIdRep_c" => 1,
-        "moEndFaceSurfIdRep_c"
-        | "moThinClosingSurfIdRep_c"
-        | "moUnBendSurfIdRep_c"
-        | "moBendEndSurfIdRep_c"
-        | "moWzdHoleSurfIdRep_c" => 2,
-        "moFromSktEnt3IntSurfIdRep_c" | "moEndFace3IntSurfIdRep_c" => 3,
-        _ => return None,
-    })
-}
-
 pub(super) fn identity_references(archive: &[u8]) -> Vec<IdentityReference> {
     let headers = headers(archive);
     let Some(reader) = Reader::new(archive, &headers) else {
@@ -134,7 +116,7 @@ fn headers(archive: &[u8]) -> Vec<usize> {
                     == Some(header::ZERO_TAIL_VALUE)
                 && field(header::HOP_COUNT)
                     .and_then(|at| View::u32_le_at(archive, at))
-                    .is_some_and(|count| (1..=MAX_REFERENCE_HOPS).contains(&count))
+                    .is_some_and(|count| (1..=crate::word::REFERENCE_HOP_LIMIT).contains(&count))
         })
         .collect()
 }
@@ -142,7 +124,7 @@ fn headers(archive: &[u8]) -> Vec<usize> {
 fn body_at(declared: Option<Declaration<'_>>, offset: usize) -> Option<usize> {
     declared
         .filter(|declared| declared.offset == offset)
-        .map(|declared| declared.body())
+        .and_then(|declared| declared.body())
 }
 
 struct Reader<'a> {
@@ -248,7 +230,7 @@ impl<'a> Reader<'a> {
     fn identity_classes(&self) -> impl Iterator<Item = &Declaration<'a>> {
         self.declarations
             .iter()
-            .filter(|declared| declared.name.ends_with(IDENTITY_CLASS_SUFFIX))
+            .filter(|declared| crate::word::is_id_rep_class(declared.name))
     }
 
     fn face_reference_tags(&self, headers: &[usize]) -> BTreeSet<u16> {
@@ -311,7 +293,7 @@ impl<'a> Reader<'a> {
     fn declared_reference(&self, header: usize) -> Option<&'a str> {
         let at = self
             .declarations
-            .binary_search_by_key(&header, Declaration::body)
+            .binary_search_by_key(&Some(header), Declaration::body)
             .ok()?;
         self.declarations
             .get(at)
@@ -338,12 +320,12 @@ impl<'a> Reader<'a> {
         let (class, body) = match self.u16_at(entry)? {
             u16::MAX => {
                 let declared = declaration_at(self.archive, entry)?;
-                (declared.name, declared.body())
+                (declared.name, declared.body()?)
             }
             tag if Self::is_tag(tag) => (*self.hop_classes.get(&tag)?, entry.checked_add(2)?),
             _ => return None,
         };
-        let words = own_words(class)?;
+        let words = hops::own_words(class)?;
         if self.u16_at(body)? != 0 {
             return None;
         }
@@ -406,7 +388,7 @@ impl<'a> Reader<'a> {
         match self.u16_at(offset) {
             Some(0) => true,
             Some(u16::MAX) => declaration_at(self.archive, offset)
-                .is_some_and(|declared| declared.name.ends_with(IDENTITY_CLASS_SUFFIX)),
+                .is_some_and(|declared| crate::word::is_id_rep_class(declared.name)),
             Some(value) if value & CLASS_TAG_BIT == 0 => true,
             Some(_) => self.hop_tag_at(offset).is_some(),
             None => false,

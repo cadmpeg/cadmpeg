@@ -1,32 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sweeps, lofts and ribs.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::surface::{ImplicitSection, ImplicitSweep};
 use cadmpeg_ir::design::ops::swept::{
-    Guide, Loft, LoftShape, Rib, Section, SectionForm, SectionShape, SpineLimits, Sweep,
+    Guide, Loft, LoftShape, Rib, RibGrowth, Section, SectionShape, SpineLimits, Sweep,
     SweepControls, SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, ProfileRef, SolidOutput, Targets, Thickness, ThinWall, WallSide,
+    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, Targets, Thickness,
+    ThinWall, WallSide,
 };
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Picked, Picks, Selection,
 };
 use cadmpeg_ir::ids::Identity;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector3, UnitVector3};
 
 use super::super::profile_check::{Difference, Unchecked};
 use super::super::swept::{profile, Contours};
 use super::picks::{named, text};
-use super::sizes::LENGTH;
+use super::sizes::{ANGLE, LENGTH};
 use super::{sketch_chain, Out, Reader};
-use crate::carchive::reader::WalkedSweepCurve;
+use crate::axis_tail::AxisTail;
+use crate::carchive::reader::{MemberPart, WalkedEntity, WalkedSweepCurve};
+use crate::carchive::surface_words::SurfaceWords;
 use crate::classification::FeatureClass;
+use crate::design_read::SweepPath;
 use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
 use crate::records;
@@ -36,6 +47,13 @@ use crate::resolved_features::lofts::MIN_SECTIONS;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
+
+/// The flag of a rib that grows along the normal of its sketch.
+const RIB_NORMAL: u32 = 0x1;
+/// The flag of a rib whose wall lies on both sides alike.
+const RIB_BOTH_SIDES: u32 = 0x2;
+/// The flag of a rib that grows to the other side of its curves.
+const RIB_FLIPPED: u32 = 0x10;
 
 pub(super) enum SourceBoolean {
     NewBody,
@@ -325,7 +343,7 @@ impl Reader<'_> {
             .then(|| Self::picked(PickTarget::FeatureResult(feature.clone())))
     }
 
-    fn sketch_path(&mut self, record: &str) -> Option<OrderedSelection> {
+    fn sketch_path(&mut self, record: &str, section: &SweepSection) -> Option<OrderedSelection> {
         let sketch = self.sketch_of(record)?;
         let (entities, curves): (Vec<_>, Vec<_>) = self
             .context
@@ -339,7 +357,17 @@ impl Reader<'_> {
             })
             .unzip();
         let curves = curves.into_iter().collect::<Option<Vec<_>>>()?;
-        let (order, along) = sketch_chain::order(&curves)?;
+        let read = sketch_chain::order(&curves);
+        let (order, along) = read.or_else(|| {
+            let copied = entities
+                .iter()
+                .map(|entity| self.context.pieces.contains(&entity.id));
+            let on_section = self.on_section(&sketch, section)?;
+            let copied = copied.collect::<Vec<_>>();
+            let read = sketch_chain::of_copies(&curves, &copied, on_section)?;
+            self.out.piece_paths.push(self.feature.id.clone());
+            Some(read)
+        })?;
         if !along {
             self.out.sweep_paths.push(self.feature.id.clone());
         }
@@ -352,6 +380,35 @@ impl Reader<'_> {
 }
 
 impl Reader<'_> {
+    /// Whether a point of the sketch `path` lies on the plane of the sketch of `section`.
+    fn on_section(
+        &self,
+        path: &SketchId,
+        section: &SweepSection,
+    ) -> Option<impl Fn(FinitePoint2) -> bool> {
+        let SweepSection::Profile(profile) = section else {
+            return None;
+        };
+        let Picks::Named(picks) = &profile.picks else {
+            return None;
+        };
+        let [pick] = picks.as_slice() else {
+            return None;
+        };
+        let PickTarget::Sketch(section) = &pick.target else {
+            return None;
+        };
+        let frame = |sketch: &SketchId| self.context.stored.get(sketch)?.frame;
+        let (origin, normal, u_axis) = frame(path)?;
+        let plane = FrameValue::from_normal_and_u_axis(origin, normal, u_axis)?;
+        let (on, across, _) = frame(section)?;
+        let across = UnitVector3::normalized_nonzero(across)?;
+        Some(move |end: FinitePoint2| {
+            let apart = plane.model_point(end.get()).vector_from(on.get());
+            apart.dot(*across.as_raw()).abs() <= EPS_PATH_END_MM
+        })
+    }
+
     fn section_diameter(&mut self, diameter_mm: f64) -> Option<Dimension<PositiveLength>> {
         let holds = self
             .value("D3", &LENGTH, PositiveLength::new)
@@ -366,6 +423,32 @@ impl Reader<'_> {
 }
 
 const EPS_SECTION_DIAMETER_MM: f64 = 1.0e-6;
+/// How far from the plane of a section the end of its path can lie.
+const EPS_PATH_END_MM: f64 = 1.0e-6;
+
+/// The path of a sweep along edges of the model: the second of the two groups of its object. The
+/// first one is the section.
+fn edge_path(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
+    let groups = reader.context.read.walked_groups(reader.record);
+    let [_, path] = groups[..] else {
+        return None;
+    };
+    if path.is_empty() || !path.iter().all(WalkedEntity::is_edge) {
+        return None;
+    }
+    let edges = named(path.iter().map(|edge| reader.entity(edge)))?;
+    Some(reader.selection(edges))
+}
+
+/// Whether `path` has picks, each with a name in the design.
+fn names_its_curves(path: &OrderedSelection) -> bool {
+    let Picks::Named(picks) = &path.picks else {
+        return false;
+    };
+    let picks = picks.as_slice();
+    let native = |pick: &Picked| matches!(pick.target, PickTarget::Native { .. });
+    !picks.is_empty() && !picks.iter().any(native)
+}
 
 pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     let context = reader.context;
@@ -437,54 +520,52 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         }
     };
     let path_record = path;
-    let path = path.and_then(|path| {
-        use crate::design_read::SweepPath;
-        match context.sweep_paths.get(&reader.record.id) {
-            Some(SweepPath::Planar(ids)) => {
-                let picks = ids.iter().map(|id| {
-                    let id = context
-                        .merged
-                        .iter()
-                        .find(|(dropped, _)| dropped.id == *id)
-                        .map_or(id, |(_, kept)| kept);
-                    context
-                        .entities
-                        .iter()
-                        .any(|entity| entity.id == *id)
-                        .then(|| Picked::new(PickTarget::SketchEntity(id.clone())))
-                });
-                Some(named(picks).map(|picks| reader.selection(picks)))
-            }
-            Some(SweepPath::Spatial(ids)) => {
-                let picks = ids.iter().map(|id| {
-                    context
-                        .spatial
-                        .iter()
-                        .flat_map(|sketch| &sketch.entities)
-                        .any(|entity| entity.id == *id)
-                        .then(|| Picked::new(PickTarget::SpatialSketchEntity(id.clone())))
-                });
-                Some(named(picks).map(|picks| reader.selection(picks)))
-            }
-            Some(SweepPath::Unread) => Some(None),
-            Some(SweepPath::Direct) => reader.chain(path).map(Some),
-            None if stored.is_some()
-                && (reader.sketch_of(path).is_some()
-                    || context.spatial.iter().any(|sketch| {
-                        context.features.get(path) == Some(&sketch.sketch.owner)
-                    })) =>
-            {
-                Some(None)
-            }
-            None => reader.chain(path).map(Some),
+    let path = path.and_then(|path| match context.sweep_paths.get(&reader.record.id) {
+        Some(SweepPath::Planar(ids)) => {
+            let picks = ids.iter().map(|id| {
+                let id = context
+                    .merged
+                    .iter()
+                    .find(|(dropped, _)| dropped.id == *id)
+                    .map_or(id, |(_, kept)| kept);
+                context
+                    .entities
+                    .iter()
+                    .any(|entity| entity.id == *id)
+                    .then(|| Picked::new(PickTarget::SketchEntity(id.clone())))
+            });
+            Some(named(picks).map(|picks| reader.selection(picks)))
         }
+        Some(SweepPath::Spatial(ids)) => {
+            let picks = ids.iter().map(|id| {
+                context
+                    .spatial
+                    .iter()
+                    .flat_map(|sketch| &sketch.entities)
+                    .any(|entity| entity.id == *id)
+                    .then(|| Picked::new(PickTarget::SpatialSketchEntity(id.clone())))
+            });
+            Some(named(picks).map(|picks| reader.selection(picks)))
+        }
+        Some(SweepPath::Unread | SweepPath::Retained(_)) => Some(None),
+        Some(SweepPath::Direct) => reader.chain(path).map(Some),
+        None if stored.is_some()
+            && (reader.sketch_of(path).is_some()
+                || context
+                    .spatial
+                    .iter()
+                    .any(|sketch| context.features.get(path) == Some(&sketch.sketch.owner))) =>
+        {
+            Some(None)
+        }
+        None => reader.chain(path).map(Some),
     });
     let unsettled = walked_path.filter(|_| !matches!(path, Some(Some(_))));
     let curve = unsettled
         .filter(|record| makes_curve(record))
         .and_then(|record| reader.chain(&record.id))
         .or_else(|| reader.stated_chain(unsettled?))
-        .or_else(|| reader.sketch_path(&unsettled?.id))
+        .or_else(|| reader.sketch_path(&unsettled?.id, &section))
         .or_else(|| reader.spatial_path(unsettled?));
     let path_mismatch = walked_path
         .zip(path_record)
@@ -512,7 +593,14 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
                 Some(reader.selection(picks))
             }),
     }
+    .or_else(|| edge_path(&mut reader))
     .unwrap_or_else(|| reader.unread_picks("the path of a sweep"));
+    if let Some(SweepPath::Retained(clause)) = context.sweep_paths.get(&reader.record.id) {
+        if !names_its_curves(&path) {
+            let retained = (reader.feature.id.clone(), clause.clone());
+            reader.out.retained_paths.push(retained);
+        }
+    }
     let helix = if path_mismatch {
         None
     } else {
@@ -583,18 +671,162 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     )))
 }
 
+/// How far apart, in metres, the ends of two segments that meet can lie.
+const EPS_SEGMENT_END: f64 = 1.0e-6;
+
+/// Whether `lines` form one connected chain, in any order: at most two of them meet at a point.
+fn one_chain(lines: &[AxisTail]) -> bool {
+    let ends = lines.iter().map(|line| {
+        let [start, along] = [line.point, line.direction];
+        let end = [0, 1, 2].map(|axis| start[axis] + line.length * along[axis]);
+        [start, end]
+    });
+    let ends = ends.collect::<Vec<_>>();
+    let meet = |one: &[f64; 3], other: &[f64; 3]| {
+        let apart = one
+            .iter()
+            .zip(other)
+            .map(|(one, other)| (one - other).powi(2));
+        apart.sum::<f64>().sqrt() <= EPS_SEGMENT_END
+    };
+    let branched = ends.iter().flatten().any(|end| {
+        let here = ends.iter().flatten().filter(|other| meet(end, other));
+        here.count() > 2
+    });
+    let mut reached = vec![0];
+    let mut next = 0_usize;
+    while let Some(&from) = reached.get(next) {
+        let Some(after) = next.checked_add(1_usize) else {
+            break;
+        };
+        next = after;
+        for (place, line) in ends.iter().enumerate() {
+            let near = || {
+                line.iter()
+                    .any(|end| ends[from].iter().any(|own| meet(own, end)))
+            };
+            if !reached.contains(&place) && near() {
+                reached.push(place);
+            }
+        }
+    }
+    !branched && reached.len() >= ends.len()
+}
+
+/// A structural member: the section of the profile sketch along each segment, a line of a path
+/// sketch. CADIR has no form for the placement of the profile, the treatment of a corner and a
+/// trim, so these are native options.
 pub(super) fn member(mut reader: Reader<'_>) -> FeatureOperation {
-    let section = SweepSection::Profile(reader.unread_picks("the profile of a structural member"));
-    let path = reader.unread_picks("the path segments of a structural member");
-    reader
-        .unread("the profile placement, the trims and the merged segments of a structural member");
-    FeatureOperation::Sweep(Box::new(Sweep::new(
-        section,
-        path,
-        SweepControls::new(),
-        SpineLimits::new(),
-        reader.swept(false),
-    )))
+    let parts = reader.context.read.member_parts(reader.record);
+    let mut native_options = reader
+        .kept_dimensions()
+        .into_iter()
+        .collect::<NativeOptions>();
+    let mut keep = |name: &str, values: Option<Vec<NativeOption>>| {
+        let key = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name);
+        let values = values.filter(|values| !values.is_empty());
+        native_options.extend(key.zip(values.map(NativeOption::List)));
+    };
+    let mut path = Vec::new();
+    let mut lines = Vec::new();
+    let (mut segments, mut placements, mut trims) = (Vec::new(), Vec::new(), Vec::new());
+    for (_, part) in parts {
+        match part {
+            MemberPart::Segment(segment) => {
+                lines.extend(segment.as_ref().map(|(line, _)| line.held));
+                path.push(
+                    segment
+                        .as_ref()
+                        .and_then(|(line, _)| reader.sketch_line(line)),
+                );
+                segments.push(segment.as_ref().map(|(_, words)| {
+                    let words = words.map(|word| Dimension::Literal(i64::from(word)));
+                    NativeOption::List(words.map(NativeOption::Integer).to_vec())
+                }));
+            }
+            MemberPart::Alignment(stated) => {
+                let lines = stated.iter().map(|line| reader.sketch_line(line));
+                let picks = named(lines).filter(|_| !stated.is_empty());
+                let picks = picks.map(|picks| reader.selection(picks));
+                placements.push(picks.map(NativeOption::OrderedSelection));
+            }
+            MemberPart::Trim(trim) => {
+                let trim = trim.as_ref().and_then(|([x, y, z], after, by)| {
+                    let point = FiniteVector3::new(Vector3::new(*x, *y, *z))?;
+                    let after = Dimension::Literal(FiniteReal::new(*after)?);
+                    let by = named(std::iter::once(reader.sketch_line(by.as_ref()?)))?;
+                    Some((point, after, by))
+                });
+                trims.push(trim.map(|(point, after, by)| {
+                    NativeOption::List(vec![
+                        NativeOption::Vector(point),
+                        NativeOption::Real(after),
+                        NativeOption::OrderedSelection(reader.selection(by)),
+                    ])
+                }));
+            }
+        }
+    }
+    for (name, unread, values) in [
+        (
+            "segment_words",
+            "the words of the segments of a structural member",
+            segments,
+        ),
+        (
+            "profile_placement",
+            "the profile placement of a structural member",
+            placements,
+        ),
+        ("trims", "the trims of a structural member", trims),
+    ] {
+        let values = values.into_iter().collect::<Option<Vec<_>>>();
+        if values.is_none() {
+            reader.unread(unread);
+        }
+        keep(name, values);
+    }
+    let segments = !path.is_empty();
+    let path = named(path.into_iter()).filter(|_| segments);
+    let path = match path {
+        Some(picks) => reader.selection(picks),
+        None => reader.unread_picks("the path segments of a structural member"),
+    };
+    let children = reader.context.read.children(reader.record);
+    let section = match children.as_slice() {
+        [profile] => reader.sketch(&profile.id),
+        _ => None,
+    };
+    let section = match section {
+        Some(section) => section,
+        None => reader.unread_picks("the profile of a structural member"),
+    };
+    reader.out.members.push(reader.feature.id.clone());
+    let output = SolidOutput {
+        body: Some(BodyForm::Solid),
+        boolean: Some(Boolean::NewBody),
+        ..SolidOutput::new()
+    };
+    if !one_chain(&lines) {
+        let profile = cadmpeg_ir::codec_name!("sldprt:profile");
+        native_options.insert(profile, NativeOption::OrderedSelection(section));
+        let name = cadmpeg_core::nonblank_literal!("sldprt:structural_member");
+        return FeatureOperation::ImplicitSweep(Box::new(ImplicitSweep {
+            spine: Some(path),
+            native_options,
+            ..ImplicitSweep::new(ImplicitSection::Native(name), SpineLimits::new(), output)
+        }));
+    }
+    FeatureOperation::Sweep(Box::new(Sweep {
+        native_options,
+        ..Sweep::new(
+            SweepSection::Profile(section),
+            path,
+            SweepControls::new(),
+            SpineLimits::new(),
+            output,
+        )
+    }))
 }
 
 #[derive(Default)]
@@ -639,10 +871,6 @@ impl LoftLosses {
     }
 }
 
-fn section(profile: ProfileRef) -> Section {
-    Section::new(SectionForm::Profile(profile))
-}
-
 fn names_a_sketch<O: MemberOrder>(path: &Selection<O>) -> bool {
     let Picks::Named(picks) = &path.picks else {
         return false;
@@ -671,15 +899,15 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
     }
     let mut sections = Vec::with_capacity(records.len());
     let mut unread = Vec::new();
-    for (index, record) in records.iter().enumerate() {
+    for (section_number, record) in (1_usize..).zip(records) {
         let profile = match record {
             Ok(record) => reader
                 .sketch(record)
                 .ok_or_else(|| format!("section record {record} names no sketch of the design")),
             Err(reason) => Err(reason.clone()),
         };
-        sections.push(section(profile.unwrap_or_else(|reason| {
-            unread.push(format!("section {}: {reason}", index + 1));
+        sections.push(Section::of(profile.unwrap_or_else(|reason| {
+            unread.push(format!("section {section_number}: {reason}"));
             reader.unread_picks("the sections of a loft")
         })));
     }
@@ -775,7 +1003,7 @@ fn walked_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
     }
     let sections = sections.into_iter().map(|picks| {
         let picks = named(picks.into_iter().map(Some))?;
-        Some(section(reader.selection(picks)))
+        Some(Section::of(reader.selection(picks)))
     });
     let sections = sections.collect::<Option<Vec<_>>>()?;
     note_order(reader, &sections);
@@ -797,7 +1025,7 @@ fn walked_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
 pub(super) fn loft(mut reader: Reader<'_>) -> FeatureOperation {
     let read = walked_loft(&mut reader).or_else(|| stored_loft(&mut reader));
     let (sections, guides) = read.unwrap_or_else(|| {
-        let unread = section(reader.unread_picks("the sections of a loft"));
+        let unread = Section::of(reader.unread_picks("the sections of a loft"));
         (vec![unread.clone(), unread], Vec::new())
     });
     if reader.record.input_class.as_deref() == Some("moNetBlend_c") {
@@ -815,7 +1043,34 @@ pub(super) fn rib(mut reader: Reader<'_>) -> FeatureOperation {
     let profile = reader
         .profile_sketch()
         .map(|sketch| Reader::picked(PickTarget::Sketch(sketch)));
-    reader.unread("the side, the direction and the extent of a rib");
+    let words = match reader.context.read.surface_words(reader.record) {
+        Some(SurfaceWords::Rib { flags }) => {
+            reader.out.rib_words.push(reader.feature.id.clone());
+            Some(flags)
+        }
+        _ => {
+            reader.unread("the side and the direction of a rib");
+            None
+        }
+    };
+    let stated = |bit: u32| words.map(|words| words & bit != 0);
+    let value = reader.size(&LENGTH, PositiveLength::new, "the thickness of a rib");
+    let thickness = match stated(RIB_BOTH_SIDES) {
+        Some(true) => value.map(Thickness::Symmetric),
+        side => {
+            if side.is_some() {
+                reader.unread("the side of a rib");
+            }
+            Some(Thickness::OneSide { value, side: None })
+        }
+    };
+    let growth = stated(RIB_NORMAL).map(|normal| {
+        if normal {
+            RibGrowth::Normal
+        } else {
+            RibGrowth::InPlane
+        }
+    });
     let boolean = match source_boolean(reader.record) {
         Some(SourceBoolean::NewBody) => Some(Boolean::NewBody),
         Some(SourceBoolean::Apply(op)) => reader.boolean(Some(&op), true, OWN_BOOLEAN_FIELD),
@@ -831,10 +1086,10 @@ pub(super) fn rib(mut reader: Reader<'_>) -> FeatureOperation {
         }
     };
     FeatureOperation::Rib(Box::new(Rib {
-        thickness: Some(Thickness::OneSide {
-            value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a rib"),
-            side: None,
-        }),
+        thickness,
+        growth,
+        flipped: stated(RIB_FLIPPED).map(Dimension::Literal),
+        draft: reader.named_size("D3", &ANGLE, Angle::new),
         boolean,
         ..Rib::new(profile.unwrap_or_else(|| reader.unread_picks("the sketch of a rib")))
     }))

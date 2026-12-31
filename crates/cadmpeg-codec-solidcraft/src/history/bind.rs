@@ -4,6 +4,8 @@
 //! parameter that the feature owns. A count parameter is an integer only when
 //! a count dimension binds it and no real dimension does.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::Cell;
 use std::collections::BTreeSet;
 
@@ -14,7 +16,7 @@ use serde_json::Value;
 
 use super::expr::{expression_text, Formula, Kind, Scope};
 use super::make;
-use super::RUN_FIELDS;
+use super::{pattern_keys, RUN_FIELDS};
 
 const BIND_TOLERANCE: f64 = 1.0e-9;
 
@@ -189,7 +191,11 @@ pub(super) fn integer_names(scope: &Scope, features: &[Value]) -> BTreeSet<Strin
         match feature.get("type").and_then(Value::as_str) {
             Some("pattern") => {
                 if let Some(pattern) = feature.get("pattern") {
-                    for key in RUN_FIELDS.iter().map(|run| run.count).chain(["count"]) {
+                    for key in RUN_FIELDS
+                        .iter()
+                        .map(|run| run.count)
+                        .chain([pattern_keys::COUNT])
+                    {
                         if let Some(name) = count_name(scope, pattern.get(key)) {
                             counts.insert(name);
                         }
@@ -277,6 +283,12 @@ pub(super) struct BodyNames {
 }
 
 impl BodyNames {
+    /// Reserves body names from implicit `BodyN` allocation without
+    /// registering a maker or blocking explicit `body_names`.
+    pub(super) fn reserve_names(&mut self, names: impl IntoIterator<Item = String>) {
+        self.counter.reserve_names(names);
+    }
+
     /// The selection of the bodies `names` lists, each as the result of the
     /// feature that makes it. It keeps the names as native text where one does
     /// not say one feature with one body.
@@ -287,9 +299,18 @@ impl BodyNames {
         });
         let named = targets.collect::<Option<_>>().and_then(make::named);
         named.or_else(|| {
-            self.unread.set(self.unread.get() + 1);
+            if let Some(next) = self.unread.get().checked_add(1) {
+                self.unread.set(next);
+            }
             make::unread(Value::from(names).to_string())
         })
+    }
+
+    /// Records one unread body selection.
+    pub(super) fn note_unread(&self) {
+        if let Some(next) = self.unread.get().checked_add(1) {
+            self.unread.set(next);
+        }
     }
 
     /// The count of the unread selections since the last call.

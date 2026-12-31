@@ -21,6 +21,8 @@
 //! `Driven` parameter minted for it. Text states its frame, path, or anchor.
 //! An unrepresentable entity states its native kind; a loss names each.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -307,7 +309,10 @@ pub(super) fn hold(
                 }
             }
         }
-        let mut ordered = Vec::with_capacity(members.len() + owners.len());
+        let capacity = members.len().checked_add(owners.len()).ok_or_else(|| {
+            CodecError::malformed("F3D v11 sketch owner timeline length overflows usize")
+        })?;
+        let mut ordered = Vec::with_capacity(capacity);
         for (index, member) in std::mem::take(members).into_iter().enumerate() {
             ordered.extend(before.remove(&index).unwrap_or_default());
             ordered.push(member);
@@ -363,7 +368,7 @@ fn place(
         if listed > state {
             return Some(index);
         }
-        after = Some(index + 1);
+        after = Some(index.checked_add(1)?);
     }
     after
 }
@@ -1044,15 +1049,15 @@ fn record_unresolved_derivation<'d, S: cadmpeg_ir::design::ops::sketch::SketchSp
     entity_id: &str,
     definition: &EntityDefinition<S>,
     is_unresolved: &impl Fn(&Derivation) -> bool,
-    unresolved_by_sketch: &mut BTreeMap<&'d str, (usize, String)>,
+    unresolved_by_sketch: &mut BTreeMap<&'d str, (Option<usize>, String)>,
 ) {
     if let EntityDefinition::Defined { form, .. } = definition {
         if let EntityForm::Derived(derivation) = form.as_ref() {
             if is_unresolved(derivation) {
-                unresolved_by_sketch
+                let entry = unresolved_by_sketch
                     .entry(sketch)
-                    .and_modify(|(count, _)| *count += 1)
-                    .or_insert_with(|| (1, entity_id.to_owned()));
+                    .or_insert_with(|| (Some(0_usize), entity_id.to_owned()));
+                entry.0 = entry.0.and_then(|count| count.checked_add(1));
             }
         }
     }
@@ -1082,7 +1087,7 @@ pub(super) fn restate_derivation_sources(
         } => members.as_slice().iter().any(unresolved_pick),
         Picks::Rule { resolved: None, .. } => true,
     };
-    let mut unresolved_by_sketch: BTreeMap<&str, (usize, String)> = BTreeMap::new();
+    let mut unresolved_by_sketch: BTreeMap<&str, (Option<usize>, String)> = BTreeMap::new();
     for entity in &design.sketch_entities {
         record_unresolved_derivation(
             entity.sketch.as_str(),
@@ -1103,7 +1108,14 @@ pub(super) fn restate_derivation_sources(
     }
     losses.retain(|loss| loss.code != code);
     for (sketch, (count, first)) in unresolved_by_sketch {
-        losses.push(derivation_source_native_note(sketch, count, &first));
+        let note = match count {
+            Some(count) => derivation_source_native_note(sketch, count, &first),
+            None => F3dLossCode::DesignSketchDerivationSourceNative.note(format!(
+                "more than {} derived entities of sketch {sketch}, first {first}, state the selection record of their derivation as a native source; the picked model entities are not resolved",
+                usize::MAX
+            )),
+        };
+        losses.push(note);
     }
 }
 
@@ -1118,14 +1130,21 @@ fn relation(
 ) -> (Statement<Planar>, bool) {
     let kind = &constraint.definition;
     let bind = |parameter: &ParameterId, of: ValueKind, value: f64| {
-        scope
-            .parameters
-            .iter()
-            .any(|candidate| &candidate.id == parameter && candidate.kind == Some(of.clone()))
-            .then_some(())?;
         let ValueKind::Quantity(quantity) = of else {
             return Some(false);
         };
+        scope
+            .parameters
+            .iter()
+            .any(|candidate| {
+                &candidate.id == parameter
+                    && cadmpeg_ir::design::parameter::dimension_binding(
+                        candidate.kind.as_ref(),
+                        quantity,
+                        false,
+                    ) == cadmpeg_ir::design::parameter::DimensionBinding::Parameter
+            })
+            .then_some(())?;
         let stored = scope.records.stored_value(parameter, quantity)?.get();
         if scalar_close(stored, value) {
             Some(false)
@@ -1169,10 +1188,25 @@ fn dimension(
     scope: &Scope<'_>,
     out: &mut Sketches,
 ) -> (bool, Option<ScalarDimension>) {
-    let bound = scope.parameters.iter().any(|candidate| {
-        &candidate.id == parameter && candidate.kind == Some(ValueKind::Quantity(quantity))
-    }) || out.parameters.iter().any(|minted| &minted.id == parameter)
-        || (reference && mint(parameter, quantity, owner, scope, out));
+    let held = scope
+        .parameters
+        .iter()
+        .find(|candidate| &candidate.id == parameter)
+        .map(|candidate| candidate.kind.as_ref())
+        .or_else(|| {
+            out.parameters
+                .iter()
+                .find(|minted| &minted.id == parameter)
+                .map(|minted| minted.kind.as_ref())
+        })
+        .flatten();
+    let bound = match cadmpeg_ir::design::parameter::dimension_binding(held, quantity, reference) {
+        cadmpeg_ir::design::parameter::DimensionBinding::Parameter => true,
+        cadmpeg_ir::design::parameter::DimensionBinding::Mint => {
+            mint(parameter, quantity, owner, scope, out)
+        }
+        cadmpeg_ir::design::parameter::DimensionBinding::Unbound => false,
+    };
     let value = if bound {
         ScalarDimension::bound(parameter.clone(), quantity)
     } else if reference {

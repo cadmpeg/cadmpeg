@@ -47,7 +47,8 @@ pub(super) fn round(
 ) -> Projected {
     edge_dressup(&value.edges, value.radius, holder, stated, |edges, size| {
         FeatureOperation::Fillet(Box::new(Fillet {
-            sets: vec![FilletSet::Edges {
+            native_options,
+            ..Fillet::single_set(FilletSet::Edges {
                 edges,
                 section: FilletSection {
                     size: size.map(FilletSize::Radius),
@@ -55,9 +56,7 @@ pub(super) fn round(
                 },
                 spine: None,
                 hold: [None, None],
-            }],
-            native_options,
-            ..Fillet::new(BlendControls::default())
+            })
         }))
     })
 }
@@ -98,6 +97,9 @@ fn head(form: HoleForm) -> Option<HoleHead> {
 }
 
 fn bottom(value: &operation::Hole) -> Option<HoleBottom> {
+    if value.extent == operation::HoleExtent::ThroughAll {
+        return None;
+    }
     match (value.form, value.flat_bottom) {
         (HoleForm::Drilled { point_angle }, false) => Some(HoleBottom::DrillPoint {
             angle: Some(Dimension::Literal(point_angle)),
@@ -165,7 +167,11 @@ pub(super) fn hole(
                 .and_then(|entry| selections::faces(entry, holder, stated)),
             direction: hole_direction(&value.placements)
                 .map(|direction| selections::unread_construction(Some(direction))),
-            extent: value.depth.and_then(swept::amount).map(Limit::Amount),
+            extent: if value.extent == operation::HoleExtent::ThroughAll {
+                Some(Limit::ThroughAll)
+            } else {
+                value.depth.and_then(swept::amount).map(Limit::Amount)
+            },
             targets: Some(Targets::unread(Anchor::Input)),
             native_options,
             ..Hole::new(

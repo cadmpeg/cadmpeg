@@ -8,14 +8,13 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimits};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::Topology;
-use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::queries::body_reach::BodyIndex;
 use cadmpeg_ir::queries::carrier_use::reach_bodies;
-use cadmpeg_ir::queries::state_view::{CurrentResult, EvaluationResolver};
+use cadmpeg_ir::queries::state_view::{is_usable_root, CurrentResult, EvaluationResolver};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::BodyKind;
 use serde_json::Value;
@@ -126,7 +125,7 @@ fn source_topology<'a>(
                 .current_results_at(scope_record, std::slice::from_ref(&position))
                 .any(|result| match result {
                     CurrentResult::Stated(current) => {
-                        current.status == EvaluationStatus::Current
+                        is_usable_root(&ir.design, scope, configuration, current)
                             && current.poses.is_empty()
                             && bodies.iter().all(|id| current.bodies.contains(id))
                     }
@@ -166,6 +165,7 @@ fn selected_bodies(
             return Err(refuse("stored feature repeats a body"));
         }
     }
+    let child_lists = topology.child_lists();
     for id in ids {
         let body = topology
             .bodies
@@ -177,7 +177,7 @@ fn selected_bodies(
                 "stored body {id} is not a solid or a sheet"
             )));
         }
-        if topology.stated_body_regions(id).count() != 1 {
+        if child_lists.stated_body_regions(id).len() != 1 {
             return Err(refuse(format!(
                 "stored body {id} must own exactly one region"
             )));

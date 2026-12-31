@@ -14,6 +14,8 @@
 //! native loops, units, feature identifiers, and datum planes. [`summarize`]
 //! converts that scan into the codec-neutral container summary.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::container::ContainerRole;
 
 use std::borrow::Cow;
@@ -57,8 +59,9 @@ use crate::reference::{
     self, ReferenceCircle, ReferenceConic, ReferenceEllipse, ReferenceLine, UnreadRow,
 };
 use crate::surface::{
-    self, OutlinePlane, PlaneEnvelopeRecord, PlaneLocalSystem, SurfaceContourRecord,
-    SurfaceParameterRecord, SurfacePrototypeRecord, SurfaceRow, TabulatedCylinderCurveReplay,
+    self, OutlinePlane, PlaneEnvelopeRecord, PlaneLocalSystem, PrototypeFieldRefusal,
+    SurfaceContourRecord, SurfaceParameterRecord, SurfacePrototypeRecord, SurfaceRow,
+    TabulatedCylinderCurveReplay,
 };
 use crate::topology::{
     self, FaceComponent, HalfEdge, HalfEdgeVertexIncidence, Loop, TopologicalVertex,
@@ -201,7 +204,7 @@ impl Section {
     }
 
     pub(crate) fn end(&self) -> usize {
-        self.offset + self.length
+        checked_offset_sum(self.offset, self.length)
     }
 
     pub(crate) fn contains(&self, offset: usize) -> bool {
@@ -289,6 +292,7 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) loop_arrays: LoopArrayScan,
     pub(crate) features: FeatureScan,
     pub(crate) plane_candidates: crate::plane::PlaneCandidateMemo,
+    pub(crate) surface_arrays: crate::surface::SurfaceArrayMemo,
 }
 
 #[derive(Clone)]
@@ -381,8 +385,8 @@ pub(crate) struct SurfaceScan {
     pub(crate) prototype_count: usize,
     pub(crate) prototype_records: Vec<SurfacePrototypeRecord>,
     pub(crate) nonvisible_prototype_records: Vec<SurfacePrototypeRecord>,
-    pub(crate) prototype_field_refusals: Vec<String>,
-    pub(crate) nonvisible_prototype_field_refusals: Vec<String>,
+    pub(crate) prototype_field_refusals: Vec<PrototypeFieldRefusal>,
+    pub(crate) nonvisible_prototype_field_refusals: Vec<PrototypeFieldRefusal>,
     pub(crate) legacy_carriers: Vec<crate::legacy_geometry::LegacySurfaceCarrier>,
     pub(crate) legacy_chart_signs: crate::legacy_geometry::LegacyChartSigns,
 }
@@ -406,6 +410,7 @@ pub(crate) struct PlaneScan {
     pub(crate) positional_frames: Vec<OutlinePlane>,
     pub(crate) cross_section_outlines: Vec<OutlinePlane>,
     pub(crate) datums: Vec<DatumPlaneRecord>,
+    pub(crate) datum_frames: Vec<crate::datum::plane_frames::StoredPlane>,
     pub(crate) datum_cylinders: Vec<DatumCylinder>,
 }
 
@@ -444,7 +449,7 @@ pub(crate) struct CurveVisibility {
 impl CurveScan {
     /// The only visible topology row with `id`; an id on two rows names neither.
     pub(crate) fn topology_row(&self, id: u32) -> Option<&CurveTopologyRow> {
-        crate::uniqueness::exactly_one(self.topology_rows.iter().filter(|row| row.id == id))
+        cadmpeg_core::decode::exactly_one(self.topology_rows.iter().filter(|row| row.id == id))
     }
 
     pub(crate) fn joined_topology_rows(&self) -> impl Iterator<Item = &CurveTopologyRow> {
@@ -491,6 +496,19 @@ pub(crate) struct TopologyScan {
     pub(crate) vertices: Vec<TopologicalVertex>,
     pub(crate) half_edge_vertex_incidence: Vec<HalfEdgeVertexIncidence>,
     pub(crate) unstatable_vertex_orbits: Vec<crate::topology::HalfEdgeId>,
+    curve_end_faces: std::cell::OnceCell<crate::topology::CurveEndFaces>,
+}
+
+impl TopologyScan {
+    pub(crate) fn curve_end_faces(&self) -> &crate::topology::CurveEndFaces {
+        self.curve_end_faces.get_or_init(|| {
+            crate::topology::CurveEndFaces::new(
+                &self.vertices,
+                &self.half_edges,
+                &self.half_edge_vertex_incidence,
+            )
+        })
+    }
 }
 
 pub(crate) struct FeatureScan {
@@ -528,11 +546,27 @@ pub(crate) fn looks_like_creo(prefix: &[u8]) -> bool {
     prefix.starts_with(MAGIC) || prefix.starts_with(LEGACY_MAGIC)
 }
 
+fn checked_offset_sum(offset: usize, base: usize) -> usize {
+    let shifted = offset.checked_add(base);
+    assert!(shifted.is_some(), "Creo section offset overflow");
+    if let Some(shifted) = shifted {
+        shifted
+    } else {
+        offset
+    }
+}
+
+fn add_offset(offset: &mut usize, base: usize) {
+    *offset = checked_offset_sum(*offset, base);
+}
+
 fn line_at(data: &[u8], start: usize) -> String {
     let end = find(data, b"\n", start).unwrap_or(data.len());
     let bytes = &data[start..end];
     let mut line = String::from_utf8_lossy(bytes).into_owned();
-    let leading = line.len() - line.trim_start().len();
+    let Some(leading) = line.len().checked_sub(line.trim_start().len()) else {
+        return line;
+    };
     let trimmed_len = line.trim().len();
     line.drain(..leading);
     line.truncate(trimmed_len);
@@ -591,14 +625,16 @@ fn scan_sections(data: &[u8], body_start: usize) -> Result<Vec<ScannedSection<'_
     if let Some(preceding_byte) = body_start.checked_sub(1) {
         i = preceding_byte;
     }
-    while i + 1 < data.len() {
-        let toc_delimited = data[i] == 0xf1 && data[i + 1] == b'#';
-        if !toc_delimited && (data[i] != b'\n' || data[i + 1] != b'#') {
-            i += 1;
+    while let Some(next_i) = i.checked_add(1).filter(|&n| n < data.len()) {
+        let toc_delimited = data[i] == 0xf1 && data[next_i] == b'#';
+        if !toc_delimited && (data[i] != b'\n' || data[next_i] != b'#') {
+            i = next_i;
             continue;
         }
-        let hash_off = i + 1;
-        let name_start = i + 2;
+        let hash_off = next_i;
+        let Some(name_start) = next_i.checked_add(1) else {
+            break;
+        };
         let Some(nl) = find(data, b"\n", name_start) else {
             break;
         };
@@ -640,7 +676,10 @@ fn scan_sections(data: &[u8], body_start: usize) -> Result<Vec<ScannedSection<'_
 
     let mut sections = Vec::new();
     for (idx, (hdr_off, raw)) in hits.iter().enumerate() {
-        let end = hits.get(idx + 1).map_or(data.len(), |(next, _)| *next);
+        let end = idx
+            .checked_add(1)
+            .and_then(|next| hits.get(next))
+            .map_or(data.len(), |(next, _)| *next);
         let name = raw.to_owned();
         sections.extend(Section::scan(name, *hdr_off, end, None, data));
     }
@@ -656,11 +695,17 @@ fn toc_sections<'a>(
     let visited = cadmpeg_core::decode::WorkBudget::new(data.len());
     let mut toc_from = 0;
     while let Some(toc_offset) = find(data, TOC_START, toc_from) {
-        toc_from = toc_offset + TOC_START.len();
+        let Some(next_from) = toc_offset.checked_add(TOC_START.len()) else {
+            break;
+        };
+        toc_from = next_from;
         let Some(line_end) = find(data, b"\n", toc_offset) else {
             break;
         };
-        if !visited.charge_by(line_end - toc_offset) {
+        if line_end
+            .checked_sub(toc_offset)
+            .is_none_or(|len| !visited.charge_by(len))
+        {
             losses.push(toc_scan_capped_loss(data.len(), toc_offset));
             break;
         }
@@ -678,8 +723,12 @@ fn toc_sections<'a>(
         if row_width == 0 {
             continue;
         }
-        let rows_start = line_end + 1;
-        let available = data.len() - rows_start;
+        let Some(rows_start) = line_end.checked_add(1) else {
+            break;
+        };
+        let Some(available) = data.len().checked_sub(rows_start) else {
+            break;
+        };
         let row_bytes = count
             .checked_mul(row_width)
             .map_or(available, |bytes| bytes.min(available));
@@ -768,7 +817,10 @@ fn directory_row_section<'a>(
         let end = offset.checked_add(length)?;
         (length >= marker_len
             && marker.first() == Some(&b'#')
-            && marker.get(1..1 + raw_name.len()) == Some(raw_name.as_bytes())
+            && 1_usize
+                .checked_add(raw_name.len())
+                .and_then(|end| marker.get(1..end))
+                == Some(raw_name.as_bytes())
             && marker.last() == Some(&b'\n'))
         .then_some(())?;
         Section::scan(raw_name.to_owned(), offset, end, expanded_length, data)
@@ -799,7 +851,8 @@ fn toc_scan_capped_loss(
 }
 
 fn legacy_directory_rows(data: &[u8], banner_offset: usize) -> Vec<DirectoryRow> {
-    let Some(toc_offset) = find(data, b"\n@Toc ", banner_offset).map(|offset| offset + 1) else {
+    let Some(toc_offset) = find(data, b"\n@Toc ", banner_offset).and_then(|o| o.checked_add(1))
+    else {
         return Vec::new();
     };
     let Some((toc_declaration, after_toc_declaration)) = legacy::line(data, toc_offset) else {
@@ -1035,8 +1088,9 @@ pub(crate) fn banner_release_major(data: &[u8]) -> Option<u32> {
     let toc = find(data, TOC_START, 0)?;
     let header = data.get(..toc)?;
     let header_end = find(header, UGC_HEADER_END, 0)?;
-    let banner = header
-        .get(header_end + UGC_HEADER_END.len()..)?
+    let banner = header_end
+        .checked_add(UGC_HEADER_END.len())
+        .and_then(|start| header.get(start..))?
         .strip_prefix(
             b"
 ",
@@ -1088,8 +1142,9 @@ fn legacy_ascii_framing(data: &[u8]) -> Result<Option<LegacyAsciiFraming>, Codec
         after_null
     } else {
         let Some(offset) = find(data, UGC_HEADER_END, 0)
-            .and_then(|offset| offset.checked_add(UGC_HEADER_END.len() + 1))
-            .filter(|offset| data.get(offset - 1) == Some(&b'\n'))
+            .and_then(|offset| offset.checked_add(UGC_HEADER_END.len()))
+            .and_then(|offset| offset.checked_add(1))
+            .filter(|offset| offset.checked_sub(1).and_then(|prev| data.get(prev)) == Some(&b'\n'))
         else {
             return Ok(None);
         };
@@ -1111,7 +1166,9 @@ fn legacy_ascii_framing(data: &[u8]) -> Result<Option<LegacyAsciiFraming>, Codec
     let schema =
         std::str::from_utf8(schema).map_err(|_| CodecError::malformed("non-ASCII Creo schema"))?;
     let schema = schema.to_owned();
-    let mut from = object_header_end + 1;
+    let Some(mut from) = object_header_end.checked_add(1) else {
+        return Ok(None);
+    };
     while let Some(object_end) = find(body, LEGACY_OBJECT_END, from) {
         if let Some(banner) = object_end
             .checked_add(LEGACY_OBJECT_END.len())
@@ -1120,7 +1177,9 @@ fn legacy_ascii_framing(data: &[u8]) -> Result<Option<LegacyAsciiFraming>, Codec
             .filter(|tail| tail.starts_with(LEGACY_BANNER_START))
         {
             let banner_end = find(banner, b"\n", 0).unwrap_or(banner.len());
-            let banner_offset = data.len() - banner.len();
+            let Some(banner_offset) = data.len().checked_sub(banner.len()) else {
+                return Ok(None);
+            };
             return Ok(Some(LegacyAsciiFraming {
                 schema,
                 product_release: legacy_product_release(&banner[..banner_end])?,
@@ -1129,7 +1188,10 @@ fn legacy_ascii_framing(data: &[u8]) -> Result<Option<LegacyAsciiFraming>, Codec
                 persistence: legacy::Persistence::default(),
             }));
         }
-        from = object_end + 1;
+        let Some(next_from) = object_end.checked_add(1) else {
+            break;
+        };
+        from = next_from;
     }
     Ok(None)
 }
@@ -1155,7 +1217,9 @@ fn legacy_scope_ranges(
             continue;
         };
         if legacy::starts_with_declaration(data, payload_start) {
-            scopes.push(section.section.offset()..section.section.offset() + region.len());
+            if let Some(scope_end) = section.section.offset().checked_add(region.len()) {
+                scopes.push(section.section.offset()..scope_end);
+            }
         }
     }
     scopes
@@ -1178,7 +1242,8 @@ fn identify_layout(
         let Some(header_end) = section
             .section
             .offset()
-            .checked_add(section.section.raw_name.len() + 2)
+            .checked_add(section.section.raw_name.len())
+            .and_then(|end| end.checked_add(2))
         else {
             return false;
         };
@@ -1216,33 +1281,43 @@ fn read_array_count(region: &[u8], label: &[u8]) -> Result<Option<u32>, CodecErr
     let mut total = 0u32;
     let mut found = false;
     while let Some(pos) = find(region, label, from) {
-        let mut p = pos + label.len();
-        if region.get(p) == Some(&0) {
-            p += 1;
-            for _ in 0..3 {
-                match region.get(p) {
-                    Some(&psb::token::ARRAY_OPEN) => {
-                        let (count, _) = psb::compact_int(region, p + 1).ok_or_else(|| {
-                            CodecError::malformed("incomplete geometry census count")
-                        })?;
-                        let Some(sum) = total.checked_add(count) else {
-                            return Err(CodecError::malformed(format!(
-                                "creo `{}` namespace array at offset {pos} declares {count} \
-                             entries, which added to the {total} already declared exceeds \
-                             the 32-bit census",
-                                String::from_utf8_lossy(label),
-                            )));
-                        };
-                        total = sum;
-                        found = true;
-                        break;
+        if let Some(mut p) = pos.checked_add(label.len()) {
+            if region.get(p) == Some(&0) {
+                p = p
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("geometry census offset overflow"))?;
+                for _ in 0..3 {
+                    match region.get(p) {
+                        Some(&psb::token::ARRAY_OPEN) => {
+                            let (count, _) = psb::array_count_at(region, p).ok_or_else(|| {
+                                CodecError::malformed("incomplete geometry census count")
+                            })?;
+                            let Some(sum) = total.checked_add(count) else {
+                                return Err(CodecError::malformed(format!(
+                                    "creo `{}` namespace array at offset {pos} declares {count} \
+                                 entries, which added to the {total} already declared exceeds \
+                                 the 32-bit census",
+                                    String::from_utf8_lossy(label),
+                                )));
+                            };
+                            total = sum;
+                            found = true;
+                            break;
+                        }
+                        Some(_) => {
+                            p = p.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed("geometry census offset overflow")
+                            })?;
+                        }
+                        None => break,
                     }
-                    Some(_) => p += 1,
-                    None => break,
                 }
             }
         }
-        from = pos + 1;
+        let Some(next_from) = pos.checked_add(1) else {
+            break;
+        };
+        from = next_from;
     }
     Ok(found.then_some(total))
 }
@@ -1272,9 +1347,13 @@ fn unit_system_from_length_scale_mm(
     let millimetres = scale.get();
     if (millimetres - 1.0).abs() <= EPS_UNIT_SCALE_AGREEMENT {
         legacy::PrincipalUnitSystem::MillimeterNewtonSecond
-    } else if (millimetres - 10.0).abs() <= EPS_UNIT_SCALE_AGREEMENT {
+    } else if (millimetres - cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0).abs()
+        <= EPS_UNIT_SCALE_AGREEMENT
+    {
         legacy::PrincipalUnitSystem::CentimeterGramSecond
-    } else if (millimetres - 25.4).abs() <= EPS_UNIT_SCALE_AGREEMENT {
+    } else if (millimetres - cadmpeg_ir::design::units::UnitSymbol::In.canonical().0).abs()
+        <= EPS_UNIT_SCALE_AGREEMENT
+    {
         legacy::PrincipalUnitSystem::InchPoundMassSecond
     } else {
         legacy::PrincipalUnitSystem::LegacyLengthScale(scale)
@@ -1305,7 +1384,10 @@ fn binary_principal_unit_in_sections(sections: &[ScannedSection<'_>]) -> BinaryU
         };
         let mut from = 0;
         while let Some(found) = find(body, PRINCIPAL_UNIT_ID, from) {
-            let Some((value, end)) = psb::compact_int(body, found + PRINCIPAL_UNIT_ID.len()) else {
+            let Some((value, end)) = found
+                .checked_add(PRINCIPAL_UNIT_ID.len())
+                .and_then(|start| psb::compact_int(body, start))
+            else {
                 state.2 = true;
                 break;
             };
@@ -1347,15 +1429,16 @@ fn binary_principal_unit_in_sections(sections: &[ScannedSection<'_>]) -> BinaryU
 fn cmnm_model_name(data: &[u8]) -> Option<(String, usize)> {
     const PREFIX: &[u8] = &cmnm::PREFIX_VALUE;
     let marker = find(data, PREFIX, 0)?;
-    let start = marker + cmnm::NAME_LENGTH_HEX;
+    let start = marker.checked_add(cmnm::NAME_LENGTH_HEX)?;
     find(data, PREFIX, start).is_none().then_some(())?;
-    let length_bytes = data.get(start..marker + cmnm::LEN)?;
+    let name_start = marker.checked_add(cmnm::LEN)?;
+    let length_bytes = data.get(start..name_start)?;
     let length = usize::from_str_radix(std::str::from_utf8(length_bytes).ok()?, 16).ok()?;
-    let name = data.get(marker + cmnm::LEN..marker + cmnm::LEN + length)?;
+    let name = data.get(name_start..name_start.checked_add(length)?)?;
     (!name.is_empty() && !name.iter().any(|byte| matches!(byte, 0 | b'\n' | b'\r')))
         .then_some(())?;
     let name = std::str::from_utf8(name).ok()?;
-    Some((name.to_owned(), marker + cmnm::LEN))
+    Some((name.to_owned(), name_start))
 }
 
 fn native_model_name(sections: &[ScannedSection<'_>]) -> Option<(String, usize)> {
@@ -1368,9 +1451,14 @@ fn native_model_name(sections: &[ScannedSection<'_>]) -> Option<(String, usize)>
         let region = section.region;
         let mut from = 0;
         while let Some(field) = find(region, FIELD, from) {
-            let value_start = field + FIELD.len();
+            let Some(value_start) = field.checked_add(FIELD.len()) else {
+                break;
+            };
             if region.get(value_start) == Some(&0xe1) {
-                from = value_start + 1;
+                let Some(next_from) = value_start.checked_add(1) else {
+                    break;
+                };
+                from = next_from;
                 continue;
             }
             let Some(value_end) = find(region, b"\0", value_start) else {
@@ -1378,15 +1466,24 @@ fn native_model_name(sections: &[ScannedSection<'_>]) -> Option<(String, usize)>
             };
             let mut name_start = value_start;
             if region.get(name_start) == Some(&0xf1) {
-                name_start += 1;
+                let Some(next_name) = name_start.checked_add(1) else {
+                    break;
+                };
+                name_start = next_name;
             }
             let value = &region[name_start..value_end];
             if let Ok(name) = std::str::from_utf8(value) {
                 if !name.is_empty() && name.chars().all(|character| !character.is_control()) {
-                    return Some((name.to_owned(), section.section.offset() + name_start));
+                    return Some((
+                        name.to_owned(),
+                        checked_offset_sum(section.section.offset(), name_start),
+                    ));
                 }
             }
-            from = value_end + 1;
+            let Some(next_from) = value_end.checked_add(1) else {
+                break;
+            };
+            from = next_from;
         }
     }
     None
@@ -1394,10 +1491,14 @@ fn native_model_name(sections: &[ScannedSection<'_>]) -> Option<(String, usize)>
 
 fn relation_model_name(filename: &str) -> Option<&str> {
     let filename = filename.trim_end_matches(' ');
-    let name = if filename.len() >= 4
-        && filename.as_bytes()[filename.len() - 4..].eq_ignore_ascii_case(b".prt")
-    {
-        &filename[..filename.len() - 4]
+    let name = if let Some(stem_len) = filename.len().checked_sub(4) {
+        if filename.as_bytes()[stem_len..].eq_ignore_ascii_case(b".prt") {
+            &filename[..stem_len]
+        } else if !filename.contains('.') {
+            filename
+        } else {
+            return None;
+        }
     } else if !filename.contains('.') {
         filename
     } else {
@@ -1412,14 +1513,14 @@ fn family_table(data: &[u8], sections: &[ScannedSection<'_>]) -> Option<FamilyTa
         .find(|section| section.section.name() == "FamilyInf")?;
     let end = section.section.end();
     let label = b"drv_tbl_ptr\0";
-    let offset = find(data, label, section.section.offset())? + label.len();
+    let offset = find(data, label, section.section.offset())?.checked_add(label.len())?;
     if offset >= end {
         return None;
     }
     let pointer = match data[offset] {
         0xe1 => FamilyTablePointer::Null,
         psb::token::ENTITY_REF => {
-            let Ok((id, after)) = psb::reference_id(data, offset + 1) else {
+            let Ok((id, after)) = psb::reference_id(data, offset.checked_add(1)?) else {
                 return None;
             };
             if after > end {
@@ -1514,7 +1615,10 @@ pub(crate) fn charge_packed_row_readings(
 ) {
     for reading in readings {
         let place = match reading.frame_start {
-            Some(start) => format!("srf_array frame at byte {}", base + start),
+            Some(start) => format!(
+                "srf_array frame at byte {}",
+                checked_offset_sum(base, start)
+            ),
             None => format!("surface rows outside counted frames in the section at byte {base}"),
         };
         losses.push(match reading.kept {
@@ -1558,7 +1662,7 @@ fn charged_surface_rows_per_section<'a, 'data: 'a>(
         let (section_rows, readings) = read(section.region);
         charge_packed_row_readings(base, readings, losses);
         rows.extend(section_rows.iter().cloned().map(|mut row| {
-            row.offset += base;
+            add_offset(&mut row.offset, base);
             row
         }));
         per_section.push(section_rows);
@@ -1568,10 +1672,10 @@ fn charged_surface_rows_per_section<'a, 'data: 'a>(
 }
 
 fn surface_prototype_count(sections: &[ScannedSection<'_>]) -> usize {
-    let mut total = 0usize;
+    let mut total = 0_usize;
     for section in sections {
         let section_bytes = section.region;
-        total += surface::prototype_count(section_bytes);
+        add_offset(&mut total, surface::prototype_count(section_bytes));
     }
     total
 }
@@ -1580,7 +1684,7 @@ fn surface_prototype_count(sections: &[ScannedSection<'_>]) -> usize {
 fn surface_prototypes_per_section<'a, 'data: 'a>(
     ctx: &DecodeContext<'_>,
     sections: impl Iterator<Item = &'a ScannedSection<'data>>,
-    refusals: &mut crate::lane_refusal::LaneRefusals,
+    refusals: &mut Vec<PrototypeFieldRefusal>,
 ) -> Result<Vec<Vec<SurfacePrototypeRecord>>, CodecError> {
     sections
         .map(|section| surface::named_prototype_records(ctx, section.region, refusals))
@@ -1595,10 +1699,10 @@ fn surface_prototype_records(
     for (section, prototypes) in sections.iter().zip(per_section) {
         let base = section.section.offset();
         records.extend(prototypes.into_iter().map(|mut record| {
-            record.offset += base;
+            add_offset(&mut record.offset, base);
             for parameter in &mut record.parameters {
-                parameter.offset += base;
-                parameter.value_offset += base;
+                add_offset(&mut parameter.offset, base);
+                add_offset(&mut parameter.value_offset, base);
             }
             record
         }));
@@ -1637,14 +1741,14 @@ fn surface_parameters_and_contours_for_section_rows<'a, 'data: 'a>(
             losses,
         )?;
         all_records.extend(decoded.iter().cloned().map(|mut record| {
-            record.offset += base;
-            record.body_offset += base;
+            add_offset(&mut record.offset, base);
+            add_offset(&mut record.body_offset, base);
             record
         }));
         all_contours.extend(section_contours.into_iter().map(|mut contour| {
-            contour.offset += base;
-            contour.envelope_offset += base;
-            contour.surface_row_offset += base;
+            add_offset(&mut contour.offset, base);
+            add_offset(&mut contour.envelope_offset, base);
+            add_offset(&mut contour.surface_row_offset, base);
             contour
         }));
         per_section.push(decoded);
@@ -1664,16 +1768,17 @@ fn loop_array_scan(sections: &[ScannedSection<'_>]) -> LoopArrayScan {
     for section in sections {
         let payload = section.region;
         let scan = loop_array::scan(payload);
+        let base = section.section.offset();
         frames.extend(scan.frames.into_iter().map(|mut frame| {
-            frame.offset += section.section.offset();
-            frame.prototype_end += section.section.offset();
-            frame.end += section.section.offset();
+            add_offset(&mut frame.offset, base);
+            add_offset(&mut frame.prototype_end, base);
+            add_offset(&mut frame.end, base);
             frame
         }));
         records.extend(scan.records.into_iter().map(|mut record| {
-            record.frame_offset += section.section.offset();
-            record.offset += section.section.offset();
-            record.body_offset += section.section.offset();
+            add_offset(&mut record.frame_offset, base);
+            add_offset(&mut record.offset, base);
+            add_offset(&mut record.body_offset, base);
             record
         }));
     }
@@ -1708,8 +1813,8 @@ fn plane_local_systems_for_section_data<'a, 'data: 'a>(
         },
         |r| r.offset,
         |r, b| {
-            r.offset += b;
-            r.row_offset += b;
+            add_offset(&mut r.offset, b);
+            add_offset(&mut r.row_offset, b);
         },
     )
 }
@@ -1750,9 +1855,9 @@ fn plane_envelopes_for_section_rows<'a, 'data: 'a>(
         },
         |r| r.offset,
         |r, b| {
-            r.offset += b;
+            add_offset(&mut r.offset, b);
             if offset_row {
-                r.row_offset += b;
+                add_offset(&mut r.row_offset, b);
             }
         },
     )
@@ -1768,22 +1873,22 @@ fn curve_expressions(
         |bytes| curve::expression_records_with_model_name(ctx, bytes, model_name),
         |r| r.offset,
         |r, base| {
-            r.offset += base;
-            r.expression_offset += base;
+            add_offset(&mut r.offset, base);
+            add_offset(&mut r.expression_offset, base);
             for line in &mut r.lines {
-                line.offset += base;
+                add_offset(&mut line.offset, base);
             }
             for assignment in &mut r.assignments {
-                assignment.offset += base;
+                add_offset(&mut assignment.offset, base);
             }
             for block in &mut r.solve_blocks {
-                block.offset += base;
-                block.for_offset += base;
+                add_offset(&mut block.offset, base);
+                add_offset(&mut block.for_offset, base);
                 for equation in &mut block.equations {
-                    equation.offset += base;
+                    add_offset(&mut equation.offset, base);
                 }
                 for assignment in &mut block.assignments {
-                    assignment.offset += base;
+                    add_offset(&mut assignment.offset, base);
                 }
             }
         },
@@ -1832,7 +1937,7 @@ fn two_chart_pcurves_with_modes(
             Ok::<_, CodecError>(records)
         },
         |r| r.offset,
-        |r, b| r.offset += b,
+        |r, b| add_offset(&mut r.offset, b),
     )?;
     let ambiguous_ids =
         cadmpeg_core::decode::repeated_keys(records.iter().map(|record| record.curve_id));
@@ -1854,7 +1959,10 @@ fn two_chart_pcurves_with_modes(
 fn datum_planes(
     sections: &[ScannedSection<'_>],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Vec<DatumPlaneRecord> {
+) -> (
+    Vec<DatumPlaneRecord>,
+    Vec<crate::datum::plane_frames::StoredPlane>,
+) {
     let datum_sections = || {
         sections
             .iter()
@@ -1864,18 +1972,37 @@ fn datum_planes(
         let (_, readings) = surface::rows_with_packed_readings(section.region);
         charge_packed_row_readings(section.section.offset(), readings, losses);
     }
-    collect_section_records(
+    let collected = collect_section_records(
         datum_sections(),
         |bytes| {
-            let mut planes = datum::planes(bytes, losses);
+            let mut planes = datum::planes_and_frames(bytes, losses);
             if let Some(plane) = datum::named_plane(bytes, losses) {
-                planes.push(plane);
+                planes.push(datum::ActiveDatumPlane::AxisAligned(plane));
             }
             planes
         },
-        |r| r.offset_in_payload,
-        |r, b| r.offset_in_payload += b,
-    )
+        |plane| match plane {
+            datum::ActiveDatumPlane::AxisAligned(record) => record.offset_in_payload,
+            datum::ActiveDatumPlane::Tilted(stored) => stored.row.offset,
+        },
+        |plane, base| match plane {
+            datum::ActiveDatumPlane::AxisAligned(record) => {
+                add_offset(&mut record.offset_in_payload, base);
+            }
+            datum::ActiveDatumPlane::Tilted(stored) => {
+                add_offset(&mut stored.row.offset, base);
+            }
+        },
+    );
+    let mut datums = Vec::new();
+    let mut datum_frames = Vec::new();
+    for plane in collected {
+        match plane {
+            datum::ActiveDatumPlane::AxisAligned(record) => datums.push(record),
+            datum::ActiveDatumPlane::Tilted(stored) => datum_frames.push(stored),
+        }
+    }
+    (datums, datum_frames)
 }
 
 fn datum_boundary_planes(
@@ -1906,7 +2033,7 @@ fn datum_cylinders(
             .map(|s| (s.section.offset(), s.region)),
         |bytes| datum::cylinders(ctx, bytes, losses),
         |r| r.offset_in_payload,
-        |r, b| r.offset_in_payload += b,
+        |r, b| add_offset(&mut r.offset_in_payload, b),
     )
 }
 
@@ -1924,6 +2051,24 @@ fn structural_feature_ids(
     {
         ids.insert(id);
     }
+    let list_owners = sections
+        .iter()
+        .filter(|section| section.section.name() == "MdlRefInfo")
+        .flat_map(|section| feature::operations::lists::owners(section.region))
+        .collect::<BTreeSet<_>>();
+    for section in sections
+        .iter()
+        .filter(|section| section.section.name() == "AllFeatur")
+    {
+        for row in feature::rows::rows(section.region, &list_owners, section.section.offset()) {
+            if row
+                .root_schema_class
+                .is_some_and(|class| matches!(class.code(), 1234 | 1242))
+            {
+                ids.insert(row.feature_id);
+            }
+        }
+    }
     for section in sections
         .iter()
         .filter(|section| section.section.role() == SectionRole::PsbGeometry)
@@ -1931,12 +2076,14 @@ fn structural_feature_ids(
         let payload = section.region;
         let mut from = 0;
         while let Some(found) = find(payload, b"parent_feats\0", from) {
-            let start = found + b"parent_feats\0".len();
+            let Some(start) = found.checked_add(b"parent_feats\0".len()) else {
+                break;
+            };
             let Some(&psb::token::ARRAY_OPEN) = payload.get(start) else {
                 from = start;
                 continue;
             };
-            let (count, mut cursor) = psb::compact_int(payload, start + 1)
+            let (count, mut cursor) = psb::array_count_at(payload, start)
                 .ok_or_else(|| CodecError::malformed("incomplete parent-feature count"))?;
             for _ in 0..count {
                 let (id, next) = psb::packed_compact_int(payload, cursor)
@@ -2071,6 +2218,33 @@ fn feature_row_has_model_identity(
         })
 }
 
+/// The features that a datum definition row or an active-entity group names,
+/// each with the schema class of its feature row.
+fn datum_feature_owners(
+    sections: &[ScannedSection<'_>],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> BTreeSet<(u32, crate::feature::schema::SchemaClass)> {
+    use crate::feature::schema::SchemaClass;
+    let regions = |name: &'static str| {
+        sections
+            .iter()
+            .filter(move |section| section.section.name() == name)
+            .map(|section| section.region)
+    };
+    let mut owners = BTreeSet::new();
+    for region in regions("FeatDefsDtm") {
+        for (feature, class) in datum::definitions::owners(region, losses) {
+            owners.insert((feature, SchemaClass::from(class)));
+        }
+    }
+    for group in regions("ActEntity").flat_map(datum::entities::groups) {
+        for class in group.classes() {
+            owners.insert((group.feature, SchemaClass::from(*class)));
+        }
+    }
+    owners
+}
+
 fn feature_entity_tables(
     sections: &[ScannedSection<'_>],
     feature_ids: &[u32],
@@ -2091,10 +2265,10 @@ fn feature_entity_tables(
         |bytes| feature::entity::entity_tables(bytes, &feature_ids_set, &surface_ids),
         |r| r.offset,
         |r, base| {
-            r.offset += base;
+            add_offset(&mut r.offset, base);
             for entry in &mut r.entries {
-                entry.offset += base;
-                entry.end_offset += base;
+                add_offset(&mut entry.offset, base);
+                add_offset(&mut entry.end_offset, base);
             }
         },
     )
@@ -2132,78 +2306,78 @@ fn feature_entity_graph(
         return Ok((Vec::new(), Vec::new()));
     };
     let section_bytes = section.region;
-    let header_length = find(section_bytes, b"\n", 0).map_or(0, |newline| newline + 1);
-    let payload_start = section.section.offset() + header_length;
+    let header_length = find(section_bytes, b"\n", 0).map_or(0, |nl| checked_offset_sum(nl, 1));
+    let payload_start = checked_offset_sum(section.section.offset(), header_length);
     let (mut entities, mut references) =
         feature::entity::entity_graph(&section_bytes[header_length..])?;
     for entity in &mut entities {
-        entity.offset += payload_start;
+        add_offset(&mut entity.offset, payload_start);
     }
     for reference in &mut references {
-        reference.offset += payload_start;
+        add_offset(&mut reference.offset, payload_start);
     }
     Ok((entities, references))
 }
 
 fn offset_feature_definition(definition: &mut FeatureDefinition, section_offset: usize) {
-    definition.offset += section_offset;
+    add_offset(&mut definition.offset, section_offset);
     for frame in &mut definition.parameter_frames {
-        frame.offset += section_offset;
+        add_offset(&mut frame.offset, section_offset);
     }
     for outline in &mut definition.outlines {
-        outline.offset += section_offset;
+        add_offset(&mut outline.offset, section_offset);
     }
     if let Some(variables) = &mut definition.variables {
-        variables.offset += section_offset;
+        add_offset(&mut variables.offset, section_offset);
         for row in &mut variables.rows {
-            row.offset += section_offset;
+            add_offset(&mut row.offset, section_offset);
         }
-        variables.rows_end += section_offset;
+        add_offset(&mut variables.rows_end, section_offset);
     }
     if let Some(segments) = &mut definition.segments {
-        segments.offset += section_offset;
+        add_offset(&mut segments.offset, section_offset);
         segments.rows.add_offset(section_offset);
     }
     if let Some(entities) = &mut definition.trim_entities {
-        entities.offset += section_offset;
+        add_offset(&mut entities.offset, section_offset);
         for row in &mut entities.rows {
-            row.offset += section_offset;
+            add_offset(&mut row.offset, section_offset);
         }
     }
     if let Some(vertices) = &mut definition.trim_vertices {
-        vertices.offset += section_offset;
+        add_offset(&mut vertices.offset, section_offset);
         for row in &mut vertices.rows {
-            row.offset += section_offset;
+            add_offset(&mut row.offset, section_offset);
         }
     }
     if let Some(order) = &mut definition.order_table {
-        order.offset += section_offset;
+        add_offset(&mut order.offset, section_offset);
         for row in &mut order.rows {
-            row.offset += section_offset;
+            add_offset(&mut row.offset, section_offset);
         }
     }
     if let Some(section_3d) = &mut definition.section_3d {
-        section_3d.offset += section_offset;
+        add_offset(&mut section_3d.offset, section_offset);
     }
     if let Some(dimensions) = &mut definition.dimensions {
-        dimensions.offset += section_offset;
+        add_offset(&mut dimensions.offset, section_offset);
         for row in &mut dimensions.rows {
-            row.offset += section_offset;
+            add_offset(&mut row.offset, section_offset);
             if let Some(references) = &mut row.references {
-                references.offset += section_offset;
+                add_offset(&mut references.offset, section_offset);
                 for reference in &mut references.rows {
-                    reference.offset += section_offset;
+                    add_offset(&mut reference.offset, section_offset);
                 }
             }
         }
     }
     if let Some(relations) = &mut definition.relations {
-        relations.offset += section_offset;
+        add_offset(&mut relations.offset, section_offset);
         for row in &mut relations.rows {
-            row.offset += section_offset;
+            add_offset(&mut row.offset, section_offset);
         }
         if let Some(end) = &mut relations.rows_end {
-            *end += section_offset;
+            add_offset(end, section_offset);
         }
         if let Some(table) = &mut relations.skamps {
             table.shift_offsets(section_offset);
@@ -2213,24 +2387,26 @@ fn offset_feature_definition(definition: &mut FeatureDefinition, section_offset:
         }
     }
     if let Some(saved) = &mut definition.saved_section {
-        saved.offset += section_offset;
+        add_offset(&mut saved.offset, section_offset);
         for entity in &mut saved.entities {
             match entity {
                 feature::definitions::FeatureSavedEntity::Line(line) => {
-                    line.offset += section_offset;
+                    add_offset(&mut line.offset, section_offset);
                 }
-                feature::definitions::FeatureSavedEntity::Arc(arc) => arc.offset += section_offset,
+                feature::definitions::FeatureSavedEntity::Arc(arc) => {
+                    add_offset(&mut arc.offset, section_offset);
+                }
                 feature::definitions::FeatureSavedEntity::Circle(circle) => {
-                    circle.offset += section_offset;
+                    add_offset(&mut circle.offset, section_offset);
                 }
                 feature::definitions::FeatureSavedEntity::Conic(conic) => {
-                    conic.offset += section_offset;
+                    add_offset(&mut conic.offset, section_offset);
                 }
                 feature::definitions::FeatureSavedEntity::Spline(spline) => {
-                    spline.offset += section_offset;
+                    add_offset(&mut spline.offset, section_offset);
                 }
                 feature::definitions::FeatureSavedEntity::Dummy(dummy) => {
-                    dummy.offset += section_offset;
+                    add_offset(&mut dummy.offset, section_offset);
                 }
             }
         }
@@ -2263,13 +2439,10 @@ fn feature_definitions_and_replays(
             definition
         }));
         if section.section.name() == "DEPDB_DATA" {
-            let mut recipe_operations = feature::operations::operations(payload)
+            let recipe_operations = feature::operations::operations(payload)
                 .into_iter()
                 .filter(|operation| operation.recipe.resolved().is_some());
-            if let Some(operation) = recipe_operations
-                .next()
-                .filter(|_| recipe_operations.next().is_none())
-            {
+            if let Some(operation) = cadmpeg_core::decode::exactly_one(recipe_operations) {
                 if let Some(mut definition) = feature::definitions::depdb_section_definition(
                     payload,
                     Some(operation.feature_id),
@@ -2368,7 +2541,7 @@ fn feature_reference_names(sections: &[ScannedSection<'_>]) -> Vec<FeatureRefere
         let section_bytes = section.region;
         let decoded = feature::operations::reference_names(section_bytes);
         records.extend(decoded.into_iter().map(|mut record| {
-            record.offset += section.section.offset();
+            add_offset(&mut record.offset, section.section.offset());
             record
         }));
     }
@@ -2382,7 +2555,7 @@ fn feature_operation_states(sections: &[ScannedSection<'_>]) -> Vec<FeatureOpera
         }),
         feature::operations::operation_states,
         |r| r.offset,
-        |r, b| r.offset += b,
+        |r, b| add_offset(&mut r.offset, b),
     )
 }
 
@@ -2431,8 +2604,8 @@ fn depdb_recipe_rows(sections: &[ScannedSection<'_>]) -> Result<Vec<FeatureRow>,
                 root_schema_class: operation.root_schema_class(),
                 stream_offset: section.section.offset(),
                 body,
-                body_offset: section.section.offset() + body_start,
-                offset: section.section.offset() + operation.offset,
+                body_offset: checked_offset_sum(section.section.offset(), body_start),
+                offset: checked_offset_sum(section.section.offset(), operation.offset),
             });
             body_start = body_end;
         }
@@ -2446,7 +2619,7 @@ fn geomlists_value(sections: &[ScannedSection<'_>], label: &[u8]) -> Option<u32>
         .iter()
         .find(|section| section.section.name() == "Geomlists")?;
     let payload = section.region;
-    let value_offset = find(payload, label, 0)? + label.len();
+    let value_offset = find(payload, label, 0)?.checked_add(label.len())?;
     psb::compact_int(payload, value_offset).map(|(count, _)| count)
 }
 
@@ -2489,7 +2662,7 @@ fn reference_scan(
         {
             match line {
                 Ok(mut line) => {
-                    line.offset += base;
+                    add_offset(&mut line.offset, base);
                     scan.lines.push(line);
                 }
                 Err(why) => unread.push(why),
@@ -2498,7 +2671,7 @@ fn reference_scan(
         for circle in reference::arc_z_circles(payload) {
             match circle {
                 Ok(mut circle) => {
-                    circle.offset += base;
+                    add_offset(&mut circle.offset, base);
                     scan.circles.push(circle);
                 }
                 Err(why) => unread.push(why),
@@ -2510,7 +2683,7 @@ fn reference_scan(
         {
             match conic {
                 Ok(mut conic) => {
-                    conic.offset += base;
+                    add_offset(&mut conic.offset, base);
                     scan.conics.push(conic);
                 }
                 Err(why) => unread.push(why),
@@ -2577,15 +2750,11 @@ fn assembly_scan(
         return assembly::features::component_features(&framing.persistence)
             .map(assembly::Components::Features);
     }
-    let mut tables = sections
+    let tables = sections
         .iter()
         .filter(|section| section.section.name() == "NeuAsmSld")
         .filter_map(|section| assembly::member_table(section.region)?.at(section.section.offset()));
-    let table = tables.next()?;
-    tables
-        .next()
-        .is_none()
-        .then_some(assembly::Components::Table(table))
+    cadmpeg_core::decode::exactly_one(tables).map(assembly::Components::Table)
 }
 
 fn placement_outline_planes(
@@ -2656,11 +2825,11 @@ pub(crate) fn scan_bytes<'a>(
 
     let header_end = find(&data, UGC_HEADER_END, 0)
         .and_then(|p| find(&data, b"\n", p))
-        .map(|nl| nl + 1);
+        .and_then(|nl| nl.checked_add(1));
     let toc_end = find(&data, TOC_START, 0)
         .and_then(|toc| find(&data, TOC_END, toc))
         .and_then(|p| find(&data, b"\n", p))
-        .map(|nl| nl + 1);
+        .and_then(|nl| nl.checked_add(1));
     let body_start = toc_end.or(header_end).unwrap_or(0);
 
     let mut local_work_cap_losses = Vec::new();
@@ -2909,7 +3078,7 @@ pub(crate) fn scan_bytes<'a>(
         model_geometry_sections.iter(),
         crate::surface::owners::row_owners,
         |r| r.offset,
-        |r, b| r.offset += b,
+        |r, b| add_offset(&mut r.offset, b),
     );
     surface_rows.as_mut_slice().sort_by_key(|left| left.offset);
     let mut quilt_roots: Vec<u32> = model_geometry_sections
@@ -2924,7 +3093,7 @@ pub(crate) fn scan_bytes<'a>(
             surface::rows(section.region)
                 .into_iter()
                 .map(move |mut row| {
-                    row.offset += base;
+                    row.offset = checked_offset_sum(row.offset, base);
                     row
                 })
         })
@@ -3061,13 +3230,13 @@ pub(crate) fn scan_bytes<'a>(
         surface::cross_section_rows_with_packed_readings,
         &mut local_work_cap_losses,
     );
-    let mut nonvisible_prototype_refusals = crate::lane_refusal::LaneRefusals::new();
+    let mut nonvisible_prototype_refusals = Vec::new();
     let nonvisible_prototypes_per_section = surface_prototypes_per_section(
         ctx,
         nonvisible_geometry_sections.iter(),
         &mut nonvisible_prototype_refusals,
     )?;
-    let mut prototype_refusals = crate::lane_refusal::LaneRefusals::new();
+    let mut prototype_refusals = Vec::new();
     let model_prototypes_per_section = surface_prototypes_per_section(
         ctx,
         model_geometry_sections.iter(),
@@ -3115,8 +3284,8 @@ pub(crate) fn scan_bytes<'a>(
         |bytes| surface::tabulated_cylinder_curve_replays(bytes, &mut local_work_cap_losses),
         |r| r.offset,
         |r, b| {
-            r.offset += b;
-            r.surface_row_offset += b;
+            add_offset(&mut r.offset, b);
+            add_offset(&mut r.surface_row_offset, b);
         },
     );
     let plane_local_systems = plane_local_systems_for_section_data(
@@ -3171,19 +3340,19 @@ pub(crate) fn scan_bytes<'a>(
         nonvisible_geometry_sections.iter(),
         curve::prototypes,
         |r| r.offset,
-        |r, b| r.offset += b,
+        |r, b| add_offset(&mut r.offset, b),
     );
     let curve_prototypes = collect_section_records(
         model_geometry_sections.iter(),
         curve::prototypes,
         |r| r.offset,
-        |r, b| r.offset += b,
+        |r, b| add_offset(&mut r.offset, b),
     );
     let cross_section_curve_prototypes = collect_section_records(
         cross_sections(sections),
         curve::prototypes,
         |r| r.offset,
-        |r, b| r.offset += b,
+        |r, b| add_offset(&mut r.offset, b),
     );
     let mut curve_expressions = curve_expressions(
         ctx,
@@ -3238,9 +3407,9 @@ pub(crate) fn scan_bytes<'a>(
         |section| curve::parameter_records_from_section(ctx, section),
         |r| r.offset,
         |r, b| {
-            r.offset += b;
-            r.body_offset += b;
-            r.suffix_offset += b;
+            add_offset(&mut r.offset, b);
+            add_offset(&mut r.body_offset, b);
+            add_offset(&mut r.suffix_offset, b);
         },
     )?;
     let curve_parameters = collect_relocated_records(
@@ -3248,30 +3417,28 @@ pub(crate) fn scan_bytes<'a>(
         |section| curve::parameter_records_from_section(ctx, section),
         |r| r.offset,
         |r, b| {
-            r.offset += b;
-            r.body_offset += b;
-            r.suffix_offset += b;
+            add_offset(&mut r.offset, b);
+            add_offset(&mut r.body_offset, b);
+            add_offset(&mut r.suffix_offset, b);
         },
     )?;
-    let nonvisible_curve_topology_rows = collect_relocated_records(
+    let Ok(nonvisible_curve_topology_rows) = collect_relocated_records(
         nonvisible_curve_sections.iter().map(|(o, s)| (*o, s)),
         |section| Ok::<_, std::convert::Infallible>(curve::topology_rows_from_section(section)),
         |r| r.offset,
-        |r, b| r.offset += b,
-    )
-    .expect("infallible");
-    let mut curve_topology_rows = collect_relocated_records(
+        |r, b| add_offset(&mut r.offset, b),
+    );
+    let Ok(mut curve_topology_rows) = collect_relocated_records(
         model_curve_sections.iter().map(|(o, s)| (*o, s)),
         |section| Ok::<_, std::convert::Infallible>(curve::topology_rows_from_section(section)),
         |r| r.offset,
-        |r, b| r.offset += b,
-    )
-    .expect("infallible");
+        |r, b| add_offset(&mut r.offset, b),
+    );
     let curve_prototype_topology = collect_section_records(
         model_geometry_sections.iter(),
         curve::prototype_topology,
         |r| r.offset,
-        |r, b| r.offset += b,
+        |r, b| add_offset(&mut r.offset, b),
     );
     let prototype_topology_rows = curve::prototype_topology_rows(
         &curve_prototypes,
@@ -3287,7 +3454,7 @@ pub(crate) fn scan_bytes<'a>(
         cross_sections(sections).map(|s| (s.section.offset(), s.region)),
         |bytes| curve::depdb_cross_section_rows(ctx, bytes, &mut local_work_cap_losses),
         |r| r.offset,
-        |r, b| r.offset += b,
+        |r, b| add_offset(&mut r.offset, b),
     )?;
     let mut pcurves = curve::pcurve_endpoints(
         &curve_parameters,
@@ -3311,7 +3478,7 @@ pub(crate) fn scan_bytes<'a>(
             .map(|(offset, section)| (*offset, section)),
         |section| curve::cap_chart_pcurve_samples_from_section(ctx, section),
         |record| record.offset,
-        |record, base| record.offset += base,
+        |record, base| add_offset(&mut record.offset, base),
     )?;
     let fc_curve_coordinates = curve::fc_coordinates(&curve_parameters);
     let fc05_circles = curve::fc05_circles(&curve_parameters);
@@ -3321,7 +3488,7 @@ pub(crate) fn scan_bytes<'a>(
         model_geometry_sections.iter(),
         |bytes| curve::prototype_pcurve_endpoints(bytes, &mut local_work_cap_losses),
         |r| r.offset,
-        |r, b| r.offset += b,
+        |r, b| add_offset(&mut r.offset, b),
     );
     let bound_prototype_pcurves =
         curve::bind_prototype_pcurves(&prototype_pcurves, &curve_prototype_topology);
@@ -3340,7 +3507,7 @@ pub(crate) fn scan_bytes<'a>(
     let vertex_orbits = topology::vertex_orbits(&half_edges)?;
     let mut face_components = topology::face_components(&curve_topology_rows)?;
     topology::extend_component_curves(&mut face_components, &joined_topology_rows);
-    let mut datum_planes = datum_planes(sections, &mut local_work_cap_losses);
+    let (mut datum_planes, mut datum_frames) = datum_planes(sections, &mut local_work_cap_losses);
     let feature_operation_states = feature_operation_states(sections);
     let mut model_dimensions = sections
         .iter()
@@ -3353,7 +3520,7 @@ pub(crate) fn scan_bytes<'a>(
                 &mut local_work_cap_losses,
             );
             for row in &mut rows {
-                row.offset += base;
+                add_offset(&mut row.offset, base);
             }
             rows
         })
@@ -3363,6 +3530,7 @@ pub(crate) fn scan_bytes<'a>(
     let feature_reference_names = feature_reference_names(sections);
     let structural_feature_ids =
         structural_feature_ids(sections, &surface_rows, &curve_topology_rows)?;
+    let datum_feature_owners = datum_feature_owners(sections, &mut local_work_cap_losses);
     let candidate_feature_ids = candidate_feature_ids(
         &structural_feature_ids,
         feature_operations
@@ -3372,6 +3540,11 @@ pub(crate) fn scan_bytes<'a>(
                 feature_reference_names
                     .iter()
                     .map(|reference| reference.feature_id),
+            )
+            .chain(
+                datum_feature_owners
+                    .iter()
+                    .map(|(feature_id, _)| *feature_id),
             ),
     );
     let unlisted_feature_rows = rows_of_streams(
@@ -3381,12 +3554,14 @@ pub(crate) fn scan_bytes<'a>(
     );
     let mut feature_rows = feature_rows(sections, &candidate_feature_ids);
     feature_rows.retain(|row| {
-        feature_row_has_model_identity(
-            row,
-            &structural_feature_ids,
-            &feature_operations,
-            &feature_reference_names,
-        )
+        row.root_schema_class
+            .is_some_and(|class| datum_feature_owners.contains(&(row.feature_id, class)))
+            || feature_row_has_model_identity(
+                row,
+                &structural_feature_ids,
+                &feature_operations,
+                &feature_reference_names,
+            )
     });
     let feature_ids = complete_feature_ids(
         structural_feature_ids,
@@ -3424,7 +3599,7 @@ pub(crate) fn scan_bytes<'a>(
         nonvisible_geometry_sections.iter(),
         |bytes| datum::plane_frames::scan(bytes, &mut local_work_cap_losses),
         |r| r.row.offset,
-        |r, b| r.row.offset += b,
+        |r, b| add_offset(&mut r.row.offset, b),
     );
     let nonvisible_plane_envelopes = plane_envelopes_for_section_rows(
         ctx,
@@ -3507,6 +3682,14 @@ pub(crate) fn scan_bytes<'a>(
         plane
             .stored_frame()
             .is_some_and(|frame| agrees(plane.feature_id, plane.id, plane.offset_in_payload, frame))
+    });
+    datum_frames.retain(|plane| {
+        agrees(
+            plane.row.feature_id,
+            plane.row.id,
+            plane.row.offset,
+            plane.frame,
+        )
     });
     nonvisible_plane_frames.retain(|plane| {
         agrees(
@@ -3593,7 +3776,7 @@ pub(crate) fn scan_bytes<'a>(
             .and_then(|framing| legacy_geom_depend_value(&framing.persistence, "first_quilt_ptr"))
     });
 
-    let hole_places = crate::uniqueness::exactly_one(
+    let hole_places = cadmpeg_core::decode::exactly_one(
         sections
             .iter()
             .filter(|section| section.section.name() == "FeatDefs"),
@@ -3654,8 +3837,8 @@ pub(crate) fn scan_bytes<'a>(
             prototype_count: surface_prototype_count,
             prototype_records: surface_prototype_records,
             nonvisible_prototype_records: nonvisible_surface_prototype_records,
-            prototype_field_refusals: prototype_refusals.take_records(),
-            nonvisible_prototype_field_refusals: nonvisible_prototype_refusals.take_records(),
+            prototype_field_refusals: prototype_refusals,
+            nonvisible_prototype_field_refusals: nonvisible_prototype_refusals,
             legacy_chart_signs: crate::legacy_geometry::LegacyChartSigns::new(
                 &legacy_geometry.carriers,
             ),
@@ -3673,6 +3856,7 @@ pub(crate) fn scan_bytes<'a>(
             positional_frames: positional_frame_planes,
             cross_section_outlines: cross_section_outline_planes,
             datums: datum_planes,
+            datum_frames,
             datum_cylinders,
         },
         curves: CurveScan {
@@ -3707,6 +3891,7 @@ pub(crate) fn scan_bytes<'a>(
             vertices: vertex_orbits.vertices,
             half_edge_vertex_incidence: vertex_orbits.incidence,
             unstatable_vertex_orbits: vertex_orbits.unstatable_orbits,
+            curve_end_faces: std::cell::OnceCell::new(),
         },
         loop_arrays,
         features: FeatureScan {
@@ -3736,6 +3921,7 @@ pub(crate) fn scan_bytes<'a>(
             hole_places,
         },
         plane_candidates: crate::plane::PlaneCandidateMemo::default(),
+        surface_arrays: crate::surface::SurfaceArrayMemo::default(),
     })
 }
 
@@ -3850,9 +4036,11 @@ pub(crate) fn has_thumbnail(scan: &ContainerScan) -> bool {
         let Some(raw) = section_region(&scan.framing.data, section) else {
             continue;
         };
-        let payload_start = section.raw_name.len() + 2;
-        let raw_is_compressed = raw
-            .get(payload_start..)
+        let raw_is_compressed = section
+            .raw_name
+            .len()
+            .checked_add(2_usize)
+            .and_then(|payload_start| raw.get(payload_start..))
             .is_some_and(|payload| payload.starts_with(UNIX_COMPRESS_MAGIC));
         let expanded_carries_jpeg = expanded_section_for(scan, section)
             .is_some_and(|expanded| find(&expanded.data, &JPEG_MAGIC, 0).is_some());

@@ -2,6 +2,8 @@
 //! Dimensions, labels, and symbols: their semantic dimensions, their leaders,
 //! and their lines.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::frame::Space;
 use super::notes::{angle_option, integer_option, length_option, text_option, PendingNote, Source};
 use crate::directory::DirectoryEntry;
@@ -14,6 +16,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
+use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::pmi::display::NumberFormat;
@@ -49,91 +52,55 @@ impl Parts {
     pub(super) fn of(entry: &DirectoryEntry, record: &ParameterRecord) -> Option<Self> {
         super::classify(entry.entity_type, entry.form)?;
         let one = |index: usize| super::super::pointer(record, index);
-        let some = |indexes: &[usize]| {
-            indexes
-                .iter()
-                .filter_map(|index| one(*index))
-                .collect::<Vec<_>>()
-        };
         let list = |count_index: usize| {
-            (0..record.count(count_index).unwrap_or_default())
-                .filter_map(|offset| one(count_index + 1 + offset))
-                .collect::<Vec<_>>()
+            let Some(count) = record.count(count_index) else {
+                return Vec::new();
+            };
+            let Some(start) = count_index.checked_add(1_usize) else {
+                return Vec::new();
+            };
+            let Some(end) = start.checked_add(count) else {
+                return Vec::new();
+            };
+            (start..end).filter_map(one).collect::<Vec<_>>()
         };
-        Some(match (entry.entity_type, entry.form) {
-            (202, _) => Self {
-                note: one(1),
-                leaders: some(&[7, 8]),
-                witnesses: some(&[2, 3]),
-                centre: Some(4),
-                ..Self::default()
+        let layout = super::annotation_layout(entry.entity_type, entry.form)?;
+        let mut parts = Self {
+            note: one(layout.note),
+            leaders: layout
+                .leaders
+                .map_or_else(Vec::new, |(count_index, _)| list(count_index)),
+            centre: match entry.entity_type {
+                202 | 206 => Some(4),
+                222 => Some(3),
+                _ => None,
             },
-            (204, _) => Self {
-                note: one(1),
-                leaders: some(&[4, 5]),
-                witnesses: some(&[6, 7]),
-                strokes: some(&[2, 3]),
-                ..Self::default()
-            },
-            (206, _) => Self {
-                note: one(1),
-                leaders: some(&[2, 3]),
-                centre: Some(4),
-                ..Self::default()
-            },
-            (208, _) => Self {
-                note: one(5),
-                leaders: list(6),
-                ..Self::default()
-            },
-            (210, _) => Self {
-                note: one(1),
-                leaders: list(2),
-                ..Self::default()
-            },
-            (216, _) => Self {
-                note: one(1),
-                leaders: some(&[2, 3]),
-                witnesses: some(&[4, 5]),
-                ..Self::default()
-            },
-            // Form 0 names one component, a witness line or a leader. Each
-            // kind is read by its own type.
-            (218, 0) => Self {
-                note: one(1),
-                leaders: some(&[2]),
-                witnesses: some(&[2]),
-                ..Self::default()
-            },
-            (218, _) => Self {
-                note: one(1),
-                leaders: some(&[3]),
-                witnesses: some(&[2]),
-                ..Self::default()
-            },
-            (220, _) => Self {
-                note: one(1),
-                leaders: some(&[2]),
-                strokes: some(&[3]),
-                ..Self::default()
-            },
-            (222, form) => Self {
-                note: one(1),
-                leaders: some(if form == 1 { &[2, 5] } else { &[2] }),
-                centre: Some(3),
-                ..Self::default()
-            },
-            (228, _) => {
-                let geometry = record.count(2).unwrap_or_default();
-                Self {
-                    note: one(1),
-                    leaders: list(3 + geometry),
-                    strokes: list(2),
-                    ..Self::default()
+            ..Self::default()
+        };
+        if entry.entity_type == 228 {
+            let geometry = record.count(2).unwrap_or_default();
+            parts.strokes = list(2);
+            parts.leaders = geometry.checked_add(3_usize).map_or_else(Vec::new, list);
+            return Some(parts);
+        }
+        for &(index, child, _) in layout.children {
+            let Some(seq) = one(index) else {
+                continue;
+            };
+            match child {
+                super::Child::Leader | super::Child::CenterLeader => parts.leaders.push(seq),
+                super::Child::Witness => parts.witnesses.push(seq),
+                // Form 0 names one component, a witness line or a leader. Each
+                // kind is read by its own type.
+                super::Child::Ordinate => {
+                    parts.leaders.push(seq);
+                    parts.witnesses.push(seq);
                 }
+                super::Child::Curve | super::Child::Enclosure => parts.strokes.push(seq),
+                super::Child::Note | super::Child::Geometry => {}
             }
-            _ => return None,
-        })
+        }
+        Some(parts)
     }
 
     /// The note, the leaders, and the witness lines, each once.
@@ -195,7 +162,10 @@ struct Path {
 }
 
 fn pair(record: &ParameterRecord, index: usize) -> Option<[f64; 2]> {
-    Some([record.number(index)?, record.number(index + 1)?])
+    Some([
+        record.number(index)?,
+        record.number(index.checked_add(1_usize)?)?,
+    ])
 }
 
 /// The path of the Type 214 leader `record`, from its arrowhead.
@@ -204,7 +174,7 @@ fn leader_path(record: &ParameterRecord) -> Option<Path> {
     Some(Path {
         depth: record.number(4)?,
         points: (0..=tails)
-            .map(|index| pair(record, 5 + 2 * index))
+            .map(|index| pair(record, index.checked_mul(2_usize)?.checked_add(5_usize)?))
             .collect::<Option<_>>()?,
     })
 }
@@ -216,7 +186,7 @@ fn witness_path(record: &ParameterRecord) -> Option<Path> {
     Some(Path {
         depth: record.number(3)?,
         points: (0..count)
-            .map(|index| pair(record, 4 + 2 * index))
+            .map(|index| pair(record, index.checked_mul(2_usize)?.checked_add(4_usize)?))
             .collect::<Option<_>>()?,
     })
 }
@@ -360,9 +330,15 @@ pub(super) fn measured_geometry(source: &Source<'_>) -> BTreeMap<u32, Measured> 
             continue;
         };
         let of = measured.entry(dimension).or_default();
-        let (first, stride) = if entry.form == 13 { (4, 1) } else { (6, 5) };
+        let (first, stride): (usize, usize) = if entry.form == 13 { (4, 1) } else { (6, 5) };
         for index in 0..count {
-            if let Some(entity) = pointer(first + stride * index) {
+            let Some(field) = index
+                .checked_mul(stride)
+                .and_then(|offset| first.checked_add(offset))
+            else {
+                break;
+            };
+            if let Some(entity) = pointer(field) {
                 if !of.entities.contains(&entity) {
                     of.entities.push(entity);
                 }
@@ -384,18 +360,23 @@ pub(super) fn measured_geometry(source: &Source<'_>) -> BTreeMap<u32, Measured> 
         let factor = source.global.length_factor_mm();
         let points = (0..count)
             .map(|index| {
-                let start = first + stride * index;
-                let coordinate =
-                    |offset: usize| Some(record.number_or(start + offset, 0.0)? * factor);
+                let start = index
+                    .checked_mul(stride)
+                    .and_then(|offset| first.checked_add(offset))?;
+                let coordinate = |offset: usize| {
+                    Some(record.number_or(start.checked_add(offset)?, 0.0)? * factor)
+                };
                 FinitePoint3::new(Point3::new(coordinate(2)?, coordinate(3)?, coordinate(4)?))
                     .map(NativeOption::Point)
             })
             .collect::<Option<Vec<_>>>();
         let locations = (0..count)
             .map(|index| {
-                record
-                    .integer(first + stride * index + 1)
-                    .map(integer_option)
+                let field = index
+                    .checked_mul(stride)
+                    .and_then(|offset| first.checked_add(offset))
+                    .and_then(|start| start.checked_add(1_usize))?;
+                record.integer(field).map(integer_option)
             })
             .collect::<Option<Vec<_>>>();
         of.points_lost |= points.is_none();
@@ -743,9 +724,9 @@ impl Callout<'_> {
     fn unit(&self, quantity: PmiQuantity, flag: Option<i64>) -> Option<f64> {
         if quantity == PmiQuantity::Angle {
             return match flag {
-                None | Some(100) => Some(std::f64::consts::PI / 180.0),
-                Some(103) => Some(1.0),
-                Some(104) => Some(std::f64::consts::PI / 200.0),
+                None | Some(100) => Some(UnitSymbol::Deg.canonical().0),
+                Some(103) => Some(UnitSymbol::Rad.canonical().0),
+                Some(104) => Some(UnitSymbol::Grad.canonical().0),
                 Some(_) => None,
             };
         }
@@ -910,7 +891,15 @@ impl Callout<'_> {
             );
             return None;
         }
-        let rounding = 0.5 * 10.0_f64.powi(-written.decimals) * unit;
+        let Some(exponent) = written.decimals.checked_neg() else {
+            self.loss(
+                losses,
+                IgesLossCode::DimensionValueNotStated,
+                format_args!("the dimension states no value: its number is not finite"),
+            );
+            return None;
+        };
+        let rounding = 0.5 * 10.0_f64.powi(exponent) * unit;
         let tolerance = rounding + EPS_DRAWN_MEASURE_RELATIVE * value.abs();
         let drawn = self
             .drawn(kind)

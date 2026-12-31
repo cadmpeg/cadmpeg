@@ -12,6 +12,8 @@
 //! decoded body or face, and a look of a whole component, stay in the retained
 //! section.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -20,14 +22,14 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, Identity, IdentityKey, MassPropertiesId};
-use cadmpeg_ir::physics::{MassProperties, PhysicalMaterial, PhysicsTarget};
+use cadmpeg_ir::physics::{
+    MassProperties, PhysicalMaterial, PhysicsTarget, G_PER_CM3_TO_KG_PER_MM3,
+};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Body, Color};
 use serde_json::{Map, Value};
 
 use crate::loss::SolidcraftLossCode;
-
-const KG_PER_MM3_PER_G_PER_CM3: f64 = 1.0e-6;
 
 fn id(kind: &'static str, key: &str) -> String {
     let namespace = match kind {
@@ -150,6 +152,9 @@ pub(crate) struct Looks<'a> {
     unread_opacities: BTreeSet<String>,
     unread_fields: BTreeSet<String>,
     unread_data: BTreeSet<String>,
+    migrated_bodies: BTreeSet<String>,
+    migrated_appearances: BTreeSet<String>,
+    non_migrated_appearances: BTreeSet<String>,
 }
 
 impl<'a> Looks<'a> {
@@ -190,7 +195,15 @@ impl<'a> Looks<'a> {
             unread_opacities: BTreeSet::new(),
             unread_fields: BTreeSet::new(),
             unread_data: BTreeSet::new(),
+            migrated_bodies: BTreeSet::new(),
+            migrated_appearances: BTreeSet::new(),
+            non_migrated_appearances: BTreeSet::new(),
         }
+    }
+
+    pub(crate) fn with_migrated_looks(mut self, names: &BTreeSet<String>) -> Self {
+        self.migrated_bodies.clone_from(names);
+        self
     }
 
     fn appearance(&mut self, look: &Value) -> Option<(String, Value)> {
@@ -205,13 +218,27 @@ impl<'a> Looks<'a> {
         Some((key, record))
     }
 
-    fn record(&mut self, look: &Value) -> Option<String> {
+    fn record_with_origin(&mut self, look: &Value, migrated: bool) -> Option<String> {
         let (key, record) = self.appearance(look)?;
         let appearance_id = id("appearance", &key);
+        if migrated {
+            self.migrated_appearances.insert(appearance_id.clone());
+        } else {
+            self.non_migrated_appearances.insert(appearance_id.clone());
+        }
         let mut record = record;
         record["id"] = json!(appearance_id);
         self.records.entry(appearance_id.clone()).or_insert(record);
         Some(appearance_id)
+    }
+
+    fn record(&mut self, look: &Value) -> Option<String> {
+        self.record_with_origin(look, false)
+    }
+
+    fn record_body(&mut self, name: &str, look: &Value) -> Option<String> {
+        let migrated = self.migrated_bodies.contains(name);
+        self.record_with_origin(look, migrated)
     }
 
     fn material(&mut self, name: &str) -> String {
@@ -250,6 +277,22 @@ impl<'a> Looks<'a> {
         }));
     }
 
+    fn bind_unresolved(
+        &mut self,
+        key: &str,
+        source_entity_id: &str,
+        appearance: &str,
+        channels: &Value,
+    ) {
+        self.bindings.push(json!({
+            "id": id("binding", key),
+            "target": {"entity": {"kind": "unresolved"}},
+            "source_entity_id": source_entity_id,
+            "appearance": appearance,
+            "channels": channels,
+        }));
+    }
+
     pub(crate) fn body(&mut self, body: &mut Body, faces: &[String], face_names: &[String]) {
         let name = body.name.clone();
         if self.visibility {
@@ -269,7 +312,7 @@ impl<'a> Looks<'a> {
         let look = self
             .appearances
             .and_then(|appearances| appearances.get("bodies")?.get(&name))
-            .and_then(|look| self.record(look));
+            .and_then(|look| self.record_body(&name, look));
         if look.is_some() {
             self.unplaced.remove(&format!("bodies/{name}"));
         }
@@ -320,15 +363,44 @@ impl<'a> Looks<'a> {
         }
     }
 
-    /// Adds the materials that `object` states to `ir`, where no body of the
-    /// design is decoded, and gives the losses of its looks.
+    /// Adds the looks and materials that `object` states to `ir`, where no
+    /// body of the design is decoded, binding readable body looks as
+    /// unresolved targets carrying `source_entity_id` while keeping them
+    /// reported as unplaced.
     pub(crate) fn without_bodies(
+        ctx: &DecodeContext<'_>,
         object: &'a Map<String, Value>,
+        migrated_looks: &BTreeSet<String>,
         ir: &mut CadIr,
+        annotations: &mut AnnotationBuilder,
     ) -> Result<Vec<LossNote>, CodecError> {
-        let mut looks = Self::new(Some(object));
-        looks.physical(ir)?;
-        Ok(looks.losses())
+        let mut looks = Self::new(Some(object)).with_migrated_looks(migrated_looks);
+        if let Some(bodies) = object
+            .get("appearances")
+            .and_then(|appearances| appearances.get("bodies"))
+            .and_then(Value::as_object)
+        {
+            for (name, look) in bodies {
+                if name.trim().is_empty() {
+                    continue;
+                }
+                let Some(appearance) = looks.record_body(name, look) else {
+                    continue;
+                };
+                let channels = looks
+                    .materials
+                    .and_then(|materials| materials.get(name))
+                    .and_then(Value::as_str)
+                    .map_or_else(|| json!({}), |mat| json!({"physical_material": mat}));
+                looks.bind_unresolved(
+                    &format!("unresolved:body:{name}"),
+                    name,
+                    &appearance,
+                    &channels,
+                );
+            }
+        }
+        looks.finish(ctx, ir, annotations)
     }
 
     /// Adds the design's own materials to `ir`.
@@ -343,7 +415,7 @@ impl<'a> Looks<'a> {
                 .and_then(Value::as_f64)
                 .filter(|density| *density > 0.0)
             {
-                record["density"] = json!(density * KG_PER_MM3_PER_G_PER_CM3);
+                record["density"] = json!(density * G_PER_CM3_TO_KG_PER_MM3);
             }
             let mut material: PhysicalMaterial =
                 cadmpeg_core::serde_erase::json::from_value(record).map_err(malformed)?;
@@ -401,11 +473,18 @@ impl<'a> Looks<'a> {
         annotations: &mut AnnotationBuilder,
     ) -> Result<Vec<LossNote>, CodecError> {
         for appearance_id in self.records.keys() {
-            annotations.field_exactness(
-                &Identity::new(appearance_id.clone()).map_err(malformed)?,
-                "schema",
-                cadmpeg_ir::Exactness::Inferred,
-            )?;
+            let identity = Identity::new(appearance_id.clone()).map_err(malformed)?;
+            annotations.field_exactness(&identity, "schema", cadmpeg_ir::Exactness::Inferred)?;
+            if self.migrated_appearances.contains(appearance_id)
+                && !self.non_migrated_appearances.contains(appearance_id)
+            {
+                annotations.field_exactness(&identity, "name", cadmpeg_ir::Exactness::Inferred)?;
+                annotations.field_exactness(
+                    &identity,
+                    "base_color",
+                    cadmpeg_ir::Exactness::Inferred,
+                )?;
+            }
         }
         let materials: BTreeSet<&str> = self
             .materials
@@ -440,10 +519,10 @@ impl<'a> Looks<'a> {
                 ..MassProperties::new(id, target.into())
             });
         }
-        ctx.charge_entities(
-            u64_from_index(self.records.len() + self.bindings.len()),
-            "solidcraft looks",
-        )?;
+        let look_count = u64_from_index(self.records.len())
+            .checked_add(u64_from_index(self.bindings.len()))
+            .ok_or_else(|| malformed("solidcraft look count overflow"))?;
+        ctx.charge_entities(look_count, "solidcraft looks")?;
         for record in std::mem::take(&mut self.records).into_values() {
             ir.model
                 .appearances

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind solved placement geometry to construction-plane scopes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use crate::loss::named_records::NamedRecords;
@@ -303,10 +305,11 @@ fn parse_constructed_plane_display_name(framed_bytes: &[u8], entity_id: u64) -> 
         _ => return None,
     }
     let scope_ref = take_scope_reference(framed_bytes, &mut cursor)?;
-    if framed_bytes.get(cursor..cursor + 2) != Some(&[0x00, 0x01]) {
+    let marker_end = cursor.checked_add(2)?;
+    if framed_bytes.get(cursor..marker_end) != Some(&[0x00, 0x01]) {
         return None;
     }
-    cursor += 2;
+    cursor = marker_end;
     let (raw_name, _) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(framed_bytes, cursor, 0..=256)?;
     let display_name = (!raw_name.trim().is_empty() && !raw_name.chars().any(char::is_control))
         .then_some(raw_name);
@@ -384,12 +387,10 @@ impl UnreadPlanes {
                 "plane record(s) name no WorkPlane feature scope; their stored display name(s) are not bound.",
             ),
         ] {
-            if !records.is_empty() {
-                losses.push(
-                    crate::loss::F3dLossCode::WorkPlaneDisplayNameUndecoded
-                        .note_records(&records, message),
-                );
-            }
+            losses.extend(
+                crate::loss::F3dLossCode::WorkPlaneDisplayNameUndecoded
+                    .note_records_if_any(&records, message),
+            );
         }
         losses
     }
@@ -401,12 +402,13 @@ fn decode_constructed_plane_entities(
     unread: &mut UnreadPlanes,
 ) -> Result<Vec<ConstructedPlaneEntity>, cadmpeg_core::CodecError> {
     use crate::design::decode::meta::{
-        classify_origin_entity, metadata_for_bulk_stream, scan_typed_primary_frames,
-        OriginClassification, OriginEntity,
+        metadata_for_bulk_stream, scan_typed_primary_frames, OriginClassification, OriginEntity,
+        OriginSummaryIndex,
     };
     use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_GEOMETRY;
 
     let mut out = Vec::new();
+    let origin_summary = std::cell::OnceCell::new();
 
     for entry in scan.entries.iter().filter(|entry| {
         scan.is_design_stream(entry, cadmpeg_core::container::ContainerRole::Bulkstream)
@@ -424,13 +426,17 @@ fn decode_constructed_plane_entities(
             "work-plane",
         )?;
         for (entity, _) in typed.refused {
-            unread.refused_type.push(
-                classify_origin_entity(types, &scope, entity),
-                &format!("record {entity} of {}", entry.name),
-            );
+            let class = origin_summary
+                .get_or_init(|| OriginSummaryIndex::new(types))
+                .classify(&scope, entity);
+            unread
+                .refused_type
+                .push(class, &format!("record {entity} of {}", entry.name));
         }
         for frame in typed.frames {
-            let class = classify_origin_entity(types, &scope, frame.entity_id);
+            let class = origin_summary
+                .get_or_init(|| OriginSummaryIndex::new(types))
+                .classify(&scope, frame.entity_id);
             if matches!(class, OriginClassification::Origin(OriginEntity::Plane(_))) {
                 continue;
             }

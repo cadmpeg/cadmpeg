@@ -193,7 +193,7 @@ impl Serialize for CurveWire<'_> {
     }
 }
 
-trait ProceduralWireCarrier: procedural::ProceduralCarrier {
+pub(crate) trait ProceduralWireCarrier: procedural::ProceduralCarrier {
     fn serialize_row<S: Serializer>(
         owner: Self::Id,
         procedural: &Self::Construction,
@@ -221,9 +221,9 @@ impl ProceduralWireCarrier for Curve {
     }
 }
 
-struct ProceduralWire<'a, C: ProceduralWireCarrier> {
-    owner: Option<&'a C::Id>,
-    procedural: &'a C::Construction,
+pub(crate) struct ProceduralWire<'a, C: ProceduralWireCarrier> {
+    pub(crate) owner: Option<&'a C::Id>,
+    pub(crate) procedural: &'a C::Construction,
 }
 
 impl<C: ProceduralWireCarrier> crate::arena_records::RecordWeight for ProceduralWire<'_, C> {
@@ -236,10 +236,9 @@ impl<C: ProceduralWireCarrier> Serialize for ProceduralWire<'_, C> {
         S: Serializer,
     {
         let owner = self.owner.ok_or_else(|| {
-            <S::Error as serde::ser::Error>::custom(format_args!(
-                "procedural {noun} {id} has no unique owning {noun}",
-                noun = C::NOUN,
-                id = C::construction_id_str(C::construction_id(self.procedural)),
+            <S::Error as serde::ser::Error>::custom(procedural::missing_owner_message(
+                C::NOUN,
+                C::construction_id_str(C::construction_id(self.procedural)),
             ))
         })?;
         C::serialize_row(owner.clone(), self.procedural, serializer)
@@ -798,31 +797,27 @@ impl Topology {
             .filter(move |region| &region.body == body)
     }
 
-    /// Total number of records across all 15 topology and carrier arenas.
-    #[must_use]
-    pub fn record_count(&self) -> usize {
-        self.bodies.len()
-            + self.regions.len()
-            + self.shells.len()
-            + self.faces.len()
-            + self.loops.len()
-            + self.coedges.len()
-            + self.edges.len()
-            + self.vertices.len()
-            + self.points.len()
-            + self.surfaces.len()
-            + self.curves.len()
-            + self.subds.len()
-            + self.pcurves.len()
-            + self.procedural_surfaces.len()
-            + self.procedural_curves.len()
-    }
-
     /// Every shell's faces and every body's regions, derived from the parent
     /// pointers in one pass over each arena.
     #[must_use]
     pub fn child_lists(&self) -> ChildLists<'_> {
         ChildLists::of(&self.bodies, &self.regions, &self.shells, &self.faces)
+    }
+
+    /// Identifiers of all region-through-pcurve topology records in this
+    /// geometry (`regions`, `shells`, `faces`, `loops`, `coedges`, `edges`,
+    /// `vertices`, and `pcurves`).
+    pub fn topology_and_pcurve_ids(&self) -> impl Iterator<Item = &str> {
+        self.regions
+            .iter()
+            .map(|record| record.id.as_str())
+            .chain(self.shells.iter().map(|record| record.id.as_str()))
+            .chain(self.faces.iter().map(|record| record.id.as_str()))
+            .chain(self.loops.iter().map(|record| record.id.as_str()))
+            .chain(self.coedges.iter().map(|record| record.id.as_str()))
+            .chain(self.edges.iter().map(|record| record.id.as_str()))
+            .chain(self.vertices.iter().map(|record| record.id.as_str()))
+            .chain(self.pcurves.iter().map(|record| record.id.as_str()))
     }
 
     /// Returns whether any transferred geometric carrier is populated: points,

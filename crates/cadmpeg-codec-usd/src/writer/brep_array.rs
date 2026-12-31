@@ -78,7 +78,7 @@ fn outward(value: f64, upper: bool) -> f32 {
         f64::from(rounded) > value
     };
     if !inside {
-        return crate::text::value::unsigned_zero(rounded);
+        return rounded + 0.0;
     }
     let bits = rounded.to_bits();
     let away = (rounded >= 0.0) == upper;
@@ -369,7 +369,7 @@ impl<'ir> BodyJobPrep<'_, 'ir> {
             .mesh_options
             .get(&body.id)
             .copied()
-            .unwrap_or_else(|| super::brep::mesh_options(self.index, body));
+            .unwrap_or_else(|| cadmpeg_tessellate::display_options(self.index, &body.id));
         Job {
             body,
             display,
@@ -393,7 +393,7 @@ impl<'ir> Writer<'ir, '_> {
         workers: usize,
     ) -> usize {
         const IN_FLIGHT: u64 = 256 << 20;
-        const FACE_WEIGHT: u64 = 64 << 10;
+        const FACE_WEIGHT: u64 = 16 << 10;
         let mut jobs = Vec::new();
         let mut face_count = 0;
         let wave_len = if workers <= 1 || bodies.len() < 4 {

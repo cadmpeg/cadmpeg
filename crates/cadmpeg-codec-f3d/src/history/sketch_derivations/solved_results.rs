@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The source of a projection from its solved result curves.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 
 use cadmpeg_core::decode::{unique_index, BudgetExhausted, WorkBudget};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::math::point_grid::CellGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint2;
 
@@ -98,7 +101,8 @@ pub(super) struct SolvedResults {
     origin: Point3,
     axes: [Vector3; 2],
     curves: Vec<ResultCurve>,
-    ends: FastMap<[u64; 2], Vec<usize>>,
+    ends: CellGrid<[f64; 2], 2>,
+    end_curves: Vec<usize>,
     circles: Vec<usize>,
 }
 
@@ -114,17 +118,19 @@ impl SolvedResults {
         if curves.is_empty() {
             return None;
         }
-        let mut ends_by_cell = FastMap::<_, Vec<_>>::default();
+        let mut ends = CellGrid::new(CELL_MM);
+        let mut end_curves = Vec::new();
         let mut circles = Vec::new();
         for (index, curve) in curves.iter().enumerate() {
             match curve {
-                ResultCurve::Line { ends } | ResultCurve::Arc { ends, .. } => {
-                    for key in ends
-                        .iter()
-                        .map(|end| cell(*end, [0.0, 0.0]))
-                        .collect::<BTreeSet<_>>()
-                    {
-                        ends_by_cell.entry(key).or_default().push(index);
+                ResultCurve::Line { ends: pair } | ResultCurve::Arc { ends: pair, .. } => {
+                    let mut seen = BTreeSet::new();
+                    for end in pair {
+                        let point = [end.u, end.v];
+                        if seen.insert(ends.cell_of(point)) {
+                            ends.push(point);
+                            end_curves.push(index);
+                        }
                     }
                 }
                 ResultCurve::Circle { .. } => circles.push(index),
@@ -134,7 +140,8 @@ impl SolvedResults {
             origin: *unit.origin.as_raw(),
             axes: [u, v],
             curves,
-            ends: ends_by_cell,
+            ends,
+            end_curves,
             circles,
         })
     }
@@ -292,14 +299,14 @@ impl SolvedResults {
         let mut matched = FastSet::default();
         // Each of these edges can give one more result at most: those of
         // `ended` one of `reached`, and the others any result.
-        let mut unread = 0;
-        let mut ended = 0;
+        let mut unread = 0_usize;
+        let mut ended = 0_usize;
         let mut reached = FastSet::default();
         let mut settled = true;
         for edge in edges {
             spend(budget)?;
             let Some(edge) = self.project(traces, *edge) else {
-                unread += 1;
+                unread = unread.checked_add(1).ok_or(BudgetExhausted)?;
                 continue;
             };
             let [start, end] = edge.ends;
@@ -308,9 +315,9 @@ impl SolvedResults {
                 .filter(|(middle, _)| near(start, *middle) && near(*middle, end))
             {
                 // An edge that turns back in the plane of view can give a line.
-                unread += usize::from(
-                    tangent.is_none_or(|tangent| length(tangent) > EPS_RESULT_DIRECTION),
-                );
+                if tangent.is_none_or(|tangent| length(tangent) > EPS_RESULT_DIRECTION) {
+                    unread = unread.checked_add(1).ok_or(BudgetExhausted)?;
+                }
                 continue;
             }
             let fits = self.fits(&edge, budget)?;
@@ -325,12 +332,19 @@ impl SolvedResults {
             if edge.middle.is_some() {
                 matched.extend(fits);
             } else {
-                ended += usize::from(fits.len() > 0);
+                if fits.len() > 0 {
+                    ended = ended.checked_add(1).ok_or(BudgetExhausted)?;
+                }
                 reached.extend(fits);
             }
         }
         let more = reached.difference(&matched).count().min(ended);
-        Ok(if matched.len() + more + unread < self.curves.len() {
+        let enough = matched
+            .len()
+            .checked_add(more)
+            .and_then(|count| count.checked_add(unread))
+            .is_none_or(|count| count >= self.curves.len());
+        Ok(if !enough {
             Fit::No
         } else if unread == 0 && settled {
             Fit::Yes
@@ -361,7 +375,7 @@ impl SolvedResults {
         budget: &WorkBudget,
     ) -> Result<Vec<(usize, Fit)>, BudgetExhausted> {
         let mut fits = BTreeMap::new();
-        let mut compare = |index: usize| -> Result<(), BudgetExhausted> {
+        let compare = |index: usize| -> Result<(), BudgetExhausted> {
             spend(budget)?;
             let fit = self.curves[index].fit(edge);
             if fit != Fit::No {
@@ -373,15 +387,20 @@ impl SolvedResults {
             (0..self.curves.len()).try_for_each(compare)?;
             return Ok(fits.into_iter().collect());
         }
-        let steps = [-1.0, 0.0, 1.0];
+        let base = self.ends.cell_of([edge.ends[0].u, edge.ends[0].v]);
+        let steps = [-1_i64, 0, 1];
         let by_end = steps
             .into_iter()
-            .flat_map(|du| steps.map(|dv| cell(edge.ends[0], [du, dv])))
-            .filter_map(|key| self.ends.get(&key))
-            .flatten();
+            .flat_map(|du| {
+                steps.into_iter().filter_map(move |dv| {
+                    Some([base[0].checked_add(du)?, base[1].checked_add(dv)?])
+                })
+            })
+            .flat_map(|key| self.ends.in_cell(key))
+            .map(|ordinal| self.end_curves[ordinal]);
         by_end
-            .chain(&self.circles)
-            .try_for_each(|index| compare(*index))?;
+            .chain(self.circles.iter().copied())
+            .try_for_each(compare)?;
         Ok(fits.into_iter().collect())
     }
 }
@@ -534,11 +553,6 @@ fn length(vector: [f64; 2]) -> f64 {
 fn direction(first: Point2, second: Point2) -> Option<[f64; 2]> {
     let length = distance(first, second);
     (length > 0.0).then(|| [(second.u - first.u) / length, (second.v - first.v) / length])
-}
-
-fn cell(point: Point2, shift: [f64; 2]) -> [u64; 2] {
-    let index = |value: f64, shift: f64| ((value / CELL_MM).floor() + shift + 0.0).to_bits();
-    [index(point.u, shift[0]), index(point.v, shift[1])]
 }
 
 #[cfg(test)]

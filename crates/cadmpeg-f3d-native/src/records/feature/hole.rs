@@ -215,19 +215,22 @@ pub struct DesignHolePlane {
 
 impl DesignHolePlane {
     fn normal(&self) -> Option<[FiniteReal; 3]> {
-        let u = self.u_axis.map(FiniteReal::get);
-        let v = self.v_axis.map(FiniteReal::get);
-        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        let orthonormal = (dot(u, u) - 1.0).abs() <= EPS_HOLE_PLANE_FRAME
-            && (dot(v, v) - 1.0).abs() <= EPS_HOLE_PLANE_FRAME
-            && dot(u, v).abs() <= EPS_HOLE_PLANE_FRAME;
-        if !orthonormal {
+        let [u, v] = [self.u_axis, self.v_axis]
+            .map(|axis| cadmpeg_ir::math::Vector3::from(axis.map(FiniteReal::get)));
+        let cross = u.cross(v);
+        let norm = cross.norm();
+        if !norm.is_finite() || norm <= 0.0 {
+            return None;
+        }
+        let normal = cross.scale(1.0 / norm);
+        let frame = cadmpeg_ir::transform::Transform::from_columns([u, v, normal])?;
+        if frame.rigid_deviation() > EPS_HOLE_PLANE_FRAME {
             return None;
         }
         Some([
-            FiniteReal::new(u[1] * v[2] - u[2] * v[1])?,
-            FiniteReal::new(u[2] * v[0] - u[0] * v[2])?,
-            FiniteReal::new(u[0] * v[1] - u[1] * v[0])?,
+            FiniteReal::new(cross.x)?,
+            FiniteReal::new(cross.y)?,
+            FiniteReal::new(cross.z)?,
         ])
     }
 

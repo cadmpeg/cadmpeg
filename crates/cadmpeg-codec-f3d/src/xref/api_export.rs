@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeContext, ParseError, View};
@@ -213,12 +215,10 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
             (&mut previous.document_id, document.document_id),
             (&mut previous.version, document.version),
         ] {
-            if let (Some(previous), Some(value)) = (stored.as_ref(), incoming.as_ref()) {
-                require(previous == value, "target identities disagree")?;
-            }
-            if stored.is_none() {
-                *stored = incoming;
-            }
+            require(
+                crate::xref::merge_identity_value(stored, incoming).is_ok(),
+                "target identities disagree",
+            )?;
         }
         let fields = ReferenceFieldsJson {
             from,

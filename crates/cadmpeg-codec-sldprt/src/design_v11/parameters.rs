@@ -67,6 +67,8 @@
 //! (`docs/formats/sldprt.md` §2), which state no parameter, and its native
 //! record keeps their values.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::history::literals::literal;
 use crate::history::literals::without_own_name;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -89,7 +91,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 use super::tree::Timeline;
 use crate::design_read::parameters::Parameter;
 use crate::equation::{self, Naming, ParameterNames};
-use crate::history::literals::strip_diameter_modifier;
 use crate::history::literals::{
     conic_rho_number, dimension_display, DimensionText, DisplayNumber, EPS_STORED_DISPLAY,
 };
@@ -682,8 +683,16 @@ struct Entry<'a> {
 
 /// Whether two dimensions have one text. One of them can show it as a diameter.
 fn one_text(own: &str, other: &str) -> bool {
-    let [own, other] = [own, other].map(|text| strip_diameter_modifier(text).unwrap_or(text));
-    own == other
+    fn body(text: &str) -> &str {
+        if dimension_display(text)
+            == Some(crate::design_read::parameters::DimensionDisplay::Diameter)
+        {
+            DimensionText::of(text).number
+        } else {
+            text
+        }
+    }
+    body(own) == body(other)
 }
 
 pub(super) struct Readings<'a> {
@@ -1271,7 +1280,10 @@ impl<'a> Entries<'a> {
             let groups = unvalued
                 .iter()
                 .filter_map(|(reason, names)| {
-                    let chunk = names.get(start..names.len().min(start + PARAMETERS_PER_NOTE))?;
+                    let end = start
+                        .checked_add(PARAMETERS_PER_NOTE)
+                        .map_or(names.len(), |end| names.len().min(end));
+                    let chunk = names.get(start..end)?;
                     (!chunk.is_empty())
                         .then(|| format!("{} {} ({})", chunk.len(), reason.why(), chunk.join(", ")))
                 })
@@ -2330,9 +2342,10 @@ fn displayed_literal(
 
 /// Significant decimal digits of one stored value (§5.12).
 const LITERAL_DIGITS: usize = 15;
+const LITERAL_EXPONENT_DIGITS: usize = LITERAL_DIGITS - 1;
 
 fn significant(value: f64) -> Option<f64> {
-    format!("{value:.*e}", LITERAL_DIGITS - 1)
+    format!("{value:.LITERAL_EXPONENT_DIGITS$e}")
         .parse::<f64>()
         .ok()
         .filter(|rounded| rounded.is_finite())
@@ -2376,10 +2389,15 @@ fn named_parameters(
         |parameter: &ParameterId| ParameterRef::new(RefTarget::Parameter(parameter.clone()));
     if is_text(text) {
         let name = text.trim();
-        let start = text.len() - text.trim_start().len();
+        let Some(start) = text.len().checked_sub(text.trim_start().len()) else {
+            return Vec::new();
+        };
+        let Some(end) = start.checked_add(name.len()) else {
+            return Vec::new();
+        };
         return names
             .resolve(name, owner)
-            .map(|parameter| (start..start + name.len(), reference(parameter)))
+            .map(|parameter| (start..end, reference(parameter)))
             .into_iter()
             .collect();
     }

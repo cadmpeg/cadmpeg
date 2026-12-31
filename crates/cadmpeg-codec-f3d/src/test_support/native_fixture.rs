@@ -65,8 +65,12 @@ pub(crate) fn decode_full_with_options(
         options.demand,
     )
     .map_err(cadmpeg_ir::codec::DecodeFailure::Codec)?;
-    let scan = crate::container::scan_for_write(&ctx, root)
-        .map_err(cadmpeg_ir::codec::DecodeFailure::Codec)?;
+    let scan = crate::container::scan_with(
+        &ctx,
+        root,
+        crate::container::ScanOptions::new(crate::container::ScanScope::Write, 1),
+    )
+    .map_err(cadmpeg_ir::codec::DecodeFailure::Codec)?;
     let decoded = crate::f3z::decode_scanned(
         &ctx,
         cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),

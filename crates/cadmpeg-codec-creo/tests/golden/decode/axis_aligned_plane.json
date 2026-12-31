@@ -152,7 +152,7 @@
       ],
       "vertices": []
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -192,13 +192,13 @@
       "creo": {
         "outline_planes": [
           {
-            "id": "creo:surface:outline_plane#122:7",
+            "id": "creo:surface:outline_plane#109:7",
             "normal": [
               0.0,
               0.0,
               -1.0
             ],
-            "offset": 122,
+            "offset": 109,
             "origin": [
               0.0,
               0.0,
@@ -246,9 +246,9 @@
               ],
               "kind": "standard"
             },
-            "id": "creo:surface:plane_envelope#122:7",
-            "offset": 122,
-            "row_offset": 116,
+            "id": "creo:surface:plane_envelope#109:7",
+            "offset": 109,
+            "row_offset": 103,
             "scalar_tokens": [
               "0f",
               "0f",
@@ -269,19 +269,19 @@
           {
             "body": "0fe40fe40f0f0f0f0f46080000000000000fe4",
             "classification": "simple",
-            "id": "creo:surface:plane_local_system#139:7",
+            "id": "creo:surface:plane_local_system#126:7",
             "normal": [
               0.0,
               0.0,
               -1.0
             ],
-            "offset": 139,
+            "offset": 126,
             "origin": [
               3.0,
               0.0,
               1.0
             ],
-            "row_offset": 116,
+            "row_offset": 103,
             "slots": [
               0.0,
               1.0,
@@ -308,7 +308,7 @@
         "surface_parameters": [
           {
             "body": "0f0f0f0f43f00043f000e4e42f0000e4",
-            "body_offset": 122,
+            "body_offset": 109,
             "boundary": "compound_close",
             "cone_half_angle_override": null,
             "extrusion_direction": null,
@@ -318,7 +318,7 @@
             "positional_cylinder_frame": null,
             "positional_torus_frame": null,
             "replayed_torus_minor_radius": null,
-            "row_offset": 116,
+            "row_offset": 103,
             "scalar_frames": [
               {
                 "offset": 0,
@@ -531,7 +531,7 @@
             "feature_id": 4,
             "id": "creo:visibgeom:surface_row#7",
             "next_surface": 0,
-            "offset": 116,
+            "offset": 103,
             "reversed": false,
             "source_section": "VisibGeom",
             "surface_family": "plane",
@@ -1086,22 +1086,22 @@
           "tag": "psb_geometry_section"
         },
         "creo:model:feature#4": {
-          "offset": 116,
+          "offset": 103,
           "stream": "creo:VisibGeom",
           "tag": "geometry_generator_feature"
         },
         "creo:visibgeom:surface#7": {
-          "offset": 139,
+          "offset": 126,
           "stream": "creo:VisibGeom",
           "tag": "plane_local_system"
         },
         "creo:visibgeom:surface_parameter#7": {
-          "offset": 122,
+          "offset": 109,
           "stream": "creo:VisibGeom",
           "tag": "surface_parameter_frame"
         },
         "creo:visibgeom:surface_row#7": {
-          "offset": 116,
+          "offset": 103,
           "stream": "creo:VisibGeom",
           "tag": "surface_namespace_row"
         }
@@ -1109,12 +1109,12 @@
     },
     "codec_digests": {},
     "content_digest": "<elided: digest over tolerantly compared geometry>",
-    "decode_digest": "2dae58f9616f370531a629fa12f509129d217ba143686ed098fdfc9bae327106",
+    "decode_digest": "8ea55a3f1460d13d89a599a64b4bf70fb5b2d1b0415f2df3152da22b751cf986",
     "file_digests": {},
     "retained_records": {
       "creo:VisibGeom:section#76": {
         "bytes": {
-          "data": "I1Zpc2liR2VvbQpzcmZfYXJyYXkA+AHgInAAY3J2X2FycmF5APP4AAciBAEAAA8PDw9D8ABD8ADk5C8AAOTjD+QP5A8PDw8PRggAAAAAAAAP5OM=",
+          "data": "I1Zpc2liR2VvbQpzcmZfYXJyYXkA+AHgInAAByIEAQAADw8PD0PwAEPwAOTkLwAA5OMP5A/kDw8PDw9GCAAAAAAAAA/k42Nydl9hcnJheQDz+AA=",
           "kind": "inline"
         },
         "offset": 76,

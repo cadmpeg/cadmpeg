@@ -26,6 +26,7 @@ use cadmpeg_ir::design::selection::{
     Members, OrderedSelection, PickTarget, Picks, RuleTerm, SelectionRule, SetSelection,
 };
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, FinitePoint3, FiniteReal, Length, NonNegativeLength, PositiveLength, PositiveReal,
     UnitVector3,
@@ -34,6 +35,7 @@ use cadmpeg_ir::scalar::{
 use super::picks;
 use super::sizes::{ANGLE, LENGTH, REAL};
 use super::Reader;
+use crate::carchive::molds::WalkedMold;
 use crate::carchive::reader::WalkedEntity;
 use crate::carchive::surface_words::SurfaceWords;
 use crate::classification::FeatureClass;
@@ -83,13 +85,20 @@ pub(super) fn thicken(mut reader: Reader<'_>) -> FeatureOperation {
             Some(Boolean::NewBody)
         }
     });
+    let stored = reader.context.read.faces(reader.record);
+    let picked = (!stored.is_empty())
+        .then(|| reader.faces(&stored))
+        .flatten();
+    let faces = picked
+        .or_else(|| reader.walked_list())
+        .unwrap_or_else(|| reader.unread_picks("the thickened faces"));
     FeatureOperation::Thicken(Box::new(Thicken {
         thickness: Some(Thickness::OneSide {
             value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a thicken"),
             side,
         }),
         boolean,
-        ..Thicken::new(reader.stored_faces("the thickened faces"))
+        ..Thicken::new(faces)
     }))
 }
 
@@ -428,6 +437,10 @@ fn passing_curves(reader: &mut Reader<'_>) -> Option<SetSelection> {
 }
 
 pub(super) fn patch(mut reader: Reader<'_>) -> FeatureOperation {
+    let context = reader.context;
+    if let Some(WalkedMold::ShutOff(loops)) = context.read.mold(reader.record) {
+        return super::mold::shut_off(&mut reader, loops, UNREAD_OUTPUT);
+    }
     let contacts = reader
         .context
         .read
@@ -524,6 +537,7 @@ fn planar_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
 /// of its object names, or else all that the object names, in stream order.
 fn composite(reader: &mut Reader<'_>) -> Option<FeatureOperation> {
     let read = reader.context.read;
+    let mut assumed = false;
     let elements = match read.listed(reader.record, ExactProfiles::reference_lists) {
         [] => {
             let elements = read.components(reader.record)?.into_iter();
@@ -532,10 +546,18 @@ fn composite(reader: &mut Reader<'_>) -> Option<FeatureOperation> {
         lists => {
             let items = match lists {
                 [list] => list.items.as_deref()?,
-                // A second list repeats the members of the first in another order.
+                // A second list repeats the members of the first in another order, or also holds
+                // references to earlier curves.
                 [list, other] => {
                     let (items, others) = (list.items.as_deref()?, other.items.as_deref()?);
-                    same_members(items, others).then_some(items)?
+                    if !same_members(items, others) {
+                        let shared = items.iter().any(|item| others.contains(item));
+                        if !shared || others.len() <= items.len() {
+                            return None;
+                        }
+                        assumed = true;
+                    }
+                    items
                 }
                 _ => return None,
             };
@@ -547,6 +569,9 @@ fn composite(reader: &mut Reader<'_>) -> Option<FeatureOperation> {
     // One curve joins no other.
     if !matches!(&elements, Picks::Named(elements) if elements.as_slice().len() >= 2) {
         return None;
+    }
+    if assumed {
+        reader.out.composite_lists.push(reader.feature.id.clone());
     }
     Some(FeatureOperation::Knit(Box::new(Knit::new(
         reader.selection(elements),
@@ -786,10 +811,22 @@ fn worded_helix(reader: &Reader<'_>) -> Option<crate::resolved_features::helix::
     let start_angle = reader.value("D7", &ANGLE, Angle::new)?.0?;
     let (normal, x_axis) = (*normal.as_raw(), *x_axis.as_raw());
     let y_axis = normal.cross(x_axis);
-    let placed = |u: f64, v: f64| origin.get() + x_axis.scale(u) + y_axis.scale(v);
+    let placed = |u: f64, v: f64| {
+        let o = origin.get();
+        Point3::new(
+            o.x + x_axis.x * u + y_axis.x * v,
+            o.y + x_axis.y * u + y_axis.y * v,
+            o.z + x_axis.z * u + y_axis.z * v,
+        )
+    };
     let center = placed(center.u, center.v);
     let (sin, cos) = start_angle.get().portable_sin_cos();
-    let first = center + (x_axis.scale(cos) + y_axis.scale(sin)).scale(radius.get());
+    let r = radius.get();
+    let first = Point3::new(
+        center.x + (x_axis.x * cos + y_axis.x * sin) * r,
+        center.y + (x_axis.y * cos + y_axis.y * sin) * r,
+        center.z + (x_axis.z * cos + y_axis.z * sin) * r,
+    );
     Some(crate::resolved_features::helix::Fit {
         origin: center,
         axis: normal.scale(if words.along_normal { 1.0 } else { -1.0 }),
@@ -825,7 +862,11 @@ fn fitted_frame(fit: &crate::resolved_features::helix::Fit) -> Option<FrameValue
         UnitVector3::normalized(z_axis.perpendicular_part(fit.first.vector_from(fit.origin)))?;
     let (radial, side) = (*radial.as_raw(), z_axis.as_raw().cross(*radial.as_raw()));
     let (sin, cos) = fit.start_angle.get().portable_sin_cos();
-    let x_axis = UnitVector3::normalized(radial.scale(cos) - side.scale(sin))?;
+    let x_axis = UnitVector3::normalized(Vector3::new(
+        radial.x * cos - side.x * sin,
+        radial.y * cos - side.y * sin,
+        radial.z * cos - side.z * sin,
+    ))?;
     FrameValue::from_axes(FinitePoint3::new(fit.origin)?, z_axis, x_axis)
 }
 

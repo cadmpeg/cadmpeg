@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Operation-state group framing and count-constrained membership.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OperationStateGroupOpener {
     Form00,
@@ -51,7 +53,7 @@ impl OperationStateGroupCount {
     pub(super) fn member_row_count(self) -> usize {
         match self {
             Self::Empty | Self::Counted(0) => 0,
-            Self::Counted(count) => usize::from(count) - 1,
+            Self::Counted(count) => count.checked_sub(1).map_or(0, usize::from),
         }
     }
 }

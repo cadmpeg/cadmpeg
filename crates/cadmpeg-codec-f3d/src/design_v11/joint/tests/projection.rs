@@ -449,10 +449,7 @@ fn a_group_owned_by_a_component_of_a_linked_design_names_that_component() {
 fn a_joint_owned_by_a_component_of_a_linked_design_picks_in_that_component() {
     let (definitions, occurrences) = linked_with_component();
     let sub = definition("sub");
-    for (stated, context) in [
-        (Some(&sub), Some(PickContext::Occurrence(path(&["s"])))),
-        (None, None),
-    ] {
+    for (stated, component) in [(Some(&sub), Some(path(&["s"]))), (None, None)] {
         let stored = joint(
             "linked-joint",
             108,
@@ -477,7 +474,7 @@ fn a_joint_owned_by_a_component_of_a_linked_design_picks_in_that_component() {
         project(&mut features, &definition("linked"), &inputs, &mut losses);
         assert!(losses.is_empty(), "{losses:?}");
         let [root, _] = &the_joint(&features[0]).connectors;
-        assert_eq!(only_pick(construction(root)).context, context);
+        assert_eq!(root.component_path(), component.as_ref());
     }
 }
 

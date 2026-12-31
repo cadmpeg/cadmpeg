@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded cylinders with complete rotation frames.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod complete_rows;
 
 use super::{
@@ -8,7 +10,7 @@ use super::{
     SurfacePrototypeRecord, SurfaceRow, EPS_INLINE_WITNESS,
 };
 use crate::scalar::revolution_frames;
-use crate::vecmath::dot;
+use crate::vecmath::{dot, local_system_columns};
 use crate::{psb, scalar};
 
 const EPS_ROTATION_DOT_ROUNDOFF: f64 = 8.0 * f64::EPSILON;
@@ -114,13 +116,10 @@ fn bounded_frame(
     radius: f64,
 ) -> Option<PositionalCylinderFrame> {
     super::angular_interval_valid(envelope.bounds[0]).then_some(())?;
-    let m = slots.get();
-    let columns = [[m[0], m[3], m[6]], [m[1], m[4], m[7]], [m[2], m[5], m[8]]];
+    let [reference, second, axis, origin] = local_system_columns(slots.get());
+    let columns = [reference, second, axis];
     (dot(columns[0], columns[1]) == 0.0 && dot(columns[0], columns[2]) == 0.0).then_some(())?;
     (dot(columns[1], columns[2]).abs() <= EPS_ROTATION_DOT_ROUNDOFF).then_some(())?;
-    let origin = [m[9], m[10], m[11]];
-    let axis = [m[2], m[5], m[8]];
-    let reference = [m[0], m[3], m[6]];
     let mut frame = PositionalCylinderFrame::new(
         origin,
         axis,
@@ -164,7 +163,7 @@ pub(super) fn named_boundary(body: &[u8], cache: &scalar::ScalarCache) -> Option
 fn inline_matrix<'a>(body: &'a [u8], cache: &scalar::ScalarCache) -> Option<&'a [u8]> {
     let envelope = envelope(body, cache)?;
     (body.get(envelope.end) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
-    body.get(envelope.end + 1..)
+    body.get(envelope.end.checked_add(1_usize)?..)
 }
 
 pub(super) fn has_inline_rotation_prefix(body: &[u8], cache: &scalar::ScalarCache) -> bool {
@@ -186,9 +185,9 @@ fn cylinder_radius(
     cache: &scalar::ScalarCache,
 ) -> Option<(f64, usize)> {
     let (value, end) = match *body.get(offset)? {
-        0x0e => (0.5, offset + 1),
-        0x0f => (1.0, offset + 1),
-        0x18 => (0.0, offset + 1),
+        0x0e => (0.5, offset.checked_add(1_usize)?),
+        0x0f => (1.0, offset.checked_add(1_usize)?),
+        0x18 => (0.0, offset.checked_add(1_usize)?),
         0x2d => scalar::ieee8(body, offset, 0x40)?,
         _ => {
             if let Some(decoded) = scalar::decode_inline_surface_suffix_scalar(body, offset, cache)
@@ -209,7 +208,7 @@ fn cylinder_radius(
 pub(super) fn inline_body(body: &[u8], cache: &scalar::ScalarCache) -> Option<InlineSurfaceBody> {
     let envelope = envelope(body, cache)?;
     (body.get(envelope.end) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
-    let start = envelope.end + 1;
+    let start = envelope.end.checked_add(1_usize)?;
     let matrix = body.get(start..)?;
     let floating_prefix = revolution_frames::cylinder_rotation_prefix(matrix, cache);
     let floating = floating_prefix.is_some();
@@ -224,7 +223,7 @@ pub(super) fn inline_body(body: &[u8], cache: &scalar::ScalarCache) -> Option<In
             (*frames.first()?, end, Some(frames))
         }
     };
-    let (radius, mut close) = cylinder_radius(body, start + end, cache)?;
+    let (radius, mut close) = cylinder_radius(body, start.checked_add(end)?, cache)?;
     if !matches!(body.get(close), Some(&psb::token::COMPOUND_CLOSE | &0xe1)) {
         let (repeated_radius, end) = cylinder_radius(body, close, cache)?;
         (radius == repeated_radius).then_some(())?;
@@ -305,7 +304,8 @@ pub(super) fn named_frame(
     let envelope = envelope(&parameter.body, cache)?;
     (envelope.end == parameter.body.len()).then_some(())?;
     let (_, own) = super::row_spans(row, rows, frames)?;
-    let prototype = crate::uniqueness::exactly_one(super::cylinder_prototypes_in(prototypes, own))?;
+    let prototype =
+        cadmpeg_core::decode::exactly_one(super::cylinder_prototypes_in(prototypes, own))?;
     let field = prototype.field("local_sys")?;
     let body = field.body.strip_prefix(&psb::token::LOCAL_SYSTEM_PREFIX)?;
     let decoded = revolution_frames::cylinder_prefix(body, cache)?;

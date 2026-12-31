@@ -6,6 +6,8 @@
 //! bytes. [`Unpacker::unpack`] reads a representation into a [`Datum`],
 //! whose scalar and array values use the value syntax of the text grammar.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -192,7 +194,8 @@ fn shaped(shape: Shape, mut components: Vec<Value>) -> Value {
             components.rotate_right(1);
             Value::Tuple(components)
         }
-        Shape::Matrix(rows) => {
+        Shape::Matrix(order) => {
+            let rows = order.rows();
             let mut out = Vec::new();
             let mut rest = components.into_iter();
             for _ in 0..rows {
@@ -278,8 +281,13 @@ impl<'s, 'a> Unpacker<'s, 'a> {
 
     /// `count` elements of `kind` that the rest of `view` can hold.
     fn elements(&self, view: &View<'_>, count: u64, kind: ValueType) -> Result<usize, CodecError> {
+        let element_size = kind
+            .component
+            .size()
+            .checked_mul(kind.shape.components())
+            .ok_or_else(|| malformed("an element size overflows"))?;
         let count = view
-            .counted(count, kind.component.size() * kind.shape.components())
+            .counted(count, element_size)
             .map(cadmpeg_core::decode::BoundedCount::get)
             .ok_or_else(|| malformed("an array exceeds the layer"))?;
         self.charge(count)?;
@@ -353,8 +361,12 @@ impl<'s, 'a> Unpacker<'s, 'a> {
                         .map(|value| small_value(*value))
                         .collect(),
                 ),
-                Shape::Matrix(rows) => {
-                    let mut components = Vec::with_capacity(rows * rows);
+                Shape::Matrix(order) => {
+                    let rows = order.rows();
+                    let total = rows
+                        .checked_mul(rows)
+                        .ok_or_else(|| malformed("a matrix size overflows"))?;
+                    let mut components = Vec::with_capacity(total);
                     for row in 0..rows {
                         for column in 0..rows {
                             components.push(if row == column {
@@ -444,7 +456,7 @@ impl<'s, 'a> Unpacker<'s, 'a> {
             }
         }
         let rows = match kind.shape {
-            Shape::Matrix(rows) => Some(rows),
+            Shape::Matrix(order) => Some(order.rows()),
             _ => None,
         };
         Ok(Packed {
@@ -462,14 +474,18 @@ impl<'s, 'a> Unpacker<'s, 'a> {
     ) -> Result<Vec<i128>, CodecError> {
         self.charge(count)?;
         let values = integers::read(self.ctx, view, count, component.width())?;
-        Ok(values
+        values
             .into_iter()
             .map(|value| match component {
-                Component::U32 => i128::from(value).rem_euclid(1 << 32),
-                Component::U64 => i128::from(value).rem_euclid(1 << 64),
-                _ => i128::from(value),
+                Component::U32 => i128::from(value)
+                    .checked_rem_euclid(1 << 32)
+                    .ok_or_else(|| malformed("a compressed integer overflows")),
+                Component::U64 => i128::from(value)
+                    .checked_rem_euclid(1 << 64)
+                    .ok_or_else(|| malformed("a compressed integer overflows")),
+                _ => Ok(i128::from(value)),
             })
-            .collect())
+            .collect()
     }
 
     fn array(&self, rep: u64, kind: ValueType) -> Result<Value, CodecError> {

@@ -1,5 +1,7 @@
 //! Relation definition and profile locus resolution.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::curve_cells::{marker_locus, Locus};
 use super::endpoints::sorted_markers;
 use super::grid::{native_cell, quantize, GridPoint, QUANTUM};
@@ -536,7 +538,7 @@ impl<'a> DimensionRecord<'a, '_> {
         crate::loss::SldprtLossCode::SketchSecondReading.note(format!(
             "relation {} in sketch {}: multiple collinear line pieces fit; first pair ({}, {}) chosen in file order",
             self.relation.id, self.profile.sketch, pair[0].0, pair[1].0
-        ))
+        )).about(self.profile.sketch)
     }
 
     fn line_distance(
@@ -1014,8 +1016,8 @@ fn solver_line_entity(
     let mut selected = None;
     for entity in sketch_entities {
         if entity.sketch != *sketch
-            || !entity.geometry_ref.as_deref().is_some_and(|geometry_ref| {
-                solver_line_geometry_ref_matches(
+            || entity.geometry_ref.as_deref().is_none_or(|geometry_ref| {
+                !solver_line_geometry_ref_matches(
                     geometry_ref,
                     &relation.feature_ref,
                     operand.entity_index,
@@ -1067,10 +1069,10 @@ fn repeated_dimensioned_circular_entities(
             .circular()
             .is_some_and(|(_, radius)| same_dimension_length(radius, expected_radius))
     };
-    let mut count = 0usize;
+    let mut count = 0_usize;
     for entity in sketch_entities {
         if matches(entity) {
-            count += 1;
+            count = count.checked_add(1)?;
         }
     }
     if count < 2 || count > relation.scalar_refs().len() {
@@ -1923,7 +1925,7 @@ fn single_marker_circular_entity(
         loci_by_marker,
         MarkerEntityFilter::All,
     )?;
-    let mut count = 0;
+    let mut count = 0_usize;
     for index in 0..identities.len() {
         let Some(entity) = find_profile_entity(sketch_entities, &identities[index]) else {
             continue;
@@ -1935,7 +1937,9 @@ fn single_marker_circular_entity(
             continue;
         }
         identities.swap(count, index);
-        count += 1;
+        if let Some(next) = count.checked_add(1) {
+            count = next;
+        }
     }
     identities.truncate(count);
     sort_marker_entity_ids(&mut identities);
@@ -2311,8 +2315,8 @@ pub(super) fn profile_loci_by_marker(
                         .into_iter()
                         .flatten()
                     {
-                        if !entities_by_id.get(locus.entity()).is_some_and(|entity| {
-                            marker_accepts_locus(marker.kind(), &entity.geometry)
+                        if entities_by_id.get(locus.entity()).is_none_or(|entity| {
+                            !marker_accepts_locus(marker.kind(), &entity.geometry)
                         }) {
                             continue;
                         }
@@ -2582,14 +2586,20 @@ fn point_on_quantized_segment(point: (i64, i64), start: GridPoint, end: GridPoin
     let (Some(start), Some(end)) = (start.cells(), end.cells()) else {
         return false;
     };
-    let ab = (
-        i128::from(end.0) - i128::from(start.0),
-        i128::from(end.1) - i128::from(start.1),
-    );
-    let ap = (
-        i128::from(point.0) - i128::from(start.0),
-        i128::from(point.1) - i128::from(start.1),
-    );
+    let (Some(dx), Some(dy)) = (
+        i128::from(end.0).checked_sub(i128::from(start.0)),
+        i128::from(end.1).checked_sub(i128::from(start.1)),
+    ) else {
+        return false;
+    };
+    let ab = (dx, dy);
+    let (Some(px), Some(py)) = (
+        i128::from(point.0).checked_sub(i128::from(start.0)),
+        i128::from(point.1).checked_sub(i128::from(start.1)),
+    ) else {
+        return false;
+    };
+    let ap = (px, py);
     let Some(cross) =
         ab.0.checked_mul(ap.1)
             .and_then(|left| left.checked_sub(ab.1.checked_mul(ap.0)?))

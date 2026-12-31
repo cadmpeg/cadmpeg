@@ -6,6 +6,8 @@
 //! that makes the part's body. A feature with no such form is left out alone;
 //! only the features that need it fall with it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
@@ -338,7 +340,9 @@ impl<'a> Plan<'a> {
     }
 
     fn absorb(&mut self, sketch: &WrittenSketch<'_>) {
-        let last = self.features.len() - 1;
+        let Some(last) = self.features.len().checked_sub(1) else {
+            return;
+        };
         if let Some(at) = self.features[..last]
             .iter()
             .position(|feature| feature.id() == sketch.feature_id)
@@ -605,7 +609,15 @@ fn extrudable<'s, 'a>(
     let shown = ir
         .current_results_at(scope, &positions)
         .find_map(|result| match result {
-            CurrentResult::Stated(current) if current.bodies.contains(&body.id) => {
+            CurrentResult::Stated(current)
+                if current.bodies.contains(&body.id)
+                    && cadmpeg_ir::queries::state_view::is_usable_root(
+                        &ir.design,
+                        &scope.definition,
+                        scope.active_configuration.as_ref(),
+                        current,
+                    ) =>
+            {
                 Some(State::Current)
             }
             CurrentResult::RollbackUnstated(current) if current.bodies.contains(&body.id) => {

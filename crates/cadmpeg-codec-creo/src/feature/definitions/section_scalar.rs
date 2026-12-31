@@ -2,6 +2,8 @@
 //! The scalar lane of a stored section: `dimtab_ptr` and `var_arr` values and
 //! saved-section slots.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 
 use crate::scalar;
@@ -22,31 +24,28 @@ pub(super) fn section_scalar(
     let Some(&head) = window.first() else {
         return (None, offset);
     };
+    let advance_one = || match offset.checked_add(1) {
+        Some(next) => (None, next),
+        None => (None, end),
+    };
     if let Some(width) = token_width(head) {
-        return match window.get(..width) {
-            Some(token) => (token_value(token), offset + width),
-            None => (None, offset + 1),
+        return match window.get(..width).zip(offset.checked_add(width)) {
+            Some((token, next)) => (token_value(token), next),
+            None => advance_one(),
         };
     }
-    scalar::decode_in_lane(payload, offset, cache)
-        .filter(|&(_, next)| next <= end)
-        .map_or((None, offset + 1), |(value, next)| (Some(value), next))
+    match scalar::decode_in_lane(payload, offset, cache).filter(|&(_, next)| next <= end) {
+        Some((value, next)) => (Some(value), next),
+        None => advance_one(),
+    }
 }
 
 /// The byte count of the token that `head` opens, the head included.
 fn token_width(head: u8) -> Option<usize> {
     match head {
-        0x00..=0x02 => Some(usize::from(head) + 3),
+        0x00..=0x02 => usize::from(head).checked_add(3),
         0x04 | 0x0d..=0x18 => Some(1),
-        0x19..=0x4a => {
-            let base = if head < 0x32 { 0x19 } else { 0x32 };
-            Some(match (head - base) % 5 {
-                0 => 8,
-                1 | 2 => 3,
-                3 => 4,
-                _ => 7,
-            })
-        }
+        0x19..=0x4a => scalar::grouped_ieee_width(head),
         0x4b..=0xdf => Some(7),
         0xea | 0xee => Some(4),
         0xec => Some(8),
@@ -65,7 +64,7 @@ fn token_value(token: &[u8]) -> Option<f64> {
         }
         // No section states the value of these two forms.
         [0xa4, ..] => None,
-        [head, ..] if matches!(scalar::grouped_ieee_variant(*head), Some((_, 3))) => None,
+        [head, ..] if scalar::grouped_ieee_is_unvalued(*head) => None,
         _ => {
             let mut view = View::over_retained(token);
             let head = view.u8()?;

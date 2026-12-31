@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The container tree and membership (§5.2).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::graph::keyed_cycles;
@@ -17,11 +19,15 @@ pub(super) fn check_containers(index: &DesignRecords<'_>, findings: &mut Vec<Fin
         let id = container.id().as_str();
         for member in container.members() {
             let key = MemberKey::of(member);
-            *listings.entry(key).or_default() += 1;
+            let slot = listings.entry(key).or_default();
+            if let Some(next) = slot.checked_add(1_usize) {
+                *slot = next;
+            }
             if !index.member_exists(key) {
-                super::error(
+                super::missing_record(
                     findings,
                     id,
+                    key.id(),
                     cadmpeg_ir::rule!(
                         "design.container-lists-no-record-design",
                         "container lists {key}, which is no record of the design"
@@ -33,13 +39,17 @@ pub(super) fn check_containers(index: &DesignRecords<'_>, findings: &mut Vec<Fin
     }
     for scope in &design.scopes {
         for root in &scope.roots {
-            *listings
+            let slot = listings
                 .entry(MemberKey::Container(root.as_str()))
-                .or_default() += 1;
+                .or_default();
+            if let Some(next) = slot.checked_add(1_usize) {
+                *slot = next;
+            }
             if !index.containers.contains_key(root.as_str()) {
-                super::error(
+                super::missing_record(
                     findings,
                     scope.definition.as_str(),
+                    root.as_str(),
                     cadmpeg_ir::rule!(
                         "design.scope-root-no-container-design",
                         "scope root {} is no container of the design",
@@ -190,9 +200,10 @@ fn check_order(container: &Container, findings: &mut Vec<Finding>) {
     let id = id.as_str();
     if let Some(Rollback::Before(member)) = rollback {
         if !members.contains(member) {
-            super::error(
+            super::missing_record(
                 findings,
                 id,
+                MemberKey::of(member).id(),
                 cadmpeg_ir::rule!(
                     "design.rollback-names-no-member-container",
                     "rollback names {}, which is no member of the container",
@@ -218,7 +229,12 @@ fn check_order(container: &Container, findings: &mut Vec<Finding>) {
         }
     }
     for (at, first) in folders.iter().enumerate() {
-        for second in &folders[at + 1..] {
+        for second in at
+            .checked_add(1_usize)
+            .and_then(|start| folders.get(start..))
+            .into_iter()
+            .flatten()
+        {
             if first.crosses(second) {
                 super::error(
                     findings,

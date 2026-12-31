@@ -27,6 +27,8 @@
 //! circular arc is compared with the cap at sample points, and the selection
 //! reports `feature.profile-cap-outline-assumed`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(super) mod compact;
 pub(super) mod joined;
 pub(super) mod material;
@@ -41,7 +43,7 @@ mod unread_cut;
 
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::SketchProfileBoundaryUse;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -72,6 +74,7 @@ use cadmpeg_f3d_native::history_records::{
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalTopology,
     AsmHistoricalTransition, AsmHistory,
 };
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 
 const ARC_SEGMENTS: u32 = 64;
 const SAMPLE_GRID: u32 = 24;
@@ -158,7 +161,11 @@ impl PlaneFrame {
     }
 
     pub(super) fn height(&self, point: Point3) -> f64 {
-        point.vector_from(self.origin).dot(self.normal)
+        cadmpeg_ir::design::sketch_measure::Straight::new(
+            Vector3::new(self.origin.x, self.origin.y, self.origin.z),
+            self.normal,
+        )
+        .along(Vector3::new(point.x, point.y, point.z))
     }
 }
 
@@ -364,7 +371,9 @@ impl<'a> ScanRing<'a> {
         let mut start = last;
         for (chunk, &(low, high)) in self.vertices.chunks(Self::EDGES_PER_BAND).zip(&self.bands) {
             if row < low || row > high {
-                start = chunk[chunk.len() - 1];
+                if let Some(&chunk_last) = chunk.last() {
+                    start = chunk_last;
+                }
                 continue;
             }
             for &end in chunk {
@@ -435,9 +444,7 @@ impl Cap {
             .filter(|(ring, ring_box)| {
                 ring_box.contains(point) && encloses(ring.iter().copied(), point)
             })
-            .count()
-            % 2
-            == 1
+            .fold(false, |inside, _| !inside)
     }
 
     pub(super) fn perimeter(&self) -> f64 {
@@ -473,14 +480,14 @@ pub(super) fn carrier_pieces_contain(
 ) -> bool {
     let ray = point.v + tolerance;
     let above = |y: f64| y > ray;
-    let mut crossings = 0usize;
+    let mut inside = false;
     for piece in pieces {
         match *piece {
             PlanarSegment::Line { start: a, end: b } => {
                 if above(a.v) != above(b.v) {
                     let parameter = (ray - a.v) / (b.v - a.v);
                     if a.u + parameter * (b.u - a.u) > point.u {
-                        crossings += 1;
+                        inside = !inside;
                     }
                 }
             }
@@ -492,28 +499,28 @@ pub(super) fn carrier_pieces_contain(
             } => {
                 let radius = radius.get();
                 let sweep = end_angle - start_angle;
-                let start = start_angle.rem_euclid(TAU);
+                let start = f64::rem_euclid(start_angle, TAU);
                 let low = start.min(start + sweep);
                 let high = start.max(start + sweep);
                 let mut cuts = [0.0_f64; 9];
                 cuts[0] = low;
                 cuts[1] = high;
-                let mut len = 2usize;
-                for index in -2..=4 {
+                let mut len = 2_usize;
+                for index in -2_i32..=4_i32 {
                     let angle = (f64::from(index) + 0.5) * std::f64::consts::PI;
                     if angle > low && angle < high {
-                        cuts[len] = angle;
-                        len += 1;
+                        let Some(slot) = cuts.get_mut(len) else {
+                            break;
+                        };
+                        *slot = angle;
+                        let Some(next_len) = len.checked_add(1_usize) else {
+                            break;
+                        };
+                        len = next_len;
                     }
                 }
-                for i in 1..len {
-                    let value = cuts[i];
-                    let mut j = i;
-                    while j > 0 && cuts[j - 1].total_cmp(&value).is_gt() {
-                        cuts[j] = cuts[j - 1];
-                        j -= 1;
-                    }
-                    cuts[j] = value;
+                if let Some(slice) = cuts.get_mut(..len) {
+                    slice.sort_by(f64::total_cmp);
                 }
                 for interval in cuts[..len].windows(2) {
                     let a = center.v + radius * interval[0].sin();
@@ -523,14 +530,14 @@ pub(super) fn carrier_pieces_contain(
                         let x = radius * (1.0 - y * y).max(0.0).sqrt();
                         let sign = f64::midpoint(interval[0], interval[1]).cos().signum();
                         if center.u + sign * x > point.u {
-                            crossings += 1;
+                            inside = !inside;
                         }
                     }
                 }
             }
         }
     }
-    crossings % 2 == 1
+    inside
 }
 
 /// Moves each inner point that is not clear of the carriers of its region.
@@ -713,6 +720,47 @@ pub(super) fn after_state_cap_offsets(
     }
 }
 
+/// Whether `face` lies on an end plane of the travel and looks to the side
+/// that no cap of `operation` looks to. A Cut leaves caps that look into the
+/// swept volume. Every other operation leaves caps that look out of it.
+/// `false` when the travel does not have two end planes, or when the state
+/// does not store the outward normal of the face.
+fn bounds_other_material(
+    frame: &PlaneFrame,
+    (topology, index): (&AsmHistoricalTopology, &HistoricalTopologyIndex<'_>),
+    face: i64,
+    offsets: &[f64],
+    operation: DesignExtrudeOperation,
+    tolerance: f64,
+) -> bool {
+    let &[first, second] = offsets else {
+        return false;
+    };
+    let (low, high) = (first.min(second), first.max(second));
+    if high - low <= tolerance {
+        return false;
+    }
+    let ParallelPlane::At(origin) = parallel_plane(index, face, frame.normal) else {
+        return false;
+    };
+    let height = frame.height(origin);
+    let out_of_volume = if (height - low).abs() <= tolerance {
+        -1.0
+    } else if (height - high).abs() <= tolerance {
+        1.0
+    } else {
+        return false;
+    };
+    let cap_side = if operation == DesignExtrudeOperation::Cut {
+        -out_of_volume
+    } else {
+        out_of_volume
+    };
+    topology
+        .outward_normal(face)
+        .is_some_and(|outward| outward.dot(frame.normal) * cap_side < 0.0)
+}
+
 /// The boundary that the union of some regions leaves.
 struct NetOutline<'a> {
     uses: Vec<&'a SketchProfileBoundaryUse>,
@@ -728,8 +776,7 @@ impl<'a> NetOutline<'a> {
         work: &ProfileGeometryWork,
         tolerance: f64,
     ) -> Self {
-        let mut places: FastMap<_, Vec<(usize, PlanarSegment)>> = FastMap::default();
-        let mut count = 0;
+        let mut places: FastMap<&SketchEntityId, Vec<(usize, PlanarSegment)>> = FastMap::default();
         let uses = chosen
             .iter()
             .flat_map(|index| ring_uses(sampled, *index))
@@ -743,14 +790,14 @@ impl<'a> NetOutline<'a> {
                     if let Some((place, _)) = places.iter().find(same) {
                         return *place;
                     }
-                    count += 1;
-                    places.push((count, carrier));
-                    count
+                    let place = places.len();
+                    places.push((place, carrier));
+                    place
                 });
                 // The interval tells pieces apart only where no carrier does.
                 let interval = place.is_none().then(|| usage.sorted_interval_key());
                 (
-                    (place, interval),
+                    (&usage.entity, place, interval),
                     usage.runs_backward() != hole,
                     (usage, carrier),
                 )
@@ -814,7 +861,9 @@ pub(super) fn after_state_selection(
     offsets: &[f64],
     required: &HashSet<SketchEntityId>,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
-    after_state_selection_with_fallback(sketch, resolution, state_id, offsets, required, false)
+    after_state_selection_with_fallback(
+        sketch, resolution, state_id, offsets, None, required, false,
+    )
 }
 
 fn refined_samples<'a>(
@@ -866,11 +915,15 @@ struct CapEval {
     ambiguous: bool,
 }
 
+/// The regions whose outline the planar faces at `offsets` repeat, or else the
+/// other faces parallel to the Sketch when `fallback_other_parallel` is set.
+/// With an `operation`, a face that [`bounds_other_material`] is no cap.
 pub(super) fn after_state_selection_with_fallback(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
     state_id: i64,
     offsets: &[f64],
+    operation: Option<DesignExtrudeOperation>,
     required: &HashSet<SketchEntityId>,
     fallback_other_parallel: bool,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
@@ -966,6 +1019,12 @@ pub(super) fn after_state_selection_with_fallback(
             if !exact && !sampled_cap_outline_agrees(&cap, &net, entities, work, tolerance, ctx)? {
                 continue;
             }
+            let state = (&*topology, &index);
+            if operation.is_some_and(|operation| {
+                bounds_other_material(&frame, state, face_entity, offsets, operation, tolerance)
+            }) {
+                continue;
+            }
             if chosen
                 .as_ref()
                 .is_some_and(|previous| *previous != selected)
@@ -1008,6 +1067,157 @@ pub(super) fn after_state_selection_with_fallback(
         resolution.profile_work.note(ProfileNotes::CAP_OUTLINE);
     }
     Ok(result)
+}
+
+/// The curves that the stored boundary loops of a region selection name.
+pub(super) struct StoredLoops {
+    /// The curves of each loop that the Sketch still holds.
+    pub(super) named: Vec<HashSet<SketchEntityId>>,
+    /// The curves that the Sketch gained after the selection was stored.
+    pub(super) later: HashSet<SketchEntityId>,
+}
+
+impl StoredLoops {
+    fn names(&self, entity: &SketchEntityId) -> bool {
+        self.named.iter().any(|ring| ring.contains(entity))
+    }
+}
+
+/// The regions that the caps on one travel plane together cover, when the
+/// loops of `stored` no longer bound a region of the Sketch.
+///
+/// A cap counts when its carriers are proven, the outline of the regions
+/// inside it equals its boundary, and that outline holds only named and later
+/// curves. The caps of one plane show the selection when every named curve is
+/// on their outlines: a named curve that the Sketch still holds and no cap
+/// shows tells that the caps are not the picked area. Planes that show
+/// different selections, or no plane that shows every named curve, give `None`. A Join or a Cut also leaves the
+/// face beside the picked area, which the curves of the profile bound too. For
+/// these, each cap needs a stored outward normal and the travel needs two end
+/// planes, since [`bounds_other_material`] tells the two apart only then.
+pub(super) fn stored_loop_selection(
+    sketch: &crate::design::sketches::Sketch,
+    resolution: super::ScopedExtrudeProfileResolution<'_>,
+    state_id: i64,
+    (offsets, operation): (&[f64], DesignExtrudeOperation),
+    stored: &StoredLoops,
+) -> Result<Option<ResolvedProfileSelection>, CodecError> {
+    let leaves_face_beside = matches!(
+        operation,
+        DesignExtrudeOperation::Join | DesignExtrudeOperation::Cut
+    );
+    if stored.named.is_empty()
+        || stored.named.iter().any(HashSet::is_empty)
+        || (leaves_face_beside && offsets.len() < 2)
+    {
+        return Ok(None);
+    }
+    let Some(topology) = unique_history_state(resolution.histories, state_id)
+        .and_then(|(history, state)| history.topology(state))
+    else {
+        return Ok(None);
+    };
+    let entities = resolution.entities;
+    let tolerance = resolution.linear_tolerance;
+    let work = resolution.profile_work;
+    let ctx = resolution.ctx;
+    let Some(regions) = atomic_sketch_regions(sketch, entities, tolerance, work, ctx)? else {
+        return Ok(None);
+    };
+    let sampled = refined_samples(sketch, resolution, &regions);
+    let frame = PlaneFrame::of_sketch(sketch);
+    let index = HistoricalTopologyIndex::new(&topology);
+    let mut chosen: Option<Vec<usize>> = None;
+    for offset in offsets {
+        let mut plane = BTreeSet::new();
+        let mut on_outline = HashSet::new();
+        for face in &topology.face_surfaces {
+            let face = face.entity;
+            let ParallelPlane::At(origin) = parallel_plane(&index, face, frame.normal) else {
+                continue;
+            };
+            let state = (&*topology, &index);
+            if (frame.height(origin) - offset).abs() > tolerance
+                || bounds_other_material(&frame, state, face, offsets, operation, tolerance)
+                || (leaves_face_beside && topology.outward_normal(face).is_none())
+            {
+                continue;
+            }
+            let Some(cap) =
+                face_cap_reading(&frame, &index, face, tolerance).filter(|cap| !cap.assumed())
+            else {
+                continue;
+            };
+            if let Some((inside, outline)) = stored_loop_cap(&cap, &sampled, stored, resolution)? {
+                plane.extend(inside);
+                on_outline.extend(outline);
+            }
+        }
+        let shows_every_curve = stored
+            .named
+            .iter()
+            .flatten()
+            .all(|entity| on_outline.contains(entity));
+        if !shows_every_curve {
+            continue;
+        }
+        let plane = plane.into_iter().collect::<Vec<_>>();
+        if chosen.as_ref().is_some_and(|previous| *previous != plane) {
+            return Ok(None);
+        }
+        chosen = Some(plane);
+    }
+    Ok(chosen.and_then(|selected| chosen_regions(&sampled, &selected, tolerance, work)))
+}
+
+/// The indices of regions and the curves on their common outline.
+type OutlinedRegions<'a> = (Vec<usize>, Vec<&'a SketchEntityId>);
+
+/// The regions inside `cap` and the curves on their outline, when this outline
+/// equals the boundary of the cap and holds only curves of `stored`.
+fn stored_loop_cap<'a>(
+    cap: &Cap,
+    sampled: &'a [Sampled<'_>],
+    stored: &StoredLoops,
+    resolution: super::ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<OutlinedRegions<'a>>, CodecError> {
+    let tolerance = resolution.linear_tolerance;
+    let work = resolution.profile_work;
+    let entities = resolution.entities;
+    let ctx = resolution.ctx;
+    let selected = regions_where(sampled, |point| cap.contains_carriers(point, tolerance));
+    if selected
+        .iter()
+        .any(|index| nested_regions_share_an_edge(sampled, *index))
+    {
+        return Ok(None);
+    }
+    let net = NetOutline::of(sampled, &selected, entities, work, tolerance);
+    let outline = net
+        .uses
+        .iter()
+        .map(|usage| &usage.entity)
+        .collect::<Vec<_>>();
+    let is_stored = outline.iter().any(|entity| stored.names(entity))
+        && outline
+            .iter()
+            .all(|entity| stored.names(entity) || stored.later.contains(*entity));
+    if !is_stored || outlines_agree(cap, &net, entities, work, tolerance, ctx)? != Agreement::Exact
+    {
+        return Ok(None);
+    }
+    Ok(Some((selected, outline)))
+}
+
+/// Whether two regions nested in `outer` have a common edge, so that their
+/// boundaries are not the holes of `outer`.
+fn nested_regions_share_an_edge(sampled: &[Sampled<'_>], outer: usize) -> bool {
+    let mut edges = HashSet::new();
+    sampled[outer]
+        .nested
+        .iter()
+        .flat_map(|nested| &sampled[*nested].region.boundary)
+        .any(|usage| !edges.insert(usage.sorted_interval_key()))
 }
 
 struct PlaneSides {
@@ -1101,12 +1311,13 @@ fn changed_planes_with_gaps(
             {
                 Some(index) => index,
                 None => {
+                    let index = planes.len();
                     planes.push(PlaneSides {
                         offset,
                         before: Vec::new(),
                         after: Vec::new(),
                     });
-                    planes.len() - 1
+                    index
                 }
             };
             if is_before {
@@ -1851,7 +2062,7 @@ pub(super) fn oriented_loops(
 ) -> Option<Vec<Vec<(i64, Point3, Point3)>>> {
     let position = |vertex: i64| -> Option<Point3> { index.points.sole_vertex_position(vertex) };
     let mut loops = Vec::new();
-    let mut edges_seen = 0usize;
+    let mut edges_seen = 0_usize;
     for loop_ in index.face_loops(face).ok()?? {
         let coedges = index.loop_coedges(*loop_).ok()??;
         edges_seen = edges_seen.checked_add(coedges.len())?;
@@ -1881,7 +2092,7 @@ fn oriented_steps(
             Some(_) => return None,
             None if ends.len() == 1 => (from, to),
             None => {
-                let next = ends.get(index + 1)?;
+                let next = ends.get(index.checked_add(1_usize)?)?;
                 let next = [next.start_vertex, next.end_vertex];
                 if next.contains(&to) {
                     (from, to)
@@ -2110,8 +2321,8 @@ fn arc_through(
 ) -> Option<PlanarSegment> {
     let angle = |point: Point2| (point.v - center.v).atan2(point.u - center.u);
     let first = angle(start);
-    let counterclockwise = (angle(end) - first).rem_euclid(TAU);
-    let sweep = if (angle(middle) - first).rem_euclid(TAU) < counterclockwise {
+    let counterclockwise = f64::rem_euclid(angle(end) - first, TAU);
+    let sweep = if f64::rem_euclid(angle(middle) - first, TAU) < counterclockwise {
         counterclockwise
     } else {
         counterclockwise - TAU
@@ -2125,8 +2336,9 @@ fn arc_through(
 }
 
 fn clearance(point: Point2, ring: &[Point2]) -> f64 {
-    (0..ring.len())
-        .map(|i| point_chord_distance(point, (ring[i], ring[(i + 1) % ring.len()])))
+    ring.iter()
+        .zip(ring.iter().skip(1).chain(ring.first()))
+        .map(|(&start, &end)| point_chord_distance(point, (start, end)))
         .fold(f64::INFINITY, f64::min)
 }
 
@@ -2212,9 +2424,9 @@ struct IndexedRingSegs {
 }
 
 fn build_segs(ring: &[Point2]) -> Vec<SegAabb> {
-    let len = ring.len();
-    (0..len)
-        .map(|segment| SegAabb::new(ring[segment], ring[(segment + 1) % len]))
+    ring.iter()
+        .zip(ring.iter().skip(1).chain(ring.first()))
+        .map(|(&start, &end)| SegAabb::new(start, end))
         .collect()
 }
 
@@ -2443,9 +2655,12 @@ pub(super) fn deepest_point<'a>(
                 continue;
             }
             if indexed.prefix_max_v.is_empty() {
-                let start = ring_nearest[order];
-                for step in 0..ring_len {
-                    let segment = (start + step) % ring_len;
+                let start = if ring_nearest[order] < ring_len {
+                    ring_nearest[order]
+                } else {
+                    0_usize
+                };
+                for segment in (start..ring_len).chain(0_usize..start) {
                     let (rejected, improved) =
                         check_seg(aabbs[segment], &geoms[segment], &mut room, &mut room_sq);
                     if improved {
@@ -2456,7 +2671,9 @@ pub(super) fn deepest_point<'a>(
                     }
                 }
             } else {
-                let hint = ring_nearest[order] % ring_len;
+                let Some(hint) = ring_nearest[order].checked_rem(ring_len) else {
+                    continue;
+                };
                 let (rejected, improved) =
                     check_seg(aabbs[hint], &geoms[hint], &mut room, &mut room_sq);
                 if improved {
@@ -2545,11 +2762,19 @@ pub(super) fn deepest_point<'a>(
         let mut outer_cursor = 0_usize;
         for i in 1..SAMPLE_GRID {
             let col_u = low.u + (high.u - low.u) * f64::from(i) / f64::from(SAMPLE_GRID);
-            while outer_cursor < row_crossings.len() && row_crossings[outer_cursor] <= col_u {
-                outer_cursor += 1;
+            while row_crossings
+                .get(outer_cursor)
+                .is_some_and(|&crossing| crossing <= col_u)
+            {
+                let Some(next_cursor) = outer_cursor.checked_add(1_usize) else {
+                    break;
+                };
+                outer_cursor = next_cursor;
             }
-            let greater = row_crossings.len() - outer_cursor;
-            if greater % 2 != 1 {
+            let Some(greater) = row_crossings.len().checked_sub(outer_cursor) else {
+                break;
+            };
+            if greater & 1_usize != 1_usize {
                 continue;
             }
             let point = Point2::new(col_u, row_v);
@@ -2568,19 +2793,32 @@ pub(super) fn deepest_point<'a>(
                     continue;
                 }
                 let cursor = &mut hole_cursors[h];
-                while *cursor < crossings.len() && crossings[*cursor] <= col_u {
-                    *cursor += 1;
+                while crossings
+                    .get(*cursor)
+                    .is_some_and(|&crossing| crossing <= col_u)
+                {
+                    let Some(next_cursor) = cursor.checked_add(1_usize) else {
+                        break;
+                    };
+                    *cursor = next_cursor;
                 }
                 let scale = 1.0 + col_u.abs() + (hole_box.max_u - hole_box.min_u).abs();
                 let border_eps = HOLE_CROSSING_BORDER_EPS * scale;
                 let near_crossing = !border_eps.is_finite()
-                    || (*cursor > 0 && (col_u - crossings[*cursor - 1]).abs() <= border_eps)
-                    || (*cursor < crossings.len()
-                        && (crossings[*cursor] - col_u).abs() <= border_eps);
+                    || cursor
+                        .checked_sub(1_usize)
+                        .and_then(|prev| crossings.get(prev))
+                        .is_some_and(|&prev| (col_u - prev).abs() <= border_eps)
+                    || crossings
+                        .get(*cursor)
+                        .is_some_and(|&curr| (curr - col_u).abs() <= border_eps);
                 let inside_hole = if near_crossing {
                     encloses(hole_ring.iter().copied(), point)
                 } else {
-                    (crossings.len() - *cursor) % 2 == 1
+                    crossings
+                        .len()
+                        .checked_sub(*cursor)
+                        .is_some_and(|rest| rest & 1_usize == 1_usize)
                 };
                 if inside_hole {
                     in_hole = true;
@@ -2646,7 +2884,23 @@ pub(super) fn visit_scanline_midpoints(
     if heights.len() < 2 {
         return;
     }
-    let step = max_rows.map_or(1, |limit| (heights.len() - 1).div_ceil(limit).max(1));
+    let step = match max_rows {
+        None => 1_usize,
+        Some(0_usize) => return,
+        Some(limit) => {
+            let Some(intervals) = heights.len().checked_sub(1_usize) else {
+                return;
+            };
+            match intervals
+                .checked_sub(1_usize)
+                .and_then(|n| n.checked_div(limit))
+                .and_then(|q| q.checked_add(1_usize))
+            {
+                Some(step) => step,
+                None => return,
+            }
+        }
+    };
     for pair in heights.windows(2).step_by(step) {
         let row = 0.5 * (pair[0] + pair[1]);
         if clip.is_some_and(|box_| row < box_.min_v || row > box_.max_v) {
@@ -2658,9 +2912,7 @@ pub(super) fn visit_scanline_midpoints(
             {
                 continue;
             }
-            for i in 0..ring.len() {
-                let start = ring[i];
-                let end = ring[(i + 1) % ring.len()];
+            for (&start, &end) in ring.iter().zip(ring.iter().skip(1).chain(ring.first())) {
                 if (start.v - row) * (end.v - row) < 0.0 {
                     crossings
                         .push(start.u + (end.u - start.u) * (row - start.v) / (end.v - start.v));

@@ -46,6 +46,9 @@ pub struct AttributeFacts {
     pub instances: Vec<AttributeInstance>,
     /// One fact for every attribute relation the stream does not settle.
     pub unresolved: Vec<AttributeUnresolved>,
+    /// Stream offsets of referenced type-84 `CHAR_VALUES` records whose bytes
+    /// are not valid UTF-8 and were decoded with U+FFFD replacement.
+    pub(crate) non_utf8_string_offsets: Vec<usize>,
 }
 
 /// One type-80 attribute declaration joined to its type-79 identifier.
@@ -258,7 +261,7 @@ impl AttributeUnresolved {
 ///
 /// Returns an error when an admitted value lane cannot be materialized.
 pub fn attribute_facts(bytes: &[u8]) -> Result<AttributeFacts, CodecError> {
-    let primary = readers::terminated_nodes(bytes);
+    let primary = readers::framed_nodes(bytes);
     attribute_facts_with_primary(bytes, primary.as_ref())
 }
 
@@ -272,15 +275,21 @@ pub fn attribute_facts_with_primary(
     bytes: &[u8],
     primary: Option<&PrimaryRecords<'_>>,
 ) -> Result<AttributeFacts, CodecError> {
-    let primary = primary.filter(|primary| primary.is_terminated());
+    let primary = primary.filter(|primary| primary.has_records_or_terminated());
     let path = match primary {
-        Some(_) => AttributeFactsPath::Terminated,
-        None => AttributeFactsPath::Scanned,
+        Some(primary) if primary.is_terminated() => AttributeFactsPath::Terminated,
+        _ => AttributeFactsPath::Scanned,
     };
     let (instances, instance_copies, refused_scans) = match primary {
         Some(primary) => {
-            let kept = super::attribute_nodes::attributes(primary);
-            (kept.records, kept.copy_offsets, Vec::new())
+            let mut kept = super::attribute_nodes::attributes(primary);
+            let mut refused = Vec::new();
+            if let Some(stop) = primary.stop_offset() {
+                let scan = readers::scanned_entity_51_from(bytes, stop);
+                kept.records.extend(scan.records);
+                refused.extend(scan.refused);
+            }
+            (kept.records, kept.copy_offsets, refused)
         }
         None => {
             let scan = readers::scanned_entity_51(bytes);
@@ -295,7 +304,7 @@ pub fn attribute_facts_with_primary(
     let mut unresolved = Vec::new();
     let (definitions, values) = match primary {
         Some(primary) => {
-            let declarations = super::attribute_nodes::declarations(bytes, primary);
+            let mut declarations = super::attribute_nodes::declarations(bytes, primary);
             record_refused_nodes(
                 primary,
                 ATTRIB_DEF,
@@ -307,14 +316,43 @@ pub fn attribute_facts_with_primary(
                 &mut unresolved,
                 |offset, xmt| AttributeUnresolved::DefinitionRefused { offset, xmt },
             );
-            let references = readers::referenced_xmts(
-                &instances,
-                &field_names,
-                &super::attribute_nodes::name_lists(&declarations.records),
-            );
-            let value_records =
-                readers::value_records_of_references(bytes, Some(primary), &references)?;
-            (declarations.records, ValueIndex::new(&value_records))
+            if let Some(stop) = primary.stop_offset() {
+                let identifiers = readers::attribute_identifiers(bytes);
+                let readers::ScannedDefinitionPrefixes { prefixes, refused } =
+                    readers::scanned_definition_prefixes_from(bytes, stop, &identifiers);
+                unresolved.extend(refused.into_iter().map(|(offset, xmt)| {
+                    AttributeUnresolved::DefinitionRefused {
+                        offset,
+                        xmt: u32::from(xmt),
+                    }
+                }));
+                let mut name_lists = super::attribute_nodes::name_lists(&declarations.records);
+                name_lists.extend(readers::scanned_name_lists(&prefixes, &identifiers));
+                let references = readers::referenced_xmts(&instances, &field_names, &name_lists);
+                let values = ValueIndex::new(&readers::value_records_of_references(
+                    bytes,
+                    Some(primary),
+                    &references,
+                )?);
+                declarations.records.extend(scanned_definitions(
+                    bytes,
+                    &prefixes,
+                    &identifiers,
+                    &instances,
+                    &values,
+                    &mut unresolved,
+                ));
+                (declarations.records, values)
+            } else {
+                let references = readers::referenced_xmts(
+                    &instances,
+                    &field_names,
+                    &super::attribute_nodes::name_lists(&declarations.records),
+                );
+                let value_records =
+                    readers::value_records_of_references(bytes, Some(primary), &references)?;
+                (declarations.records, ValueIndex::new(&value_records))
+            }
         }
         None => {
             let identifiers = readers::attribute_identifiers(bytes);
@@ -351,7 +389,14 @@ pub fn attribute_facts_with_primary(
         .into_iter()
         .map(|record| (u32::from(record.xmt), record))
         .collect();
-    let classes = class_facts(&definitions, &field_names, &values, &mut unresolved);
+    let mut non_utf8_offsets = BTreeSet::new();
+    let classes = class_facts(
+        &definitions,
+        &field_names,
+        &values,
+        &mut unresolved,
+        &mut non_utf8_offsets,
+    );
 
     for record in &conflicting {
         unresolved.push(AttributeUnresolved::InstanceRefused {
@@ -359,8 +404,8 @@ pub fn attribute_facts_with_primary(
             xmt: u32::from(record.xmt),
         });
     }
-    match primary {
-        Some(primary) => record_refused_nodes(
+    if let Some(primary) = primary {
+        record_refused_nodes(
             primary,
             ATTRIBUTE,
             instances
@@ -369,21 +414,28 @@ pub fn attribute_facts_with_primary(
                 .chain(instance_copies),
             &mut unresolved,
             |offset, xmt| AttributeUnresolved::InstanceRefused { offset, xmt },
-        ),
-        None => unresolved.extend(refused_scans.into_iter().map(|(offset, xmt)| {
-            AttributeUnresolved::InstanceRefused {
-                offset,
-                xmt: u32::from(xmt),
-            }
-        })),
+        );
     }
-    let instances = instance_facts(instances, &classes, &values, &mut unresolved);
+    unresolved.extend(refused_scans.into_iter().map(|(offset, xmt)| {
+        AttributeUnresolved::InstanceRefused {
+            offset,
+            xmt: u32::from(xmt),
+        }
+    }));
+    let instances = instance_facts(
+        instances,
+        &classes,
+        &values,
+        &mut unresolved,
+        &mut non_utf8_offsets,
+    );
 
     Ok(AttributeFacts {
         path,
         classes,
         instances,
         unresolved,
+        non_utf8_string_offsets: non_utf8_offsets.into_iter().collect(),
     })
 }
 
@@ -395,6 +447,13 @@ impl AttributeFacts {
             | AttributeUnresolved::OwnerFlagExtentUnresolved { xmt, .. } => Some(*xmt),
             _ => None,
         })
+    }
+
+    /// Stream offsets of referenced type-84 `CHAR_VALUES` records whose bytes
+    /// are not valid UTF-8 and were decoded with U+FFFD replacement.
+    #[must_use]
+    pub fn non_utf8_string_offsets(&self) -> &[usize] {
+        &self.non_utf8_string_offsets
     }
 }
 
@@ -576,6 +635,7 @@ fn class_facts(
     field_names: &BTreeMap<u32, FieldNamesRecord>,
     values: &ValueIndex,
     unresolved: &mut Vec<AttributeUnresolved>,
+    non_utf8_offsets: &mut BTreeSet<usize>,
 ) -> Vec<AttributeClass> {
     definitions
         .iter()
@@ -591,7 +651,13 @@ fn class_facts(
             legal_owner_flags: definition.legal_owner_flags.clone(),
             field_codes: definition.field_codes.clone(),
             field_names_xmt: definition.field_names_xmt,
-            field_names: resolved_field_names(definition, field_names, values, unresolved),
+            field_names: resolved_field_names(
+                definition,
+                field_names,
+                values,
+                unresolved,
+                non_utf8_offsets,
+            ),
         })
         .collect()
 }
@@ -601,22 +667,31 @@ fn resolved_field_names(
     field_names: &BTreeMap<u32, FieldNamesRecord>,
     values: &ValueIndex,
     unresolved: &mut Vec<AttributeUnresolved>,
+    non_utf8_offsets: &mut BTreeSet<usize>,
 ) -> Option<AttributeFieldNames> {
     let field_names_xmt = u32::from(definition.field_names_xmt?);
+    let mut local_offsets = Vec::new();
     let names = field_names.get(&field_names_xmt).and_then(|record| {
         let names = record.name_xmts.as_slice();
         if names.len() != definition.field_codes.len() {
             return None;
         }
+        let mut resolved = Vec::with_capacity(names.len());
+        for name in names {
+            let (entry, non_utf8) = values.name(u32::from(*name))?;
+            if let Some(offset) = non_utf8 {
+                local_offsets.push(offset);
+            }
+            resolved.push(entry);
+        }
         Some(AttributeFieldNames {
             offset: record.offset,
-            names: names
-                .iter()
-                .map(|name| values.name(u32::from(*name)))
-                .collect::<Option<Vec<_>>>()?,
+            names: resolved,
         })
     });
-    if names.is_none() {
+    if names.is_some() {
+        non_utf8_offsets.extend(local_offsets);
+    } else {
         unresolved.push(AttributeUnresolved::FieldNamesUnresolved {
             definition_offset: definition.offset,
             field_names_xmt,
@@ -630,6 +705,7 @@ fn instance_facts(
     classes: &[AttributeClass],
     values: &ValueIndex,
     unresolved: &mut Vec<AttributeUnresolved>,
+    non_utf8_offsets: &mut BTreeSet<usize>,
 ) -> Vec<AttributeInstance> {
     let class_by_xmt = classes
         .iter()
@@ -663,6 +739,7 @@ fn instance_facts(
                 class,
                 values,
                 unresolved,
+                non_utf8_offsets,
             ));
         }
         facts.push(AttributeInstance {
@@ -686,14 +763,21 @@ fn field_value(
     class: Option<&AttributeClass>,
     values: &ValueIndex,
     unresolved: &mut Vec<AttributeUnresolved>,
+    non_utf8_offsets: &mut BTreeSet<usize>,
 ) -> AttributeFieldValue {
     if reference == 1 {
         return AttributeFieldValue::Absent;
     }
     let Some(class) = class else {
-        return values
-            .any(reference)
-            .unwrap_or(AttributeFieldValue::Unresolved);
+        return match values.any(reference) {
+            Some((value, non_utf8)) => {
+                if let Some(offset) = non_utf8 {
+                    non_utf8_offsets.insert(offset);
+                }
+                value
+            }
+            None => AttributeFieldValue::Unresolved,
+        };
     };
     let declared = usize::try_from(field_ordinal)
         .ok()
@@ -704,9 +788,15 @@ fn field_value(
     if value_family(*declared).is_none() {
         return AttributeFieldValue::Absent;
     }
-    values
-        .value(*declared, reference)
-        .unwrap_or_else(|| unresolved_value(instance_offset, field_ordinal, reference, unresolved))
+    match values.value(*declared, reference) {
+        Some((value, non_utf8)) => {
+            if let Some(offset) = non_utf8 {
+                non_utf8_offsets.insert(offset);
+            }
+            value
+        }
+        None => unresolved_value(instance_offset, field_ordinal, reference, unresolved),
+    }
 }
 
 fn unresolved_value(
@@ -725,12 +815,13 @@ fn unresolved_value(
 
 struct ValueIndex {
     families: BTreeMap<u32, Option<IndexedValue>>,
-    names: BTreeMap<u32, Option<AttributeFieldName>>,
+    names: BTreeMap<u32, Option<(AttributeFieldName, Option<usize>)>>,
 }
 
 struct IndexedValue {
     family: ValueFamily,
     value: AttributeFieldValue,
+    non_utf8_offset: Option<usize>,
 }
 
 impl ValueIndex {
@@ -743,6 +834,7 @@ impl ValueIndex {
                 record.xmt,
                 ValueFamily::Integer,
                 AttributeFieldValue::Integer(record.value.as_slice().to_vec()),
+                None,
             );
         }
         for record in &records.doubles {
@@ -753,6 +845,7 @@ impl ValueIndex {
                 AttributeFieldValue::Real(
                     record.value.as_slice().iter().map(|v| v.get()).collect(),
                 ),
+                None,
             );
         }
         for record in &records.strings {
@@ -760,16 +853,44 @@ impl ValueIndex {
             cadmpeg_core::decode::insert_unique(
                 &mut names,
                 u32::from(record.xmt),
-                AttributeFieldName {
-                    value_offset: record.offset,
-                    text: text.clone(),
-                },
+                (
+                    AttributeFieldName {
+                        value_offset: record.offset,
+                        text: text.clone(),
+                    },
+                    None,
+                ),
             );
             retain_value(
                 &mut families,
                 record.xmt,
                 ValueFamily::Text,
                 AttributeFieldValue::Text(text),
+                None,
+            );
+        }
+        for record in &records.raw_strings {
+            let decoded = String::from_utf8_lossy(&record.value);
+            let non_utf8_offset =
+                matches!(decoded, std::borrow::Cow::Owned(_)).then_some(record.offset);
+            let text = decoded.into_owned();
+            cadmpeg_core::decode::insert_unique(
+                &mut names,
+                u32::from(record.xmt),
+                (
+                    AttributeFieldName {
+                        value_offset: record.offset,
+                        text: text.clone(),
+                    },
+                    non_utf8_offset,
+                ),
+            );
+            retain_value(
+                &mut families,
+                record.xmt,
+                ValueFamily::Text,
+                AttributeFieldValue::Text(text),
+                non_utf8_offset,
             );
         }
         for record in &records.points {
@@ -780,6 +901,7 @@ impl ValueIndex {
                 AttributeFieldValue::Point(
                     record.value.as_slice().iter().map(|v| v.get()).collect(),
                 ),
+                None,
             );
         }
         for record in &records.vectors {
@@ -790,6 +912,7 @@ impl ValueIndex {
                 AttributeFieldValue::Vector(
                     record.value.as_slice().iter().map(|v| v.get()).collect(),
                 ),
+                None,
             );
         }
         for record in &records.directions {
@@ -800,6 +923,7 @@ impl ValueIndex {
                 AttributeFieldValue::Direction(
                     record.value.as_slice().iter().map(|v| v.get()).collect(),
                 ),
+                None,
             );
         }
         for record in &records.axes {
@@ -815,6 +939,7 @@ impl ValueIndex {
                         .map(|axis| [axis[0].get(), axis[1].get()])
                         .collect(),
                 ),
+                None,
             );
         }
         for record in &records.tags {
@@ -823,6 +948,7 @@ impl ValueIndex {
                 record.xmt,
                 ValueFamily::Tag,
                 AttributeFieldValue::Tag(record.value.as_slice().to_vec()),
+                None,
             );
         }
         for record in &records.unicode {
@@ -830,16 +956,20 @@ impl ValueIndex {
             cadmpeg_core::decode::insert_unique(
                 &mut names,
                 u32::from(record.xmt),
-                AttributeFieldName {
-                    value_offset: record.offset,
-                    text: text.clone(),
-                },
+                (
+                    AttributeFieldName {
+                        value_offset: record.offset,
+                        text: text.clone(),
+                    },
+                    None,
+                ),
             );
             retain_value(
                 &mut families,
                 record.xmt,
                 ValueFamily::Unicode,
                 AttributeFieldValue::Unicode(text),
+                None,
             );
         }
         Self { families, names }
@@ -852,21 +982,25 @@ impl ValueIndex {
             .map(|entry| entry.family)
     }
 
-    fn any(&self, xmt: u32) -> Option<AttributeFieldValue> {
+    fn any(&self, xmt: u32) -> Option<(AttributeFieldValue, Option<usize>)> {
         self.families
             .get(&xmt)?
             .as_ref()
-            .map(|entry| entry.value.clone())
+            .map(|entry| (entry.value.clone(), entry.non_utf8_offset))
     }
 
-    fn value(&self, field: AttributeField, xmt: u32) -> Option<AttributeFieldValue> {
+    fn value(
+        &self,
+        field: AttributeField,
+        xmt: u32,
+    ) -> Option<(AttributeFieldValue, Option<usize>)> {
         let declared = value_family(field)?;
         let entry = self.families.get(&xmt)?.as_ref()?;
-        (entry.family == declared).then(|| entry.value.clone())
+        (entry.family == declared).then(|| (entry.value.clone(), entry.non_utf8_offset))
     }
 
     /// The name that a type-84 or type-98 record identity states.
-    fn name(&self, xmt: u32) -> Option<AttributeFieldName> {
+    fn name(&self, xmt: u32) -> Option<(AttributeFieldName, Option<usize>)> {
         self.names.get(&xmt)?.clone()
     }
 }
@@ -876,8 +1010,17 @@ fn retain_value(
     xmt: NonNullXmt,
     family: ValueFamily,
     value: AttributeFieldValue,
+    non_utf8_offset: Option<usize>,
 ) {
-    cadmpeg_core::decode::insert_unique(families, u32::from(xmt), IndexedValue { family, value });
+    cadmpeg_core::decode::insert_unique(
+        families,
+        u32::from(xmt),
+        IndexedValue {
+            family,
+            value,
+            non_utf8_offset,
+        },
+    );
 }
 
 #[cfg(test)]

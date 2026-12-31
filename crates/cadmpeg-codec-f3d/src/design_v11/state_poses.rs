@@ -14,10 +14,11 @@
 //! the current placement, and the table of each instance that contains it is
 //! read.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{Evaluation, StateBase};
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{EvaluationId, FeatureId};
@@ -124,12 +125,16 @@ pub(crate) fn state(
     (scope, gap): (&Scope, &PoseGap),
     losses: &mut Vec<LossNote>,
 ) {
-    let entries = records
+    let Some(entries) = records
         .pose_histories
         .values()
         .flat_map(|tables| &tables.histories)
-        .map(|history| u64_from_index(history.entries.len()))
-        .sum::<u64>();
+        .try_fold(0_u64, |acc, history| {
+            acc.checked_add(u64_from_index(history.entries.len()))
+        })
+    else {
+        return;
+    };
     if entries == 0
         || ctx
             .admit_optional(0, entries, "state F3D operation-table poses")
@@ -330,18 +335,23 @@ impl StatePoses {
                 _ => None,
             })
             .collect::<BTreeSet<_>>();
-        let entries = self
+        let Some(entries) = self
             .tracks
             .values()
             .filter(|track| !track.unsettled.is_empty())
-            .map(|track| {
+            .try_fold(0_usize, |acc, track| {
                 let taken = positions
                     .iter()
                     .filter_map(|position| track.entry_at(*position))
                     .collect::<BTreeSet<_>>();
-                taken.intersection(&track.unsettled).count()
+                acc.checked_add(taken.intersection(&track.unsettled).count())
             })
-            .sum::<usize>();
+        else {
+            return Some(F3dLossCode::OperationPoseFlagsAssumed.note(
+                "operation-table entries that give the states between timeline items their poses store the flag pair 00 00 (count overflowed usize); the meaning of this pair is not settled, and the pose of each such entry is applied like that of the pair 01 00."
+                    .to_owned(),
+            ));
+        };
         (entries > 0).then(|| {
             F3dLossCode::OperationPoseFlagsAssumed.note(format!(
                 "{entries} of the operation-table entries that give the states between timeline items their poses store the flag pair 00 00; the meaning of this pair is not settled, and the pose of each such entry is applied like that of the pair 01 00."
@@ -501,11 +511,13 @@ fn creates_only(operation: &FeatureOperation) -> bool {
     let FeatureOperation::Place(place) = operation else {
         return false;
     };
-    place.source_settings.iter().any(|(name, value)| {
-        name.as_str() == "f3d:item_kind"
-            && matches!(value, NativeOption::Text(Dimension::Literal(kind))
-                if matches!(kind.as_str(), "NewComponent" | "CopyPaste"))
-    })
+    matches!(
+        place
+            .source_settings
+            .get("f3d:item_kind")
+            .and_then(NativeOption::literal_text),
+        Some("NewComponent" | "CopyPaste")
+    )
 }
 
 /// The occurrences of the document that the tables of a scope can name.

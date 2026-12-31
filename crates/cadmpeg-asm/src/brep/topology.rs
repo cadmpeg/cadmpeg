@@ -778,12 +778,14 @@ fn keep_recovered_curve(
 ) -> Result<(), cadmpeg_core::CodecError> {
     let Carriers {
         surface_geo,
+        procedural_surface_defs,
         curve_geo,
         ..
     } = carriers;
-    let recovery = inputs.reader().keep_recovered_curve(
+    let recovery = inputs.reader().keep_recovered_curve_with_blends(
         (index, record),
         |surface| surface_geo.get(&surface),
+        |surface| procedural_surface_defs.get(&surface),
         uses,
         curve_geo,
         &mut out.stats,

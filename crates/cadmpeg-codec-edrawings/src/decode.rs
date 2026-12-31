@@ -26,7 +26,22 @@ const ATTRIBUTE_HSF_VERSION: &str = "hsf_version";
 const ATTRIBUTE_HSF_WRITER: &str = "hsf_writer";
 const ATTRIBUTE_HSF_BUILD: &str = "hsf_build";
 const ATTRIBUTE_HSF_REVISION: &str = "hsf_revision";
+const ATTRIBUTE_OLE_RELEASE_YEAR: &str = "ole_release_year";
 const ATTRIBUTE_BODY_BYTES: &str = "model_stream_bytes";
+const OLE_MEMBER_LEN: usize = 12;
+const OLE_YEAR_BASE: u32 = 2007;
+const OLE_YEAR_STRIDE: u32 = 1000;
+
+fn parse_ole_release_year(bytes: &[u8]) -> Option<u32> {
+    if bytes.len() != OLE_MEMBER_LEN || bytes.get(4..OLE_MEMBER_LEN) != Some(&[0_u8; 8]) {
+        return None;
+    }
+    let raw = View::u32_le_at(bytes, 0)?;
+    if raw == 0 || raw.checked_rem(OLE_YEAR_STRIDE) != Some(0) {
+        return None;
+    }
+    OLE_YEAR_BASE.checked_add(raw.checked_div(OLE_YEAR_STRIDE)?)
+}
 
 pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Decoded, CodecError> {
     let package = Package::open(ctx, root)?;
@@ -34,12 +49,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     let version = stream::declared_version(member);
     let classification = crate::dialect::classify(version.as_ref());
     let grammar = classification.grammar;
-    let mut losses: Vec<_> = package
-        .recovery_loss()
-        .into_iter()
-        .chain(package.duplicate_loss())
-        .chain(classification.loss)
-        .collect();
+    let mut losses = package.losses(classification.loss);
     let mut attributes = BTreeMap::from([(
         cadmpeg_core::nonblank_const!(ATTRIBUTE_MEMBERS),
         package.member_count().to_string(),
@@ -49,6 +59,21 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
             cadmpeg_core::nonblank_const!(ATTRIBUTE_HSF_VERSION),
             version.text().to_owned(),
         );
+    }
+    if !ctx.container_only() {
+        match package.ole(ctx) {
+            Ok(Some(ole)) => {
+                if let Some(year) = parse_ole_release_year(ole.window()) {
+                    attributes.insert(
+                        cadmpeg_core::nonblank_const!(ATTRIBUTE_OLE_RELEASE_YEAR),
+                        year.to_string(),
+                    );
+                }
+            }
+            Ok(None) => {}
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(_) => {}
+        }
     }
     let mut model_body = None;
     let mut parsed_header = None;
@@ -128,7 +153,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
                 }
                 model_body = Some(model.body);
             }
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(error) => given_up.push(give_up_model(
                 ctx,
                 &package,
@@ -145,7 +170,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     ));
     let mut geometry_transferred = false;
     if let Some(body) = model_body {
-        let materials_xml = package.materials(ctx)?;
+        let materials_xml = package.materials(ctx, &mut losses)?;
         match crate::hsf::decode_body(
             ctx,
             crate::hsf::ModelInput {
@@ -363,5 +388,75 @@ mod tests {
             .unwrap()
             .attributes
             .contains_key(&cadmpeg_core::nonblank_const!("hsf_writer")));
+    }
+
+    #[test]
+    fn unreadable_materials_xml_keeps_model_and_reports_loss() {
+        use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+        let model = crate::test_support::emodel(&header_stream(b"2026-01.00"));
+        let mut pkg = archive(&[
+            RawEntry::stored("eModel", &model),
+            RawEntry::stored("materials.xml", b"<Materials/>"),
+        ]);
+        // Corrupt the stored payload bytes of materials.xml without updating its CRC-32.
+        let needle = b"<Materials/>";
+        let pos = pkg
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .expect("materials payload");
+        pkg[pos] ^= 0x55;
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, view) = DecodeContext::from_root_bytes(&pkg, &arena, &policy).unwrap();
+        let decoded = decode(&ctx, view)
+            .expect("corrupted optional materials.xml must not refuse the whole file");
+        assert!(decoded
+            .body
+            .losses
+            .iter()
+            .any(|l| l.code == EdrawingsLossCode::AppearanceMaterialsUnreadable.kind()));
+    }
+
+    #[test]
+    fn extracts_ole_release_year_only_for_verified_layout() {
+        assert_eq!(super::parse_ole_release_year(&[0_u8; 12]), None);
+        assert_eq!(super::parse_ole_release_year(&[0_u8; 8]), None);
+        let mut valid = 19_000_u32.to_le_bytes().to_vec();
+        valid.extend_from_slice(&[0_u8; 8]);
+        assert_eq!(super::parse_ole_release_year(&valid), Some(2026));
+
+        let mut non_multiple = 19_500_u32.to_le_bytes().to_vec();
+        non_multiple.extend_from_slice(&[0_u8; 8]);
+        assert_eq!(super::parse_ole_release_year(&non_multiple), None);
+
+        let mut dirty_tail = 19_000_u32.to_le_bytes().to_vec();
+        dirty_tail.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
+        assert_eq!(super::parse_ole_release_year(&dirty_tail), None);
+
+        let mut overflow = u32::MAX.to_le_bytes().to_vec();
+        overflow.extend_from_slice(&[0_u8; 8]);
+        assert_eq!(super::parse_ole_release_year(&overflow), None);
+
+        let mut ole = 14_000_u32.to_le_bytes().to_vec();
+        ole.extend_from_slice(&[0_u8; 8]);
+        let pkg = cadmpeg_test_support::zip_fixture::archive(&[
+            cadmpeg_test_support::zip_fixture::RawEntry::stored(
+                "eModel",
+                &crate::test_support::emodel(&header_stream(b"2021-01.00")),
+            ),
+            cadmpeg_test_support::zip_fixture::RawEntry::stored("OLE", &ole),
+        ]);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, view) = DecodeContext::from_root_bytes(&pkg, &arena, &policy).unwrap();
+        let decoded = decode(&ctx, view).unwrap();
+        let attrs = &decoded.ir.source.as_ref().unwrap().attributes;
+        assert_eq!(
+            attrs
+                .get(&cadmpeg_core::nonblank_const!("ole_release_year"))
+                .map(String::as_str),
+            Some("2021")
+        );
     }
 }

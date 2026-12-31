@@ -8,14 +8,16 @@
 //! equal length. A relation between two of the vertices adds nothing: the
 //! sides already meet at those points. Any other polygon record stays native.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::{
-    constraint_maps_supported, construction_carrier_conflict, degenerate_line,
-    rounded_degenerate_line, PmDcSketchConstraint, PmDcSketchConstraintKind, PmDcSketchEntity,
-    PmDcSketchEntityKind, SketchInventory,
+    constraint_maps_supported, construction_carrier_conflict, line_degeneracy, resolve_point,
+    PmDcSketchConstraint, PmDcSketchConstraintKind, PmDcSketchEntity, PmDcSketchEntityKind,
+    SketchInventory,
 };
 
 use crate::units::EPS_POINT_CM;
@@ -37,10 +39,8 @@ pub(crate) fn classify(inventory: &SketchInventory) -> EstablishedPolygons<'_> {
         .entities
         .iter()
         .filter(|entity| {
-            let point = |token: &str, index: u32| finite_point(token, index, &entities);
-            construction_carrier_conflict(entity, point)
-                || degenerate_line(entity, point)
-                || rounded_degenerate_line(entity, point)
+            let point = |token: &str, index: u32| resolve_point(token, index, &entities);
+            construction_carrier_conflict(entity, point) || line_degeneracy(entity, point).is_some()
         })
         .map(|entity| {
             (
@@ -201,8 +201,9 @@ fn regular_sides(
     let sides = u32::try_from(count).ok()?;
     let turn = std::f64::consts::TAU / f64::from(sides);
     for index in 0..count {
-        edges.push(distance(ordered[index], ordered[(index + 1) % count]));
-        let mut step = angle(ordered[(index + 1) % count], center) - angle(ordered[index], center);
+        let next = index.checked_add(1)?.checked_rem(count)?;
+        edges.push(distance(ordered[index], ordered[next]));
+        let mut step = angle(ordered[next], center) - angle(ordered[index], center);
         if step <= 0.0 {
             step += std::f64::consts::TAU;
         }
@@ -214,15 +215,30 @@ fn regular_sides(
     if span(&edges) > EPS_POINT_CM || span(&steps) * radius > EPS_POINT_CM {
         return None;
     }
+    let referenced = relations
+        .iter()
+        .filter_map(|constraint| match constraint.kind {
+            PmDcSketchConstraintKind::PolygonRelation { first, second, .. } => {
+                Some([first.record_ordinal(), second.record_ordinal()])
+            }
+            _ => None,
+        })
+        .flatten()
+        .flatten()
+        .collect::<HashSet<_>>();
     let mut lines = Vec::new();
-    for entity in entities.values().flatten() {
-        if entity.identity.segment_token.as_str() != token || entity.sketch.index() != sketch {
+    for entity in &inventory.entities {
+        let ordinal = entity.identity.record_ordinal;
+        if entity.identity.segment_token.as_str() != token
+            || entity.sketch.index() != sketch
+            || !matches!(entities.get(&(token, ordinal)), Some(Some(_)))
+        {
             continue;
         }
-        if unusable.contains(&(token, entity.identity.record_ordinal)) {
+        if unusable.contains(&(token, ordinal)) {
             continue;
         }
-        let Some(index) = entity.identity.record_ordinal.checked_add(1) else {
+        let Some(index) = ordinal.checked_add(1) else {
             continue;
         };
         if !sketch_lists(inventory, token, sketch, index) {
@@ -255,14 +271,16 @@ fn regular_sides(
             continue;
         }
         lines.push(Side {
-            ordinal: entity.identity.record_ordinal,
+            ordinal,
             ends: [start, end],
         });
     }
+    lines.sort_by_key(|side| (!referenced.contains(&side.ordinal), side.ordinal));
     let mut used = HashSet::new();
     for index in 0..count {
         let start = ordered[index];
-        let end = ordered[(index + 1) % count];
+        let next = index.checked_add(1)?.checked_rem(count)?;
+        let end = ordered[next];
         let side = lines.iter().find(|side| {
             !used.contains(&side.ordinal)
                 && ((near(side.ends[0], start) && near(side.ends[1], end))
@@ -338,24 +356,12 @@ fn operand_vertex(
         .then_some(ordinal)
 }
 
-fn finite_point(
-    token: &str,
-    index: u32,
-    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
-) -> Option<[FiniteReal; 2]> {
-    let entity = (*entities.get(&(token, index.checked_sub(1)?))?)?;
-    let PmDcSketchEntityKind::Point { position, .. } = entity.kind else {
-        return None;
-    };
-    Some(position)
-}
-
 fn point_position(
     token: &str,
     reference: crate::pmdc::PmDcReference,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> Option<[f64; 2]> {
-    finite_point(token, reference.index(), entities).map(|position| position.map(FiniteReal::get))
+    resolve_point(token, reference.index(), entities).map(|position| position.map(FiniteReal::get))
 }
 
 fn distance(start: [f64; 2], end: [f64; 2]) -> f64 {

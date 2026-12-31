@@ -1,5 +1,7 @@
 //! Sketch record patching in native streams.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -177,42 +179,34 @@ pub(super) fn patch_line_profile(
         }
         Ok::<_, cadmpeg_core::CodecError>(())
     })?;
-    edits.ranges.sort_unstable_by_key(|(span, _)| span.start);
-    let mut end = 0;
-    for (span, _) in &edits.ranges {
-        if span.start < end || lane.native_payload.get(span.clone()).is_none() {
-            return Err(cadmpeg_core::CodecError::malformed(
-                "SLDPRT sketch stream ranges overlap or leave their lane",
-            ));
-        }
-        end = span.end;
-    }
     let payload = &mut lane.native_payload;
+    let cap = edits
+        .sizes
+        .len()
+        .checked_add(edits.ranges.len())
+        .ok_or_else(|| cadmpeg_core::CodecError::malformed("SLDPRT sketch edit count overflows"))?;
+    let mut splices = Vec::with_capacity(cap);
     for (at, size) in edits.sizes {
-        payload[at..at + 4].copy_from_slice(&size.to_le_bytes());
+        let end = at.checked_add(4).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("SLDPRT sketch stream size field leaves its lane")
+        })?;
+        splices.push(cadmpeg_core::bytes::Splice {
+            range: at..end,
+            with: std::borrow::Cow::Owned(size.to_le_bytes().to_vec()),
+        });
     }
-    if edits
-        .ranges
-        .iter()
-        .all(|(span, bytes)| span.len() == bytes.len())
-    {
-        for (span, bytes) in edits.ranges {
-            payload[span].copy_from_slice(&bytes);
-        }
-    } else if edits.ranges.len() == 1 {
-        for (span, bytes) in edits.ranges {
-            payload.splice(span, bytes);
-        }
-    } else {
-        let mut rebuilt = Vec::with_capacity(payload.len());
-        let mut start = 0;
-        for (span, bytes) in edits.ranges {
-            rebuilt.extend_from_slice(&payload[start..span.start]);
-            rebuilt.extend_from_slice(&bytes);
-            start = span.end;
-        }
-        rebuilt.extend_from_slice(&payload[start..]);
-        **payload = rebuilt;
+    for (range, bytes) in edits.ranges {
+        splices.push(cadmpeg_core::bytes::Splice {
+            range,
+            with: std::borrow::Cow::Owned(bytes),
+        });
+    }
+    if !splices.is_empty() {
+        **payload = cadmpeg_core::bytes::splice(payload, &mut splices).map_err(|_| {
+            cadmpeg_core::CodecError::malformed(
+                "SLDPRT sketch stream ranges overlap or leave their lane",
+            )
+        })?;
     }
     Ok(())
 }
@@ -401,7 +395,14 @@ fn edit_stream(
     let span = match &stream.carrier {
         StreamCarrier::Direct => {
             let start = stream.offset;
-            let end = stream.offset + stream.payload.len();
+            let end = stream
+                .offset
+                .checked_add(stream.payload.len())
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed(
+                        "SLDPRT direct sketch stream offset overflow",
+                    )
+                })?;
             let bytes = payload.get(start..end).ok_or_else(|| {
                 cadmpeg_core::CodecError::malformed("SLDPRT direct sketch stream leaves its lane")
             })?;
@@ -412,7 +413,15 @@ fn edit_stream(
         }
         StreamCarrier::Zlib(span) => span.clone(),
         StreamCarrier::Wrapped { frame, .. } => {
-            frame.start + crate::layout::parasolid_chain_frame_header::LEN..frame.end
+            let body_start = frame
+                .start
+                .checked_add(crate::layout::parasolid_chain_frame_header::LEN)
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed(
+                        "SLDPRT sketch frame header offset overflow",
+                    )
+                })?;
+            body_start..frame.end
         }
         StreamCarrier::Unwritable => {
             return Err(cadmpeg_core::CodecError::NotImplemented(
@@ -436,8 +445,17 @@ fn edit_stream(
                 "SLDPRT sketch compressed member exceeds its size field",
             )
         })?;
-        let at = frame.start + crate::layout::parasolid_chain_frame_header::ZLIB_MEMBER_SIZE;
-        if payload.get(at..at + 4).is_none() {
+        let at = frame
+            .start
+            .checked_add(crate::layout::parasolid_chain_frame_header::ZLIB_MEMBER_SIZE)
+            .ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("SLDPRT sketch frame size offset overflow")
+            })?;
+        if at
+            .checked_add(4)
+            .and_then(|end| payload.get(at..end))
+            .is_none()
+        {
             return Err(cadmpeg_core::CodecError::malformed(
                 "SLDPRT sketch frame size is missing",
             ));

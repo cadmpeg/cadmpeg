@@ -6370,3 +6370,53 @@ pub(crate) mod face_move_frame_tail {
         0x03, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     ];
 }
+
+/// Byte offsets for the `held_point` record.
+///
+/// Spec §Structural members. Record length 60 B.
+pub(crate) mod held_point {
+    /// Stated value of `run` (`bytes[12]`). Spec §Structural members.
+    pub(crate) const RUN_VALUE: [u8; 12] = [
+        0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
+    ];
+    /// Offset of `zero` (`u32`, little-endian). Spec §Structural members.
+    pub(crate) const ZERO: usize = 12;
+    /// Offset of `version` (`u32`, little-endian). Spec §Structural members.
+    pub(crate) const VERSION: usize = 16;
+    /// Offset of `zeros` (`bytes[12]`). Spec §Structural members.
+    pub(crate) const ZEROS: usize = 20;
+    /// Offset of `minus_one` (`bytes[4]`). Spec §Structural members.
+    pub(crate) const MINUS_ONE: usize = 32;
+    /// Stated value of `minus_one` (`bytes[4]`). Spec §Structural members.
+    pub(crate) const MINUS_ONE_VALUE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
+    /// Offset of `point` (`f64[3]`, little-endian). Spec §Structural members.
+    pub(crate) const POINT: usize = 36;
+}
+
+/// Byte offsets for the `held_point_old` record.
+///
+/// Spec §Structural members. Record length 48 B.
+pub(crate) mod held_point_old {
+    /// Stated value of `run` (`bytes[8]`). Spec §Structural members.
+    pub(crate) const RUN_VALUE: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
+    /// Offset of `zero` (`u32`, little-endian). Spec §Structural members.
+    pub(crate) const ZERO: usize = 8;
+    /// Offset of `version` (`u32`, little-endian). Spec §Structural members.
+    pub(crate) const VERSION: usize = 12;
+    /// Offset of `zeros` (`bytes[8]`). Spec §Structural members.
+    pub(crate) const ZEROS: usize = 16;
+    /// Offset of `point` (`f64[3]`, little-endian). Spec §Structural members.
+    pub(crate) const POINT: usize = 24;
+}
+
+/// Byte offsets for the `loft_group_member_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 142 B.
+pub(crate) mod loft_group_member_tail {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 142;
+    /// Offset of `words` (`bytes[5]`). Spec §Extrusion feature objects.
+    pub(crate) const WORDS: usize = 66;
+    /// Stated value of `words` (`bytes[5]`). Spec §Extrusion feature objects.
+    pub(crate) const WORDS_VALUE: [u8; 5] = [0x02, 0x00, 0x00, 0x00, 0x02];
+}

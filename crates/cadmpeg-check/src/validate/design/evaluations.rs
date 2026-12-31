@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Positions, evaluations, and current geometry (§5.3, §5.4, §5.5, §5.10).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
@@ -153,14 +155,6 @@ pub(in crate::validate) fn check_resulting_position(
     !resultless
 }
 
-fn after_ordered_container(index: &DesignRecords<'_>, position: PositionKey<'_>) -> bool {
-    matches!(
-        position,
-        PositionKey::After(MemberKey::Container(id))
-            if matches!(index.containers.get(id), Some(Container::Ordered { .. }))
-    )
-}
-
 fn current_positions<'a>(index: &DesignRecords<'a>, scope: &str) -> BTreeSet<PositionKey<'a>> {
     index
         .scopes
@@ -190,9 +184,10 @@ pub(super) fn check_evaluations(
         let scope = evaluation.scope.as_str();
         let design_scope = index.scopes.get(scope).copied();
         if design_scope.is_none() {
-            super::error(
+            super::missing_record(
                 findings,
                 id,
+                scope,
                 cadmpeg_ir::rule!(
                     "design.evaluation-scope-no-design-scope",
                     "evaluation's scope {scope} has no design scope"
@@ -226,10 +221,10 @@ pub(super) fn check_evaluations(
                     .get(configuration)
                     .is_some_and(|c| c.scope.as_str() == scope);
                 if !of_scope {
-                    super::error(
+                    super::missing_record(
                         findings,
                         id,
-                        cadmpeg_ir::rule!("design.evaluation-names-no-configuration-scope", "evaluation names {configuration}, which is no configuration of its scope"),
+                        configuration, cadmpeg_ir::rule!("design.evaluation-names-no-configuration-scope", "evaluation names {configuration}, which is no configuration of its scope"),
                     );
                 }
             }
@@ -239,8 +234,13 @@ pub(super) fn check_evaluations(
         let feature = match of {
             OfKey::State(position) => {
                 check_position(index, position, id, findings);
-                if after_ordered_container(index, position) && !index.at_unstated_rollback(position)
-                {
+                if matches!(
+                    index.container_after(position),
+                    Some(Container::Ordered {
+                        rollback: Some(_),
+                        ..
+                    })
+                ) {
                     super::error(
                         findings,
                         id,
@@ -268,10 +268,10 @@ pub(super) fn check_evaluations(
             }
             OfKey::Tool(feature) => {
                 if !index.features.contains_key(feature) {
-                    super::error(
+                    super::missing_record(
                         findings,
                         id,
-                        cadmpeg_ir::rule!("design.evaluation-evaluates-tool-body-no-feature", "evaluation evaluates the tool body of {feature}, which is no feature of the design"),
+                        feature, cadmpeg_ir::rule!("design.evaluation-evaluates-tool-body-no-feature", "evaluation evaluates the tool body of {feature}, which is no feature of the design"),
                     );
                 }
                 Some(feature)
@@ -565,7 +565,10 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
         for current in &scope.current {
             check_current_position(index, &current.at, entity, active, findings);
             for body in &current.bodies {
-                *listed.entry(body.as_str()).or_default() += 1;
+                let slot = listed.entry(body.as_str()).or_default();
+                if let Some(next) = slot.checked_add(1_usize) {
+                    *slot = next;
+                }
                 if !bodies.contains(body.as_str()) {
                     super::error(
                         findings,
@@ -590,12 +593,18 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
                 }
             }
             for path in current.poses.keys() {
-                *posed.entry(path).or_default() += 1;
+                let slot = posed.entry(path).or_default();
+                if let Some(next) = slot.checked_add(1_usize) {
+                    *slot = next;
+                }
                 check_path(index, Some(entity), path, moved, entity, findings);
             }
         }
         for body in &scope.unproduced {
-            *listed.entry(body.as_str()).or_default() += 1;
+            let slot = listed.entry(body.as_str()).or_default();
+            if let Some(next) = slot.checked_add(1_usize) {
+                *slot = next;
+            }
             if !bodies.contains(body.as_str()) {
                 super::error(
                     findings,
@@ -729,9 +738,10 @@ fn check_stored_features(index: &DesignRecords<'_>, findings: &mut Vec<Finding>)
         for tessellation in named {
             let id = tessellation.as_str();
             match tessellations.get(id) {
-                None => super::error(
+                None => super::missing_record(
                     findings,
                     holder,
+                    id,
                     cadmpeg_ir::rule!(
                         "design.stored-feature-names-no-tessellation-model",
                         "stored feature names {id}, which is no tessellation of the model"

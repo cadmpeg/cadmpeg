@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Products, quotients and parameter maps that keep the finite range.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::sum;
 use super::FiniteReal;
 use crate::math::portable::Portable;
@@ -199,9 +201,12 @@ pub fn wrap_parameter(parameter: f64, start: f64, end: f64) -> Option<FiniteReal
     }
     let relative = parameter - start;
     let offset = if relative.is_finite() {
-        relative.rem_euclid(period)
+        f64::rem_euclid(relative, period)
     } else {
-        (parameter.rem_euclid(period) - start.rem_euclid(period)).rem_euclid(period)
+        f64::rem_euclid(
+            f64::rem_euclid(parameter, period) - f64::rem_euclid(start, period),
+            period,
+        )
     };
     FiniteReal::new(start + offset).map(|wrapped| {
         if wrapped.get() >= end {

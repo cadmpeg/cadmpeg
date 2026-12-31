@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CATIA-native ownership and design records retained outside the neutral model.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -1706,11 +1707,16 @@ pub(crate) struct CatiaValueBlock {
 
 impl CatiaValueBlock {
     fn declared_len(&self) -> u64 {
-        u64_from_index(self.payload.len()) + u64_from_index(crate::layout::value_block_7c0b::LEN)
+        [
+            u64_from_index(self.payload.len()),
+            u64_from_index(crate::layout::value_block_7c0b::LEN),
+        ]
+        .into_iter()
+        .sum()
     }
 
     fn byte_len(&self) -> u64 {
-        self.declared_len() + 1
+        [self.declared_len(), 1_u64].into_iter().sum()
     }
 
     pub(crate) fn fields(&self) -> Vec<value_block::ValueField> {
@@ -3431,10 +3437,10 @@ fn design_parallel_reference_table(
 const CLASS_TEXT_OPERATION: &str = "retain CATIA schema class text";
 
 fn charge_class_text(ctx: &DecodeContext<'_>, entry: &str, name: &str) -> Result<(), CodecError> {
-    ctx.retain_bytes(
-        u64_from_index(entry.len() + name.len()),
-        CLASS_TEXT_OPERATION,
-    )
+    let bytes = u64_from_index(entry.len())
+        .checked_add(u64_from_index(name.len()))
+        .ok_or_else(|| CodecError::malformed("class text length overflows"))?;
+    ctx.retain_bytes(bytes, CLASS_TEXT_OPERATION)
 }
 
 fn design_class(
@@ -3606,11 +3612,15 @@ fn entity_value_schema_selections(
         else {
             continue;
         };
-        let value_end = selector_indices
-            .get(rank + 1)
+        let value_end = rank
+            .checked_add(1)
+            .and_then(|next| selector_indices.get(next))
             .copied()
             .unwrap_or(fields.len());
-        let value_start_offset = fields.get(index + 1).map(value_field_offset);
+        let value_start = index
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("entity value selection index overflows"))?;
+        let value_start_offset = fields.get(value_start).map(value_field_offset);
         let value_end_offset = fields.get(value_end).map(value_field_offset);
         let mut selected = Vec::new();
         if let Some(start) = value_start_offset {
@@ -3629,12 +3639,16 @@ fn entity_value_schema_selections(
             .map(|packet| packets[packet].clone())
             .collect();
         charge_class_text(ctx, &catalog_entry.id, &catalog_entry.value)?;
+        let encoded_value = fields
+            .get(value_start..value_end)
+            .ok_or_else(|| CodecError::malformed("entity value selection range is invalid"))?
+            .to_vec();
         let selection = CatiaEntityValueSchemaSelection {
             offset: u64_from_index(*offset),
             ordinal: *ordinal,
             entry: catalog_entry.id.clone(),
             name: catalog_entry.value.clone(),
-            encoded_value: fields[index + 1..value_end].to_vec(),
+            encoded_value,
             packets: selected_packets,
         };
         selections.push(selection);
@@ -3726,7 +3740,10 @@ fn entity_suffix_framing(suffix: &[u8]) -> Option<CatiaEntitySuffixFraming> {
             payload: payload.to_vec().into(),
         },
         [lead @ 0xd1..=0xe4, low, 0x01] => CatiaEntitySuffixFraming::PagedAtomState01 {
-            value: u32::from(*lead - 0xd1) * 256 + u32::from(*low) + 1,
+            value: u32::from((*lead).checked_sub(0xd1)?)
+                .checked_mul(256)?
+                .checked_add(u32::from(*low))?
+                .checked_add(1)?,
         },
         _ => return None,
     };
@@ -3912,7 +3929,10 @@ impl<'a> RelationDependencies<'a> {
         let Some((retained, remaining)) = retained
             .and_then(|retained| Some((retained, self.remaining_bytes.checked_sub(retained)?)))
         else {
-            self.bounded_relations += 1;
+            self.bounded_relations = self
+                .bounded_relations
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("bounded relation count overflows"))?;
             return Ok(Vec::new());
         };
         self.remaining_bytes = remaining;
@@ -3963,41 +3983,71 @@ pub(crate) fn formula_input_index(
 
 pub(crate) fn comment_length(source: &str) -> Option<usize> {
     let body = source.strip_prefix("/*")?;
-    Some(body.find("*/").map_or(source.len(), |end| end + 4))
+    match body.find("*/") {
+        Some(end) => end.checked_add(4),
+        None => Some(source.len()),
+    }
 }
 
 pub(crate) fn relation_symbols(source: &str) -> Vec<(u64, String)> {
     let bytes = source.as_bytes();
     let mut symbols = Vec::new();
-    let mut at = 0;
+    let mut at = 0_usize;
     while at < bytes.len() {
         if bytes[at] == b'"' {
-            at += 1;
+            let Some(next) = at.checked_add(1) else {
+                break;
+            };
+            at = next;
             while bytes.get(at).is_some_and(|byte| *byte != b'"') {
-                at += 1;
+                let Some(next) = at.checked_add(1) else {
+                    return symbols;
+                };
+                at = next;
             }
-            at += usize::from(at < bytes.len());
+            let Some(next) = at.checked_add(usize::from(at < bytes.len())) else {
+                break;
+            };
+            at = next;
             continue;
         }
         if let Some(length) = source.get(at..).and_then(comment_length) {
-            at += length;
+            let Some(next) = at.checked_add(length) else {
+                break;
+            };
+            at = next;
             continue;
         }
         if bytes[at] != b'#' {
-            at += 1;
+            let Some(next) = at.checked_add(1) else {
+                break;
+            };
+            at = next;
             continue;
         }
         let start = at;
-        at += 1;
+        let Some(next) = at.checked_add(1) else {
+            break;
+        };
+        at = next;
         let digits_start = at;
         while bytes.get(at).is_some_and(u8::is_ascii_digit) {
-            at += 1;
+            let Some(next) = at.checked_add(1) else {
+                return symbols;
+            };
+            at = next;
         }
         if at == digits_start || bytes.get(at) != Some(&b'_') {
-            at = start + 1;
+            let Some(next) = start.checked_add(1) else {
+                break;
+            };
+            at = next;
             continue;
         }
-        at += 1;
+        let Some(next) = at.checked_add(1) else {
+            break;
+        };
+        at = next;
         symbols.push((u64_from_index(start), source[start..at].to_owned()));
     }
     symbols
@@ -4549,7 +4599,7 @@ macro_rules! define_catia_arenas {
         }
 
         impl CatiaArenaProjection {
-            fn from_owned(mut native: CatiaNative) -> Self {
+            fn from_owned(mut native: CatiaNative) -> Result<Self, cadmpeg_ir::NativeConvertError> {
                 $(
                     $(
                         define_catia_arenas!(
@@ -4562,7 +4612,7 @@ macro_rules! define_catia_arenas {
                         define_catia_arenas!(@prepare $field, native, $stored, $field);
                     )?
                 )*
-                Self {
+                Ok(Self {
                     $(
                         $(
                             $field: define_catia_arenas!(
@@ -4577,15 +4627,18 @@ macro_rules! define_catia_arenas {
                             ),
                         )?
                     )*
-                }
+                })
             }
 
-            fn record_count(&self) -> usize {
-                0 $($(
-                    + define_catia_arenas!(@len self, $field, $stored)
-                )?)* $($(
-                    + define_catia_arenas!(@len self, $field, $owner)
+            fn record_count(&self) -> Option<usize> {
+                let mut total = 0_usize;
+                $($(
+                    total = total.checked_add(define_catia_arenas!(@len self, $field, $stored))?;
                 )?)*
+                $($(
+                    total = total.checked_add(define_catia_arenas!(@len self, $field, $owner))?;
+                )?)*
+                Some(total)
             }
 
             fn retain_identities(&mut self, keep: impl Fn(&str) -> bool) {
@@ -4642,16 +4695,21 @@ macro_rules! define_catia_arenas {
         let $binding = edge_node_wires(std::mem::take(&mut $native.consolidated_edge_nodes), &$native.consolidated_vertex_identities);
     };
     (@prepare entity_records, $native:ident, $kind:ident, $binding:ident) => {
-        let $binding = std::mem::take(&mut $native.entity_records).into_iter()
-                .map(CatiaEntityRecordWire::from).collect::<Vec<_>>();
+        let $binding = std::mem::take(&mut $native.entity_records)
+            .into_iter()
+            .map(CatiaEntityRecordWire::try_from)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(cadmpeg_ir::NativeConvertError::InvalidOwner)?;
     };
     (@prepare object_graph_records, $native:ident, $kind:ident, $binding:ident) => {
         let $binding = std::mem::take(&mut $native.object_graph_records).into_iter()
                 .map(CatiaObjectRecordWire::from).collect::<Vec<_>>();
     };
     (@prepare value_blocks, $native:ident, $kind:ident, $binding:ident) => {
-        let $binding = std::mem::take(&mut $native.value_blocks).into_iter()
-                .map(CatiaValueBlockWire::from).collect::<Vec<_>>();
+        let $binding = std::mem::take(&mut $native.value_blocks)
+            .into_iter()
+            .map(CatiaValueBlockWire::from)
+            .collect::<Vec<_>>();
     };
     (@stored_value stored, $native:ident, consolidated_edge_nodes, $binding:ident) => { $binding };
     (@stored_value stored, $native:ident, entity_records, $binding:ident) => { $binding };
@@ -5032,7 +5090,7 @@ fn legacy_typed_values(run: usize, record: &DesignRecord<'_>) -> Vec<CatiaLegacy
 fn legacy_entity_runs(
     stored_runs: &[StoredRun<'_>],
     container: impl Fn(&StoredRun<'_>) -> Option<CatiaOuterContainerBinding>,
-) -> Vec<CatiaLegacyEntityRun> {
+) -> Result<Vec<CatiaLegacyEntityRun>, CodecError> {
     let mut converted = Vec::<CatiaLegacyEntityRun>::new();
     for stored in stored_runs {
         let index = converted.len();
@@ -5091,10 +5149,14 @@ fn legacy_entity_runs(
                 })
                 .collect::<Vec<_>>(),
         });
+        let byte_len = run
+            .catalog_offset
+            .checked_sub(byte_offset)
+            .ok_or_else(|| CodecError::malformed("legacy entity run ends before it starts"))?;
         converted.push(CatiaLegacyEntityRun {
             id: format!("catia:legacy:entity-run#{index:08}"),
             byte_offset: u64_from_index(byte_offset),
-            byte_len: u64_from_index(run.catalog_offset - byte_offset),
+            byte_len: u64_from_index(byte_len),
             catalog_offset: u64_from_index(run.catalog_offset),
             schema_program,
             outer_container: container(stored),
@@ -5104,7 +5166,7 @@ fn legacy_entity_runs(
             typed_values,
         });
     }
-    converted
+    Ok(converted)
 }
 
 fn consolidated_class5b5c_records(
@@ -5180,18 +5242,21 @@ fn map_consolidated_records<S, T>(
     items: impl IntoIterator<Item = S>,
     span: impl Fn(&S) -> (usize, usize),
     build: impl Fn(String, u64, u64, S) -> T,
-) -> Vec<T> {
+) -> Result<Vec<T>, CodecError> {
     items
         .into_iter()
         .enumerate()
         .map(|(index, item)| {
             let (pos, end) = span(&item);
-            build(
+            let byte_len = end.checked_sub(pos).ok_or_else(|| {
+                CodecError::malformed("consolidated record ends before it starts")
+            })?;
+            Ok(build(
                 format!("catia:consolidated:{kind}#{index:00}"),
                 u64_from_index(pos),
-                u64_from_index(end - pos),
+                u64_from_index(byte_len),
                 item,
-            )
+            ))
         })
         .collect()
 }
@@ -5199,10 +5264,11 @@ fn map_consolidated_records<S, T>(
 fn consolidated_parameter_points(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
-) -> Vec<CatiaConsolidatedParameterPoint> {
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Result<Vec<CatiaConsolidatedParameterPoint>, CodecError> {
     map_consolidated_records(
         "parameter-point",
-        crate::families::b2::records::b2_parameter_points_from_records(bytes, records),
+        crate::families::b2::records::b2_parameter_points_with_refusals(bytes, records, refusal),
         |point| (point.pos, point.end),
         |id, byte_offset, byte_len, point| CatiaConsolidatedParameterPoint {
             id,
@@ -5218,7 +5284,7 @@ fn consolidated_parameter_points(
 fn consolidated_plane_carriers(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
-) -> Vec<CatiaConsolidatedPlaneCarrier> {
+) -> Result<Vec<CatiaConsolidatedPlaneCarrier>, CodecError> {
     map_consolidated_records(
         "plane-carrier",
         crate::families::b2::records::b2_plane_carriers_from_records(bytes, records),
@@ -5748,10 +5814,15 @@ impl CatiaNative {
             let id = format!("catia:outer:finjpl#{index}");
             let family = finjpl_family(segment.kind()).to_owned();
             let data = bytes[segment.range.clone()].to_vec();
+            let byte_len = segment
+                .range
+                .end
+                .checked_sub(segment.range.start)
+                .ok_or_else(|| CodecError::malformed("FINJPL segment ends before it starts"))?;
             finjpl_segments.push(CatiaFinjplSegment {
                 id,
                 byte_offset: u64_from_index(segment.range.start),
-                byte_len: u64_from_index(segment.range.end - segment.range.start),
+                byte_len: u64_from_index(byte_len),
                 type_word: segment.type_word,
                 family,
                 name: segment.name,
@@ -5766,7 +5837,7 @@ impl CatiaNative {
             let declaration =
                 run.container(outer_directory.as_ref()?, &outer_container_declarations)?;
             Some(CatiaOuterContainerBinding::from_source(declaration))
-        });
+        })?;
         let inventory = match pre_scanned {
             Some(inventory) => inventory,
             None => object_graph::InventoryScan::read(ctx, design.bytes())?,
@@ -5944,17 +6015,21 @@ impl CatiaNative {
             .rev()
             .map(|catalog| (catalog.byte_offset, catalog))
             .collect::<HashMap<_, _>>();
-        let graphs_by_end = object_graphs
-            .iter()
-            .rev()
-            .filter_map(|graph| Some((graph.byte_offset.checked_add(graph.byte_len)?, graph)))
-            .collect::<HashMap<_, _>>();
+        let mut graphs_by_end = HashMap::new();
+        for graph in object_graphs.iter().rev() {
+            let end = graph
+                .byte_offset
+                .checked_add(graph.byte_len)
+                .ok_or_else(|| CodecError::malformed("object graph extent overflows"))?;
+            graphs_by_end.insert(end, graph);
+        }
         let mut value_blocks = Vec::new();
         for block in parsed_value_blocks {
-            let Some(catalog_pos) = block.pos.checked_add(block.total_len()).map(u64_from_index)
-            else {
-                continue;
-            };
+            let catalog_pos = block
+                .pos
+                .checked_add(block.total_len())
+                .map(u64_from_index)
+                .ok_or_else(|| CodecError::malformed("value block extent overflows"))?;
             let Some(catalog) = catalogs_by_offset.get(&catalog_pos).copied() else {
                 continue;
             };
@@ -5970,10 +6045,10 @@ impl CatiaNative {
         let consolidated_class5b5c_records =
             consolidated_class5b5c_records(bytes, consolidated_records)?;
         let consolidated_parameter_points =
-            consolidated_parameter_points(bytes, consolidated_records);
+            consolidated_parameter_points(bytes, consolidated_records, refusal)?;
         let consolidated_chamfers =
-            consolidated_chamfers(bytes, consolidated_records, &consolidated_parameter_points);
-        let object_chamfers = object_chamfers(bytes);
+            consolidated_chamfers(bytes, consolidated_records, &consolidated_parameter_points)?;
+        let object_chamfers = object_chamfers(bytes)?;
         let consolidated_cones = consolidated_cones(bytes, consolidated_records);
         let consolidated_cylinders = consolidated_cylinders(bytes, consolidated_records);
         let consolidated_class60_records = class60::records(bytes, consolidated_records)?;
@@ -5987,7 +6062,7 @@ impl CatiaNative {
             consolidated_owner_packets(bytes, consolidated_records, &compact_endpoints)?;
         resolve_owner_chart_support_aliases(&mut consolidated_owner_packets, &alias_rows);
         let consolidated_pcurves = consolidated_pcurves(bytes, consolidated_records);
-        let consolidated_plane_carriers = consolidated_plane_carriers(bytes, consolidated_records);
+        let consolidated_plane_carriers = consolidated_plane_carriers(bytes, consolidated_records)?;
         let consolidated_reference_lists =
             consolidated_reference_lists(bytes, consolidated_records);
         let consolidated_revolutions =
@@ -6120,7 +6195,7 @@ impl CatiaNative {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         namespace: &mut cadmpeg_ir::NativeNamespace,
     ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-        let projection = CatiaArenaProjection::from_owned(self);
+        let projection = CatiaArenaProjection::from_owned(self)?;
         store_projection(ctx, &projection, namespace)
     }
 
@@ -6130,14 +6205,23 @@ impl CatiaNative {
         namespace: &mut cadmpeg_ir::NativeNamespace,
         referenced: &HashSet<&str, cadmpeg_ir::identity_hash::FastBuildHasher>,
     ) -> Result<(usize, usize), cadmpeg_ir::NativeConvertError> {
-        let mut projection = CatiaArenaProjection::from_owned(self);
-        let held = projection.record_count();
+        let mut projection = CatiaArenaProjection::from_owned(self)?;
+        let held = projection.record_count().ok_or_else(|| {
+            cadmpeg_ir::NativeConvertError::InvalidOwner(
+                "CATIA arena record count overflows".to_owned(),
+            )
+        })?;
         projection.retain_identities(|id| referenced.contains(id));
         store_projection(ctx, &projection, namespace)?;
         namespace
             .arenas_mut()
             .retain(|_, records| !records.is_empty());
-        Ok((projection.record_count(), held))
+        let retained = projection.record_count().ok_or_else(|| {
+            cadmpeg_ir::NativeConvertError::InvalidOwner(
+                "CATIA arena record count overflows".to_owned(),
+            )
+        })?;
+        Ok((retained, held))
     }
 }
 

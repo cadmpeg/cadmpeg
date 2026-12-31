@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The outline of a set of touching trimmed regions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use crate::design::geometry::arrangement_regions_matching_member_rings;
 use crate::design::geometry::profile_notes::ProfileNotes;
-use crate::design::geometry::{arrangement_regions_matching_member_rings, ProfileGeometryWork};
 use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveLoop;
@@ -133,19 +134,23 @@ fn outline(
     for group in joined.chunk_by(|a, b| {
         a.entity == b.entity && a.reversed == b.reversed && bounds(a).2 == bounds(b).2
     }) {
-        let periodic = periodic_ids.contains(&group[0].entity);
-        let (first_low, first_high, descends) = bounds(&group[0]);
-        let (last_low, last_high, _) = bounds(&group[group.len() - 1]);
+        let first_use = group.first()?;
+        let last_use = group.last()?;
+        let periodic = periodic_ids.contains(&first_use.entity);
+        let (first_low, first_high, descends) = bounds(first_use);
+        let (last_low, last_high, _) = bounds(last_use);
         let wrapped = periodic && group.len() >= 2 && ((last_high - first_low) - TAU).abs() <= eps;
         if wrapped {
-            let mut joined_use = group[group.len() - 1].clone();
+            let mut joined_use = last_use.clone();
             let range = if descends {
                 [first_high + TAU, last_low]
             } else {
                 [last_low, first_high + TAU]
             };
             joined_use.parameter_range = DirectedParameterRange::new(range).ok()?;
-            merged.extend_from_slice(&group[1..group.len() - 1]);
+            if let [_, middle @ .., _] = group {
+                merged.extend_from_slice(middle);
+            }
             merged.push(joined_use);
         } else {
             merged.extend_from_slice(group);
@@ -170,25 +175,25 @@ pub(super) fn initial_boundary_regions(
     named: &[SketchEntityId],
     stored: &[DesignProfileCurveLoop],
     rings: &[Vec<SketchEntityUse>],
-    tolerance: f64,
-    ctx: &DecodeContext<'_>,
+    scoped: super::ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<(Vec<SketchProfileRegion>, bool)>, CodecError> {
     let entities = sketch_entities
         .iter()
         .filter(|entity| entity.sketch == sketch.id && named.contains(entity.id()))
         .cloned()
         .collect::<Vec<_>>();
-    let work = ProfileGeometryWork::new();
-    let Some(initial) = arrangement_regions_matching_member_rings(
+    let work = scoped.profile_work.with_isolated_flags();
+    let initial = arrangement_regions_matching_member_rings(
         sketch,
         &entities,
         rings,
         &HashSet::new(),
-        tolerance,
+        scoped.linear_tolerance,
         &work,
-        ctx,
-    )?
-    else {
+        scoped.ctx,
+    )?;
+    scoped.profile_work.note_skips_of(&work);
+    let Some(initial) = initial else {
         return Ok(None);
     };
     if initial.assumptions != ProfileNotes::NONE

@@ -9,6 +9,8 @@
 //! of the sketch's arrangement that the two take, and what the curves outside
 //! the stored loops bound. It only reports: the pick stays the `Sketch` pick.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::f64::consts::TAU;
 
@@ -16,7 +18,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity,
 };
-use cadmpeg_ir::design::regions::{ArrangedEntity, Arrangement, Face, FaceUse};
+use cadmpeg_ir::design::regions::{ArrangedEntity, Arrangement, EntityRole, Face, FaceUse};
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picked, SketchRegion};
 
 use super::sketch::selection;
@@ -90,26 +92,29 @@ pub(crate) fn curves<'a>(
         })
         .collect::<HashSet<_>>();
     let mut curves = HashMap::new();
-    for entity in entities
-        .iter()
-        .filter(|entity| &entity.sketch == sketch && entity.construction != Some(true))
-    {
-        let curve = match &entity.definition {
-            EntityDefinition::Free(curve) => curve,
-            EntityDefinition::Defined { form, .. }
-                if matches!(form.as_ref(), EntityForm::BlockInstance(_)) =>
-            {
-                if represented_instances.contains(&entity.id) {
-                    continue;
+    for entity in entities.iter().filter(|entity| &entity.sketch == sketch) {
+        let arranged = ArrangedEntity::from(entity);
+        match arranged.role() {
+            EntityRole::Construction | EntityRole::Point => {}
+            role @ (EntityRole::NonCurve | EntityRole::Curve) => {
+                if role == EntityRole::NonCurve
+                    && matches!(
+                        &entity.definition,
+                        EntityDefinition::Defined { form, .. }
+                            if matches!(form.as_ref(), EntityForm::BlockInstance(_))
+                    )
+                {
+                    if represented_instances.contains(&entity.id) {
+                        continue;
+                    }
+                    return Err(Unchecked::BlockInstance);
                 }
-                return Err(Unchecked::BlockInstance);
+                let curve = entity
+                    .definition
+                    .solved_curve()
+                    .ok_or(Unchecked::Unplaced)?;
+                curves.insert(&entity.id, curve);
             }
-            EntityDefinition::Defined { solved, .. } => {
-                solved.as_ref().ok_or(Unchecked::Unplaced)?
-            }
-        };
-        if !matches!(curve, PlanarCurve::Point(_)) {
-            curves.insert(&entity.id, curve);
         }
     }
     Ok(curves)
@@ -129,6 +134,8 @@ impl<'a> From<&'a Drawn<'_>> for ArrangedEntity<'a> {
             id: drawn.id,
             sketch: drawn.sketch,
             construction: false,
+            point: false,
+            non_curve: false,
             curve: Some(std::borrow::Cow::Borrowed(drawn.curve)),
         }
     }
@@ -160,7 +167,7 @@ fn arrange_all(
     let mut drawn = Vec::with_capacity(curves.len());
     for (&id, &curve) in curves {
         if let PlanarCurve::Arc { start, end, .. } = curve {
-            if (end.get() - start.get()).rem_euclid(TAU) == 0.0 {
+            if f64::rem_euclid(end.get() - start.get(), TAU) == 0.0 {
                 return Err(Unchecked::Unplaced);
             }
         }
@@ -356,10 +363,9 @@ pub(super) fn stored_regions(
         regions.push((outer, holes));
     }
     regions.sort_unstable();
-    let held = regions
-        .iter()
-        .map(|(_, holes)| 1 + holes.len())
-        .sum::<usize>();
+    let held = regions.iter().try_fold(0_usize, |acc, (_, holes)| {
+        holes.len().checked_add(1).and_then(|n| acc.checked_add(n))
+    })?;
     if regions.is_empty() || held != loops.len() {
         return None;
     }

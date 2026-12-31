@@ -8,6 +8,8 @@
 //! operation (§6) from its stored controls and selections. A loss names
 //! each active input whose design field could not be stated.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -91,6 +93,7 @@ pub(super) struct Source<'a> {
     pub(super) read: Read,
     pub(super) usage: ParameterUsage<'a>,
     quantities: BTreeMap<&'static str, f64>,
+    pub(super) revolve_angle: Option<f64>,
     pub(super) legacy: Option<Legacy>,
     pub(super) parameters: Vec<Parameter>,
     owned_from_history: Vec<(&'static str, cadmpeg_ir::design::ids::ParameterId)>,
@@ -112,11 +115,9 @@ pub(super) struct Sources<'a> {
 impl<'a> Source<'a> {
     fn producer(&self, key: &str, selected: &str) -> Option<FeatureId> {
         let owners = self.dependencies.get(key)?;
-        let value = owners.get(selected).or_else(|| {
-            let mut values = owners.values();
-            let first = values.next()?;
-            values.all(|other| other == first).then_some(first)
-        })?;
+        let value = owners
+            .get(selected)
+            .or_else(|| cadmpeg_core::agreement::unanimous(owners.values()))?;
         FeatureId::mint(super::id("feature", value)).ok()
     }
 
@@ -128,6 +129,9 @@ impl<'a> Source<'a> {
         usage: ParameterUsage<'a>,
         history: &History,
     ) -> Self {
+        let revolve_angle = (record.get("featureType").and_then(Value::as_str) == Some("revolve"))
+            .then(|| evaluated(record, "angle", history))
+            .flatten();
         let mut source = Self {
             id,
             name: name.to_owned(),
@@ -138,6 +142,7 @@ impl<'a> Source<'a> {
             read: Read::Refused,
             usage,
             quantities: BTreeMap::new(),
+            revolve_angle,
             legacy: None,
             parameters: Vec::new(),
             owned_from_history: Vec::new(),
@@ -484,7 +489,9 @@ impl Source<'_> {
             }
             (Some("moveFace"), "translationDistance") => tag("moveFaceType") == Some("TRANSLATE"),
             (Some("moveFace"), "angle") => tag("moveFaceType") == Some("ROTATE"),
-            (Some("extrude"), "depth") => matches!(tag("endBound"), Some("BLIND" | "SYMMETRIC")),
+            (Some("extrude" | "sheetMetalStart"), "depth") => {
+                matches!(tag("endBound"), Some("BLIND" | "SYMMETRIC"))
+            }
             (Some("extrude"), "thickness") => tag("bodyType") == Some("THIN") && flag("midplane"),
             (Some("extrude"), "thickness1" | "thickness2") => {
                 tag("bodyType") == Some("THIN") && !flag("midplane")
@@ -507,7 +514,10 @@ impl Source<'_> {
                 flag("startOffset") && tag("startOffsetBound") == Some("BLIND")
             }
             (Some("revolve"), "angle") => {
-                !flag("fullRevolve") && tag("revolveType") != Some("FULL")
+                matches!(
+                    features::revolve_extent(self.record),
+                    Ok(features::RevolveExtent::Blind)
+                ) && !self.revolve_angle.is_some_and(features::is_full_turn)
             }
             (Some("revolve"), "angleBack") => flag("hasStartBound"),
             (Some("fillet"), "radius") => tag("blendControlType") != Some("WIDTH"),
@@ -624,12 +634,14 @@ impl Source<'_> {
                 }
                 continue;
             }
-            let role =
-                if self.kind() == Some("extrude") && key == "depth" && self.symmetric_extrude()? {
-                    "TotalDistance"
-                } else {
-                    role
-                };
+            let role = if matches!(self.kind(), Some("extrude" | "sheetMetalStart"))
+                && key == "depth"
+                && self.symmetric_extrude()?
+            {
+                features::extrude_depth_role(true)
+            } else {
+                role
+            };
             if let Some(parameter) =
                 features::formula(self.record, self.ordinal, row, role, dimension, history)?
             {
@@ -657,10 +669,10 @@ pub(super) fn project<'a>(
     if sources.features.is_empty() {
         return Ok(thin_refused);
     }
-    ctx.charge_entities(
-        cadmpeg_core::decode::u64_from_index(sources.features.len()) + 2,
-        "Onshape design timeline",
-    )?;
+    let charge = cadmpeg_core::decode::u64_from_index(sources.features.len())
+        .checked_add(2)
+        .ok_or_else(|| CodecError::malformed("design timeline entity charge overflows"))?;
+    ctx.charge_entities(charge, "Onshape design timeline")?;
     let malformed = |reason: String| CodecError::malformed(reason);
     super::reserve_history(&mut ir.design.features, sources.features.len())
         .map_err(CodecError::from)?;

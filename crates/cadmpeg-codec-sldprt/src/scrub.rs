@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Conservative compound property-value scrubbing.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
 use cadmpeg_container::property_set::frame::Section;
 use cadmpeg_container::property_set::value::{unit_width, Form, StoredText, Value, ValueHeader};
@@ -76,10 +78,13 @@ pub fn scrub_with_policy(
                     .unchecked
                     .push(format!("{name}: header and unused bytes"));
             }
-            let mut offset = 0;
+            let mut offset = 0_usize;
             for chunk in snapshot.stream_chunks(stream)? {
-                let end = offset + chunk.window().len();
-                output[chunk.start()..chunk.end()].copy_from_slice(&patched[offset..end]);
+                let end = offset
+                    .checked_add(chunk.window().len())
+                    .ok_or_else(|| CodecError::malformed("scrub stream chunk offset overflow"))?;
+                cadmpeg_core::bytes::overwrite(&mut output, chunk.start(), &patched[offset..end])
+                    .map_err(|_| CodecError::malformed("scrub stream chunk offset overflow"))?;
                 offset = end;
             }
             continue;
@@ -143,15 +148,27 @@ fn properties(
             let (start, width, units) = match Value::read(&mut cursor, type_code, code_page)? {
                 Value::Text(StoredText { view, code_page }) => {
                     let width = unit_width(code_page);
-                    (view.start(), width, view.window().len() / width)
+                    let units = view
+                        .window()
+                        .len()
+                        .checked_div(width)
+                        .ok_or_else(|| CodecError::malformed("zero text unit width"))?;
+                    (view.start(), width, units)
                 }
                 _ => (start, 1, 0),
             };
-            let range = start - stream.start()..slot.view.end() - stream.start();
+            let range_start = start
+                .checked_sub(stream.start())
+                .ok_or_else(|| CodecError::malformed("property value before stream start"))?;
+            let range_end =
+                slot.view.end().checked_sub(stream.start()).ok_or_else(|| {
+                    CodecError::malformed("property slot end before stream start")
+                })?;
+            let range = range_start..range_end;
             let bytes = &mut patched[range.clone()];
             bytes.fill(0);
             for (index, unit) in bytes.chunks_exact_mut(width).take(units).enumerate() {
-                if index + 1 < units {
+                if units.checked_sub(1).is_some_and(|last| index < last) {
                     unit[0] = b' ';
                 }
             }

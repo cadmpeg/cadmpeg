@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve face-selection operands and extrude start planes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::dimensions::sketch_normal_sign;
 use crate::design::profiles::PlanarProfileRef;
@@ -38,15 +39,8 @@ pub(crate) fn effective_faces(
 
 #[inline]
 pub(super) fn trailing_hash_slot(id: &str) -> Option<i64> {
-    let bytes = id.as_bytes();
-    let mut i = bytes.len();
-    while i > 0 {
-        i -= 1;
-        if bytes[i] == b'#' {
-            return cadmpeg_f3d_native::ids::parse_ascii_i64(&bytes[i + 1..]);
-        }
-    }
-    None
+    let (_, tail) = id.rsplit_once('#')?;
+    cadmpeg_f3d_native::ids::parse_ascii_i64(tail.as_bytes())
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -691,7 +685,7 @@ pub(crate) fn historical_face_group_slots(
 ) -> Option<Vec<i64>> {
     native_stream(&group.id)?;
     let mut faces = Vec::new();
-    let mut contributing_members = 0;
+    let mut contributed = false;
     for (ordinal, record_index) in group
         .members()
         .iter()
@@ -717,14 +711,14 @@ pub(crate) fn historical_face_group_slots(
         let member_slots = candidate_slots
             .as_deref()
             .unwrap_or(&operand.resolved_face_slots);
-        contributing_members += 1;
+        contributed = true;
         for face in member_slots {
             if !faces.contains(face) {
                 faces.push(*face);
             }
         }
     }
-    (contributing_members > 0 && !faces.is_empty()).then_some(faces)
+    (contributed && !faces.is_empty()).then_some(faces)
 }
 
 fn split_face_complete_candidate_slots(operand: &DesignFaceOperand) -> Option<Vec<i64>> {
@@ -1845,7 +1839,7 @@ pub(crate) fn placement_vector(placement: &DesignSketchPlacement, vector: &Vecto
 
 /// A placement frame stores its translation in centimetres. The points and
 /// curves of its Sketch are read in millimetres.
-const PLACEMENT_ORIGIN_SCALE: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as PLACEMENT_ORIGIN_SCALE;
 
 pub(super) fn sketch_curve_is_spatial(curve: &SketchCurveIdentity, linear_tolerance: f64) -> bool {
     let planar_point = |point: &Point3| point.is_finite() && point.z.abs() <= linear_tolerance;

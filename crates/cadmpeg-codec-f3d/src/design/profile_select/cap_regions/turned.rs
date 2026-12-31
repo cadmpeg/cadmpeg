@@ -9,6 +9,8 @@
 //! material. The profile is the set of regions on one side of the axis whose
 //! outline equals the traces, when exactly one set does.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
@@ -22,7 +24,6 @@ use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::{point_chord_distance, PlanarSegment};
-use cadmpeg_ir::topology::BodyKind;
 
 use super::new_body::states_whole_pieces;
 use super::{
@@ -126,7 +127,9 @@ impl<'a> NewBodies<'a> {
         }
         let before = step.before()?;
         let topology = &*step.after;
-        if inserted_bodies_kind(&before, topology) != Some(BodyKind::Solid) {
+        if inserted_bodies_kind(&before, topology)
+            != Some(cadmpeg_ir::design::options::BodyForm::Solid)
+        {
             return None;
         }
         let bodies = CompleteBodyIndex::new(topology);
@@ -436,14 +439,17 @@ impl Piece<'_> {
     fn passes(&self, point: Point2, tolerance: f64) -> bool {
         let points = &self.points;
         let bend = |at: usize| {
-            if at == 0 || at + 1 >= points.len() {
+            let (Some(prev), Some(next)) = (
+                at.checked_sub(1_usize).and_then(|i| points.get(i)),
+                at.checked_add(1_usize).and_then(|i| points.get(i)),
+            ) else {
                 return 0.0;
-            }
-            point_chord_distance(points[at], (points[at - 1], points[at + 1]))
+            };
+            point_chord_distance(points[at], (*prev, *next))
         };
         points.windows(2).enumerate().any(|(at, pair)| {
-            point_chord_distance(point, (pair[0], pair[1]))
-                <= bend(at).max(bend(at + 1)) + tolerance
+            let next_bend = at.checked_add(1_usize).map_or(0.0, bend);
+            point_chord_distance(point, (pair[0], pair[1])) <= bend(at).max(next_bend) + tolerance
         })
     }
 
@@ -591,7 +597,7 @@ fn readings(pieces: &[Piece<'_>], traces: &[Trace], tolerance: f64) -> Option<Ve
                         outward.and_then(|outward| material_left([start, end], outward, tolerance));
                     reading = Reading::In(left);
                     *length += distance(start, end);
-                    *count += 1;
+                    *count = count.checked_add(1_u32)?;
                 }
                 (_, false) => {}
                 _ => return None,
@@ -619,17 +625,19 @@ fn readings(pieces: &[Piece<'_>], traces: &[Trace], tolerance: f64) -> Option<Ve
 struct Groups {
     /// The member that decides this one, and whether the two differ.
     links: Vec<(usize, bool)>,
+    outside: usize,
 }
 
 impl Groups {
     fn new(regions: usize) -> Self {
         Self {
             links: (0..=regions).map(|member| (member, false)).collect(),
+            outside: regions,
         }
     }
 
     fn outside(&self) -> usize {
-        self.links.len() - 1
+        self.outside
     }
 
     fn root(&self, mut member: usize) -> (usize, bool) {
@@ -834,12 +842,24 @@ fn selected(
     if open.len() > MAX_OPEN_REGIONS {
         return Err(Undecided);
     }
+    let Some(limit) = u32::try_from(open.len())
+        .ok()
+        .and_then(|len| 1_usize.checked_shl(len))
+    else {
+        return Err(Undecided);
+    };
     let mut found = None;
-    for choice in 0_u32..(1 << open.len()) {
+    for choice in 0_usize..limit {
         let takes = |region: usize| {
             let (root, differs) = roots[region];
             match open.binary_search(&root) {
-                Ok(place) => differs ^ ((choice >> place) & 1 == 1),
+                Ok(place) => {
+                    differs
+                        ^ u32::try_from(place)
+                            .ok()
+                            .and_then(|shift| choice.checked_shr(shift))
+                            .is_some_and(|shifted| shifted & 1_usize == 1_usize)
+                }
                 Err(_) => differs ^ known.1,
             }
         };

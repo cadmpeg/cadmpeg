@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operands of the surface, wireframe, and transform features (§7.3.3).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::u64_from_index;
@@ -13,7 +15,7 @@ use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::selection::{Continuity, Propagation};
 use cadmpeg_ir::scalar::Length;
 
-use super::{Domain, Reader, TurnEnd, Value, OPERAND_CLASSES};
+use super::{Domain, Reader, TurnEnd, OPERAND_CLASSES};
 use crate::classes;
 use crate::native::display::stated_text;
 use crate::native::named_records::NamedRecord;
@@ -305,8 +307,11 @@ impl<'r, 'a> Reader<'r, 'a> {
             } else if OPERAND_CLASSES.contains(&child.class()) {
                 let first = open.len();
                 open.extend(child.fields().all());
+                let added = open.len().checked_sub(first).ok_or_else(|| {
+                    CodecError::malformed("CATIA operand sketch search stack shrunk unexpectedly")
+                })?;
                 self.ctx.charge_entities(
-                    u64_from_index(open.len() - first),
+                    u64_from_index(added),
                     "find the sketches of a CATIA operand record",
                 )?;
                 open[first..].reverse();
@@ -328,7 +333,10 @@ impl<'r, 'a> Reader<'r, 'a> {
             }
             let scalar = match self.named.record(self.graph, entity_id) {
                 Some(selected) => super::value(selected)?.is_some(),
-                None => true,
+                None => {
+                    self.missing_record.set(true);
+                    true
+                }
             };
             if !scalar && seen.insert(entity_id) {
                 records.extend(self.target(entity_id)?);
@@ -560,9 +568,10 @@ impl<'r, 'a> Reader<'r, 'a> {
             return Ok(None);
         };
         let mut guides = self.targets(inputs, "Guide")?;
+        let first_missing = matches!(self.record_slots(inputs, "Guide").first(), Some(None));
         let path = match self.only(inputs, "Spine")? {
             Some(spine) => spine,
-            None if guides.is_empty() => return Ok(None),
+            None if guides.is_empty() || first_missing => return Ok(None),
             None => guides.remove(0),
         };
         guides.retain(|guide| *guide != path);
@@ -577,6 +586,9 @@ impl<'r, 'a> Reader<'r, 'a> {
 
     fn line_section(&self, variant: &NamedRecord<'a>) -> Result<Option<SweptSection>, CodecError> {
         let mut guides = self.targets(variant, "GuideCrv")?.into_iter();
+        if matches!(self.record_slots(variant, "GuideCrv").first(), Some(None)) {
+            return Ok(None);
+        }
         let (Some(guide), second) = (guides.next(), guides.next()) else {
             return Ok(None);
         };
@@ -670,7 +682,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         }
         let senses = record.properties().integers("SectionOrientations");
         if let Some(senses) = senses.filter(|senses| {
-            senses.len() == sections.len() && senses.iter().all(|sense| sense.abs() == 1)
+            senses.len() == sections.len() && senses.iter().all(|&sense| matches!(sense, -1 | 1))
         }) {
             for (section, sense) in sections.iter_mut().zip(&senses) {
                 section.reversed = Some(*sense < 0);
@@ -801,16 +813,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let Some((element, motion)) = element.zip(motion) else {
             return Ok(Read::new(None, OPEN));
         };
-        if matches!(motion, Motion::Rotate { .. })
-            || matches!(
-                &motion,
-                Motion::Translate { direction, .. }
-                    if !matches!(
-                        direction,
-                        Heading::Vector(_) | Heading::Components { frame: None, .. }
-                    )
-            )
-        {
+        if matches!(motion, Motion::Rotate { .. }) {
             self.open.senses.push(record.object.id.clone());
         }
         Ok(Read::new(
@@ -821,6 +824,39 @@ impl<'r, 'a> Reader<'r, 'a> {
             }),
             &["ResultType"],
         ))
+    }
+
+    pub(super) fn settled_direction(&mut self, direction: &Heading) -> bool {
+        use cadmpeg_ir::design::selection::PrincipalEntity::{XAxis, YAxis, ZAxis};
+        let is_axis = |entity| matches!(entity, XAxis | YAxis | ZAxis);
+        match direction {
+            Heading::Vector(_) | Heading::Components { frame: None, .. } => true,
+            Heading::Element(target) => match target.selected.as_deref() {
+                Some(crate::operation::Selected::Frame { feature, entity }) if is_axis(*entity) => {
+                    let entity_id = feature
+                        .as_str()
+                        .rsplit_once('-')
+                        .and_then(|(_, raw)| raw.parse::<u32>().ok())
+                        .filter(|id| {
+                            crate::native::member_feature_id(self.graph_offset, *id)
+                                .ok()
+                                .as_ref()
+                                == Some(feature)
+                        });
+                    entity_id
+                        .filter(|id| {
+                            self.named
+                                .record(self.graph, *id)
+                                .is_some_and(|r| r.fields().entity("RefAxisSystem").is_none())
+                        })
+                        .and_then(|id| self.places.of(id))
+                        .is_some_and(|position| !position.assumed)
+                }
+                None => target.principal.is_some_and(is_axis),
+                _ => false,
+            },
+            _ => false,
+        }
     }
 
     fn translation(&self, record: &NamedRecord<'a>) -> Result<Option<Motion>, CodecError> {
@@ -891,10 +927,8 @@ impl<'r, 'a> Reader<'r, 'a> {
                 Element::Point => Motion::MirrorPoint(target),
             }));
         }
-        let ratio = self
-            .value(record, "Ratio", ScalarKind::Real)?
-            .filter(|ratio| ratio.stored != 0.0);
-        Ok(ratio.and_then(|Value { id: ratio, .. }| match element {
+        let ratio = self.parameter(record, "Ratio", Domain::NonZeroReal)?;
+        Ok(ratio.and_then(|ratio| match element {
             Element::Plane => Some(Motion::ScalePlane {
                 plane: target,
                 ratio,
@@ -1091,10 +1125,13 @@ impl<'r, 'a> Reader<'r, 'a> {
         let mut parameters = Vec::new();
         let roles = texts("UdfParamRoles");
         for (at, value) in self
-            .records(record, "UdfParameters")
+            .record_slots(record, "UdfParameters")
             .into_iter()
             .enumerate()
         {
+            let Some(value) = value else {
+                continue;
+            };
             if let Some(value) = super::value(value)? {
                 let name = roles.get(at).and_then(|name| role(name, &mut names));
                 parameters.push((name, value.id));
@@ -1280,14 +1317,15 @@ impl<'r, 'a> Reader<'r, 'a> {
     fn trim(&mut self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
         let mut elements = Vec::<Target>::new();
         let mut seen = BTreeSet::new();
-        let mut listed = 0_usize;
-        for trimmed in self.records(record, "Trimmed") {
+        let slots = self.record_slots(record, "Trimmed");
+        let listed = slots.len();
+        let whole = slots.iter().all(Option::is_some);
+        for trimmed in slots.into_iter().flatten() {
             let mut stated = if trimmed.class() == "GSMTrimElement" {
                 self.targets(trimmed, "Elements")?
             } else {
                 Vec::new()
             };
-            listed += 1;
             if stated.is_empty() {
                 stated.extend(self.itself(trimmed)?);
             }
@@ -1305,7 +1343,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                 );
             }
         }
-        let sides = (listed == elements.len())
+        let sides = (whole && listed == elements.len())
             .then(|| trim_sides(record, listed))
             .flatten();
         let shape = at_least(1, elements).map(|elements| Shape::Trim { elements, sides });

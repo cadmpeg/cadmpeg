@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! NURBS cage payload decoding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::ops::Range;
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 
-use crate::chunks::{long_chunk_at, ArchiveVersion};
+use crate::chunks::{open_versioned_anonymous, ArchiveVersion};
 use crate::geometry_error::GeometryError;
 use crate::mesh::MeshExpand;
 use crate::settings::MillimeterScale;
 use crate::wire::Uuid;
 use cadmpeg_core::decode::collect::ExactVec;
 
+#[cfg(test)]
 const ANONYMOUS: u32 = 0x4000_8000;
 // resource-cap: MAX_DIMENSION = 2
 const MAX_DIMENSION: usize = 10_000;
@@ -37,12 +39,6 @@ pub(crate) struct Cage {
 fn req_i32(view: &mut View<'_>) -> Result<i32, GeometryError> {
     let offset = view.position();
     view.req_i32_le()
-        .map_err(|_| GeometryError::malformed(offset, "NURBS cage record truncated"))
-}
-
-fn req_f64(view: &mut View<'_>) -> Result<f64, GeometryError> {
-    let offset = view.position();
-    view.req_f64_le()
         .map_err(|_| GeometryError::malformed(offset, "NURBS cage record truncated"))
 }
 
@@ -83,47 +79,40 @@ pub(crate) fn decode_at(
     archive: ArchiveVersion,
 ) -> Result<(Cage, usize), GeometryError> {
     let data = expand.data();
-    let chunk = long_chunk_at(
-        data,
-        offset,
-        end,
-        archive,
-        ANONYMOUS,
-        "invalid NURBS cage framing",
-    )?;
-
+    let (chunk, reader, (major, minor)) =
+        open_versioned_anonymous(data, offset, end, archive, "invalid NURBS cage framing")?;
     let mut body = expand
         .root()
-        .child(chunk.body().start, chunk.body().end)
+        .child(reader.position(), chunk.body().end)
         .ok_or_else(|| {
             GeometryError::malformed(chunk.body().start, "NURBS cage body out of range")
         })?;
-
-    let major = req_i32(&mut body)?;
-    let minor = req_i32(&mut body)?;
     if major != 1 || minor < 0 {
         return Err(GeometryError::UnsupportedVersion {
             offset: chunk.body().start,
             message: format!("unsupported NURBS cage version {major}.{minor}"),
         });
     }
+    let dimension_offset = body.position();
     let dimension = positive(&mut body, "dimension")?;
     if dimension > MAX_DIMENSION {
         return Err(GeometryError::undecoded(
-            body.position() - 4,
+            dimension_offset,
             "NURBS cage dimension exceeds cap",
         ));
     }
+    let rational_offset = body.position();
     let rational = match req_i32(&mut body)? {
         0 => false,
         1 => true,
         _ => {
             return Err(GeometryError::malformed(
-                body.position() - 4,
+                rational_offset,
                 "invalid NURBS cage rational flag",
             ))
         }
     };
+    let orders_offset = body.position();
     let orders = [
         positive(&mut body, "U order")?,
         positive(&mut body, "V order")?,
@@ -134,11 +123,16 @@ pub(crate) fn decode_at(
         positive(&mut body, "V count")?,
         positive(&mut body, "W count")?,
     ];
-    let orders_offset = body.position() - 24;
-    for axis in 0..3 {
-        if orders[axis] < 2 || counts[axis] < orders[axis] {
+    for (axis, (order, count)) in orders.into_iter().zip(counts).enumerate() {
+        if order < 2 || count < order {
+            let error_offset = axis
+                .checked_mul(4)
+                .and_then(|delta| orders_offset.checked_add(delta))
+                .ok_or_else(|| {
+                    GeometryError::malformed(orders_offset, "NURBS cage offset overflow")
+                })?;
             return Err(GeometryError::malformed(
-                orders_offset + axis * 4,
+                error_offset,
                 "invalid NURBS cage order and count",
             ));
         }
@@ -152,9 +146,9 @@ pub(crate) fn decode_at(
         })?;
 
     let mut knots: [Vec<FiniteReal>; 3] = std::array::from_fn(|_| Vec::new());
-    for axis in 0..3 {
-        let knot_count = orders[axis]
-            .checked_add(counts[axis])
+    for ((order, count), knot_slot) in orders.into_iter().zip(counts).zip(knots.iter_mut()) {
+        let knot_count = order
+            .checked_add(count)
             .and_then(|value| value.checked_sub(2))
             .ok_or_else(|| {
                 GeometryError::malformed(body.position(), "NURBS cage knot count overflows")
@@ -167,16 +161,11 @@ pub(crate) fn decode_at(
         let mut reserved = ExactVec::<FiniteReal>::new(bound);
         let mut previous: Option<FiniteReal> = None;
         for _ in 0..knot_count {
-            let knot = req_f64(&mut body)?;
-            let Some(knot) = FiniteReal::new(knot) else {
-                return Err(GeometryError::malformed(
-                    body.position() - 8,
-                    "invalid NURBS cage knot",
-                ));
-            };
+            let knot_offset = body.position();
+            let knot = crate::wire::read_finite_view(&mut body, "NURBS cage knot")?;
             if previous.is_some_and(|last| knot.get() < last.get()) {
                 return Err(GeometryError::malformed(
-                    body.position() - 8,
+                    knot_offset,
                     "invalid NURBS cage knot",
                 ));
             }
@@ -185,15 +174,27 @@ pub(crate) fn decode_at(
                 GeometryError::allocation_refused(body.position(), "NURBS cage", &error)
             })?;
         }
-        knots[axis] = reserved.finish().map_err(|error| {
+        *knot_slot = reserved.finish().map_err(|error| {
             GeometryError::allocation_refused(body.position(), "NURBS cage", &error)
         })?;
     }
 
-    let stored_dimension = dimension + usize::from(rational);
+    let stored_dimension = dimension
+        .checked_add(usize::from(rational))
+        .ok_or_else(|| {
+            GeometryError::malformed(body.position(), "NURBS cage dimension overflows")
+        })?;
+    let stored_bytes = stored_dimension.checked_mul(8).ok_or_else(|| {
+        GeometryError::malformed(body.position(), "NURBS cage control size overflows")
+    })?;
     let _total_scalars = control_count
         .checked_mul(stored_dimension)
-        .filter(|count| *count <= MAX_SCALARS && *count <= body.remaining() / 8)
+        .filter(|count| {
+            *count <= MAX_SCALARS
+                && count
+                    .checked_mul(8)
+                    .is_some_and(|needed| needed <= body.remaining())
+        })
         .ok_or_else(|| {
             GeometryError::malformed(body.position(), "NURBS cage control data exceeds bound")
         })?;
@@ -201,7 +202,7 @@ pub(crate) fn decode_at(
     let control_bound = body
         .counted(
             cadmpeg_core::decode::u64_from_index(control_count),
-            stored_dimension * 8,
+            stored_bytes,
         )
         .ok_or_else(|| {
             GeometryError::malformed(body.position(), "NURBS cage control net truncated")
@@ -216,13 +217,7 @@ pub(crate) fn decode_at(
             })?;
         let mut stored = ExactVec::<FiniteReal>::new(tuple_bound);
         for _ in 0..dimension {
-            let value = req_f64(&mut body)?;
-            let Some(value) = FiniteReal::new(value) else {
-                return Err(GeometryError::malformed(
-                    body.position() - 8,
-                    "nonfinite NURBS cage control value",
-                ));
-            };
+            let value = crate::wire::read_finite_view(&mut body, "NURBS cage control value")?;
             stored.push(value).map_err(|error| {
                 GeometryError::allocation_refused(body.position(), "NURBS cage", &error)
             })?;
@@ -231,16 +226,10 @@ pub(crate) fn decode_at(
             GeometryError::allocation_refused(body.position(), "NURBS cage", &error)
         })?;
         let weight = if let Some(weights) = &mut weights {
-            let weight = req_f64(&mut body)?;
-            let Some(weight) = FiniteReal::new(weight) else {
-                return Err(GeometryError::malformed(
-                    body.position() - 8,
-                    "nonfinite NURBS cage control value",
-                ));
-            };
-            let weight = NonZeroReal::try_from(weight).map_err(|_| {
-                GeometryError::malformed(body.position() - 8, "zero NURBS cage weight")
-            })?;
+            let weight_offset = body.position();
+            let weight = crate::wire::read_finite_view(&mut body, "NURBS cage control value")?;
+            let weight = NonZeroReal::try_from(weight)
+                .map_err(|_| GeometryError::malformed(weight_offset, "zero NURBS cage weight"))?;
             weights.push(weight);
             FiniteReal::from(weight)
         } else {

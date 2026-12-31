@@ -151,6 +151,7 @@ fn facts(instances: Vec<AttributeInstance>, refused: &[u32]) -> AttributeFacts {
                 xmt: *xmt,
             })
             .collect(),
+        non_utf8_string_offsets: Vec::new(),
     }
 }
 
@@ -233,6 +234,7 @@ fn attach_to_cube(
             classes: vec![class],
             instances,
             unresolved: Vec::new(),
+            non_utf8_string_offsets: Vec::new(),
         },
     };
     let identity = ParasolidIdentityProfile::new("nx");

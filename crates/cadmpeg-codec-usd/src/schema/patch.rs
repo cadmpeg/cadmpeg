@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `NurbsPatch` schema (spec §14).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::schema::{choice, index, integer, integers, reals, vector, vectors3, Issues};
@@ -53,7 +55,7 @@ pub(crate) fn read(prim: &Prim<'_>, issues: &mut Issues) -> Result<PatchData, Ca
     let knots = |name: &str, count: usize, order: usize, issues: &mut Issues| {
         let since = issues.malformed.len();
         let knots = reals(prim, name, 1, issues).ok_or_else(|| issues.cause_since(since))?;
-        if knots.len() == count + order {
+        if Some(knots.len()) == count.checked_add(order) {
             Ok(knots)
         } else {
             Err(Cause::Unreadable)
@@ -68,13 +70,33 @@ pub(crate) fn read(prim: &Prim<'_>, issues: &mut Issues) -> Result<PatchData, Ca
         None => None,
     };
     let rows: Vec<Vec<[f64; 3]>> = (0..u_count)
-        .map(|u| (0..v_count).map(|v| points[v * u_count + u]).collect())
-        .collect();
-    let weights = weights.map(|weights| {
-        (0..u_count)
-            .map(|u| (0..v_count).map(|v| weights[v * u_count + u]).collect())
-            .collect()
-    });
+        .map(|u| {
+            (0..v_count)
+                .map(|v| {
+                    v.checked_mul(u_count)
+                        .and_then(|row| row.checked_add(u))
+                        .and_then(|at| points.get(at).copied())
+                        .ok_or(Cause::Unreadable)
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let weights = weights
+        .map(|weights| {
+            (0..u_count)
+                .map(|u| {
+                    (0..v_count)
+                        .map(|v| {
+                            v.checked_mul(u_count)
+                                .and_then(|row| row.checked_add(u))
+                                .and_then(|at| weights.get(at).copied())
+                                .ok_or(Cause::Unreadable)
+                        })
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?;
     let range = |name: &str, issues: &mut Issues| {
         vector(prim, name, 2, issues).map(|range| [range[0], range[1]])
     };
@@ -89,7 +111,12 @@ pub(crate) fn read(prim: &Prim<'_>, issues: &mut Issues) -> Result<PatchData, Ca
         &mut unread_tokens,
     )
     .unwrap_or(false);
-    let degree = |order: usize| u32::try_from(order - 1).map_err(|_| Cause::Undecoded);
+    let degree = |order: usize| {
+        order
+            .checked_sub(1)
+            .and_then(|degree| u32::try_from(degree).ok())
+            .ok_or(Cause::Undecoded)
+    };
     Ok(PatchData {
         u_degree: degree(u_order)?,
         v_degree: degree(v_order)?,
@@ -156,7 +183,7 @@ fn trims(prim: &Prim<'_>, issues: &mut Issues) -> (Vec<Vec<TrimCurve>>, bool) {
                 if order == 0 || order > count {
                     return None;
                 }
-                let knot_end = knot_start.checked_add(count + order)?;
+                let knot_end = knot_start.checked_add(count.checked_add(order)?)?;
                 let point_end = point_start.checked_add(count)?;
                 let homogeneous = points.get(point_start..point_end)?;
                 let mut positions = Vec::new();
@@ -169,18 +196,20 @@ fn trims(prim: &Prim<'_>, issues: &mut Issues) -> (Vec<Vec<TrimCurve>>, bool) {
                     weights.push(*w);
                 }
                 let curve_knots = knots.get(knot_start..knot_end)?.to_vec();
+                let range_start = curve.checked_mul(2)?;
+                let range_end = range_start.checked_add(2)?;
                 let range = ranges
                     .as_ref()
-                    .and_then(|ranges| ranges.get(2 * curve..2 * curve + 2))
+                    .and_then(|ranges| ranges.get(range_start..range_end))
                     .map(|range| [range[0], range[1]]);
                 curves.push(TrimCurve {
-                    degree: u32::try_from(order - 1).ok()?,
+                    degree: u32::try_from(order.checked_sub(1)?).ok()?,
                     knots: curve_knots,
                     points: positions,
                     weights,
                     range,
                 });
-                curve += 1;
+                curve = curve.checked_add(1)?;
                 knot_start = knot_end;
                 point_start = point_end;
             }

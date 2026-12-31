@@ -584,7 +584,7 @@ fn a_table_that_names_an_occurrence_without_an_entry_counts_as_unread() {
         let history = parse_history(&body, 4);
         assert!(history.is_some(), "{name}");
         let mut found = StreamPoseHistories::default();
-        found.add(history);
+        found.add(history).expect("record pose history");
         assert_eq!(
             (found.histories.len(), found.unread),
             (histories, unread),
@@ -592,7 +592,7 @@ fn a_table_that_names_an_occurrence_without_an_entry_counts_as_unread() {
         );
     }
     let mut found = StreamPoseHistories::default();
-    found.add(None);
+    found.add(None).expect("record unread pose history");
     assert_eq!(found.unread, 1);
 }
 

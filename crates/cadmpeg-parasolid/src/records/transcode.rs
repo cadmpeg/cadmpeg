@@ -8,6 +8,8 @@
 //! writes each value in the neutral-binary encoding, so that one node reader
 //! serves every form.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
@@ -134,6 +136,8 @@ pub(crate) struct Transcoded {
     pub(crate) stop: Option<TransmitStop>,
     pub(crate) new_types: usize,
     pub(crate) transmit_flags: usize,
+    pub(crate) user_field_words: u32,
+    pub(crate) nonzero_user_fields: bool,
 }
 
 pub(crate) fn transcode(
@@ -210,6 +214,8 @@ struct Walk<'s, S> {
     out: Vec<u8>,
     new_types: usize,
     transmit_flags: usize,
+    user_field_words: u32,
+    nonzero_user_fields: bool,
 }
 
 impl<'s, S: Encoding> Walk<'s, S> {
@@ -219,6 +225,8 @@ impl<'s, S: Encoding> Walk<'s, S> {
             out: Vec::new(),
             new_types: 0,
             transmit_flags: 0,
+            user_field_words: 0,
+            nonzero_user_fields: false,
         }
     }
 
@@ -227,6 +235,8 @@ impl<'s, S: Encoding> Walk<'s, S> {
             stop,
             new_types: self.new_types,
             transmit_flags: self.transmit_flags,
+            user_field_words: self.user_field_words,
+            nonzero_user_fields: self.nonzero_user_fields,
         }
     }
 
@@ -301,6 +311,7 @@ impl<'s, S: Encoding> Walk<'s, S> {
             if !self.source.allows_user_fields() {
                 return Ok(Err(TransmitStopReason::UserFields { size }));
             }
+            self.user_field_words = size;
             let len = self.out.len();
             if let Some(slot) = len
                 .checked_sub(4)
@@ -368,7 +379,7 @@ impl<'s, S: Encoding> Walk<'s, S> {
             self.source
                 .elements(DataType::Integer, count, user_field_buf)?;
             if user_field_buf.iter().any(|&byte| byte != 0) {
-                return Err(TransmitStopReason::UserFields { size: user_fields }.into());
+                self.nonzero_user_fields = true;
             }
         }
         Ok(false)
@@ -379,7 +390,9 @@ impl<'s, S: Encoding> Walk<'s, S> {
             let count = self.byte()?;
             let plan = read_edit_program(self, header.version, kind, count)?;
             if plan.as_ref().is_some_and(|plan| plan.custom_name.is_some()) {
-                self.new_types += 1;
+                self.new_types = self.new_types.checked_add(1).ok_or_else(|| {
+                    CodecError::Malformed("Parasolid custom type count overflow".into())
+                })?;
             }
             plan
         } else {

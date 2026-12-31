@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The exact NURBS of a decoded curve, and the join of the segments of a
 //! compound curve into one NURBS.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::decoded_curve::DecodedCurve;
 use crate::geometry_error::error;
@@ -48,16 +49,22 @@ pub(crate) fn exact_nurbs(curve: &DecodedCurve, offset: usize) -> Result<NurbsJo
             let mut segments = Vec::new();
             let mut warnings = Diagnostics::new();
             for (index, (start, child)) in children.iter().enumerate() {
-                let end = children
-                    .get(index + 1)
+                let end = index
+                    .checked_add(1)
+                    .and_then(|next| children.get(next))
                     .map_or(*end_parameter, |(next, _)| *next);
-                let target = [*start, end];
-                if target[0] >= target[1] {
-                    return Err(error(offset, "polycurve segment domain is invalid"));
-                }
+                let target = crate::wire::increasing_interval(
+                    cadmpeg_ir::scalar::FiniteVector::from([*start, end]),
+                    offset,
+                    "polycurve segment domain is invalid",
+                )?;
                 let mut piece = exact_nurbs(child, offset)?;
                 warnings.append(&mut piece.warnings);
-                segments.push(remap_nurbs_domain(piece.curve, target, offset)?);
+                segments.push(remap_nurbs_domain(
+                    piece.curve,
+                    target.finite_components(),
+                    offset,
+                )?);
             }
             let mut joined = join_nurbs_segments(&segments, offset)?;
             joined.warnings.prepend(warnings);
@@ -91,10 +98,9 @@ pub(crate) fn remap_nurbs_domain(
 ) -> Result<NurbsCurve, GeometryError> {
     let degree =
         usize::try_from(curve.degree()).map_err(|_| error(offset, "curve degree is too large"))?;
-    let end_index = curve
-        .knots()
-        .len()
-        .checked_sub(degree + 1)
+    let end_index = degree
+        .checked_add(1)
+        .and_then(|offset_len| curve.knots().len().checked_sub(offset_len))
         .ok_or_else(|| error(offset, "curve knot vector is invalid"))?;
     let source = [
         *curve
@@ -103,13 +109,19 @@ pub(crate) fn remap_nurbs_domain(
             .ok_or_else(|| error(offset, "curve knot vector is invalid"))?,
         curve.knots()[end_index],
     ];
-    if source[0] >= source[1] {
-        return Err(error(offset, "curve domain is invalid"));
-    }
-    if target[0] >= target[1] {
-        return Err(error(offset, "curve target domain is invalid"));
-    }
-    let target = target.map(FiniteReal::get);
+    let source = crate::wire::increasing_interval(
+        cadmpeg_ir::scalar::FiniteVector::new(source)
+            .ok_or_else(|| error(offset, "curve domain is invalid"))?,
+        offset,
+        "curve domain is invalid",
+    )?
+    .get();
+    let target = crate::wire::increasing_interval(
+        cadmpeg_ir::scalar::FiniteVector::from(target),
+        offset,
+        "curve target domain is invalid",
+    )?
+    .get();
     let mut remapped = Vec::new();
     for knot in curve.knots().iter().copied() {
         let fraction = cadmpeg_ir::scalar::parameter_fraction(knot, source[0], source[1])

@@ -2,14 +2,20 @@
 //! Bounded BRL-CAD v5 (`.g`) big-endian object framing, `_GLOBAL` metadata
 //! parsing, `ID_BOT` mesh parsing, and `ID_COMBINATION` tree parsing.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{index_from_u32, index_from_u64, View, WorkBudget};
+use cadmpeg_core::decode::{index_from_u32, index_from_u64, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::report::loss::LossNote;
 
+use crate::csg::{self, CsgPrimitiveKind, ParsedCsgPrimitive};
+use crate::csg_extended::{self, ExtendedPrimitiveKind, ParsedExtendedPrimitive};
 use crate::loss::BrlcadLossCode;
+use crate::pnts::{self, ParsedPnts};
+use crate::v5_gzip::{self, DB5_ZZZ_GZIP, DB5_ZZZ_UNCOMPRESSED};
 
 /// Leading magic byte of every BRL-CAD v5 external object (`'v'`).
 pub(crate) const DB5_MAGIC1: u8 = 0x76;
@@ -402,6 +408,9 @@ pub(crate) struct ParsedComb {
 pub(crate) enum V5ObjectPayload {
     Bot(ParsedBot),
     Combination(ParsedComb),
+    CsgPrimitive(ParsedCsgPrimitive),
+    ExtendedPrimitive(ParsedExtendedPrimitive),
+    Pnts(ParsedPnts),
     Unparsed,
 }
 
@@ -522,6 +531,7 @@ fn width_sentinel(width_code: u8) -> u64 {
 
 /// Walks and parses a BRL-CAD v5 database stream under `budget`.
 pub(crate) fn parse_v5(
+    ctx: &DecodeContext<'_>,
     mut root: View<'_>,
     budget: &WorkBudget,
     losses: &mut Vec<LossNote>,
@@ -605,7 +615,9 @@ pub(crate) fn parse_v5(
             break;
         };
 
-        let fixed_and_len = header_probe.position().abs_diff(record_offset);
+        let Some(fixed_and_len) = header_probe.position().checked_sub(record_offset) else {
+            break;
+        };
         let Some(min_record_bytes) = fixed_and_len.checked_add(1) else {
             break;
         };
@@ -721,22 +733,43 @@ pub(crate) fn parse_v5(
                 )));
                 continue;
             };
-            let Some(attr_bytes) = interior.take(attr_len) else {
+            let attr_start = interior.position();
+            let Some(attr_end) = attr_start.checked_add(attr_len) else {
+                losses.push(BrlcadLossCode::AttributesUnreadable.note(format!(
+                    "BRL-CAD v5 object `{name}` Attributes_Length overflow"
+                )));
+                continue;
+            };
+            let Some(attr_view) = interior.child(attr_start, attr_end) else {
                 losses.push(BrlcadLossCode::AttributesUnreadable.note(format!(
                     "BRL-CAD v5 object `{name}` Attributes_Length ({attr_len}) exceeds record"
                 )));
                 continue;
             };
-            if attr_compression != 0 {
-                losses.push(BrlcadLossCode::CompressionUnsupported.note(format!(
-                    "BRL-CAD v5 object `{name}` uses unsupported attribute compression code {attr_compression}"
-                )));
-            } else {
-                parse_avs(attr_bytes, &name, &mut attributes, losses);
+            if interior.skip(attr_len).is_none() {
+                continue;
+            }
+            match attr_compression {
+                DB5_ZZZ_UNCOMPRESSED => {
+                    parse_avs(attr_view.unread(), &name, &mut attributes, losses);
+                }
+                DB5_ZZZ_GZIP => {
+                    if let Some(inflated) =
+                        v5_gzip::inflate_gzip_section(ctx, attr_view, &name, "attribute", losses)?
+                    {
+                        parse_avs(&inflated, &name, &mut attributes, losses);
+                    }
+                }
+                other => {
+                    losses.push(BrlcadLossCode::CompressionUnsupported.note(format!(
+                        "BRL-CAD v5 object `{name}` uses unsupported attribute compression code {other}"
+                    )));
+                }
             }
         }
 
-        let body_view: Option<View<'_>> = if body_present {
+        let mut body_owned: Option<Vec<u8>> = None;
+        let raw_body_view: Option<View<'_>> = if body_present {
             let Some(body_len_u64) = read_var_uint(&mut interior, body_width) else {
                 losses.push(BrlcadLossCode::ContainerMalformed.note(format!(
                     "BRL-CAD v5 object `{name}` has truncated Body_Length"
@@ -766,16 +799,25 @@ pub(crate) fn parse_v5(
             if interior.skip(body_len).is_none() {
                 continue;
             }
-            if body_compression != 0 {
-                losses.push(BrlcadLossCode::CompressionUnsupported.note(format!(
-                    "BRL-CAD v5 object `{name}` uses unsupported body compression code {body_compression}"
-                )));
-                None
-            } else {
-                Some(bv)
+            match body_compression {
+                DB5_ZZZ_UNCOMPRESSED => Some(bv),
+                DB5_ZZZ_GZIP => {
+                    body_owned = v5_gzip::inflate_gzip_section(ctx, bv, &name, "body", losses)?;
+                    None
+                }
+                other => {
+                    losses.push(BrlcadLossCode::CompressionUnsupported.note(format!(
+                        "BRL-CAD v5 object `{name}` uses unsupported body compression code {other}"
+                    )));
+                    None
+                }
             }
         } else {
             None
+        };
+        let body_view: Option<View<'_>> = match &body_owned {
+            Some(buf) => Some(View::over_retained(buf)),
+            None => raw_body_view,
         };
 
         let major_type = V5MajorType::from_raw(major_raw);
@@ -821,6 +863,38 @@ pub(crate) fn parse_v5(
                 }),
                 None => V5ObjectPayload::Unparsed,
             },
+            Some(V5BrlcadMinor::Pnts) => match body_view {
+                Some(bv) => match pnts::parse_pnts_body(bv, &name, budget, losses) {
+                    Some(pc) => V5ObjectPayload::Pnts(pc),
+                    None => V5ObjectPayload::Unparsed,
+                },
+                None => V5ObjectPayload::Unparsed,
+            },
+            Some(minor) => {
+                if let Some(kind) = csg_kind_for_minor(minor) {
+                    match body_view {
+                        Some(bv) => {
+                            match csg::parse_csg_primitive(kind, bv, &name, budget, losses) {
+                                Some(prim) => V5ObjectPayload::CsgPrimitive(prim),
+                                None => V5ObjectPayload::Unparsed,
+                            }
+                        }
+                        None => V5ObjectPayload::Unparsed,
+                    }
+                } else if let Some(ext_kind) = extended_kind_for_minor(minor) {
+                    match body_view {
+                        Some(bv) => match csg_extended::parse_extended_primitive(
+                            ext_kind, bv, &name, budget, losses,
+                        ) {
+                            Some(prim) => V5ObjectPayload::ExtendedPrimitive(prim),
+                            None => V5ObjectPayload::Unparsed,
+                        },
+                        None => V5ObjectPayload::Unparsed,
+                    }
+                } else {
+                    V5ObjectPayload::Unparsed
+                }
+            }
             _ => V5ObjectPayload::Unparsed,
         };
 
@@ -842,6 +916,31 @@ pub(crate) fn parse_v5(
         free_object_count,
         total_record_count,
     })
+}
+
+fn csg_kind_for_minor(minor: V5BrlcadMinor) -> Option<CsgPrimitiveKind> {
+    match minor {
+        V5BrlcadMinor::Tor => Some(CsgPrimitiveKind::Tor),
+        V5BrlcadMinor::Tgc => Some(CsgPrimitiveKind::Tgc),
+        V5BrlcadMinor::Rec => Some(CsgPrimitiveKind::Rec),
+        V5BrlcadMinor::Ell => Some(CsgPrimitiveKind::Ell),
+        V5BrlcadMinor::Sph => Some(CsgPrimitiveKind::Sph),
+        V5BrlcadMinor::Arb8 => Some(CsgPrimitiveKind::Arb8),
+        V5BrlcadMinor::Arbn => Some(CsgPrimitiveKind::Arbn),
+        _ => None,
+    }
+}
+
+fn extended_kind_for_minor(minor: V5BrlcadMinor) -> Option<ExtendedPrimitiveKind> {
+    match minor {
+        V5BrlcadMinor::Rpc => Some(ExtendedPrimitiveKind::Rpc),
+        V5BrlcadMinor::Rhc => Some(ExtendedPrimitiveKind::Rhc),
+        V5BrlcadMinor::Epa => Some(ExtendedPrimitiveKind::Epa),
+        V5BrlcadMinor::Ehy => Some(ExtendedPrimitiveKind::Ehy),
+        V5BrlcadMinor::Eto => Some(ExtendedPrimitiveKind::Eto),
+        V5BrlcadMinor::Pipe => Some(ExtendedPrimitiveKind::Pipe),
+        _ => None,
+    }
 }
 
 fn decode_nul_trimmed(bytes: &[u8]) -> String {
@@ -968,22 +1067,23 @@ fn populate_global_meta(
 }
 
 fn match_local2base_unit(mm_per_unit: f64) -> Option<(UnitSymbol, &'static str)> {
-    const TABLE: &[(f64, UnitSymbol, &str)] = &[
-        (0.000_001, UnitSymbol::Nm, "nm"),
-        (0.001, UnitSymbol::Um, "um"),
-        (1.0, UnitSymbol::Mm, "mm"),
-        (10.0, UnitSymbol::Cm, "cm"),
-        (1_000.0, UnitSymbol::M, "m"),
-        (1_000_000.0, UnitSymbol::Km, "km"),
-        (25.4, UnitSymbol::In, "in"),
-        (304.8, UnitSymbol::Ft, "ft"),
-        (914.4, UnitSymbol::Yd, "yd"),
-        (1_609_344.0, UnitSymbol::Mi, "mi"),
+    const TABLE: &[UnitSymbol] = &[
+        UnitSymbol::Nm,
+        UnitSymbol::Um,
+        UnitSymbol::Mm,
+        UnitSymbol::Cm,
+        UnitSymbol::M,
+        UnitSymbol::Km,
+        UnitSymbol::In,
+        UnitSymbol::Ft,
+        UnitSymbol::Yd,
+        UnitSymbol::Mi,
     ];
-    for &(expected, symbol, label) in TABLE {
+    for &symbol in TABLE {
+        let expected = symbol.canonical().0;
         let rel_err = (mm_per_unit - expected).abs() / expected;
         if rel_err <= UNIT_FACTOR_REL_TOL {
-            return Some((symbol, label));
+            return Some((symbol, symbol.name()));
         }
     }
     None
@@ -1417,7 +1517,11 @@ fn parse_comb_body(
                         rpn_valid = false;
                         break;
                     }
-                    stack_depth -= 1;
+                    let Some(next_depth) = stack_depth.checked_sub(1) else {
+                        rpn_valid = false;
+                        break;
+                    };
+                    stack_depth = next_depth;
                     if let Some(next) = union_op_count.checked_add(1) {
                         union_op_count = next;
                     }
@@ -1427,7 +1531,11 @@ fn parse_comb_body(
                         rpn_valid = false;
                         break;
                     }
-                    stack_depth -= 1;
+                    let Some(next_depth) = stack_depth.checked_sub(1) else {
+                        rpn_valid = false;
+                        break;
+                    };
+                    stack_depth = next_depth;
                     if let Some(next) = intersect_op_count.checked_add(1) {
                         intersect_op_count = next;
                     }
@@ -1438,7 +1546,11 @@ fn parse_comb_body(
                         rpn_valid = false;
                         break;
                     }
-                    stack_depth -= 1;
+                    let Some(next_depth) = stack_depth.checked_sub(1) else {
+                        rpn_valid = false;
+                        break;
+                    };
+                    stack_depth = next_depth;
                     if let Some(next) = subtract_op_count.checked_add(1) {
                         subtract_op_count = next;
                     }
@@ -1449,7 +1561,11 @@ fn parse_comb_body(
                         rpn_valid = false;
                         break;
                     }
-                    stack_depth -= 1;
+                    let Some(next_depth) = stack_depth.checked_sub(1) else {
+                        rpn_valid = false;
+                        break;
+                    };
+                    stack_depth = next_depth;
                     if let Some(next) = xor_op_count.checked_add(1) {
                         xor_op_count = next;
                     }

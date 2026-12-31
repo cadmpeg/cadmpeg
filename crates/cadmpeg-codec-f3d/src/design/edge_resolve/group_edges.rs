@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The edges that an operand group selects in the state before its feature.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{
     edge_flange_edges, edge_group_assignment_candidates, edge_operand_reference_edge_sets,
@@ -8,6 +9,7 @@ use super::{
     DesignParameterScope, EdgeAssignmentCandidates, EdgeTreatmentInputs, ScopeTreatmentGroup,
     ScopeTreatmentInputs,
 };
+use crate::design::scope_histories::{HistoryDraft, ScopeHistories};
 use crate::design::scope_members::{Operands, ScopeGroups};
 use crate::design::treatment_sets::{self, Bevel, Law, Scalar};
 use cadmpeg_core::matching;
@@ -31,7 +33,7 @@ use cadmpeg_ir::ids::EdgeId;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum GroupEdges {
@@ -250,7 +252,7 @@ impl<'a> treatment_sets::Records<'a> for ScopeRecords<'_, 'a> {
 
 pub(crate) fn resolve<'a>(
     sources: Sources<'a>,
-    (histories, scope_histories): (&[AsmHistory], &HashMap<String, String>),
+    (histories, scope_histories): (&[AsmHistory], &HistoryDraft),
     losses: &mut Vec<LossNote>,
 ) -> Resolved<'a> {
     let mut resolved = Resolved {
@@ -299,7 +301,7 @@ pub(crate) fn resolve<'a>(
                         identities,
                         effective_scope_previous_history_state_id(
                             scope,
-                            histories_of_scope(&scope.id, scope_histories, histories),
+                            histories_of_scope(scope_histories.of(&scope.id), histories),
                         ),
                     );
                     let edges = super::mark_side_neighbor_selection(group, operands, edges, losses);
@@ -454,7 +456,7 @@ impl Resolved<'_> {
 pub(crate) struct BindInputs<'a> {
     pub(crate) scopes: &'a [DesignParameterScope],
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) selected: &'a HashMap<String, GroupEdges>,
     pub(crate) operands: &'a [DesignEdgeOperand],
     pub(crate) identities: &'a [DesignEdgeIdentityOperand],
@@ -620,7 +622,7 @@ pub(crate) fn bind(
                 else {
                     continue;
                 };
-                let bound_history = scope_histories.get(&scope.id).map(String::as_str);
+                let bound_history = scope_histories.of(&scope.id);
                 let matching_histories = histories
                     .iter()
                     .filter(|history| {
@@ -945,7 +947,7 @@ fn unstated_edges(members: &[Option<i64>], slots: &[i64]) -> Option<BTreeSet<i64
     let selected = slots.iter().copied().collect::<BTreeSet<_>>();
     let unresolved = members.iter().filter(|member| member.is_none()).count();
     if unresolved == 0
-        || stated.len() + unresolved != members.len()
+        || stated.len().checked_add(unresolved) != Some(members.len())
         || selected.len() != slots.len()
         || !stated.is_subset(&selected)
     {

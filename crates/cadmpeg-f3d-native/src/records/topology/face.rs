@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face operands, face source groups and face recipe structures.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -743,15 +744,16 @@ pub fn prefix_operand_ordinals(references: &[DesignRecipeReference]) -> Option<V
 fn field_ordinals<K: Eq + Hash>(fields: impl Iterator<Item = (K, bool)>) -> Option<Vec<usize>> {
     let mut known = HashMap::new();
     let mut ordinals = Vec::new();
-    let mut operand_count = 0;
+    let mut operand_count: usize = 0;
     for (field, packed) in fields {
         let ordinal = match known.entry(field) {
             Entry::Occupied(entry) => *entry.get(),
             Entry::Vacant(entry) => *entry.insert(if packed {
                 *ordinals.last()?
             } else {
-                operand_count += 1;
-                operand_count - 1
+                let next = operand_count;
+                operand_count = operand_count.checked_add(1)?;
+                next
             }),
         };
         ordinals.push(ordinal);
@@ -760,7 +762,10 @@ fn field_ordinals<K: Eq + Hash>(fields: impl Iterator<Item = (K, bool)>) -> Opti
 }
 
 pub fn prefix_operand_count(ordinals: &[usize]) -> usize {
-    ordinals.iter().max().map_or(0, |ordinal| ordinal + 1)
+    ordinals
+        .iter()
+        .max()
+        .map_or(0, |ordinal| ordinal.checked_add(1).unwrap_or(*ordinal))
 }
 
 impl DesignFaceRecipeNode {

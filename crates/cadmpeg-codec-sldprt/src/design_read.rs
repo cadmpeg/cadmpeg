@@ -30,6 +30,8 @@ pub(crate) enum SweepPath {
     Planar(Vec<SketchEntityId>),
     Spatial(Vec<SpatialSketchEntityId>),
     Unread,
+    /// The records of the path do not give its curves. The clause says which records stay native.
+    Retained(String),
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]

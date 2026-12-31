@@ -6,6 +6,8 @@
 //! Every projection fails closed when projection flags, frame vectors, matrix
 //! orthogonality, or unit-scaled coordinates cannot be validated cleanly.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
@@ -214,7 +216,7 @@ fn parse_pzmatrix(
             _ => {}
         });
     }
-    let (matrix_opt, extra_matrices) = first_segment_matrix(tree, segment);
+    let (matrix_opt, extra_matrices) = first_segment_matrix(tree, segment).ok()?;
     let matrix = matrix_opt?;
     let [r0, r1, r2, r3, r4, r5, r6, r7, r8, tx, ty, tz] = matrix.map(f64::from);
     if !r0.is_finite() || r0 <= 0.0 {
@@ -295,7 +297,7 @@ pub(super) fn project_annot_view(
             }
         });
         if record_assumed {
-            assumed_encoding += 1;
+            assumed_encoding = assumed_encoding.checked_add(1)?;
         }
     }
 
@@ -307,7 +309,7 @@ pub(super) fn project_annot_view(
         _ => return None,
     };
 
-    let (matrix_opt, mut extra_matrices) = first_segment_matrix(tree, segment);
+    let (matrix_opt, mut extra_matrices) = first_segment_matrix(tree, segment).ok()?;
     let matrix_frame = match matrix_opt {
         Some(m) => {
             let transform = column_transform(&m, 1.0)?;
@@ -355,7 +357,7 @@ pub(super) fn project_annot_view(
     let (scale, scale_from, absorbed_pz, tw, th) = if let [pz_id] = pz_children.as_slice() {
         match parse_pzmatrix(tree, *pz_id, unit_scale) {
             Some(pz) => {
-                extra_matrices += pz.extra_matrices;
+                extra_matrices = extra_matrices.checked_add(pz.extra_matrices)?;
                 (
                     Some(pz.scale),
                     Some(ScaleFrom::Own),
@@ -425,9 +427,13 @@ pub(super) fn link_annot_view_pmi(ir: &mut CadIr, pending: &[(usize, String)]) {
     };
     let mut by_view_id: BTreeMap<String, Vec<PmiId>> = BTreeMap::new();
     for ann in &ir.model.pmi {
-        if let Some(NativeOption::Text(Dimension::Literal(val))) = ann.native_options.get(&key) {
+        if let Some(val) = ann
+            .native_options
+            .get(&key)
+            .and_then(NativeOption::literal_text)
+        {
             by_view_id
-                .entry(val.as_str().to_owned())
+                .entry(val.to_owned())
                 .or_default()
                 .push(ann.id.clone());
         }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Reading of the statements of a rule or a law (`catia.md` §7.3.5).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::design::dimension::ParameterRef;
@@ -197,17 +199,17 @@ impl Statements<'_> {
         }
         if self.reader.take("{") {
             while !self.reader.take("}") {
-                self.next(depth + 1, steps)?;
+                self.next(depth.checked_add(1)?, steps)?;
             }
             return Some(());
         }
         if self.keyword("if") {
             let condition = tree(self.value(&ValueKind::Boolean)?);
             let mut then = Vec::new();
-            self.next(depth + 1, &mut then)?;
+            self.next(depth.checked_add(1)?, &mut then)?;
             let mut otherwise = Vec::new();
             if self.keyword("else") {
-                self.next(depth + 1, &mut otherwise)?;
+                self.next(depth.checked_add(1)?, &mut otherwise)?;
             }
             steps.push(Step::If {
                 condition,

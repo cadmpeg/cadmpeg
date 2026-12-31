@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Detect Extrude selection groups whose picks lie in sketch text glyphs.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design::sketches::{Sketch, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::collections::HashSet;
@@ -97,7 +99,7 @@ pub(super) fn text_glyph_selection(
         if let Ok(profile) = PlanarProfileRef::sketch_entities(sketch.id.clone(), texts) {
             let note = F3dLossCode::FeatureProfileTextGlyphsAssumed.note(format!(
                 "Feature {feature} picks {distinct} profile regions in a Sketch whose curves bound {carried}; its profile names the Sketch text on the reading that each pick is one glyph."
-            ));
+            )).with_entity(feature);
             return Ok(Some((profile, note)));
         }
     }

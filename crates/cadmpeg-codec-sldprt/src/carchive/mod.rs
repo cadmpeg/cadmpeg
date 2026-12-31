@@ -11,6 +11,7 @@
 //! forward, within a bound, for the next object start. A rule that fits no
 //! form stops the walk.
 
+pub(crate) mod molds;
 mod profile_inputs;
 use profile_inputs::recover_profile_inputs;
 
@@ -99,14 +100,19 @@ pub(crate) struct Walk {
     /// The profile features whose sketch object an earlier stream holds, by name, each with the
     /// index of that object in the object map.
     pub(crate) shared_sketches: Vec<(String, u32)>,
+    /// Each profile feature that reuses the sketch of another one, with the name of that one.
+    pub(crate) reused_profiles: Vec<(String, String)>,
+    pub(crate) groups: Vec<(usize, Vec<reader::WalkedEntity>)>,
     pub(crate) fillet_lists: Vec<reader::WalkedList>,
     pub(crate) edge_radii: Vec<reader::WalkedRadius>,
     pub(crate) edge_refs: std::collections::HashMap<usize, Vec<Vec<u32>>>,
     pub(crate) end_specs: Vec<reader::WalkedEndSpec>,
     pub(crate) contexts: Vec<reader::WalkedContext>,
     pub(crate) threads: Vec<reader::WalkedThread>,
-    pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
+    pub(crate) flat_faces: Vec<(String, Option<Vec<u32>>)>,
+    pub(crate) flange_edges: Vec<(String, Option<reader::WalkedEntity>)>,
     pub(crate) lines: Vec<reader::WalkedLine>,
+    pub(crate) member_parts: Vec<(usize, reader::MemberPart)>,
     pub(crate) thread_values: Vec<reader::ThreadValues>,
     pub(crate) thin_walls: Vec<(usize, u32)>,
     /// The motions of the moves and copies of bodies.
@@ -120,6 +126,8 @@ pub(crate) struct Walk {
     pub(crate) reference_lists: Vec<references::ReferenceList>,
     /// What the walk read of the surface features.
     pub(crate) surfaces: surface_words::WalkedSurfaces,
+    pub(crate) weld_beads: Vec<(usize, Option<references::WalkedBead>)>,
+    pub(crate) molds: Vec<(usize, Option<molds::WalkedMold>)>,
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
     pub(crate) combine_words: Vec<(usize, u32)>,
     pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
@@ -142,6 +150,8 @@ pub(crate) struct Walk {
     pub(crate) helices: Vec<reader::HelixWords>,
     /// The references of points, in stream order.
     pub(crate) point_references: Vec<reader::WalkedPoint>,
+    /// The number of the feature of each dome read whose closing option bytes are zero.
+    pub(crate) plain_domes: Vec<u32>,
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
     /// The fill patterns, in stream order.
     pub(crate) fills: Vec<reader::WalkedFill>,
@@ -385,7 +395,10 @@ fn read<'b>(
     #[cfg(test)]
     let mut tops = 0;
     let status = loop {
-        if r.p + 1 >= resolved.len() {
+        if r.p
+            .checked_add(1_usize)
+            .is_none_or(|next| next >= resolved.len())
+        {
             break Status::End;
         }
         let at = r.p;
@@ -438,6 +451,8 @@ fn finish(
         }
     }
     let reference_lists = references::lists(&r);
+    let weld_beads = references::weld_beads(&r);
+    let molds = molds::molds(&r);
     let made_bodies = r.made_bodies.iter();
     let made_bodies = made_bodies
         .filter_map(|(at, ids)| Some((r.names.get(at)?.clone(), ids.clone())))
@@ -496,15 +511,21 @@ fn finish(
         sketches,
         slots: r.slots,
         shared_sketches: r.shared_sketches,
+        reused_profiles: r.reused_profiles,
+        groups: r.group_reads,
         contexts: r.contexts,
         fillet_lists: r.fillet_lists,
         edge_radii: r.edge_radii,
         threads: r.threads,
         flat_faces: r.flat_faces,
+        flange_edges: r.flange_edges,
         lines: r.lines,
+        member_parts: r.member_parts,
         thread_values: r.thread_values,
         reference_lists,
         surfaces,
+        weld_beads,
+        molds,
         thin_walls: r.thin_walls,
         body_moves: r.body_moves,
         turn_ends: r.turn_ends,
@@ -526,6 +547,7 @@ fn finish(
         plane_references: r.plane_references,
         helices: r.helices,
         point_references: r.point_references,
+        plain_domes: r.plain_domes,
         mirrors: r.mirrors,
         fills: r.fills,
         starts: r.starts,
@@ -803,7 +825,9 @@ fn pin(
     if last >= PROBE_COUNTER {
         return Ok(Pin::Unpinned(Unpinned::MapPastProbe));
     }
-    let first = i64::from(last) + crate::archive::DECLARATION_INDICES;
+    let Some(first) = i64::from(last).checked_add(crate::archive::DECLARATION_INDICES) else {
+        return Ok(Pin::Unpinned(Unpinned::MapPastProbe));
+    };
     let (probe, rest) = read(ctx, map, resolved, Opening::probe(PROBE_COUNTER), ver, &[]);
     let probe = refusal_as_error(probe)?;
     if probe.status == Status::End {
@@ -815,7 +839,7 @@ fn pin(
     let index = u32::from(word & 0x7fff);
     if word == 0xffff
         || word & 0x8000 == 0
-        || probe.stop_at != at + 2
+        || Some(probe.stop_at) != at.checked_add(2_usize)
         || rest.known.contains_key(&index)
     {
         return Ok(Pin::Unpinned(Unpinned::NoTag));
@@ -946,7 +970,9 @@ pub(crate) fn recover_base_body(
         }) else {
             continue;
         };
-        let marker = name_offset + relative;
+        let Some(marker) = name_offset.checked_add(relative) else {
+            continue;
+        };
         for (length, compact) in [(short::LEN, false), (compact::LEN, true)] {
             if !compact
                 && marker
@@ -1037,7 +1063,11 @@ fn read_base_body(
             return Ok(None);
         }
         if let Some(frame) = body_offset {
-            let bytes = r.copy_bytes(frame.tail, frame.head - frame.tail)?;
+            let len = frame
+                .head
+                .checked_sub(frame.tail)
+                .ok_or_else(|| reader::bad("base body frame tail past head"))?;
+            let bytes = r.copy_bytes(frame.tail, len)?;
             properties.insert("BaseBodyBlockTailData".into(), r.hex_bytes(&bytes)?);
         }
         let tail = expected_field_class(&mut r, "moPMarkRecord_c")

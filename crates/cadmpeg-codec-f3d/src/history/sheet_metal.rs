@@ -2,6 +2,7 @@
 //! The sheet-metal facts that only the faces of a feature's state show.
 
 use super::{edge_flange, hem_gap_forms};
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_f3d_native::history_records::states::{
     effective_scope_previous_history_state_id, histories_of_scope,
 };
@@ -14,17 +15,16 @@ use cadmpeg_f3d_native::records::feature::sheet_metal::{
 };
 use cadmpeg_f3d_native::records::sheet_metal_settings::DesignSheetMetalSettings;
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
-use std::collections::HashMap;
 
 pub(crate) fn bind(
     scopes: &mut [DesignParameterScope],
     edges: &[DesignEdgeOperand],
     settings: &[DesignSheetMetalSettings],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) {
     for scope in scopes {
-        let histories = histories_of_scope(&scope.id, scope_histories, histories);
+        let histories = histories_of_scope(scope_histories.of(&scope.id), histories);
         let radius = scope
             .edge_flange_operation()
             .and_then(|operation| radius(scope, operation, edges, settings, histories));
@@ -65,7 +65,7 @@ fn inherited_thickness(
             && settings.owner_record_index == u64::from(scope.record_index)
     }))
     .filter(|settings| settings.mask == 0 && !settings.overrides_bend_radius())?;
-    Some(settings.rule_thickness?.get() * 10.0)
+    Some(settings.rule_thickness?.get() * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE)
 }
 
 fn radius(

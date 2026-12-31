@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer of Solid Edge style libraries, body styles, face styles, and
 //! stored display meshes (`docs/formats/solidedge.md` §16).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -205,8 +206,16 @@ pub(crate) fn attach(
                 AppearanceTarget::Body(body_id.clone()),
                 appearance_id,
             )?;
-            state.summary.bound_bodies += 1;
-            state.summary.bindings_emitted += 1;
+            state.summary.bound_bodies = state
+                .summary
+                .bound_bodies
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("bound body count overflow".into()))?;
+            state.summary.bindings_emitted = state
+                .summary
+                .bindings_emitted
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("appearance binding count overflow".into()))?;
         }
     }
 
@@ -238,8 +247,18 @@ pub(crate) fn attach(
                     AppearanceTarget::Body(body_id.clone()),
                     appearance_id,
                 )?;
-                state.summary.bound_bodies += 1;
-                state.summary.bindings_emitted += 1;
+                state.summary.bound_bodies = state
+                    .summary
+                    .bound_bodies
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("bound body count overflow".into()))?;
+                state.summary.bindings_emitted = state
+                    .summary
+                    .bindings_emitted
+                    .checked_add(1)
+                    .ok_or_else(|| {
+                        CodecError::Malformed("appearance binding count overflow".into())
+                    })?;
                 default_bindings.push(DefaultBinding {
                     label,
                     unresolved_key: unresolved_explicit_bodies.get(&body_id).copied(),
@@ -349,7 +368,12 @@ fn read_libraries(
         let Some(packed_stream) = unpack_opened(ctx, member.open(ctx, entry), &rel, losses)? else {
             continue;
         };
-        let (records, error) = library::parse_library(&packed_stream.bytes);
+        let (records, error, bad_utf16) = library::parse_library(&packed_stream.bytes);
+        if bad_utf16 > 0 {
+            losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(
+                "style library stream {rel} contains {bad_utf16} malformed UTF-16LE string(s) replaced with U+FFFD"
+            )));
+        }
         if let Some(error) = error {
             losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(
                 "style library stream {rel} reads up to the record that does not parse: {error}"
@@ -616,7 +640,9 @@ fn attach_cache(
             group = group.with_face(face_id.clone());
             bound_faces.insert(face_id.clone());
         } else {
-            unbound_faces += 1;
+            unbound_faces = unbound_faces
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("unbound face count overflow".into()))?;
         }
         triangle_groups.push(group);
         group_links.push((source_id, bound_face, style_word));
@@ -708,7 +734,10 @@ fn attach_cache(
             if let Some(from_lib) = state.ensure_library_appearance(ctx, sw, ir, losses)? {
                 Some(from_lib)
             } else {
-                state.assumed_inline_count += 1;
+                state.assumed_inline_count =
+                    state.assumed_inline_count.checked_add(1).ok_or_else(|| {
+                        CodecError::Malformed("assumed inline style count overflow".into())
+                    })?;
                 state.ensure_inline_appearance(ctx, sw, ir)?
             }
         } else {
@@ -736,7 +765,11 @@ fn attach_cache(
                 target,
                 appearance_id,
             )?;
-            state.summary.bindings_emitted += 1;
+            state.summary.bindings_emitted = state
+                .summary
+                .bindings_emitted
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("appearance binding count overflow".into()))?;
         }
     }
 
@@ -752,13 +785,18 @@ fn pad_truncated_cfb(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Option<Vec
         12 => 4096usize,
         _ => return Ok(None),
     };
-    let rem = bytes.len() % sector_size;
+    let Some(rem) = bytes.len().checked_rem(sector_size) else {
+        return Ok(None);
+    };
     if rem == 0 {
         return Ok(None);
     }
+    let pad = sector_size
+        .checked_sub(rem)
+        .ok_or_else(|| CodecError::Malformed("padded cache size overflow".into()))?;
     let padded_len = bytes
         .len()
-        .checked_add(sector_size - rem)
+        .checked_add(pad)
         .ok_or_else(|| CodecError::Malformed("padded cache size overflow".into()))?;
     let mut padded = ctx.alloc_filled(padded_len, 0u8, "pad truncated Solid Edge display cache")?;
     padded[..bytes.len()].copy_from_slice(bytes);
@@ -816,9 +854,9 @@ fn build_appearance(
         unread.push("transparency".to_owned());
     }
     let scalars = [
-        ("shininess".to_owned(), style.scalars[0]),
-        ("reflectivity".to_owned(), style.scalars[2]),
-        ("refraction".to_owned(), style.scalars[3]),
+        ("shininess".to_owned(), f64::from(style.scalars[0])),
+        ("reflectivity".to_owned(), f64::from(style.scalars[2])),
+        ("refraction".to_owned(), f64::from(style.scalars[3])),
     ];
     let channels = [
         ("ambient", style.colors[0]),
@@ -826,24 +864,22 @@ fn build_appearance(
         ("secondary", style.colors[3]),
         ("emission", style.colors[4]),
     ];
-    let components = channels.into_iter().flat_map(|(channel, rgba)| {
-        ["r", "g", "b", "a"]
-            .into_iter()
-            .zip(rgba)
-            .map(move |(component, value)| (format!("{channel}.{component}"), value))
-    });
     let mut properties = BTreeMap::new();
-    let stated = scalars
+    for (name, value) in scalars
         .into_iter()
-        .chain(components)
-        .map(|(name, value)| (name, f64::from(value)))
-        .chain(transparency.map(|value| ("transparency".to_owned(), value)));
-    for (name, value) in stated {
+        .chain(transparency.map(|value| ("transparency".to_owned(), value)))
+    {
         match (NonBlankString::new(name.as_str()), FiniteReal::new(value)) {
             (Some(key), Some(real)) => {
                 properties.insert(key, real);
             }
             _ => unread.push(name),
+        }
+    }
+    for (channel, rgba) in channels {
+        let components = rgba.map(|value| Some(f64::from(value)));
+        if !Appearance::set_channel(&mut properties, channel, &components) {
+            unread.push(channel.to_owned());
         }
     }
     unread.extend(style.images.iter().map(|path| format!("image {path:?}")));

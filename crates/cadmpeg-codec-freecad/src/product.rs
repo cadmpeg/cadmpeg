@@ -21,7 +21,7 @@ use std::num::{NonZeroU64, NonZeroUsize};
 
 use crate::brep::ShapePayloadMeta;
 use crate::native::{
-    malformed, parse_bool, properties_by_owner, ContainerNode,
+    malformed, properties_by_owner, property_bool_word, ContainerNode,
     CopyOnChangePolicy as NativeCopyOnChangePolicy, LinkArrayCardinality, LinkOccurrence,
     ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord,
 };
@@ -77,7 +77,7 @@ enum Stored<'a, T> {
     Unreadable(&'a PropertyRecord, CodecError),
 }
 
-impl<T> Stored<'_, T> {
+impl<'a, T> Stored<'a, T> {
     fn read(self) -> Option<T> {
         match self {
             Self::Read(value) => Some(value),
@@ -85,29 +85,31 @@ impl<T> Stored<'_, T> {
         }
     }
 
-    fn reported(self, losses: &mut Vec<LossNote>) -> Result<Option<T>, CodecError> {
+    fn resolve(
+        self,
+        on_unreadable: impl FnOnce(&'a PropertyRecord, GivenUpRecord),
+    ) -> Result<Option<T>, CodecError> {
         match self {
             Self::Absent => Ok(None),
             Self::Read(value) => Ok(Some(value)),
             Self::Unreadable(property, error) => {
-                give_up(losses, property, error, None)?;
+                on_unreadable(property, given_up(property, error, None)?);
                 Ok(None)
             }
         }
     }
 
+    fn reported(self, losses: &mut Vec<LossNote>) -> Result<Option<T>, CodecError> {
+        self.resolve(|_, record| losses.push(record.loss()))
+    }
+
     fn deferred(self, deferred: &mut Vec<Deferred>) -> Result<Option<T>, CodecError> {
-        match self {
-            Self::Absent => Ok(None),
-            Self::Read(value) => Ok(Some(value)),
-            Self::Unreadable(property, error) => {
-                deferred.push(Deferred {
-                    object: property.owner.clone(),
-                    record: given_up(property, error, None)?,
-                });
-                Ok(None)
-            }
-        }
+        self.resolve(|property, record| {
+            deferred.push(Deferred {
+                object: property.owner.clone(),
+                record,
+            });
+        })
     }
 }
 
@@ -116,7 +118,7 @@ fn stored<'a, T>(
     name: &str,
     read: impl FnOnce(&'a PropertyRecord) -> Result<T, CodecError>,
 ) -> Stored<'a, T> {
-    let Some(property) = owned.iter().copied().find(|property| property.name == name) else {
+    let Some(property) = crate::native::property(owned, name) else {
         return Stored::Absent;
     };
     match read(property) {
@@ -147,10 +149,7 @@ pub(crate) fn stored_frame(
     owned: &[&PropertyRecord],
     name: &str,
 ) -> Result<Option<FiniteFrame>, CodecError> {
-    let property = owned
-        .iter()
-        .copied()
-        .find(|property| property.name == name && property.unreadable().is_none());
+    let property = crate::native::property(owned, name).filter(|p| p.unreadable().is_none());
     Ok(readable_property(losses, property, placement_matrix)?.flatten())
 }
 
@@ -245,17 +244,17 @@ pub(crate) fn transfer(
             (
                 linked_target(
                     &owned,
-                    ("LinkedObject", "App::PropertyXLink", "XLink"),
+                    ("LinkedObject", "App::PropertyXLink"),
                     &mut prototype_unreadable,
                 ),
                 linked_target(
                     &owned,
-                    ("LinkCopyOnChangeSource", "App::PropertyXLink", "XLink"),
+                    ("LinkCopyOnChangeSource", "App::PropertyXLink"),
                     &mut copy_unreadable,
                 ),
                 linked_target(
                     &owned,
-                    ("LinkCopyOnChangeGroup", "App::PropertyLink", "Link"),
+                    ("LinkCopyOnChangeGroup", "App::PropertyLink"),
                     &mut copy_unreadable,
                 ),
             )
@@ -276,7 +275,7 @@ pub(crate) fn transfer(
             membership.extend(copy_unreadable);
             dropped_links.push(DroppedLink {
                 object,
-                listed: match owned.iter().find(|property| property.name == "ElementList") {
+                listed: match crate::native::property(&owned, "ElementList") {
                     Some(property) => dropped_element_names(ctx, property)?,
                     None => Vec::new(),
                 },
@@ -399,9 +398,7 @@ pub(crate) fn transfer(
                             "LinkCopyOnChangeTouched",
                         ]
                         .into_iter()
-                        .find_map(|name| {
-                            owned.iter().copied().find(|property| property.name == name)
-                        });
+                        .find_map(|name| crate::native::property(&owned, name));
                         if let Some(property) = payload {
                             give_up(losses, property, malformed(error), None)?;
                         }
@@ -409,7 +406,11 @@ pub(crate) fn transfer(
                     }
                 };
                 ProductNode::Occurrence(Box::new(LinkOccurrence {
-                    members,
+                    container: ContainerNode {
+                        members,
+                        local_transform,
+                        placement_property,
+                    },
                     prototype: prototype_link
                         .as_ref()
                         .and_then(|link| link.object())
@@ -418,8 +419,6 @@ pub(crate) fn transfer(
                         .as_ref()
                         .and_then(|link| link.document())
                         .cloned(),
-                    local_transform,
-                    placement_property,
                     array: crate::native::LinkArray::new(
                         element_count,
                         element_transforms,
@@ -536,7 +535,7 @@ fn drop_link_elements(
         elements.insert(object.id().as_str(), object);
         if let Some(owner) = by_owner
             .get(object.id().as_str())
-            .and_then(|owned| owned.iter().find(|property| property.name == "_LinkOwner"))
+            .and_then(|owned| crate::native::property(owned, "_LinkOwner"))
             .and_then(|property| link_owner(property).ok())
             .filter(|&owner| owner != 0)
         {
@@ -586,18 +585,18 @@ fn drop_link_elements(
 
 fn linked_target<'a>(
     owned: &[&'a PropertyRecord],
-    (name, expected_type, root): (&str, &str, &str),
+    (name, expected_type): (&str, &str),
     unreadable: &mut Vec<(&'a PropertyRecord, CodecError)>,
 ) -> Option<crate::native::LinkTarget> {
     sole(
         stored(owned, name, |property| {
-            let (expected_type, root) =
+            let expected_type =
                 if name == "LinkedObject" && property.type_name == "App::PropertyLink" {
-                    ("App::PropertyLink", "Link")
+                    "App::PropertyLink"
                 } else {
-                    (expected_type, root)
+                    expected_type
                 };
-            Ok(single_link(property, expected_type, root, name)?.cloned())
+            Ok(single_link(property, expected_type, name)?.cloned())
         }),
         unreadable,
     )
@@ -605,17 +604,9 @@ fn linked_target<'a>(
 }
 
 fn link_owner(property: &PropertyRecord) -> Result<i64, CodecError> {
-    let value = single_value(property, "App::PropertyInteger", "_LinkOwner", "Integer")?;
-    value
-        .attributes
-        .get("value")
-        .and_then(|value| value.parse().ok())
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "product property {} has no integer value",
-                property.id
-            ))
-        })
+    single_parsed_value(property, "App::PropertyInteger", "_LinkOwner", |raw| {
+        raw.parse().ok()
+    })
 }
 
 fn placement_value<T>(
@@ -2015,10 +2006,7 @@ impl<'a> ParentMap<'a> {
                     Some(ProductNode::Part(container)) => {
                         map.parts.insert(id);
                         (
-                            owned
-                                .iter()
-                                .copied()
-                                .find(|property| property.name == "Group"),
+                            crate::native::property(owned, "Group"),
                             container.members.iter().map(String::as_str).collect(),
                         )
                     }
@@ -2263,68 +2251,64 @@ fn parse_placement_list(
     property: &PropertyRecord,
     entries: &BTreeMap<String, View<'_>>,
 ) -> Result<Vec<FiniteFrame>, CodecError> {
-    let Some(view) = side_bytes(
+    read_real_list::<7>(
         property,
         "App::PropertyPlacementList",
         "PlacementList",
         entries,
     )?
-    else {
-        return Ok(Vec::new());
-    };
-    real_list::read::<7>(view)
-        .map_err(|fault| CodecError::malformed(format_args!("PlacementList {fault}")))?
-        .iter()
-        .map(|values| {
-            placement_components(values.as_raw()).ok_or_else(|| {
-                CodecError::Malformed("PlacementList contains an invalid placement value".into())
-            })
+    .iter()
+    .map(|values| {
+        placement_components(values.as_raw()).ok_or_else(|| {
+            CodecError::Malformed("PlacementList contains an invalid placement value".into())
         })
-        .collect()
+    })
+    .collect()
 }
 
 pub(crate) fn parse_vector_list(
     property: &PropertyRecord,
     entries: &BTreeMap<String, View<'_>>,
 ) -> Result<Vec<cadmpeg_ir::scalar::FiniteVector<3>>, CodecError> {
-    let Some(view) = side_bytes(property, "App::PropertyVectorList", "VectorList", entries)? else {
-        return Ok(Vec::new());
-    };
-    real_list::read(view)
-        .map_err(|fault| CodecError::malformed(format_args!("{} {fault}", property.name)))
+    read_real_list(property, "App::PropertyVectorList", "VectorList", entries)
 }
 
-fn side_bytes<'a>(
+fn read_real_list<const N: usize>(
     property: &PropertyRecord,
     expected_type: &str,
     name: &str,
-    entries: &BTreeMap<String, View<'a>>,
-) -> Result<Option<View<'a>>, CodecError> {
+    entries: &BTreeMap<String, View<'_>>,
+) -> Result<Vec<cadmpeg_ir::scalar::FiniteVector<N>>, CodecError> {
     require_root(property, expected_type, name, name)?;
-    if property.side_entries().len() > 1 {
-        return Err(CodecError::malformed(format_args!(
-            "product property {} has multiple {name} side entries",
-            property.id
-        )));
-    }
-    let Some(entry) = property.side_entries().first() else {
-        return Ok(None);
-    };
-    let Some(view) = entries.get(entry).copied() else {
-        return Err(CodecError::malformed(format_args!(
-            "{property_id} references missing {entry}",
-            property_id = property.id
-        )));
-    };
-    Ok(Some(view))
+    real_list::read_property_list(property, |entry| entries.get(entry).copied()).map_err(|fault| {
+        match fault {
+            real_list::EntryReadFault::Multiple => CodecError::malformed(format_args!(
+                "product property {} has multiple {name} side entries",
+                property.id
+            )),
+            real_list::EntryReadFault::Missing(entry) => {
+                CodecError::malformed(format_args!("{} references missing {entry}", property.id))
+            }
+            real_list::EntryReadFault::Payload(fault) => {
+                CodecError::malformed(format_args!("{name} {fault}"))
+            }
+        }
+    })
 }
 
 fn single_link<'a>(
     property: &'a PropertyRecord,
     expected_type: &str,
-    root: &str,
     name: &str,
 ) -> Result<Option<&'a crate::native::LinkTarget>, CodecError> {
+    let root = crate::property_type::property_type(expected_type)
+        .and_then(|spec| spec.root)
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "product property {} has unsupported link type {expected_type} for {name}",
+                property.id
+            ))
+        })?;
     require_root(property, expected_type, name, root)?;
     if property.links().len() != 1 {
         return Err(CodecError::malformed(format_args!(
@@ -2369,12 +2353,7 @@ fn require_root(
         )));
     }
     if property.values().first().map(|value| value.tag.as_str()) != Some(root)
-        || property
-            .values()
-            .iter()
-            .filter(|value| value.tag == root)
-            .count()
-            != 1
+        || crate::facts::unrepeated(property, root).is_none()
     {
         return Err(CodecError::malformed(format_args!(
             "product property {} requires one {root} value for {name}",
@@ -2388,15 +2367,28 @@ fn single_value<'a>(
     property: &'a PropertyRecord,
     expected_type: &str,
     name: &str,
-    root: &str,
-) -> Result<&'a crate::native::ValueRecord, CodecError> {
-    require_root(property, expected_type, name, root)?;
-    property.sole_value(root).ok_or_else(|| {
+) -> Result<(&'static str, &'a crate::native::ValueRecord), CodecError> {
+    if property.type_name != expected_type {
+        return Err(CodecError::malformed(format_args!(
+            "product property {} has runtime type {}, expected {expected_type} for {name}",
+            property.id, property.type_name
+        )));
+    }
+    let root = crate::property_type::property_type(expected_type)
+        .and_then(|spec| spec.root)
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "product property {} has no root tag for {expected_type} ({name})",
+                property.id
+            ))
+        })?;
+    let value = property.sole_value(root).ok_or_else(|| {
         CodecError::malformed(format_args!(
-            "product property {} has multiple values for {name}",
+            "product property {} requires one {root} value for {name}",
             property.id
         ))
-    })
+    })?;
+    Ok((root, value))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -2420,7 +2412,7 @@ fn product_kind(kind: &str) -> Option<ProductKind> {
 }
 
 fn metadata_string(properties: &[&PropertyRecord], name: &str) -> Option<String> {
-    let property = properties.iter().find(|property| property.name == name)?;
+    let property = crate::native::property(properties, name)?;
     if property.type_name != "App::PropertyString" {
         return None;
     }
@@ -2428,41 +2420,38 @@ fn metadata_string(properties: &[&PropertyRecord], name: &str) -> Option<String>
     value.attributes.get("value").cloned()
 }
 
-fn bool_value(property: &PropertyRecord, name: &str) -> Result<bool, CodecError> {
-    let value = single_value(property, "App::PropertyBool", name, "Bool")?;
+pub(super) fn single_parsed_value<T>(
+    property: &PropertyRecord,
+    type_name: &str,
+    name: &str,
+    parse: impl FnOnce(&str) -> Option<T>,
+) -> Result<T, CodecError> {
+    let (tag, value) = single_value(property, type_name, name)?;
     let Some(value) = value.attributes.get("value") else {
         return Err(CodecError::malformed(format_args!(
-            "product property {} has no Bool value",
+            "product property {} has no {tag} value",
             property.id
         )));
     };
-    parse_bool(value).ok_or_else(|| {
+    parse(value).ok_or_else(|| {
         CodecError::malformed(format_args!(
-            "product property {} has an invalid Bool value",
+            "product property {} has an invalid {tag} value",
             property.id
         ))
     })
 }
 
+fn bool_value(property: &PropertyRecord, name: &str) -> Result<bool, CodecError> {
+    single_parsed_value(property, "App::PropertyBool", name, property_bool_word)
+}
+
 fn element_count(property: &PropertyRecord) -> Result<u64, CodecError> {
-    let value = single_value(
+    let value = single_parsed_value(
         property,
         "App::PropertyIntegerConstraint",
         "ElementCount",
-        "Integer",
+        |raw| raw.parse::<i64>().ok(),
     )?;
-    let Some(value) = value.attributes.get("value") else {
-        return Err(CodecError::malformed(format_args!(
-            "product property {} has no Integer value",
-            property.id
-        )));
-    };
-    let Ok(value) = value.parse::<i64>() else {
-        return Err(CodecError::malformed(format_args!(
-            "product property {} has an invalid Integer value",
-            property.id
-        )));
-    };
     let count = u64::try_from(value).map_err(|_| malformed("negative ElementCount"))?;
     if usize::try_from(count).map_or(true, |count| count > MAX_LINK_ARRAY_ELEMENTS) {
         return Err(CodecError::malformed(format_args!(
@@ -2475,14 +2464,14 @@ fn element_count(property: &PropertyRecord) -> Result<u64, CodecError> {
 
 fn copy_on_change_value(property: &PropertyRecord) -> Result<NativeCopyOnChangePolicy, CodecError> {
     let raw = Enumeration::of(property)
-        .and_then(|_| property.values()[0].attributes.get("value"))
+        .and_then(Enumeration::raw_index)
         .ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "product property {} has no enumeration value",
                 property.id
             ))
         })?;
-    NativeCopyOnChangePolicy::from_raw(raw.clone()).map_err(CodecError::malformed)
+    NativeCopyOnChangePolicy::from_raw(raw.to_owned()).map_err(CodecError::malformed)
 }
 
 fn scale_property<'a>(
@@ -2503,14 +2492,15 @@ fn scale_property<'a>(
         return Stored::Read(vector);
     }
     match stored(owned, "Scale", |property| {
-        let value = single_value(property, "App::PropertyFloat", "Scale", "Float")?;
-        let Some(value) = value.attributes.get("value") else {
-            return Err(CodecError::malformed(format_args!(
-                "product property {} has no Float value",
+        single_parsed_value(property, "App::PropertyFloat", "Scale", |raw| {
+            crate::native::parse_finite(raw).and_then(FiniteReal::new)
+        })
+        .map_err(|_| {
+            CodecError::malformed(format_args!(
+                "product property {} has an invalid finite value for Scale",
                 property.id
-            )));
-        };
-        parse_finite(value, property, "Scale")
+            ))
+        })
     }) {
         Stored::Absent => Stored::Read(restore_uniform.then_some([FiniteReal::ONE; 3].into())),
         Stored::Read(value) => Stored::Read(Some([value; 3].into())),
@@ -2519,12 +2509,7 @@ fn scale_property<'a>(
 }
 
 fn vector_property(property: &PropertyRecord) -> Result<FiniteVector<3>, CodecError> {
-    let value = single_value(
-        property,
-        "App::PropertyVector",
-        "ScaleVector",
-        "PropertyVector",
-    )?;
+    let (_, value) = single_value(property, "App::PropertyVector", "ScaleVector")?;
     crate::facts::vector_value(value).ok_or_else(|| {
         CodecError::malformed(format_args!(
             "product property {} has an invalid finite value for ScaleVector",
@@ -2533,40 +2518,13 @@ fn vector_property(property: &PropertyRecord) -> Result<FiniteVector<3>, CodecEr
     })
 }
 
-fn parse_finite(
-    value: &str,
-    property: &PropertyRecord,
-    name: &str,
-) -> Result<FiniteReal, CodecError> {
-    let Some(value) = value.parse::<f64>().ok().and_then(FiniteReal::new) else {
-        return Err(CodecError::malformed(format_args!(
-            "product property {} has an invalid finite value for {name}",
-            property.id
-        )));
-    };
-    Ok(value)
-}
-
 fn bool_list(property: &PropertyRecord, name: &str) -> Result<Vec<bool>, CodecError> {
-    let value = single_value(property, "App::PropertyBoolList", name, "BoolList")?;
-    let Some(encoded) = value.attributes.get("value") else {
-        return Err(CodecError::malformed(format_args!(
-            "product property {} has no BoolList value",
-            property.id
-        )));
-    };
-    if encoded.bytes().any(|byte| !matches!(byte, b'0' | b'1')) {
-        return Err(CodecError::malformed(format_args!(
-            "product property {} has an invalid BoolList bit string",
-            property.id
-        )));
-    }
-    // FreeCAD writes the most-significant bit first: the rightmost source bit
-    // belongs to element zero. The raw XML remains on the property record;
-    // this projection follows the element order used by the other carriers.
-    let mut values = Vec::new();
-    values.extend(encoded.bytes().rev().map(|byte| byte == b'1'));
-    Ok(values)
+    single_parsed_value(property, "App::PropertyBoolList", name, |encoded| {
+        encoded
+            .bytes()
+            .all(|byte| matches!(byte, b'0' | b'1'))
+            .then(|| encoded.bytes().rev().map(|byte| byte == b'1').collect())
+    })
 }
 
 pub(crate) fn product_cycle_nodes<'a>(

@@ -2,6 +2,8 @@
 //! Neutral assembly occurrences from placement frames whose child part the
 //! part establishes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::collections::insert_consistent;
@@ -60,7 +62,7 @@ fn unique_prototype(
     let mut prototype = None;
     let mut use_count = 0_usize;
     for index in prototype_indices {
-        use_count += 1;
+        use_count = use_count.checked_add(1)?;
         if index >= prototype_count || prototype.is_some_and(|known| known != index) {
             return None;
         }
@@ -239,7 +241,7 @@ pub(super) fn attach(
     );
     let length_scale = match unit {
         PartLengthUnit::Millimeter | PartLengthUnit::Undeclared => 1.0,
-        PartLengthUnit::Inch => 25.4,
+        PartLengthUnit::Inch => cadmpeg_ir::design::units::UnitSymbol::In.canonical().0,
         PartLengthUnit::Mixed => {
             losses.push(NxLossCode::AssemblyPlacementFrameUnresolved.note(format!(
                 "Withheld {} NX placement(s) and {use_count} FastLoad component use(s) from neutral output because the part does not establish the placement translation unit: its length expressions declare both millimeters and inches. Their placement frames and component uses remain in the NX native namespace.",
@@ -283,7 +285,10 @@ pub(super) fn attach(
     }
     let resolved = children.iter().flatten().count();
     let roster_resolved = roster_prototypes.iter().flatten().count();
-    let unresolved = placements.len() - resolved;
+    let unresolved = placements
+        .len()
+        .checked_sub(resolved)
+        .ok_or_else(|| CodecError::malformed("NX resolved placements exceed placement count"))?;
     if unresolved != 0 {
         losses.push(NxLossCode::AssemblyPlacementFrameUnresolved.note(format!(
             "Withheld {unresolved} of {} NX placement(s) because neither a FastLoad UUID group nor the part-reference order selects one child part. Their placement frames remain in the NX native namespace.",
@@ -308,22 +313,28 @@ pub(super) fn attach(
     root.kind = Some(ProductDefinitionKind::Assembly);
 
     let mut prototypes = BTreeMap::<String, ProductDefinition>::new();
-    let (mut joined_filenames, mut missing_documents, mut named) = (0_usize, 0_usize, 0_usize);
+    let (mut joined_filenames, mut named) = (Vec::new(), Vec::new());
+    let mut missing_documents = 0_usize;
     for (placement, child) in placements.iter().zip(&children) {
-        let (key, filename, name) = match *child {
-            None => continue,
-            Some(PlacedChild::Roster(prototype_index)) => {
+        let Some(child) = *child else { continue };
+        let id = occurrence_id(&scope, &format!("placement-{}", placement.source_offset))?;
+        let (key, filename, name) = match child {
+            PlacedChild::Roster(prototype_index) => {
                 let prototype = &model.structure.prototypes[prototype_index];
                 let filename = filenames.of(&prototype.name);
                 match filename {
                     Some(filename) => {
-                        joined_filenames += 1;
+                        joined_filenames.push(id.clone());
                         ctx.retain_bytes(
                             u64_from_index(filename.len()),
                             "NX external component filename",
                         )?;
                     }
-                    None => missing_documents += 1,
+                    None => {
+                        missing_documents = missing_documents.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("NX missing document count overflow")
+                        })?;
+                    }
                 }
                 let name = (!prototype.name.trim().is_empty()).then(|| prototype.name.clone());
                 if let Some(name) = &name {
@@ -331,8 +342,8 @@ pub(super) fn attach(
                 }
                 (format!("prototype-{prototype_index}"), filename, name)
             }
-            Some(PlacedChild::Named(filename)) => {
-                named += 1;
+            PlacedChild::Named(filename) => {
+                named.push(id.clone());
                 ctx.retain_bytes(
                     u64_from_index(filename.len()),
                     "NX external component filename",
@@ -359,7 +370,6 @@ pub(super) fn attach(
                 entry.insert(external).id.clone()
             }
         };
-        let id = occurrence_id(&scope, &format!("placement-{}", placement.source_offset))?;
         let transform =
             scale_placement_transform(&placement.id, placement.transform(), length_scale, losses);
         let mut occurrence = Occurrence::new(id.clone(), definition, transform);
@@ -395,16 +405,18 @@ pub(super) fn attach(
     losses.push(NxLossCode::AssemblyPlacementParentAssumed.note(format!(
         "The {resolved} emitted NX placement(s) are attached to the assembly root by assumption; the serialized parent relation of a placement is unresolved."
     )));
-    if named != 0 && model.om.assembly_children.restricted {
-        losses.push(NxLossCode::AssemblyPlacementPrototypeOrderAssumed.note(format!(
-            "{named} NX component occurrence(s) take their child part from the part-reference order after external-reference children without an `R` entry leave that order."
-        )));
+    if model.om.assembly_children.restricted {
+        losses.extend(named.iter().map(|occurrence| {
+            NxLossCode::AssemblyPlacementPrototypeOrderAssumed.note(format!(
+                "{occurrence}: the NX component occurrence takes its child part from the part-reference order after external-reference children without an `R` entry leave that order."
+            )).with_entity(occurrence.as_str())
+        }));
     }
-    if joined_filenames != 0 {
-        losses.push(NxLossCode::AssemblyExternalFilenameAssumed.note(format!(
-            "{joined_filenames} NX component occurrence(s) join an external reference by a unique case-insensitive filename stem; the source directory remains unresolved."
-        )));
-    }
+    losses.extend(joined_filenames.iter().map(|occurrence| {
+        NxLossCode::AssemblyExternalFilenameAssumed.note(format!(
+            "{occurrence}: the NX component occurrence joins an external reference by a unique case-insensitive filename stem; the source directory remains unresolved."
+        )).with_entity(occurrence.as_str())
+    }));
     if missing_documents != 0 {
         losses.push(NxLossCode::AssemblyExternalDocumentUnresolved.note(format!(
             "{missing_documents} NX component occurrence(s) keep their part names with no uniquely named external document."

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scope history binding through the body entity suffixes of a Base Feature.
 
-use crate::history::scope_histories::{bind_scope_histories, named_by_stored_data};
+use crate::history::scope_histories::{self, named_by_stored_data};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology};
 
@@ -102,7 +102,7 @@ fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
         .unwrap()
     };
     let bind = |bindings: &[DesignBodyBinding]| {
-        bind_scope_histories(
+        scope_histories::read(
             std::slice::from_ref(&scope),
             bindings,
             &[],
@@ -112,18 +112,24 @@ fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
             &mut Vec::new(),
         )
     };
-    assert_eq!(bind(&[binding(80, "second")])[&scope.id], histories[1].id);
+    assert_eq!(
+        bind(&[binding(80, "second")]).of(&scope.id),
+        Some(histories[1].id.as_str())
+    );
     for (suffix, named) in [(80, Some(&histories[1].id)), (90, None)] {
         let bodies = [binding(suffix, "second")];
         let found = named_by_stored_data(std::slice::from_ref(&scope), &bodies, &histories);
         assert_eq!(found.get(&scope.id), named, "{suffix}");
     }
-    assert!(!bind(&[binding(90, "second")]).contains_key(&scope.id));
+    assert_eq!(bind(&[binding(90, "second")]).of(&scope.id), None);
     // Equal pairs of one suffix are one pair (f3d.md §3).
     let repeated = [binding(80, "second"), binding(80, "second")];
-    assert_eq!(bind(&repeated)[&scope.id], histories[1].id);
+    assert_eq!(
+        bind(&repeated).of(&scope.id),
+        Some(histories[1].id.as_str())
+    );
     let contradictory = [binding(80, "second"), binding(80, "first")];
-    assert!(!bind(&contradictory).contains_key(&scope.id));
+    assert_eq!(bind(&contradictory).of(&scope.id), None);
 
     let DesignScopePayloadMut::BaseFeature(slot) = scope.payload_mut() else {
         panic!("Base Feature payload");
@@ -146,7 +152,7 @@ fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
         }))
         .unwrap(),
     );
-    let partial_bound = bind_scope_histories(
+    let partial_bound = scope_histories::read(
         std::slice::from_ref(&scope),
         &[binding(80, "second")],
         &[],
@@ -155,8 +161,8 @@ fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
         &[],
         &mut Vec::new(),
     );
-    assert!(!partial_bound.contains_key(&scope.id));
-    let both_bound = bind_scope_histories(
+    assert_eq!(partial_bound.of(&scope.id), None);
+    let both_bound = scope_histories::read(
         std::slice::from_ref(&scope),
         &[binding(80, "second"), binding(81, "second")],
         &[],
@@ -165,7 +171,7 @@ fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
         &[],
         &mut Vec::new(),
     );
-    assert_eq!(both_bound[&scope.id], histories[1].id);
+    assert_eq!(both_bound.of(&scope.id), Some(histories[1].id.as_str()));
 }
 
 #[test]
@@ -269,7 +275,7 @@ fn a_base_feature_reads_the_history_of_its_stored_body_before_a_later_suffix() {
     };
     let earlier = base_scope(100, 80);
     let later = base_scope(200, 150);
-    let bound = bind_scope_histories(
+    let bound = scope_histories::read(
         &[earlier.clone(), later.clone()],
         &[binding(80, "second"), binding(150, "first")],
         &[],
@@ -278,8 +284,8 @@ fn a_base_feature_reads_the_history_of_its_stored_body_before_a_later_suffix() {
         &[],
         &mut Vec::new(),
     );
-    assert_eq!(bound[&earlier.id], histories[1].id);
-    assert_eq!(bound[&later.id], histories[0].id);
+    assert_eq!(bound.of(&earlier.id), Some(histories[1].id.as_str()));
+    assert_eq!(bound.of(&later.id), Some(histories[0].id.as_str()));
 
     let mut extrude = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#100"),
@@ -294,7 +300,7 @@ fn a_base_feature_reads_the_history_of_its_stored_body_before_a_later_suffix() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let bound = bind_scope_histories(
+    let bound = scope_histories::read(
         &[extrude.clone(), later],
         &[binding(120, "second"), binding(150, "first")],
         &[],
@@ -303,7 +309,7 @@ fn a_base_feature_reads_the_history_of_its_stored_body_before_a_later_suffix() {
         &[],
         &mut Vec::new(),
     );
-    assert_eq!(bound[&extrude.id], histories[1].id);
+    assert_eq!(bound.of(&extrude.id), Some(histories[1].id.as_str()));
 }
 
 #[test]
@@ -415,7 +421,7 @@ fn ambiguous_combine_histories_use_the_blob_of_its_body_nodes() {
         .unwrap()
     };
     let bind = |bindings: &[DesignBodyBinding]| {
-        bind_scope_histories(
+        scope_histories::read(
             std::slice::from_ref(&scope),
             bindings,
             &[],
@@ -426,9 +432,12 @@ fn ambiguous_combine_histories_use_the_blob_of_its_body_nodes() {
         )
     };
     assert_eq!(
-        bind(&[binding(80, "second"), binding(81, "second")])[&scope.id],
-        histories[1].id
+        bind(&[binding(80, "second"), binding(81, "second")]).of(&scope.id),
+        Some(histories[1].id.as_str())
     );
-    assert!(!bind(&[binding(80, "second"), binding(81, "first")]).contains_key(&scope.id));
-    assert!(!bind(&[binding(80, "second")]).contains_key(&scope.id));
+    assert_eq!(
+        bind(&[binding(80, "second"), binding(81, "first")]).of(&scope.id),
+        None
+    );
+    assert_eq!(bind(&[binding(80, "second")]).of(&scope.id), None);
 }

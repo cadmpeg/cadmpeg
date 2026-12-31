@@ -16,6 +16,7 @@
 //!
 //! A document without this section can list its components in its configuration
 //! stream ([`listed`]).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,10 +25,9 @@ use cadmpeg_core::error::readable;
 use cadmpeg_core::text::decimal_number;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
-use cadmpeg_ir::design::container::{Container, Folder, OrderedKind};
+use cadmpeg_ir::design::container::Folder;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
-use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
@@ -111,7 +111,11 @@ impl AssemblyProjection {
             for body in &decoded.ir.geometry.bodies {
                 let id = body.id.as_str();
                 for (at, _) in id.match_indices('@') {
-                    if let Some(bodies) = sites.get_mut(&id[at + 1..]) {
+                    if let Some(bodies) = at
+                        .checked_add(1)
+                        .and_then(|start| id.get(start..))
+                        .and_then(|site| sites.get_mut(site))
+                    {
                         bodies.push(body.id.clone());
                     }
                 }
@@ -337,7 +341,10 @@ fn type_mirrors(
     }
     let mut names = BTreeMap::<Option<String>, usize>::new();
     for mirror in &mirrors {
-        *names.entry(mirror.feature.name.clone()).or_default() += 1;
+        let count = names.entry(mirror.feature.name.clone()).or_default();
+        if let Some(next) = count.checked_add(1) {
+            *count = next;
+        }
     }
     let mut left = Vec::new();
     for mirror in mirrors {
@@ -379,10 +386,10 @@ fn state_mirrors(
     if mirrors.is_empty() {
         return Ok(());
     }
-    ctx.charge_entities(
-        cadmpeg_core::decode::u64_from_index(mirrors.len()) + 2,
-        "project SolidWorks component mirrors",
-    )?;
+    let mirror_charge = cadmpeg_core::decode::u64_from_index(mirrors.len())
+        .checked_add(2)
+        .ok_or_else(|| CodecError::malformed("mirror entity charge overflow"))?;
+    ctx.charge_entities(mirror_charge, "project SolidWorks component mirrors")?;
     let container: ContainerId = "sldprt:assembly:container#mirrors"
         .to_string()
         .try_into()
@@ -881,24 +888,9 @@ fn state_joints(decoded: &mut Decoded, joints: Vec<Feature>) -> Result<(), Codec
         &cadmpeg_ir::identity_namespace!("sldprt", "model", "container"),
         cadmpeg_ir::identity_key!("timeline"),
     ));
-    let container = Container::Ordered {
-        id: id.clone(),
-        name: None,
-        kind: OrderedKind::Timeline,
-        members: joints
-            .iter()
-            .map(|feature| Member::Feature(feature.id.clone()))
-            .collect(),
-        folders: vec![Folder::new(0, last)],
-        rollback: None,
-        placement: None,
-    };
     let ir = &mut decoded.ir;
-    ir.design.containers.push(container);
-    ir.design.features.extend(joints);
-    let scope = ir.scope_entry(&root);
-    scope.roots.push(id);
-    scope.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+    ir.add_scope_timeline(&root, id, joints, vec![Folder::new(0, last)], None);
+    ir.scope_entry(&root).unstated = Some(cadmpeg_ir::topology::Unstated::Members);
     Ok(())
 }
 
@@ -1079,10 +1071,10 @@ fn native_project(
             _ => {}
         }
     }
-    ctx.charge_entities(
-        cadmpeg_core::decode::u64_from_index(files.len() + models.len()),
-        "admit SolidWorks component tree models",
-    )?;
+    let model_charge = cadmpeg_core::decode::u64_from_index(files.len())
+        .checked_add(cadmpeg_core::decode::u64_from_index(models.len()))
+        .ok_or_else(|| CodecError::malformed("SolidWorks component tree model count overflows"))?;
+    ctx.charge_entities(model_charge, "admit SolidWorks component tree models")?;
     if let Some((element, id)) = repeated {
         return NativeAssembly::structure_given_up(
             ctx,
@@ -1353,8 +1345,9 @@ impl<'a> Walk<'_, 'a> {
         };
         stem.match_indices('^').any(|(at, _)| {
             at > 0
-                && stem
-                    .get(at + 1..)
+                && at
+                    .checked_add(1)
+                    .and_then(|start| stem.get(start..))
                     .is_some_and(|assembly| assembly.eq_ignore_ascii_case(holder))
         })
     }
@@ -1404,7 +1397,7 @@ impl<'a> Walk<'_, 'a> {
             .or_else(|| reference.attribute("swName").map(str::to_string))?;
         stem.match_indices('^').find_map(|(at, _)| {
             let name = stem.get(..at).filter(|name| !name.is_empty())?;
-            let assembly = stem.get(at + 1..)?;
+            let assembly = at.checked_add(1).and_then(|start| stem.get(start..))?;
             if !assembly.eq_ignore_ascii_case(holder) {
                 return None;
             }
@@ -1674,7 +1667,9 @@ impl<'a> Walk<'_, 'a> {
                 }
             } else {
                 let path = self.file_path(child).unwrap_or_default();
-                self.tally.external += 1;
+                self.tally.external = self.tally.external.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("SolidWorks external component count overflows")
+                })?;
                 self.tally.external_documents.insert(path.to_string());
                 NativePrototype::external(path, child_model.configuration)
             };
@@ -1762,13 +1757,13 @@ fn instance_name(reference: roxmltree::Node<'_, '_>) -> String {
 
 pub(crate) fn placement(text: &str) -> Option<Transform> {
     let mut values = [0.0_f64; 16];
-    let mut count = 0;
+    let mut count = 0_usize;
     for token in text.split_ascii_whitespace() {
         *values.get_mut(count)? = token
             .parse::<f64>()
             .ok()
             .filter(|value| value.is_finite())?;
-        count += 1;
+        count = count.checked_add(1)?;
     }
     if count != 16 {
         return None;
@@ -1783,9 +1778,11 @@ pub(crate) fn placement(text: &str) -> Option<Transform> {
     let mut rows = [[0.0_f64; 4]; 3];
     for (i, row) in rows.iter_mut().enumerate() {
         for (j, cell) in row.iter_mut().take(3).enumerate() {
-            *cell = values[j * 4 + i];
+            let index = j.checked_mul(4)?.checked_add(i)?;
+            *cell = *values.get(index)?;
         }
-        row[3] = values[12 + i] * NATIVE_TO_IR;
+        let translation = 12_usize.checked_add(i)?;
+        row[3] = *values.get(translation)? * NATIVE_TO_IR;
     }
     Transform::affine(rows)?.component_placement(EPS_PLACEMENT_SIMILARITY)
 }

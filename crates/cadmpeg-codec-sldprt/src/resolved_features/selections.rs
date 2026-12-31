@@ -1,5 +1,7 @@
 //! Compact body, edge and surface selection decoding.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::component_paths::{
     component_path_features, component_path_input_features, component_path_terminal_feature,
     with_named_producer,
@@ -143,7 +145,12 @@ fn compact_body_state_token(lane: &FeatureInputLane) -> Option<u16> {
             .filter(|class| class.name == "moDeleteBodyData_c"),
     )?;
     let offset = usize::try_from(class.offset).ok()?;
-    View::u16_le_at(&lane.native_payload, offset + 8 + class.name.len())
+    let class_len = 8_usize.checked_add(class.name.len())?;
+    View::u16_le_at(&lane.native_payload, offset.checked_add(class_len)?)
+}
+
+fn slice_at(payload: &[u8], base: usize, start: usize, end: usize) -> Option<&[u8]> {
+    payload.get(base.checked_add(start)?..base.checked_add(end)?)
 }
 
 fn compact_body_retention_mode(
@@ -158,9 +165,9 @@ fn compact_body_retention_mode(
         let token = token.to_le_bytes();
         let state_end = (start..scan_end)
             .filter(|offset| compact_body_state_id(payload, *offset, token).is_some())
-            .map(|offset| offset + HEADER_LEN)
+            .filter_map(|offset| offset.checked_add(HEADER_LEN))
             .max()?;
-        let field = payload.get(state_end..state_end + 10)?;
+        let field = slice_at(payload, state_end, 0, 10)?;
         if field[0..2] != [0x30, 0x80] || field[6..10] != [0; 4] {
             return None;
         }
@@ -174,7 +181,7 @@ fn compact_body_retention_mode(
 
 fn compact_body_state_id(payload: &[u8], offset: usize, token: [u8; 2]) -> Option<u32> {
     const HEADER_LEN: usize = 83;
-    let header = payload.get(offset..offset + HEADER_LEN)?;
+    let header = slice_at(payload, offset, 0, HEADER_LEN)?;
     let body_id = View::u32_le_at(header, 11)?;
     (header[0..2] == token
         && header[2..11] == [0x2b, 0x80, 0x02, 0, 0, 0, 0, 0, 0]
@@ -253,7 +260,10 @@ pub(super) fn compact_edge_selections(
         } else {
             end
         };
-        let markers = component_vector_markers(&lane.native_payload, start + 12..end);
+        let Some(markers_start) = start.checked_add(12) else {
+            continue;
+        };
+        let markers = component_vector_markers(&lane.native_payload, markers_start..end);
         let mut selections = markers
             .filter_map(|marker| {
                 Some((
@@ -412,13 +422,14 @@ fn first_class_object_in_interval(
             let record = offset
                 .checked_sub(4)
                 .filter(|record| {
-                    lane.native_payload.get(*record..*record + 2) == Some(&[0x20, 0x81])
+                    slice_at(&lane.native_payload, *record, 0, 2) == Some(&[0x20, 0x81])
                 })
                 .unwrap_or(offset);
             direct = Some(direct.map_or(record, |direct: usize| direct.min(record)));
         }
-        let candidate = offset
-            .checked_add(6 + class.name.len())
+        let candidate = 6_usize
+            .checked_add(class.name.len())
+            .and_then(|class_len| offset.checked_add(class_len))
             .and_then(|body| View::u16_le_at(&lane.native_payload, body))
             .filter(|token| is_class_token(*token));
         if let Some(candidate) = candidate {
@@ -433,10 +444,13 @@ fn first_class_object_in_interval(
     if let (Some(token), false, Some(scan_end)) = (token, ambiguous, end.checked_sub(7)) {
         let token = token.to_le_bytes();
         for offset in start..scan_end {
-            if lane.native_payload.get(offset..offset + 2) == Some(&[0x20, 0x81])
-                && lane.native_payload.get(offset + 2..offset + 4) == Some(&[0x10, 0x00])
-                && View::u16_le_at(&lane.native_payload, offset + 4).is_some_and(is_class_token)
-                && lane.native_payload.get(offset + 6..offset + 8) == Some(token.as_slice())
+            if slice_at(&lane.native_payload, offset, 0, 2) == Some(&[0x20, 0x81])
+                && slice_at(&lane.native_payload, offset, 2, 4) == Some(&[0x10, 0x00])
+                && offset
+                    .checked_add(4)
+                    .and_then(|at| View::u16_le_at(&lane.native_payload, at))
+                    .is_some_and(is_class_token)
+                && slice_at(&lane.native_payload, offset, 6, 8) == Some(token.as_slice())
             {
                 repeated = Some(offset);
                 break;
@@ -460,20 +474,22 @@ pub(super) fn compact_surface_selections(
         .filter(|class| class.name == "moCompSurfaceBody_c");
     let surface_class = sole(classes);
     let surface_token = surface_class.and_then(|class| {
+        let class_len = 6_usize.checked_add(class.name.len())?;
         usize::try_from(class.offset)
             .ok()
-            .and_then(|offset| offset.checked_add(6 + class.name.len()))
-            .and_then(|offset| lane.native_payload.get(offset..offset + 2))
+            .and_then(|offset| offset.checked_add(class_len))
+            .and_then(|offset| slice_at(&lane.native_payload, offset, 0, 2))
     });
     let mut cylinder_reference_tokens = HashSet::new();
     for class in &lane.classes {
         if class.name != "moCylinderRef_w" {
             continue;
         }
-        let Some(body) = usize::try_from(class.offset)
-            .ok()
-            .and_then(|offset| offset.checked_add(6 + class.name.len()))
-        else {
+        let Some(body) = 6_usize.checked_add(class.name.len()).and_then(|class_len| {
+            usize::try_from(class.offset)
+                .ok()
+                .and_then(|offset| offset.checked_add(class_len))
+        }) else {
             continue;
         };
         let Some(token) =
@@ -518,10 +534,12 @@ pub(super) fn compact_surface_selections(
                 let mut candidates = Vec::new();
                 if let (Some(token), Some(scan_end)) = (surface_token, end.checked_sub(105)) {
                     for offset in start..scan_end {
-                        if lane.native_payload.get(offset..offset + 2) != Some(token) {
+                        if slice_at(&lane.native_payload, offset, 0, 2) != Some(token) {
                             continue;
                         }
-                        let marker = offset + 103;
+                        let Some(marker) = offset.checked_add(103) else {
+                            continue;
+                        };
                         if let Some(ids) =
                             compact_surface_selection_at(&lane.native_payload, marker)
                         {
@@ -581,7 +599,10 @@ pub(super) fn compact_surface_selections(
                     if class.name != "moCompFace_c" || !(start..end).contains(&offset) {
                         continue;
                     }
-                    let reference = match offset.checked_add(6 + class.name.len()) {
+                    let reference = match 6_usize
+                        .checked_add(class.name.len())
+                        .and_then(|class_len| offset.checked_add(class_len))
+                    {
                         Some(body) => component_face_reference_at(
                             &lane.native_payload,
                             body,
@@ -615,7 +636,11 @@ pub(super) fn compact_surface_selections(
             NativeClassKind::Fillet => continue,
             NativeClassKind::MirrorPattern => {
                 let payload = &lane.native_payload;
-                let mut candidates = component_vector_markers(payload, start + 12..end)
+                let mut candidates = start
+                    .checked_add(12)
+                    .map(|from| component_vector_markers(payload, from..end))
+                    .into_iter()
+                    .flatten()
                     .filter_map(|marker| {
                         Some((marker, counted_surface_component_path_at(payload, marker)?))
                     })
@@ -774,7 +799,12 @@ fn fillet_face_selection_candidates(
         if !(start..end).contains(&class_offset) {
             continue;
         }
-        let Some(body) = class_offset.checked_add(6 + class.name.len()) else {
+        let Some(body) = class
+            .name
+            .len()
+            .checked_add(6)
+            .and_then(|len| class_offset.checked_add(len))
+        else {
             continue;
         };
         let Some(token) =
@@ -791,7 +821,9 @@ fn fillet_face_selection_candidates(
         for (body, token) in class_bodies {
             let token = token.to_le_bytes();
             for offset in body..scan_end {
-                let header = lane.native_payload.get(offset..offset + 6);
+                let header = offset
+                    .checked_add(6)
+                    .and_then(|header_end| lane.native_payload.get(offset..header_end));
                 if offset != body
                     && (header.and_then(|header| header.get(..2)) != Some(token.as_slice())
                         || header.and_then(|header| header.get(2..6)) != Some(&[2, 0, 0, 0]))
@@ -851,7 +883,8 @@ fn face_reference_plane_selection_candidates(
     if let Some(data_class) = sole(data_classes) {
         let Some(body) = usize::try_from(data_class.offset)
             .ok()
-            .and_then(|offset| offset.checked_add(6 + data_class.name.len()))
+            .zip(data_class.name.len().checked_add(6))
+            .and_then(|(offset, len)| offset.checked_add(len))
         else {
             return Vec::new();
         };
@@ -872,7 +905,12 @@ fn face_reference_plane_selection_candidates(
         else {
             continue;
         };
-        let reference = match offset.checked_add(6 + class.name.len()) {
+        let reference = match class
+            .name
+            .len()
+            .checked_add(6)
+            .and_then(|len| offset.checked_add(len))
+        {
             Some(body) => {
                 component_face_reference_at(&lane.native_payload, body, FaceCarrier::Support)
             }
@@ -1003,7 +1041,12 @@ fn operation_surface_selection_candidates(
         let Some(offset) = usize::try_from(class.offset).ok() else {
             continue;
         };
-        let Some(body) = offset.checked_add(6 + class.name.len()) else {
+        let Some(body) = class
+            .name
+            .len()
+            .checked_add(6)
+            .and_then(|len| offset.checked_add(len))
+        else {
             continue;
         };
         if (start..end).contains(&offset) {
@@ -1044,7 +1087,12 @@ fn compact_surface_selection_candidates_for_class(
     if !(start..end).contains(&class_offset) {
         return Vec::new();
     }
-    let Some(body) = class_offset.checked_add(6 + class.name.len()) else {
+    let Some(body) = class
+        .name
+        .len()
+        .checked_add(6)
+        .and_then(|len| class_offset.checked_add(len))
+    else {
         return Vec::new();
     };
     let Some(bounded_payload) =
@@ -1127,18 +1175,24 @@ fn cosmetic_thread_component_references(
         if class.name != "moCompEdge_c" {
             continue;
         }
-        let Some(body) = class_offset.checked_add(6 + class.name.len()) else {
+        let Some(body) = 6_usize
+            .checked_add(class.name.len())
+            .and_then(|class_len| class_offset.checked_add(class_len))
+        else {
             continue;
         };
-        let direct_end = classes
-            .get(index + 1)
+        let direct_end = index
+            .checked_add(1)
+            .and_then(|next| classes.get(next))
             .map_or(object_end, |(offset, _)| *offset);
         if body >= direct_end {
             continue;
         }
         class_ranges.push(body..direct_end);
 
-        let Some((edge_ref_offset, edge_ref)) = classes.get(index + 1) else {
+        let Some((edge_ref_offset, edge_ref)) =
+            index.checked_add(1).and_then(|next| classes.get(next))
+        else {
             continue;
         };
         if edge_ref.name != "moEdgeRef_c"
@@ -1146,11 +1200,15 @@ fn cosmetic_thread_component_references(
         {
             continue;
         }
-        let Some(edge_ref_body) = edge_ref_offset.checked_add(6 + edge_ref.name.len()) else {
+        let Some(edge_ref_body) = 6_usize
+            .checked_add(edge_ref.name.len())
+            .and_then(|class_len| edge_ref_offset.checked_add(class_len))
+        else {
             continue;
         };
-        let edge_ref_end = classes
-            .get(index + 2)
+        let edge_ref_end = index
+            .checked_add(2)
+            .and_then(|next| classes.get(next))
             .map_or(object_end, |(offset, _)| *offset);
         if edge_ref_body < edge_ref_end {
             class_ranges.push(edge_ref_body..edge_ref_end);
@@ -1178,11 +1236,13 @@ fn cosmetic_thread_repeated_component_edge_ranges(
     object_start: usize,
     object_end: usize,
 ) -> Vec<Range<usize>> {
+    const EDGE_PREFIX_LEN: usize = 2 + component_edge::LEN;
+    const CHILD_PREFIX_LEN: usize = 2 + repeated_edge_ref::LEN;
     let Some(end) = super::DeclaredEnd::of(object_end, payload.len()).map(super::DeclaredEnd::get)
     else {
         return Vec::new();
     };
-    let Some(last_token) = end.checked_sub(2 + component_edge::LEN) else {
+    let Some(last_token) = end.checked_sub(EDGE_PREFIX_LEN) else {
         return Vec::new();
     };
     if object_start > last_token {
@@ -1190,21 +1250,25 @@ fn cosmetic_thread_repeated_component_edge_ranges(
     }
     let mut ranges = Vec::new();
     for token_offset in object_start..=last_token {
+        let Some(body) = token_offset.checked_add(2) else {
+            continue;
+        };
         if !View::u16_le_at(payload, token_offset).is_some_and(is_class_token)
-            || !cosmetic_thread_component_edge_wrapper_at(payload, token_offset + 2)
+            || !cosmetic_thread_component_edge_wrapper_at(payload, body)
         {
             continue;
         }
-        let body = token_offset + 2;
-        let child_start = body + component_edge::COMPONENT_COUNT;
-        let Some(last_child) = end.checked_sub(2 + repeated_edge_ref::LEN) else {
+        let Some(child_start) = body.checked_add(component_edge::COMPONENT_COUNT) else {
+            continue;
+        };
+        let Some(last_child) = end.checked_sub(CHILD_PREFIX_LEN) else {
             continue;
         };
         let mut child_token = None;
         if child_start <= last_child {
             for offset in child_start..=last_child {
                 if View::u16_le_at(payload, offset).is_some_and(is_class_token)
-                    && payload.get(offset + 2..offset + 2 + repeated_edge_ref::LEN)
+                    && slice_at(payload, offset, 2, CHILD_PREFIX_LEN)
                         == Some(repeated_edge_ref::PREFIX_VALUE.as_slice())
                 {
                     child_token = Some(offset);
@@ -1213,7 +1277,9 @@ fn cosmetic_thread_repeated_component_edge_ranges(
             }
         }
         if let Some(edge_ref_token) = child_token {
-            ranges.push(edge_ref_token + 2..end);
+            if let Some(start) = edge_ref_token.checked_add(2) {
+                ranges.push(start..end);
+            }
         } else {
             ranges.push(body..end);
         }
@@ -1228,18 +1294,23 @@ fn cosmetic_thread_component_edge_wrapper_at(payload: &[u8], body: usize) -> boo
     let Some(flags_end) = body.checked_add(component_edge::COMPONENT_COUNT) else {
         return false;
     };
-    let Some(class_token) = View::u16_le_at(payload, body + component_edge::INNER_CLASS_TOKEN)
+    let Some(class_token) = body
+        .checked_add(component_edge::INNER_CLASS_TOKEN)
+        .and_then(|at| View::u16_le_at(payload, at))
     else {
         return false;
     };
-    let Some(count) = View::u32_le_at(payload, body + component_edge::COMPONENT_COUNT) else {
+    let Some(count) = View::u32_le_at(payload, flags_end) else {
         return false;
     };
     is_class_token(class_token)
         && payload.get(flags_start..flags_end)
             == Some(component_edge::WRAPPER_FLAGS_VALUE.as_slice())
         && count != 0
-        && View::u32_le_at(payload, body + component_edge::COMPONENT_COUNT_COPY) == Some(count)
+        && body
+            .checked_add(component_edge::COMPONENT_COUNT_COPY)
+            .and_then(|at| View::u32_le_at(payload, at))
+            == Some(count)
 }
 
 fn cosmetic_thread_diameter_child_tail(
@@ -1299,7 +1370,7 @@ fn cosmetic_thread_cylinder_reference_marker_layout_at(
     payload: &[u8],
     body_offset: usize,
 ) -> Option<usize> {
-    let body = payload.get(body_offset..body_offset + 11)?;
+    let body = slice_at(payload, body_offset, 0, 11)?;
     let nested_token = View::u16_le_at(body, 2)?;
     if !is_class_token(nested_token)
         || body[4..8] != 2u32.to_le_bytes()
@@ -1308,9 +1379,9 @@ fn cosmetic_thread_cylinder_reference_marker_layout_at(
     {
         return None;
     }
-    [46, 62, 66, 70, 90, 94, 102, 106, 110]
+    [46_usize, 62, 66, 70, 90, 94, 102, 106, 110]
         .into_iter()
-        .map(|relative| body_offset + relative)
+        .filter_map(|relative| body_offset.checked_add(relative))
         .find(|marker| {
             component_vector_at(payload, *marker)
                 .is_some_and(|(_, selector)| is_component_vector_selector(&selector))
@@ -1332,26 +1403,26 @@ fn component_face_reference_at(
     carrier: FaceCarrier,
 ) -> Option<(usize, Vec<FeatureInputComponentPathEntry>)> {
     const NESTED_FACE_CLASS: &[u8] = b"moFaceRef_c";
+    const NESTED_HEADER_LEN: usize = CLASS_MARKER.len() + 2 + NESTED_FACE_CLASS.len();
+    const CLASS_LEN_END: usize = CLASS_MARKER.len() + 2;
 
     let token = View::u16_le_at(payload, body_offset)?;
-    let flags = payload.get(body_offset + 6..body_offset + 8)?;
+    let flags = slice_at(payload, body_offset, 6, 8)?;
     if !is_class_token(token)
-        || payload.get(body_offset + 2..body_offset + 6)? != 2u32.to_le_bytes()
+        || slice_at(payload, body_offset, 2, 6)? != 2u32.to_le_bytes()
         || !matches!(flags, [0 | 0x40, 0])
     {
         return None;
     }
     let nested_face_class_length = u16::try_from(NESTED_FACE_CLASS.len()).ok()?;
-    let nested_face_class = payload
-        .get(body_offset..body_offset + nested_face::COMPONENT_MARKER)
+    let nested_face_class = slice_at(payload, body_offset, 0, nested_face::COMPONENT_MARKER)
         .is_some_and(|body| {
-            body.windows(CLASS_MARKER.len() + 2 + NESTED_FACE_CLASS.len())
-                .any(|header| {
-                    &header[..CLASS_MARKER.len()] == CLASS_MARKER
-                        && header[CLASS_MARKER.len()..CLASS_MARKER.len() + 2]
-                            == nested_face_class_length.to_le_bytes()
-                        && &header[CLASS_MARKER.len() + 2..] == NESTED_FACE_CLASS
-                })
+            body.windows(NESTED_HEADER_LEN).any(|header| {
+                &header[..CLASS_MARKER.len()] == CLASS_MARKER
+                    && header[CLASS_MARKER.len()..CLASS_LEN_END]
+                        == nested_face_class_length.to_le_bytes()
+                    && &header[CLASS_LEN_END..] == NESTED_FACE_CLASS
+            })
         });
     let marker_offsets: &[usize] = if flags == [0x40, 0] && carrier == FaceCarrier::Operation {
         &[
@@ -1371,7 +1442,9 @@ fn component_face_reference_at(
     };
     let mut references = Vec::new();
     for relative in marker_offsets {
-        let marker = body_offset + relative;
+        let Some(marker) = body_offset.checked_add(*relative) else {
+            continue;
+        };
         if let Some(components) = compact_surface_reference_at(payload, marker) {
             references.push((marker, components));
         }
@@ -1419,7 +1492,9 @@ pub(super) fn component_face_reference_in_record(
     const DECLARATION: &[u8] = b"\xff\xff\x01\x00\x0c\x00moCompFace_c";
     let mut references = Vec::new();
     for at in memchr::memmem::find_iter(payload, DECLARATION) {
-        let body = at + DECLARATION.len();
+        let Some(body) = at.checked_add(DECLARATION.len()) else {
+            continue;
+        };
         references.extend(component_face_reference_at(
             payload,
             body,
@@ -1436,19 +1511,20 @@ fn compact_sketch_surface_component_path_at(
     let (5, kind) = component_vector_at(payload, marker)? else {
         return None;
     };
-    let selector = View::u32_le_at(payload, marker - 4)?;
-    let (components, end) = compact_heterogeneous_component_path(payload, marker + 18, 3)?;
+    let selector = View::u32_le_at(payload, marker.checked_sub(4)?)?;
+    let (components, end) =
+        compact_heterogeneous_component_path(payload, marker.checked_add(18)?, 3)?;
     match kind {
         [_, 3, 0, 0] => Some(components),
         [_, 2, 0, 0] if selector != 0 => {
-            let extended = payload.get(end..end + 44).is_some_and(|trailer| {
+            let extended = slice_at(payload, end, 0, 44).is_some_and(|trailer| {
                 trailer[..20] == [0; 20]
                     && trailer[20..24] == 1u32.to_le_bytes()
                     && trailer[24..28] == [0; 4]
                     && trailer[28..32] != [0; 4]
                     && trailer[32..] == [0; 12]
             });
-            let compact = payload.get(end..end + 36).is_some_and(|trailer| {
+            let compact = slice_at(payload, end, 0, 36).is_some_and(|trailer| {
                 trailer[..4] != [0; 4]
                     && trailer[4..12] == [0; 8]
                     && trailer[12..16] == 1u32.to_le_bytes()
@@ -1456,7 +1532,7 @@ fn compact_sketch_surface_component_path_at(
                     && trailer[20..24] != [0; 4]
                     && trailer[24..] == [0; 12]
             });
-            let short = payload.get(end..end + 32).is_some_and(|trailer| {
+            let short = slice_at(payload, end, 0, 32).is_some_and(|trailer| {
                 trailer[..8] == [0; 8]
                     && trailer[8..12] == 1u32.to_le_bytes()
                     && trailer[12..16] == [0; 4]
@@ -1476,29 +1552,27 @@ fn compact_surface_selection_at(
     let (6, [_, 2, 0, 0]) = component_vector_at(payload, marker)? else {
         return None;
     };
-    let mut cursor = marker + 18;
-    let signature: [u8; 12] = payload.get(cursor + 4..cursor + 16)?.try_into().ok()?;
+    let mut cursor = marker.checked_add(18)?;
+    let signature: [u8; 12] = slice_at(payload, cursor, 4, 16)?.try_into().ok()?;
     let mut components = Vec::new();
     loop {
-        if payload.get(cursor + 4..cursor + 16) != Some(signature.as_slice()) {
+        if slice_at(payload, cursor, 4, 16) != Some(signature.as_slice()) {
             break;
         }
         let entry = (|| {
             Some(FeatureInputComponentPathEntry {
                 instance: Some(View::u16_le_at(payload, cursor)?),
                 type_signature: signature.into(),
-                local_id: Some(View::u32_le_at(payload, cursor + 16)?),
+                local_id: Some(View::u32_le_at(payload, cursor.checked_add(16)?)?),
             })
         })();
         let entry = entry?;
         components.push(entry);
-        let next = cursor.checked_add(20)?;
-        cursor = next;
-        if payload.get(cursor + 4..cursor + 16) != Some(signature.as_slice())
-            && payload.get(cursor + 8..cursor + 20) == Some(signature.as_slice())
+        cursor = cursor.checked_add(20)?;
+        if slice_at(payload, cursor, 4, 16) != Some(signature.as_slice())
+            && slice_at(payload, cursor, 8, 20) == Some(signature.as_slice())
         {
-            let next = cursor.checked_add(4)?;
-            cursor = next;
+            cursor = cursor.checked_add(4)?;
         }
     }
     (!components.is_empty()).then_some(components)
@@ -1550,7 +1624,8 @@ pub(crate) fn component_vector_markers(
     range: Range<usize>,
 ) -> impl Iterator<Item = usize> + '_ {
     let searched = payload.get(range.clone()).unwrap_or_default();
-    memchr::memmem::find_iter(searched, &MARKER_VALUE).map(move |relative| range.start + relative)
+    memchr::memmem::find_iter(searched, &MARKER_VALUE)
+        .filter_map(move |relative| range.start.checked_add(relative))
 }
 
 /// The cell count and the selector of the component vector whose marker is at
@@ -1565,7 +1640,11 @@ pub(crate) fn component_vector_at(payload: &[u8], marker: usize) -> Option<(usiz
         return None;
     }
     let count = View::u32_le_at(header, vector::CELL_COUNT).filter(|count| *count != 0)?;
-    let count = bounded_len(u64::from(count), size_of::<u16>(), payload.len() - cells)?;
+    let count = bounded_len(
+        u64::from(count),
+        size_of::<u16>(),
+        payload.len().checked_sub(cells)?,
+    )?;
     let selector = header[vector::SELECTION_ROLE..vector::SELECTOR].try_into();
     Some((count, selector.ok()?))
 }
@@ -1597,22 +1676,24 @@ pub(crate) fn component_vector_path_at(
     if cell_count < 2 {
         return None;
     }
+    let body_start = marker.checked_add(18)?;
     let mut candidate_results = [
-        compact_heterogeneous_component_path(payload, marker + 18, cell_count - 1),
+        compact_heterogeneous_component_path(payload, body_start, cell_count.checked_sub(1)?),
         if cell_count > 2 {
-            compact_heterogeneous_component_path(payload, marker + 18, cell_count - 2)
+            compact_heterogeneous_component_path(payload, body_start, cell_count.checked_sub(2)?)
         } else {
             None
         },
-        compact_mixed_component_path(payload, marker + 18, cell_count, true),
-        compact_mixed_component_path(payload, marker + 18, cell_count - 1, true),
+        compact_mixed_component_path(payload, body_start, cell_count, true),
+        compact_mixed_component_path(payload, body_start, cell_count.checked_sub(1)?, true),
         if cell_count > 2 {
-            compact_mixed_component_path(payload, marker + 18, cell_count - 2, true)
+            compact_mixed_component_path(payload, body_start, cell_count.checked_sub(2)?, true)
         } else {
             None
         },
         if cell_count % 2 == 1 {
-            compact_mixed_component_path(payload, marker + 18, cell_count.div_ceil(2), true)
+            let half = (cell_count / 2).checked_add(1)?;
+            compact_mixed_component_path(payload, body_start, half, true)
         } else {
             None
         },
@@ -1636,10 +1717,12 @@ fn component_path_continues(payload: &[u8], end: usize, root_separators: bool) -
         .any(|gap| {
             let root_separator = root_separators
                 && gap == 10
-                && payload.get(end..end + 10) == Some(&[1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+                && slice_at(payload, end, 0, 10) == Some(&[1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
             (compact_component_separator(payload, end, gap) || root_separator)
-                && (compact_component_entry_at(payload, end + gap, false).is_some()
-                    || compact_mixed_component_at(payload, end + gap, 1).is_some())
+                && end.checked_add(gap).is_some_and(|next| {
+                    compact_component_entry_at(payload, next, false).is_some()
+                        || compact_mixed_component_at(payload, next, 1).is_some()
+                })
         })
 }
 
@@ -1649,7 +1732,7 @@ pub(super) fn compact_mixed_component_at(
     remaining: usize,
 ) -> Option<(FeatureInputComponentPathEntry, usize)> {
     let signature_at = |offset: usize| -> Option<[u8; 12]> {
-        let signature: [u8; 12] = payload.get(offset..offset + 12)?.try_into().ok()?;
+        let signature: [u8; 12] = slice_at(payload, offset, 0, 12)?.try_into().ok()?;
         let type_family = View::u16_le_at(&signature, 0)?;
         let type_variant = View::u16_le_at(&signature, 2)?;
         let source = View::u32_le_at(&signature, 4)?;
@@ -1657,24 +1740,23 @@ pub(super) fn compact_mixed_component_at(
         (is_class_token(type_family) && type_variant != 0 && source != 0 && identity != 0)
             .then_some(signature)
     };
-    let tagged = payload
-        .get(offset..offset + 4)
+    let tagged = slice_at(payload, offset, 0, 4)
         .is_some_and(|bytes| {
             View::u16_le_at(bytes, 0).is_some_and(is_class_token) && bytes[2..4] == [0, 0]
         })
         .then(|| {
             let instance = View::u16_le_at(payload, offset)?;
-            let type_signature = signature_at(offset + 4)?;
+            let type_signature = signature_at(offset.checked_add(4)?)?;
             let next_is_tagged = remaining > 1
-                && payload.get(offset + 16..offset + 20).is_some_and(|bytes| {
+                && slice_at(payload, offset, 16, 20).is_some_and(|bytes| {
                     View::u16_le_at(bytes, 0).is_some_and(is_class_token)
                         && bytes[2..4] == [0, 0]
-                        && signature_at(offset + 20).is_some()
+                        && offset.checked_add(20).and_then(signature_at).is_some()
                 });
             let local_id = if next_is_tagged {
                 None
             } else {
-                Some(View::u32_le_at(payload, offset + 16)?)
+                Some(View::u32_le_at(payload, offset.checked_add(16)?)?)
             };
             Some((
                 FeatureInputComponentPathEntry {
@@ -1691,7 +1773,7 @@ pub(super) fn compact_mixed_component_at(
             FeatureInputComponentPathEntry {
                 instance: None,
                 type_signature: signature_at(offset)?.into(),
-                local_id: Some(View::u32_le_at(payload, offset + 12)?),
+                local_id: Some(View::u32_le_at(payload, offset.checked_add(12)?)?),
             },
             16,
         ))
@@ -1707,25 +1789,28 @@ pub(super) fn compact_mixed_component_path(
     let mut components = Vec::new();
     (|| {
         for index in 0..count {
-            let (component, len) = compact_mixed_component_at(payload, cursor, count - index)?;
+            let remaining = count.checked_sub(index)?;
+            let (component, len) = compact_mixed_component_at(payload, cursor, remaining)?;
             components.push(component);
-            cursor += len;
-            if index + 1 == count {
+            cursor = cursor.checked_add(len)?;
+            if index.checked_add(1) == Some(count) {
                 continue;
             }
+            let next_remaining = remaining.checked_sub(1)?;
             let gap = component_path_gaps(root_separators)
                 .iter()
                 .copied()
                 .find(|gap| {
                     let root_separator = root_separators
                         && *gap == 10
-                        && payload.get(cursor..cursor + 10)
+                        && slice_at(payload, cursor, 0, 10)
                             == Some(&[1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
                     (compact_component_separator(payload, cursor, *gap) || root_separator)
-                        && compact_mixed_component_at(payload, cursor + *gap, count - index - 1)
-                            .is_some()
+                        && cursor.checked_add(*gap).is_some_and(|next| {
+                            compact_mixed_component_at(payload, next, next_remaining).is_some()
+                        })
                 })?;
-            cursor += gap;
+            cursor = cursor.checked_add(gap)?;
         }
         Some((components, cursor))
     })()
@@ -1736,10 +1821,11 @@ fn counted_surface_component_path_at(
     marker: usize,
 ) -> Option<Vec<FeatureInputComponentPathEntry>> {
     let count = edge_vector_count(payload, marker)?;
+    let body_start = marker.checked_add(18)?;
     let candidates = [
-        compact_mixed_component_path(payload, marker + 18, count, false),
+        compact_mixed_component_path(payload, body_start, count, false),
         if count > 1 {
-            compact_mixed_component_path(payload, marker + 18, count - 1, false)
+            compact_mixed_component_path(payload, body_start, count.checked_sub(1)?, false)
         } else {
             None
         },
@@ -1760,10 +1846,10 @@ fn mirror_surface_type_prefix(lane: &FeatureInputLane) -> Option<[u8; 4]> {
         .filter(|class| class.name == "moMirPatternSurfIdRep_c");
     let class = sole(classes)?;
     let offset = usize::try_from(class.offset).ok()?;
-    let signature = offset.checked_add(8 + class.name.len())?;
-    let prefix: [u8; 4] = lane
-        .native_payload
-        .get(signature..signature + 4)?
+    let signature = 8_usize
+        .checked_add(class.name.len())
+        .and_then(|class_len| offset.checked_add(class_len))?;
+    let prefix: [u8; 4] = slice_at(&lane.native_payload, signature, 0, 4)?
         .try_into()
         .ok()?;
     let family = View::u16_le_at(&prefix, 0)?;
@@ -1772,8 +1858,13 @@ fn mirror_surface_type_prefix(lane: &FeatureInputLane) -> Option<[u8; 4]> {
 }
 
 fn is_surface_signature(payload: &[u8], offset: usize, prefix: [u8; 4]) -> bool {
-    let word = |at| View::u32_le_at(payload, offset + at).is_some_and(|word| word != 0);
-    payload.get(offset..offset + prefix.len()) == Some(prefix.as_slice()) && word(4) && word(8)
+    let word = |at: usize| {
+        offset
+            .checked_add(at)
+            .and_then(|pos| View::u32_le_at(payload, pos))
+            .is_some_and(|word| word != 0)
+    };
+    slice_at(payload, offset, 0, prefix.len()) == Some(prefix.as_slice()) && word(4) && word(8)
 }
 
 fn surface_instance(payload: &[u8], offset: usize) -> Option<u16> {
@@ -1795,21 +1886,19 @@ fn previous_surface_signature(payload: &[u8], offset: usize, prefix: [u8; 4]) ->
 }
 
 fn surface_chain_at(payload: &[u8], offset: usize) -> Option<Vec<FeatureInputComponentPathEntry>> {
-    if payload.get(offset..offset + MARKER_VALUE.len()) == Some(MARKER_VALUE.as_slice())
+    if slice_at(payload, offset, 0, MARKER_VALUE.len()) == Some(MARKER_VALUE.as_slice())
         || offset.checked_sub(8).is_some_and(|start| {
-            payload.get(start..start + MARKER_VALUE.len()) == Some(MARKER_VALUE.as_slice())
+            slice_at(payload, start, 0, MARKER_VALUE.len()) == Some(MARKER_VALUE.as_slice())
         })
-        || payload
-            .get(offset..offset + SURFACE_COMPONENT_LEN)
-            .is_some_and(|window| {
-                window
-                    .windows(CLASS_MARKER.len())
-                    .any(|w| w == CLASS_MARKER)
-            })
+        || slice_at(payload, offset, 0, SURFACE_COMPONENT_LEN).is_some_and(|window| {
+            window
+                .windows(CLASS_MARKER.len())
+                .any(|w| w == CLASS_MARKER)
+        })
     {
         return None;
     }
-    let prefix: [u8; 4] = payload.get(offset..offset + 4)?.try_into().ok()?;
+    let prefix: [u8; 4] = slice_at(payload, offset, 0, 4)?.try_into().ok()?;
     let family = View::u16_le_at(&prefix, 0)?;
     let variant = View::u16_le_at(&prefix, 2)?;
     if !is_class_token(family) || variant == 0 || !is_surface_signature(payload, offset, prefix) {
@@ -1818,7 +1907,7 @@ fn surface_chain_at(payload: &[u8], offset: usize) -> Option<Vec<FeatureInputCom
     let mut components = Vec::new();
     let mut at = offset;
     loop {
-        let tail = at + SURFACE_SIGNATURE_LEN;
+        let tail = at.checked_add(SURFACE_SIGNATURE_LEN)?;
         let signature: [u8; SURFACE_SIGNATURE_LEN] = payload.get(at..tail)?.try_into().ok()?;
         let local_id = View::u32_le_at(payload, tail)?;
         let next = next_surface_signature(payload, at, prefix);
@@ -1849,7 +1938,10 @@ impl SurfaceChain {
             .enumerate()
             .rev()
             .find_map(|(index, component)| Some((index, named(component)?)))?;
-        let tail = self.offset + index * SURFACE_COMPONENT_LEN + SURFACE_SIGNATURE_LEN;
+        let tail = self
+            .offset
+            .checked_add(index.checked_mul(SURFACE_COMPONENT_LEN)?)?
+            .checked_add(SURFACE_SIGNATURE_LEN)?;
         Some((source, View::u32_le_at(payload, tail)?))
     }
 }
@@ -1859,24 +1951,21 @@ fn surface_chains(
     range: Range<usize>,
     prefixes: &HashSet<[u8; 4]>,
 ) -> Vec<SurfaceChain> {
-    let searched = payload.get(range.clone()).unwrap_or_default();
     let mut signatures = prefixes
         .iter()
         .flat_map(|prefix| {
-            let finder = memchr::memmem::Finder::new(prefix);
-            let mut from = 0;
-            std::iter::from_fn(move || {
-                let at = from + finder.find(searched.get(from..)?)?;
-                from = at + 1;
-                Some((range.start + at, *prefix))
-            })
+            crate::word::matching_offsets(payload, prefix, range.clone(), |_| true)
+                .map(move |offset| (offset, *prefix))
         })
         .collect::<Vec<_>>();
     signatures.sort_unstable();
     let mut seen = HashSet::new();
     signatures
         .into_iter()
-        .filter(|(last, _)| last + SURFACE_COMPONENT_LEN <= range.end)
+        .filter(|(last, _)| {
+            last.checked_add(SURFACE_COMPONENT_LEN)
+                .is_some_and(|end| end <= range.end)
+        })
         .filter_map(|(last, prefix)| {
             if !is_surface_signature(payload, last, prefix)
                 || next_surface_signature(payload, last, prefix).is_some()
@@ -1888,7 +1977,7 @@ fn surface_chains(
             })
             .last()?;
             let components = surface_chain_at(payload, offset)?;
-            let bytes = &payload[offset..last + SURFACE_COMPONENT_LEN];
+            let bytes = payload.get(offset..last.checked_add(SURFACE_COMPONENT_LEN)?)?;
             seen.insert((surface_instance(payload, offset), bytes))
                 .then_some(SurfaceChain {
                     offset,
@@ -1906,15 +1995,14 @@ pub(crate) fn generated_surface_identities(
     let prefixes = lane
         .classes
         .iter()
-        .filter(|class| class.name.ends_with("SurfIdRep_c"))
+        .filter(|class| crate::word::is_surf_id_rep_class(&class.name))
         .filter_map(|class| {
-            let body = usize::try_from(class.offset)
-                .ok()?
-                .checked_add(6 + class.name.len())?;
-            if payload.get(body..body + 2)? != [0, 0] {
+            let class_len = 6_usize.checked_add(class.name.len())?;
+            let body = usize::try_from(class.offset).ok()?.checked_add(class_len)?;
+            if slice_at(payload, body, 0, 2)? != [0, 0] {
                 return None;
             }
-            let prefix: [u8; 4] = payload.get(body + 2..body + 6)?.try_into().ok()?;
+            let prefix: [u8; 4] = slice_at(payload, body, 2, 6)?.try_into().ok()?;
             let family = View::u16_le_at(&prefix, 0)?;
             let variant = View::u16_le_at(&prefix, 2)?;
             (is_class_token(family) && variant != 0).then_some(prefix)
@@ -1964,11 +2052,12 @@ pub(crate) fn compact_edge_selection_at(payload: &[u8], marker: usize) -> Option
     let paths = paths
         .iter()
         .map(|ComponentPathReference(components, _)| local_ids(components));
+    let body_start = marker.checked_add(18)?;
     unanimous(
-        compact_homogeneous_edge_ids(payload, marker + 18, count)
+        compact_homogeneous_edge_ids(payload, body_start, count)
             .into_iter()
             .chain(paths.filter(|ids| !ids.is_empty()))
-            .chain(compact_u16_edge_ids(payload, marker + 18, count)),
+            .chain(compact_u16_edge_ids(payload, body_start, count)),
     )
 }
 
@@ -2055,7 +2144,10 @@ pub(super) fn compact_component_reference_list(
     require_distinct_framing: bool,
 ) -> Option<Vec<Vec<FeatureInputComponentPathEntry>>> {
     let count = edge_vector_count(payload, marker)?;
-    let signature_prefix: [u8; 4] = payload.get(marker + 22..marker + 26)?.try_into().ok()?;
+    let signature_prefix: [u8; 4] = payload
+        .get(marker.checked_add(22)?..marker.checked_add(26)?)?
+        .try_into()
+        .ok()?;
     if !View::u16_le_at(&signature_prefix, 0).is_some_and(is_class_token)
         || signature_prefix[2..] == [0, 0]
     {
@@ -2063,10 +2155,15 @@ pub(super) fn compact_component_reference_list(
     }
     let hop_at = |offset: usize| -> Option<FeatureInputComponentPathEntry> {
         let instance = View::u16_le_at(payload, offset)?;
-        if !is_class_token(instance) || payload.get(offset + 2..offset + 4)? != [0, 0] {
+        if !is_class_token(instance)
+            || payload.get(offset.checked_add(2)?..offset.checked_add(4)?)? != [0, 0]
+        {
             return None;
         }
-        let type_signature: [u8; 12] = payload.get(offset + 4..offset + 16)?.try_into().ok()?;
+        let type_signature: [u8; 12] = payload
+            .get(offset.checked_add(4)?..offset.checked_add(16)?)?
+            .try_into()
+            .ok()?;
         (type_signature[..4] == signature_prefix
             && type_signature[4..8] != [0; 4]
             && type_signature[8..12] != [0; 4])
@@ -2078,23 +2175,29 @@ pub(super) fn compact_component_reference_list(
     };
     let terminal_null_at = |offset: usize| {
         (16..=18).any(|zero_count| {
+            let Some(zero_end) = offset.checked_add(zero_count) else {
+                return false;
+            };
+            let Some(marker_end) = zero_end.checked_add(3) else {
+                return false;
+            };
             payload
-                .get(offset..offset + zero_count)
+                .get(offset..zero_end)
                 .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
-                && payload.get(offset + zero_count..offset + zero_count + 3) == Some(&STRING_MARKER)
+                && payload.get(zero_end..marker_end) == Some(&STRING_MARKER)
         })
     };
 
-    let mut cursor = marker + 18;
+    let mut cursor = marker.checked_add(18)?;
     let mut references = Vec::new();
     let mut has_reference_framing = false;
     for index in 0..count {
         let mut reference = Vec::new();
         while let Some(hop) = hop_at(cursor) {
             reference.push(hop);
-            cursor += 16;
+            cursor = cursor.checked_add(16)?;
         }
-        if reference.is_empty() && index + 1 == count && terminal_null_at(cursor) {
+        if reference.is_empty() && index.checked_add(1) == Some(count) && terminal_null_at(cursor) {
             return (!references.is_empty()).then_some(references);
         }
         if reference.is_empty() {
@@ -2104,27 +2207,32 @@ pub(super) fn compact_component_reference_list(
         let last = reference.last_mut()?;
         let local_id = View::u32_le_at(payload, cursor)?;
         last.local_id = Some(local_id);
-        cursor += 4;
-        if payload.get(cursor..cursor + 4) == Some(&[0xff; 4]) {
-            cursor += 4;
+        cursor = cursor.checked_add(4)?;
+        if cursor
+            .checked_add(4)
+            .and_then(|end| payload.get(cursor..end))
+            == Some(&[0xff; 4])
+        {
+            cursor = cursor.checked_add(4)?;
             has_reference_framing = true;
         }
         references.push(reference);
-        if index + 2 == count && terminal_null_at(cursor) {
+        if index.checked_add(2) == Some(count) && terminal_null_at(cursor) {
             return Some(references);
         }
-        if index + 1 == count {
+        if index.checked_add(1) == Some(count) {
             continue;
         }
         let Some(gap) = (0..=10).find(|gap| {
-            payload
-                .get(cursor..cursor + *gap)
+            cursor
+                .checked_add(*gap)
+                .and_then(|end| payload.get(cursor..end))
                 .is_some_and(|padding| padding.iter().all(|byte| *byte == 0))
-                && hop_at(cursor + *gap).is_some()
+                && cursor.checked_add(*gap).and_then(hop_at).is_some()
         }) else {
             return (!require_distinct_framing && !references.is_empty()).then_some(references);
         };
-        cursor += gap;
+        cursor = cursor.checked_add(gap)?;
     }
     (!require_distinct_framing || has_reference_framing).then_some(references)
 }
@@ -2141,7 +2249,10 @@ pub(super) fn variable_fillet_control_references(
         return None;
     }
     let control_start = fillet_edge_roster_end(lane, object.start, object.end)?;
-    let markers = component_vector_markers(&lane.native_payload, control_start + 12..object.end);
+    let markers = component_vector_markers(
+        &lane.native_payload,
+        control_start.checked_add(12)?..object.end,
+    );
     let controls = markers.filter_map(|marker| {
         let references = compact_component_reference_list(&lane.native_payload, marker, false)?;
         (references.len() == 3).then_some((marker, references))
@@ -2167,7 +2278,12 @@ pub(super) fn variable_fillet_control_references(
 
 pub(super) fn compact_component_path_end_at(payload: &[u8], marker: usize) -> Option<usize> {
     let count = edge_vector_count(payload, marker)?;
-    unanimous(compact_component_paths(payload, marker + 18, count)).map(|(_, end)| end)
+    unanimous(compact_component_paths(
+        payload,
+        marker.checked_add(18)?,
+        count,
+    ))
+    .map(|(_, end)| end)
 }
 
 /// The readings of the `count` cells at `cursor` in each cell layout.
@@ -2195,14 +2311,19 @@ fn compact_edge_component_path_candidates(
     count: usize,
 ) -> Vec<ComponentPathReference> {
     let mut terminal_paths = Vec::new();
-    if count > 1 {
-        for (components, end) in compact_component_paths(payload, marker + 18, count - 1) {
-            if let Some(source) = edge_terminal_source_at(payload, end) {
-                terminal_paths.push((components, end, source));
+    if let (Some(prev_count), Some(start)) = (count.checked_sub(1), marker.checked_add(18)) {
+        if prev_count > 0 {
+            for (components, end) in compact_component_paths(payload, start, prev_count) {
+                if let Some(source) = edge_terminal_source_at(payload, end) {
+                    terminal_paths.push((components, end, source));
+                }
             }
         }
     }
-    let full_paths = compact_component_paths(payload, marker + 18, count)
+    let full_paths = marker
+        .checked_add(18)
+        .into_iter()
+        .flat_map(|start| compact_component_paths(payload, start, count))
         .filter(|(components, end)| {
             !terminal_paths
                 .iter()
@@ -2223,7 +2344,7 @@ fn compact_edge_component_path_candidates(
 }
 
 fn edge_terminal_source_at(payload: &[u8], end: usize) -> Option<u32> {
-    let trailer = payload.get(end..end + 36)?;
+    let trailer = payload.get(end..end.checked_add(36)?)?;
     if trailer[..8] != [1, 0, 0, 0, 0, 0, 0, 0]
         || trailer[8..12] != [0x4a, 0x80, 0, 0]
         || trailer[12..14] == [0, 0]
@@ -2255,7 +2376,7 @@ fn compact_homogeneous_edge_ids(
     count: usize,
 ) -> Option<Vec<u32>> {
     let window = (|| {
-        let signature = payload.get(cursor + 4..cursor + 16)?;
+        let signature = slice_at(payload, cursor, 4, 16)?;
         bounded_len(
             u64_from_index(count),
             20,
@@ -2268,20 +2389,22 @@ fn compact_homogeneous_edge_ids(
     (|| {
         for index in 0..count {
             compact_component_entry_at(payload, cursor, false)?;
-            if payload.get(cursor + 4..cursor + 16)? != signature {
+            if slice_at(payload, cursor, 4, 16)? != signature {
                 return None;
             }
-            ids.push(View::u32_le_at(payload, cursor + 16)?);
-            cursor += 20;
-            if index + 1 < count && payload.get(cursor + 4..cursor + 16)? != signature {
-                if payload.get(cursor..cursor + 4)? == [0; 4]
-                    && payload.get(cursor + 8..cursor + 20)? == signature
+            ids.push(View::u32_le_at(payload, cursor.checked_add(16)?)?);
+            cursor = cursor.checked_add(20)?;
+            if index.checked_add(1).is_some_and(|next| next < count)
+                && slice_at(payload, cursor, 4, 16)? != signature
+            {
+                if slice_at(payload, cursor, 0, 4)? == [0; 4]
+                    && slice_at(payload, cursor, 8, 20)? == signature
                 {
-                    cursor += 4;
+                    cursor = cursor.checked_add(4)?;
                 } else {
-                    match payload.get(cursor..cursor + 8)? {
+                    match slice_at(payload, cursor, 0, 8)? {
                         [0, 0, 0, 0, 0, 0, 0, 0] | [0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0] => {
-                            cursor += 8;
+                            cursor = cursor.checked_add(8)?;
                         }
                         _ => return None,
                     }
@@ -2312,15 +2435,13 @@ fn compact_component_entry_at(payload: &[u8], offset: usize, wide: bool) -> Opti
     let entry_length = if wide { 24 } else { 20 };
     let local_id_offset = if wide { 20 } else { 16 };
 
-    let instance = payload.get(offset..offset + 4)?;
+    let instance = slice_at(payload, offset, 0, 4)?;
     let token = View::u16_le_at(instance, 0)?;
     (is_class_token(token)
         && instance[2..4] == [0, 0]
-        && payload.get(offset + 4..offset + 6)? != [0, 0]
-        && (!wide || payload.get(offset + 16..offset + 20)? == [0; 4])
-        && payload
-            .get(offset + local_id_offset..offset + entry_length)
-            .is_some())
+        && slice_at(payload, offset, 4, 6)? != [0, 0]
+        && (!wide || slice_at(payload, offset, 16, 20)? == [0; 4])
+        && slice_at(payload, offset, local_id_offset, entry_length).is_some())
     .then_some(())
 }
 
@@ -2336,11 +2457,7 @@ fn compact_component_path_with_layout(
     bounded_len(
         u64_from_index(count),
         entry_length,
-        if cursor <= payload.len() {
-            payload.len() - cursor
-        } else {
-            0
-        },
+        payload.get(cursor..).map_or(0, <[u8]>::len),
     )?;
     let mut entries = Vec::new();
     (|| {
@@ -2348,18 +2465,24 @@ fn compact_component_path_with_layout(
             compact_component_entry_at(payload, cursor, wide)?;
             entries.push(FeatureInputComponentPathEntry {
                 instance: Some(View::u16_le_at(payload, cursor)?),
-                type_signature: payload.get(cursor + 4..cursor + 16)?.try_into().ok()?,
-                local_id: Some(View::u32_le_at(payload, cursor + local_id_offset)?),
+                type_signature: slice_at(payload, cursor, 4, 16)?.try_into().ok()?,
+                local_id: Some(View::u32_le_at(
+                    payload,
+                    cursor.checked_add(local_id_offset)?,
+                )?),
             });
-            cursor += entry_length;
-            if index + 1 == count {
+            cursor = cursor.checked_add(entry_length)?;
+            if index.checked_add(1) == Some(count) {
                 continue;
             }
             let gap = COMPACT_COMPONENT_PATH_GAPS.iter().copied().find(|gap| {
                 compact_component_separator(payload, cursor, *gap)
-                    && compact_component_entry_at(payload, cursor + *gap, wide).is_some()
+                    && cursor
+                        .checked_add(*gap)
+                        .and_then(|next| compact_component_entry_at(payload, next, wide))
+                        .is_some()
             })?;
-            cursor += gap;
+            cursor = cursor.checked_add(gap)?;
         }
         Some((entries, cursor))
     })()
@@ -2368,8 +2491,8 @@ fn compact_component_path_with_layout(
 fn compact_component_separator(payload: &[u8], cursor: usize, gap: usize) -> bool {
     match gap {
         0 => true,
-        2 => payload.get(cursor..cursor + 2) == Some(&[0; 2]),
-        4 => payload.get(cursor..cursor + 4).is_some_and(|bytes| {
+        2 => slice_at(payload, cursor, 0, 2) == Some(&[0; 2]),
+        4 => slice_at(payload, cursor, 0, 4).is_some_and(|bytes| {
             bytes == [0; 4]
                 || bytes == [0xff; 4]
                 || View::u16_le_at(bytes, 0).is_some_and(|token| {
@@ -2377,13 +2500,15 @@ fn compact_component_separator(payload: &[u8], cursor: usize, gap: usize) -> boo
                         || (token != 0 && bytes[0..2] != [0xff, 0xff] && bytes[2..4] == [0, 0])
                 })
         }),
-        6 => payload.get(cursor..cursor + 6).is_some_and(|bytes| {
+        6 => slice_at(payload, cursor, 0, 6).is_some_and(|bytes| {
             View::u16_le_at(bytes, 0).is_some_and(|token| token != u16::MAX) && bytes[2..] == [0; 4]
         }),
         8 => {
             let (Some(first), Some(second)) = (
                 View::u32_le_at(payload, cursor),
-                View::u32_le_at(payload, cursor + 4),
+                cursor
+                    .checked_add(4)
+                    .and_then(|at| View::u32_le_at(payload, at)),
             ) else {
                 return false;
             };
@@ -2392,10 +2517,10 @@ fn compact_component_separator(payload: &[u8], cursor: usize, gap: usize) -> boo
                 || (first == 0 && is_identity(second))
                 || (second == 0 && is_identity(first))
         }
-        10 => payload.get(cursor..cursor + 10) == Some(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0]),
-        12 => payload.get(cursor..cursor + 12) == Some(&[0; 12]),
+        10 => slice_at(payload, cursor, 0, 10) == Some(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0]),
+        12 => slice_at(payload, cursor, 0, 12) == Some(&[0; 12]),
         16 => {
-            payload.get(cursor..cursor + 16)
+            slice_at(payload, cursor, 0, 16)
                 == Some(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0])
         }
         _ => false,
@@ -2413,10 +2538,12 @@ fn compact_sparse_component_path(
     const BARE_CELL_LEN: usize = 16;
     let next_cells = |at: usize| {
         [CELL_LEN, BARE_CELL_LEN].into_iter().flat_map(move |len| {
-            let end = at + len;
+            let end = at.checked_add(len);
             let gaps = COMPACT_COMPONENT_PATH_GAPS.iter();
-            gaps.filter(move |gap| compact_component_separator(payload, end, **gap))
-                .map(move |gap| (len, end + gap))
+            gaps.filter(move |gap| {
+                end.is_some_and(|end| compact_component_separator(payload, end, **gap))
+            })
+            .filter_map(move |gap| Some((len, end?.checked_add(*gap)?)))
         })
     };
     let mut cells = Vec::new();
@@ -2432,7 +2559,7 @@ fn compact_sparse_component_path(
         let longest = next_cells(at)
             .filter_map(|(_, next)| reach.get(&next))
             .max();
-        let longest = 1 + longest.copied().unwrap_or(0);
+        let longest = 1_usize.checked_add(longest.copied().unwrap_or(0))?;
         reach.insert(at, longest);
     }
     let mut at = cursor;
@@ -2440,15 +2567,18 @@ fn compact_sparse_component_path(
     for remaining in (0..count).rev() {
         reach.get(&at)?;
         let (len, next) = if remaining == 0 {
-            (CELL_LEN, at + CELL_LEN)
+            (CELL_LEN, at.checked_add(CELL_LEN)?)
         } else {
             next_cells(at).find(|(_, next)| reach.get(next) >= Some(&remaining))?
         };
         entries.push(FeatureInputComponentPathEntry {
             instance: Some(View::u16_le_at(payload, at)?),
-            type_signature: payload.get(at + 4..at + 16)?.try_into().ok()?,
+            type_signature: slice_at(payload, at, 4, 16)?.try_into().ok()?,
             local_id: (len == CELL_LEN)
-                .then(|| View::u32_le_at(payload, at + 16))
+                .then(|| {
+                    at.checked_add(16)
+                        .and_then(|pos| View::u32_le_at(payload, pos))
+                })
                 .flatten(),
         });
         at = next;
@@ -2485,19 +2615,24 @@ fn compact_body_selection_vector(
     const SCHEMA: &[u8] = &11000u32.to_le_bytes();
     let last = payload.len().checked_sub(16)?;
     for relative in (0..=last).rev() {
-        if payload.get(relative..relative + 4) != Some(SCHEMA)
-            || payload.get(relative + 4..relative + 12) != Some(&[0; 8])
+        if slice_at(payload, relative, 0, 4) != Some(SCHEMA)
+            || slice_at(payload, relative, 4, 12) != Some(&[0; 8])
         {
             continue;
         }
-        let Some(count) =
-            View::u32_le_at(payload, relative + 12).and_then(|count| usize::try_from(count).ok())
+        let Some(count) = relative
+            .checked_add(12)
+            .and_then(|at| View::u32_le_at(payload, at))
+            .and_then(|count| usize::try_from(count).ok())
         else {
+            continue;
+        };
+        let Some(ids_start) = relative.checked_add(16) else {
             continue;
         };
         let Some(ids_end) = count
             .checked_mul(4)
-            .and_then(|byte_len| relative.checked_add(16)?.checked_add(byte_len))
+            .and_then(|byte_len| ids_start.checked_add(byte_len))
         else {
             continue;
         };
@@ -2518,7 +2653,7 @@ fn compact_body_selection_vector(
         {
             continue;
         }
-        let Some(ids) = payload.get(relative + 16..ids_end) else {
+        let Some(ids) = payload.get(ids_start..ids_end) else {
             continue;
         };
         let local_body_ids = read_compact_body_ids(ids);
@@ -2540,23 +2675,26 @@ pub(super) fn read_compact_body_ids(bytes: &[u8]) -> Vec<u32> {
 const COMPACT_CHILD_PREFIX: &[u8] = &[0x2b, 0x80, 0x02, 0, 0, 0, 0, 0, 0, 0];
 
 pub(super) fn compact_general_curve_ref_at(payload: &[u8], offset: usize) -> bool {
-    payload.get(offset + 2..offset + 4) == Some(&[0; 2])
-        && payload.get(offset + 6..offset + 16) == Some(COMPACT_CHILD_PREFIX)
+    slice_at(payload, offset, 2, 4) == Some(&[0; 2])
+        && slice_at(payload, offset, 6, 16) == Some(COMPACT_CHILD_PREFIX)
 }
 
 pub(super) fn compact_profile_general_curve_ref_at(payload: &[u8], offset: usize) -> bool {
-    payload.get(offset..offset + 6) == Some(&[1, 0, 0xdd, 0x94, 0xdf, 0x94])
-        && payload.get(offset + 6..offset + 16) == Some(COMPACT_CHILD_PREFIX)
+    slice_at(payload, offset, 0, 6) == Some(&[1, 0, 0xdd, 0x94, 0xdf, 0x94])
+        && slice_at(payload, offset, 6, 16) == Some(COMPACT_CHILD_PREFIX)
 }
 
 pub(super) fn compact_child_prefix_at(payload: &[u8], prefix: usize) -> bool {
-    payload.get(prefix..prefix + 10) == Some(COMPACT_CHILD_PREFIX)
+    slice_at(payload, prefix, 0, 10) == Some(COMPACT_CHILD_PREFIX)
 }
 
 pub(super) fn component_child_prefix_at(payload: &[u8], prefix: usize) -> bool {
-    let kind = prefix + placement::CHILD_KIND;
-    View::u16_le_at(payload, prefix + placement::CLASS_TOKEN).is_some_and(is_class_token)
-        && payload.get(kind..kind + placement::CHILD_KIND_VALUE.len())
+    const KIND_END: usize = placement::CHILD_KIND + placement::CHILD_KIND_VALUE.len();
+    prefix
+        .checked_add(placement::CLASS_TOKEN)
+        .and_then(|at| View::u16_le_at(payload, at))
+        .is_some_and(is_class_token)
+        && slice_at(payload, prefix, placement::CHILD_KIND, KIND_END)
             == Some(placement::CHILD_KIND_VALUE.as_slice())
 }
 
@@ -2569,7 +2707,7 @@ pub(super) fn declared_general_curve_profile_prefix(
     let name = interval
         .windows(COMPONENT_PROFILE.len())
         .position(|bytes| bytes == COMPONENT_PROFILE)?;
-    let prefix = offset.checked_add(name + COMPONENT_PROFILE.len())?;
+    let prefix = offset.checked_add(name.checked_add(COMPONENT_PROFILE.len())?)?;
     component_child_prefix_at(payload, prefix).then_some(prefix)
 }
 
@@ -2583,12 +2721,21 @@ fn component_source_record_matching(
     accepts: impl Fn(u32) -> bool,
 ) -> Option<(u32, usize)> {
     const HANDLE: &[u8] = &[0xc7, 0xcf, 0xff, 0xff];
-    let id = View::u32_le_at(payload, source + two::FEATURE_ID)?;
-    let stamp = View::u32_le_at(payload, source + two::STAMP)?;
-    let reference = View::u32_le_at(payload, source + two::REFERENCE_WORD)?;
-    let zero_at = |offset: usize| View::u32_le_at(payload, source + offset) == Some(0);
-    let handle_at =
-        |offset: usize| payload.get(source + offset..source + offset + 4) == Some(HANDLE);
+    let id = View::u32_le_at(payload, source.checked_add(two::FEATURE_ID)?)?;
+    let stamp = View::u32_le_at(payload, source.checked_add(two::STAMP)?)?;
+    let reference = View::u32_le_at(payload, source.checked_add(two::REFERENCE_WORD)?)?;
+    let zero_at = |offset: usize| {
+        source
+            .checked_add(offset)
+            .and_then(|at| View::u32_le_at(payload, at))
+            == Some(0)
+    };
+    let handle_at = |offset: usize| {
+        offset
+            .checked_add(4)
+            .and_then(|end| slice_at(payload, source, offset, end))
+            == Some(HANDLE)
+    };
     let header = id != 0
         && stamp != 0
         && zero_at(two::ZERO_AFTER_STAMP_WORD)
@@ -2597,13 +2744,24 @@ fn component_source_record_matching(
         && zero_at(two::ZERO_AFTER_REFERENCE)
         && handle_at(two::FIRST_HANDLE)
         && handle_at(two::SECOND_HANDLE);
-    let two_handles =
-        zero_at(two::HANDLE_END) && View::u32_le_at(payload, source + two::VERSION).is_some();
+    let two_handles = zero_at(two::HANDLE_END)
+        && source
+            .checked_add(two::VERSION)
+            .and_then(|at| View::u32_le_at(payload, at))
+            .is_some();
     let three_handles = handle_at(three::THIRD_HANDLE)
         && zero_at(three::HANDLE_END)
-        && View::u32_le_at(payload, source + three::VERSION).is_some();
+        && source
+            .checked_add(three::VERSION)
+            .and_then(|at| View::u32_le_at(payload, at))
+            .is_some();
     let len = if three_handles { three::LEN } else { two::LEN };
-    (header && (two_handles || three_handles)).then_some((id, source + len))
+    (header && (two_handles || three_handles))
+        .then(|| (id, source.checked_add(len)))
+        .and_then(|pair| {
+            let end = pair.1?;
+            Some((pair.0, end))
+        })
 }
 
 pub(super) fn sweep_section_source_at(payload: &[u8], prefix: usize) -> Option<(u32, bool)> {
@@ -2649,20 +2807,25 @@ pub(super) fn component_profile_placed_record_at(
     payload: &[u8],
     prefix: usize,
 ) -> Option<(u32, usize, usize)> {
+    const SENTINEL_END: usize =
+        sweep_profile::REFERENCE_SENTINEL + sweep_profile::REFERENCE_SENTINEL_VALUE.len();
     if !component_child_prefix_at(payload, prefix) {
         return None;
     }
-    let sentinel = prefix + sweep_profile::REFERENCE_SENTINEL;
-    let placements: &[usize] = if payload
-        .get(sentinel..sentinel + sweep_profile::REFERENCE_SENTINEL_VALUE.len())
-        == Some(sweep_profile::REFERENCE_SENTINEL_VALUE.as_slice())
+    let placements: &[usize] = if slice_at(
+        payload,
+        prefix,
+        sweep_profile::REFERENCE_SENTINEL,
+        SENTINEL_END,
+    ) == Some(sweep_profile::REFERENCE_SENTINEL_VALUE.as_slice())
     {
         &[placement::EXTENDED_SOURCE, placement::LATE_EXTENDED_SOURCE]
     } else {
         &[placement::SHORT_SOURCE, placement::SOURCE]
     };
     sole(placements.iter().filter_map(|&at| {
-        component_source_record_at(payload, prefix + at).map(|(source, end)| (source, end, at))
+        component_source_record_at(payload, prefix.checked_add(at)?)
+            .map(|(source, end)| (source, end, at))
     }))
 }
 
@@ -2710,39 +2873,41 @@ pub(super) fn component_reference_curve_path_at(
         return None;
     };
     let parse = |count: usize| -> Option<(Vec<FeatureInputComponentPathEntry>, usize)> {
-        let mut cursor = marker + 18;
-        let signature = payload
-            .get(cursor + 4..cursor + 16)
-            .and_then(|bytes| <[u8; 12]>::try_from(bytes).ok());
+        let mut cursor = marker.checked_add(18)?;
+        let signature =
+            slice_at(payload, cursor, 4, 16).and_then(|bytes| <[u8; 12]>::try_from(bytes).ok());
         let signature = signature?;
         let mut components = Vec::new();
         for index in 0..count {
-            if payload.get(cursor + 4..cursor + 16) != Some(signature.as_slice()) {
+            if slice_at(payload, cursor, 4, 16) != Some(signature.as_slice()) {
                 return None;
             }
             let entry = (|| {
                 Some(FeatureInputComponentPathEntry {
                     instance: Some(View::u16_le_at(payload, cursor)?),
                     type_signature: signature.into(),
-                    local_id: Some(View::u32_le_at(payload, cursor + 16)?),
+                    local_id: Some(View::u32_le_at(payload, cursor.checked_add(16)?)?),
                 })
             })();
             let entry = entry?;
             components.push(entry);
-            cursor += 20;
-            if index + 1 != count {
+            cursor = cursor.checked_add(20)?;
+            if index.checked_add(1) != Some(count) {
                 let gap_valid = |gap: usize| {
-                    payload.get(cursor + gap + 4..cursor + gap + 16) == Some(signature.as_slice())
+                    let Some(next) = cursor.checked_add(gap) else {
+                        return false;
+                    };
+                    slice_at(payload, next, 4, 16) == Some(signature.as_slice())
                         && (gap == 0
-                            || (payload.get(cursor..cursor + 2) != Some(&[0, 0])
-                                && payload.get(cursor + 2..cursor + 6) == Some(&[0; 4])))
+                            || (slice_at(payload, cursor, 0, 2) != Some(&[0, 0])
+                                && slice_at(payload, cursor, 2, 6) == Some(&[0; 4])))
                 };
                 let gap = match (gap_valid(0), gap_valid(6)) {
                     (true, false) => 0,
                     (false, true) => 6,
                     _ => return None,
                 };
-                cursor += gap;
+                cursor = cursor.checked_add(gap)?;
             }
         }
         Some((components, cursor))
@@ -2753,8 +2918,8 @@ pub(super) fn component_reference_curve_path_at(
     if count <= 1 {
         return None;
     }
-    let (components, end) = parse(count - 1)?;
-    (payload.get(end..end + 12) == Some(&[0, 0, 0, 0, 0, 0, 0, 0, 0xf8, 0x2a, 0, 0]))
+    let (components, end) = parse(count.checked_sub(1)?)?;
+    (slice_at(payload, end, 0, 12) == Some(&[0, 0, 0, 0, 0, 0, 0, 0, 0xf8, 0x2a, 0, 0]))
         .then_some(components)
 }
 
@@ -2859,17 +3024,17 @@ pub(super) fn marker_local_links(payload: &[u8], offset: usize) -> Option<([u16;
     {
         return None;
     }
-    if payload.get(offset + 70..offset + 72)? != [0, 0]
-        || payload.get(offset + 72..offset + 80)? != (-1.0f64).to_le_bytes()
+    if slice_at(payload, offset, 70, 72)? != [0, 0]
+        || slice_at(payload, offset, 72, 80)? != (-1.0f64).to_le_bytes()
     {
         return None;
     }
     Some((
         [
-            View::u16_le_at(payload, offset + 64)?,
-            View::u16_le_at(payload, offset + 66)?,
+            View::u16_le_at(payload, offset.checked_add(64)?)?,
+            View::u16_le_at(payload, offset.checked_add(66)?)?,
         ],
-        View::u16_le_at(payload, offset + 68)?,
+        View::u16_le_at(payload, offset.checked_add(68)?)?,
     ))
 }
 
@@ -2893,15 +3058,15 @@ pub(super) fn coordinate_marker_local_links(
         }
         let mut links = [0; 2];
         let mut selector = None;
-        for index in 0..=2 {
-            let start = offset.checked_add(86 + index * 12)?;
-            if payload.get(start..start + 6)? == [0, 0, 0xfe, 0xff, 0xff, 0xff] {
+        for index in 0_usize..=2 {
+            let start = offset.checked_add(86_usize.checked_add(index.checked_mul(12)?)?)?;
+            if slice_at(payload, start, 0, 6)? == [0, 0, 0xfe, 0xff, 0xff, 0xff] {
                 return (index != 0).then_some((links, index, selector?));
             }
             if index == 2 {
                 return None;
             }
-            let cell = payload.get(start..start + 12)?;
+            let cell = slice_at(payload, start, 0, 12)?;
             let tag = View::u16_le_at(cell, 0)?;
             let kind = operand_kind([cell[0], cell[1]])?;
             if !operand_accepts_marker(kind, SketchInputKind::LineOrCircle)
@@ -2928,7 +3093,7 @@ fn counted_legacy_profile_line_layout(payload: &[u8], offset: usize) -> bool {
             CurveHead::at(payload, offset),
             Some(CurveHead(0, Locus::Profile, 1, _, 0x04))
         )
-        && payload.get(offset + 84..offset + 86) == Some(&2u16.to_le_bytes())
+        && slice_at(payload, offset, 84, 86) == Some(&2u16.to_le_bytes())
 }
 
 #[cfg(test)]

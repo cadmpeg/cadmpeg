@@ -2,6 +2,8 @@
 //! The CAD design schemas (spec §19): the forms that the writer and the
 //! reader share.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod record;
 pub(crate) mod sketch;
 pub(crate) mod table;
@@ -243,6 +245,10 @@ pub(crate) fn exponents(record: &Value) -> Option<[i32; 4]> {
 /// `exponents`, where a layer unit is `length` millimetres.
 pub(crate) fn factor(exponents: Option<[i32; 4]>, length: f64) -> f64 {
     exponents.map_or(1.0, |[lengths, _, angles, _]| {
-        length.powi(lengths) * (std::f64::consts::PI / 180.0).powi(angles)
+        length.powi(lengths)
+            * cadmpeg_ir::design::units::UnitSymbol::Deg
+                .canonical()
+                .0
+                .powi(angles)
     })
 }

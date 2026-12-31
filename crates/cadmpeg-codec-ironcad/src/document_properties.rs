@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The OLE property-set streams of a scene (§1.4).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_container::compound::CompoundSnapshot;
@@ -8,11 +10,15 @@ use cadmpeg_container::property_set::frame::{
     Dictionary, NamePadding, PropertyEntry, PropertySetStream, Section,
 };
 use cadmpeg_container::property_set::value::{
-    StoredText, Value, ValueHeader, CODE_PAGE_UTF16, VT_FILETIME, VT_I2, VT_LPWSTR, VT_UI4,
+    StoredText, Value, ValueHeader, CODE_PAGE_UTF16, CODE_PAGE_WIN1252, VT_FILETIME, VT_I2, VT_I4,
+    VT_LPSTR, VT_LPWSTR, VT_UI4,
 };
 use cadmpeg_container::property_set::{
-    Fault, DOCUMENT_SUMMARY_INFORMATION as DOCUMENT_SUMMARY, PID_CODE_PAGE, PID_DICTIONARY,
-    PID_LOCALE, SUMMARY_INFORMATION as SUMMARY, USER_DEFINED_PROPERTIES as USER_DEFINED,
+    is_user_pid, Fault, DOCUMENT_SUMMARY_INFORMATION as DOCUMENT_SUMMARY, PID_APP_NAME, PID_AUTHOR,
+    PID_CATEGORY, PID_CODE_PAGE, PID_COMMENTS, PID_COMPANY, PID_CREATE_TIME, PID_DICTIONARY,
+    PID_KEYWORDS, PID_LAST_AUTHOR, PID_LAST_SAVE_TIME, PID_LOCALE, PID_MANAGER,
+    PID_REVISION_NUMBER, PID_SUBJECT, PID_TEMPLATE, PID_TITLE, SUMMARY_INFORMATION as SUMMARY,
+    USER_DEFINED_PROPERTIES as USER_DEFINED,
 };
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::{attribute_text_checked, stored_guid_text, NonBlankString};
@@ -26,26 +32,6 @@ use crate::loss::IronCadLossCode;
 pub(crate) const SUMMARY_INFORMATION: &str = "\u{5}SummaryInformation";
 
 pub(crate) const DOCUMENT_SUMMARY_INFORMATION: &str = "\u{5}DocumentSummaryInformation";
-
-const PID_TITLE: u32 = 2;
-const PID_SUBJECT: u32 = 3;
-const PID_AUTHOR: u32 = 4;
-const PID_KEYWORDS: u32 = 5;
-const PID_COMMENTS: u32 = 6;
-const PID_TEMPLATE: u32 = 7;
-const PID_LAST_AUTHOR: u32 = 8;
-const PID_REVISION_NUMBER: u32 = 9;
-const PID_CREATE_TIME: u32 = 12;
-const PID_LAST_SAVE_TIME: u32 = 13;
-const PID_APP_NAME: u32 = 18;
-
-const PID_CATEGORY: u32 = 2;
-const PID_MANAGER: u32 = 14;
-const PID_COMPANY: u32 = 15;
-
-const VT_I4: u16 = 0x0003;
-const VT_LPSTR: u16 = 0x001e;
-const CODE_PAGE_WIN1252: u16 = 1252;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Profile {
@@ -95,8 +81,8 @@ impl Properties {
     fn skip(&mut self, clause: impl FnOnce() -> String) {
         if self.unread.len() < UNREAD_NOTES {
             self.unread.push(clause());
-        } else {
-            self.unread_more += 1;
+        } else if let Some(next) = self.unread_more.checked_add(1) {
+            self.unread_more = next;
         }
     }
 }
@@ -254,7 +240,7 @@ fn read_profile(
 fn entries(section: &Section<'_>) -> (Vec<PropertyEntry>, usize) {
     let mut stored: Vec<PropertyEntry> = Vec::with_capacity(section.property_count());
     let mut seen = BTreeMap::new();
-    let mut repeated = 0;
+    let mut repeated = 0_usize;
     for entry in section.properties() {
         match seen.get(&entry.id) {
             None => {
@@ -262,7 +248,9 @@ fn entries(section: &Section<'_>) -> (Vec<PropertyEntry>, usize) {
                 stored.push(entry);
             }
             Some(&index) => {
-                repeated += 1;
+                if let Some(next) = repeated.checked_add(1) {
+                    repeated = next;
+                }
                 if let Some(kept) = stored.get_mut(index) {
                     if kind(section, kept.offset).is_err() && kind(section, entry.offset).is_ok() {
                         kept.offset = entry.offset;
@@ -455,6 +443,9 @@ fn section_properties(
             }
             continue;
         }
+        if !is_user_pid(id) {
+            continue;
+        }
         let name = names.get(&id);
         let listed = match profile {
             Profile::Scene => {
@@ -532,14 +523,16 @@ fn shown(name: &str) -> String {
 }
 
 fn capped(name: &str, mut notes: Vec<LossNote>, more: usize) -> Vec<LossNote> {
-    let beyond = notes.len().max(UNREAD_NOTES) - UNREAD_NOTES;
+    let beyond = notes.get(UNREAD_NOTES..).map_or(0, <[LossNote]>::len);
     notes.truncate(UNREAD_NOTES);
-    let more = more + beyond;
-    if more > 0 {
-        notes.push(IronCadLossCode::PropertyUnread.note(format!(
-            "stream `{name}`: parts not read beyond these notes: {more}"
-        )));
-    }
+    let count = match more.checked_add(beyond) {
+        Some(0) => return notes,
+        Some(total) => total.to_string(),
+        None => "overflow".to_owned(),
+    };
+    notes.push(IronCadLossCode::PropertyUnread.note(format!(
+        "stream `{name}`: parts not read beyond these notes: {count}"
+    )));
     notes
 }
 

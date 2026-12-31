@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed SW Objects document metadata.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub(crate) mod configuration_manager;
 pub(crate) mod configuration_properties;
@@ -22,7 +23,7 @@ use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::AttributeId;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{DecodeParts as _, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::Exactness;
 
 use crate::layout::{
@@ -70,6 +71,7 @@ pub(crate) fn attributes(
         if properties.is_none() || !is_saved_property_owner(section) {
             scan_units_xml(ctx, section, &mut out, annotations, losses)?;
         }
+        saved_properties::append_summary(ctx, section, &mut out, annotations, losses)?;
     }
     if let Some(properties) = properties {
         let saved = properties.read(ctx, scan)?;
@@ -183,20 +185,15 @@ fn give_up_carrier(
     error: CodecError,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<(), CodecError> {
-    let stream = owner.source_stream();
-    let part = Part::at(
-        "sldprt",
-        PROPERTY_CARRIER_PART,
-        0,
-        owner.stored_payload(),
-        [ArenaClass::Model],
-    )
-    .named(stream.as_str())
-    .in_stream(stream.clone())
-    .digest_only();
     let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
-    given_up.push(ctx.give_up_part(part, cause, error)?);
-    Ok(())
+    owner.give_up_digest_part(
+        ctx,
+        PROPERTY_CARRIER_PART,
+        ArenaClass::Model,
+        cause,
+        error,
+        given_up,
+    )
 }
 
 fn canonical_decimal(text: &str) -> Option<u32> {
@@ -251,7 +248,11 @@ pub(crate) fn transformed_enclosure(payload: &[u8], token: usize) -> Option<[f64
     }
     let body = token.checked_add(b"moTransRefPlaneData_c".len())?;
     payload.get(body..body.checked_add(trans_plane::LEN)?)?;
-    if payload.get(body + trans_plane::EXTENT_PRESENT) != Some(&1) {
+    if body
+        .checked_add(trans_plane::EXTENT_PRESENT)
+        .and_then(|at| payload.get(at))
+        != Some(&1)
+    {
         return None;
     }
     let start = body.checked_add(trans_plane::LEN)?;
@@ -261,8 +262,14 @@ pub(crate) fn transformed_enclosure(payload: &[u8], token: usize) -> Option<[f64
 }
 
 pub(crate) fn valid_transformed_enclosure(values: &[f64; 10]) -> bool {
-    values[9] >= 0.0
-        && (0..3).all(|axis| values[axis + 6] <= values[axis] && values[axis] <= values[axis + 3])
+    let [x, y, z, x_max, y_max, z_max, x_min, y_min, z_min, radius] = *values;
+    radius >= 0.0
+        && x_min <= x
+        && x <= x_max
+        && y_min <= y
+        && y <= y_max
+        && z_min <= z
+        && z <= z_max
 }
 
 fn scan_units_xml(
@@ -328,14 +335,20 @@ fn scan_vectors(
         all_lengths,
     } = *scan;
     let payload = section.payload();
-    let finder = memchr::memmem::Finder::new(token);
-    let mut cursor = 0;
-    while let Some(rel) = finder.find(&payload[cursor..]) {
-        let offset = cursor + rel;
-        cursor = offset + 1;
-        let start = offset + token.len() + skip;
+    for offset in crate::word::matching_offsets(payload, token, 0..payload.len(), |_| true) {
+        let Some(start) = offset
+            .checked_add(token.len())
+            .and_then(|end| end.checked_add(skip))
+        else {
+            continue;
+        };
         let Some(values) = (0..count)
-            .map(|index| View::f64_le_at(payload, start + index * 8))
+            .map(|index| {
+                index
+                    .checked_mul(8)
+                    .and_then(|byte_offset| start.checked_add(byte_offset))
+                    .and_then(|at| View::f64_le_at(payload, at))
+            })
             .collect::<Option<Vec<_>>>()
         else {
             continue;

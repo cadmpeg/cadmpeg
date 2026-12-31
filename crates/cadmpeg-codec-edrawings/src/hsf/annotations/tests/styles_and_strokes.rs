@@ -8,6 +8,7 @@ use super::{
 use crate::dialect::Grammar;
 use crate::hsf::structure::Structure;
 use crate::hsf::tree::{ClaimedSide, SegmentTree};
+use crate::loss::EdrawingsLossCode;
 use crate::test_support::hsf::Stream;
 use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -339,4 +340,64 @@ fn dim_annot_marker_transforms_and_refuses_bad_scopes() {
     assert_eq!(tree.annotation_object_count(&claimed.objects), 3);
     let report = validate_neutral(&ir).unwrap();
     assert!(report.is_ok(), "{:#?}", report.findings);
+}
+
+#[test]
+fn resolves_layername_on_annotation_layers_and_charges_narrow_encoding() {
+    let mut s = Stream::new();
+    let narrow = b"layername=Caf\xe9";
+    let mut narrow_rec = vec![b'U'];
+    narrow_rec.extend_from_slice(&u16::try_from(narrow.len()).unwrap().to_le_bytes());
+    narrow_rec.extend_from_slice(narrow);
+    s.header(0)
+        .open("dim_annot")
+        .open("dim1")
+        .user_option("annot_view_id=200,entitytype=0:,annotdimcategory=2:,n=0 0 1")
+        .open("layer77")
+        .wide_user_option("layername=`ANNOT_DIM`")
+        .open("sub0")
+        .close()
+        .slot()
+        .close()
+        .open("layer88")
+        .raw(&narrow_rec)
+        .open("sub1")
+        .close()
+        .slot()
+        .close()
+        .close()
+        .close()
+        .separator();
+    side_line(&mut s, 0, [0.0, 0.0, 0.0], [0.01, 0.0, 0.0]);
+    side_line(&mut s, 1, [0.0, 0.01, 0.0], [0.02, 0.01, 0.0]);
+    s.separator().trailer_and_end();
+
+    let bytes = s.into_bytes();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
+    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
+    let mut ir = CadIr::empty();
+    let mut root = ProductDefinition::root(crate::ids::definition(0), ExternalDocument::default());
+    root.kind = Some(ProductDefinitionKind::Part);
+    ir.model.product_definitions.push(root);
+    let mut claimed = ClaimedSide::default();
+    let mut losses = Vec::new();
+    super::super::apply(&ctx, &tree, &structure, &mut ir, &mut claimed, &mut losses).unwrap();
+    ir.finalize();
+
+    let mut names: Vec<&str> = ir
+        .model
+        .presentation_layers
+        .iter()
+        .map(|l| l.name.as_str())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, vec!["ANNOT_DIM", "Caf\u{00e9}"]);
+    let enc_loss = losses
+        .iter()
+        .find(|l| l.code == EdrawingsLossCode::PropertyEncodingAssumed.kind())
+        .expect("expected assumed encoding loss for narrow layername");
+    assert!(enc_loss.message.starts_with("1 "), "{}", enc_loss.message);
 }

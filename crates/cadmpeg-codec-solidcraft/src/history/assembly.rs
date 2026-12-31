@@ -19,6 +19,8 @@
 //! on the first placement of that component. A
 //! grounded occurrence is grounded in the design scope.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -315,7 +317,7 @@ fn relation(record: &Value) -> Option<Relation> {
     })
 }
 
-fn bounds<Q: PartialOrd>(
+fn bounds<Q: Copy + PartialOrd>(
     range: &Value,
     zero: f64,
     value: impl Fn(f64) -> Option<Q>,
@@ -453,20 +455,27 @@ impl Assembly<'_, '_> {
             .filter(|paths| !paths.is_null())
         {
             None => Vec::new(),
-            Some(Value::Array(paths)) => paths
-                .iter()
-                .filter_map(|path| {
-                    let parsed = path
+            Some(Value::Array(paths)) => {
+                let mut parsed_paths = Vec::new();
+                for path in paths {
+                    match path
                         .as_array()
-                        .and_then(|steps| steps.iter().map(Value::as_u64).collect());
-                    if parsed.is_none() {
-                        lost_paths += 1;
+                        .and_then(|steps| steps.iter().map(Value::as_u64).collect())
+                    {
+                        Some(parsed) => parsed_paths.push(parsed),
+                        None => {
+                            lost_paths = lost_paths.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed("solidcraft lost path count overflow")
+                            })?;
+                        }
                     }
-                    parsed
-                })
-                .collect(),
+                }
+                parsed_paths
+            }
             Some(_) => {
-                lost_paths += 1;
+                lost_paths = lost_paths
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("solidcraft lost path count overflow"))?;
                 Vec::new()
             }
         };
@@ -483,7 +492,9 @@ impl Assembly<'_, '_> {
         let mut unread = 0_usize;
         for occurrence in occurrences {
             let Some(occurrence_id) = occurrence.get("id").and_then(Value::as_u64) else {
-                nameless += 1;
+                nameless = nameless.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("solidcraft nameless occurrence count overflow")
+                })?;
                 continue;
             };
             let parent = occurrence
@@ -501,11 +512,15 @@ impl Assembly<'_, '_> {
                         .contains(&parent)
                 });
             let Some(target) = target else {
-                unplaced += 1;
+                unplaced = unplaced.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("solidcraft unplaced occurrence count overflow")
+                })?;
                 continue;
             };
             if placed.contains_key(&occurrence_id) {
-                repeated += 1;
+                repeated = repeated.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("solidcraft repeated occurrence count overflow")
+                })?;
                 continue;
             }
             placed.insert(
@@ -515,7 +530,9 @@ impl Assembly<'_, '_> {
             let id = make::occurrence_id(&occurrence_id.to_string());
             let transform = occurrence.get("transform").and_then(matrix_transform);
             if transform.is_none() {
-                unread += 1;
+                unread = unread.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("solidcraft unread occurrence count overflow")
+                })?;
             }
             self.ir.model.occurrences.push(Occurrence {
                 name: occurrence
@@ -531,10 +548,15 @@ impl Assembly<'_, '_> {
             let steps: Option<Vec<_>> = path.iter().map(|step| placed.get(step)).collect();
             let Some((&&(root, ..), inner)) = steps
                 .as_deref()
-                .filter(|steps| steps.windows(2).all(|pair| pair[0].2 == pair[1].1))
+                .filter(|steps| {
+                    steps.first().is_some_and(|first| first.1 == 0)
+                        && steps.windows(2).all(|pair| pair[0].2 == pair[1].1)
+                })
                 .and_then(<[_]>::split_first)
             else {
-                lost_paths += 1;
+                lost_paths = lost_paths
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("solidcraft lost path count overflow"))?;
                 continue;
             };
             let root = &mut self.ir.model.occurrences[root];
@@ -561,7 +583,8 @@ impl Assembly<'_, '_> {
                 definition.occurrences.clone_from(ids);
             }
         }
-        outcome.unread_occurrences = nameless + unplaced + repeated + unread + lost_paths > 0;
+        outcome.unread_occurrences =
+            nameless > 0 || unplaced > 0 || repeated > 0 || unread > 0 || lost_paths > 0;
         if lost_paths > 0 {
             outcome
                 .losses
@@ -665,7 +688,9 @@ impl Assembly<'_, '_> {
         let mut stated = BTreeMap::new();
         for joint in joints {
             let Some(joint_id) = joint.get("id").and_then(Value::as_u64) else {
-                unresolved += 1;
+                unresolved = unresolved.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("solidcraft unresolved joint count overflow")
+                })?;
                 continue;
             };
             let connectors = ["a", "b"].map(|side| joint.get(side).and_then(operand));
@@ -674,7 +699,9 @@ impl Assembly<'_, '_> {
             let (Some(relation), [Some((a, a_repeated)), Some((b, b_repeated))]) =
                 (relation, connectors)
             else {
-                unresolved += 1;
+                unresolved = unresolved.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("solidcraft unresolved joint count overflow")
+                })?;
                 if unnamed {
                     unnamed_kind.insert(
                         joint
@@ -686,9 +713,17 @@ impl Assembly<'_, '_> {
                 }
                 continue;
             };
-            copies_assumed += usize::from(a_repeated || b_repeated);
-            limits_unread += usize::from(relation.limits_unread);
-            limits_reordered += usize::from(relation.limits_inverted);
+            copies_assumed = copies_assumed
+                .checked_add(usize::from(a_repeated || b_repeated))
+                .ok_or_else(|| CodecError::malformed("solidcraft copies assumed count overflow"))?;
+            limits_unread = limits_unread
+                .checked_add(usize::from(relation.limits_unread))
+                .ok_or_else(|| CodecError::malformed("solidcraft limits unread count overflow"))?;
+            limits_reordered = limits_reordered
+                .checked_add(usize::from(relation.limits_inverted))
+                .ok_or_else(|| {
+                    CodecError::malformed("solidcraft limits reordered count overflow")
+                })?;
             let both_datum = joint.get("a").is_some_and(is_datum_snap)
                 && joint.get("b").is_some_and(is_datum_snap);
             let flip = joint.get("flip").and_then(Value::as_bool) == Some(true);
@@ -810,7 +845,7 @@ impl Assembly<'_, '_> {
             })
             .map(|(name, _)| name.as_str())
             .collect();
-        outcome.unread_joints = limits_unread + unresolved + undecoded.len() > 0;
+        outcome.unread_joints = limits_unread > 0 || unresolved > 0 || !undecoded.is_empty();
         if !undecoded.is_empty() {
             outcome
                 .losses

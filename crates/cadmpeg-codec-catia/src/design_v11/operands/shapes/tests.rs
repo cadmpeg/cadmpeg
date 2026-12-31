@@ -218,6 +218,45 @@ fn a_trim_keeps_the_side_of_each_element() {
 }
 
 #[test]
+fn a_trim_with_a_missing_element_states_no_side() {
+    let sides = |user: NamedEntity| {
+        let result = after_surfaces(
+            user.property("OrientationPrevious", Property::Integers(vec![0]))
+                .property("OrientationNext", Property::Integers(vec![1, 1])),
+            Vec::new(),
+        );
+        operation(result.ir(), USER)["mode"]["kept"]["value"]["side"].clone()
+    };
+    let trim = |trimmed: &'static [u8]| feature("GSMTrim").list("Trimmed", trimmed);
+    assert!(!sides(trim(&[SURFACE, OTHER])).is_null());
+    assert!(sides(trim(&[SURFACE, 40, OTHER])).is_null());
+    assert!(sides(
+        trim(&[40, 41])
+            .one("Element1", SURFACE)
+            .one("Element2", OTHER)
+    )
+    .is_null());
+}
+
+#[test]
+fn a_profile_sweep_with_a_missing_first_guide_does_not_take_the_second_as_its_path() {
+    let path = |guides: &'static [u8]| {
+        let result = after_surfaces(
+            feature("GSMSweep").one("TypeObject", 30),
+            vec![
+                NamedEntity::new(30, "GSMSweepUnspec").one("PositioningInputs", 31),
+                NamedEntity::new(31, "GSMSweepUnspecPosInputs")
+                    .list("Guide", guides)
+                    .one("Profile", SURFACE),
+            ],
+        );
+        operation(result.ir(), USER)["path"].clone()
+    };
+    assert!(!path(&[OTHER]).is_null());
+    assert!(path(&[40, OTHER]).is_null());
+}
+
+#[test]
 fn an_extract_of_a_complement_keeps_its_fields_as_options() {
     let result = after_surfaces(
         feature("GSMExtract")
@@ -434,6 +473,35 @@ fn a_user_feature_states_its_inputs_and_its_parameters() {
     assert_eq!(parameters[0]["role"], "Depth");
     assert!(instance["members"].as_array().unwrap().is_empty());
     assert_eq!(losses(&result), [false, true, false]);
+}
+
+#[test]
+fn an_option_list_with_a_missing_record_is_reported() {
+    let trim = |support: &'static [u8]| {
+        let result = after_surfaces(
+            feature("GSMTrim")
+                .list("Trimmed", &[SURFACE, OTHER])
+                .list("Support", support),
+            Vec::new(),
+        );
+        has_loss(&result, CatiaLossCode::DesignOperandsUnread, "")
+    };
+    assert!(!trim(&[SURFACE]));
+    assert!(trim(&[40, SURFACE]));
+}
+
+#[test]
+fn a_user_parameter_after_a_missing_one_keeps_its_role() {
+    let result = after_surfaces(
+        feature("UdfFeature")
+            .list("UdfParameters", &[40, 32])
+            .property("UdfParamRoles", Property::Texts(vec!["`Width`", "`Depth`"]))
+            .property("UdfType", Property::Text("Pocketed")),
+        vec![length(32, "Depth", 4.0)],
+    );
+    let parameters = operation(result.ir(), USER)["parameters"].clone();
+    assert_eq!(parameters.as_array().unwrap().len(), 1, "{parameters}");
+    assert_eq!(parameters[0]["role"], "Depth");
 }
 
 #[test]
@@ -740,6 +808,66 @@ fn a_translation_along_world_components_has_no_assumed_sense() {
 }
 
 #[test]
+fn a_translation_along_a_settled_axis_system_axis_has_no_assumed_sense() {
+    const SYSTEM: u8 = 40;
+    let translate_along = |with_coords: bool, with_ref_axis_system: bool| {
+        let mut system = NamedEntity::new(SYSTEM, "AxisSystem");
+        let mut extra = vec![
+            length(31, "Length", 25.0),
+            NamedEntity::new(30, "GSMDirection")
+                .property("DirType", Property::Integer(0))
+                .one("ElementDir", 32),
+            NamedEntity::new(32, "FeatureREDGE").one("Label", 33),
+            NamedEntity::new(33, "BrpIRedge").list("_Supports", &[34, 35]),
+            NamedEntity::new(34, "BrpRsur").one("_Support", 36),
+            NamedEntity::new(35, "BrpRsur").one("_Support", 37),
+            NamedEntity::new(36, "ShortBrpLocation")
+                .list("_SpecList", &[SYSTEM])
+                .property("_Label", Property::Octets(b"2(E,1)".to_vec()))
+                .property("_SpecList", Property::NoFields),
+            NamedEntity::new(37, "ShortBrpLocation")
+                .list("_SpecList", &[SYSTEM])
+                .property("_Label", Property::Octets(b"2(E,3)".to_vec()))
+                .property("_SpecList", Property::NoFields),
+        ];
+        if with_coords {
+            let coords: [f64; 12] = [
+                0.0, 0.0, 0.0, // origin
+                1.0, 0.0, 0.0, // x
+                0.0, 1.0, 0.0, // y
+                0.0, 0.0, 1.0, // z
+            ];
+            let mut ids = Vec::new();
+            for (idx, val) in coords.iter().enumerate() {
+                let id = 50_u8.checked_add(u8::try_from(idx).unwrap()).unwrap();
+                ids.push(id);
+                extra.push(number(id, "Coord", *val));
+            }
+            system = system.list("_Coord", &ids);
+        }
+        if with_ref_axis_system {
+            system = system.one("RefAxisSystem", 65);
+            extra.push(NamedEntity::new(65, "AxisSystem"));
+        }
+        let mut records = vec![
+            NamedEntity::new(SURFACE, "GSMFill"),
+            NamedEntity::new(OTHER, "GSMFill"),
+            system,
+            feature("GSMTranslate")
+                .one("ToTransfor", SURFACE)
+                .one("Direction", 30)
+                .one("Distance", 31)
+                .property("Type", Property::Integer(0)),
+        ];
+        records.extend(extra);
+        admit(&named_part(&[SURFACE, OTHER, SYSTEM, USER], records))
+    };
+    assert_eq!(losses(&translate_along(true, false)), [false, false, false]);
+    assert_eq!(losses(&translate_along(false, false)), [false, false, true]);
+    assert_eq!(losses(&translate_along(true, true)), [false, false, true]);
+}
+
+#[test]
 fn a_loft_with_a_missing_section_record_keeps_no_shape() {
     let result = after_surfaces(
         feature("GSMLoft").list("Sections", &[SURFACE, 40, OTHER]),
@@ -768,6 +896,35 @@ fn a_line_sweep_with_a_missing_first_length_keeps_the_second_in_place() {
     assert_eq!(lengths.len(), 2, "{op}");
     assert!(lengths[0].is_null(), "{op}");
     assert!(!lengths[1].is_null(), "{op}");
+}
+
+#[test]
+fn a_listed_entity_without_a_record_is_reported() {
+    let result = after_surfaces(
+        feature("GSMAssemble").list("Elements", &[SURFACE, 40, OTHER]),
+        Vec::new(),
+    );
+    assert!(
+        has_loss(&result, CatiaLossCode::DesignOperandsUnread, ""),
+        "{:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn a_line_sweep_with_a_missing_first_guide_does_not_move_the_second_to_its_place() {
+    let line = |guides: &'static [u8]| {
+        let result = after_surfaces(
+            feature("GSMSweep").one("TypeObject", 30),
+            vec![NamedEntity::new(30, "GSMSweepSegment")
+                .list("GuideCrv", guides)
+                .property("Mode", Property::Integer(4))
+                .one("GuideSurf", SURFACE)],
+        );
+        operation(result.ir(), USER)["section"]["value"]["mode"].clone()
+    };
+    assert!(!line(&[OTHER]).is_null());
+    assert!(line(&[40, OTHER]).is_null());
 }
 
 #[test]
@@ -923,6 +1080,26 @@ fn a_circle_sweep_with_an_unknown_mode_keeps_it_as_an_option() {
     let op = operation(result.ir(), USER);
     assert_eq!(
         op["native_options"]["catia:Mode"]["value"]["value"], 9,
+        "{op}"
+    );
+}
+
+#[test]
+fn a_loft_with_i32_min_section_orientation_does_not_panic() {
+    let result = after_surfaces(
+        feature("GSMLoft")
+            .list("Sections", &[SURFACE, OTHER])
+            .property(
+                "SectionOrientations",
+                Property::SignedIntegers(vec![i32::MIN, 1]),
+            ),
+        Vec::new(),
+    );
+    let op = operation(result.ir(), USER);
+    let sections = op["sections"].as_array().expect("loft sections");
+    assert_eq!(sections.len(), 2, "{op}");
+    assert!(
+        sections.iter().all(|section| section.get("flip").is_none()),
         "{op}"
     );
 }

@@ -2,6 +2,8 @@
 //! `SolveSpace` `.slvs` plain-text header detection, bounded record parsing,
 //! and container summary construction.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
@@ -17,6 +19,8 @@ use crate::loss::SlvsLossCode;
 
 /// Binary magic prefix followed by the ASCII revision tag in `.slvs` files.
 pub(crate) const MAGIC_REVA: &[u8] = b"\xb1\xb2\xb3SolveSpaceREVa";
+const HEADER_LEN_CRLF: usize = MAGIC_REVA.len() + 2;
+const HEADER_LEN_LF: usize = MAGIC_REVA.len() + 1;
 
 /// Maximum non-header lines scanned from a single `.slvs` document.
 // resource-cap: MAX_LINES = 2
@@ -48,8 +52,23 @@ pub(crate) const ENTITY_CIRCLE: u32 = 13_000;
 /// Entity type code observed for circular-arc entities.
 pub(crate) const ENTITY_ARC: u32 = 14_000;
 
+/// Group type code observed for references or 3D sketch groups.
+pub(crate) const GROUP_SKETCH_3D: u32 = 5_000;
+/// Group type code observed for sketch-in-plane groups.
+pub(crate) const GROUP_SKETCH_IN_PLANE: u32 = 5_001;
+/// Group type code observed for extrude groups.
+pub(crate) const GROUP_EXTRUDE: u32 = 5_100;
+/// Group type code observed for lathe/revolve groups.
+pub(crate) const GROUP_LATHE: u32 = 5_101;
+/// Group type code documented for rotate step/repeat groups.
+pub(crate) const GROUP_ROTATE: u32 = 5_200;
+/// Group type code documented for translate step/repeat groups.
+pub(crate) const GROUP_TRANSLATE: u32 = 5_201;
 /// Group type code observed for linked external `.slvs` file groups.
 pub(crate) const GROUP_LINKED: u32 = 5_300;
+
+/// Constraint type code observed in fixtures for point-to-point distance.
+pub(crate) const CONSTRAINT_PT_PT_DISTANCE: u32 = 30;
 
 /// One parsed `Group` record (`AddGroup`).
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -57,6 +76,7 @@ pub(crate) struct GroupRecord {
     pub(crate) handle: Option<u32>,
     pub(crate) group_type: Option<u32>,
     pub(crate) subtype: Option<u32>,
+    pub(crate) mesh_combine: Option<u32>,
     pub(crate) name: Option<String>,
     pub(crate) order: Option<i64>,
     pub(crate) active_workplane: Option<u32>,
@@ -91,6 +111,7 @@ pub(crate) struct RequestRecord {
 pub(crate) struct EntityRecord {
     pub(crate) handle: Option<u32>,
     pub(crate) entity_type: Option<u32>,
+    pub(crate) group: Option<u32>,
     pub(crate) construction: bool,
     pub(crate) act_visible: Option<bool>,
     pub(crate) workplane: Option<u32>,
@@ -128,10 +149,29 @@ pub(crate) struct StyleRecord {
     pub(crate) color: Option<u32>,
     pub(crate) visible: Option<bool>,
     pub(crate) exportable: Option<bool>,
+    pub(crate) has_unmapped_fields: bool,
+}
+
+/// One parsed `SCtrl` rational control-point row inside a `Surface` record.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SurfaceCtrlPoint {
+    pub(crate) i: u32,
+    pub(crate) j: u32,
+    pub(crate) pos: [f64; 3],
+    pub(crate) weight: f64,
+}
+
+/// One parsed `TrimBy` loop-segment row inside a `Surface` record.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SurfaceTrim {
+    pub(crate) curve_handle: u32,
+    pub(crate) backwards: bool,
+    pub(crate) start: [f64; 3],
+    pub(crate) finish: [f64; 3],
 }
 
 /// One parsed cached `Surface` block (`AddSurface`).
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct SurfaceRecord {
     pub(crate) handle: Option<u32>,
     pub(crate) color: Option<u32>,
@@ -140,10 +180,28 @@ pub(crate) struct SurfaceRecord {
     pub(crate) deg_n: Option<u32>,
     pub(crate) ctrl_count: usize,
     pub(crate) trim_count: usize,
+    pub(crate) ctrls: Vec<SurfaceCtrlPoint>,
+    pub(crate) trims: Vec<SurfaceTrim>,
+    pub(crate) malformed_count: usize,
+}
+
+/// One parsed `CCtrl` rational control-point row inside a `Curve` record.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CurveCtrlPoint {
+    pub(crate) i: u32,
+    pub(crate) pos: [f64; 3],
+    pub(crate) weight: f64,
+}
+
+/// One parsed `CurvePt` polyline sample row inside a `Curve` record.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CurveSamplePoint {
+    pub(crate) tag: u32,
+    pub(crate) pos: [f64; 3],
 }
 
 /// One parsed cached `Curve` block (`AddCurve`).
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct CurveRecord {
     pub(crate) handle: Option<u32>,
     pub(crate) is_exact: Option<bool>,
@@ -152,6 +210,9 @@ pub(crate) struct CurveRecord {
     pub(crate) surf_b: Option<u32>,
     pub(crate) ctrl_count: usize,
     pub(crate) point_count: usize,
+    pub(crate) ctrls: Vec<CurveCtrlPoint>,
+    pub(crate) points: Vec<CurveSamplePoint>,
+    pub(crate) malformed_count: usize,
 }
 
 /// Parsed `.slvs` document contents and inventory counters.
@@ -192,12 +253,19 @@ pub(crate) fn detect(prefix: View<'_>) -> Confidence {
 pub(crate) fn parse_header(bytes: &[u8]) -> Option<(SlvsRevision, usize)> {
     let rest = bytes.strip_prefix(MAGIC_REVA)?;
     if rest.starts_with(b"\r\n") {
-        Some((SlvsRevision::RevA, MAGIC_REVA.len() + 2))
+        Some((SlvsRevision::RevA, HEADER_LEN_CRLF))
     } else if rest.starts_with(b"\n") {
-        Some((SlvsRevision::RevA, MAGIC_REVA.len() + 1))
+        Some((SlvsRevision::RevA, HEADER_LEN_LF))
     } else {
         None
     }
+}
+
+pub(crate) fn bump_usize(counter: &mut usize, label: &str) -> Result<(), CodecError> {
+    *counter = counter
+        .checked_add(1)
+        .ok_or_else(|| CodecError::Malformed(format!("{label} overflow")))?;
+    Ok(())
 }
 
 /// Returns the dialect declared-field list for a parsed revision.
@@ -265,9 +333,8 @@ pub(crate) fn parse(
         total_records: 0,
     };
 
-    let body = bytes.get(header_len..).unwrap_or(&[]);
-    let mut offset = 0usize;
-    while offset < body.len() {
+    let mut remaining = bytes.get(header_len..).unwrap_or(&[]);
+    while !remaining.is_empty() {
         if state.line_count >= MAX_LINES {
             state.capped = true;
             state.losses.push(SlvsLossCode::BodyScanCapped.note(format!(
@@ -275,22 +342,19 @@ pub(crate) fn parse(
             )));
             break;
         }
-        let Some(next_nl) = body[offset..].iter().position(|&b| b == b'\n') else {
-            let line_bytes = strip_cr(&body[offset..]);
-            if !work.charge() {
-                state.capped = true;
-                state.losses.push(
-                    SlvsLossCode::BodyScanCapped
-                        .note("stopped scanning after reaching parse work budget"),
-                );
-                break;
+        let (line_bytes, next_remaining) = match remaining.iter().position(|&b| b == b'\n') {
+            Some(next_nl) => {
+                let Some((line, rest)) = remaining.split_at_checked(next_nl) else {
+                    break;
+                };
+                (
+                    strip_cr(line),
+                    rest.split_first().map_or(&[][..], |(_, tail)| tail),
+                )
             }
-            state.line_count += 1;
-            state.process_line(line_bytes);
-            break;
+            None => (strip_cr(remaining), &[][..]),
         };
-        let line_bytes = strip_cr(&body[offset..offset + next_nl]);
-        offset += next_nl + 1;
+        remaining = next_remaining;
         if !work.charge() {
             state.capped = true;
             state.losses.push(
@@ -299,14 +363,14 @@ pub(crate) fn parse(
             );
             break;
         }
-        state.line_count += 1;
-        state.process_line(line_bytes);
+        bump_usize(&mut state.line_count, "SLVS line counter")?;
+        state.process_line(line_bytes)?;
         if state.capped {
             break;
         }
     }
 
-    state.finish();
+    state.finish()?;
     Ok(state.into_parsed())
 }
 
@@ -526,129 +590,170 @@ struct ParserState {
 }
 
 impl ParserState {
-    fn bump_record(&mut self) -> bool {
+    fn bump_record(&mut self) -> Result<bool, CodecError> {
         if self.total_records >= MAX_RECORDS {
             self.capped = true;
             self.losses.push(SlvsLossCode::BodyScanCapped.note(format!(
                 "stopped parsing after {MAX_RECORDS} records (record cap)"
             )));
-            return false;
+            return Ok(false);
         }
-        self.total_records += 1;
-        true
+        bump_usize(&mut self.total_records, "SLVS record counter")?;
+        Ok(true)
     }
 
-    fn process_line(&mut self, raw: &[u8]) {
+    fn process_line(&mut self, raw: &[u8]) -> Result<(), CodecError> {
         let Ok(line) = std::str::from_utf8(raw) else {
-            self.invalid_utf8_count += 1;
-            self.noncanonical_count += 1;
-            return;
+            bump_usize(&mut self.invalid_utf8_count, "SLVS invalid UTF-8 counter")?;
+            bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter")?;
+            return Ok(());
         };
 
         if self.in_remap {
             if line.trim() == "}" {
                 self.in_remap = false;
-                return;
+                return Ok(());
             }
             if self.remap_lines >= MAX_REMAP_LINES {
                 self.capped = true;
                 self.losses.push(SlvsLossCode::BodyScanCapped.note(format!(
                     "stopped parsing Group.remap block after {MAX_REMAP_LINES} entries"
                 )));
-                return;
+                return Ok(());
             }
-            self.remap_lines += 1;
+            bump_usize(&mut self.remap_lines, "SLVS remap line counter")?;
             if let Some(group) = self.cur_group.as_mut() {
-                group.remap_count += 1;
+                bump_usize(&mut group.remap_count, "SLVS group remap counter")?;
             }
-            return;
+            return Ok(());
         }
 
         if line.is_empty() {
-            return;
+            return Ok(());
         }
 
         if let Some(rest) = line.strip_prefix("Group.") {
-            self.parse_group_field(rest);
+            self.parse_group_field(rest)?;
         } else if let Some(rest) = line.strip_prefix("Param.") {
-            self.parse_param_field(rest);
+            self.parse_param_field(rest)?;
         } else if let Some(rest) = line.strip_prefix("Request.") {
-            self.parse_request_field(rest);
+            self.parse_request_field(rest)?;
         } else if let Some(rest) = line.strip_prefix("Entity.") {
-            self.parse_entity_field(rest);
+            self.parse_entity_field(rest)?;
         } else if let Some(rest) = line.strip_prefix("Constraint.") {
-            self.parse_constraint_field(rest);
+            self.parse_constraint_field(rest)?;
         } else if let Some(rest) = line.strip_prefix("Style.") {
-            self.parse_style_field(rest);
+            self.parse_style_field(rest)?;
         } else if let Some(rest) = line.strip_prefix("Surface ") {
-            self.parse_surface_header(rest);
-        } else if line.starts_with("SCtrl ") {
+            self.parse_surface_header(rest)?;
+        } else if let Some(rest) = line.strip_prefix("SCtrl ") {
             if let Some(surf) = self.cur_surface.as_mut() {
-                surf.ctrl_count += 1;
-                self.total_surface_ctrls += 1;
+                bump_usize(&mut surf.ctrl_count, "SLVS surface control counter")?;
+                bump_usize(
+                    &mut self.total_surface_ctrls,
+                    "SLVS total surface control counter",
+                )?;
+                match parse_surface_ctrl(rest) {
+                    Some(ctrl) => surf.ctrls.push(ctrl),
+                    None => {
+                        bump_usize(&mut surf.malformed_count, "SLVS surface malformed counter")?;
+                        bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter")?;
+                    }
+                }
             } else {
-                self.noncanonical_count += 1;
+                bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter")?;
             }
-        } else if line.starts_with("TrimBy ") {
+        } else if let Some(rest) = line.strip_prefix("TrimBy ") {
             if let Some(surf) = self.cur_surface.as_mut() {
-                surf.trim_count += 1;
-                self.total_surface_trims += 1;
+                bump_usize(&mut surf.trim_count, "SLVS surface trim counter")?;
+                bump_usize(
+                    &mut self.total_surface_trims,
+                    "SLVS total surface trim counter",
+                )?;
+                match parse_surface_trim(rest) {
+                    Some(trim) => surf.trims.push(trim),
+                    None => {
+                        bump_usize(&mut surf.malformed_count, "SLVS surface malformed counter")?;
+                        bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter")?;
+                    }
+                }
             } else {
-                self.noncanonical_count += 1;
+                bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter")?;
             }
         } else if let Some(rest) = line.strip_prefix("Curve ") {
-            self.parse_curve_header(rest);
-        } else if line.starts_with("CCtrl ") {
+            self.parse_curve_header(rest)?;
+        } else if let Some(rest) = line.strip_prefix("CCtrl ") {
             if let Some(curve) = self.cur_curve.as_mut() {
-                curve.ctrl_count += 1;
-                self.total_curve_ctrls += 1;
+                bump_usize(&mut curve.ctrl_count, "SLVS curve control counter")?;
+                bump_usize(
+                    &mut self.total_curve_ctrls,
+                    "SLVS total curve control counter",
+                )?;
+                match parse_curve_ctrl(rest) {
+                    Some(ctrl) => curve.ctrls.push(ctrl),
+                    None => {
+                        bump_usize(&mut curve.malformed_count, "SLVS curve malformed counter")?;
+                        bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter")?;
+                    }
+                }
             } else {
-                self.noncanonical_count += 1;
+                bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter")?;
             }
-        } else if line.starts_with("CurvePt ") {
+        } else if let Some(rest) = line.strip_prefix("CurvePt ") {
             if let Some(curve) = self.cur_curve.as_mut() {
-                curve.point_count += 1;
-                self.total_curve_points += 1;
+                bump_usize(&mut curve.point_count, "SLVS curve point counter")?;
+                bump_usize(
+                    &mut self.total_curve_points,
+                    "SLVS total curve point counter",
+                )?;
+                match parse_curve_point(rest) {
+                    Some(pt) => curve.points.push(pt),
+                    None => {
+                        bump_usize(&mut curve.malformed_count, "SLVS curve malformed counter")?;
+                        bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter")?;
+                    }
+                }
             } else {
-                self.noncanonical_count += 1;
+                bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter")?;
             }
         } else {
-            self.process_commit_or_unknown(line);
+            self.process_commit_or_unknown(line)?;
         }
+        Ok(())
     }
 
-    fn process_commit_or_unknown(&mut self, line: &str) {
+    fn process_commit_or_unknown(&mut self, line: &str) -> Result<(), CodecError> {
         match line {
             "AddGroup" => {
                 if let Some(group) = self.cur_group.take() {
-                    if self.bump_record() {
+                    if self.bump_record()? {
                         self.groups.push(group);
                     }
                 } else {
-                    self.noncanonical_count += 1;
+                    bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter")?;
                 }
             }
             "AddParam" => {
                 if let Some(param) = self.cur_param.take() {
-                    if self.bump_record() {
+                    if self.bump_record()? {
                         self.params.push(param);
                     }
                 } else {
-                    self.noncanonical_count += 1;
+                    bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter")?;
                 }
             }
             "AddRequest" => {
                 if let Some(req) = self.cur_request.take() {
-                    if self.bump_record() {
+                    if self.bump_record()? {
                         self.requests.push(req);
                     }
                 } else {
-                    self.noncanonical_count += 1;
+                    bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter")?;
                 }
             }
             "AddEntity" => {
                 if let Some(ent) = self.cur_entity.take() {
-                    if self.bump_record() {
+                    if self.bump_record()? {
                         let idx = self.entities.len();
                         if let Some(handle) = ent.handle {
                             if let std::collections::btree_map::Entry::Vacant(slot) =
@@ -656,60 +761,69 @@ impl ParserState {
                             {
                                 slot.insert(idx);
                             } else {
-                                self.duplicate_entity_handles += 1;
-                                self.noncanonical_count += 1;
+                                bump_usize(
+                                    &mut self.duplicate_entity_handles,
+                                    "SLVS duplicate entity handle counter",
+                                )?;
+                                bump_usize(
+                                    &mut self.noncanonical_count,
+                                    "SLVS noncanonical counter",
+                                )?;
                             }
                         }
                         self.entities.push(ent);
                     }
                 } else {
-                    self.noncanonical_count += 1;
+                    bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter")?;
                 }
             }
             "AddConstraint" => {
                 if let Some(con) = self.cur_constraint.take() {
-                    if self.bump_record() {
+                    if self.bump_record()? {
                         self.constraints.push(con);
                     }
                 } else {
-                    self.noncanonical_count += 1;
+                    bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter")?;
                 }
             }
             "AddStyle" => {
                 if let Some(style) = self.cur_style.take() {
-                    if self.bump_record() {
+                    if self.bump_record()? {
                         self.styles.push(style);
                     }
                 } else {
-                    self.noncanonical_count += 1;
+                    bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter")?;
                 }
             }
             "AddSurface" => {
                 if let Some(surf) = self.cur_surface.take() {
-                    if self.bump_record() {
+                    if self.bump_record()? {
                         self.surfaces.push(surf);
                     }
                 } else {
-                    self.noncanonical_count += 1;
+                    bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter")?;
                 }
             }
             "AddCurve" => {
                 if let Some(curve) = self.cur_curve.take() {
-                    if self.bump_record() {
+                    if self.bump_record()? {
                         self.curves.push(curve);
                     }
                 } else {
-                    self.noncanonical_count += 1;
+                    bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter")?;
                 }
             }
             other if other.starts_with("Add") => {
-                self.unknown_record_count += 1;
+                bump_usize(
+                    &mut self.unknown_record_count,
+                    "SLVS unknown record counter",
+                )?;
                 if self.unknown_samples.len() < MAX_UNKNOWN_SAMPLES {
                     self.unknown_samples.insert(other.to_owned());
                 }
             }
             other => {
-                self.unknown_line_count += 1;
+                bump_usize(&mut self.unknown_line_count, "SLVS unknown line counter")?;
                 if self.unknown_samples.len() < MAX_UNKNOWN_SAMPLES {
                     let prefix = other
                         .split_once('=')
@@ -721,25 +835,26 @@ impl ParserState {
                 }
             }
         }
+        Ok(())
     }
 
-    fn parse_group_field(&mut self, rest: &str) {
+    fn parse_group_field(&mut self, rest: &str) -> Result<(), CodecError> {
         let Some((key, val)) = rest.split_once('=') else {
-            self.noncanonical_count += 1;
-            return;
+            return bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter");
         };
         let group = self.cur_group.get_or_insert_with(GroupRecord::default);
         let nc = &mut self.noncanonical_count;
         match key {
-            "h.v" => group.handle = parse_hex_u32(val, nc),
-            "type" => group.group_type = parse_u32(val, nc),
-            "subtype" => group.subtype = parse_u32(val, nc),
+            "h.v" => group.handle = parse_hex_u32(val, nc)?,
+            "type" => group.group_type = parse_u32(val, nc)?,
+            "subtype" => group.subtype = parse_u32(val, nc)?,
+            "meshCombine" => group.mesh_combine = parse_u32(val, nc)?,
             "name" => group.name = Some(val.to_owned()),
-            "order" => group.order = parse_i64(val, nc),
-            "activeWorkplane.v" => group.active_workplane = parse_hex_u32(val, nc),
-            "opA.v" => group.op_a = parse_hex_u32(val, nc),
-            "visible" => group.visible = parse_bool(val, nc),
-            "suppress" => group.suppress = parse_bool(val, nc),
+            "order" => group.order = parse_i64(val, nc)?,
+            "activeWorkplane.v" => group.active_workplane = parse_hex_u32(val, nc)?,
+            "opA.v" => group.op_a = parse_hex_u32(val, nc)?,
+            "visible" => group.visible = parse_bool(val, nc)?,
+            "suppress" => group.suppress = parse_bool(val, nc)?,
             "impFile" => {
                 if !val.is_empty() {
                     group.imp_file = Some(val.to_owned());
@@ -755,205 +870,316 @@ impl ParserState {
                     self.in_remap = true;
                     self.remap_lines = 0;
                 } else {
-                    *nc += 1;
+                    bump_usize(nc, "SLVS noncanonical counter")?;
                 }
             }
             _ => {}
         }
+        Ok(())
     }
 
-    fn parse_param_field(&mut self, rest: &str) {
+    fn parse_param_field(&mut self, rest: &str) -> Result<(), CodecError> {
         let Some((key, val)) = rest.split_once('=') else {
-            self.noncanonical_count += 1;
-            return;
+            return bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter");
         };
         let param = self.cur_param.get_or_insert_with(ParamRecord::default);
         let nc = &mut self.noncanonical_count;
         match key {
-            "h.v." => param.handle = parse_hex_u32(val, nc),
+            "h.v." => param.handle = parse_hex_u32(val, nc)?,
             "h.v" => {
-                *nc += 1;
-                param.handle = parse_hex_u32(val, nc);
+                bump_usize(nc, "SLVS noncanonical counter")?;
+                param.handle = parse_hex_u32(val, nc)?;
             }
-            "val" => param.value = parse_f64(val, nc),
+            "val" => param.value = parse_f64(val, nc)?,
             _ => {}
         }
+        Ok(())
     }
 
-    fn parse_request_field(&mut self, rest: &str) {
+    fn parse_request_field(&mut self, rest: &str) -> Result<(), CodecError> {
         let Some((key, val)) = rest.split_once('=') else {
-            self.noncanonical_count += 1;
-            return;
+            return bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter");
         };
         let req = self.cur_request.get_or_insert_with(RequestRecord::default);
         let nc = &mut self.noncanonical_count;
         match key {
-            "h.v" => req.handle = parse_hex_u32(val, nc),
-            "type" => req.request_type = parse_u32(val, nc),
-            "group.v" => req.group = parse_hex_u32(val, nc),
-            "workplane.v" => req.workplane = parse_hex_u32(val, nc),
-            "construction" => req.construction = parse_bool(val, nc).unwrap_or(false),
-            "style" => req.style = parse_hex_u32(val, nc),
+            "h.v" => req.handle = parse_hex_u32(val, nc)?,
+            "type" => req.request_type = parse_u32(val, nc)?,
+            "group.v" => req.group = parse_hex_u32(val, nc)?,
+            "workplane.v" => req.workplane = parse_hex_u32(val, nc)?,
+            "construction" => req.construction = parse_bool(val, nc)?.unwrap_or(false),
+            "style" => req.style = parse_hex_u32(val, nc)?,
             _ => {}
         }
+        Ok(())
     }
 
-    fn parse_entity_field(&mut self, rest: &str) {
+    fn parse_entity_field(&mut self, rest: &str) -> Result<(), CodecError> {
         let Some((key, val)) = rest.split_once('=') else {
-            self.noncanonical_count += 1;
-            return;
+            return bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter");
         };
         let ent = self.cur_entity.get_or_insert_with(EntityRecord::default);
         let nc = &mut self.noncanonical_count;
         match key {
-            "h.v" => ent.handle = parse_hex_u32(val, nc),
-            "type" => ent.entity_type = parse_u32(val, nc),
-            "construction" => ent.construction = parse_bool(val, nc).unwrap_or(false),
-            "actVisible" => ent.act_visible = parse_bool(val, nc),
-            "workplane.v" => ent.workplane = parse_hex_u32(val, nc),
-            "style" => ent.style = parse_hex_u32(val, nc),
-            "point[0].v" => ent.point_refs[0] = parse_hex_u32(val, nc),
-            "point[1].v" => ent.point_refs[1] = parse_hex_u32(val, nc),
-            "point[2].v" => ent.point_refs[2] = parse_hex_u32(val, nc),
-            "normal.v" => ent.normal_ref = parse_hex_u32(val, nc),
-            "distance.v" => ent.distance_ref = parse_hex_u32(val, nc),
-            "actPoint.x" => ent.act_point[0] = parse_f64(val, nc),
-            "actPoint.y" => ent.act_point[1] = parse_f64(val, nc),
-            "actPoint.z" => ent.act_point[2] = parse_f64(val, nc),
-            "actNormal.w" => ent.act_normal[0] = parse_f64(val, nc),
-            "actNormal.vx" => ent.act_normal[1] = parse_f64(val, nc),
-            "actNormal.vy" => ent.act_normal[2] = parse_f64(val, nc),
-            "actNormal.vz" => ent.act_normal[3] = parse_f64(val, nc),
-            "actDistance" => ent.act_distance = parse_f64(val, nc),
+            "h.v" => ent.handle = parse_hex_u32(val, nc)?,
+            "type" => ent.entity_type = parse_u32(val, nc)?,
+            "group.v" => ent.group = parse_hex_u32(val, nc)?,
+            "construction" => ent.construction = parse_bool(val, nc)?.unwrap_or(false),
+            "actVisible" => ent.act_visible = parse_bool(val, nc)?,
+            "workplane.v" => ent.workplane = parse_hex_u32(val, nc)?,
+            "style" => ent.style = parse_hex_u32(val, nc)?,
+            "point[0].v" => ent.point_refs[0] = parse_hex_u32(val, nc)?,
+            "point[1].v" => ent.point_refs[1] = parse_hex_u32(val, nc)?,
+            "point[2].v" => ent.point_refs[2] = parse_hex_u32(val, nc)?,
+            "normal.v" => ent.normal_ref = parse_hex_u32(val, nc)?,
+            "distance.v" => ent.distance_ref = parse_hex_u32(val, nc)?,
+            "actPoint.x" => ent.act_point[0] = parse_f64(val, nc)?,
+            "actPoint.y" => ent.act_point[1] = parse_f64(val, nc)?,
+            "actPoint.z" => ent.act_point[2] = parse_f64(val, nc)?,
+            "actNormal.w" => ent.act_normal[0] = parse_f64(val, nc)?,
+            "actNormal.vx" => ent.act_normal[1] = parse_f64(val, nc)?,
+            "actNormal.vy" => ent.act_normal[2] = parse_f64(val, nc)?,
+            "actNormal.vz" => ent.act_normal[3] = parse_f64(val, nc)?,
+            "actDistance" => ent.act_distance = parse_f64(val, nc)?,
             _ => {}
         }
+        Ok(())
     }
 
-    fn parse_constraint_field(&mut self, rest: &str) {
+    fn parse_constraint_field(&mut self, rest: &str) -> Result<(), CodecError> {
         let Some((key, val)) = rest.split_once('=') else {
-            self.noncanonical_count += 1;
-            return;
+            return bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter");
         };
         let con = self
             .cur_constraint
             .get_or_insert_with(ConstraintRecord::default);
         let nc = &mut self.noncanonical_count;
         match key {
-            "h.v" => con.handle = parse_hex_u32(val, nc),
-            "type" => con.constraint_type = parse_u32(val, nc),
-            "group.v" => con.group = parse_hex_u32(val, nc),
-            "workplane.v" => con.workplane = parse_hex_u32(val, nc),
-            "ptA.v" => con.pt_a = parse_hex_u32(val, nc),
-            "ptB.v" => con.pt_b = parse_hex_u32(val, nc),
-            "entityA.v" => con.entity_a = parse_hex_u32(val, nc),
-            "entityB.v" => con.entity_b = parse_hex_u32(val, nc),
-            "valA" => con.val_a = parse_f64(val, nc),
-            "other" => con.other = parse_bool(val, nc),
-            "reference" => con.reference = parse_bool(val, nc),
+            "h.v" => con.handle = parse_hex_u32(val, nc)?,
+            "type" => con.constraint_type = parse_u32(val, nc)?,
+            "group.v" => con.group = parse_hex_u32(val, nc)?,
+            "workplane.v" => con.workplane = parse_hex_u32(val, nc)?,
+            "ptA.v" => con.pt_a = parse_hex_u32(val, nc)?,
+            "ptB.v" => con.pt_b = parse_hex_u32(val, nc)?,
+            "entityA.v" => con.entity_a = parse_hex_u32(val, nc)?,
+            "entityB.v" => con.entity_b = parse_hex_u32(val, nc)?,
+            "valA" => con.val_a = parse_f64(val, nc)?,
+            "other" => con.other = parse_bool(val, nc)?,
+            "reference" => con.reference = parse_bool(val, nc)?,
             _ => {}
         }
+        Ok(())
     }
 
-    fn parse_style_field(&mut self, rest: &str) {
+    fn parse_style_field(&mut self, rest: &str) -> Result<(), CodecError> {
         let Some((key, val)) = rest.split_once('=') else {
-            self.noncanonical_count += 1;
-            return;
+            return bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter");
         };
         let style = self.cur_style.get_or_insert_with(StyleRecord::default);
         let nc = &mut self.noncanonical_count;
         match key {
-            "h.v" => style.handle = parse_hex_u32(val, nc),
+            "h.v" => style.handle = parse_hex_u32(val, nc)?,
             "name" => style.name = Some(val.to_owned()),
-            "width" => style.width = parse_f64(val, nc),
-            "color" => style.color = parse_hex_u32(val, nc),
-            "visible" => style.visible = parse_bool(val, nc),
-            "exportable" => style.exportable = parse_bool(val, nc),
-            _ => {}
+            "width" => style.width = parse_f64(val, nc)?,
+            "color" => style.color = parse_hex_u32(val, nc)?,
+            "visible" => style.visible = parse_bool(val, nc)?,
+            "exportable" => style.exportable = parse_bool(val, nc)?,
+            _ => {
+                style.has_unmapped_fields = true;
+            }
         }
+        Ok(())
     }
 
-    fn parse_surface_header(&mut self, rest: &str) {
+    fn parse_surface_header(&mut self, rest: &str) -> Result<(), CodecError> {
         let mut parts = rest.split_whitespace();
         let nc = &mut self.noncanonical_count;
         let surf = SurfaceRecord {
-            handle: parts.next().and_then(|s| parse_hex_u32(s, nc)),
-            color: parts.next().and_then(|s| parse_hex_u32(s, nc)),
-            face_id: parts.next().and_then(|s| parse_hex_u32(s, nc)),
-            deg_m: parts.next().and_then(|s| parse_u32(s, nc)),
-            deg_n: parts.next().and_then(|s| parse_u32(s, nc)),
+            handle: next_parsed(&mut parts, nc, parse_hex_u32)?,
+            color: next_parsed(&mut parts, nc, parse_hex_u32)?,
+            face_id: next_parsed(&mut parts, nc, parse_hex_u32)?,
+            deg_m: next_parsed(&mut parts, nc, parse_u32)?,
+            deg_n: next_parsed(&mut parts, nc, parse_u32)?,
             ctrl_count: 0,
             trim_count: 0,
+            ctrls: Vec::new(),
+            trims: Vec::new(),
+            malformed_count: 0,
         };
         if self.cur_surface.is_some() {
-            *nc += 1;
+            bump_usize(nc, "SLVS noncanonical counter")?;
         }
         self.cur_surface = Some(surf);
+        Ok(())
     }
 
-    fn parse_curve_header(&mut self, rest: &str) {
+    fn parse_curve_header(&mut self, rest: &str) -> Result<(), CodecError> {
         let mut parts = rest.split_whitespace();
         let nc = &mut self.noncanonical_count;
         let curve = CurveRecord {
-            handle: parts.next().and_then(|s| parse_hex_u32(s, nc)),
-            is_exact: parts.next().and_then(|s| parse_bool(s, nc)),
-            degree: parts.next().and_then(|s| parse_u32(s, nc)),
-            surf_a: parts.next().and_then(|s| parse_hex_u32(s, nc)),
-            surf_b: parts.next().and_then(|s| parse_hex_u32(s, nc)),
+            handle: next_parsed(&mut parts, nc, parse_hex_u32)?,
+            is_exact: next_parsed(&mut parts, nc, parse_bool)?,
+            degree: next_parsed(&mut parts, nc, parse_u32)?,
+            surf_a: next_parsed(&mut parts, nc, parse_hex_u32)?,
+            surf_b: next_parsed(&mut parts, nc, parse_hex_u32)?,
             ctrl_count: 0,
             point_count: 0,
+            ctrls: Vec::new(),
+            points: Vec::new(),
+            malformed_count: 0,
         };
         if self.cur_curve.is_some() {
-            *nc += 1;
+            bump_usize(nc, "SLVS noncanonical counter")?;
         }
         self.cur_curve = Some(curve);
+        Ok(())
     }
 }
 
-fn parse_hex_u32(val: &str, noncanonical_count: &mut usize) -> Option<u32> {
+fn next_parsed<T>(
+    parts: &mut std::str::SplitWhitespace<'_>,
+    nc: &mut usize,
+    parse: fn(&str, &mut usize) -> Result<Option<T>, CodecError>,
+) -> Result<Option<T>, CodecError> {
+    match parts.next() {
+        Some(token) => parse(token, nc),
+        None => Ok(None),
+    }
+}
+
+fn parse_hex_u32(val: &str, noncanonical_count: &mut usize) -> Result<Option<u32>, CodecError> {
     let parsed = u32::from_str_radix(val.trim(), 16).ok();
     if parsed.is_none() {
-        *noncanonical_count += 1;
+        bump_usize(noncanonical_count, "SLVS noncanonical counter")?;
     }
-    parsed
+    Ok(parsed)
 }
 
-fn parse_u32(val: &str, noncanonical_count: &mut usize) -> Option<u32> {
+fn parse_u32(val: &str, noncanonical_count: &mut usize) -> Result<Option<u32>, CodecError> {
     let parsed = val.trim().parse::<u32>().ok();
     if parsed.is_none() {
-        *noncanonical_count += 1;
+        bump_usize(noncanonical_count, "SLVS noncanonical counter")?;
     }
-    parsed
+    Ok(parsed)
 }
 
-fn parse_i64(val: &str, noncanonical_count: &mut usize) -> Option<i64> {
+fn parse_i64(val: &str, noncanonical_count: &mut usize) -> Result<Option<i64>, CodecError> {
     let parsed = val.trim().parse::<i64>().ok();
     if parsed.is_none() {
-        *noncanonical_count += 1;
+        bump_usize(noncanonical_count, "SLVS noncanonical counter")?;
     }
-    parsed
+    Ok(parsed)
 }
 
-fn parse_f64(val: &str, noncanonical_count: &mut usize) -> Option<f64> {
+fn parse_f64(val: &str, noncanonical_count: &mut usize) -> Result<Option<f64>, CodecError> {
     let parsed = val.trim().parse::<f64>().ok().filter(|v| v.is_finite());
     if parsed.is_none() {
-        *noncanonical_count += 1;
+        bump_usize(noncanonical_count, "SLVS noncanonical counter")?;
     }
-    parsed
+    Ok(parsed)
 }
 
-fn parse_bool(val: &str, noncanonical_count: &mut usize) -> Option<bool> {
+fn parse_bool(val: &str, noncanonical_count: &mut usize) -> Result<Option<bool>, CodecError> {
     match val.trim() {
-        "0" => Some(false),
-        "1" => Some(true),
+        "0" => Ok(Some(false)),
+        "1" => Ok(Some(true)),
         _ => {
-            *noncanonical_count += 1;
-            None
+            bump_usize(noncanonical_count, "SLVS noncanonical counter")?;
+            Ok(None)
         }
     }
+}
+
+fn parse_finite_f64(token: &str) -> Option<f64> {
+    token.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+fn parse_surface_ctrl(rest: &str) -> Option<SurfaceCtrlPoint> {
+    let mut parts = rest.split_whitespace();
+    let idx_u = parts.next()?.parse::<u32>().ok()?;
+    let idx_v = parts.next()?.parse::<u32>().ok()?;
+    let pos_x = parse_finite_f64(parts.next()?)?;
+    let pos_y = parse_finite_f64(parts.next()?)?;
+    let pos_z = parse_finite_f64(parts.next()?)?;
+    let kw = parts.next()?;
+    if kw != "Weight" {
+        return None;
+    }
+    let weight = parse_finite_f64(parts.next()?)?;
+    if weight <= 0.0 || parts.next().is_some() {
+        return None;
+    }
+    Some(SurfaceCtrlPoint {
+        i: idx_u,
+        j: idx_v,
+        pos: [pos_x, pos_y, pos_z],
+        weight,
+    })
+}
+
+fn parse_surface_trim(rest: &str) -> Option<SurfaceTrim> {
+    let mut parts = rest.split_whitespace();
+    let curve_handle = u32::from_str_radix(parts.next()?, 16).ok()?;
+    let backwards = match parts.next()? {
+        "0" => false,
+        "1" => true,
+        _ => return None,
+    };
+    let sx = parse_finite_f64(parts.next()?)?;
+    let sy = parse_finite_f64(parts.next()?)?;
+    let sz = parse_finite_f64(parts.next()?)?;
+    let fx = parse_finite_f64(parts.next()?)?;
+    let fy = parse_finite_f64(parts.next()?)?;
+    let fz = parse_finite_f64(parts.next()?)?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(SurfaceTrim {
+        curve_handle,
+        backwards,
+        start: [sx, sy, sz],
+        finish: [fx, fy, fz],
+    })
+}
+
+fn parse_curve_ctrl(rest: &str) -> Option<CurveCtrlPoint> {
+    let mut parts = rest.split_whitespace();
+    let i = parts.next()?.parse::<u32>().ok()?;
+    let x = parse_finite_f64(parts.next()?)?;
+    let y = parse_finite_f64(parts.next()?)?;
+    let z = parse_finite_f64(parts.next()?)?;
+    let kw = parts.next()?;
+    if kw != "Weight" {
+        return None;
+    }
+    let weight = parse_finite_f64(parts.next()?)?;
+    if weight <= 0.0 || parts.next().is_some() {
+        return None;
+    }
+    Some(CurveCtrlPoint {
+        i,
+        pos: [x, y, z],
+        weight,
+    })
+}
+
+fn parse_curve_point(rest: &str) -> Option<CurveSamplePoint> {
+    let mut parts = rest.split_whitespace();
+    let tag = parts.next()?.parse::<u32>().ok()?;
+    let x = parse_finite_f64(parts.next()?)?;
+    let y = parse_finite_f64(parts.next()?)?;
+    let z = parse_finite_f64(parts.next()?)?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(CurveSamplePoint {
+        tag,
+        pos: [x, y, z],
+    })
 }
 
 impl ParserState {
-    fn finish(&mut self) {
+    fn finish(&mut self) -> Result<(), CodecError> {
         let dangling = self.in_remap
             || self.cur_group.is_some()
             || self.cur_param.is_some()
@@ -964,7 +1190,7 @@ impl ParserState {
             || self.cur_surface.is_some()
             || self.cur_curve.is_some();
         if dangling && !self.capped {
-            self.noncanonical_count += 1;
+            bump_usize(&mut self.noncanonical_count, "SLVS noncanonical counter")?;
         }
 
         if self.noncanonical_count > 0 {
@@ -1002,6 +1228,7 @@ impl ParserState {
                 self.unknown_line_count, self.unknown_record_count
             )));
         }
+        Ok(())
     }
 
     fn into_parsed(self) -> ParsedSlvs {

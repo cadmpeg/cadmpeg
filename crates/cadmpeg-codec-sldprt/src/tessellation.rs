@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `DisplayLists` descriptor tables.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod owner_index;
 
 use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
@@ -18,6 +20,7 @@ use crate::stored::millimetres;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -365,8 +368,10 @@ fn admit_reused_face_tag_indexed(
             continue;
         }
         let (Some(triangle_count), Some(strip_count)) = (
-            View::u32_le_at(payload, at + 2),
-            View::u32_le_at(payload, at + 6),
+            at.checked_add(2)
+                .and_then(|offset| View::u32_le_at(payload, offset)),
+            at.checked_add(6)
+                .and_then(|offset| View::u32_le_at(payload, offset)),
         ) else {
             continue;
         };
@@ -484,7 +489,9 @@ pub(crate) fn class_intervals(payload: &[u8]) -> Vec<ClassInterval> {
     let mut declarations = schema_one_declarations(payload).peekable();
     let mut intervals = Vec::new();
     while let Some(declaration) = declarations.next() {
-        let start = declaration.body();
+        let Some(start) = declaration.body() else {
+            continue;
+        };
         let end = declarations
             .peek()
             .map_or(payload.len(), |next| next.offset);
@@ -495,11 +502,19 @@ pub(crate) fn class_intervals(payload: &[u8]) -> Vec<ClassInterval> {
             continue;
         };
         let mut source_ids = Vec::new();
-        let mut cursor = 0;
+        let mut cursor = 0_usize;
         while let Some(rel) = scene_finder.find(&records[cursor..]) {
-            let at = cursor + rel;
-            cursor = at + 1;
-            let Some(window) = records.get(at..at + scene_src::LEN) else {
+            let Some(at) = cursor.checked_add(rel) else {
+                break;
+            };
+            let Some(next_cursor) = at.checked_add(1) else {
+                break;
+            };
+            cursor = next_cursor;
+            let Some(window) = at
+                .checked_add(scene_src::LEN)
+                .and_then(|window_end| records.get(at..window_end))
+            else {
                 break;
             };
             let Some(source) =
@@ -641,20 +656,31 @@ fn probe_table(
             return Ok(None);
         };
         let item_size = cadmpeg_core::decode::index_from_u32(item_size_field);
-        let Some(kind) = View::u32_le_at(bytes, at + 4) else {
+        let Some(kind) = at
+            .checked_add(4)
+            .and_then(|offset| View::u32_le_at(bytes, offset))
+        else {
             return Ok(None);
         };
-        let Some(flags) = View::u32_le_at(bytes, at + 8) else {
+        let Some(flags) = at
+            .checked_add(8)
+            .and_then(|offset| View::u32_le_at(bytes, offset))
+        else {
             return Ok(None);
         };
         if (item_size, kind, flags) != (expected_size, expected_kind, expected_flags) {
             return Ok(None);
         }
-        let Some(count) = View::u32_le_at(bytes, at + 12).map(cadmpeg_core::decode::index_from_u32)
+        let Some(count) = at
+            .checked_add(12)
+            .and_then(|offset| View::u32_le_at(bytes, offset))
+            .map(cadmpeg_core::decode::index_from_u32)
         else {
             return Ok(None);
         };
-        let data = at + 16;
+        let Some(data) = at.checked_add(16) else {
+            return Ok(None);
+        };
         let Some(end) = item_size
             .checked_mul(count)
             .and_then(|size| data.checked_add(size))
@@ -667,20 +693,33 @@ fn probe_table(
         ranges[index] = (data, end, item_size_field, count);
         if index == 0 {
             for i in 0..count {
-                let Some(length) = View::u32_le_at(bytes, data + i * 4) else {
+                let Some(length) = i
+                    .checked_mul(4)
+                    .and_then(|offset| data.checked_add(offset))
+                    .and_then(|offset| View::u32_le_at(bytes, offset))
+                else {
                     return Ok(None);
                 };
                 strips.push(cadmpeg_core::decode::index_from_u32(length));
             }
         } else if index == 1 {
             for i in 0..count {
-                let p = data + i * 12;
+                let Some(p) = i
+                    .checked_mul(12)
+                    .and_then(|offset| data.checked_add(offset))
+                else {
+                    return Ok(None);
+                };
                 let read = |at| {
                     View::f32_le_at(bytes, at)
                         .map(f64::from)
                         .filter(|value| value.is_finite())
                 };
-                let (Some(x), Some(y), Some(z)) = (read(p), read(p + 4), read(p + 8)) else {
+                let (Some(x), Some(y), Some(z)) = (
+                    read(p),
+                    p.checked_add(4).and_then(read),
+                    p.checked_add(8).and_then(read),
+                ) else {
                     return Ok(None);
                 };
                 let Some(vertex) = millimetres([x, y, z]) else {
@@ -690,13 +729,22 @@ fn probe_table(
             }
         } else if index == 2 {
             for i in 0..count {
-                let p = data + i * 12;
+                let Some(p) = i
+                    .checked_mul(12)
+                    .and_then(|offset| data.checked_add(offset))
+                else {
+                    return Ok(None);
+                };
                 let read = |at| {
                     View::f32_le_at(bytes, at)
                         .map(f64::from)
                         .filter(|value| value.is_finite())
                 };
-                let (Some(x), Some(y), Some(z)) = (read(p), read(p + 4), read(p + 8)) else {
+                let (Some(x), Some(y), Some(z)) = (
+                    read(p),
+                    p.checked_add(4).and_then(read),
+                    p.checked_add(8).and_then(read),
+                ) else {
                     return Ok(None);
                 };
                 normals.push(Vector3::new(x, y, z));
@@ -717,7 +765,7 @@ fn probe_table(
     let Some(channel_bytes) = ranges
         .iter()
         .try_fold(0_usize, |total, &(data, end, _, _)| {
-            total.checked_add(end - data)
+            end.checked_sub(data).and_then(|len| total.checked_add(len))
         })
     else {
         return Ok(None);
@@ -807,10 +855,16 @@ pub(crate) fn section_display_faces(
     let mut markers = memchr::memmem::find_iter(payload, FACE_TESSELLATION_CLASS).peekable();
     let mut faces = Vec::new();
     while let Some(marker) = markers.next() {
-        let header = marker + FACE_TESSELLATION_CLASS.len();
+        let Some(header) = marker.checked_add(FACE_TESSELLATION_CLASS.len()) else {
+            continue;
+        };
         let (Some(triangle_count), Some(strip_count)) = (
-            View::u32_le_at(payload, header + compact_face::TRIANGLE_COUNT),
-            View::u32_le_at(payload, header + compact_face::STRIP_COUNT),
+            header
+                .checked_add(compact_face::TRIANGLE_COUNT)
+                .and_then(|offset| View::u32_le_at(payload, offset)),
+            header
+                .checked_add(compact_face::STRIP_COUNT)
+                .and_then(|offset| View::u32_le_at(payload, offset)),
         ) else {
             continue;
         };
@@ -819,7 +873,9 @@ pub(crate) fn section_display_faces(
         // `uoTempFaceTessData_c` declaration. Only another face declaration
         // starts a new sequence.
         let limit = markers.peek().copied().unwrap_or(payload.len());
-        let start = header + descriptor_table_offset(payload, header);
+        let Some(start) = header.checked_add(descriptor_table_offset(payload, header)) else {
+            continue;
+        };
         let Some(tables) = parse_table_sequence(ctx, payload, start, limit)? else {
             continue;
         };
@@ -860,8 +916,9 @@ pub(crate) fn section_display_faces(
     }
     faces.sort_by_key(|face| face.table.start());
     for index in 0..faces.len() {
-        let metadata_end = faces
-            .get(index + 1)
+        let metadata_end = index
+            .checked_add(1)
+            .and_then(|next_index| faces.get(next_index))
             .map_or(faces[index].metadata.end(), |next| next.table.start());
         faces[index].metadata = faces[index].metadata.truncated(metadata_end);
         faces[index].surface_references =
@@ -871,12 +928,26 @@ pub(crate) fn section_display_faces(
 }
 
 fn descriptor_table_offset(payload: &[u8], at: usize) -> usize {
-    let extended = View::u32_le_at(payload, at + extended_face::FORM) == Some(1)
-        && View::u32_le_at(payload, at + extended_face::ZERO_AT_12) == Some(0)
-        && View::u32_le_at(payload, at + extended_face::ZERO_AT_16) == Some(0)
-        && View::u32_le_at(payload, at + extended_face::FORM_TOKEN).is_some_and(|token| token != 0)
-        && payload
-            .get(at + extended_face::ZERO_TAIL..at + extended_face::LEN)
+    let extended = at
+        .checked_add(extended_face::FORM)
+        .and_then(|offset| View::u32_le_at(payload, offset))
+        == Some(1)
+        && at
+            .checked_add(extended_face::ZERO_AT_12)
+            .and_then(|offset| View::u32_le_at(payload, offset))
+            == Some(0)
+        && at
+            .checked_add(extended_face::ZERO_AT_16)
+            .and_then(|offset| View::u32_le_at(payload, offset))
+            == Some(0)
+        && at
+            .checked_add(extended_face::FORM_TOKEN)
+            .and_then(|offset| View::u32_le_at(payload, offset))
+            .is_some_and(|token| token != 0)
+        && at
+            .checked_add(extended_face::ZERO_TAIL)
+            .zip(at.checked_add(extended_face::LEN))
+            .and_then(|(start, end)| payload.get(start..end))
             .is_some_and(|tail| tail.iter().all(|byte| *byte == 0));
     if extended {
         extended_face::LEN
@@ -905,24 +976,33 @@ fn parse_table_sequence(
     }
     let mut meshes = Vec::new();
     meshes.push((first_start, at, mesh));
-    while at + 16 <= limit {
+    while at.checked_add(16).is_some_and(|end| end <= limit) {
         let Some(relative) = payload[at..limit]
             .windows(4)
             .position(|window| window == [4, 0, 0, 0])
         else {
             break;
         };
-        at += relative;
+        let Some(next_at) = at.checked_add(relative) else {
+            break;
+        };
+        at = next_at;
         let start = at;
         if let Some((next, end)) = parse_table(ctx, payload, at)? {
             if end <= limit && next.vertex_count() > 0 {
                 meshes.push((start, end, next));
                 at = end;
             } else {
-                at += 4;
+                let Some(step) = at.checked_add(4) else {
+                    break;
+                };
+                at = step;
             }
         } else {
-            at += 4;
+            let Some(step) = at.checked_add(4) else {
+                break;
+            };
+            at = step;
         }
     }
     Ok(Some(meshes))
@@ -932,7 +1012,7 @@ fn classify_surface_token(text: &str) -> Result<PersistentSurfaceReference, Surf
     let mut fields = text.trim().split(',');
     let Some(_class_name) = fields
         .next()
-        .filter(|name| name.starts_with("mo") && name.ends_with("SurfIdRep_c"))
+        .filter(|name| name.starts_with("mo") && crate::word::is_surf_id_rep_class(name))
     else {
         return Err(SurfaceTokenStatus::Invalid);
     };
@@ -988,7 +1068,10 @@ fn persistent_surface_references(
     let mut at = range.start();
     while at < payload.len() {
         let Some(text) = text_range(payload, at) else {
-            at += 1;
+            let Some(next) = at.checked_add(1) else {
+                break;
+            };
+            at = next;
             continue;
         };
         let end = text.end;
@@ -1011,23 +1094,31 @@ fn persistent_surface_references(
 }
 
 fn table_counts_match(payload: &[u8], at: usize, face: &DisplayFace) -> bool {
-    View::u32_le_at(payload, at + compact_face::TRIANGLE_COUNT)
+    at.checked_add(compact_face::TRIANGLE_COUNT)
+        .and_then(|offset| View::u32_le_at(payload, offset))
         .map(cadmpeg_core::decode::index_from_u32)
         == Some(face.mesh.triangle_count())
-        && View::u32_le_at(payload, at + compact_face::STRIP_COUNT)
+        && at
+            .checked_add(compact_face::STRIP_COUNT)
+            .and_then(|offset| View::u32_le_at(payload, offset))
             .map(cadmpeg_core::decode::index_from_u32)
             == Some(face.mesh.strip_count())
 }
 
 fn extended_header_word(payload: &[u8], face: &DisplayFace) -> Option<u32> {
     let header = face.table.start().checked_sub(extended_face::LEN)?;
-    (descriptor_table_offset(payload, header) == extended_face::LEN)
-        .then(|| View::u32_le_at(payload, header + extended_face::FORM_TOKEN))?
+    (descriptor_table_offset(payload, header) == extended_face::LEN).then(|| {
+        header
+            .checked_add(extended_face::FORM_TOKEN)
+            .and_then(|offset| View::u32_le_at(payload, offset))
+    })?
 }
 
 fn table_header_start(payload: &[u8], face: &DisplayFace) -> usize {
     if extended_header_word(payload, face).is_some() {
-        return face.table.start() - extended_face::LEN;
+        if let Some(start) = face.table.start().checked_sub(extended_face::LEN) {
+            return start;
+        }
     }
     face.table
         .start()
@@ -1048,13 +1139,16 @@ pub(crate) fn display_face_key(payload: &[u8], faces: &[DisplayFace], index: usi
     let key_end = start
         .checked_add(extended_meta::FACE_KEY)?
         .checked_add(std::mem::size_of::<u32>())?;
-    if key_end > bounded_metadata_end(payload, face, faces.get(index + 1)) {
+    let next_face = index.checked_add(1).and_then(|next| faces.get(next));
+    if key_end > bounded_metadata_end(payload, face, next_face) {
         return None;
     }
-    if View::u32_le_at(payload, start + extended_meta::STATE)? > 1 {
+    let state_offset = start.checked_add(extended_meta::STATE)?;
+    if View::u32_le_at(payload, state_offset)? > 1 {
         return None;
     }
-    View::u32_le_at(payload, start + extended_meta::FACE_KEY).filter(|key| *key != 0)
+    let key_offset = start.checked_add(extended_meta::FACE_KEY)?;
+    View::u32_le_at(payload, key_offset).filter(|key| *key != 0)
 }
 
 struct SurfaceCandidate<'a> {
@@ -1295,7 +1389,9 @@ fn assign_unique_surface_owners_with_workers(
                     &mut assigned,
                 )?;
             }
-            committed_count += wave_committed;
+            committed_count = committed_count
+                .checked_add(wave_committed)
+                .ok_or_else(|| CodecError::Malformed("matched mesh count overflow".into()))?;
             if wave_committed < wave.len() {
                 break;
             }
@@ -1307,7 +1403,9 @@ fn assign_unique_surface_owners_with_workers(
 
     for &mesh_idx in &target_indices[start_serial..] {
         if work.exhausted() {
-            capped += 1;
+            capped = capped
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("capped mesh count overflow".into()))?;
             continue;
         }
         let matched = find_mesh_surface_owner(
@@ -1319,7 +1417,9 @@ fn assign_unique_surface_owners_with_workers(
             &work,
         )?;
         if work.exhausted() {
-            capped += 1;
+            capped = capped
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("capped mesh count overflow".into()))?;
             continue;
         }
         apply_match(
@@ -1822,7 +1922,9 @@ struct PlaneFrame {
 impl PlaneFrame {
     fn new(origin: FinitePoint3, normal: Vector3, u_axis: Vector3) -> Option<Self> {
         let normal = normal.unit()?;
-        let u_axis = (u_axis - normal.scale(u_axis.dot(normal))).unit()?;
+        let proj = normal.scale(u_axis.dot(normal));
+        let u_axis =
+            Vector3::new(u_axis.x - proj.x, u_axis.y - proj.y, u_axis.z - proj.z).unit()?;
         Some(Self {
             origin,
             normal,
@@ -2593,7 +2695,10 @@ fn planar_trim(
         let outer_trim = polygons.remove(outer_index);
         let polygon_holes = polygons;
         for (index, left) in polygon_holes.iter().enumerate() {
-            for right in &polygon_holes[index + 1..] {
+            let rest = index
+                .checked_add(1)
+                .and_then(|next| polygon_holes.get(next..))?;
+            for right in rest {
                 if polygons_overlap(left, right, sampling_tolerance, work)? {
                     return None;
                 }
@@ -2610,7 +2715,8 @@ fn planar_trim(
             if !work.charge_by(circles.len()) {
                 return None;
             }
-            for right in &circles[index + 1..] {
+            let rest = index.checked_add(1).and_then(|next| circles.get(next..))?;
+            for right in rest {
                 if point_distance(left.center, right.center)
                     < left.radius + right.radius - sampling_tolerance
                 {
@@ -2792,8 +2898,13 @@ fn ruled_revolved_trim(
                 let center_delta = center.vector_from(origin);
                 let center_axial = center_delta.dot(axis);
                 let expected_radius = (radius + center_axial * slope).abs();
-                let radial_ok = half_angle.is_none()
-                    || (center_delta - axis.scale(center_axial)).norm() <= tolerance;
+                let center_axial_vec = axis.scale(center_axial);
+                let radial_delta = Vector3::new(
+                    center_delta.x - center_axial_vec.x,
+                    center_delta.y - center_axial_vec.y,
+                    center_delta.z - center_axial_vec.z,
+                );
+                let radial_ok = half_angle.is_none() || radial_delta.norm() <= tolerance;
                 if (ratio.get() - 1.0).abs() > EPS_AXIS_ALIGNMENT
                     || curve_axis.dot(axis).abs() < 1.0 - EPS_AXIS_ALIGNMENT
                     || !radial_ok
@@ -2823,7 +2934,12 @@ fn ruled_revolved_trim(
                 let minor_radius = ellipse_curve.minor_radius().get();
                 let center_delta = center.vector_from(origin);
                 let center_axial = center_delta.dot(axis);
-                let center_radial = center_delta - axis.scale(center_axial);
+                let center_axial_vec = axis.scale(center_axial);
+                let center_radial = Vector3::new(
+                    center_delta.x - center_axial_vec.x,
+                    center_delta.y - center_axial_vec.y,
+                    center_delta.z - center_axial_vec.z,
+                );
                 let expected_radius = (radius + center_axial * slope).abs();
                 let reference_aligned = major_direction.dot(reference).abs();
                 let transverse_aligned = major_direction.dot(transverse).abs();
@@ -2914,7 +3030,7 @@ fn merge_arc_sweeps(sweeps: &[(f64, f64)]) -> Option<(f64, f64)> {
         if span >= tau - EPS_CYLINDER_ANGLE {
             return Some((0.0, tau));
         }
-        let start = start.rem_euclid(tau);
+        let start = f64::rem_euclid(start, tau);
         let end = start + span;
         if end <= tau {
             intervals.push((start, end));
@@ -2949,7 +3065,12 @@ fn perpendicular_basis(frame: &OrthonormalFrame3) -> (Vector3, Vector3) {
     };
     let axis = *frame.axis().as_raw();
     let reference = *frame.reference().as_raw();
-    let reference = divided(reference - axis.scale(reference.dot(axis)));
+    let axial_ref = axis.scale(reference.dot(axis));
+    let reference = divided(Vector3::new(
+        reference.x - axial_ref.x,
+        reference.y - axial_ref.y,
+        reference.z - axial_ref.z,
+    ));
     (reference, divided(axis.cross(reference)))
 }
 
@@ -2984,8 +3105,12 @@ fn circular_interval(angles: &mut Vec<f64>) -> Option<(f64, f64)> {
     }
     let (largest_gap_index, largest_gap) = (0..angles.len())
         .map(|index| {
-            let next = angles[(index + 1) % angles.len()];
-            let gap = if index + 1 == angles.len() {
+            let next_index = index
+                .checked_add(1)
+                .filter(|&next| next < angles.len())
+                .unwrap_or(0);
+            let next = angles[next_index];
+            let gap = if next_index == 0 {
                 next + std::f64::consts::TAU - angles[index]
             } else {
                 next - angles[index]
@@ -2993,7 +3118,11 @@ fn circular_interval(angles: &mut Vec<f64>) -> Option<(f64, f64)> {
             (index, gap)
         })
         .max_by(|left, right| left.1.total_cmp(&right.1))?;
-    let start = angles[(largest_gap_index + 1) % angles.len()];
+    let start_index = largest_gap_index
+        .checked_add(1)
+        .filter(|&next| next < angles.len())
+        .unwrap_or(0);
+    let start = angles[start_index];
     Some((start, std::f64::consts::TAU - largest_gap))
 }
 
@@ -3094,11 +3223,16 @@ fn is_simple_polygon(polygon: &[Point2], edges: &[SweptEdge], tolerance: f64) ->
     }
     let adjacent = |left: usize, right: usize| {
         let (low, high) = (left.min(right), left.max(right));
-        high - low == 1 || (low == 0 && high + 1 == polygon.len())
+        high.checked_sub(low) == Some(1) || (low == 0 && high.checked_add(1) == Some(polygon.len()))
     };
     edges.iter().enumerate().all(|(place, edge)| {
-        edge.reached(&edges[place + 1..], tolerance)
-            .all(|other| adjacent(edge.index, other.index) || !edge.meets(other, tolerance))
+        place
+            .checked_add(1)
+            .and_then(|next| edges.get(next..))
+            .is_some_and(|rest| {
+                edge.reached(rest, tolerance)
+                    .all(|other| adjacent(edge.index, other.index) || !edge.meets(other, tolerance))
+            })
     })
 }
 
@@ -3116,8 +3250,13 @@ fn triangulate_polygon(
         .get()
         .signum();
     let finite_tol = tolerance.is_finite() && tolerance >= 0.0;
-    let mut prev: Vec<usize> = (0..size).map(|i| (i + size - 1) % size).collect();
-    let mut next: Vec<usize> = (0..size).map(|i| (i + 1) % size).collect();
+    let last = size.checked_sub(1)?;
+    let mut prev: Vec<usize> = (0..size)
+        .map(|i| i.checked_sub(1).unwrap_or(last))
+        .collect();
+    let mut next: Vec<usize> = (0..size)
+        .map(|i| i.checked_add(1).filter(|&n| n < size).unwrap_or(0))
+        .collect();
     let turn = |p: usize, c: usize, n: usize| {
         let (previous, current, following) = (polygon[p], polygon[c], polygon[n]);
         let scale = point_distance(previous, current).max(point_distance(current, following));
@@ -3152,7 +3291,7 @@ fn triangulate_polygon(
         update_reflex(i, prev[i], next[i], &mut reflex, &mut slot);
     }
     let mut blocked: Vec<Option<(usize, usize)>> = polygon.iter().map(|_| None).collect();
-    let mut triangles = Vec::with_capacity(size - 2);
+    let mut triangles = Vec::with_capacity(size.checked_sub(2)?);
     let mut head = 0;
     for remaining in (4..=size).rev() {
         let mut ear = None;
@@ -3272,6 +3411,10 @@ fn polygon_boundary_within(polygon: &[Point2], point: Point2, tolerance: f64) ->
 /// [`polygon_boundary_within`] over the edges of `polygon` that start at
 /// `edges`. No distance is within a negative or NaN tolerance, so no edge is
 /// measured for one.
+fn next_wrapped(index: usize, len: usize) -> Option<usize> {
+    index.checked_add(1)?.checked_rem(len)
+}
+
 fn edges_within(
     polygon: &[Point2],
     edges: impl IntoIterator<Item = usize>,
@@ -3283,7 +3426,11 @@ fn edges_within(
     }
     edges.into_iter().any(|index| {
         let start = polygon[index];
-        let end = polygon[(index + 1) % polygon.len()];
+        let Some(end) =
+            next_wrapped(index, polygon.len()).and_then(|next| polygon.get(next).copied())
+        else {
+            return false;
+        };
         match [point, start, end].map(FinitePoint2::new) {
             [Some(finite_point), Some(finite_start), Some(finite_end)] => {
                 !segment_box_excludes(point, start, end, tolerance)
@@ -3316,7 +3463,11 @@ fn crossings_odd(
     point: Point2,
 ) -> bool {
     edges.into_iter().fold(false, |inside, index| {
-        let end = polygon[(index + 1) % polygon.len()];
+        let Some(end) =
+            next_wrapped(index, polygon.len()).and_then(|next| polygon.get(next).copied())
+        else {
+            return inside;
+        };
         inside ^ ray_crosses(point, polygon[index], end)
     })
 }
@@ -3498,7 +3649,7 @@ impl EdgeBands {
                 v_min: minimum.v,
                 band_height,
                 scale,
-                last_band: band_count - 1,
+                last_band: band_count.checked_sub(1)?,
                 starts: Vec::new(),
                 edges: Vec::new(),
             };
@@ -3514,13 +3665,19 @@ impl EdgeBands {
         let mut listings = Vec::new();
         for index in 0..polygon.len() {
             let (low, high) = self.edge_span(polygon, index);
-            if listings.len() + (high - low + 1) > listing_limit {
+            let span = high.checked_sub(low).and_then(|diff| diff.checked_add(1))?;
+            if listings
+                .len()
+                .checked_add(span)
+                .is_none_or(|total| total > listing_limit)
+            {
                 return None;
             }
             listings.extend((low..=high).map(|band| (band, index)));
         }
         listings.sort_unstable();
-        self.starts = (0..=self.last_band + 1)
+        let end_band = self.last_band.checked_add(1)?;
+        self.starts = (0..=end_band)
             .map(|band| listings.partition_point(|&(listed, _)| listed < band))
             .collect();
         self.edges = listings.into_iter().map(|(_, index)| index).collect();
@@ -3529,7 +3686,11 @@ impl EdgeBands {
 
     fn edge_span(&self, polygon: &[Point2], index: usize) -> (usize, usize) {
         let start = polygon[index].v;
-        let end = polygon[(index + 1) % polygon.len()].v;
+        let next_index = index
+            .checked_add(1)
+            .filter(|&next| next < polygon.len())
+            .unwrap_or(0);
+        let end = polygon[next_index].v;
         (self.band(start.min(end)), self.band(start.max(end)))
     }
 
@@ -3547,7 +3708,8 @@ impl EdgeBands {
             return None;
         }
         let band = self.band(point.v);
-        Some(&self.edges[self.starts[band]..self.starts[band + 1]])
+        let next_band = band.checked_add(1)?;
+        Some(&self.edges[self.starts[band]..self.starts[next_band]])
     }
 
     fn near(
@@ -3565,7 +3727,8 @@ impl EdgeBands {
             });
         let reach = tolerance.abs() + 2.0 * SEGMENT_BOX_MARGIN * scale;
         let first = self.starts[self.band(point.v - reach)];
-        let last = self.starts[self.band(point.v + reach) + 1];
+        let last_band = self.band(point.v + reach).checked_add(1)?;
+        let last = self.starts[last_band];
         Some(self.edges[first..last].iter().copied())
     }
 }
@@ -3610,7 +3773,8 @@ impl<'a> CheckedPlanarPolygon<'a> {
         }
         for edge in 0..3 {
             let start = triangle[edge];
-            let end = triangle[(edge + 1) % 3];
+            let next_edge = edge.checked_add(1).filter(|&next| next < 3).unwrap_or(0);
+            let end = triangle[next_edge];
             let du = end.u - start.u;
             let dv = end.v - start.v;
             let length_squared = du * du + dv * dv;
@@ -3625,7 +3789,11 @@ impl<'a> CheckedPlanarPolygon<'a> {
             }
             let mut cuts = vec![0.0_f64, 1.0];
             for (index, point) in points.iter().enumerate() {
-                let next = points[(index + 1) % points.len()];
+                let next_index = index
+                    .checked_add(1)
+                    .filter(|&next| next < points.len())
+                    .unwrap_or(0);
+                let next = points[next_index];
                 let pu = point.u - start.u;
                 let pv = point.v - start.v;
                 let projected = (pu * du + pv * dv) / length_squared;
@@ -3718,10 +3886,18 @@ fn boxes_strictly_separated_2d(
 fn polygon_is_convex(boundary: &[Point2]) -> bool {
     let mut orientation = 0.0;
     for index in 0..boundary.len() {
+        let next_index = index
+            .checked_add(1)
+            .filter(|&next| next < boundary.len())
+            .unwrap_or(0);
+        let next_next_index = next_index
+            .checked_add(1)
+            .filter(|&next| next < boundary.len())
+            .unwrap_or(0);
         let turn = signed_area_twice(
             boundary[index],
-            boundary[(index + 1) % boundary.len()],
-            boundary[(index + 2) % boundary.len()],
+            boundary[next_index],
+            boundary[next_next_index],
         );
         if !turn.is_finite() {
             return false;
@@ -3865,7 +4041,12 @@ fn triangles_have_positive_overlap(
     for triangle in [first, second] {
         for index in 0..triangle.len() {
             let start = triangle[index];
-            let end = triangle[(index + 1) % triangle.len()];
+            let next = match index {
+                0 => 1,
+                1 => 2,
+                _ => 0,
+            };
+            let end = triangle[next];
             let length = point_distance(start, end);
             if !length.is_finite() || length <= f64::EPSILON {
                 return false;
@@ -3897,7 +4078,11 @@ fn convex_polygon_contains(polygon: &[Point2], point: Point2, tolerance: f64) ->
     let mut sign = 0.0_f64;
     for index in 0..polygon.len() {
         let start = polygon[index];
-        let end = polygon[(index + 1) % polygon.len()];
+        let Some(end) =
+            next_wrapped(index, polygon.len()).and_then(|next| polygon.get(next).copied())
+        else {
+            return false;
+        };
         let cross = signed_area_twice(start, end, point);
         if match [point, start, end].map(FinitePoint2::new) {
             [Some(point), Some(start), Some(end)] => {
@@ -3921,8 +4106,8 @@ fn polygon_edge_distances(
     center: Point2,
 ) -> impl Iterator<Item = Option<f64>> + '_ {
     (0..polygon.len()).map(move |index| {
-        match [center, polygon[index], polygon[(index + 1) % polygon.len()]].map(FinitePoint2::new)
-        {
+        let end = next_wrapped(index, polygon.len()).and_then(|next| polygon.get(next).copied())?;
+        match [center, polygon[index], end].map(FinitePoint2::new) {
             [Some(point), Some(start), Some(end)] => {
                 Some(point_segment_distance(point, start, end))
             }
@@ -3962,9 +4147,15 @@ fn circular_outer_and_holes(
         }
     }
     if holes.iter().enumerate().any(|(index, left)| {
-        holes[index + 1..].iter().any(|right| {
-            point_distance(left.center, right.center) < left.radius + right.radius - tolerance
-        })
+        index
+            .checked_add(1)
+            .and_then(|next| holes.get(next..))
+            .is_some_and(|rest| {
+                rest.iter().any(|right| {
+                    point_distance(left.center, right.center)
+                        < left.radius + right.radius - tolerance
+                })
+            })
     }) {
         return None;
     }
@@ -4027,7 +4218,8 @@ fn triangle_crosses_hole(
     }
     (0..3).any(|index| {
         let start = triangle[index];
-        let end = triangle[(index + 1) % 3];
+        let next_index = index.checked_add(1).filter(|&next| next < 3).unwrap_or(0);
+        let end = triangle[next_index];
         let near = match [exclusion.center, start, end].map(FinitePoint2::new) {
             [Some(point), Some(start), Some(end)] => {
                 point_segment_distance(point, start, end) < exclusion.radius - tolerance

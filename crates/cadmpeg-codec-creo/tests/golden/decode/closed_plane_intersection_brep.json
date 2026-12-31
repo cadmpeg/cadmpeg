@@ -87,77 +87,8 @@
                       "at": {
                         "kind": "input"
                       },
-                      "native": [
-                        "creo:allfeatur:edgs_affected#4:10,11"
-                      ],
                       "picks": {
-                        "kind": "named",
-                        "value": [
-                          {
-                            "native": {
-                              "codec": "creo",
-                              "value": {
-                                "kind": "integers",
-                                "value": [
-                                  10
-                                ]
-                              }
-                            },
-                            "target": {
-                              "kind": "native",
-                              "value": {}
-                            },
-                            "witness": {
-                              "curves": [
-                                {
-                                  "direction": {
-                                    "x": 0.0,
-                                    "y": -1.6613637599827195e-18,
-                                    "z": 1.0
-                                  },
-                                  "kind": "line",
-                                  "origin": {
-                                    "x": 0.0,
-                                    "y": 0.0,
-                                    "z": 0.0
-                                  }
-                                }
-                              ]
-                            }
-                          },
-                          {
-                            "native": {
-                              "codec": "creo",
-                              "value": {
-                                "kind": "integers",
-                                "value": [
-                                  11
-                                ]
-                              }
-                            },
-                            "target": {
-                              "kind": "native",
-                              "value": {}
-                            },
-                            "witness": {
-                              "curves": [
-                                {
-                                  "direction": {
-                                    "x": 0.0,
-                                    "y": -1.0,
-                                    "z": 1.6613637599827195e-18
-                                  },
-                                  "kind": "line",
-                                  "origin": {
-                                    "x": 0.0,
-                                    "y": 0.5000000000000002,
-                                    "z": -8.3068187999136015e-19
-                                  }
-                                }
-                              ]
-                            }
-                          }
-                        ]
+                        "kind": "unread"
                       }
                     },
                     "hold": [
@@ -1535,7 +1466,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -3991,7 +3922,7 @@
       "transferred_unresolved_filled_surface_continuity_feature_count": 0,
       "transferred_unresolved_filled_surface_merge_feature_count": 0,
       "transferred_unresolved_filled_surface_support_feature_count": 0,
-      "transferred_unresolved_fillet_edge_selection_feature_count": 0,
+      "transferred_unresolved_fillet_edge_selection_feature_count": 1,
       "transferred_unresolved_fillet_radius_feature_count": 1,
       "transferred_unresolved_fillet_radius_with_generated_surface_feature_count": 1,
       "transferred_unresolved_fillet_radius_without_generated_surface_feature_count": 0,
@@ -4157,6 +4088,18 @@
           }
         },
         "message": "Recognized non-sweep features retain incomplete required construction operands: creo:model:feature#4",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.blend-edges-unresolved",
+            "kind": "feature_history_retained",
+            "namespace": "creo"
+          }
+        },
+        "message": "Blend creo:model:feature#4 has neither readable input references nor a complete boundary comparison that names replaced edges; its input edges are unread",
         "severity": "warning"
       }
     ],

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fillet set lists named by the prefix of a parameter-owned `Fillet` scope.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::shared_frames::{
     marked_record_reference, treatment_scope_prologue, Members, MARKED_REFERENCE_LEN,
@@ -72,10 +73,10 @@ pub(super) fn fillet_scope_prefix(
     let mut view = View::over_retained(frame);
     view.seek(cursor)?;
     let set_references = distinct_references(&mut view, types)?;
-    let set_list_len = view.position() - cursor;
+    let set_list_len = view.position().checked_sub(cursor)?;
     cursor = view.position();
     let compatibility = View::u32_le_at(frame, cursor)?;
-    cursor += 4;
+    cursor = cursor.checked_add(4)?;
     let rolling_ball = *frame.get(cursor)?;
     let compact_version =
         type_version(types, scope.record_index, SCOPE_TYPE_GUID) == Some(COMPACT_SCOPE_VERSION);
@@ -84,7 +85,7 @@ pub(super) fn fillet_scope_prefix(
             DesignFilletSetListForm::Compact,
             DesignFilletSetListForm::Current,
         ]
-    } else if frame.get(cursor..cursor + 2) == Some(&[1, 1]) {
+    } else if frame.get(cursor..cursor.checked_add(2)?) == Some(&[1, 1]) {
         &[DesignFilletSetListForm::Compact]
     } else {
         &[DesignFilletSetListForm::Current]
@@ -112,7 +113,7 @@ pub(super) fn fillet_scope_prefix(
                 padding_assumed,
                 run_flag_clear: !flag,
                 earlier_form_assumed: inline_types
-                    || set_list_len != plain_list_len(set_references.len())
+                    || set_list_len != plain_list_len(set_references.len())?
                     || match form {
                         DesignFilletSetListForm::Compact => rolling_ball == 0,
                         DesignFilletSetListForm::Current => states_another_type(
@@ -128,8 +129,8 @@ pub(super) fn fillet_scope_prefix(
 }
 
 /// The length of a counted run of references without inline types.
-fn plain_list_len(count: usize) -> usize {
-    4 + count * MARKED_REFERENCE_LEN
+fn plain_list_len(count: usize) -> Option<usize> {
+    count.checked_mul(MARKED_REFERENCE_LEN)?.checked_add(4)
 }
 
 struct FlagRun {
@@ -148,7 +149,7 @@ fn flag_run(
     form: DesignFilletSetListForm,
     types: &StreamTypes<'_>,
 ) -> Option<FlagRun> {
-    let flag = |place: usize| match frame.get(at + place)? {
+    let flag = |place: usize| match frame.get(at.checked_add(place)?)? {
         0 => Some(false),
         1 => Some(true),
         _ => None,
@@ -161,7 +162,7 @@ fn flag_run(
             COMPACT_FLAG_RUN_LEN,
         ),
         DesignFilletSetListForm::Current => {
-            if frame.get(at + CURRENT_FLAG_RUN_ZERO) != Some(&0) {
+            if frame.get(at.checked_add(CURRENT_FLAG_RUN_ZERO)?) != Some(&0) {
                 return None;
             }
             (
@@ -171,11 +172,13 @@ fn flag_run(
             )
         }
     };
-    let padding_assumed = *frame.get(at + reserved)? != 0;
+    let padding_assumed = *frame.get(at.checked_add(reserved)?)? != 0;
     let mut view = View::over_retained(frame);
-    view.seek(at + len)?;
+    let list_at = at.checked_add(len)?;
+    view.seek(list_at)?;
     let group_references = distinct_references(&mut view, types)?;
-    let inline_types = view.position() != at + len + plain_list_len(group_references.len());
+    let inline_types =
+        view.position() != list_at.checked_add(plain_list_len(group_references.len())?)?;
     (view.u32_le()? == ENTITY_GUID_CODE_UNITS).then_some(FlagRun {
         flag,
         padding_assumed,
@@ -274,7 +277,9 @@ pub(super) fn fillet_set_list(
 /// form of version 9, or the short form, and the places of the short sets
 /// complete the ordinals of the others.
 fn short_sets_keep_their_form(sets: &[DesignFilletSet], ordinals: &[u32]) -> bool {
-    let compact = EarlierConstantLayout::COMPACT.frame_length(0);
+    let Some(compact) = EarlierConstantLayout::COMPACT.frame_length(0) else {
+        return false;
+    };
     let placed = (0..)
         .zip(sets)
         .zip(ordinals)
@@ -481,7 +486,12 @@ fn earlier_constant_set(
     }
     let group_record_index = local(&mut view, types, None)?.value;
     let mut members = Members(view);
-    members.zeros(layout.radius_owner - layout.edge_group - MARKED_REFERENCE_LEN)?;
+    members.zeros(
+        layout
+            .radius_owner
+            .checked_sub(layout.edge_group)?
+            .checked_sub(MARKED_REFERENCE_LEN)?,
+    )?;
     let radius_owner_record_index = local(&mut members.0, types, None)?.value;
     if layout.unset_fields {
         members.unset()?;
@@ -498,10 +508,12 @@ fn earlier_constant_set(
     let end = members.0.position();
     let (_, next_index_at) = lp_ascii_filtered_view(bytes, end, 3..=3, u8::is_ascii_digit)?;
     let len = end.checked_sub(start)?;
-    let after_owner = start + layout.radius_owner + MARKED_REFERENCE_LEN;
+    let after_owner = start
+        .checked_add(layout.radius_owner)?
+        .checked_add(MARKED_REFERENCE_LEN)?;
     let is_short = layout.unset_fields
         && !layout.weight
-        && len == layout.frame_length(0)
+        && Some(len) == layout.frame_length(0)
         && tangent_chain == 0
         && zeros_in(bytes, after_owner..end)
         && View::u32_le_at(bytes, next_index_at) == Some(group_record_index);
@@ -780,11 +792,8 @@ pub(crate) fn settle_fillet_sets(
 pub(crate) fn fillet_set_conflict_loss(
     conflicts: &[String],
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (!conflicts.is_empty()).then(|| {
-        crate::loss::F3dLossCode::FeatureFilletSetConflict.note(format!(
-            "{} Fillet scope(s) store set records whose owners differ from the radius groups paired by owner order; the sets are kept, and each radius group takes the parameters of its set, unless a constant set of the scope, other than a short one, names no tangency weight: {}.",
-            conflicts.len(),
-            conflicts.join(", ")
-        ))
-    })
+    crate::loss::F3dLossCode::FeatureFilletSetConflict.note_named_list(
+        conflicts,
+        "Fillet scope(s) store set records whose owners differ from the radius groups paired by owner order; the sets are kept, and each radius group takes the parameters of its set, unless a constant set of the scope, other than a short one, names no tangency weight",
+    )
 }

@@ -1041,8 +1041,11 @@ fn a_stored_lane_that_misses_the_chart_raises_the_tolerance_without_a_solve() {
     });
 }
 
-#[test]
-fn a_lane_reproduces_its_chart_within_the_modeller_linear_precision() {
+fn lane_off_by_linear_precision() -> (
+    CadIr,
+    cadmpeg_ir::ids::ProceduralCurveId,
+    super::PendingExt11SupportUv,
+) {
     use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
     use cadmpeg_ir::geometry::SolvedCurveGeometry;
     const CHORDAL_ERROR: f64 = 1.0e-14;
@@ -1096,6 +1099,12 @@ fn a_lane_reproduces_its_chart_within_the_modeller_linear_precision() {
         CHORDAL_ERROR,
         super::SerializedSupportUv::from_values([None, None]),
     );
+    (ir, construction, pending)
+}
+
+#[test]
+fn a_lane_reproduces_its_chart_within_the_modeller_linear_precision() {
+    let (mut ir, construction, pending) = lane_off_by_linear_precision();
     crate::test_support::with_decode_context(|ctx| {
         let support_budget = WorkBudget::new(1 << 16);
         let geometry_budget = GeometryWorkBudget::from_context(ctx, 1 << 24);
@@ -1114,6 +1123,48 @@ fn a_lane_reproduces_its_chart_within_the_modeller_linear_precision() {
         )
         .expect("completion stays within session limits");
         assert!((0..2).all(|side| ledger.chart_completed(&construction, side)));
+    });
+}
+
+#[test]
+fn invalidation_keeps_a_lane_within_modeller_linear_precision() {
+    let (mut ir, construction, pending) = lane_off_by_linear_precision();
+    crate::test_support::with_decode_context(|ctx| {
+        let support_budget = WorkBudget::new(1 << 16);
+        let geometry_budget = GeometryWorkBudget::from_context(ctx, 1 << 24);
+        let ledger = super::CompletionLedger::default();
+        complete_support_uv_with_budget_and_endpoint_witnesses(
+            &mut ir,
+            std::slice::from_ref(&pending),
+            (&support_budget, &geometry_budget),
+            (&support_budget, &geometry_budget),
+            super::SupportUvCompletionScope {
+                raises: &ledger,
+                endpoint_witnesses: &mut BTreeMap::new(),
+                lane_work: crate::xt::carrier::support_uv::SupportUvLaneWork::default(),
+                workers: cadmpeg_core::parallelism(),
+            },
+        )
+        .expect("completion stays within session limits");
+        assert!((0..2).all(|side| ledger.chart_completed(&construction, side)));
+
+        super::invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
+            ctx,
+            &mut ir,
+            std::slice::from_ref(&pending),
+            &BTreeSet::new(),
+            &support_budget,
+            &geometry_budget,
+            None,
+        )
+        .expect("invalidation stays within session limits");
+        let context = ir.geometry.procedural_curves[0]
+            .intersection_context_mut()
+            .expect("an intersection");
+        assert!(
+            context.sides()[0].pcurve.is_some(),
+            "side 0 lane within LINEAR_RESOLUTION_MM must not be stripped"
+        );
     });
 }
 

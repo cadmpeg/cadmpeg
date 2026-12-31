@@ -8,14 +8,14 @@ use crate::decode::sketch::axis::SectionAxis;
 use crate::decode::sketch::coordinates::resolved_section_points;
 use crate::decode::sketch_transfer::identity::section_entity_external_ids;
 use crate::decode::sketch_transfer::loci::{
-    section_skamp_active, section_skamp_center_entity, section_skamp_circular_entity,
-    section_skamp_curve_entity, section_skamp_incidence_locus, section_skamp_is_arc,
-    section_skamp_is_line, section_skamp_is_point, section_skamp_line_pair, section_skamp_locus,
-    section_skamp_midpoint, section_skamp_oriented_line, section_skamp_point_locus,
-    section_skamp_same_coordinate, section_skamp_same_coordinate_axis, section_skamp_tangent_loci,
-    unique_bounded_curve_segment,
+    section_skamp_active, section_skamp_circular_entity, section_skamp_curve_entity,
+    section_skamp_incidence_locus, section_skamp_is_arc, section_skamp_is_line,
+    section_skamp_is_point, section_skamp_line_pair, section_skamp_locus, section_skamp_midpoint,
+    section_skamp_oriented_line, section_skamp_point_locus, section_skamp_same_coordinate,
+    section_skamp_same_coordinate_axis, section_skamp_tangent_loci, unique_segment_row,
 };
 use crate::feature::definitions::SolverSubtable;
+use crate::feature::segment_rows::SegmentRow;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::{CurvePoint, Place, SketchLocus};
 use cadmpeg_ir::scalar::PositiveAngle;
@@ -176,13 +176,14 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
             let mut constraint_definition = if unique_skamp_id {
                 match (skamp.kind, skamp.items.as_slice()) {
                     (0, [first, second])
-                        if section_skamp_center_entity(definition, sketch, first).is_some()
-                            && section_skamp_center_entity(definition, sketch, second)
+                        if section_skamp_circular_entity(definition, sketch, first, 4)
+                            .is_some()
+                            && section_skamp_circular_entity(definition, sketch, second, 4)
                                 .is_some() =>
                     {
                         SectionRelationKind::Concentric {
-                            first: section_skamp_center_entity(definition, sketch, first)?,
-                            second: section_skamp_center_entity(definition, sketch, second)?,
+                            first: section_skamp_circular_entity(definition, sketch, first, 4)?,
+                            second: section_skamp_circular_entity(definition, sketch, second, 4)?,
                         }
                     }
                     (0, [first, second])
@@ -207,7 +208,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             SectionRelationKind::CoincidentLoci { loci }
                         } else {
                             let directed = [(first, second), (second, first)];
-                            let point_on_curve = crate::uniqueness::exactly_one(
+                            let point_on_curve = cadmpeg_core::decode::exactly_one(
                                 directed.into_iter().filter_map(|(curve, point)| {
                                     Some((
                                         section_skamp_curve_entity(definition, sketch, curve)
@@ -219,7 +220,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             if let Some((entity, point)) = point_on_curve {
                                 SectionRelationKind::PointOnObject { point, entity }
                             } else {
-                                let point_coincidence = crate::uniqueness::exactly_one(
+                                let point_coincidence = cadmpeg_core::decode::exactly_one(
                                     directed.into_iter().filter_map(|(point, locus)| {
                                         Some([
                                             SketchLocus::Entity(point_entity(point)?),
@@ -274,13 +275,14 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                         }
                     }
                     (6, [first, second])
-                        if section_skamp_circular_entity(definition, sketch, first).is_some()
-                            && section_skamp_circular_entity(definition, sketch, second)
+                        if section_skamp_circular_entity(definition, sketch, first, 0)
+                            .is_some()
+                            && section_skamp_circular_entity(definition, sketch, second, 0)
                                 .is_some() =>
                     {
                         SectionRelationKind::Equal {
-                            first: section_skamp_circular_entity(definition, sketch, first)?,
-                            second: section_skamp_circular_entity(definition, sketch, second)?,
+                            first: section_skamp_circular_entity(definition, sketch, first, 0)?,
+                            second: section_skamp_circular_entity(definition, sketch, second, 0)?,
                         }
                     }
                     (7, [first, second])
@@ -376,8 +378,10 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                     (33, [item])
                         if skamp.flags == 34
                             && item.sense == 10
-                            && unique_bounded_curve_segment(definition, item.entity_id)
-                                .is_some() =>
+                            && matches!(
+                                unique_segment_row(definition, item.entity_id),
+                                Some(SegmentRow::BoundedCurve(_))
+                            ) =>
                     {
                         SectionRelationKind::Fixed {
                             entity: sketch_entity_id(sketch, item.entity_id)?,

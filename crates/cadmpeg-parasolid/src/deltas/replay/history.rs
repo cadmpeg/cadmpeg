@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a partition's replayed main line states of its current nodes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,6 +21,8 @@ pub enum HistoryError {
         /// Number of such nodes.
         count: usize,
     },
+    /// A replayed membership or topology count overflowed or underflowed.
+    CountOverflow,
 }
 
 impl std::fmt::Display for HistoryError {
@@ -31,6 +34,9 @@ impl std::fmt::Display for HistoryError {
                 formatter,
                 "the state at the initial mark holds {count} BODY, FACE, EDGE, or VERTEX node(s)"
             ),
+            Self::CountOverflow => {
+                formatter.write_str("a replayed membership or topology count overflowed")
+            }
         }
     }
 }
@@ -61,36 +67,40 @@ fn membership(state: &State<'_>, xmt: u32) -> Option<Membership> {
 }
 
 impl Held {
-    fn at_partition(state: &State<'_>) -> Self {
-        let mut nodes = BTreeMap::new();
+    fn at_partition(state: &State<'_>) -> Result<Self, HistoryError> {
+        let mut nodes: BTreeMap<Membership, usize> = BTreeMap::new();
         for membership in state.nodes.keys().filter_map(|&xmt| membership(state, xmt)) {
-            *nodes.entry(membership).or_default() += 1;
+            let count = nodes.entry(membership).or_default();
+            *count = count.checked_add(1).ok_or(HistoryError::CountOverflow)?;
         }
-        Self(nodes)
+        Ok(Self(nodes))
     }
 
     /// Replace the nodes that state `left` with the nodes that state
     /// `entered`, and return the memberships that no node states any more.
-    fn step(&mut self, left: &[Membership], entered: &[Membership]) -> Vec<Membership> {
+    fn step(
+        &mut self,
+        left: &[Membership],
+        entered: &[Membership],
+    ) -> Result<Vec<Membership>, HistoryError> {
         for membership in entered {
             if let Some(nodes) = self.0.get_mut(membership) {
-                *nodes += 1;
+                *nodes = nodes.checked_add(1).ok_or(HistoryError::CountOverflow)?;
             }
         }
-        left.iter()
-            .copied()
-            .filter(|membership| {
-                let Some(nodes) = self.0.get_mut(membership) else {
-                    return false;
-                };
-                *nodes -= 1;
-                let none = *nodes == 0;
-                if none {
-                    self.0.remove(membership);
-                }
-                none
-            })
-            .collect()
+        let mut gone = Vec::new();
+        for &membership in left {
+            let Some(nodes) = self.0.get_mut(&membership) else {
+                continue;
+            };
+            let next = nodes.checked_sub(1).ok_or(HistoryError::CountOverflow)?;
+            *nodes = next;
+            if next == 0 {
+                self.0.remove(&membership);
+                gone.push(membership);
+            }
+        }
+        Ok(gone)
     }
 }
 
@@ -155,10 +165,15 @@ impl PartitionHistory {
                 .collect(),
             redundant: BTreeSet::new(),
         };
-        let mut held = Held::at_partition(walk.state());
+        let mut held = Held::at_partition(walk.state())?;
         let mut same_as_partition = true;
         for (applied, delta) in line.deltas.iter().enumerate() {
-            let ordinal = MarkOrdinal(line.deltas.len() - applied);
+            let ordinal = MarkOrdinal(
+                line.deltas
+                    .len()
+                    .checked_sub(applied)
+                    .ok_or(HistoryError::CountOverflow)?,
+            );
             if same_as_partition || topology == 0 {
                 out.redundant.insert(delta.mark.xmt());
             }
@@ -178,10 +193,13 @@ impl PartitionHistory {
             };
             let left = memberships(walk.state());
             walk.step().map_err(HistoryError::Replay)?;
-            for membership in held.step(&left, &memberships(walk.state())) {
+            for membership in held.step(&left, &memberships(walk.state()))? {
                 out.memberships.insert(membership, ordinal);
             }
-            topology = topology + restored_topology(delta) - created_topology(delta);
+            topology = topology
+                .checked_add(restored_topology(delta))
+                .and_then(|sum| sum.checked_sub(created_topology(delta)))
+                .ok_or(HistoryError::CountOverflow)?;
             same_as_partition &= delta.is_empty();
         }
         if topology != 0 {

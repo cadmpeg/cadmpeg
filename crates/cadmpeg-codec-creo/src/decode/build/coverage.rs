@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode-coverage counters for transferred features and numeric carriers.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::datum::DatumElement;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::decode::CoverageKey;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -14,8 +18,8 @@ use crate::loss::CreoLossCode;
 use super::super::feature_history::round::replayed_torus_minor_radius;
 use super::super::feature_record::FeatureRecord;
 use super::super::operation::{
-    Edges, Effect, Extrude, Faces, FillBoundary, Helix, HelixAxis, HoleForm, HolePlacement,
-    Operand, Operation, Profile, Revolve, Travel,
+    Edges, Effect, Extrude, Faces, FillBoundary, Helix, HelixAxis, HoleExtent, HoleForm,
+    HolePlacement, Operand, Operation, Profile, Revolve, Travel,
 };
 
 const FEATURE_KEYS: [CoverageKey; 76] = [
@@ -221,22 +225,53 @@ impl Tally {
 
 pub(super) fn collect_feature_coverage(
     scan: &ContainerScan,
+    ir: &CadIr,
     records: &[FeatureRecord],
     geometry_generator_feature_count: usize,
     coverage: &mut cadmpeg_ir::report::decode::Coverage,
     losses: &mut Vec<LossNote>,
 ) {
     let mut tally = Tally::new();
+    let projected = ir
+        .design
+        .features
+        .iter()
+        .map(|f| (&f.id, &f.definition.operation))
+        .collect::<BTreeMap<_, _>>();
     for record in records {
         tally.feature = record.id.to_string();
-        tally_feature(&mut tally, scan, record);
+        match projected.get(&record.id) {
+            Some(FeatureOperation::Datum(datum)) => match &datum.element {
+                DatumElement::Plane(plane) if plane.resolved.is_none() => {
+                    tally.count(key::TRANSFERRED_UNRESOLVED_DATUM_PLANE_FEATURE_COUNT);
+                }
+                DatumElement::Frame(frame) if frame.resolved.is_none() => {
+                    tally.count(key::TRANSFERRED_UNRESOLVED_DATUM_COORDINATE_SYSTEM_FEATURE_COUNT);
+                }
+                _ => {}
+            },
+            Some(FeatureOperation::Sketch(_)) => {}
+            _ => tally_feature(&mut tally, scan, record),
+        }
     }
-    let [sweeps, _, surface_operations, other_constructions, recognized, native, unresolved] =
+    let [sweeps, _, surface_operations, other_constructions, recognized, _, unresolved] =
         FEATURE_LOSSES.map(|(code, text, keys)| {
             let names = tally.names(keys);
             losses.extend(code.notes_naming(text, &names));
             names.len()
         });
+    let typed = records
+        .iter()
+        .filter(|record| {
+            matches!(
+                projected.get(&record.id),
+                Some(FeatureOperation::Datum(_) | FeatureOperation::Sketch(_))
+            ) || !matches!(
+                record.operation,
+                Operation::CurveEquation { .. } | Operation::Native { .. }
+            )
+        })
+        .count();
     coverage.extend(
         tally
             .named
@@ -245,7 +280,7 @@ pub(super) fn collect_feature_coverage(
     );
     coverage.extend([
         (key::TRANSFERRED_FEATURE_COUNT, records.len()),
-        (key::TRANSFERRED_TYPED_FEATURE_COUNT, records.len() - native),
+        (key::TRANSFERRED_TYPED_FEATURE_COUNT, typed),
         (
             key::TRANSFERRED_GEOMETRY_GENERATOR_FEATURE_COUNT,
             geometry_generator_feature_count,
@@ -418,7 +453,7 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
                     ),
                     (
                         key::TRANSFERRED_INCOMPLETE_HOLE_TERMINATION_FEATURE_COUNT,
-                        hole.depth.is_none(),
+                        hole.depth.is_none() && hole.extent != HoleExtent::ThroughAll,
                     ),
                 ],
             );
@@ -598,6 +633,7 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
         | Operation::DatumPlane(Some(_))
         | Operation::CoordinateSystem(Some(_))
         | Operation::StoredGeometry
+        | Operation::ClassStep(_)
         | Operation::TreeNode(_)
         | Operation::Helix(Helix {
             axis: HelixAxis::Placed { .. },
@@ -616,10 +652,12 @@ pub(in crate::decode::build) struct TorusParameterCoverage {
 }
 
 pub(super) fn torus_parameter_coverage(scan: &ContainerScan) -> TorusParameterCoverage {
-    let rows = scan.surfaces.parameters.iter().filter_map(|record| {
-        crate::surface::unique_surface_row(&scan.surfaces.rows, record.surface_id)
-            .map(|row| (record, row))
-    });
+    let unique_rows = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
+    let rows = scan
+        .surfaces
+        .parameters
+        .iter()
+        .filter_map(|record| Some((record, unique_rows.get(record.surface_id)?)));
     TorusParameterCoverage {
         radius_overrides: rows
             .clone()
@@ -659,10 +697,16 @@ where
     let mut counts = LegacyNumericCoverage::default();
     for record in records {
         match record.payload {
-            crate::legacy::NumericPayload::Scalar { .. } => counts.scalars += 1,
+            crate::legacy::NumericPayload::Scalar { .. } => {
+                counts.scalars = counts.scalars.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::malformed("Creo legacy numeric scalar count overflows")
+                })?;
+            }
             crate::legacy::NumericPayload::Array(_)
             | crate::legacy::NumericPayload::Empty { .. } => {
-                counts.arrays += 1;
+                counts.arrays = counts.arrays.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::malformed("Creo legacy numeric array count overflows")
+                })?;
             }
         }
         counts.elements = counts
@@ -675,8 +719,128 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{collect_feature_coverage, FeatureRecord, Operation};
+    use super::{collect_feature_coverage, CadIr, FeatureRecord, Operation};
     use crate::loss::CreoLossCode;
+
+    #[test]
+    fn projected_datums_define_coverage_and_unplaced_losses() {
+        use cadmpeg_ir::design::construction::{Construction, PlaneValue};
+        use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+        use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
+        use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::report::decode::Coverage;
+        use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+        for placed in [false, true] {
+            for operation in [
+                Operation::DatumPlane(None),
+                Operation::Native {
+                    kind: "datum".into(),
+                },
+            ] {
+                let record = FeatureRecord::new(
+                    cadmpeg_ir::design::ids::FeatureId::mint("creo:model:feature#4").unwrap(),
+                    operation,
+                );
+                let resolved = placed.then_some(PlaneValue {
+                    origin: FinitePoint3::new(Point3::new(0., 0., 0.)).unwrap(),
+                    normal: UnitVector3::Z_AXIS,
+                    x_axis: UnitVector3::X_AXIS,
+                });
+                let mut ir = CadIr::empty();
+                ir.design.features.push(Feature::new(
+                    record.id.clone(),
+                    FeatureDefinition::new(FeatureOperation::Datum(Box::new(Datum::new(
+                        DatumElement::Plane(Construction::new(Vec::new(), resolved)),
+                    )))),
+                ));
+                let mut coverage = Coverage::default();
+                let mut losses = Vec::new();
+                collect_feature_coverage(
+                    &crate::test_support::empty_container_scan(),
+                    &ir,
+                    &[record],
+                    0,
+                    &mut coverage,
+                    &mut losses,
+                );
+                for key in [
+                    crate::coverage::TRANSFERRED_UNRESOLVED_DATUM_PLANE_FEATURE_COUNT,
+                    crate::coverage::TRANSFERRED_EXPLICITLY_UNRESOLVED_FEATURE_COUNT,
+                ] {
+                    assert_eq!(coverage.get(key.as_str()), Some(&usize::from(!placed)));
+                }
+                assert_eq!(
+                    coverage.get(crate::coverage::TRANSFERRED_NATIVE_FEATURE_COUNT.as_str()),
+                    Some(&0)
+                );
+                assert_eq!(
+                    coverage.get(crate::coverage::TRANSFERRED_TYPED_FEATURE_COUNT.as_str()),
+                    Some(&1)
+                );
+                assert_eq!(
+                    losses
+                        .iter()
+                        .any(|l| l.code == CreoLossCode::FeatureDatumPlaneUnplaced.kind()),
+                    !placed
+                );
+                assert_eq!(
+                    losses
+                        .iter()
+                        .any(|l| l.code == CreoLossCode::FeatureConstructionUnresolved.kind()),
+                    !placed
+                );
+                assert!(!losses
+                    .iter()
+                    .any(|l| l.code == CreoLossCode::FeatureNativeSemantics.kind()));
+            }
+        }
+    }
+
+    #[test]
+    fn a_native_record_projected_as_a_sketch_counts_as_typed() {
+        use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+        let record = FeatureRecord::new(
+            cadmpeg_ir::design::ids::FeatureId::mint("creo:model:feature#4").unwrap(),
+            Operation::Native {
+                kind: "Native Feature".into(),
+            },
+        );
+        for sketched in [false, true] {
+            let mut ir = CadIr::empty();
+            if sketched {
+                ir.design.features.push(Feature::new(
+                    record.id.clone(),
+                    FeatureDefinition::new(FeatureOperation::Sketch(
+                        cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917").unwrap(),
+                    )),
+                ));
+            }
+            let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
+            let mut losses = Vec::new();
+            collect_feature_coverage(
+                &crate::test_support::empty_container_scan(),
+                &ir,
+                std::slice::from_ref(&record),
+                0,
+                &mut coverage,
+                &mut losses,
+            );
+            assert_eq!(
+                coverage.get(crate::coverage::TRANSFERRED_NATIVE_FEATURE_COUNT.as_str()),
+                Some(&usize::from(!sketched))
+            );
+            assert_eq!(
+                coverage.get(crate::coverage::TRANSFERRED_TYPED_FEATURE_COUNT.as_str()),
+                Some(&usize::from(sketched))
+            );
+            assert_eq!(
+                losses
+                    .iter()
+                    .any(|l| l.code == CreoLossCode::FeatureNativeSemantics.kind()),
+                !sketched
+            );
+        }
+    }
 
     #[test]
     fn a_feature_loss_names_its_features() {
@@ -694,6 +858,7 @@ mod tests {
         let mut losses = Vec::new();
         collect_feature_coverage(
             &crate::test_support::empty_container_scan(),
+            &CadIr::empty(),
             &records,
             0,
             &mut cadmpeg_ir::report::decode::Coverage::default(),
@@ -756,6 +921,7 @@ mod tests {
         let mut losses = Vec::new();
         collect_feature_coverage(
             &crate::test_support::empty_container_scan(),
+            &CadIr::empty(),
             &records,
             0,
             &mut coverage,
@@ -783,6 +949,44 @@ mod tests {
     }
 
     #[test]
+    fn a_through_all_hole_without_a_depth_states_its_termination() {
+        use crate::decode::operation::{Hole, HoleExtent, HoleForm};
+        let termination = |extent| {
+            let record = FeatureRecord::new(
+                cadmpeg_ir::design::ids::FeatureId::mint("creo:model:feature#10")
+                    .expect("feature id"),
+                Operation::Hole(Hole {
+                    entry: None,
+                    placements: Vec::new(),
+                    direction_from_axis: false,
+                    form: HoleForm::Simple,
+                    diameter: None,
+                    depth: None,
+                    flat_bottom: false,
+                    extent,
+                }),
+            );
+            let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
+            collect_feature_coverage(
+                &crate::test_support::empty_container_scan(),
+                &CadIr::empty(),
+                &[record],
+                0,
+                &mut coverage,
+                &mut Vec::new(),
+            );
+            coverage
+                .get(
+                    crate::coverage::TRANSFERRED_INCOMPLETE_HOLE_TERMINATION_FEATURE_COUNT.as_str(),
+                )
+                .copied()
+                .unwrap_or(0)
+        };
+        assert_eq!(termination(HoleExtent::ThroughAll), 0);
+        assert_eq!(termination(HoleExtent::Stored), 1);
+    }
+
+    #[test]
     fn extrude_without_direction_and_thicken_count_as_incomplete() {
         use crate::decode::operation::{
             Effect, Extrude, ExtrudeExtent, Faces, Profile, Thicken, Travel,
@@ -799,7 +1003,7 @@ mod tests {
                     travel: Travel::Unread,
                     extent: Some(ExtrudeExtent::ThroughAll),
                     effect: Effect::NewBody,
-                    solid: Some(true),
+                    solid: Some(cadmpeg_ir::design::options::BodyForm::Solid),
                 }),
             ),
             (
@@ -835,6 +1039,7 @@ mod tests {
         let mut losses = Vec::new();
         collect_feature_coverage(
             &crate::test_support::empty_container_scan(),
+            &CadIr::empty(),
             &records,
             0,
             &mut coverage,

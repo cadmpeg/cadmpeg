@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse Design segment metadata and the ordered feature timeline.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::bytes::zeros_in;
@@ -386,7 +388,10 @@ fn linked_component_binding(
         let reserved = at.checked_add(9)?..at.checked_add(reference_len)?;
         (bytes.get(at) == Some(&1) && target(entity) && zeros_in(bytes, reserved)).then_some(entity)
     };
-    if marker > 0 && bytes.get(marker - 1) == Some(&1) {
+    if marker
+        .checked_sub(1)
+        .is_some_and(|prev| bytes.get(prev) == Some(&1))
+    {
         return None;
     }
     let component_record_index = reference(marker, &|entity| component_entities.contains(&entity))?;
@@ -498,18 +503,27 @@ pub(crate) fn decode_component_naming_spaces(
         let mut by_component = ComponentBindings::new();
         let len36_offsets: Vec<usize> = LEN36_FINDER.find_iter(bytes).collect();
         for reserved_len in COMPONENT_UUID_RESERVED_LENGTHS {
-            let prefix_len = 1 + 8 + reserved_len;
+            let Some(prefix_len) = reserved_len.checked_add(9) else {
+                continue;
+            };
             for &uuid_offset in &len36_offsets {
                 let Some(marker) = uuid_offset.checked_sub(prefix_len) else {
                     continue;
                 };
-                if bytes[marker] != 1
-                    || (marker > 0 && bytes[marker - 1] == 1)
-                    || !zeros_in(bytes, marker + 9..uuid_offset)
+                if bytes.get(marker) != Some(&1)
+                    || marker
+                        .checked_sub(1)
+                        .is_some_and(|prev| bytes.get(prev) == Some(&1))
+                    || marker
+                        .checked_add(9)
+                        .is_none_or(|start| !zeros_in(bytes, start..uuid_offset))
                 {
                     continue;
                 }
-                let Some(component_record_index) = View::u64_le_at(bytes, marker + 1) else {
+                let Some(component_record_index) = marker
+                    .checked_add(1)
+                    .and_then(|at| View::u64_le_at(bytes, at))
+                else {
                     continue;
                 };
                 if !component_entities.contains(&component_record_index) {
@@ -541,13 +555,10 @@ pub(crate) fn decode_component_naming_spaces(
         }
         let link_entities = LinkEntities {
             linked: meta
-                .types
-                .iter()
-                .filter(|design_type| {
+                .entities_matching(|design_type| {
                     design_type.module == DESIGN_MODULE_FUSION
                         && design_type.is_type(COMPONENT_BINDING_LINK_TYPE_GUID)
                 })
-                .flat_map(|design_type| design_type.entities.values().copied())
                 .collect(),
             registered: meta
                 .types
@@ -700,10 +711,10 @@ pub(crate) fn registered_asset_settings(
 #[derive(Clone)]
 pub(crate) struct DesignPrimaryFrame<'a> {
     pub(crate) entity_id: u64,
-    pub(super) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
-    pub(super) start: usize,
-    pub(super) member_end: usize,
-    pub(super) end: usize,
+    pub(crate) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
+    pub(crate) start: usize,
+    pub(crate) member_end: usize,
+    pub(crate) end: usize,
     pub(crate) design_type: &'a SegmentTypeData,
 }
 
@@ -821,7 +832,7 @@ pub(super) fn scan_cached_primary_frames(
     })
 }
 
-pub(super) fn scan_design_primary_frames<'a>(
+pub(crate) fn scan_design_primary_frames<'a>(
     scan: &ContainerScan,
     bulk_entry_name: &str,
     meta: &'a crate::metastream::MetaStream,
@@ -1043,12 +1054,7 @@ impl<'a, 'm> PrimaryRecords<'a, 'm> {
             meta,
             ..
         } = *self;
-        let mut unresolved = meta
-            .types
-            .iter()
-            .filter(|row| row.is_type(type_guid))
-            .flat_map(|row| row.entities.values().copied())
-            .collect::<BTreeSet<_>>();
+        let mut unresolved = meta.entities_for_guid(type_guid).collect::<BTreeSet<_>>();
         if unresolved.is_empty() || meta.records.is_empty() {
             return TypedFrames::default();
         }
@@ -1207,6 +1213,71 @@ fn full_stream_types_fingerprint(types: &[SegmentType]) -> u64 {
     hasher.finish()
 }
 
+fn meta_stream_prefix(design_type: &SegmentType) -> Option<std::borrow::Cow<'_, str>> {
+    let scope = native_stream(design_type.id())?;
+    let scope_tail = scope.strip_prefix("f3d:")?;
+    if !scope_tail.ends_with("MetaStream.dat") {
+        return None;
+    }
+    if !scope_tail.as_bytes().contains(&b'%') {
+        return scope_tail
+            .strip_suffix("MetaStream.dat")
+            .map(std::borrow::Cow::Borrowed);
+    }
+    let decoded = cadmpeg_f3d_native::ids::stream_entry_name(scope)?;
+    decoded
+        .strip_suffix("MetaStream.dat")
+        .map(|prefix| std::borrow::Cow::Owned(prefix.to_owned()))
+}
+
+pub(crate) struct StreamTypesIndex<'a> {
+    types: &'a [SegmentType],
+    by_prefix: FastMap<std::borrow::Cow<'a, str>, Arc<CachedStreamTypesMap>>,
+}
+
+impl<'a> StreamTypesIndex<'a> {
+    pub(crate) fn new(types: &'a [SegmentType]) -> Self {
+        let mut grouped: FastMap<std::borrow::Cow<'a, str>, Vec<(usize, &'a SegmentTypeData)>> =
+            FastMap::default();
+        for (ordinal, design_type) in types.iter().enumerate() {
+            let Some(prefix) = meta_stream_prefix(design_type) else {
+                continue;
+            };
+            grouped
+                .entry(prefix)
+                .or_default()
+                .push((ordinal, &**design_type));
+        }
+        let by_prefix = grouped
+            .into_iter()
+            .map(|(prefix, rows)| {
+                let map = crate::metastream::sole_rows(rows)
+                    .into_iter()
+                    .filter_map(|(entity, ordinal)| {
+                        let ord = ordinal?;
+                        Some((entity, (ord, types[ord].version)))
+                    })
+                    .collect();
+                (prefix, Arc::new(map))
+            })
+            .collect();
+        Self { types, by_prefix }
+    }
+
+    pub(crate) fn by_entity(&self, bulk_entry_name: &str) -> StreamTypes<'a> {
+        let Some(prefix) = bulk_entry_name.strip_suffix("BulkStream.dat") else {
+            return StreamTypes::default();
+        };
+        match self.by_prefix.get(prefix) {
+            Some(by_entity) => StreamTypes::Cached {
+                types: self.types,
+                by_entity: Arc::clone(by_entity),
+            },
+            None => StreamTypes::default(),
+        }
+    }
+}
+
 pub(crate) fn stream_types_by_entity<'a>(
     types: &'a [SegmentType],
     bulk_entry_name: &str,
@@ -1262,6 +1333,239 @@ struct OriginSummary {
     roles: FastMap<u64, OriginRole>,
     components: usize,
     complete_runs: usize,
+}
+
+pub(crate) struct OriginSummaryIndex {
+    by_prefix: FastMap<String, OriginSummary>,
+}
+
+impl OriginSummaryIndex {
+    pub(crate) fn new(types: &[SegmentType]) -> Self {
+        let mut roles_by_prefix: FastMap<std::borrow::Cow<'_, str>, FastMap<u64, OriginRole>> =
+            FastMap::default();
+        let mut components_by_prefix: FastMap<std::borrow::Cow<'_, str>, HashSet<u64>> =
+            FastMap::default();
+        for design_type in types {
+            let Some(prefix) = meta_stream_prefix(design_type) else {
+                continue;
+            };
+            if is_component_naming_space_type(design_type) {
+                if let Some(components) = components_by_prefix.get_mut(prefix.as_ref()) {
+                    components.extend(design_type.entities.values().copied());
+                } else {
+                    components_by_prefix
+                        .entry(prefix.clone())
+                        .or_default()
+                        .extend(design_type.entities.values().copied());
+                }
+            }
+            let guid = design_type.type_guid.as_str();
+            let role = if guid.eq_ignore_ascii_case(ORIGIN_AXIS_TYPE_GUID) {
+                OriginRole::Axis
+            } else if guid.eq_ignore_ascii_case(ORIGIN_PLANE_TYPE_GUID) {
+                OriginRole::Plane
+            } else {
+                OriginRole::Other
+            };
+            let roles = if let Some(roles) = roles_by_prefix.get_mut(prefix.as_ref()) {
+                roles
+            } else {
+                roles_by_prefix.entry(prefix).or_default()
+            };
+            for &entity in design_type.entities.values() {
+                roles
+                    .entry(entity)
+                    .and_modify(|listed| {
+                        if *listed != role {
+                            *listed = OriginRole::Conflict;
+                        }
+                    })
+                    .or_insert(role);
+            }
+        }
+        let by_prefix = roles_by_prefix
+            .into_iter()
+            .map(|(prefix, roles)| {
+                let complete_runs = roles
+                    .keys()
+                    .filter(|&&first| is_complete_origin(&roles, first))
+                    .count();
+                let components = components_by_prefix
+                    .get(prefix.as_ref())
+                    .map_or(0, HashSet::len);
+                (
+                    prefix.into_owned(),
+                    OriginSummary {
+                        roles,
+                        components,
+                        complete_runs,
+                    },
+                )
+            })
+            .collect();
+        Self { by_prefix }
+    }
+
+    fn summary_for_stream(&self, stream: &str) -> Option<&OriginSummary> {
+        let tail = stream.strip_prefix("f3d:")?;
+        if !tail.as_bytes().contains(&b'%') {
+            return self.by_prefix.get(tail.strip_suffix("BulkStream.dat")?);
+        }
+        let entry = cadmpeg_f3d_native::ids::stream_entry_name(stream)?;
+        let prefix = entry.strip_suffix("BulkStream.dat")?;
+        self.by_prefix.get(prefix)
+    }
+
+    pub(crate) fn classify(&self, stream: &str, identity: u64) -> OriginClassification {
+        let Some(summary) = self.summary_for_stream(stream) else {
+            return OriginClassification::Unknown;
+        };
+        classify_in_summary(summary, identity)
+    }
+
+    pub(crate) fn is_construction_plane(&self, stream: &str, identity: u64) -> bool {
+        self.summary_for_stream(stream)
+            .is_some_and(|summary| summary.roles.get(&identity) == Some(&OriginRole::Plane))
+    }
+
+    pub(crate) fn is_construction_axis(&self, stream: &str, identity: u64) -> bool {
+        self.summary_for_stream(stream)
+            .is_some_and(|summary| summary.roles.get(&identity) == Some(&OriginRole::Axis))
+    }
+
+    pub(crate) fn sole_origin(&self, stream: &str) -> HashMap<u64, OriginEntity> {
+        let Some(summary) = self.summary_for_stream(stream) else {
+            return HashMap::new();
+        };
+        sole_origin_in_summary(summary)
+    }
+
+    pub(crate) fn component_origins(
+        &self,
+        stream: &str,
+        spaces: &[DesignComponentNamingSpace],
+    ) -> HashMap<String, HashMap<u64, OriginEntity>> {
+        let Some(summary) = self.summary_for_stream(stream) else {
+            return HashMap::new();
+        };
+        component_origins_in_summary(summary, stream, spaces)
+    }
+}
+
+fn classify_in_summary(summary: &OriginSummary, identity: u64) -> OriginClassification {
+    let roles = &summary.roles;
+    let components = summary.components;
+    let member = |first, ordinal| origin_member(roles, first, ordinal);
+    let is_complete = |first: u64| is_complete_origin(roles, first);
+    let is_partial = |first: u64| {
+        let compatible = (0..6).all(|ordinal| {
+            member(first, ordinal).is_some_and(|(role, expected)| {
+                role.is_none_or(|role| role == expected || role == OriginRole::Conflict)
+            })
+        });
+        compatible && (0..6).any(|ordinal| matches!(member(first, ordinal), Some((Some(_), _))))
+    };
+    let candidate_runs = || {
+        (0..6_u64).filter_map(|position| {
+            identity
+                .checked_sub(position)
+                .map(|first| (position, first))
+        })
+    };
+    if let Some((position, _)) = candidate_runs().find(|&(_, first)| is_complete(first)) {
+        let Ok(ordinal) = usize::try_from(position) else {
+            return OriginClassification::Unknown;
+        };
+        return OriginClassification::Origin(if ordinal < 3 {
+            OriginEntity::Axis(ordinal)
+        } else {
+            let Some(plane) = ordinal.checked_sub(3_usize) else {
+                return OriginClassification::Unknown;
+            };
+            OriginEntity::Plane(plane)
+        });
+    }
+    let every_origin_listed = components > 0 && summary.complete_runs == components;
+    if roles.get(&identity) == Some(&OriginRole::Conflict)
+        || (!every_origin_listed && candidate_runs().any(|(_, first)| is_partial(first)))
+    {
+        return OriginClassification::Unknown;
+    }
+    if roles.get(&identity) == Some(&OriginRole::Other) || summary.complete_runs > 0 {
+        return OriginClassification::NotOrigin;
+    }
+    OriginClassification::Unknown
+}
+
+fn sole_origin_in_summary(summary: &OriginSummary) -> HashMap<u64, OriginEntity> {
+    if summary.components != 1 {
+        return HashMap::new();
+    }
+    let roles = &summary.roles;
+    roles
+        .keys()
+        .filter(|first| is_complete_origin(roles, **first))
+        .filter_map(|first| origin_run_entries(*first))
+        .flatten()
+        .collect()
+}
+
+fn component_origins_in_summary(
+    summary: &OriginSummary,
+    stream: &str,
+    spaces: &[DesignComponentNamingSpace],
+) -> HashMap<String, HashMap<u64, OriginEntity>> {
+    if summary.components <= 1 || summary.complete_runs != summary.components {
+        return HashMap::new();
+    }
+    let mut stream_spaces = spaces
+        .iter()
+        .filter(|space| native_stream(&space.id) == Some(stream))
+        .collect::<Vec<_>>();
+    if stream_spaces.len() != summary.components {
+        return HashMap::new();
+    }
+    stream_spaces.sort_by_key(|space| space.component_record_index);
+    if stream_spaces
+        .windows(2)
+        .any(|pair| pair[0].component_record_index >= pair[1].component_record_index)
+    {
+        return HashMap::new();
+    }
+    let mut runs = summary
+        .roles
+        .keys()
+        .copied()
+        .filter(|first| is_complete_origin(&summary.roles, *first))
+        .collect::<Vec<_>>();
+    runs.sort_unstable();
+    if runs.len() != stream_spaces.len() {
+        return HashMap::new();
+    }
+    let mut by_component = HashMap::with_capacity(stream_spaces.len());
+    for (index, (space, first)) in stream_spaces.iter().zip(runs).enumerate() {
+        if space.component_record_index >= first {
+            return HashMap::new();
+        }
+        let Some(last) = first.checked_add(5) else {
+            return HashMap::new();
+        };
+        if index
+            .checked_add(1_usize)
+            .and_then(|next| stream_spaces.get(next))
+            .is_some_and(|next| last >= next.component_record_index)
+        {
+            return HashMap::new();
+        }
+        let Some(entries) = origin_run_entries(first) else {
+            return HashMap::new();
+        };
+        let uuid = space.context_uuid.as_str().to_ascii_lowercase();
+        if uuid.is_empty() || by_component.insert(uuid, entries).is_some() {
+            return HashMap::new();
+        }
+    }
+    by_component
 }
 
 std::thread_local! {
@@ -1321,10 +1625,13 @@ fn with_origin_summary<T>(
             full_stream_types_fingerprint,
             FastMap::default,
             |by_bulk| {
-                let summary = by_bulk
-                    .entry(bulk_entry_name.to_owned())
-                    .or_insert_with(|| build_origin_summary(types, bulk_entry_name));
-                read(summary)
+                if let Some(summary) = by_bulk.get(bulk_entry_name) {
+                    return read(summary);
+                }
+                let built = build_origin_summary(types, bulk_entry_name);
+                let result = read(&built);
+                by_bulk.insert(bulk_entry_name.to_owned(), built);
+                result
             },
         )
     })
@@ -1339,45 +1646,7 @@ pub(crate) fn classify_origin_entity(
         return OriginClassification::Unknown;
     };
     with_origin_summary(types, &entry, |summary| {
-        let roles = &summary.roles;
-        let components = summary.components;
-        let member = |first, ordinal| origin_member(roles, first, ordinal);
-        let is_complete = |first: u64| is_complete_origin(roles, first);
-        let is_partial = |first: u64| {
-            let compatible = (0..6).all(|ordinal| {
-                member(first, ordinal).is_some_and(|(role, expected)| {
-                    role.is_none_or(|role| role == expected || role == OriginRole::Conflict)
-                })
-            });
-            compatible && (0..6).any(|ordinal| matches!(member(first, ordinal), Some((Some(_), _))))
-        };
-        let candidate_runs = || {
-            (0..6_u64).filter_map(|position| {
-                identity
-                    .checked_sub(position)
-                    .map(|first| (position, first))
-            })
-        };
-        if let Some((position, _)) = candidate_runs().find(|&(_, first)| is_complete(first)) {
-            let Ok(ordinal) = usize::try_from(position) else {
-                return OriginClassification::Unknown;
-            };
-            return OriginClassification::Origin(if ordinal < 3 {
-                OriginEntity::Axis(ordinal)
-            } else {
-                OriginEntity::Plane(ordinal - 3)
-            });
-        }
-        let every_origin_listed = components > 0 && summary.complete_runs == components;
-        if roles.get(&identity) == Some(&OriginRole::Conflict)
-            || (!every_origin_listed && candidate_runs().any(|(_, first)| is_partial(first)))
-        {
-            return OriginClassification::Unknown;
-        }
-        if roles.get(&identity) == Some(&OriginRole::Other) || summary.complete_runs > 0 {
-            return OriginClassification::NotOrigin;
-        }
-        OriginClassification::Unknown
+        classify_in_summary(summary, identity)
     })
 }
 
@@ -1424,20 +1693,10 @@ pub(crate) fn sole_origin(types: &[SegmentType], stream: &str) -> HashMap<u64, O
     let Some(entry) = cadmpeg_f3d_native::ids::stream_entry_name(stream) else {
         return HashMap::new();
     };
-    with_origin_summary(types, &entry, |summary| {
-        if summary.components != 1 {
-            return HashMap::new();
-        }
-        let roles = &summary.roles;
-        roles
-            .keys()
-            .filter(|first| is_complete_origin(roles, **first))
-            .filter_map(|first| origin_run_entries(*first))
-            .flatten()
-            .collect()
-    })
+    with_origin_summary(types, &entry, sole_origin_in_summary)
 }
 
+#[cfg(test)]
 pub(crate) fn component_origins(
     types: &[SegmentType],
     stream: &str,
@@ -1447,56 +1706,7 @@ pub(crate) fn component_origins(
         return HashMap::new();
     };
     with_origin_summary(types, &entry, |summary| {
-        if summary.components <= 1 || summary.complete_runs != summary.components {
-            return HashMap::new();
-        }
-        let mut stream_spaces = spaces
-            .iter()
-            .filter(|space| native_stream(&space.id) == Some(stream))
-            .collect::<Vec<_>>();
-        if stream_spaces.len() != summary.components {
-            return HashMap::new();
-        }
-        stream_spaces.sort_by_key(|space| space.component_record_index);
-        if stream_spaces
-            .windows(2)
-            .any(|pair| pair[0].component_record_index >= pair[1].component_record_index)
-        {
-            return HashMap::new();
-        }
-        let mut runs = summary
-            .roles
-            .keys()
-            .copied()
-            .filter(|first| is_complete_origin(&summary.roles, *first))
-            .collect::<Vec<_>>();
-        runs.sort_unstable();
-        if runs.len() != stream_spaces.len() {
-            return HashMap::new();
-        }
-        let mut by_component = HashMap::with_capacity(stream_spaces.len());
-        for (index, (space, first)) in stream_spaces.iter().zip(runs).enumerate() {
-            if space.component_record_index >= first {
-                return HashMap::new();
-            }
-            let Some(last) = first.checked_add(5) else {
-                return HashMap::new();
-            };
-            if stream_spaces
-                .get(index + 1)
-                .is_some_and(|next| last >= next.component_record_index)
-            {
-                return HashMap::new();
-            }
-            let Some(entries) = origin_run_entries(first) else {
-                return HashMap::new();
-            };
-            let uuid = space.context_uuid.as_str().to_ascii_lowercase();
-            if uuid.is_empty() || by_component.insert(uuid, entries).is_some() {
-                return HashMap::new();
-            }
-        }
-        by_component
+        component_origins_in_summary(summary, stream, spaces)
     })
 }
 
@@ -1603,16 +1813,16 @@ pub(crate) fn parse_feature_timeline_record(
     })()?;
 
     let mut items = Vec::new();
-    let mut null_items = 0_usize;
+    let mut seen_null = false;
     let mut interior_null = false;
     for _ in 0..count {
         let target_offset = at.checked_add(1)?;
         let reference = take_reference(bytes, &mut at)?;
         if matches!(reference, Reference::Null) {
-            null_items += 1;
+            seen_null = true;
             continue;
         }
-        if null_items > 0 {
+        if seen_null {
             interior_null = true;
         }
         let target = local_reference(&reference, types)?;

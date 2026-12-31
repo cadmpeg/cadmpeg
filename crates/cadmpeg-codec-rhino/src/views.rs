@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Saved and active Rhino view presentation records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
@@ -15,11 +17,11 @@ use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 
 use crate::chunks::{
-    checksum_note, chunk_at, kept, long_chunk_at, open_long_chunk,
-    visit_children_through_class_end, ArchiveVersion, BoundedReader, FramingError,
-    TCODE_ENDOFTABLE,
+    checksum_note, chunk_at, kept, long_chunk_at, open_versioned_anonymous, require_long,
+    require_short_zero, visit_children_through_class_end, ArchiveVersion, BoundedReader,
+    FramingError, TCODE_ENDOFTABLE,
 };
-use crate::class_wrapper::{parse_userdata, require_long};
+use crate::class_wrapper::parse_userdata;
 use crate::container::{give_up_part, NativeInstall, Scan, TABLE_RECORD_PART, VIEW_RECORD_PART};
 use crate::records::{OpaqueRecord, Record};
 use crate::settings::{
@@ -311,6 +313,13 @@ fn scaled3(
         scaled3_coordinate(value[1], scale, offset)?,
         scaled3_coordinate(value[2], scale, offset)?,
     ])
+}
+
+fn reader_back(reader: &BoundedReader<'_>, bytes: usize) -> Result<usize, FramingError> {
+    let offset = reader.position();
+    offset
+        .checked_sub(bytes)
+        .ok_or(FramingError::Overflow { offset })
 }
 
 fn scaled3_coordinate(
@@ -609,7 +618,7 @@ fn parse_viewport(
     let port_valid = flag_i32(&mut reader)?;
     let projection = reader.i32()?;
     let camera_location = [reader.f64()?, reader.f64()?, reader.f64()?];
-    let camera_location = scaled3(camera_location, scale, reader.position() - 24)?;
+    let camera_location = scaled3(camera_location, scale, reader_back(&reader, 24)?)?;
     let vector = |reader: &mut BoundedReader<'_>| {
         read_finite_array::<3, FiniteReal>(reader, "viewport vector")
     };
@@ -635,7 +644,7 @@ fn parse_viewport(
     }
     let target = if version[1] >= 3 {
         let point = [reader.f64()?, reader.f64()?, reader.f64()?];
-        Some(scaled3(point, scale, reader.position() - 24)?)
+        Some(scaled3(point, scale, reader_back(&reader, 24)?)?)
     } else {
         None
     };
@@ -644,7 +653,7 @@ fn parse_viewport(
         let value = [reader.f64()?, reader.f64()?, reader.f64()?];
         let [Some(x), Some(y), Some(z)] = value.map(PositiveReal::new) else {
             return Err(FramingError::structural(
-                reader.position() - 24,
+                reader_back(&reader, 24)?,
                 "viewport scale is invalid",
             ));
         };
@@ -763,23 +772,10 @@ fn parse_attributes(
         ));
     }
     let view_type = reader.i32()?;
-    let width = reader.f64()?;
-    let height = reader.f64()?;
-    let [Some(width), Some(height)] = [width, height].map(FiniteReal::new) else {
-        return Err(FramingError::structural(
-            reader.position() - 16,
-            "view page size is not finite",
-        ));
-    };
+    let [width, height] =
+        crate::wire::read_finite_array::<2, FiniteReal>(&mut reader, "view page size")?;
     let _obsolete_parent = uuid(&mut reader)?;
-    for _ in 0..6 {
-        if !reader.f64()?.is_finite() {
-            return Err(FramingError::structural(
-                reader.position() - 8,
-                "view bounds are not finite",
-            ));
-        }
-    }
+    let _bounds = crate::wire::read_finite_array::<6, FiniteReal>(&mut reader, "view bounds")?;
     let display = if version[1] >= 2 {
         let id = uuid(&mut reader)?;
         (!id.is_nil()).then(|| format!("{id}"))
@@ -806,15 +802,13 @@ fn parse_attributes(
         section_behavior: None,
     };
     if version[1] >= 2 {
-        let (chunk, mut page) = open_long_chunk(
+        let (chunk, mut page, page_version) = open_versioned_anonymous(
             data,
             reader.position(),
             reader.end(),
             archive,
-            0x4000_8000,
             "page-settings wrapper is invalid",
         )?;
-        let page_version = (page.i32()?, page.i32()?);
         if page_version.0 != 1 || page_version.1 < 0 {
             return Err(FramingError::unsupported(
                 page.position(),
@@ -823,19 +817,10 @@ fn parse_attributes(
         }
         let page_number = page.i32()?;
         let page_settings_offset = page.position();
-        let width_mm = page.f64()?;
-        let height_mm = page.f64()?;
-        let margins_mm = [page.f64()?, page.f64()?, page.f64()?, page.f64()?];
-        let (Some(width_mm), Some(height_mm), [Some(left), Some(right), Some(top), Some(bottom)]) = (
-            FiniteReal::new(width_mm),
-            FiniteReal::new(height_mm),
-            margins_mm.map(FiniteReal::new),
-        ) else {
-            return Err(FramingError::structural(
-                page_settings_offset,
-                "page setting is not finite",
-            ));
-        };
+        let [width_mm, height_mm, left, right, top, bottom] =
+            crate::wire::read_finite_array::<6, FiniteReal>(&mut page, "page setting").map_err(
+                |_| FramingError::structural(page_settings_offset, "page setting is not finite"),
+            )?;
         let margins_mm = [left, right, top, bottom];
         let printer_name = utf16_retained(ctx, &mut page, "Rhino view printer name")?;
         page.skip_remaining()?;
@@ -862,32 +847,25 @@ fn parse_attributes(
                 FramingError::structural(count_offset, "clipping-plane count is invalid")
             })?;
         for _ in 0..count {
-            let (chunk, mut plane) = open_long_chunk(
+            let (chunk, mut plane, (major, minor)) = open_versioned_anonymous(
                 data,
                 reader.position(),
                 reader.end(),
                 archive,
-                0x4000_8000,
                 "clipping-plane wrapper is invalid",
             )?;
-            let (major, minor) = (plane.i32()?, plane.i32()?);
             if major != 1 || minor < 0 {
                 return Err(FramingError::unsupported(
                     plane.position(),
                     "clipping-plane version is unsupported",
                 ));
             }
-            let equation = [plane.f64()?, plane.f64()?, plane.f64()?, plane.f64()?];
-            let [Some(a), Some(b), Some(c), Some(source_d)] = equation.map(FiniteReal::new) else {
-                return Err(FramingError::structural(
-                    plane.position() - 32,
-                    "clipping equation is invalid",
-                ));
-            };
+            let [a, b, c, source_d] =
+                crate::wire::read_finite_array::<4, FiniteReal>(&mut plane, "clipping equation")?;
             let d = scaled_framing_coordinate(
                 source_d.get(),
                 scale,
-                plane.position() - 8,
+                reader_back(&plane, 8)?,
                 "clipping equation",
             )?;
             let equation = [a, b, c, d];
@@ -904,7 +882,7 @@ fn parse_attributes(
                     Some(scaled_framing_coordinate(
                         raw_depth,
                         scale,
-                        plane.position() - 8,
+                        reader_back(&plane, 8)?,
                         "clipping depth",
                     )?),
                     enabled,
@@ -972,9 +950,14 @@ fn scan_viewport_userdata(
         |child| {
             match child.typecode {
                 CLASS_USERDATA => {
-                    require_long(child, CLASS_USERDATA)?;
                     let mut warnings = Diagnostics::new();
-                    let parsed = parse_userdata(data, child, archive, &mut warnings);
+                    let parsed = require_long(child, CLASS_USERDATA)
+                        .and_then(|()| parse_userdata(data, child, archive, &mut warnings));
+                    let kept = warnings.optional(
+                        parsed,
+                        crate::loss::RhinoLossCode::ViewportUserdataDropped,
+                        format_args!("viewport userdata at offset {} dropped", child.header_start),
+                    )?;
                     for warning in warnings {
                         let code = warning
                             .code
@@ -990,8 +973,9 @@ fn scan_viewport_userdata(
                             ),
                         );
                     }
-                    parsed?;
-                    has_untyped_content = true;
+                    if kept.is_some() {
+                        has_untyped_content = true;
+                    }
                 }
                 0 => {
                     return Err(FramingError::structural(
@@ -1091,15 +1075,11 @@ fn parse_view_children(
             }
         }
         if child.typecode == TCODE_ENDOFTABLE {
-            if !child.short() || child.value()? != 0 {
-                return Err(FramingError::structural(
-                    offset,
-                    "view end marker is invalid",
-                ));
-            }
+            require_short_zero(&child, TCODE_ENDOFTABLE)
+                .map_err(|_| FramingError::structural(offset, "view end marker is invalid"))?;
             terminated = true;
         }
-        let parsed = (|| {
+        let parsed = (|| -> Result<(), FramingError> {
             match child.typecode {
                 VIEW_CPLANE if !child.short() => {
                     construction_plane =
@@ -1165,7 +1145,7 @@ fn parse_view_children(
                         *coordinate = scaled_framing_coordinate(
                             value,
                             scale,
-                            reader.position() - 24,
+                            reader_back(&reader, 24)?,
                             "view target",
                         )?;
                     }
@@ -1237,19 +1217,19 @@ fn parse_view_children(
                                     );
                                 }
                             }
-                            Err(FramingError::Resource(limit)) => {
-                                return Err(FramingError::Resource(limit));
+                            Err(error) => {
+                                let error = error.unless_limit()?;
+                                push_view_loss(
+                                    losses,
+                                    crate::loss::RhinoLossCode::ViewportUserdataDropped,
+                                    child.header_start,
+                                    "VIEW/VIEWPORT_USERDATA",
+                                    format_args!(
+                                        "viewport userdata at offset {} could not be framed: {error}",
+                                        child.header_start
+                                    ),
+                                );
                             }
-                            Err(error) => push_view_loss(
-                                losses,
-                                crate::loss::RhinoLossCode::ViewportUserdataDropped,
-                                child.header_start,
-                                "VIEW/VIEWPORT_USERDATA",
-                                format_args!(
-                                    "viewport userdata at offset {} could not be framed: {error}",
-                                    child.header_start
-                                ),
-                            ),
                         }
                     }
                 }
@@ -1258,7 +1238,7 @@ fn parse_view_children(
             Ok(())
         })();
         let meta = view_child_meta(child.typecode);
-        match parsed {
+        match crate::loss::admit_non_resource(parsed)? {
             Ok(()) => {
                 if meta.kind != "extension"
                     && child.typecode != VIEW_VIEWPORT_USERDATA
@@ -1276,7 +1256,6 @@ fn parse_view_children(
                     );
                 }
             }
-            Err(error @ FramingError::Resource(_)) => return Err(error),
             Err(error) => {
                 losses.truncate(losses_before);
                 let message = format!("{} dropped: {error}", meta.kind);
@@ -1291,11 +1270,15 @@ fn parse_view_children(
             }
         }
 
+        let byte_len = child
+            .next_offset()
+            .checked_sub(offset)
+            .ok_or(FramingError::Overflow { offset })?;
         children.push(ViewChild {
             typecode: format!("{:#010x}", child.typecode),
             kind: meta.kind,
             source_offset: cadmpeg_core::decode::u64_from_index(offset),
-            byte_len: cadmpeg_core::decode::u64_from_index(child.next_offset() - offset),
+            byte_len: cadmpeg_core::decode::u64_from_index(byte_len),
             sha256: cadmpeg_core::text::lower_hex(&cadmpeg_ir::hash::sha256(
                 &data[offset..child.next_offset()],
             )),
@@ -1429,7 +1412,7 @@ fn parse_list(
                 break;
             }
         };
-        if view.typecode != VIEW_RECORD || view.short() {
+        if require_long(&view, VIEW_RECORD).is_err() {
             let part = give_up_presentation(
                 ctx,
                 data,
@@ -1530,14 +1513,14 @@ fn parse_named_cplanes(
                 format_args!("{warning}"),
             );
         }
-        match parse_cplane(ctx, data, chunk.body().clone(), scale) {
+        match crate::loss::admit_non_resource(parse_cplane(ctx, data, chunk.body().clone(), scale))?
+        {
             Ok(value) => values.push(NamedConstructionPlane {
                 id: format!("rhino:document:construction_plane#{index:04}"),
                 source_offset: cadmpeg_core::decode::u64_from_index(chunk.header_start),
                 list_index: index,
                 value,
             }),
-            Err(error @ FramingError::Resource(_)) => return Err(error),
             Err(error) => push_view_loss(
                 &mut losses,
                 crate::loss::RhinoLossCode::PresentationRecordDropped,
@@ -1637,8 +1620,9 @@ impl ViewTables {
             );
         }
         self.installed.losses.append(&mut losses);
+        let index = self.views.len();
         self.views.push(view);
-        Ok(self.views.len() - 1)
+        Ok(index)
     }
 }
 
@@ -2074,6 +2058,46 @@ mod tests {
                 && loss.message.contains("could not be framed")
         }));
         assert!(ctx.finish_session().is_ok());
+    }
+
+    #[test]
+    fn viewport_userdata_skips_malformed_item_and_keeps_valid_sibling() {
+        let archive = ArchiveVersion::V8;
+        let class_uuid = [1_u8; 16];
+        let item_uuid = [2_u8; 16];
+        let mut header_body = class_uuid.to_vec();
+        header_body.extend(item_uuid);
+        header_body.extend(1_i32.to_le_bytes());
+        for value in [1.0_f64; 16] {
+            header_body.extend(value.to_le_bytes());
+        }
+        let mut header = crc_chunk(archive, 0x0002_fff9, &header_body);
+        let last = header.len() - 1;
+        header[last] ^= 1;
+        let payload = anonymous_chunk(archive, 0, &[0x51, 0x52]);
+        let mut good_body = vec![0x20];
+        good_body.extend(header);
+        good_body.extend(payload);
+
+        let mut userdata_body = long_chunk(archive, 0x0002_7ffd, &[0x10]);
+        userdata_body.extend(long_chunk(archive, 0x0002_7ffd, &good_body));
+        userdata_body.extend(short_chunk(archive, crate::chunks::TCODE_CLASS_END, 0));
+        let mut losses = Vec::new();
+        let scan = scan_viewport_userdata(
+            &userdata_body,
+            0..userdata_body.len(),
+            archive,
+            100,
+            &mut losses,
+        )
+        .expect("malformed sibling must not fail viewport userdata");
+        assert!(scan.has_untyped_content);
+        assert!(
+            losses
+                .iter()
+                .any(|loss| loss.code == crate::loss::RhinoLossCode::IntegrityFailure.kind()),
+            "{losses:?}"
+        );
     }
 
     #[test]

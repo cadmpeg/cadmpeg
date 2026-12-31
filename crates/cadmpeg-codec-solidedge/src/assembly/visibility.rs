@@ -4,6 +4,7 @@
 //! The stream is a form word and one root node. The members of the root node
 //! are records of the document's occurrences; the members of a nested node are
 //! objects of the referenced document and state none of them.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
 
@@ -18,6 +19,7 @@ use crate::layout::{
 const FORM_SHORT: u32 = 1;
 const FORM_PROPERTIES: u32 = 2;
 const WORD_FLAGS: u32 = 0x0008_0001;
+const RECORD_OCCURRENCE_GAP: usize = visibility_record::OCCURRENCE - visibility_record::RESERVED;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Visibility {
@@ -41,9 +43,7 @@ impl Reader<'_> {
     fn head(&mut self) -> Option<(u32, u32)> {
         let flags = self.word()?;
         if !self.short {
-            self.at = self
-                .at
-                .checked_add(visibility_record::OCCURRENCE - visibility_record::RESERVED)?;
+            self.at = self.at.checked_add(RECORD_OCCURRENCE_GAP)?;
         }
         Some((flags, self.word()?))
     }

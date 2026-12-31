@@ -17,7 +17,7 @@ use cadmpeg_ir::{CadIr, ContainerKind, ContainerSummary, SourceFidelity};
 use crate::dialect::{self, DgnVersion};
 use crate::loss::DgnLossCode;
 use crate::v8::insert_attr;
-use crate::{v7, v8};
+use crate::{v7, v7_elements, v7_lower, v8};
 
 fn root_definition_id() -> ProductDefinitionId {
     ProductDefinitionId::compose(
@@ -77,17 +77,23 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         return decode_v8(ctx, root);
     }
     if let Some(tcb) = v7::parse_tcb(root) {
-        return Ok(decode_v7(ctx, root, &tcb));
+        return decode_v7(ctx, root, &tcb);
     }
     Err(CodecError::WrongFormat(
         "Bentley MicroStation DGN V7 or V8 signature is absent".into(),
     ))
 }
 
-fn decode_v7(ctx: &DecodeContext<'_>, root: View<'_>, tcb: &v7::V7Tcb) -> Decoded {
+fn decode_v7(
+    ctx: &DecodeContext<'_>,
+    root: View<'_>,
+    tcb: &v7::V7Tcb,
+) -> Result<Decoded, CodecError> {
     let mut losses: Vec<LossNote> = Vec::new();
     let mut attributes: BTreeMap<NonBlankString, String> = BTreeMap::new();
     let mut declared: Vec<(NonBlankString, String)> = Vec::new();
+    let mut ir = CadIr::empty();
+    let units = v7::resolve_working_units(tcb);
 
     insert_attr(
         &mut attributes,
@@ -123,6 +129,11 @@ fn decode_v7(ctx: &DecodeContext<'_>, root: View<'_>, tcb: &v7::V7Tcb) -> Decode
         cadmpeg_core::nonblank_const!("dgn.v7.uor_per_sub"),
         tcb.uor_per_sub.to_string(),
     );
+    insert_attr(
+        &mut attributes,
+        cadmpeg_core::nonblank_const!("dgn.v7.mm_per_master"),
+        units.mm_per_master.to_string(),
+    );
     if let Some(mu) = &tcb.master_unit_label {
         insert_attr(
             &mut attributes,
@@ -154,49 +165,116 @@ fn decode_v7(ctx: &DecodeContext<'_>, root: View<'_>, tcb: &v7::V7Tcb) -> Decode
     }
 
     if !ctx.container_only() {
-        let scan = v7::scan_elements(root, tcb, &mut losses);
+        if !units.unit_label_recognized {
+            losses.push(DgnLossCode::MetadataUnreadable.note(
+                "V7 TCB master unit label is missing or unrecognized; falling back to 1.0 mm per master unit",
+            ));
+        }
+        if !units.scale_valid {
+            losses.push(DgnLossCode::MetadataUnreadable.note(
+                "V7 TCB working-unit product (sub_per_master * uor_per_sub) is zero or non-finite; falling back to 1.0 UOR per master unit",
+            ));
+        }
+
+        let parsed = v7_elements::parse_elements(root, tcb, &mut losses);
         insert_attr(
             &mut attributes,
             cadmpeg_core::nonblank_const!("dgn.v7.element_count"),
-            scan.element_count.to_string(),
+            parsed.element_count.to_string(),
         );
         insert_attr(
             &mut attributes,
             cadmpeg_core::nonblank_const!("dgn.v7.graphic_element_count"),
-            scan.graphic_count.to_string(),
+            parsed.graphic_count.to_string(),
         );
         insert_attr(
             &mut attributes,
             cadmpeg_core::nonblank_const!("dgn.v7.deleted_element_count"),
-            scan.deleted_count.to_string(),
+            parsed.deleted_count.to_string(),
         );
         insert_attr(
             &mut attributes,
             cadmpeg_core::nonblank_const!("dgn.v7.color_table_present"),
-            scan.color_table_present.to_string(),
+            parsed.color_table_present.to_string(),
         );
         insert_attr(
             &mut attributes,
             cadmpeg_core::nonblank_const!("dgn.v7.has_eof_sentinel"),
-            scan.has_eof_sentinel.to_string(),
+            parsed.has_eof_sentinel.to_string(),
         );
-        if !scan.element_types.is_empty() {
-            let types: Vec<String> = scan.element_types.iter().map(u8::to_string).collect();
+        if !parsed.element_types.is_empty() {
+            let types: Vec<String> = parsed.element_types.iter().map(u8::to_string).collect();
             insert_attr(
                 &mut attributes,
                 cadmpeg_core::nonblank_const!("dgn.v7.element_types"),
                 types.join(","),
             );
         }
-        if scan.graphic_count > 0 {
+
+        let mut lower_failures = 0usize;
+        let mut pending_notes: Vec<String> = Vec::new();
+        if ctx.depth().scope().holds(ArenaClass::Model) && !parsed.elements.is_empty() {
+            let lowered = v7_lower::lower_elements(
+                ctx,
+                &mut ir,
+                &root_definition_id(),
+                units,
+                &parsed.color_table,
+                &parsed.elements,
+            )?;
+            lower_failures = lowered.lower_failures;
+            pending_notes = lowered.pending_notes;
+            insert_attr(
+                &mut attributes,
+                cadmpeg_core::nonblank_const!("dgn.v7.lowered_bodies"),
+                lowered.lowered_bodies.to_string(),
+            );
+            insert_attr(
+                &mut attributes,
+                cadmpeg_core::nonblank_const!("dgn.v7.lowered_point_clouds"),
+                lowered.lowered_point_clouds.to_string(),
+            );
+            insert_attr(
+                &mut attributes,
+                cadmpeg_core::nonblank_const!("dgn.v7.lowered_tessellations"),
+                lowered.lowered_tessellations.to_string(),
+            );
+            insert_attr(
+                &mut attributes,
+                cadmpeg_core::nonblank_const!("dgn.v7.lowered_annotations"),
+                lowered.lowered_annotations.to_string(),
+            );
+            insert_attr(
+                &mut attributes,
+                cadmpeg_core::nonblank_const!("dgn.v7.lowered_occurrences"),
+                lowered.lowered_occurrences.to_string(),
+            );
+        }
+
+        if parsed.unsupported_count > 0 {
+            let types: Vec<String> = parsed.unsupported_types.iter().map(u8::to_string).collect();
             losses.push(DgnLossCode::ElementsPending.note(format!(
-                "V7 element stream contains {} graphic element(s); geometry decoding is pending",
-                scan.graphic_count
+                "V7 element stream contains {} unsupported graphic element(s) of type(s) {}",
+                parsed.unsupported_count,
+                types.join(",")
+            )));
+        }
+        if parsed.malformed_count > 0 {
+            losses.push(DgnLossCode::ElementsPending.note(format!(
+                "V7 element stream contains {} malformed graphic element(s) that could not be decoded",
+                parsed.malformed_count
+            )));
+        }
+        for note in pending_notes {
+            losses.push(DgnLossCode::ElementsPending.note(note));
+        }
+        if lower_failures > 0 {
+            losses.push(DgnLossCode::ElementsPending.note(format!(
+                "V7 element lowering skipped {lower_failures} graphic element(s) that could not be lowered into CADIR"
             )));
         }
     }
 
-    let mut ir = CadIr::empty();
     ir.source = Some(SourceMeta::classified(
         dialect::layers(DgnVersion::V7, declared),
         attributes,
@@ -204,11 +282,11 @@ fn decode_v7(ctx: &DecodeContext<'_>, root: View<'_>, tcb: &v7::V7Tcb) -> Decode
     let source_fidelity = SourceFidelity::for_root(root);
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
     body.losses = losses;
-    Decoded {
+    Ok(Decoded {
         ir,
         body,
         source_fidelity,
-    }
+    })
 }
 
 fn decode_v8(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {

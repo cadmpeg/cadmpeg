@@ -8,6 +8,7 @@
 //! loci, persistent identity links, and the ASM history graph. It returns the
 //! [`Finding`] values in a fixed emission order; callers append them to the
 //! generic IR validation report.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::history;
 use assembly::{validate_component_occurrences, validate_joint_activations};
@@ -62,7 +63,7 @@ use sketches::{
     validate_entity_headers, validate_profile_curve_selection, validate_sketch_geometry_identities,
     validate_sketch_placements, validate_sketch_relation_owners, validate_sketch_relations,
 };
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use xref::validate_xref_placement_sources;
 
 mod assembly;
@@ -157,21 +158,39 @@ struct Indexes<'a> {
     sketch_owner_ids: FastMap<(&'a str, u32), &'a str>,
 }
 
+fn push_finding(
+    findings: &mut Vec<Finding>,
+    check: Check,
+    rule: cadmpeg_ir::report::check::RuleName,
+    severity: Severity,
+    message: &'static str,
+    entity: Option<String>,
+) {
+    findings.push(Finding {
+        entity,
+        ..Finding::new(check, rule, severity, message.into())
+    });
+}
+
+const NATIVE_CONSTANT_RULE: cadmpeg_ir::report::check::RuleName =
+    cadmpeg_ir::rule_name!("f3d/validate.native-constant");
+const UNREAD_OPERAND_RULE: cadmpeg_ir::report::check::RuleName =
+    cadmpeg_ir::rule_name!("f3d/validate.operand-unread");
+
 fn push_constant_finding(
     findings: &mut Vec<Finding>,
     check: Check,
     message: &'static str,
     entity: Option<String>,
 ) {
-    findings.push(Finding {
+    push_finding(
+        findings,
+        check,
+        NATIVE_CONSTANT_RULE,
+        Severity::Error,
+        message,
         entity,
-        ..Finding::new(
-            check,
-            cadmpeg_ir::rule_name!("f3d/validate.native-constant"),
-            Severity::Error,
-            message.into(),
-        )
-    });
+    );
 }
 
 fn push_unread_operand_finding(
@@ -180,15 +199,36 @@ fn push_unread_operand_finding(
     message: &'static str,
     entity: Option<String>,
 ) {
-    findings.push(Finding {
+    push_finding(
+        findings,
+        check,
+        UNREAD_OPERAND_RULE,
+        Severity::Warning,
+        message,
         entity,
-        ..Finding::new(
-            check,
-            cadmpeg_ir::rule_name!("f3d/validate.operand-unread"),
-            Severity::Warning,
-            message.into(),
-        )
-    });
+    );
+}
+
+fn record_type_matches(
+    rows: &[&records::entity_header::SegmentType],
+    index: u64,
+    guid: &str,
+    version: Option<u32>,
+    base: Option<&str>,
+    module: Option<&str>,
+) -> bool {
+    crate::metastream::registered_as(
+        rows.iter()
+            .copied()
+            .filter(|row| {
+                version.is_none_or(|version| row.version == version)
+                    && base.is_none_or(|base| row.has_base(base))
+                    && module.is_none_or(|module| row.module == module)
+            })
+            .map(|row| &**row),
+        index,
+        guid,
+    )
 }
 
 impl<'a, 'd> Ctx<'a, 'd> {
@@ -530,7 +570,7 @@ fn validate_loaded(
         native.design_face_operands.clone()
     };
     let scope_histories = if compacted_with_source {
-        HashMap::new()
+        crate::design::scope_histories::HistoryDraft::default()
     } else {
         let scope_histories = ctx.documents.scope_histories(native);
         expected_face_operands = ctx.documents.bind(

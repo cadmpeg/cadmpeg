@@ -36,7 +36,8 @@ use super::matching::Matchers;
 use super::ops::sketches::check_region_pick;
 use super::states::{Extent, States};
 use super::walk::{with_limits, PicksView, SelectionView, TermView};
-use super::{error, record_finding, warning, Held, Holder};
+use super::{error, warning, Held, Holder};
+use crate::validate::record_finding;
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey, PositionKey};
 
 #[derive(Clone, Copy)]
@@ -332,12 +333,14 @@ fn check_rules(selection: &SelectionView<'_>, site: Site<'_>, findings: &mut Vec
 
 fn picks_curve(pick: &Picked) -> bool {
     match &pick.target {
-        PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_) => true,
         PickTarget::Entity(name) => {
             let kinds = name.kinds();
             kinds.contains(&NameKind::Curve) || kinds.contains(&NameKind::Edge)
         }
-        _ => false,
+        target => matches!(
+            super::ops::picks::target_class(target),
+            super::ops::picks::Class::SketchEntity | super::ops::picks::Class::SpatialSketchEntity
+        ),
     }
 }
 
@@ -567,21 +570,15 @@ fn of_workpiece(
     bodies: &BTreeSet<&str>,
     id: &str,
 ) -> Option<bool> {
-    if topology.bodies.contains_key(id) {
-        return Some(bodies.contains(id));
+    if let Some(owners) = topology.entity_bodies(id) {
+        return Some(owners.iter().any(|body| bodies.contains(body)));
     }
-    if topology.faces.contains_key(id) {
-        return topology
-            .face_body(id)
-            .map(|body| bodies.contains(body.id.as_str()));
-    }
-    if topology.edges.contains_key(id) {
-        let owners = topology.edge_bodies(id);
-        return (!owners.is_empty()).then(|| owners.iter().any(|body| bodies.contains(body)));
-    }
-    if topology.vertices.contains_key(id) {
-        let owners = topology.vertex_bodies(id);
-        return (!owners.is_empty()).then(|| owners.iter().any(|body| bodies.contains(body)));
+    if topology.bodies.contains_key(id)
+        || topology.faces.contains_key(id)
+        || topology.edges.contains_key(id)
+        || topology.vertices.contains_key(id)
+    {
+        return None;
     }
     if topology.surfaces.contains_key(id) {
         return Some(topology.faces.values().any(|face| {
@@ -863,10 +860,7 @@ impl<'x, 'a: 'x> AnchoredStates<'x> for SiteStates<'x, 'a> {
     }
 
     fn rollback_position(&self, position: PositionKey<'x>) -> Option<PositionKey<'x>> {
-        let PositionKey::After(MemberKey::Container(id)) = position else {
-            return Some(position);
-        };
-        match self.index.records.containers.get(id).copied() {
+        match self.index.records.container_after(position) {
             Some(container @ Container::Ordered { .. }) => {
                 DesignRecords::rollback_position(container)
             }

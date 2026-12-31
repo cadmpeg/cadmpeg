@@ -6,6 +6,8 @@
 //! source order; the first row the grammar does not admit ends the table and
 //! is recorded as its stop.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod features;
 
 use cadmpeg_core::decode::View;
@@ -119,23 +121,35 @@ fn config_names(payload: &[u8]) -> std::collections::BTreeMap<u32, String> {
     use cadmpeg_core::bytes::find_from;
     const MARKER: &[u8] = b"\xe3ConfigName\0\xe2\x33";
     let mut names = std::collections::BTreeMap::new();
-    let mut from = 0usize;
+    let mut from = 0_usize;
     while let Some(at) = find_from(payload, MARKER, from) {
-        let start = at + MARKER.len();
+        let Some(start) = at.checked_add(MARKER.len()) else {
+            break;
+        };
         let Some(length) = payload
             .get(start..)
             .and_then(|rest| rest.iter().position(|&byte| byte == 0))
         else {
             break;
         };
-        let value = &payload[start..start + length];
-        let after = start + length + 1;
+        let Some(value_end) = start.checked_add(length) else {
+            break;
+        };
+        let Some(value) = payload.get(start..value_end) else {
+            break;
+        };
+        let Some(after) = value_end.checked_add(1) else {
+            break;
+        };
+        let Some(next_from) = at.checked_add(1) else {
+            break;
+        };
         let Some((id, after_id)) = crate::psb::compact_int(payload, after) else {
-            from = at + 1;
+            from = next_from;
             continue;
         };
         let Some((ref_type, end)) = crate::psb::compact_int(payload, after_id) else {
-            from = after_id.max(at + 1);
+            from = after_id.max(next_from);
             continue;
         };
         if ref_type == COMPONENT_ATTRIBUTE_REF_TYPE {
@@ -145,7 +159,7 @@ fn config_names(payload: &[u8]) -> std::collections::BTreeMap<u32, String> {
                 }
             }
         }
-        from = end.max(at + 1);
+        from = end.max(next_from);
     }
     names
 }
@@ -240,7 +254,9 @@ pub(crate) fn member_fields(payload: &[u8]) -> impl Iterator<Item = usize> + '_ 
     let mut next = cadmpeg_core::bytes::find(payload, MEMBERS_FIELD);
     std::iter::from_fn(move || {
         let at = next?;
-        next = cadmpeg_core::bytes::find_from(payload, MEMBERS_FIELD, at + 1);
+        next = at
+            .checked_add(1)
+            .and_then(|from| cadmpeg_core::bytes::find_from(payload, MEMBERS_FIELD, from));
         Some(at)
     })
 }
@@ -282,12 +298,13 @@ fn named(view: &mut View<'_>, kind: u8, field: &[u8]) -> Result<(), RowFault> {
 
 fn optional_named(view: &mut View<'_>, kind: u8, field: &[u8]) -> Result<bool, RowFault> {
     let unread = view.unread();
-    let len = 3 + field.len();
+    let field_end = 2_usize.checked_add(field.len()).ok_or(Broken)?;
+    let len = field_end.checked_add(1).ok_or(Broken)?;
     let matches = unread.len() >= len
-        && unread[0] == 0xe0
-        && unread[1] == kind
-        && &unread[2..2 + field.len()] == field
-        && unread[2 + field.len()] == 0;
+        && unread.first() == Some(&0xe0)
+        && unread.get(1) == Some(&kind)
+        && unread.get(2..field_end) == Some(field)
+        && unread.get(field_end) == Some(&0);
     if matches {
         view.skip(len).ok_or(Broken)?;
     }
@@ -355,9 +372,7 @@ fn positional_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), Row
     let kind = MemberKind::from_byte(view.u8().ok_or(Broken)?);
     let child = name(view)?;
     let family_name = name(view)?;
-    if view.unread().first() == Some(&NULL_REFERENCE) {
-        view.skip(1).ok_or(Broken)?;
-    }
+    crate::psb::consume_if(view, NULL_REFERENCE).ok_or(Broken)?;
     let mut frame = [0.0; 12];
     frame_slots(view, &mut frame)?;
     element_repeat(view, element)?;
@@ -386,7 +401,7 @@ const NULL_REFERENCE: u8 = 0xe1;
 /// reading here; a stated token that runs past the section, decodes to a
 /// non-finite value, or repeats at the start of a run breaks the grammar.
 fn frame_slots(view: &mut View<'_>, slots: &mut [f64]) -> Result<(), RowFault> {
-    let mut filled = 0;
+    let mut filled = 0_usize;
     while filled < slots.len() {
         let head = view.u8().ok_or(Broken)?;
         if let 0xe4..=0xe6 = head {
@@ -405,7 +420,7 @@ fn frame_slots(view: &mut View<'_>, slots: &mut [f64]) -> Result<(), RowFault> {
             return Err(Unread);
         }
         *slots.get_mut(filled).ok_or(Broken)? = scalar::frame_scalar(head, view).ok_or(Broken)?;
-        filled += 1;
+        filled = filled.checked_add(1).ok_or(Broken)?;
     }
     Ok(())
 }

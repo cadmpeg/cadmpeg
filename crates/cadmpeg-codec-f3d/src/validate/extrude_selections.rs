@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of extrude selection groups and entity selection operands.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{design_stream, push_constant_finding, Ctx};
 use crate::{design, history};
@@ -241,7 +242,8 @@ pub(super) fn validate_extrude_selection_group_members(
             };
             let next = usize::try_from(ordinal)
                 .ok()
-                .and_then(|ordinal| group.members().get(ordinal + 1));
+                .and_then(|ordinal| ordinal.checked_add(1))
+                .and_then(|next_ordinal| group.members().get(next_ordinal));
             next.is_none_or(|next_record_index| {
                 let Some(next_ordinal) = ordinal.checked_add(1) else {
                     return false;

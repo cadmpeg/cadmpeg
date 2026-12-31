@@ -2,6 +2,8 @@
 //! Single linear pass ensuring every non-root entity in [`SkpModel`] carries a
 //! unique, non-zero `entity_id` before any neutral IR conversion stage runs.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -250,11 +252,10 @@ impl IdRenamer {
 }
 
 fn count_entities(model: &SkpModel) -> Result<usize, CodecError> {
-    let mut total = if model.definitions.is_empty() {
-        0
-    } else {
-        model.definitions.len() - 1
-    };
+    let mut total = model
+        .definitions
+        .split_first()
+        .map_or(0, |(_, rest)| rest.len());
     let add = |acc: usize, n: usize| -> Result<usize, CodecError> {
         acc.checked_add(n)
             .ok_or_else(|| CodecError::Malformed("skp entity count overflow".to_owned()))

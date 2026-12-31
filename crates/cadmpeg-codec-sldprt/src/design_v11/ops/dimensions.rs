@@ -82,7 +82,7 @@ pub(in crate::design_v11) fn state(
         if OFFSET_CLASSES.contains(&row.class.as_str()) {
             continue;
         }
-        let feature = features.iter().find(|feature| feature.id == row.owner);
+        let feature = context.sketch_feature(features, &row.owner);
         let Some((feature, record)) =
             feature.and_then(|feature| Some((feature, context.read.record(feature)?)))
         else {
@@ -166,6 +166,12 @@ fn locus(context: &Context<'_>, operand: &Operand<Planar>) -> Option<Locus> {
     }
 }
 
+/// The one curve that a length dimension names, beside which it can name a point of the curve.
+fn measured_curve(operands: Vec<(ArrayKind, Operand<Planar>)>) -> Option<Operand<Planar>> {
+    let curves = operands.into_iter().filter(|(kind, _)| kind.is_curve());
+    crate::sole::sole(curves).map(|(_, curve)| curve)
+}
+
 /// The center point of an arc or a circle of the sketch, from which a distance to it is measured.
 fn center(entities: &[SketchEntity<Planar>], operand: Operand<Planar>) -> Option<Operand<Planar>> {
     let Operand::Entity(arc) = &operand else {
@@ -223,7 +229,7 @@ impl Reader<'_> {
                     let agrees = between.is_none_or(|between| {
                         let whole = std::f64::consts::PI;
                         let rest = |angle: f64| {
-                            let rest = angle.rem_euclid(whole);
+                            let rest = f64::rem_euclid(angle, whole);
                             rest.min(whole - rest)
                         };
                         near(rest(between), rest(value))
@@ -306,17 +312,18 @@ impl Reader<'_> {
 
     fn measured(&self, row: &RowDimension, read: &RowRelations) -> Option<Form> {
         use ArrayKind::{Arc, Line, Point};
+        let at = self.context.sketch_anchor(&row.owner);
         let operands = row.operands.as_ref()?.iter();
         let operands =
-            operands.map(|(kind, place)| Some((*kind, place_operand(self, place, read)?)));
+            operands.map(|(kind, place)| Some((*kind, place_operand(self, place, read, &at)?)));
         let operands = operands.collect::<Option<Vec<_>>>()?;
+        if ["sgArcLenDim", "sgSplineLengthDim", "sgLoopLengthDim"].contains(&row.class.as_str()) {
+            return measured_curve(operands).map(Form::Length);
+        }
         let kinds = operands.iter().map(|(kind, _)| *kind).collect::<Vec<_>>();
         let mut operands = operands.into_iter().map(|(_, operand)| operand);
         match (row.class.as_str(), kinds.as_slice()) {
             ("sgCircleDim" | "sgSameCircleDim", [Arc]) => Some(Form::Radial(operands.next()?)),
-            ("sgArcLenDim" | "sgSplineLengthDim" | "sgLoopLengthDim", [_]) => {
-                Some(Form::Length(operands.next()?))
-            }
             ("sgAnglDim", [Line, Line]) => Some(Form::Angle([operands.next()?, operands.next()?])),
             (class, [Point | Arc | Line, Point | Arc | Line]) => {
                 let along = match class {
@@ -341,6 +348,19 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_length_dimension_measures_the_one_curve_that_it_names() {
+        let own = |name: &str| {
+            let id = format!("sldprt:model:sketch-entity#test:{name}");
+            Operand::Entity(cadmpeg_test_support::ids::mint(&id))
+        };
+        let point = || (ArrayKind::Point, own("point"));
+        let spline = || (ArrayKind::Spline, own("spline"));
+        assert_eq!(measured_curve(vec![point(), spline()]), Some(own("spline")));
+        assert_eq!(measured_curve(vec![spline()]), Some(own("spline")));
+        assert_eq!(measured_curve(vec![point()]), None);
+    }
 
     #[test]
     fn a_distance_to_an_arc_is_measured_from_its_center() {

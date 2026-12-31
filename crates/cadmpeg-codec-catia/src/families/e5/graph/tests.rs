@@ -478,7 +478,7 @@ fn aa_nurbs_pcurve_decodes_distinct_knots_and_poles() {
     payload.push(0);
     let mut truncated = payload.clone();
     truncated.pop();
-    assert!(parse_nurbs_pcurve(&truncated, 2, 7).is_none());
+    assert!(parse_nurbs_pcurve(&truncated, 2, 7, None).is_none());
 
     let E5Pcurve {
         surface,
@@ -490,7 +490,7 @@ fn aa_nurbs_pcurve_decodes_distinct_knots_and_poles() {
                 control_points,
                 weights,
             },
-    } = parse_nurbs_pcurve(&payload, 2, 7).expect("AA NURBS pcurve")
+    } = parse_nurbs_pcurve(&payload, 2, 7, None).expect("AA NURBS pcurve")
     else {
         panic!("AA record did not produce a NURBS pcurve");
     };
@@ -511,13 +511,41 @@ fn aa_nurbs_pcurve_decodes_distinct_knots_and_poles() {
             rational.extend_from_slice(&weight.to_le_bytes());
         }
         rational.extend_from_slice(&payload[tail..]);
-        parse_nurbs_pcurve(&rational, 2, 7)
+        parse_nurbs_pcurve(&rational, 2, 7, None)
     };
     assert!(matches!(
         rational([1.0, 0.5]),
         Some(E5Pcurve { kind: E5PcurveKind::Nurbs { weights: Some(weights), .. }, .. }) if weights == finite_lane(&[1.0, 0.5])
     ));
+    let mut bad_weight_refusal = crate::nurbs::LaneRefusals::new();
+    let mut bad_weight = payload[..tail].to_vec();
+    bad_weight[2] = 1;
+    for weight in [1.0_f64, -1.0] {
+        bad_weight.extend_from_slice(&weight.to_le_bytes());
+    }
+    bad_weight.extend_from_slice(&payload[tail..]);
+    assert!(parse_nurbs_pcurve(&bad_weight, 2, 7, Some(&mut bad_weight_refusal)).is_none());
+    assert!(
+        bad_weight_refusal
+            .take_notes()
+            .iter()
+            .any(|note| note.message.contains("weight")),
+        "refused non-positive weight must record a loss note"
+    );
     assert!(rational([1.0, 0.0]).is_none());
+    let mut nan_weight_refusal = crate::nurbs::LaneRefusals::new();
+    let mut nan_weight = payload[..tail].to_vec();
+    nan_weight[2] = 1;
+    for weight in [1.0_f64, f64::NAN] {
+        nan_weight.extend_from_slice(&weight.to_le_bytes());
+    }
+    nan_weight.extend_from_slice(&payload[tail..]);
+    assert!(parse_nurbs_pcurve(&nan_weight, 2, 7, Some(&mut nan_weight_refusal)).is_none());
+    assert_eq!(
+        nan_weight_refusal.note_count(),
+        1,
+        "non-finite NaN weight must record a refusal loss note"
+    );
     let limit_past_its_arc = |mode: u8, weights: &[f64]| {
         let mut stored = vec![0x81, 0x87, mode, 0];
         for value in [1_u32, 0, 0, 3, 0] {
@@ -533,14 +561,14 @@ fn aa_nurbs_pcurve_decodes_distinct_knots_and_poles() {
             stored.extend_from_slice(&value.to_le_bytes());
         }
         stored.extend_from_slice(&payload[tail..]);
-        parse_nurbs_pcurve(&stored, 2, 7).map(|pcurve| pcurve.native_range())
+        parse_nurbs_pcurve(&stored, 2, 7, None).map(|pcurve| pcurve.native_range())
     };
     assert_eq!(limit_past_its_arc(1, &[1.0; 3]), Some([0.0, 1.0]));
     assert_eq!(limit_past_its_arc(0, &[]), None);
     let mut inset = payload.clone();
     inset[tail + 4..tail + 12].copy_from_slice(&0.125_f64.to_le_bytes());
     let decoded =
-        crate::test_support::with_service_context(|_ctx| parse_nurbs_pcurve(&inset, 2, 7))
+        crate::test_support::with_service_context(|_ctx| parse_nurbs_pcurve(&inset, 2, 7, None))
             .expect("service resource budget");
     assert!(
         matches!(decoded, E5Pcurve { kind: E5PcurveKind::Nurbs { .. }, range, .. } if range == finite_pair([0.125, 1.0]))
@@ -558,7 +586,7 @@ fn aa_nurbs_pcurve_decodes_distinct_knots_and_poles() {
         let mut invalid = payload.clone();
         invalid[tail + offset..tail + offset + bytes.len()].copy_from_slice(&bytes);
         assert!(crate::test_support::with_service_context(|_ctx| {
-            parse_nurbs_pcurve(&invalid, 2, 7)
+            parse_nurbs_pcurve(&invalid, 2, 7, None)
         })
         .is_none());
     }
@@ -885,4 +913,13 @@ fn body_allocations_map_unique_adjacent_0x0d_bundles_to_allocation_end() {
     assert_eq!(allocations.get(&42), Some(&40));
     assert_eq!(allocations.get(&302), Some(&300));
     assert_eq!(allocations.len(), 2);
+}
+
+#[test]
+fn truncated_edge_attribute_is_rejected() {
+    assert!(!super::is_edge_attribute(0x08, &[0x81]));
+    assert!(!super::is_edge_attribute(0x08, &[0x81, 0, 0]));
+    assert!(super::is_edge_attribute(0x08, &[0x81, 0, 0, 0, 0]));
+    assert!(!super::is_edge_attribute(0x04, &[0x81, 0, 0, 0, 0]));
+    assert!(super::is_edge_attribute(0x04, &[0x81, 0, 0, 0, 0, 0, 0]));
 }

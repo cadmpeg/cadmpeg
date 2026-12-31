@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact copy-paste bodies operation scopes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::shared_frames::marked_record_reference;
 use crate::layout::copy_paste_bodies_scope_prefix as prefix;
@@ -26,23 +27,25 @@ pub(super) fn exact_copy_paste_bodies_operation(
     {
         return None;
     }
-    let body_count = scope.reference_members().len() - 1;
+    let body_count = scope.reference_members().len().checked_sub(1)?;
     let mut bodies = Vec::new();
     let parsed = (|| -> Option<DesignCopyPasteBodiesOperation> {
         let start = usize::try_from(scope.byte_offset()).ok()?;
-        let references_at =
-            if bytes.get(start + prefix::ZERO_RUN_9..start + prefix::PROLOGUE_BYTE)? == [0; 9]
-                && bytes.get(start + prefix::PROLOGUE_BYTE) == Some(&0)
-                && View::u32_le_at(bytes, start + prefix::MARKER_WORD)? == prefix::MARKER_WORD_VALUE
-            {
-                start + prefix::BODY_GROUP_REFERENCE
-            } else {
-                start + UNMARKED_BODY_GROUP_REFERENCE
-            };
+        let references_at = if bytes.get(
+            start.checked_add(prefix::ZERO_RUN_9)?..start.checked_add(prefix::PROLOGUE_BYTE)?,
+        )? == [0; 9]
+            && bytes.get(start.checked_add(prefix::PROLOGUE_BYTE)?) == Some(&0)
+            && View::u32_le_at(bytes, start.checked_add(prefix::MARKER_WORD)?)?
+                == prefix::MARKER_WORD_VALUE
+        {
+            start.checked_add(prefix::BODY_GROUP_REFERENCE)?
+        } else {
+            start.checked_add(UNMARKED_BODY_GROUP_REFERENCE)?
+        };
         let body_group_record_index = marked_record_reference(bytes, references_at)?;
         let relation_record_index = marked_record_reference(
             bytes,
-            references_at + (prefix::RELATION_REFERENCE - prefix::BODY_GROUP_REFERENCE),
+            references_at.checked_add(prefix::RELATION_REFERENCE - prefix::BODY_GROUP_REFERENCE)?,
         )?;
         if *scope.reference_members().values().next()? != body_group_record_index {
             return None;
@@ -54,7 +57,7 @@ pub(super) fn exact_copy_paste_bodies_operation(
         let (body_group_class_tag, body_group_after_tag) =
             lp_ascii_filtered_view(bytes, body_group_at, 3..=3, u8::is_ascii_digit)?;
         let body_group_after_index = body_group_after_tag.checked_add(4)?;
-        if bytes.get(body_group_after_index..body_group_after_index + 10)? != [0; 10] {
+        if bytes.get(body_group_after_index..body_group_after_index.checked_add(10)?)? != [0; 10] {
             return None;
         }
         let body_group_count_at = body_group_after_index.checked_add(10)?;
@@ -70,23 +73,26 @@ pub(super) fn exact_copy_paste_bodies_operation(
         let (relation_class_tag, after_tag) =
             lp_ascii_filtered_view(bytes, relation_at, 3..=3, u8::is_ascii_digit)?;
         let after_index = after_tag.checked_add(4)?;
-        if bytes.get(after_index..after_index + 8)? != [0; 8] {
+        if bytes.get(after_index..after_index.checked_add(8)?)? != [0; 8] {
             return None;
         }
         let count_at = after_index.checked_add(8)?;
         if bytes.get(count_at) != Some(&1) {
             return None;
         }
-        let reference_count = usize::try_from(View::u32_le_at(bytes, count_at + 1)?).ok()?;
+        let reference_count =
+            usize::try_from(View::u32_le_at(bytes, count_at.checked_add(1)?)?).ok()?;
         if reference_count != body_count.checked_mul(2)? {
             return None;
         }
         let references_at = count_at.checked_add(5)?;
         let body_reference = |at: usize, trailing_zeros: usize| {
-            if bytes.get(at) != Some(&1) || !zeros_in(bytes, at + 5..at + 5 + trailing_zeros) {
+            let zeros_start = at.checked_add(5)?;
+            let zeros_end = zeros_start.checked_add(trailing_zeros)?;
+            if bytes.get(at) != Some(&1) || !zeros_in(bytes, zeros_start..zeros_end) {
                 return None;
             }
-            View::u32_le_at(bytes, at + 1)
+            View::u32_le_at(bytes, at.checked_add(1)?)
         };
         for (ordinal, operand) in operands.into_iter().enumerate() {
             let source_at = references_at.checked_add(ordinal.checked_mul(30)?)?;
@@ -95,14 +101,18 @@ pub(super) fn exact_copy_paste_bodies_operation(
                 operand,
                 source: cadmpeg_f3d_native::records::identity::Located {
                     value: body_reference(source_at, 10)?,
-                    offset: u64::try_from(source_at + 1).ok()?,
+                    offset: u64::try_from(source_at.checked_add(1)?).ok()?,
                 },
                 copied: cadmpeg_f3d_native::records::identity::Located {
                     value: body_reference(
                         copied_at,
-                        if ordinal + 1 == body_count { 6 } else { 10 },
+                        if ordinal.checked_add(1)? == body_count {
+                            6
+                        } else {
+                            10
+                        },
                     )?,
-                    offset: u64::try_from(copied_at + 1).ok()?,
+                    offset: u64::try_from(copied_at.checked_add(1)?).ok()?,
                 },
             });
         }

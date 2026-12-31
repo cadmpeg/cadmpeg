@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The result that each transferred body is (`catia.md` §7.7, Bodies).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{HashMap, HashSet};
 
@@ -98,12 +100,19 @@ fn results(reports: &[NamingReport], bodies: &[HashSet<u32>]) -> (Vec<Option<u32
         }
         let mut counts = HashMap::<_, usize>::new();
         for (_, body) in listed {
-            *counts.entry(body).or_default() += 1;
+            let count = counts.entry(body).or_default();
+            let Some(next) = count.checked_add(1) else {
+                return (found, true);
+            };
+            *count = next;
         }
         for (body, count) in counts {
             if count == bodies[body].len() && found[body].is_none() {
                 found[body] = Some(result.entity);
-                left -= 1;
+                let Some(remaining) = left.checked_sub(1) else {
+                    return (found, true);
+                };
+                left = remaining;
             }
         }
     }

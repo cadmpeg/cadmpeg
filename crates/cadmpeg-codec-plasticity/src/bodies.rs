@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Embedded Parasolid transmit-stream decoding for Plasticity items.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -165,6 +166,13 @@ impl XtHostHooks for ItemHost {
     }
 }
 
+fn inc_item_count(count: &mut usize) -> Result<(), CodecError> {
+    *count = count
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("Plasticity item count overflow"))?;
+    Ok(())
+}
+
 pub(crate) fn decode_items(
     ctx: &DecodeContext<'_>,
     manifest: &Manifest,
@@ -203,7 +211,7 @@ pub(crate) fn decode_items(
             losses.push(PlasticityLossCode::BodyUnreadable.note(format!(
                 "item {item_idx} references out-of-range bufferView {bv_idx}"
             )));
-            outcome.failed_items += 1;
+            inc_item_count(&mut outcome.failed_items)?;
             continue;
         };
         if bv.buffer != 0 {
@@ -211,14 +219,14 @@ pub(crate) fn decode_items(
                 "item {item_idx} bufferView {bv_idx} references unsupported buffer {}",
                 bv.buffer
             )));
-            outcome.failed_items += 1;
+            inc_item_count(&mut outcome.failed_items)?;
             continue;
         }
         let Some(end) = bv.byte_offset.checked_add(bv.byte_length) else {
             losses.push(PlasticityLossCode::BodyUnreadable.note(format!(
                 "item {item_idx} bufferView {bv_idx} overflows usize"
             )));
-            outcome.failed_items += 1;
+            inc_item_count(&mut outcome.failed_items)?;
             continue;
         };
         let Some(payload) = bin_bytes.get(bv.byte_offset..end) else {
@@ -227,7 +235,7 @@ pub(crate) fn decode_items(
                 bv.byte_offset,
                 bin_bytes.len()
             )));
-            outcome.failed_items += 1;
+            inc_item_count(&mut outcome.failed_items)?;
             continue;
         };
         let scope = match item.stable_id {
@@ -258,18 +266,18 @@ pub(crate) fn decode_items(
         };
         match decode_one_item(&env, &mut sink) {
             Ok(Some(body_ids)) => {
-                outcome.decoded_items += 1;
+                inc_item_count(&mut outcome.decoded_items)?;
                 outcome.bodies_by_item.insert(item_idx, body_ids);
             }
             Ok(None) => {
-                outcome.failed_items += 1;
+                inc_item_count(&mut outcome.failed_items)?;
             }
             Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
                 losses.push(
                     PlasticityLossCode::BodyScanCapped
                         .note(format!("item {item_idx} stopped at decode limit: {error}")),
                 );
-                outcome.failed_items += 1;
+                inc_item_count(&mut outcome.failed_items)?;
                 break;
             }
             Err(error) => {
@@ -277,7 +285,7 @@ pub(crate) fn decode_items(
                     PlasticityLossCode::BodyUnreadable
                         .note(format!("item {item_idx} failed Parasolid decode: {error}")),
                 );
-                outcome.failed_items += 1;
+                inc_item_count(&mut outcome.failed_items)?;
             }
         }
     }
@@ -356,14 +364,24 @@ fn decode_one_item(
     if let Some(ref s) = stripped {
         if s.any_nonzero {
             losses.push(PlasticityLossCode::BodyPartial.note(format!(
-                "item {item_idx}: Parasolid user-field trailer ({} word(s) per node) contains nonzero bytes not transferred",
-                s.user_field_words
+                "item {item_idx}: {}",
+                cadmpeg_parasolid::records::PrimaryReadLosses::user_field_clause(
+                    s.user_field_words
+                )
             )));
         }
     }
     let payload = stripped.as_ref().map_or(payload, |s| s.bytes.as_slice());
+    let mut reported_stop = false;
     match PrimaryRecords::read(payload) {
         Ok(Some(records)) if records.is_terminated() => {}
+        Ok(Some(records)) if !records.records().is_empty() => {
+            reported_stop = true;
+            losses.push(PlasticityLossCode::BodyPartial.note(format!(
+                "item {item_idx}: {}",
+                records.unread_losses().stop_clause()
+            )));
+        }
         Ok(Some(_) | None) => {
             losses.push(PlasticityLossCode::BodyUnreadable.note(format!(
                 "item {item_idx}: Parasolid node sequence does not frame to its terminator"
@@ -463,6 +481,7 @@ fn decode_one_item(
     for fact in facts
         .primary
         .iter()
+        .filter(|fact| !fact.is_reported_by_host(false, reported_stop))
         .chain(&facts.native)
         .chain(&facts.transfer)
     {

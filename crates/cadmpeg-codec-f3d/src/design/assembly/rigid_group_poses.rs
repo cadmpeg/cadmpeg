@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rigid-group member pose propagation into `Occurrence.transform`.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -172,7 +173,9 @@ pub(crate) fn state_member_poses(
                     continue;
                 };
                 let Ok(frame) = pose.compose(connector.frame) else {
-                    without_pose += 1;
+                    without_pose = without_pose.checked_add(1_usize).ok_or_else(|| {
+                        CodecError::malformed("rigid-group unplaced member count overflow")
+                    })?;
                     continue;
                 };
                 resolved.push(ResolvedMember {
@@ -201,7 +204,9 @@ pub(crate) fn state_member_poses(
                 Err(_) => None,
             };
             let Some((parent_world, member_world, frame)) = posed else {
-                without_pose += 1;
+                without_pose = without_pose.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::malformed("rigid-group unplaced member count overflow")
+                })?;
                 continue;
             };
             let occ = &ir.model.occurrences[idx];
@@ -229,7 +234,9 @@ pub(crate) fn state_member_poses(
                 };
                 let Some(local) = pose_in_frame(group_frame, member.parent_world, member.locator)
                 else {
-                    without_pose += 1;
+                    without_pose = without_pose.checked_add(1_usize).ok_or_else(|| {
+                        CodecError::malformed("rigid-group unplaced member count overflow")
+                    })?;
                     continue;
                 };
                 if !is_identity(local) {
@@ -251,8 +258,10 @@ pub(crate) fn state_member_poses(
                 &parents,
                 protected,
                 foreign,
-            );
-            without_pose += unposed;
+            )?;
+            without_pose = without_pose.checked_add(unposed).ok_or_else(|| {
+                CodecError::malformed("rigid-group unplaced member count overflow")
+            })?;
             for (idx, local) in targets {
                 moved.entry(idx).or_default().push((scope_id, local));
             }
@@ -273,15 +282,25 @@ pub(crate) fn state_member_poses(
             .skip(1)
             .all(|other| frames_agree(first, *other))
         {
+            if let Some(occ) = ir.model.occurrences.get(idx) {
+                losses.push(F3dLossCode::AssemblyRigidGroupMemberUnplaced.note(format!(
+                    "{}: rigid groups propose contradictory poses for this occurrence; it keeps its stored pose",
+                    occ.id
+                )));
+            }
             continue;
         }
         if let Some(occ) = ir.model.occurrences.get_mut(idx) {
             if is_identity(occ.transform.unwrap_or(identity)) && !is_identity(first) {
                 if crate::xref::is_document_definition(&occ.prototype) && in_host_document(occ) {
-                    left_identity += 1;
+                    left_identity = left_identity.checked_add(1_usize).ok_or_else(|| {
+                        CodecError::malformed("rigid-group placed occurrence count overflow")
+                    })?;
                 }
                 occ.transform = Some(first);
-                updated += 1;
+                updated = updated.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::malformed("rigid-group updated occurrence count overflow")
+                })?;
             }
         }
     }
@@ -294,6 +313,12 @@ pub(crate) fn state_member_poses(
             .iter()
             .all(|(_, other)| frames_agree(local, *other))
         {
+            if let Some(occ) = ir.model.occurrences.get(idx) {
+                losses.push(F3dLossCode::AssemblyRigidGroupMemberUnplaced.note(format!(
+                    "{}: rigid groups propose contradictory majority poses for this occurrence; it keeps its stored pose",
+                    occ.id
+                )));
+            }
             continue;
         }
         if let Some(occ) = ir.model.occurrences.get_mut(idx) {
@@ -301,11 +326,18 @@ pub(crate) fn state_member_poses(
                 && places_linked_design(occ)
                 && in_host_document(occ)
             {
-                left_identity += 1;
+                left_identity = left_identity.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::malformed("rigid-group placed occurrence count overflow")
+                })?;
             }
             occ.transform = Some(local);
-            updated += 1;
-            *assumed.entry(scope_id).or_default() += 1;
+            updated = updated.checked_add(1_usize).ok_or_else(|| {
+                CodecError::malformed("rigid-group updated occurrence count overflow")
+            })?;
+            let count = assumed.entry(scope_id).or_default();
+            *count = count.checked_add(1_usize).ok_or_else(|| {
+                CodecError::malformed("rigid-group assumed member count overflow")
+            })?;
         }
     }
     for (scope_id, count) in assumed {
@@ -356,8 +388,8 @@ fn majority_targets(
     parents: &BTreeMap<OccurrenceId, OccurrenceId>,
     protected: &BTreeSet<OccurrenceId>,
     foreign: impl Fn(usize) -> bool,
-) -> (Vec<(usize, Transform)>, usize) {
-    let mut unposed = 0;
+) -> Result<(Vec<(usize, Transform)>, usize), CodecError> {
+    let mut unposed = 0_usize;
     let direct = resolved
         .iter()
         .filter_map(|member| member.occ_idx)
@@ -386,7 +418,9 @@ fn majority_targets(
             let mut carrier = idx;
             if let Some(holder) = tree.owners(idx).find(|&owner| foreign(owner)) {
                 let Ok((parent_world, locator)) = carried_by(ir, tree, member, idx, holder) else {
-                    unposed += 1;
+                    unposed = unposed.checked_add(1_usize).ok_or_else(|| {
+                        CodecError::malformed("rigid-group unplaced member count overflow")
+                    })?;
                     continue;
                 };
                 carrier = holder;
@@ -416,7 +450,7 @@ fn majority_targets(
         .map(|vote| (vote.frame, sharing(vote.frame)))
         .max_by_key(|(_, members)| members.len())
     else {
-        return (Vec::new(), unposed);
+        return Ok((Vec::new(), unposed));
     };
     let rivalled = ballot.iter().any(|vote| {
         !frames_agree(vote.frame, shared) && sharing(vote.frame).len() == members.len()
@@ -425,7 +459,7 @@ fn majority_targets(
         .iter()
         .any(|vote| vote.explicit && frames_agree(vote.frame, shared));
     if members.len() < 2 || rivalled || !anchored {
-        return (Vec::new(), unposed);
+        return Ok((Vec::new(), unposed));
     }
     let mut targets = BTreeMap::<usize, Vec<Transform>>::new();
     for vote in ballot {
@@ -436,17 +470,24 @@ fn majority_targets(
             continue;
         }
         let Some(local) = pose_in_frame(shared, vote.parent_world, vote.locator) else {
-            unposed += 1;
+            unposed = unposed.checked_add(1_usize).ok_or_else(|| {
+                CodecError::malformed("rigid-group unplaced member count overflow")
+            })?;
             continue;
         };
         targets.entry(carrier).or_default().push(local);
     }
-    let targets = targets
-        .into_iter()
-        .filter(|(_, poses)| poses.iter().all(|pose| frames_agree(poses[0], *pose)))
-        .map(|(carrier, poses)| (carrier, poses[0]))
-        .collect();
-    (targets, unposed)
+    let mut resolved_targets = Vec::new();
+    for (carrier, poses) in targets {
+        if poses.iter().all(|pose| frames_agree(poses[0], *pose)) {
+            resolved_targets.push((carrier, poses[0]));
+        } else {
+            unposed = unposed
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("F3D rigid group unposed count overflows"))?;
+        }
+    }
+    Ok((resolved_targets, unposed))
 }
 
 fn carried_by(
@@ -508,7 +549,10 @@ fn reaches_into(
         .position(|segment| {
             *segment == holder.as_str() || *segment == crate::tree::identity_segment(holder)
         })
-        .is_some_and(|at| at + 1 < segments.len())
+        .is_some_and(|at| {
+            at.checked_add(1_usize)
+                .is_some_and(|next| next < segments.len())
+        })
 }
 
 fn places_linked_design(occurrence: &Occurrence) -> bool {
@@ -645,7 +689,7 @@ fn reach_occurrence(children: &KeyedOccurrences<'_>, operand: &Operand) -> Optio
         occurrence,
         occurrence_path.iter().chain(&operand.subelements),
     );
-    (descent.consumed == occurrence_path.len() + operand.subelements.len())
+    (occurrence_path.len().checked_add(operand.subelements.len()) == Some(descent.consumed))
         .then(|| descent.occurrence.clone())
 }
 

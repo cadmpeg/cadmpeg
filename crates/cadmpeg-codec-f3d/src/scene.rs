@@ -5,6 +5,7 @@
 //! 100+ bytes to close: pinned markers, a rigid matrix, the counted path class,
 //! a checked pointer string and an even record-index run. This combined grammar
 //! prevents a name inside another payload from becoming a transform row.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,6 +20,7 @@ use crate::container::ContainerScan;
 use crate::layout::{scene_override_prefix as prefix, scene_record_index as index_layout};
 use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
+use crate::tree::ExpandError;
 use cadmpeg_f3d_native::records::scene::{
     valid_path_length, DisplayPose, SceneBinding, ScenePath, SceneTransform,
 };
@@ -107,7 +109,7 @@ fn row(
     }
     SceneTransform::try_from(matrix).map_err(RowError::Grammar)?;
     for matrix_row in &mut matrix[..3] {
-        matrix_row[3] *= 10.0;
+        matrix_row[3] *= crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
     }
     let transform = SceneTransform(matrix);
     if fixed.req_take(prefix::PATH_MARKERS_VALUE.len())? != prefix::PATH_MARKERS_VALUE
@@ -197,7 +199,9 @@ fn read(
             }
             Err(RowError::Decode(error)) => return Err(error),
             Err(error) => {
-                refused += 1;
+                refused = refused
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("scene refusal count overflow"))?;
                 first.get_or_insert_with(|| format!("at byte {relative}: {error}"));
             }
         }
@@ -208,10 +212,15 @@ fn read(
             first.unwrap_or_default()
         )));
     }
-    let native_names = COUNTED_VISIBILITY_FINDER.find_iter(view.window()).count()
-        + COUNTED_OVERRIDE_VISIBILITY_FINDER
-            .find_iter(view.window())
-            .count();
+    let native_names = COUNTED_VISIBILITY_FINDER
+        .find_iter(view.window())
+        .count()
+        .checked_add(
+            COUNTED_OVERRIDE_VISIBILITY_FINDER
+                .find_iter(view.window())
+                .count(),
+        )
+        .ok_or_else(|| CodecError::malformed("scene visibility count overflow"))?;
     if native_names != 0 {
         losses.push(F3dLossCode::SceneVisibilityNative.note(format!(
             "{stream}: {native_names} saved scene visibility name(s) remain in the native source image with unresolved node framing and instance bindings (DR-252)."
@@ -309,18 +318,36 @@ pub(crate) fn bind(
         instance_scopes,
     ) {
         Ok(expanded) => expanded,
-        Err(error) if error.is_fatal() => return Err(error),
-        Err(_) => crate::tree::Expanded {
-            definitions: ir.model.product_definitions.clone(),
-            parents: crate::tree::parent_ids(&ir.model.product_definitions, &ir.model.occurrences),
-            occurrences: ir.model.occurrences.clone(),
-            occurrence_of: ir
-                .model
-                .occurrences
-                .iter()
-                .map(|record| (record.id.clone(), record.id.clone()))
-                .collect(),
-        },
+        Err(refusal) => {
+            let (code, reason) = match refusal {
+                ExpandError::Codec(error) => return Err(error),
+                ExpandError::Cycle => (
+                    F3dLossCode::LocalOccurrenceOwnerCycle,
+                    "malformed container: the F3D instance tree contains a cycle",
+                ),
+                ExpandError::EntityLimit => (
+                    F3dLossCode::LocalOccurrenceExpansionLimit,
+                    "the expanded F3D instance tree exceeds the entity limit",
+                ),
+            };
+            losses.push(code.note(format!(
+                "instance tree could not be expanded for display poses ({reason}); using unexpanded tree"
+            )));
+            crate::tree::Expanded {
+                definitions: ir.model.product_definitions.clone(),
+                parents: crate::tree::parent_ids(
+                    &ir.model.product_definitions,
+                    &ir.model.occurrences,
+                ),
+                occurrences: ir.model.occurrences.clone(),
+                occurrence_of: ir
+                    .model
+                    .occurrences
+                    .iter()
+                    .map(|record| (record.id.clone(), record.id.clone()))
+                    .collect(),
+            }
+        }
     };
     let occurrences = expanded
         .occurrences
@@ -410,24 +437,20 @@ pub(crate) fn bind(
             }
         };
     }
-    if !unbound.is_empty() {
-        losses.push(F3dLossCode::SceneOverrideUnbound.note_records(
+    losses.extend(F3dLossCode::SceneOverrideUnbound.note_records_if_any(
             &unbound,
             "display override row(s) have no neutral occurrence at their alternating record-index path.",
         ));
-    }
-    if !unread.is_empty() {
-        losses.push(F3dLossCode::SceneOverrideDocumentUnread.note_records(
+    losses.extend(
+        F3dLossCode::SceneOverrideDocumentUnread.note_records_if_any(
             &unread,
             "display override row(s) belong to an external document that was not read.",
-        ));
-    }
-    if !ambiguous.is_empty() {
-        losses.push(F3dLossCode::SceneOverrideAmbiguous.note_records(
+        ),
+    );
+    losses.extend(F3dLossCode::SceneOverrideAmbiguous.note_records_if_any(
             &ambiguous,
             "display override row(s) share their alternating record-index path with multiple neutral occurrences.",
         ));
-    }
     ir.native
         .own_mut(token)
         .set_arena(ctx, "display_poses", &rows)?;
@@ -441,7 +464,7 @@ fn continues_unread(
 ) -> bool {
     (1..path.len() / 2)
         .rev()
-        .find_map(|pairs| paths.get_key_value(&path[..pairs * 2]))
+        .find_map(|pairs| paths.get_key_value(&path[..pairs.checked_mul(2)?]))
         .is_some_and(|(prefix, occurrence)| occurrence.is_some() && unread_paths.contains(prefix))
 }
 

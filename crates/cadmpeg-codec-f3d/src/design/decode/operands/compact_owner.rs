@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source namespaces selected by compact construction owner carriers.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{
     metadata_for_bulk_stream, scan_design_primary_frames, DesignPrimaryFrame,
@@ -40,17 +41,24 @@ fn suffix(
             "70F5E801-1E8E-436E-8A09-36487F8A2859",
             0,
         )
-        || bytes.get(owner.start + wrapper::ZERO_PREFIX..owner.start + wrapper::REFERENCE_MARKER)?
-            != [0; 10]
-        || bytes.get(owner.start + wrapper::REFERENCE_MARKER) != Some(&1)
-        || View::u64_le_at(bytes, owner.start + wrapper::CARRIER_RECORD_INDEX)? != body.entity_id
-        || bytes.get(owner.start + wrapper::ZERO_SUFFIX..owner.end)? != [0; 3]
-        || bytes.get(body.start + carrier::ZERO_PREFIX..body.start + carrier::BODY_SUFFIX)?
-            != [0; 10]
+        || bytes.get(
+            owner.start.checked_add(wrapper::ZERO_PREFIX)?
+                ..owner.start.checked_add(wrapper::REFERENCE_MARKER)?,
+        )? != [0; 10]
+        || bytes.get(owner.start.checked_add(wrapper::REFERENCE_MARKER)?) != Some(&1)
+        || View::u64_le_at(
+            bytes,
+            owner.start.checked_add(wrapper::CARRIER_RECORD_INDEX)?,
+        )? != body.entity_id
+        || bytes.get(owner.start.checked_add(wrapper::ZERO_SUFFIX)?..owner.end)? != [0; 3]
+        || bytes.get(
+            body.start.checked_add(carrier::ZERO_PREFIX)?
+                ..body.start.checked_add(carrier::BODY_SUFFIX)?,
+        )? != [0; 10]
     {
         return None;
     }
-    View::u64_le_at(bytes, body.start + carrier::BODY_SUFFIX)
+    View::u64_le_at(bytes, body.start.checked_add(carrier::BODY_SUFFIX)?)
 }
 
 pub(crate) fn source_selectors(
@@ -92,8 +100,10 @@ pub(crate) fn source_selectors(
             )) else {
                 continue;
             };
-            let owner = &frames[index];
-            let Some(body) = frames.get(index + 1) else {
+            let Some(owner) = frames.get(index) else {
+                continue;
+            };
+            let Some(body) = index.checked_add(1_usize).and_then(|next| frames.get(next)) else {
                 continue;
             };
             let Some(body_suffix) = suffix(bytes, owner, body) else {
@@ -303,8 +313,8 @@ mod tests {
                     7,
                 )
             });
-            let mut bindings = std::collections::HashMap::new();
-            crate::history::compact_lineage::bind(
+            let mut draft = crate::design::scope_histories::HistoryDraft::default();
+            let bound = crate::history::compact_lineage::bind(
                 crate::history::compact_lineage::Inputs {
                     scopes: std::slice::from_ref(&scope),
                     groups: std::slice::from_ref(&group),
@@ -315,12 +325,10 @@ mod tests {
                     histories: &histories,
                     primary_brep: None,
                 },
-                &mut bindings,
+                &mut draft,
             );
-            assert_eq!(
-                bindings,
-                std::collections::HashMap::from([(scope.id.clone(), histories[0].id.clone())])
-            );
+            assert_eq!(draft.of(&scope.id), Some(histories[0].id.as_str()));
+            assert_eq!(bound.into_iter().collect::<Vec<_>>(), [scope.id.clone()]);
         });
     }
 

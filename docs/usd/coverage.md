@@ -71,9 +71,9 @@ Forms:
 | Kind | Form | USD |
 | --- | --- | --- |
 | Rigid, revolute, slider, ball, distance | USD, Schema | The UsdPhysics joint of the same motion, with `CadmpegMateAPI` |
-| Cylindrical, planar, pin slot | USD, Schema | `PhysicsJoint` with `LimitAPI`, with `CadmpegMateAPI` |
-| Gear, rack and pinion | USD, Schema | The PhysX joint, with `CadmpegMateAPI` |
-| Coincident, concentric, insert, angle, parallel, perpendicular, tangent, point on axis, symmetric, width, slot, path, belt, screw, linear, cam, native | Schema | `CadmpegMateAPI` on a `CadmpegFeature` |
+| Cylindrical, planar, pin slot | USD, Schema | `PhysicsJoint` with `LimitAPI`, with `CadmpegMateAPI`. In an articulation, a chain of prismatic and revolute joints with a link (`CadmpegJointLinkAPI`) between each two ([USD §16.4](../formats/usd.md)) |
+| Gear, belt, rack and pinion, screw, linear | USD, Schema | The PhysX joint, with `CadmpegMateAPI`, and the form that Newton reads ([USD §16.4](../formats/usd.md)) |
+| Coincident, concentric, insert, angle, parallel, perpendicular, tangent, point on axis, symmetric, width, slot, path, cam, native | Schema | `CadmpegMateAPI` on a `CadmpegFeature`. `--simulation` adds the joint that they leave ([Mates](../simulation.md#mates)) |
 
 In a stage with no rigid body, `CadmpegMateAPI` applies to a `CadmpegFeature` for each kind.
 
@@ -136,7 +136,7 @@ The codec reads and writes these forms:
 - the geometry, scene, material, and physics forms of USD;
 - `CadmpegBrepExactCarrierAPI` and `CadmpegBrepMeshAPI`;
 - `CadmpegDesign`, `CadmpegParameter`, `CadmpegHistory`, `CadmpegFeature` with its operand schemas, `CadmpegSketch`, `CadmpegTopologyNames`, and `CadmpegRecord` with its view prims;
-- `CadmpegMaterialDataAPI`.
+- `CadmpegMaterialDataAPI` and `CadmpegJointLinkAPI`.
 
 It holds these arenas in a different form from the target:
 

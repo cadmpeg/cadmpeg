@@ -8,6 +8,8 @@
 //! subset runs on its local parameter, which is 0 at its first trim and runs in
 //! its sense.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::fast_hash::FastMap;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;

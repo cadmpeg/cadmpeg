@@ -3,6 +3,8 @@
 //! into neutral CADIR (`Appearance`, `AppearanceBinding`, `Asset`, `SavedView`,
 //! wireframe quads and clips, and `dwg:*` native record arenas).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -303,7 +305,8 @@ fn push_closed_poly_wire(spec: ClosedPolyWire<'_>, ir: &mut CadIr) -> Option<Bod
     if corners.len() < 2 {
         return None;
     }
-    let mut pts = Vec::with_capacity(corners.len() + 1);
+    let cap = corners.len().checked_add(1)?;
+    let mut pts = Vec::with_capacity(cap);
     for c in corners {
         if !c.iter().all(|v| v.is_finite()) {
             return None;
@@ -401,6 +404,20 @@ fn expand_clip_2d(verts: &[[f64; 2]], is_rect: bool) -> Vec<[f64; 2]> {
         vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
     } else {
         verts.to_vec()
+    }
+}
+
+fn state_material_colors(app: &mut Appearance, mat: &MaterialObject) {
+    app.base_color = resolve_material_color(&mat.diffuse);
+    for (channel, color) in [("ambient", &mat.ambient), ("specular", &mat.specular)] {
+        if let Some(Color { r, g, b, a }) = resolve_material_color(color) {
+            // discarded-value: channel names are non-blank constants and Color components are finite.
+            let _ = Appearance::set_channel(
+                &mut app.properties,
+                channel,
+                &[Some(r.get()), Some(g.get()), Some(b.get()), Some(a.get())],
+            );
+        }
     }
 }
 
@@ -515,7 +532,7 @@ pub(crate) fn apply(
                         let mut app = Appearance::new(ids::appearance_id(rec.key));
                         app.name = (!mat.name.is_empty()).then(|| mat.name.clone());
                         app.schema = Some("dwg_material".to_owned());
-                        app.base_color = resolve_material_color(&mat.diffuse);
+                        state_material_colors(&mut app, mat);
                         if let Some(v) = finite_real(mat.opacity_percent) {
                             app.properties
                                 .insert(cadmpeg_core::nonblank_const!("opacity"), v);
@@ -1139,7 +1156,10 @@ pub(crate) fn apply(
                         }
                     }
                     LooksObject::PointCloud(pc) => {
-                        external_pointclouds += 1;
+                        external_pointclouds =
+                            external_pointclouds.checked_add(1).ok_or_else(|| {
+                                CodecError::Malformed("point cloud count overflow".to_owned())
+                            })?;
                         let mut json = format!(
                             "{{\"kind\":\"pointcloud\",\"ex\":{},\"handle\":\"{:x}\",\"points\":{}",
                             if pc.is_ex { "true" } else { "false" },
@@ -1358,8 +1378,9 @@ pub(crate) fn bind_all_appearances(db: &DwgDatabase, display_only: &BTreeSet<u64
             {
                 let cells = usize::from(min.num_rows.max(1))
                     .checked_mul(usize::from(min.num_cols.max(1)))
-                    .unwrap_or(crate::structure::MAX_MINSERT_CELLS)
-                    .min(crate::structure::MAX_MINSERT_CELLS);
+                    .map_or(crate::structure::MAX_MINSERT_CELLS, |total| {
+                        total.min(crate::structure::MAX_MINSERT_CELLS)
+                    });
                 let mut emitted = 0_usize;
                 for r in 0..min.num_rows.max(1) {
                     if emitted >= cells {
@@ -1371,7 +1392,10 @@ pub(crate) fn bind_all_appearances(db: &DwgDatabase, display_only: &BTreeSet<u64
                         }
                         occ_to_rec
                             .insert(ids::minsert_occurrence_id(owner_key, rec.key, r, c), rec);
-                        emitted += 1;
+                        let Some(next_emitted) = emitted.checked_add(1) else {
+                            break;
+                        };
+                        emitted = next_emitted;
                     }
                 }
             }
@@ -2073,5 +2097,43 @@ mod tests {
             );
         }
         ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn material_states_ambient_and_specular_channels() {
+        let mat = MaterialObject {
+            name: "Painted".to_owned(),
+            diffuse: MaterialColor {
+                flag: 1,
+                factor: 1.0,
+                rgb: 0x00AA_BBCC,
+            },
+            ambient: MaterialColor {
+                flag: 1,
+                factor: 1.0,
+                rgb: 0x0011_2233,
+            },
+            specular: MaterialColor {
+                flag: 1,
+                factor: 1.0,
+                rgb: 0x0044_5566,
+            },
+            opacity_percent: 1.0,
+            ..MaterialObject::default()
+        };
+        let mut mat_app = Appearance::new(ids::appearance_id(ObjectKey::Handle(0x90)));
+        state_material_colors(&mut mat_app, &mat);
+        for (key, byte) in [
+            ("ambient.r", 0x11_u8),
+            ("ambient.g", 0x22_u8),
+            ("ambient.b", 0x33_u8),
+            ("specular.r", 0x44_u8),
+            ("specular.g", 0x55_u8),
+            ("specular.b", 0x66_u8),
+        ] {
+            let expected = f64::from(byte) / 255.0;
+            let got = mat_app.properties.get(key).expect(key).get();
+            assert!((got - expected).abs() < 1e-9, "{key}: {got} vs {expected}");
+        }
     }
 }

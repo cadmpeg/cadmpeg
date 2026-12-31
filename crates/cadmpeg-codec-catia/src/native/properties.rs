@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The property table of a value payload (`catia.md` §7.3.3).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 
@@ -181,29 +182,32 @@ struct Reader<'a> {
 impl<'a> Reader<'a> {
     fn skip_nulls(&mut self) -> bool {
         while self.payload.get(self.at) == Some(&NULL) {
-            self.at += 1;
+            let Some(next) = self.at.checked_add(1) else {
+                return false;
+            };
+            self.at = next;
         }
         self.at < self.payload.len()
     }
 
     fn byte(&mut self) -> Option<u8> {
         let byte = *self.payload.get(self.at)?;
-        self.at += 1;
+        self.at = self.at.checked_add(1)?;
         Some(byte)
     }
 
     fn take(&mut self, length: usize) -> Option<&'a [u8]> {
-        let end = self.at.checked_add(length)?;
-        let bytes = self.payload.get(self.at..end)?;
-        self.at = end;
-        Some(bytes)
+        cadmpeg_core::bytes::take_at(self.payload, &mut self.at, length)
     }
 
     fn take_if(&mut self, bytes: &[u8]) -> bool {
         let next = self.payload.get(self.at..).unwrap_or_default();
         let found = next.starts_with(bytes);
         if found {
-            self.at += bytes.len();
+            let Some(end) = self.at.checked_add(bytes.len()) else {
+                return false;
+            };
+            self.at = end;
         }
         found
     }
@@ -281,7 +285,7 @@ impl<'a> Reader<'a> {
                 } else {
                     self.take_if(&[0xe5]).then_some(())?;
                     let length = View::u32_le_at(self.payload, self.at)?;
-                    self.at += 4;
+                    self.at = self.at.checked_add(4)?;
                     Some(self.take(usize::try_from(length).ok()?)?)
                 })
             }
@@ -316,10 +320,10 @@ impl<'a> Reader<'a> {
 
 pub(crate) fn real(bytes: &[u8], at: usize) -> Option<(f64, usize)> {
     match bytes.get(at)? {
-        0xe6 => Some((f64_le(bytes, at + 1)?.get(), at + 9)),
-        0xe7 => Some((1.0, at + 1)),
-        0xe8 => Some((0.0, at + 1)),
-        0xe9 => Some((-1.0, at + 1)),
+        0xe6 => Some((f64_le(bytes, at.checked_add(1)?)?.get(), at.checked_add(9)?)),
+        0xe7 => Some((1.0, at.checked_add(1)?)),
+        0xe8 => Some((0.0, at.checked_add(1)?)),
+        0xe9 => Some((-1.0, at.checked_add(1)?)),
         _ => None,
     }
 }

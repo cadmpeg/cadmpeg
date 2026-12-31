@@ -30,6 +30,7 @@ mod expanded;
 mod feature_history;
 mod feature_record;
 mod holes;
+mod metadata;
 mod native;
 mod native_records;
 mod operation;
@@ -71,6 +72,7 @@ pub(crate) fn decode(
     surfaces::cap_envelopes::withhold_unresolved_cap_envelopes(ctx, &mut scan)?;
     surfaces::cone_origins::withhold_unresolved_cone_origins(ctx, &mut scan)?;
     scan.plane_candidates = crate::plane::PlaneCandidateMemo::on();
+    scan.surface_arrays = crate::surface::SurfaceArrayMemo::on();
     let classification = crate::dialect::classify(&scan)?;
     ctx.charge_entities(
         cadmpeg_core::decode::u64_from_index(scan.framing.sections.len()),
@@ -103,11 +105,16 @@ pub(crate) fn decode(
     if let Some(definition) =
         ir.state_root_definition(ctx, root_definition_id()?, ExternalDocument::default())?
     {
-        definition.units = scan
+        if let Some(length) = scan
             .framing
             .principal_unit
             .and_then(crate::legacy::PrincipalUnitSystem::length_unit)
-            .map(cadmpeg_ir::design::units::UnitSystem::new);
+        {
+            definition
+                .units
+                .get_or_insert_with(|| cadmpeg_ir::design::units::UnitSystem::new(length))
+                .length = length;
+        }
         if crate::decode::assembly::declares_assembly(&scan.framing.version_line) {
             definition
                 .kind

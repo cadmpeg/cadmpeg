@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Alignment and style parsing for HOOPS drawing text.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::pmi::{HorizontalAnchor, TextAnchor, VerticalAnchor};
 
 use super::super::tree::latin1;

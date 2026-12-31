@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face and edge changes, face boundary contexts, and edge recipe reference contexts.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::body_closures::stable_ref;
 use super::topology_cache::TopologyQueryCache;
 use super::topology_rows::surface_of_face;
@@ -224,6 +226,42 @@ pub(super) fn face_operand_support_candidates<'a>(
     candidates
 }
 
+pub(super) fn fill_complete_face_edges(
+    edges: &mut Vec<i64>,
+    visit: impl FnOnce(&mut dyn FnMut(i64) -> Option<()>) -> Option<()>,
+) -> Option<()> {
+    edges.clear();
+    visit(&mut |edge| {
+        edges.push(edge);
+        Some(())
+    })?;
+    edges.sort_unstable();
+    edges.dedup();
+    Some(())
+}
+
+pub(super) fn complete_face_boundary_edges<'a>(
+    faces: &[cadmpeg_ir::ids::FaceId],
+    topology: &'a AsmHistoricalTopology,
+    topology_queries: &mut TopologyQueryCache<'a>,
+) -> Option<Vec<i64>> {
+    let boundaries = topology_queries.boundaries.get(
+        topology,
+        cadmpeg_f3d_native::history_records::face_points::FaceBoundaries::new,
+    );
+    let mut edges = Vec::new();
+    let mut face_edges = Vec::new();
+    for face in faces.iter().filter_map(|face| stable_ref(face.as_str())) {
+        fill_complete_face_edges(&mut face_edges, |push| {
+            boundaries.visit_complete_edges(face, push)
+        })?;
+        edges.extend_from_slice(&face_edges);
+    }
+    edges.sort_unstable_by(Ord::cmp);
+    edges.dedup();
+    Some(edges)
+}
+
 pub(super) fn face_boundary_edges<'a>(
     faces: &[cadmpeg_ir::ids::FaceId],
     topology: &'a AsmHistoricalTopology,
@@ -326,7 +364,14 @@ pub(super) fn historical_loop_boundary(
     };
     let mut vertices = Vec::new();
     for (ordinal, coedge) in coedges.iter().enumerate() {
-        let previous = coedges[(ordinal + coedges.len() - 1) % coedges.len()].edge_slot;
+        let Some(previous) = ordinal
+            .checked_sub(1)
+            .and_then(|idx| coedges.get(idx))
+            .or_else(|| coedges.last())
+        else {
+            return DesignHistoricalLoopBoundary::Coedges(coedges);
+        };
+        let previous = previous.edge_slot;
 
         let endpoints = |slot| edge_endpoints.get(&slot).copied().flatten();
         let (Some(previous), Some(current)) = (endpoints(previous), endpoints(coedge.edge_slot))

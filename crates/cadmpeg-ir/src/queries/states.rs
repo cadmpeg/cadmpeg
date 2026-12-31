@@ -2,6 +2,7 @@
 //! Resolved states (§5.4, §5.5): an evaluation with content is its chain of
 //! bases with each delta applied, down to `Empty` or to the extent of a
 //! current state.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -218,7 +219,7 @@ impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
         let geom = &ir.geometry;
         let geom_first = graph.first_slot(geom).unwrap_or(0);
         let geom_len = if graph.first_slot(geom).is_some() {
-            geom.record_count()
+            geom.entity_count()
         } else {
             0
         };
@@ -226,7 +227,9 @@ impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
             std::iter::repeat_n(None, graph.record_count()).collect();
         if let Ok(geom_len_u32) = u32::try_from(geom_len) {
             for offset in 0..geom_len_u32 {
-                let slot = geom_first + offset;
+                let Some(slot) = geom_first.checked_add(offset) else {
+                    break;
+                };
                 let own = index_from_u32(graph.own(slot));
                 if let Some(entry) = geom_slot_by_id.get_mut(own) {
                     if entry.is_none() {

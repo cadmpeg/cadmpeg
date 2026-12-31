@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fillets and chamfers in the v11 design layer (§6.4).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{CodecName, NameKind};
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Chamfer, ChamferSet, ChamferSize, CornerStyle, Fillet, FilletProfile,
-    FilletSection, FilletSet, FilletSize, RoundSide, StationAt, Stations, ValueStation,
+    FilletSection, FilletSet, FilletSize, RoundSide, Stations, ValueStation,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::ParameterValue;
@@ -168,7 +170,8 @@ fn explicit_chained_group<O: MemberOrder>(selection: Selection<O>) -> Selection<
             terms,
             excluded,
             resolved,
-        } => Picks::Rule {
+            // A set that is not held keeps its rule: the seeds are not all of it.
+        } if resolved.is_some() => Picks::Rule {
             terms: terms
                 .into_iter()
                 .map(|term| {
@@ -204,7 +207,10 @@ pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> Fea
                 let prefix = if count == 1 {
                     String::new()
                 } else {
-                    format!("set{}:", index + 1)
+                    match index.checked_add(1_usize) {
+                        Some(one_based) => format!("set{one_based}:"),
+                        None => format!("set{index}:"),
+                    }
                 };
                 sets.push(edge_set(&round, &prefix, &mut native_options, source));
             }
@@ -457,23 +463,21 @@ fn stations(
     let sorted = middle.is_sorted_by(|left, right| left.0.total_cmp(&right.0).is_le());
     middle.sort_by(|left, right| left.0.total_cmp(&right.0));
     let station = |fraction, radius: Scalar<'_>, source: &mut Source<'_>| {
-        Some(ValueStation {
-            value: Some(radius.dimension(Quantity::LENGTH, source, |value| {
-                NonNegativeLength::new(value * MM_PER_CM)
-            })?),
-            ..ValueStation::new(StationAt::Parameter {
-                along: Along::Chain {},
-                fraction: Some(fraction),
-            })
-        })
+        let value = radius.dimension(Quantity::LENGTH, source, |value| {
+            NonNegativeLength::new(value * MM_PER_CM)
+        })?;
+        Some(ValueStation::at_fraction(
+            Along::Chain {},
+            fraction,
+            Some(value),
+        ))
     };
-    let end_at = |value| Some(Dimension::Literal(Fraction::new(value)?));
-    let mut points = vec![station(end_at(0.0)?, start, source)?];
+    let mut points = vec![station(Dimension::Literal(Fraction::ZERO), start, source)?];
     for (_, radius, position) in middle {
         let fraction = position.dimension(Quantity::REAL, source, Fraction::new)?;
         points.push(station(fraction, radius, source)?);
     }
-    points.push(station(end_at(1.0)?, end, source)?);
+    points.push(station(Dimension::Literal(Fraction::ONE), end, source)?);
     if !sorted {
         source.assume(
             F3dLossCode::FeatureFilletMidpointOrderAssumed,

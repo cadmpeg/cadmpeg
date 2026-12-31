@@ -9,6 +9,8 @@
 //! scales no body still gives its tail from the stream end when the interval
 //! held no tail.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::names::object_name;
 use crate::carchive::rules::feature::BODY_SELECTOR_IDS;
 use crate::loss::SldprtLossCode;
@@ -99,13 +101,15 @@ pub(crate) fn final_scale(
         return None;
     }
     let fits = (0..payload.len() / 4).filter_map(|count| {
-        let length = FACTORS_TO_COUNT + 4 + 4 * count;
+        let length = FACTORS_TO_COUNT
+            .checked_add(4)?
+            .checked_add(count.checked_mul(4)?)?;
         let start = payload.len().checked_sub(length)?;
-        let at = |offset: usize| start + offset - layout::FACTORS;
-        let center = ScaleCenter::from_word(View::u32_le_at(payload, at(layout::CENTER))?)?;
-        let fixed = View::u16_le_at(payload, at(layout::ZERO)) == Some(0)
-            && View::u16_le_at(payload, at(layout::BODY_COUNT)) == Some(0)
-            && View::u32_le_at(payload, at(layout::LEN)) == u32::try_from(count).ok();
+        let at = |offset: usize| start.checked_add(offset)?.checked_sub(layout::FACTORS);
+        let center = ScaleCenter::from_word(View::u32_le_at(payload, at(layout::CENTER)?)?)?;
+        let fixed = View::u16_le_at(payload, at(layout::ZERO)?) == Some(0)
+            && View::u16_le_at(payload, at(layout::BODY_COUNT)?) == Some(0)
+            && View::u32_le_at(payload, at(layout::LEN)?) == u32::try_from(count).ok();
         if !fixed {
             return None;
         }
@@ -131,8 +135,10 @@ pub(crate) fn lane_scales(
     let mut named = BTreeMap::new();
     for tail in walked {
         if let Some(name) = tail.name {
-            let entry = named.entry(name).or_insert((0usize, tail.scale.clone()));
-            entry.0 += 1;
+            let entry = named.entry(name).or_insert((0_usize, tail.scale.clone()));
+            if let Some(next) = entry.0.checked_add(1) {
+                entry.0 = next;
+            }
         }
     }
     let mut scales = Vec::new();
@@ -300,11 +306,10 @@ fn object_bounds(
 ) -> Option<(usize, usize, Option<u16>, bool)> {
     let name_at = usize::try_from(entry.offset).ok()?;
     let body = name_end(payload, name_at)?;
-    if name_at >= 2 {
-        if let Some(tag) = View::u16_le_at(payload, name_at - 2) {
-            if super::is_class_token(tag) {
-                return Some((name_at - 2, body, Some(tag), false));
-            }
+    if let Some(prev) = name_at.checked_sub(2) {
+        if let Some(tag) = View::u16_le_at(payload, prev).filter(|tag| super::is_class_token(*tag))
+        {
+            return Some((prev, body, Some(tag), false));
         }
     }
     let class = classes.iter().find(|class| {
@@ -404,9 +409,10 @@ fn parse_tail(payload: &[u8], at: usize) -> Option<Tail> {
     if lead > 1 {
         return None;
     }
-    let factors = stored_factors(payload, at + layout::FACTORS)?;
-    let center = ScaleCenter::from_word(View::u32_le_at(payload, at + layout::CENTER)?)?;
-    if View::u16_le_at(payload, at + layout::ZERO)? != 0 {
+    let factors = stored_factors(payload, at.checked_add(layout::FACTORS)?)?;
+    let center =
+        ScaleCenter::from_word(View::u32_le_at(payload, at.checked_add(layout::CENTER)?)?)?;
+    if View::u16_le_at(payload, at.checked_add(layout::ZERO)?)? != 0 {
         return None;
     }
     Some(Tail {
@@ -414,7 +420,7 @@ fn parse_tail(payload: &[u8], at: usize) -> Option<Tail> {
         lead,
         factors,
         center,
-        bodies: View::u16_le_at(payload, at + layout::BODY_COUNT)?,
+        bodies: View::u16_le_at(payload, at.checked_add(layout::BODY_COUNT)?)?,
     })
 }
 
@@ -474,7 +480,12 @@ fn body_lists(payload: &[u8], mut at: usize, bodies: u16, end: usize) -> bool {
         let Some(after_pointer) = skip_pointer(payload, at, end) else {
             return false;
         };
-        let Some(next) = identifier_list(payload, after_pointer, end, index + 1 == bodies) else {
+        let Some(next) = identifier_list(
+            payload,
+            after_pointer,
+            end,
+            index.checked_add(1) == Some(bodies),
+        ) else {
             return false;
         };
         at = next;
@@ -542,7 +553,8 @@ fn tagged_references(payload: &[u8], at: usize, bodies: u16, end: usize) -> Opti
     let earlier = identity_heads(payload, at);
     let mut wanted: BTreeMap<u32, usize> = BTreeMap::new();
     for id in &ids {
-        *wanted.entry(*id).or_default() += 1;
+        let count = wanted.entry(*id).or_insert(0_usize);
+        *count = count.checked_add(1)?;
     }
     wanted
         .iter()
@@ -580,56 +592,56 @@ fn reference_at(payload: &[u8], at: usize, end: usize) -> Option<(u16, u16, u32)
         return None;
     }
     let (body_tag, child_tag, id) = head_at(payload, at)?;
-    let zeros = payload.get(at + body_ref::ZEROS..at + body_ref::SENTINEL)?;
+    let zeros =
+        payload.get(at.checked_add(body_ref::ZEROS)?..at.checked_add(body_ref::SENTINEL)?)?;
     if zeros != body_ref::ZEROS_VALUE.as_slice() {
         return None;
     }
-    let sentinel = payload.get(at + body_ref::SENTINEL..record_end)?;
+    let sentinel = payload.get(at.checked_add(body_ref::SENTINEL)?..record_end)?;
     (sentinel == body_ref::SENTINEL_VALUE.as_slice()).then_some((body_tag, child_tag, id))
 }
 
 /// Class tags, u32 `2`, three zero bytes, and a repeated nonzero identity.
 fn head_at(payload: &[u8], at: usize) -> Option<(u16, u16, u32)> {
-    let body_tag = View::u16_le_at(payload, at + body_ref::BODY_TAG)?;
-    let child_tag = View::u16_le_at(payload, at + body_ref::CHILD_TAG)?;
+    let body_tag = View::u16_le_at(payload, at.checked_add(body_ref::BODY_TAG)?)?;
+    let child_tag = View::u16_le_at(payload, at.checked_add(body_ref::CHILD_TAG)?)?;
     if !super::is_class_token(body_tag) || !super::is_class_token(child_tag) {
         return None;
     }
-    if View::u32_le_at(payload, at + body_ref::FORM)? != body_ref::FORM_VALUE {
+    if View::u32_le_at(payload, at.checked_add(body_ref::FORM)?)? != body_ref::FORM_VALUE {
         return None;
     }
-    let flags = payload.get(at + body_ref::FLAGS..at + body_ref::IDENTITY)?;
+    let identity_at = at.checked_add(body_ref::IDENTITY)?;
+    let flags = payload.get(at.checked_add(body_ref::FLAGS)?..identity_at)?;
     if flags != body_ref::FLAGS_VALUE.as_slice() {
         return None;
     }
-    let id = identity(payload, at + body_ref::IDENTITY)?;
-    if !repeated_identity(payload, at + body_ref::IDENTITY) {
+    let id = identity(payload, identity_at)?;
+    if !repeated_identity(payload, identity_at) {
         return None;
     }
     Some((body_tag, child_tag, id))
 }
 
 fn identity_heads(payload: &[u8], before: usize) -> BTreeMap<u32, usize> {
+    const HEAD: usize = body_ref::IDENTITY_COPY + 4;
     let mut found = BTreeMap::new();
-    let head = body_ref::IDENTITY_COPY + 4;
-    let Some(last) = before.checked_sub(head) else {
+    let Some(last) = before.checked_sub(HEAD) else {
         return found;
     };
     for at in 0..=last {
         if let Some((_, _, id)) = head_at(payload, at) {
-            *found.entry(id).or_default() += 1;
+            let count = found.entry(id).or_insert(0_usize);
+            if let Some(next) = count.checked_add(1) {
+                *count = next;
+            }
         }
     }
     found
 }
 
 fn zeros(payload: &[u8], at: usize, len: usize) -> bool {
-    let Some(end) = at.checked_add(len) else {
-        return false;
-    };
-    payload
-        .get(at..end)
-        .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+    crate::word::zeros_at(payload, at, len)
 }
 
 /// Stores each scale that the feature-input streams name on its history feature.

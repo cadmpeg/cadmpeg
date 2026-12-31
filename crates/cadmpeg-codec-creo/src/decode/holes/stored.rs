@@ -4,7 +4,7 @@
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::NonZeroLength;
 
-use super::super::operation::{Hole, HolePlacement};
+use super::super::operation::{Hole, HoleExtent, HolePlacement};
 use super::super::sketch::equations_coordinate::approximately_equal;
 use crate::container::ContainerScan;
 use crate::decode::feature_history::outputs::has_rejected_state;
@@ -82,9 +82,13 @@ fn apply(hole: &mut Hole, stored: &HolePlace) -> Option<CreoLossCode> {
             dropped |= hole.entry.take().is_some();
         }
         if let Some(depth) = hole.depth.take() {
+            let previous = Some(depth);
             hole.depth = direction
                 .and_then(|direction| depth_from_start(depth, position, direction, stored));
             dropped |= hole.depth.is_none();
+            if hole.depth != previous && hole.extent != HoleExtent::ThroughAll {
+                hole.extent = HoleExtent::Measured;
+            }
         }
     }
     hole.placements = vec![HolePlacement::Directed {
@@ -111,7 +115,7 @@ pub(in crate::decode) fn with_stored_placement(
     {
         return hole;
     }
-    let stored = crate::uniqueness::exactly_one(
+    let stored = cadmpeg_core::decode::exactly_one(
         scan.features
             .hole_places
             .iter()

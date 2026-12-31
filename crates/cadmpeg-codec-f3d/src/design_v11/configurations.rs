@@ -119,12 +119,10 @@ pub(crate) fn rows(
             })
             .map(|rule| rule.id())
             .collect::<Vec<_>>();
-        if !unbound_rules.is_empty() {
-            losses.push(F3dLossCode::ConfigurationRuleUnbound.note_records(
-                &unbound_rules.iter().map(String::as_str).collect(),
-                "nonempty Design configuration rule(s) were retained without an unambiguous neutral activation target.",
-            ));
-        }
+        losses.extend(F3dLossCode::ConfigurationRuleUnbound.note_records_if_any(
+            &unbound_rules.iter().map(String::as_str).collect(),
+            "nonempty Design configuration rule(s) were retained without an unambiguous neutral activation target.",
+        ));
         all.extend(rows);
     }
     Ok(all)
@@ -187,13 +185,17 @@ pub(crate) fn project(
         .iter()
         .map(|definition| (&definition.id, definition))
         .collect::<BTreeMap<_, _>>();
+    let mut lookups = HashMap::<&ProductDefinitionId, ScopeLookup<'_>>::new();
     for (row, scope) in placed {
         if !out.active.contains_key(scope) {
             inactive.push(row.id.as_str());
             continue;
         }
+        let lookup = lookups
+            .entry(scope)
+            .or_insert_with(|| ScopeLookup::new(scope, parameters));
         let base = definitions.get(scope).copied();
-        let overrides = projected(row, scope, features, parameters, base, &mut omitted);
+        let overrides = projected(row, scope, features, lookup, base, &mut omitted);
         out.records.push(DesignConfiguration {
             name: row.name.clone().and_then(NonBlankString::new),
             position: Some(row.ordinal),
@@ -258,7 +260,7 @@ fn projected(
     row: &Configuration,
     scope: &ProductDefinitionId,
     features: &BTreeSet<&str>,
-    parameters: &[DesignParameter],
+    lookup: &ScopeLookup<'_>,
     base: Option<&ProductDefinition>,
     omitted: &mut Omitted,
 ) -> Overrides {
@@ -268,9 +270,8 @@ fn projected(
     } else {
         overrides(
             row,
-            scope,
             features,
-            parameters,
+            lookup,
             &mut omitted.unstated,
             &mut omitted.uncached,
         )
@@ -332,20 +333,31 @@ fn identity(overrides: &mut Overrides, scope: &ProductDefinitionId, key: &str, t
     true
 }
 
+struct ScopeLookup<'a> {
+    scoped: HashMap<&'a ParameterId, &'a DesignParameter>,
+    vocabulary: Vocabulary<'a>,
+}
+
+impl<'a> ScopeLookup<'a> {
+    fn new(scope: &ProductDefinitionId, parameters: &'a [DesignParameter]) -> Self {
+        let scoped = parameters
+            .iter()
+            .filter(|parameter| &parameter.scope == scope)
+            .map(|parameter| (&parameter.id, parameter))
+            .collect::<HashMap<_, _>>();
+        let vocabulary = Vocabulary::new(scoped.values().copied());
+        Self { scoped, vocabulary }
+    }
+}
+
 fn overrides(
     row: &Configuration,
-    scope: &ProductDefinitionId,
     features: &BTreeSet<&str>,
-    parameters: &[DesignParameter],
+    lookup: &ScopeLookup<'_>,
     unstated: &mut Vec<String>,
     uncached: &mut Vec<String>,
 ) -> Overrides {
-    let scoped = parameters
-        .iter()
-        .filter(|parameter| &parameter.scope == scope)
-        .map(|parameter| (&parameter.id, parameter))
-        .collect::<HashMap<_, _>>();
-    let vocabulary = Vocabulary::new(scoped.values().copied());
+    let ScopeLookup { scoped, vocabulary } = lookup;
     let mut overrides = Overrides::default();
     for (id, cell) in &row.parameters {
         let Some(parameter) = scoped.get(id) else {
@@ -576,6 +588,7 @@ pub(crate) fn restate(
             && active.contains(&row.id)
             && !present.contains(&row.id)
     });
+    let mut lookups = HashMap::new();
     let mut held = BTreeSet::new();
     let mut positions = BTreeMap::new();
     for row in rows.iter().chain(retained) {
@@ -603,10 +616,14 @@ pub(crate) fn restate(
             if let Some(position) = record.position {
                 positions.insert(&record.id, position);
             }
+            let lookup = lookups
+                .entry(&record.scope)
+                .or_insert_with(|| ScopeLookup::new(&record.scope, &design.parameters));
             overlay(
                 &mut restated,
                 record,
                 &input(&record.scope),
+                lookup,
                 &mut out.charges,
                 &mut out.rows.stated,
             );
@@ -630,9 +647,12 @@ pub(crate) fn restate(
             ));
             continue;
         }
+        let lookup = lookups
+            .entry(&record.scope)
+            .or_insert_with(|| ScopeLookup::new(&record.scope, &design.parameters));
         if stored
             .get(&record.id)
-            .is_some_and(|row| states_row(record, row, &input(&record.scope)))
+            .is_some_and(|row| states_row(record, row, &input(&record.scope), lookup))
         {
             continue;
         }
@@ -654,6 +674,7 @@ pub(crate) fn restate(
             &mut row,
             record,
             &input(&record.scope),
+            lookup,
             &mut out.charges,
             &mut out.rows.stated,
         );
@@ -689,7 +710,12 @@ pub(crate) fn restate(
     out
 }
 
-fn states_row(record: &DesignConfiguration, row: &Configuration, input: &Scoped<'_>) -> bool {
+fn states_row(
+    record: &DesignConfiguration,
+    row: &Configuration,
+    input: &Scoped<'_>,
+    lookup: &ScopeLookup<'_>,
+) -> bool {
     let mut cells = record.overrides.clone();
     cells.occurrences.clear();
     record.parent.is_none()
@@ -701,7 +727,7 @@ fn states_row(record: &DesignConfiguration, row: &Configuration, input: &Scoped<
             row,
             input.scope,
             input.features,
-            input.parameters,
+            lookup,
             None,
             &mut Omitted::default(),
         ) == cells
@@ -794,6 +820,7 @@ fn overlay(
     row: &mut Configuration,
     record: &DesignConfiguration,
     input: &Scoped<'_>,
+    lookup: &ScopeLookup<'_>,
     charges: &mut Charges,
     stated_cells: &mut StatedCells,
 ) {
@@ -807,7 +834,7 @@ fn overlay(
         &stored,
         input.scope,
         input.features,
-        input.parameters,
+        lookup,
         None,
         &mut Omitted::default(),
     );
@@ -820,13 +847,7 @@ fn overlay(
     if input.moved.contains(input.scope) {
         row.active = input.active.contains(&record.id);
     }
-    let scoped = input
-        .parameters
-        .iter()
-        .filter(|parameter| &parameter.scope == input.scope)
-        .map(|parameter| (&parameter.id, parameter))
-        .collect::<HashMap<_, _>>();
-    let vocabulary = Vocabulary::new(scoped.values().copied());
+    let ScopeLookup { scoped, vocabulary } = lookup;
     let names = scoped
         .values()
         .filter_map(|parameter| Some((&parameter.id, parameter.name.as_ref()?.as_str())))
@@ -834,7 +855,7 @@ fn overlay(
     let evaluations = |overrides| {
         parameter_values(
             overrides,
-            &scoped,
+            scoped,
             input.parameters,
             input.programs,
             ParameterValueSource::EvaluatedOnly,

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Binding histories and oldest-first state visits.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use crate::design::scope_histories::{HistoryDraft, ScopeHistories};
 use std::collections::hash_map::Entry;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -29,10 +32,10 @@ pub(super) fn previous_state(
 
 pub(super) fn scope_states(
     scope: &DesignParameterScope,
-    scope_histories: &std::collections::HashMap<String, String>,
+    bound: Option<&str>,
     lookup: &cadmpeg_f3d_native::history_records::states::StateLookup<'_>,
 ) -> Option<ScopeStates> {
-    let bound = match scope_histories.get(&scope.id) {
+    let bound = match bound {
         Some(name) => Some(lookup.named(name)?),
         None => None,
     };
@@ -46,6 +49,13 @@ pub(super) fn scope_states(
     })
 }
 
+fn div_ceil_checked(value: usize, divisor: usize) -> Option<usize> {
+    if value == 0 {
+        return (divisor != 0).then_some(0);
+    }
+    value.checked_sub(1)?.checked_div(divisor)?.checked_add(1)
+}
+
 pub(super) fn checkpoint_chunk_len(
     history_len: usize,
     item_count: usize,
@@ -56,8 +66,15 @@ pub(super) fn checkpoint_chunk_len(
     } else {
         min_per_chunk.max(1)
     };
-    let chunk_count = workers.min(12).min(item_count / min_per_chunk).max(1);
-    (chunk_count > 1).then(|| item_count.div_ceil(chunk_count))
+    let chunk_count = workers
+        .min(12)
+        .min(item_count.checked_div(min_per_chunk)?)
+        .max(1);
+    if chunk_count > 1 {
+        div_ceil_checked(item_count, chunk_count)
+    } else {
+        None
+    }
 }
 
 pub(super) fn map_behind_checkpoints<R: Send>(
@@ -72,16 +89,25 @@ pub(super) fn map_behind_checkpoints<R: Send>(
     else {
         return vec![run(0..item_count)];
     };
-    let actual_chunks = item_count.div_ceil(chunk_len);
+    let ranges: Vec<std::ops::Range<usize>> = (0..item_count)
+        .step_by(chunk_len)
+        .map(|start| {
+            let end = start
+                .checked_add(chunk_len)
+                .map_or(item_count, |end| end.min(item_count));
+            start..end
+        })
+        .collect();
     let spacing = checkpoint_spacing(history.states().len()).max(1);
     history.with_checkpoints(max_rank, |checkpoints| {
-        Schedule::at_once(cadmpeg_core::parallelism()).map(actual_chunks, |chunk| {
-            let start = chunk * chunk_len;
-            let end = ((chunk + 1) * chunk_len).min(item_count);
-            if let Some(rank) = wait_rank(start..end) {
-                checkpoints.wait(rank / spacing);
+        Schedule::at_once(cadmpeg_core::parallelism()).map(ranges.len(), |chunk| {
+            let range = ranges[chunk].clone();
+            if let Some(rank) = wait_rank(range.clone()) {
+                if let Some(bucket) = rank.checked_div(spacing) {
+                    checkpoints.wait(bucket);
+                }
             }
-            run(start..end)
+            run(range)
         })
     })
 }
@@ -172,18 +198,19 @@ fn plan_topology_chunks<J>(
         let history_len = all.get(history).map_or(0, |hist| hist.states().len());
         max_history_len = max_history_len.max(history_len);
         let spacing = checkpoint_spacing(history_len);
-        let checkpoint = match pos {
-            Some(rank) if history_len > spacing => {
+        let bucket = pos.and_then(|rank| rank.checked_div(spacing));
+        let checkpoint = match (pos, bucket) {
+            (Some(rank), Some(bucket)) if history_len > spacing => {
                 if rank > 0 {
                     newest_ranks
                         .entry(history)
                         .and_modify(|newest| *newest = (*newest).max(rank))
                         .or_insert(rank);
                 }
-                rank / spacing
+                bucket
             }
-            Some(_) => 0,
-            None => usize::MAX,
+            (Some(_), _) => 0,
+            (None, _) => usize::MAX,
         };
         match chunks.last_mut() {
             Some(chunk) if (chunk.history, chunk.checkpoint) == (history, checkpoint) => {
@@ -223,7 +250,12 @@ fn plan_topology_chunks<J>(
 
 impl ChunkPlan {
     fn visitors(&self) -> usize {
-        self.workers - usize::from(self.streamed)
+        if self.streamed {
+            if let Some(remaining) = self.workers.checked_sub(1) {
+                return remaining;
+            }
+        }
+        self.workers
     }
 
     fn run<T>(
@@ -493,7 +525,7 @@ pub(crate) struct RelatedHistoryInputs<'a> {
         &'a [cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
     pub(crate) recipes: &'a [cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a std::collections::HashMap<String, String>,
+    pub(crate) scope_histories: &'a HistoryDraft,
     pub(crate) lineage_scopes: &'a std::collections::HashSet<String>,
 }
 
@@ -588,9 +620,15 @@ pub(crate) fn bind_related_history_sweep(
     let independent = edge_op_plan.as_ref().is_none_or(|plan| plan.independent)
         && face_op_plan.as_ref().is_none_or(|plan| plan.independent);
 
-    let mut fused_jobs = Vec::with_capacity(
-        edge_id_jobs.len() + edge_op_jobs.len() + vertex_jobs.len() + face_op_jobs.len(),
-    );
+    let mut fused_jobs = Vec::new();
+    if let Some(cap) = edge_id_jobs
+        .len()
+        .checked_add(edge_op_jobs.len())
+        .and_then(|n| n.checked_add(vertex_jobs.len()))
+        .and_then(|n| n.checked_add(face_op_jobs.len()))
+    {
+        fused_jobs.reserve(cap);
+    }
     for (h, s, job) in edge_id_jobs {
         fused_jobs.push((h, s, FusedJob::EdgeId(job)));
     }
@@ -783,7 +821,7 @@ pub(crate) struct PostRelatedHistoryInputs<'a> {
     pub(crate) recipes: &'a [cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
     pub(crate) design_types: &'a [cadmpeg_f3d_native::records::entity_header::SegmentType],
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a std::collections::HashMap<String, String>,
+    pub(crate) scope_histories: &'a HistoryDraft,
     pub(crate) model_blobs: &'a [String],
 }
 
@@ -906,13 +944,16 @@ fn bind_post_related_history_sweep_workers(
         None => (None, Vec::new()),
     };
 
-    let mut fused_jobs = Vec::with_capacity(
-        shell_jobs.len()
-            + vertex_jobs.len()
-            + datum_jobs.len()
-            + mirror_jobs.len()
-            + derivation_jobs.len(),
-    );
+    let mut fused_jobs = Vec::new();
+    if let Some(cap) = shell_jobs
+        .len()
+        .checked_add(vertex_jobs.len())
+        .and_then(|n| n.checked_add(datum_jobs.len()))
+        .and_then(|n| n.checked_add(mirror_jobs.len()))
+        .and_then(|n| n.checked_add(derivation_jobs.len()))
+    {
+        fused_jobs.reserve(cap);
+    }
     for (h, s, job) in shell_jobs {
         fused_jobs.push((h, s, PostJob::ShellWall(job)));
     }
@@ -1082,7 +1123,7 @@ pub(crate) struct TailHistoryInputs<'a> {
     pub(crate) entity_operands:
         &'a [cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand],
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a std::collections::HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
 }
 
 pub(crate) fn bind_tail_history_sweep(
@@ -1168,13 +1209,16 @@ fn bind_tail_history_sweep_workers(
         scope.input_states.clear();
     }
 
-    let mut fused_jobs = Vec::with_capacity(
-        trim_jobs.len()
-            + direct_hole_jobs.len()
-            + silhouette_jobs.len()
-            + placement_jobs.len()
-            + input_jobs.len(),
-    );
+    let mut fused_jobs = Vec::new();
+    if let Some(cap) = trim_jobs
+        .len()
+        .checked_add(direct_hole_jobs.len())
+        .and_then(|n| n.checked_add(silhouette_jobs.len()))
+        .and_then(|n| n.checked_add(placement_jobs.len()))
+        .and_then(|n| n.checked_add(input_jobs.len()))
+    {
+        fused_jobs.reserve(cap);
+    }
     for (h, s, job) in trim_jobs {
         fused_jobs.push((h, s, TailJob::Trim(job)));
     }
@@ -1416,7 +1460,7 @@ mod tests {
         use cadmpeg_f3d_native::records::feature::scope::{
             DesignFeatureKind, DesignParameterScope,
         };
-        use std::collections::{BTreeSet, HashMap};
+        use std::collections::BTreeSet;
 
         let state_count = 72usize;
         let mut states = Vec::with_capacity(state_count);
@@ -1433,7 +1477,7 @@ mod tests {
         let history =
             crate::test_support::history::history("f3d:history".into(), 0, None, false, states);
         let histories = [history];
-        let scope_histories = HashMap::new();
+        let scope_histories = ScopeHistories::default();
         let archive = crate::test_support::zip_fixture::synthetic_f3d(false);
         crate::test_support::zip_fixture::with_scan(&archive, |scan| {
             let empty_roots = BTreeSet::new();
@@ -1472,7 +1516,7 @@ mod tests {
                             recipes: &[],
                             design_types: &[],
                             histories: &histories,
-                            scope_histories: &scope_histories,
+                            scope_histories: &HistoryDraft::default(),
                             model_blobs: &[],
                         },
                     )

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrusion and revolution pcurves.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::native::annotate;
 use super::super::sketch::intersect::section_point_in_model;
 use super::nurbs::{oriented_sketch_nurbs_curve, placed_section_nurbs};
@@ -132,8 +134,12 @@ fn revolution_boundary_pcurve(
             let (at, _) = plane_surface.project(point);
             let radial = [at.u - center.u, at.v - center.v];
             let radius = radial[0].hypot(radial[1]);
+            let scale = [center.u, center.v, at.u, at.v]
+                .into_iter()
+                .map(f64::abs)
+                .fold(1.0, f64::max);
             if !matches!(
-                (radius).partial_cmp(&(EPS_RADIUS_NONZERO)),
+                radius.partial_cmp(&(EPS_RADIUS_NONZERO * scale)),
                 Some(std::cmp::Ordering::Greater)
             ) {
                 return Ok(None);
@@ -172,7 +178,13 @@ fn is_on_torus(torus: &TorusSurface, point: Point3) -> bool {
     let from_center = point.vector_from(torus.center().get());
     let axis = *torus.frame().axis().as_raw();
     let axial = from_center.dot(axis);
-    let radial = (from_center - axis.scale(axial)).norm();
+    let axial_component = axis.scale(axial);
+    let radial = Vector3::new(
+        from_center.x - axial_component.x,
+        from_center.y - axial_component.y,
+        from_center.z - axial_component.z,
+    )
+    .norm();
     let major = torus.major_radius().get();
     let minor = torus.minor_radius().get();
     let residual = |signed: f64| {
@@ -413,9 +425,7 @@ pub(in super::super) fn revolution_face_sense(
         after_v.y - before_v.y,
         after_v.z - before_v.z,
     ];
-    let carrier_normal = require_some!(normalize(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(du).cross(cadmpeg_ir::math::Vector3::from(dv))
-    )));
+    let carrier_normal = require_some!(normalize(crate::vecmath::cross(du, dv)));
     let alignment = dot(carrier_normal, outward);
     if !matches!(
         (alignment.abs()).partial_cmp(&(EPS_SENSE_ALIGN)),

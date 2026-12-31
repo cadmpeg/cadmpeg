@@ -7,6 +7,8 @@
 //! row), its connectors are the joint's solved frames, and the limits and
 //! rest are the motion record's lanes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -57,7 +59,7 @@ mod geometric_relationship;
 
 pub(in crate::design_v11) use geometric_relationship::GeometricInputs;
 
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 const UNRESOLVED_MEMBER_OPTION: &str = "f3d:unresolved_member.";
 
 #[derive(Clone, Copy, Default)]
@@ -320,13 +322,14 @@ impl<'a> Places<'a> {
         if let Some(stated) = stated {
             if stated == owner {
                 placements.push(Transform::identity());
-            }
-            for occurrence in self
-                .occurrences
-                .iter()
-                .filter(|occurrence| &occurrence.prototype == stated)
-            {
-                placements.push(self.reached(&occurrence.id, owner)?.placement?);
+            } else {
+                for occurrence in self
+                    .occurrences
+                    .iter()
+                    .filter(|occurrence| &occurrence.prototype == stated)
+                {
+                    placements.push(self.reached(&occurrence.id, owner)?.placement?);
+                }
             }
         }
         (!placements.is_empty()).then_some(placements)
@@ -813,146 +816,32 @@ pub(super) fn project(
         }
         feature.definition.operation = operation;
     }
-    if !unprojected.is_empty() {
-        losses.push(F3dLossCode::AssemblyDesignJointUnprojected.note(format!(
-            "{} Fusion joint feature(s) keep an unresolved operation: {}",
-            unprojected.len(),
-            unprojected.join(", ")
-        )));
-    }
-    if !unplaced_owners.is_empty() {
-        losses.push(F3dLossCode::AssemblyOperandDescentUnresolved.note(format!(
-            "{} Fusion joint feature(s) pick through an assembly that does not place their own component exactly once; the picks do not state that place: {}",
-            unplaced_owners.len(),
-            unplaced_owners.join(", ")
-        )));
-    }
-    if !unframed.is_empty() {
-        losses.push(F3dLossCode::AssemblyDesignJointUnprojected.note(format!(
-            "{} Fusion joint feature(s) have a connector without a frame value: {}",
-            unframed.len(),
-            unframed.join(", ")
-        )));
-    }
-    if !rigid_joints.is_empty() {
-        losses.push(F3dLossCode::AssemblyRigidJointAssumed.note(format!(
-            "{} Fusion feature(s) of two members are stated as rigid as-built joints: the kind code 0 of their version-3 joint record is read as in a version-4 record: {}",
-            rigid_joints.len(),
-            rigid_joints.join(", ")
-        )));
-    }
-    if !rigid_pairs.is_empty() {
-        losses.push(F3dLossCode::AssemblyRigidGroupAssumed.note(format!(
-            "{} Fusion feature(s) of two members are stated as rigid groups: their joint record holds no known kind code that tells a rigid group from a rigid as-built joint: {}",
-            rigid_pairs.len(),
-            rigid_pairs.join(", ")
-        )));
-    }
-    if !rigid_groups.is_empty() {
-        losses.push(F3dLossCode::AssemblyRigidGroupAssumed.note(format!(
-            "{} Fusion feature(s) of more than two members are stated as rigid groups: the kind code of their joint record is not the code of a rigid group and stays native: {}",
-            rigid_groups.len(),
-            rigid_groups.join(", ")
-        )));
-    }
-    if !omitted.is_empty() {
-        losses.push(F3dLossCode::AssemblyRigidGroupComponentOmitted.note(format!(
-            "{} Fusion rigid group(s) leave out the component that owns them, because it has no path to each of their members: {}",
-            omitted.len(),
-            omitted.join(", ")
-        )));
-    }
-    if !unplaced_origins.is_empty() {
-        losses.push(F3dLossCode::AssemblyRigidGroupOriginUnplaced.note(format!(
-            "{} Fusion rigid group(s) connect the origin of a component that no known occurrence places; the origin of the definition that holds the group is assumed: {}",
-            unplaced_origins.len(),
-            unplaced_origins.join(", ")
-        )));
-    }
-    if !unresolved_members.is_empty() {
-        losses.push(F3dLossCode::AssemblyOperandDescentUnresolved.note(format!(
-            "{} Fusion rigid group(s) have members that resolve to no occurrence, which they keep as native options: {}",
-            unresolved_members.len(),
-            unresolved_members.join(", ")
-        )));
-    }
-    if !native_ranges.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointAngularLimitsNative.note(format!(
-            "{} Fusion ball joint feature(s) keep the ranges and the rests of their rotations as native options, because the joint record does not state the pitch and yaw directions: {}",
-            native_ranges.len(),
-            native_ranges.join(", ")
-        )));
-    }
-    if !unread_ranges.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointLimitsUnread.note(format!(
-            "{} Fusion joint feature(s) have a range that is not stated, because the lane of its freedom in the joint record is absent, holds a refused flag or value, sets one of its two limit flags, or has a minimum above its maximum, or because the range of the scope fits no freedom: {}",
-            unread_ranges.len(),
-            unread_ranges.join(", ")
-        )));
-    }
-    if !assumed_senses.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointOffsetAssumed.note(format!(
-            "{} Fusion joint feature(s) state their offset for aligned frames, because neither their scope nor the placed frames state the sense: {}",
-            assumed_senses.len(),
-            assumed_senses.join(", ")
-        )));
-    }
-    if !assumed_ranges.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointLimitsAssumed.note(format!(
-            "{} Fusion joint feature(s) state one of two stored ranges that differ: the range of the joint record, where a motion record stores another maximum or the scope stores another range, or the range of the scope, where the joint record gives none: {}",
-            assumed_ranges.len(),
-            assumed_ranges.join(", ")
-        )));
-    }
-    if !dependent_ranges.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointLimitsAssumed.note(format!(
-            "{} Fusion joint feature(s) state a range or a rest as stored, because its coordinate in the frame of the first connector depends on the angle offset or on another freedom: {}",
-            dependent_ranges.len(),
-            dependent_ranges.join(", ")
-        )));
-    }
-    if !unsigned_ranges.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointLimitsAssumed.note(format!(
-            "{} Fusion joint feature(s) state a range or a rest for aligned frames, because neither their scope nor the placed frames state the sense: {}",
-            unsigned_ranges.len(),
-            unsigned_ranges.join(", ")
-        )));
-    }
-    if !opposed_ranges.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointLimitsAssumed.note(format!(
-            "{} Fusion joint feature(s) with opposed frames state a range or a rest of a translation, or of a rotation about x or y, in the sense that the mate equation gives for aligned frames (DR-4684): {}",
-            opposed_ranges.len(),
-            opposed_ranges.join(", ")
-        )));
-    }
-    if !driven.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointDriveNative.note(format!(
-            "{} Fusion joint feature(s) have a freedom that an expression drives to a value; the value of the joint's own motion record is a native option, and the expression stays in that record: {}",
-            driven.len(),
-            driven.join(", ")
-        )));
-    }
-    if !native_states.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointStateNative.note(format!(
-            "{} Fusion joint feature(s) are locked or have their light bulb off; both states are native options: {}",
-            native_states.len(),
-            native_states.join(", ")
-        )));
-    }
-    if !assumed_bulbs.is_empty() {
-        losses.push(F3dLossCode::AssemblyRigidGroupLightBulbAssumed.note(format!(
-            "{} Fusion rigid group feature(s) store the light-bulb byte 0 in their motion record; it is assumed to be the light bulb of the group, as in the motion record of a joint: {}",
-            assumed_bulbs.len(),
-            assumed_bulbs.join(", ")
-        )));
-    }
-    if !assumed.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointMotionAssumedRigid.note(format!(
-            "{} Fusion joint feature(s) are stated rigid: two or more motion records bind to their scope: {}",
-            assumed.len(),
-            assumed.join(", ")
-        )));
-    }
+    losses.extend(F3dLossCode::AssemblyDesignJointUnprojected.note_named_list(
+        &unprojected,
+        "Fusion joint feature(s) keep an unresolved operation",
+    ));
+    losses.extend(F3dLossCode::AssemblyOperandDescentUnresolved.note_named_list(&unplaced_owners, "Fusion joint feature(s) pick through an assembly that does not place their own component exactly once; the picks do not state that place"));
+    losses.extend(F3dLossCode::AssemblyDesignJointUnprojected.note_named_list(
+        &unframed,
+        "Fusion joint feature(s) have a connector without a frame value",
+    ));
+    losses.extend(F3dLossCode::AssemblyRigidJointAssumed.note_named_list(&rigid_joints, "Fusion feature(s) of two members are stated as rigid as-built joints: the kind code 0 of their version-3 joint record is read as in a version-4 record"));
+    losses.extend(F3dLossCode::AssemblyRigidGroupAssumed.note_named_list(&rigid_pairs, "Fusion feature(s) of two members are stated as rigid groups: their joint record holds no known kind code that tells a rigid group from a rigid as-built joint"));
+    losses.extend(F3dLossCode::AssemblyRigidGroupAssumed.note_named_list(&rigid_groups, "Fusion feature(s) of more than two members are stated as rigid groups: the kind code of their joint record is not the code of a rigid group and stays native"));
+    losses.extend(F3dLossCode::AssemblyRigidGroupComponentOmitted.note_named_list(&omitted, "Fusion rigid group(s) leave out the component that owns them, because it has no path to each of their members"));
+    losses.extend(F3dLossCode::AssemblyRigidGroupOriginUnplaced.note_named_list(&unplaced_origins, "Fusion rigid group(s) connect the origin of a component that no known occurrence places; the origin of the definition that holds the group is assumed"));
+    losses.extend(F3dLossCode::AssemblyOperandDescentUnresolved.note_named_list(&unresolved_members, "Fusion rigid group(s) have members that resolve to no occurrence, which they keep as native options"));
+    losses.extend(F3dLossCode::AssemblyJointAngularLimitsNative.note_named_list(&native_ranges, "Fusion ball joint feature(s) keep the ranges and the rests of their rotations as native options, because the joint record does not state the pitch and yaw directions"));
+    losses.extend(F3dLossCode::AssemblyJointLimitsUnread.note_named_list(&unread_ranges, "Fusion joint feature(s) have a range that is not stated, because the lane of its freedom in the joint record is absent, holds a refused flag or value, sets one of its two limit flags, or has a minimum above its maximum, or because the range of the scope fits no freedom"));
+    losses.extend(F3dLossCode::AssemblyJointOffsetAssumed.note_named_list(&assumed_senses, "Fusion joint feature(s) state their offset for aligned frames, because neither their scope nor the placed frames state the sense"));
+    losses.extend(F3dLossCode::AssemblyJointLimitsAssumed.note_named_list(&assumed_ranges, "Fusion joint feature(s) state one of two stored ranges that differ: the range of the joint record, where a motion record stores another maximum or the scope stores another range, or the range of the scope, where the joint record gives none"));
+    losses.extend(F3dLossCode::AssemblyJointLimitsAssumed.note_named_list(&dependent_ranges, "Fusion joint feature(s) state a range or a rest as stored, because its coordinate in the frame of the first connector depends on the angle offset or on another freedom"));
+    losses.extend(F3dLossCode::AssemblyJointLimitsAssumed.note_named_list(&unsigned_ranges, "Fusion joint feature(s) state a range or a rest for aligned frames, because neither their scope nor the placed frames state the sense"));
+    losses.extend(F3dLossCode::AssemblyJointLimitsAssumed.note_named_list(&opposed_ranges, "Fusion joint feature(s) with opposed frames state a range or a rest of a translation, or of a rotation about x or y, in the sense that the mate equation gives for aligned frames (DR-4684)"));
+    losses.extend(F3dLossCode::AssemblyJointDriveNative.note_named_list(&driven, "Fusion joint feature(s) have a freedom that an expression drives to a value; the value of the joint's own motion record is a native option, and the expression stays in that record"));
+    losses.extend(F3dLossCode::AssemblyJointStateNative.note_named_list(&native_states, "Fusion joint feature(s) are locked or have their light bulb off; both states are native options"));
+    losses.extend(F3dLossCode::AssemblyRigidGroupLightBulbAssumed.note_named_list(&assumed_bulbs, "Fusion rigid group feature(s) store the light-bulb byte 0 in their motion record; it is assumed to be the light bulb of the group, as in the motion record of a joint"));
+    losses.extend(F3dLossCode::AssemblyJointMotionAssumedRigid.note_named_list(&assumed, "Fusion joint feature(s) are stated rigid: two or more motion records bind to their scope"));
 }
 
 pub(super) fn motion_suppression(
@@ -1296,6 +1185,9 @@ impl<'a> Site<'_, 'a> {
                     Ok(path) => self.through(path),
                     Err(()) => Some(PickContext::Definition(DefinitionRef::new(home.clone()))),
                 };
+                if datum.is_none() && context.is_none() && connector.names_origin() {
+                    return Some(JointConnector::on_component(None, Anchor::Current, *frame));
+                }
                 (pick(target, context, native), Vec::new(), true)
             }
             (OperandContainer::Occurrence { .. }, None) => {
@@ -1344,6 +1236,9 @@ impl<'a> Site<'_, 'a> {
         let source = self.inputs.source(joint);
         insert_state(&source, &mut native_options);
         let additional = source.additional_members;
+        let member_end = 2_usize
+            .checked_add(additional.len())
+            .ok_or("too many rigid-group members")?;
         let mut seen = BTreeSet::new();
         for (index, (member_joint, connector)) in connectors.into_iter().enumerate() {
             let ordinal = if index < 2 || additional.is_empty() {
@@ -1351,7 +1246,7 @@ impl<'a> Site<'_, 'a> {
             } else {
                 let Some(ordinal) =
                     cadmpeg_f3d_native::ids::assembly_group_member(&joint.id, &member_joint.id)
-                        .filter(|ordinal| (2..2 + additional.len()).contains(ordinal))
+                        .filter(|ordinal| (2..member_end).contains(ordinal))
                 else {
                     continue;
                 };
@@ -1393,7 +1288,9 @@ impl<'a> Site<'_, 'a> {
             return Err("no rigid-group members resolve; locators stay native");
         }
         for (index, locator) in additional.iter().enumerate() {
-            let ordinal = index + 2;
+            let ordinal = index
+                .checked_add(2)
+                .ok_or("rigid-group member ordinal overflows usize")?;
             if seen.contains(&ordinal) {
                 continue;
             }
@@ -1971,7 +1868,7 @@ fn axis_limits(
     }
 }
 
-fn axis_bounds<Q: PartialOrd>(
+fn axis_bounds<Q: Copy + PartialOrd>(
     (min, max): (f64, f64),
     value: impl Fn(f64) -> Option<Q>,
 ) -> Option<Bounds<Q>> {

@@ -49,26 +49,27 @@ fn ctc_03_sketches_lie_on_their_coordinate_systems() {
         assert!(Some(datum) < place(sketch.owner.clone()));
     }
     assert_eq!(design.sketches.len(), 21);
-    // Four sketches hold projected edges whose curves do not read.
+    // Off-plane external reference entities are excluded rather than charged as unprojected.
     let partly_read = features
         .iter()
         .filter(|feature| matches!(feature.definition.operation, FeatureOperation::Sketch(_)))
         .filter(|feature| feature.unstated == Some(Unstated::Members))
         .count();
-    assert_eq!(partly_read, 4);
+    assert_eq!(partly_read, 0);
     assert_eq!(
         charged_kind(
             &result.report().losses,
             &NxLossCode::SketchDesignUnprojected.kind()
         )
         .len(),
-        4
+        0
     );
     assert_eq!(
         charged_kind(
             &result.report().losses,
             &NxLossCode::SketchConstraintsUnread.kind()
         ),
-        ["The decoder reads no constraint and no dimension of the 21 NX sketch(es)."]
+        ["The decoder does not read every constraint or dimension of the 5 NX sketch(es)."]
     );
+    assert!(!design.sketch_constraints.is_empty());
 }

@@ -2,13 +2,15 @@
 //! The surface tessellation stream (§6): patch headers, vertex blocks, and
 //! triangle primitives.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_core::CodecError;
 
 use super::attributes::AppearanceTable;
-use super::MemberResidue;
+use super::{add_count, MemberResidue};
 use crate::layout::{patch_header_head as patch_header, token, vertex_block_head as vertex_block};
 use crate::loss::PvzLossCode;
 use crate::read::{at, f32x3, record};
@@ -70,16 +72,17 @@ impl SurfaceScopeSummary {
             && self.patch_indices == 0
     }
 
-    pub(crate) fn absorb(&mut self, other: &Self) {
-        self.stream_scopes += other.stream_scopes;
-        self.group_scopes += other.group_scopes;
-        self.patch_data += other.patch_data;
-        self.patch_indices += other.patch_indices;
-        self.patch_ordinal_matches += other.patch_ordinal_matches;
+    pub(crate) fn absorb(&mut self, other: &Self) -> Result<(), CodecError> {
+        add_count(&mut self.stream_scopes, other.stream_scopes)?;
+        add_count(&mut self.group_scopes, other.group_scopes)?;
+        add_count(&mut self.patch_data, other.patch_data)?;
+        add_count(&mut self.patch_indices, other.patch_indices)?;
+        add_count(&mut self.patch_ordinal_matches, other.patch_ordinal_matches)?;
         self.scopes_balanced = match (self.scopes_balanced, other.scopes_balanced) {
             (None, other) | (other, None) => other,
             (Some(a), Some(b)) => Some(a && b),
         };
+        Ok(())
     }
 
     pub(crate) fn describe(&self) -> String {
@@ -96,7 +99,15 @@ impl SurfaceScopeSummary {
         } else {
             parts.push("0x1000018 x0".to_owned());
         }
-        let total = self.stream_scopes + self.group_scopes + self.patch_data + self.patch_indices;
+        let total = [
+            self.stream_scopes,
+            self.group_scopes,
+            self.patch_data,
+            self.patch_indices,
+        ]
+        .into_iter()
+        .try_fold(0_usize, usize::checked_add)
+        .map_or_else(|| "overflow".to_owned(), |n| n.to_string());
         let balance = match self.scopes_balanced {
             Some(true) => ", scopes balanced",
             Some(false) => ", scopes unbalanced",
@@ -120,18 +131,19 @@ struct ScopeTracker {
 }
 
 impl ScopeTracker {
-    fn open_stream_scope(&mut self) {
+    fn open_stream_scope(&mut self) -> Result<(), CodecError> {
         if !self.active {
             self.active = true;
             self.depth = 1;
         }
-        self.depth += 1;
+        add_count(&mut self.depth, 1)
     }
 
-    fn open(&mut self) {
+    fn open(&mut self) -> Result<(), CodecError> {
         if self.active {
-            self.depth += 1;
+            add_count(&mut self.depth, 1)?;
         }
+        Ok(())
     }
 
     fn close(&mut self) {
@@ -195,24 +207,24 @@ pub(crate) fn read(
     while let Some(record) = tlv::next(&mut stream)? {
         match record.tag {
             token::TESS_PATCH_HEADER => {
-                tracker.open();
+                tracker.open()?;
                 patch = Some(Patch {
                     ordinal: patches,
                     appearance: patch_appearance(record, appearances, residue)?,
                     block: None,
                 });
-                patches += 1;
+                add_count(&mut patches, 1)?;
             }
             LINE_GROUP_HEADER => {
                 tracker.mark_incomplete();
                 patch = None;
                 line_group = true;
-                residue.surface_records.count(record.tag);
+                residue.surface_records.count(record.tag)?;
             }
             token::TESS_VERTEX_BLOCK => {
                 let Some(patch) = patch.as_mut() else {
                     if line_group {
-                        residue.surface_records.count(record.tag);
+                        residue.surface_records.count(record.tag)?;
                         continue;
                     }
                     return Err(CodecError::malformed(format_args!(
@@ -220,7 +232,7 @@ pub(crate) fn read(
                         record.payload.start()
                     )));
                 };
-                tracker.open();
+                tracker.open()?;
                 patch.block = Some(read_vertices(
                     record.payload,
                     patch.appearance,
@@ -249,49 +261,49 @@ pub(crate) fn read(
             }
             TESS_STREAM_SCOPE => {
                 if record.payload.window().len() == TESS_STREAM_SCOPE_LEN {
-                    tracker.open_stream_scope();
-                    residue.surface_scope.stream_scopes += 1;
+                    tracker.open_stream_scope()?;
+                    add_count(&mut residue.surface_scope.stream_scopes, 1)?;
                 } else {
                     tracker.mark_incomplete();
                 }
-                residue.surface_records.count(record.tag);
+                residue.surface_records.count(record.tag)?;
             }
             TESS_GROUP_SCOPE => {
-                tracker.open();
+                tracker.open()?;
                 if TESS_GROUP_SCOPE_LENS.contains(&record.payload.window().len()) {
-                    residue.surface_scope.group_scopes += 1;
+                    add_count(&mut residue.surface_scope.group_scopes, 1)?;
                 } else {
                     tracker.mark_incomplete();
                 }
-                residue.surface_records.count(record.tag);
+                residue.surface_records.count(record.tag)?;
             }
             TESS_PATCH_DATA => {
-                tracker.open();
+                tracker.open()?;
                 if valid_patch_data(record.payload) {
-                    residue.surface_scope.patch_data += 1;
+                    add_count(&mut residue.surface_scope.patch_data, 1)?;
                 } else {
                     tracker.mark_incomplete();
                 }
-                residue.surface_records.count(record.tag);
+                residue.surface_records.count(record.tag)?;
             }
             TESS_PATCH_INDEX => {
-                tracker.open();
+                tracker.open()?;
                 if let Some(ordinal) = read_patch_index_ordinal(record.payload) {
-                    residue.surface_scope.patch_indices += 1;
+                    add_count(&mut residue.surface_scope.patch_indices, 1)?;
                     if patch.as_ref().is_some_and(|current| {
                         usize::try_from(ordinal).ok() == Some(current.ordinal)
                     }) {
-                        residue.surface_scope.patch_ordinal_matches += 1;
+                        add_count(&mut residue.surface_scope.patch_ordinal_matches, 1)?;
                     }
                 } else {
                     tracker.mark_incomplete();
                 }
-                residue.surface_records.count(record.tag);
+                residue.surface_records.count(record.tag)?;
             }
             _ if record.is_terminator() => tracker.close(),
             tag => {
                 tracker.mark_incomplete();
-                residue.surface_records.count(tag);
+                residue.surface_records.count(tag)?;
             }
         }
     }
@@ -349,7 +361,7 @@ fn patch_appearance(
     }
     let resolved = appearances.resolve(index);
     if resolved.is_none() {
-        residue.appearance_unresolved += 1;
+        add_count(&mut residue.appearance_unresolved, 1)?;
     }
     Ok(resolved)
 }
@@ -374,8 +386,10 @@ fn read_vertices(
     }
     let normals = layout & LAYOUT_NORMAL != 0;
     let texture = layout & LAYOUT_TEXTURE != 0;
-    let stride =
-        VECTOR_LEN + if normals { VECTOR_LEN } else { 0 } + if texture { TEXTURE_LEN } else { 0 };
+    let stride = VECTOR_LEN
+        .checked_add(if normals { VECTOR_LEN } else { 0 })
+        .and_then(|s| s.checked_add(if texture { TEXTURE_LEN } else { 0 }))
+        .ok_or_else(|| CodecError::malformed("vertex stride overflows"))?;
     let vertices = index_from_u32(count);
     if vertices.checked_mul(stride) != Some(view.remaining()) {
         return Err(CodecError::malformed(format_args!(
@@ -453,7 +467,12 @@ fn triangles(
                 block.count
             )));
         }
-        indexes.push(block.base + index);
+        indexes.push(block.base.checked_add(index).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "triangle primitive at offset {} overflows the 32-bit vertex index range",
+                record.payload.start()
+            ))
+        })?);
     }
     let first = mesh.triangles.len();
     let produced: Vec<[u32; 3]> = match record.tag {

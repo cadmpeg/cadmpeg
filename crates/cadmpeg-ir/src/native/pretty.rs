@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native arenas written as pretty JSON from the stored text of their records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::json_text::pretty::{pretty_format_compact_json, Pretty, PrettyText};
 use crate::json_text::{Nesting, RawJsonChunk};
 use std::collections::BTreeMap;
@@ -38,15 +40,23 @@ impl PrettyRecords<'_, '_> {
             let headroom = crate::arena_records::probe::current_headroom();
             let check = |r: &R| {
                 let n = r.borrow().nesting();
-                n.levels + NATIVE_RECORD_INDENT_LEVEL <= crate::bounds::MAX_DOCUMENT_DEPTH
-                    && n.containers + NATIVE_RECORD_INDENT_LEVEL
-                        <= crate::bounds::MAX_DOCUMENT_DEPTH
+                n.levels
+                    .checked_add(NATIVE_RECORD_INDENT_LEVEL)
+                    .is_some_and(|d| d <= crate::bounds::MAX_DOCUMENT_DEPTH)
+                    && n.containers
+                        .checked_add(NATIVE_RECORD_INDENT_LEVEL)
+                        .is_some_and(|d| d <= crate::bounds::MAX_DOCUMENT_DEPTH)
                     && headroom.is_none_or(|limit| {
                         cadmpeg_core::decode::u64_from_index(n.levels.max(2)) <= limit
                     })
             };
             let all_ok = if workers > 1 && records.len() >= 2048 {
-                let chunk_len = records.len().div_ceil(workers).max(512);
+                let chunk_len = records
+                    .len()
+                    .checked_sub(1)
+                    .and_then(|n| n.checked_div(workers))
+                    .and_then(|q| q.checked_add(1))
+                    .map_or(512, |q| q.max(512));
                 let chunks: Vec<&[R]> = records.chunks(chunk_len).collect();
                 cadmpeg_core::parallelism::Schedule::at_once(workers)
                     .map(chunks.len(), |at| chunks[at].iter().all(check))
@@ -65,7 +75,10 @@ impl PrettyRecords<'_, '_> {
             || cfg!(target_arch = "wasm32")
             || records.len() < 2
             || (records.len() < PARALLEL_RECORDS
-                && records.iter().map(|r| r.borrow().text_len()).sum::<usize>() < PARALLEL_BYTES)
+                && records
+                    .iter()
+                    .try_fold(0_usize, |acc, r| acc.checked_add(r.borrow().text_len()))
+                    .is_some_and(|total| total < PARALLEL_BYTES))
         {
             serial(&mut seq, records)?;
             return seq.end();
@@ -77,12 +90,16 @@ impl PrettyRecords<'_, '_> {
         );
         let workers = workers.min(chunks.len());
         let pool = std::sync::Mutex::new(Vec::<String>::with_capacity(workers));
+        let Some(window_items) = workers.checked_mul(4) else {
+            serial(&mut seq, records)?;
+            return seq.end();
+        };
         let mut written = Ok(());
         cadmpeg_core::parallelism::stream(
             chunks.len(),
             workers,
             cadmpeg_core::parallelism::Window {
-                items: 4 * workers,
+                items: window_items,
                 weight: WAITING_BYTES,
             },
             |at| {
@@ -145,13 +162,13 @@ impl NativeChunk {
         if records.first()?.borrow().text_len() > LARGEST_CHUNK_RECORD {
             return None;
         }
-        let reserve: usize = records
-            .iter()
-            .map(|record| record.borrow().text_len() * 2 + 12)
-            .sum();
+        let reserve = records.iter().try_fold(0_usize, |acc, record| {
+            let len = record.borrow().text_len().checked_mul(2)?.checked_add(12)?;
+            acc.checked_add(len)
+        })?;
         text.clear();
-        if text.capacity() < reserve {
-            text.reserve(reserve - text.capacity());
+        if let Some(extra) = reserve.checked_sub(text.capacity()).filter(|&n| n > 0) {
+            text.reserve(extra);
         }
         let mut nesting = Nesting {
             levels: 1,
@@ -160,11 +177,18 @@ impl NativeChunk {
         for (at, record) in records.iter().enumerate() {
             if at > 0 {
                 text.push_str(",\n");
-                text.extend(std::iter::repeat_n(' ', 2 * NATIVE_RECORD_INDENT_LEVEL));
+                text.extend(std::iter::repeat_n(
+                    ' ',
+                    const { 2 * NATIVE_RECORD_INDENT_LEVEL },
+                ));
             }
             let record =
                 pretty_format_record(record.borrow(), NATIVE_RECORD_INDENT_LEVEL, &mut text);
-            if record.levels + NATIVE_RECORD_INDENT_LEVEL > crate::bounds::MAX_DOCUMENT_DEPTH {
+            if record
+                .levels
+                .checked_add(NATIVE_RECORD_INDENT_LEVEL)
+                .is_none_or(|d| d > crate::bounds::MAX_DOCUMENT_DEPTH)
+            {
                 return None;
             }
             nesting.levels = nesting.levels.max(record.levels);
@@ -266,13 +290,14 @@ fn pretty_format_record<T: PrettyText>(
     let Some(id) = id else {
         return pretty_format_compact_json(fields, base_indent, out);
     };
+    let member_indent = base_indent.checked_add(1).unwrap_or(base_indent);
     out.push('{');
-    out.push_line(false, base_indent + 1);
+    out.push_line(false, member_indent);
     out.push_str("\"id\": \"");
     out.push_str(id);
     out.push('"');
     if fields != "}" {
-        out.push_line(true, base_indent + 1);
+        out.push_line(true, member_indent);
     }
     let mut pretty = Pretty {
         depth: 1,
@@ -300,7 +325,9 @@ impl Serialize for DigestNativeRecord<'_, '_> {
         } else {
             self.ctx.map(DecodeContext::nesting_headroom)
         };
-        if (max_depth + NATIVE_RECORD_INDENT_LEVEL > crate::bounds::MAX_DOCUMENT_DEPTH
+        if (max_depth
+            .checked_add(NATIVE_RECORD_INDENT_LEVEL)
+            .is_none_or(|d| d > crate::bounds::MAX_DOCUMENT_DEPTH)
             && (!probing
                 || (self.ctx.is_some()
                     && headroom.is_some_and(|limit| {
@@ -315,8 +342,9 @@ impl Serialize for DigestNativeRecord<'_, '_> {
             return self.record.serialize(serializer);
         }
         if !probing {
-            if let Some(ctx) = self.ctx.filter(|_| max_depth > 2) {
-                let extra = max_depth - 2;
+            if let (Some(ctx), Some(extra)) =
+                (self.ctx, max_depth.checked_sub(2).filter(|&e| e > 0))
+            {
                 let enter = || {
                     ctx.enter_nested("walk document digest").map_err(|_| {
                         serde::ser::Error::custom("canonical JSON resource admission refused")
@@ -363,10 +391,15 @@ impl Serialize for DigestNativeRecord<'_, '_> {
             PRETTY_SCRATCH.with(|scratch| {
                 let mut buf = scratch.borrow_mut();
                 buf.clear();
-                buf.reserve(self.record.text_len() + 128);
+                buf.reserve(
+                    self.record
+                        .text_len()
+                        .checked_add(128)
+                        .unwrap_or(self.record.text_len()),
+                );
                 pretty_format_record(self.record, NATIVE_RECORD_INDENT_LEVEL, &mut *buf);
                 let result = write(&buf);
-                if buf.capacity() > 64 * 1024 {
+                if buf.capacity() > const { 64 * 1024 } {
                     *buf = String::new();
                 }
                 result

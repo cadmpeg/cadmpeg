@@ -17,6 +17,7 @@ use std::process::ExitCode;
 
 use anyhow::{anyhow, Context};
 use cadmpeg_core::decode::{DecodeDemand, DecodeDepth, InspectOptions};
+use cadmpeg_ir::report::strictness::code_name;
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
@@ -76,6 +77,7 @@ fn diff_exit_code(verdict: Verdict) -> ExitCode {
 pub(crate) struct ConversionArgs {
     pub(crate) strictness: StrictnessFlags,
     pub(crate) missing_states: cadmpeg_ir::codec::write::MissingStateForm,
+    pub(crate) simulation: Option<transcoder::Simulation>,
     pub(crate) full_decode: bool,
     pub(crate) geometry: GeometryFindings,
     pub(crate) destination: DestinationPolicy,
@@ -330,6 +332,57 @@ fn inspect_io_error(path: &Path, max_input_bytes: u64, error: io::Error) -> anyh
     }
 }
 
+fn drop_loaded_parallel(loaded: crate::application::document::LoadedDocument) {
+    use crate::application::document::LoadOrigin;
+    let workers = cadmpeg_core::parallelism();
+    if workers <= 1 || cfg!(target_arch = "wasm32") {
+        drop(loaded);
+        return;
+    }
+    let crate::application::document::LoadedDocument { ir, origin, .. } = loaded;
+    let large_ir = ir.entity_count() >= 4096
+        || ir.design.evaluations.len() >= 16
+        || ir.process.states.len() >= 16;
+    let split_fidelity = |mut fidelity: Box<cadmpeg_ir::SourceFidelity>| {
+        if !large_ir
+            && fidelity.annotations.provenance.len() < 1024
+            && fidelity.codec_digests.len() < 1024
+        {
+            return None;
+        }
+        let provenance = std::mem::take(&mut fidelity.annotations.provenance);
+        let codec_digests = std::mem::take(&mut fidelity.codec_digests);
+        let mut jobs: Vec<Box<dyn FnOnce() + Send>> = Vec::with_capacity(4);
+        jobs.push(Box::new(move || drop(provenance)));
+        jobs.push(Box::new(move || drop(codec_digests)));
+        jobs.push(Box::new(move || drop(fidelity)));
+        Some(jobs)
+    };
+    let jobs = match origin {
+        LoadOrigin::Neutral => None,
+        LoadOrigin::Read { report, fidelity } => split_fidelity(fidelity).map(|mut jobs| {
+            jobs.push(Box::new(move || drop(report)));
+            jobs
+        }),
+        LoadOrigin::Restored { report, fidelity } => split_fidelity(fidelity).map(|mut jobs| {
+            jobs.push(Box::new(move || drop(report)));
+            jobs
+        }),
+        LoadOrigin::Decoded {
+            selection: _,
+            report,
+            fidelity,
+        } => split_fidelity(fidelity).map(|mut jobs| {
+            jobs.push(Box::new(move || drop(report)));
+            jobs
+        }),
+    };
+    match jobs {
+        None => ir.drop_parallel(),
+        Some(jobs) => ir.drop_parallel_with(jobs),
+    }
+}
+
 pub(crate) fn dump(
     inputs: &InputCatalog,
     path: &Path,
@@ -350,6 +403,7 @@ pub(crate) fn dump(
         let policy = ConversionPolicy {
             strictness: StrictnessFlags::default(),
             missing_states: cadmpeg_ir::codec::write::MissingStateForm::default(),
+            simulation: None,
             destination: destination.clone(),
             dry_run: false,
         };
@@ -383,6 +437,7 @@ pub(crate) fn dump(
             .payload(),
             None,
         )?;
+        drop_loaded_parallel(loaded);
         Ok(())
     })();
     report_failure(
@@ -461,6 +516,7 @@ pub(crate) fn check_cmd(
         } else {
             print_check_report(&mut stdout, &report, full)?;
         }
+        drop_loaded_parallel(loaded);
         Ok(())
     })();
     report_failure(
@@ -502,6 +558,7 @@ pub(crate) fn convert(
         let policy = ConversionPolicy {
             strictness: conversion.strictness,
             missing_states: conversion.missing_states,
+            simulation: conversion.simulation,
             destination: conversion.destination.clone(),
             dry_run: conversion.dry_run,
         };
@@ -515,9 +572,13 @@ pub(crate) fn convert(
         if let Some(edit) = edit {
             target.admit_edit(&edit.document_edit())?;
         }
+        if conversion.simulation.is_some() {
+            target.admit_simulation()?;
+        }
 
         let options = if edit.is_some()
             || conversion.full_decode
+            || conversion.simulation.is_some()
             || conversion.strictness.needs_full_decode()
         {
             args.policy.options_for(DecodeDemand::everything())
@@ -566,7 +627,7 @@ pub(crate) fn convert(
             for line in edited.iter().flat_map(|edited| &edited.summary) {
                 writeln!(stderr, "{line}")?;
             }
-            match &prepared.validation {
+            match planned.validation() {
                 Validation::Complete(report) => {
                     print_check_report(&mut stderr, report, full)?;
                     let total = report.error_count();
@@ -583,13 +644,27 @@ pub(crate) fn convert(
                     writeln!(stderr, "check: did not run to its end: {reason}")?;
                 }
             }
+            for loss in prepared
+                .document
+                .load_reports()
+                .simulation
+                .unwrap_or_default()
+            {
+                writeln!(
+                    stderr,
+                    "simulation: {}: {}: {}",
+                    loss.severity,
+                    code_name(&loss.code),
+                    loss.message
+                )?;
+            }
             conversion.report.as_ref().map(|destination| {
                 (
                     destination,
                     crate::application::document::OwnedLoadReports::from(
                         prepared.document.load_reports(),
                     ),
-                    prepared.validation.report().cloned(),
+                    planned.validation().report().cloned(),
                 )
             })
         };

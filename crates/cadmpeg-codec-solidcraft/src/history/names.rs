@@ -6,6 +6,8 @@
 //! parent. A trailing tie has no field once a side is stored, so it is dropped.
 //! A name that is not one of these forms is left unread.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -225,20 +227,34 @@ pub(super) fn picks<O: MemberOrder>(
         return None;
     }
     let mut picks = Vec::new();
+    let mut has_entity = false;
     for (name, point) in names.iter().zip(points) {
-        let name = name.as_str()?;
-        let mut pick = Picked::new(cadmpeg_ir::design::selection::PickTarget::Entity(parse(
-            name, catalog,
-        )?));
-        pick.native = make::native_name(name);
-        let at = sketch::numbers3(Some(point))?;
-        pick.witness = Some(Witness {
-            point: Some(make::point3(at)?),
-            ..Witness::default()
-        });
+        let Some(name_str) = name.as_str() else {
+            let mut pick =
+                Picked::new(cadmpeg_ir::design::selection::PickTarget::Native { within: None });
+            pick.native = make::native_name(&name.to_string());
+            picks.push(pick);
+            continue;
+        };
+        let witness = sketch::numbers3(Some(point))
+            .and_then(make::point3)
+            .map(|point| Witness {
+                point: Some(point),
+                ..Witness::default()
+            });
+        let target = match (parse(name_str, catalog), witness.is_some()) {
+            (Some(entity), true) => {
+                has_entity = true;
+                cadmpeg_ir::design::selection::PickTarget::Entity(entity)
+            }
+            _ => cadmpeg_ir::design::selection::PickTarget::Native { within: None },
+        };
+        let mut pick = Picked::new(target);
+        pick.native = make::native_name(name_str);
+        pick.witness = witness;
         picks.push(pick);
     }
-    make::selection(picks)
+    has_entity.then(|| make::selection(picks)).flatten()
 }
 
 fn face_record(plane: &Value) -> Option<&Value> {
@@ -324,9 +340,14 @@ pub(crate) fn trailing_tie(name: &str) -> (&str, Option<&str>) {
     let Some(index) = name.rfind('#') else {
         return (name, None);
     };
-    let digits = &name[index + 1..];
+    let Some(digits) = index.checked_add(1).and_then(|start| name.get(start..)) else {
+        return (name, None);
+    };
     if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        (&name[..index], Some(digits))
+        match name.get(..index) {
+            Some(stem) => (stem, Some(digits)),
+            None => (name, None),
+        }
     } else {
         (name, None)
     }
@@ -341,7 +362,7 @@ pub(crate) fn peel_qualifiers(name: &str) -> Option<(&str, Vec<&str>)> {
     }
     let open = name.rfind("#[")?;
     let stem = name.get(..open).filter(|stem| !stem.is_empty())?;
-    let inner = name.get(open + 2..name.len() - 1)?;
+    let inner = name.get(open.checked_add(2)?..name.len().checked_sub(1)?)?;
     let items = split_items(inner)?;
     (!items.is_empty()).then_some((stem, items))
 }

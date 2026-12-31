@@ -294,6 +294,8 @@ pub(crate) enum InventorLossCode {
     MaterialDistanceUnitUntyped,
     MaterialTextureUnresolved,
     MaterialTransparencyInvalid,
+    MaterialDensityUnitUnrecognized,
+    MaterialCatalogConflict,
     AppearanceFaceOverrideUnresolved,
     AppearanceAdditionalStyleNative,
     UfrxTableMalformed,
@@ -360,11 +362,14 @@ pub(crate) enum InventorLossCode {
     AssemblyConstraintNotSatisfied,
     AssemblyFeatureNative,
     AssemblyFeatureOperandsNative,
-    /// An assembly sketch that a face-placement record names stays in the
-    /// native records with its entities and constraints: the sketch sits on a
-    /// face of a body, and the join from that face to a transferred occurrence
-    /// is not established (AS-05).
+    /// An assembly sketch that a face-placement record names is stated at its
+    /// own stored frame. The face it sits on and the occurrence of that face
+    /// stay in the native records, because the join to them is not
+    /// established (AS-05).
     AssemblySketchFaceNative,
+    /// The transform reference of a face-placement record names no transform of
+    /// a sketch record of its segment (AS-05).
+    AssemblySketchFaceUnresolved,
     AssemblyChangedSolidNative,
     /// The cosmetic welds of a weldment stay in the native records: their
     /// body descriptor states kind 4 and names no solid, so the wire geometry
@@ -750,6 +755,8 @@ impl InventorLossCode {
             Self::MaterialDistanceUnitUntyped => "material.distance-unit-untyped",
             Self::MaterialTextureUnresolved => "material.texture-unresolved",
             Self::MaterialTransparencyInvalid => "material.transparency-invalid",
+            Self::MaterialDensityUnitUnrecognized => "material.density-unit-unrecognized",
+            Self::MaterialCatalogConflict => "material.catalog-conflict",
             Self::AppearanceFaceOverrideUnresolved => "appearance.face-override-unresolved",
             Self::AppearanceAdditionalStyleNative => "appearance.additional-style-native",
             Self::UfrxTableMalformed => "ufrx.table-malformed",
@@ -794,6 +801,7 @@ impl InventorLossCode {
             Self::AssemblyFeatureNative => "assembly.feature-native",
             Self::AssemblyFeatureOperandsNative => "assembly.feature-operands-native",
             Self::AssemblySketchFaceNative => "assembly.sketch-face-native",
+            Self::AssemblySketchFaceUnresolved => "assembly.sketch-face-unresolved",
             Self::AssemblyChangedSolidNative => "assembly.changed-solid-native",
             Self::AssemblyCosmeticWeldNative => "assembly.cosmetic-weld-native",
             Self::SourceDialectUnverified => "source.dialect-unverified",
@@ -1134,6 +1142,8 @@ impl InventorLossCode {
             | Self::MaterialDistanceUnitUntyped
             | Self::MaterialTextureUnresolved
             | Self::MaterialTransparencyInvalid
+            | Self::MaterialDensityUnitUnrecognized
+            | Self::MaterialCatalogConflict
             | Self::AppearanceAdditionalStyleNative
             | Self::AppearanceFaceOverrideUnresolved => LossTaxonomy::MaterialNotTransferred,
             Self::AssemblyComponentExternal
@@ -1154,7 +1164,8 @@ impl InventorLossCode {
             | Self::AssemblyFeatureNative
             | Self::AssemblyOccurrencePatternNative
             | Self::AssemblyFeatureOperandsNative
-            | Self::AssemblySketchFaceNative => LossTaxonomy::FeatureHistoryRetained,
+            | Self::AssemblySketchFaceNative
+            | Self::AssemblySketchFaceUnresolved => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyConstraintGeometryNative => LossTaxonomy::RecordNotTyped,
             Self::AssemblyConstraintNotSatisfied => LossTaxonomy::DecodeDiagnostic,
             Self::AssemblySuppressionAssumed
@@ -1464,6 +1475,8 @@ mod tests {
                 "material.distance-unit-untyped",
                 "material.texture-unresolved",
                 "material.transparency-invalid",
+                "material.density-unit-unrecognized",
+                "material.catalog-conflict",
                 "appearance.face-override-unresolved",
                 "appearance.additional-style-native",
                 "ufrx.table-malformed",
@@ -1498,6 +1511,7 @@ mod tests {
                 "assembly.feature-native",
                 "assembly.feature-operands-native",
                 "assembly.sketch-face-native",
+                "assembly.sketch-face-unresolved",
                 "assembly.changed-solid-native",
                 "assembly.cosmetic-weld-native",
                 "source.dialect-unverified",
