@@ -3259,8 +3259,7 @@ fn build_ir(
         )?;
     }
     let assumed = crate::resolved_features::classes::bind_history_classes(&mut histories, &lanes);
-    let early_votes = stream_votes::StreamVotes::new(stream_votes::active_slot(scan, &histories));
-    crate::resolved_features::split::enrich(&mut histories, &lanes, &early_votes, &mut pmi_losses);
+    crate::resolved_features::split::enrich(&mut histories, &lanes, &mut pmi_losses);
     let mut design_classes = if modeling || wants_native {
         crate::history::DesignClasses {
             scene: crate::tessellation::scene_feature_classes(scan),
@@ -3315,16 +3314,10 @@ fn build_ir(
             &lanes,
             &mut base_bodies,
             lane_version,
-            &votes,
             &mut pmi_losses,
         )?;
         crate::resolved_features::imported::enrich(&mut histories, &base_bodies, &mut pmi_losses);
-        crate::resolved_features::walked_profiles::bind(
-            &mut histories,
-            &lanes,
-            &exact_profiles,
-            &votes,
-        );
+        crate::resolved_features::walked_profiles::bind(&mut histories, &lanes, &exact_profiles);
     }
     let linear = ir.tolerances.linear;
     pmi_losses.extend(crate::resolved_features::bindings::bind_scalar_operands(
@@ -3487,14 +3480,7 @@ fn build_ir(
     }
     lanes.extend(supplemental_config_lanes);
     let all_lanes = lanes;
-    let lane_votes = stream_votes::StreamVotes::new(stream_votes::active_slot(scan, &histories));
-    crate::resolved_features::split_body::enrich(
-        ctx,
-        &mut histories,
-        &all_lanes,
-        &lane_votes,
-        &mut pmi_losses,
-    )?;
+    crate::resolved_features::split_body::enrich(ctx, &mut histories, &all_lanes, &mut pmi_losses)?;
     let sketch_lanes = all_lanes.as_slice();
     let lane_cache = modeling.then(|| {
         crate::resolved_features::lane_cache::LaneScanCache::new(&histories, sketch_lanes)
@@ -3784,7 +3770,6 @@ fn build_ir(
             &all_lanes,
             lane_cache,
             &exact_profiles,
-            &lane_votes,
         );
         crate::resolved_features::stream_readings::note_stream_readings(
             &read,
@@ -5108,12 +5093,7 @@ fn project_design_history(
         let datums = crate::resolved_features::datums::Datums::default();
         return Ok(DesignHistory {
             read: DesignRead {
-                nodes: crate::node_read::read(
-                    histories,
-                    &datums,
-                    lanes,
-                    &stream_votes::StreamVotes::default(),
-                )?,
+                nodes: crate::node_read::read(histories, &datums, lanes)?,
                 configurations: crate::configuration::read(histories)?,
                 parameters: {
                     let mut parameters =
@@ -5178,12 +5158,7 @@ fn project_design_history(
     );
     crate::resolved_features::holes::
         enrich_history_cosmetic_thread_diameters_without_hole_constructions(&mut parameter_projection, lanes, |_, _| {});
-    let nodes = crate::node_read::read(
-        &semantic_projection,
-        &datums,
-        lanes,
-        &stream_votes::StreamVotes::new(part.active),
-    )?;
+    let nodes = crate::node_read::read(&semantic_projection, &datums, lanes)?;
     crate::pmi::enrich_history_parameters_with_nodes(
         &mut parameter_projection,
         pmi_dimensions,

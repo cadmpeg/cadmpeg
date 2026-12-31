@@ -73,73 +73,42 @@ fn walked_revolve_profile_requires_one_named_sketch_and_lane_agreement() {
 
     let mut histories = [history.clone()];
     let inputs = feature20_in_feature30();
-    bind(
-        &mut histories,
-        std::slice::from_ref(&lane),
-        &inputs,
-        &Default::default(),
-    );
+    bind(&mut histories, std::slice::from_ref(&lane), &inputs);
     assert_eq!(profile(&histories[0], 1), Some("20"));
     let mut explicit = [history.clone()];
     explicit[0].features[1]
         .properties
         .insert(cadmpeg_core::nonblank_literal!("Profile"), "99".into());
-    bind(
-        &mut explicit,
-        std::slice::from_ref(&lane),
-        &inputs,
-        &Default::default(),
-    );
+    bind(&mut explicit, std::slice::from_ref(&lane), &inputs);
     assert_eq!(profile(&explicit[0], 1), Some("99"));
     for class in ["moRevCutThin_c", "moRevolvRefSurf_c", "moRefPlane_c"] {
         let mut other = history.clone();
         other.features[1].input_class = Some(class.into());
         let mut others = [other];
-        bind(
-            &mut others,
-            std::slice::from_ref(&lane),
-            &inputs,
-            &Default::default(),
-        );
+        bind(&mut others, std::slice::from_ref(&lane), &inputs);
         let bound = (class != "moRefPlane_c").then_some("20");
         assert_eq!(profile(&others[0], 1), bound, "{class}");
     }
     let mut helix = history.clone();
     helix.features[1].input_class = Some("moHelix_c".into());
     let mut helices = [helix];
-    bind(
-        &mut helices,
-        std::slice::from_ref(&lane),
-        &inputs,
-        &Default::default(),
-    );
+    bind(&mut helices, std::slice::from_ref(&lane), &inputs);
     assert_eq!(profile(&helices[0], 1), Some("20"));
     let mut duplicate_lane = lane.clone();
     let mut duplicate_name = duplicate_lane.names[1].clone();
     duplicate_name.object_id = ObjectId::from_value(40);
     duplicate_lane.names.push(duplicate_name);
     let mut duplicate = [history.clone()];
-    bind(
-        &mut duplicate,
-        &[duplicate_lane],
-        &inputs,
-        &Default::default(),
-    );
+    bind(&mut duplicate, &[duplicate_lane], &inputs);
     assert_eq!(profile(&duplicate[0], 1), None);
     let mut repeated = [history.clone(), history.clone()];
-    bind(
-        &mut repeated,
-        std::slice::from_ref(&lane),
-        &inputs,
-        &Default::default(),
-    );
+    bind(&mut repeated, std::slice::from_ref(&lane), &inputs);
     assert!(repeated.iter().all(|history| profile(history, 1).is_none()));
     let mut absent = [history.clone()];
     bind(
         &mut absent,
         std::slice::from_ref(&lane),
         &ExactProfiles::default(),
-        &Default::default(),
     );
     assert_eq!(profile(&absent[0], 1), None);
     let mut other = lane.clone();
@@ -148,11 +117,6 @@ fn walked_revolve_profile_requires_one_named_sketch_and_lane_agreement() {
     walk_of(&mut conflicting, "other").profile_inputs =
         vec![("Feature30".into(), "other sketch".into())];
     let mut rejected = [history];
-    bind(
-        &mut rejected,
-        &[lane, other],
-        &conflicting,
-        &Default::default(),
-    );
+    bind(&mut rejected, &[lane, other], &conflicting);
     assert_eq!(profile(&rejected[0], 1), None);
 }

@@ -17,7 +17,6 @@ use super::curves::{lane_sketch_plane_frames, SketchPlaneFrame};
 use super::holes::{pointed_plane, principal_profile_frame, profile_interval};
 use super::lane_cache::LaneScanCache;
 use super::profiles::ExactProfiles;
-use super::stream_votes::{Reading, StreamVotes};
 
 /// The plane record of each sketch, by the record of the sketch.
 pub(crate) fn sketch_supports(
@@ -26,9 +25,8 @@ pub(crate) fn sketch_supports(
     lanes: &[FeatureInputLane],
     cache: &LaneScanCache<'_>,
     exact: &ExactProfiles,
-    votes: &StreamVotes,
 ) -> HashMap<String, String> {
-    let mut candidates = HashMap::<&str, Vec<Reading<'_, &str>>>::new();
+    let mut candidates = HashMap::<&str, Option<&str>>::new();
     for lane in lanes {
         let Some(cached) = cache.get(lane) else {
             continue;
@@ -68,15 +66,17 @@ pub(crate) fn sketch_supports(
             };
             candidates
                 .entry(sketch.id.as_str())
-                .or_default()
-                .push((lane, Some(plane)));
+                .and_modify(|found| {
+                    if *found != Some(plane) {
+                        *found = None;
+                    }
+                })
+                .or_insert(Some(plane));
         }
     }
     candidates
         .into_iter()
-        .filter_map(|(sketch, readings)| {
-            Some((sketch.to_owned(), votes.stored(readings)?.to_owned()))
-        })
+        .filter_map(|(sketch, plane)| Some((sketch.to_owned(), plane?.to_owned())))
         .collect()
 }
 

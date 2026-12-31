@@ -43,7 +43,7 @@ use super::markers::{
 };
 use super::projections::bind_circular_profile_by_dimension;
 use super::reference_geometry::reference_plane_frame_key;
-use super::relation_geometry::{declared_entity_handle_circular_marker, RelationValues};
+use super::relation_geometry::{declared_entity_handle_circular_marker, owned_relation_parameters};
 use super::relation_loci::{is_circular_at, same_dimension_length};
 use super::scalars::{FeatureObjectNames, FeatureObjects};
 use super::sketch_lists::{
@@ -1598,7 +1598,11 @@ fn declared_entity_handle_circular_carriers(
     parameters: &[crate::design_read::parameters::Parameter],
     lanes: &[FeatureInputLane],
 ) -> HashMap<String, Vec<CircleCarrier>> {
-    let values = RelationValues::new(None, nodes, parameters, lanes);
+    let ownership = owned_relation_parameters(nodes, parameters, lanes);
+    let mut parameters_by_id = HashMap::new();
+    for parameter in parameters {
+        parameters_by_id.insert(&parameter.id, parameter);
+    }
     let mut carriers = HashMap::<String, Vec<CircleCarrier>>::new();
     for lane in lanes {
         for relation in lane
@@ -1609,7 +1613,11 @@ fn declared_entity_handle_circular_carriers(
             let [operand] = relation.operands.as_slice() else {
                 continue;
             };
-            let Some(parameter) = values.parameter(relation) else {
+            let Some(parameter) = ownership
+                .get(&relation.id)
+                .and_then(Option::as_ref)
+                .and_then(|id| parameters_by_id.get(id))
+            else {
                 continue;
             };
             let Some(radius) = parameter.radius() else {

@@ -183,7 +183,6 @@ fn seen(case: &Case<'_>) -> Seen {
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
-            &Default::default(),
         )
         .unwrap(),
         ..Default::default()

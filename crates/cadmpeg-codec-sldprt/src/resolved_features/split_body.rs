@@ -13,7 +13,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::scalars::FeatureObjects;
-use super::stream_votes::StreamVotes;
 use crate::layout::split_body_single_input_head as head;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputClass, FeatureInputLane};
@@ -240,19 +239,19 @@ fn document_paths(
 }
 
 #[derive(Debug, Default)]
-struct Reading<'a> {
+struct Reading {
     paths: Vec<String>,
     unread: usize,
     unbounded: bool,
-    heads: Vec<(&'a FeatureInputLane, Option<Head>)>,
+    head: Option<Head>,
 }
 
-fn read_lanes<'a>(
+fn read_lanes(
     ctx: &DecodeContext<'_>,
     histories: &[FeatureHistory],
-    lanes: &'a [FeatureInputLane],
-) -> Result<BTreeMap<String, Reading<'a>>, CodecError> {
-    let mut readings = BTreeMap::<String, Reading<'a>>::new();
+    lanes: &[FeatureInputLane],
+) -> Result<BTreeMap<String, Reading>, CodecError> {
+    let mut readings = BTreeMap::<String, Reading>::new();
     for lane in lanes {
         let objects = FeatureObjects::new(histories, lane);
         let mut lane_tag = None;
@@ -295,13 +294,15 @@ fn read_lanes<'a>(
                 }
             }
             reading.unread = reading.unread.max(unread);
-            reading.heads.push((lane, first_values(bytes)));
+            if reading.head.is_none() {
+                reading.head = first_values(bytes);
+            }
         }
     }
     Ok(readings)
 }
 
-fn feature_notes(id: &str, reading: &Reading<'_>, head: Option<&Head>, losses: &mut Vec<LossNote>) {
+fn feature_notes(id: &str, reading: &Reading, losses: &mut Vec<LossNote>) {
     if reading.unbounded {
         losses.push(
             SldprtLossCode::SplitBodyOperandsUnread
@@ -332,17 +333,16 @@ fn feature_notes(id: &str, reading: &Reading<'_>, head: Option<&Head>, losses: &
                 .with_entity(id),
         );
     }
-    losses.push(match head {
+    losses.push(match reading.head {
         Some(_) => SldprtLossCode::SplitBodyHeadInferred
             .note(format!(
-            "feature {id}: the first single-input head pattern of a lane's object, in byte order, \
-             is read as the split-body head."
+            "feature {id}: the first readable single-input head pattern in lane and byte order is \
+             read as the split-body head."
         ))
             .with_entity(id),
         None => SldprtLossCode::SplitBodyHeadUnread
             .note(format!(
-                "feature {id}: the single-input split-body head is unread, or the lanes give \
-                 different heads."
+                "feature {id}: the single-input split-body head is unread."
             ))
             .with_entity(id),
     });
@@ -352,7 +352,6 @@ pub(crate) fn enrich(
     ctx: &DecodeContext<'_>,
     histories: &mut [FeatureHistory],
     lanes: &[FeatureInputLane],
-    votes: &StreamVotes,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let readings = read_lanes(ctx, histories, lanes)?;
@@ -367,9 +366,8 @@ pub(crate) fn enrich(
             continue;
         }
         let reading = readings.get(&feature.id).unwrap_or(&empty);
-        let head = votes.stored(reading.heads.iter().copied());
         if noted.insert(feature.id.clone()) {
-            feature_notes(&feature.id, reading, head.as_ref(), losses);
+            feature_notes(&feature.id, reading, losses);
         }
         let mut values = reading
             .paths
@@ -382,7 +380,7 @@ pub(crate) fn enrich(
                 )
             })
             .collect::<Vec<_>>();
-        if let Some((input, m, state)) = head {
+        if let Some((input, m, state)) = reading.head {
             values.extend([
                 (
                     cadmpeg_core::nonblank_literal!("SplitBodyInputObject"),

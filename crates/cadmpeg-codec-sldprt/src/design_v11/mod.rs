@@ -446,7 +446,7 @@ pub(crate) fn project(
         witnessed.exact_profiles,
     );
     decoded.hold_dimensions_by_name(histories, lanes, &entries.shown);
-    decoded.hold_displayed_dimensions(histories, lanes, witnessed.exact_profiles, &votes);
+    decoded.hold_displayed_dimensions(histories, lanes, witnessed.exact_profiles);
     decoded.hold_loose_parameters(histories, witnessed.exact_profiles);
     let mut readings = parameters::Readings::new(
         decoded,

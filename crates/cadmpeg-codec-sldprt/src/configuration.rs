@@ -85,11 +85,10 @@ pub(crate) fn enrich_history_semantic(
     )?;
     let ambiguous_body_features =
         crate::resolved_features::terminations::enrich_history_combine_selections(
-            histories, lanes, &votes,
+            histories, lanes,
         )?;
-    let sweep_section_notes = crate::resolved_features::terminations::enrich_history_sweep_profiles(
-        histories, lanes, &votes,
-    );
+    let sweep_section_notes =
+        crate::resolved_features::terminations::enrich_history_sweep_profiles(histories, lanes);
     crate::resolved_features::reference_geometry::enrich_history_sketch_block_references(
         histories,
         lanes,
@@ -325,8 +324,7 @@ fn project_configuration_design_states_within(
             HistoryEnrichment::Write(walked_starts),
             part,
         )?;
-        let mut configuration_nodes =
-            crate::node_read::read(&projection, &datums, scoped_lanes, &StreamVotes::default())?;
+        let mut configuration_nodes = crate::node_read::read(&projection, &datums, scoped_lanes)?;
         shared_planes.inherit(&mut configuration_nodes);
         result.nodes.insert(
             configurations[configuration_index].id.clone(),

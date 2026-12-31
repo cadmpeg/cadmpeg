@@ -16,7 +16,6 @@ use crate::resolved_features::datums::{Datums, OffsetReference, Plane as DatumPl
 use crate::resolved_features::reference_geometry::sketch_block_placement;
 use crate::resolved_features::scalars::named_lanes;
 use crate::resolved_features::scalars::NamedLane;
-use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::terminations::sweep_reference_paths;
 use crate::sole::sole;
 use cadmpeg_core::CodecError;
@@ -28,11 +27,10 @@ pub(crate) fn read(
     histories: &[FeatureHistory],
     datums: &Datums,
     lanes: &[FeatureInputLane],
-    votes: &StreamVotes,
 ) -> Result<Vec<Node>, CodecError> {
     let adjacent = adjacent_extrusion_profiles(histories, lanes);
     let block_hosts = sketch_block_hosts(histories, lanes);
-    let paths = sweep_reference_paths(histories, lanes, votes);
+    let paths = sweep_reference_paths(histories, lanes);
     let mut nodes = Vec::new();
     for history in histories {
         let mut natives = HashMap::new();
