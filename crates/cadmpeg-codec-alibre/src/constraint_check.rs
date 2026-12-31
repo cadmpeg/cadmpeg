@@ -64,7 +64,7 @@ impl<'a> Geometry<'a> {
                     SketchAxis::Y => Vector3::new(0.0, 1.0, 0.0),
                 };
                 let at = |[u, v]: Vec2| Vector3::new(u, v, 0.0);
-                let axis = Straight::new(at(*start), along, None);
+                let axis = Straight::new(at(*start), along);
                 Straight::segment(at(*start), at(*end))
                     .is_some_and(|line| !line.at_angle(axis, 0.0, &Solved).holds())
                     .then_some("the line is not parallel to the sketch axis")
