@@ -1732,6 +1732,21 @@ fn a_node_that_states_only_a_material_name_binds_it() {
 }
 
 #[test]
+fn a_node_that_states_only_a_shininess_binds_it() {
+    let ir = two_parts_with_a_node_material(
+        r#"<Materials>
+  <Entity name="config0/sheet0/view0/3dmodel/includes/assempart0"><Material><MaterialProps Shininess="0.4"/></Material></Entity>
+</Materials>"#,
+    );
+    let occurrence = AppearanceTarget::Occurrence(ir.model.occurrences[0].id.clone());
+    assert!(ir
+        .model
+        .appearance_bindings
+        .iter()
+        .any(|binding| binding.target.entity == occurrence));
+}
+
+#[test]
 fn appearances_that_differ_in_one_field_stay_apart() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::appearance::{BumpMap, TextureRef};
