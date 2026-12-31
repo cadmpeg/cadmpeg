@@ -309,11 +309,11 @@ fn insert_component_naming_space(
             .iter()
             .filter(|(binding, _)| binding.name.is_none())
         {
-            reference_contexts.push(&component_name(bulk_name, component_record_index));
+            reference_contexts.push(component_name(bulk_name, component_record_index));
         }
         bindings.retain(|(binding, _)| binding.name.is_some());
     } else if bindings.iter().any(|(binding, _)| binding.name.is_some()) {
-        reference_contexts.push(&component_name(bulk_name, component_record_index));
+        reference_contexts.push(component_name(bulk_name, component_record_index));
         return Ok(());
     }
     let new_name = name.as_ref().map(|(name, _)| name);
@@ -667,7 +667,7 @@ pub(crate) fn decode_component_naming_spaces(
             .filter(|entity| !by_component.contains_key(entity))
             .collect::<std::collections::BTreeSet<_>>();
         for entity in missing {
-            unbound.push(&component_name(bulk_name, *entity));
+            unbound.push(component_name(bulk_name, *entity));
         }
         out.extend(by_component.into_values().flatten().map(|(space, _)| space));
     }

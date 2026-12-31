@@ -58,7 +58,7 @@ pub(crate) fn decode_inline_meshes(
         let mut frames = |type_guid, kind| {
             let typed = records.typed(type_guid, kind);
             for (entity, _) in typed.refused {
-                unread.push(&named(entity));
+                unread.push(named(entity));
             }
             typed.frames
         };
@@ -66,7 +66,7 @@ pub(crate) fn decode_inline_meshes(
         let meshes = frames(MESH_RECORD_TYPE_GUID, "inline mesh");
         for frame in scopes {
             if frame.design_type.version != MESH_SCOPE_TYPE_VERSION {
-                unread.push(&named(frame.entity_id));
+                unread.push(named(frame.entity_id));
                 continue;
             }
             if let Some(mesh) = bytes
@@ -78,18 +78,18 @@ pub(crate) fn decode_inline_meshes(
         }
         for frame in meshes {
             if frame.design_type.version != MESH_RECORD_TYPE_VERSION {
-                unread.push(&named(frame.entity_id));
+                unread.push(named(frame.entity_id));
                 continue;
             }
             let (Some(window), Ok(record_index)) = (
                 bytes.get(frame.start..frame.end),
                 u32::try_from(frame.entity_id),
             ) else {
-                unread.push(&named(frame.entity_id));
+                unread.push(named(frame.entity_id));
                 continue;
             };
             let Some(geometry) = mesh(window) else {
-                unread.push(&named(frame.entity_id));
+                unread.push(named(frame.entity_id));
                 continue;
             };
             if stored.get(&u64::from(geometry.scope_record_index)) != Some(&record_index) {

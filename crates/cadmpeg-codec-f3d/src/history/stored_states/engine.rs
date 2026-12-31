@@ -466,7 +466,7 @@ impl F3dIncrementalDecoder {
                         self.snapshot = Some(snapshot);
                         self.unapplied = slots;
                     }
-                    HotUnitOutcome::Result(UnitDecodeResult::DecodeFailed(error.to_string()))
+                    HotUnitOutcome::Result(UnitDecodeResult::DecodeFailed(error.clone()))
                 }
             },
             Err(AsmStepError::Admission(_)) => {

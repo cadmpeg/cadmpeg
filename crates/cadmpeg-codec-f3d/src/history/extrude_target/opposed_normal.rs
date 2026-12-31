@@ -133,7 +133,7 @@ impl<'a> Inputs<'a> {
         if prologue.direction_reversed() {
             return None;
         }
-        let placement = self.placement(scope, placements, groups)?;
+        let placement = Self::placement(scope, placements, groups)?;
         let rows = placement.transform();
         let axis = Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()?;
         let (normal, normal_offset) = pick_normal(design.bytes, prologue)?;
@@ -156,7 +156,6 @@ impl<'a> Inputs<'a> {
     }
 
     fn placement<'b>(
-        &self,
         scope: &'b DesignParameterScope,
         placements: &Placements<'b>,
         groups: &ScopeGroups<'_>,

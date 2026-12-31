@@ -573,7 +573,7 @@ pub(crate) fn read(
     for_each_table(scan, |stream, carrier, record| match record {
         Some((version, body)) => register(ctx, &mut table, stream, body, Some(version)),
         None => {
-            table.native.push(&table_name(stream, carrier));
+            table.native.push(table_name(stream, carrier));
             Ok(())
         }
     })?;
@@ -770,7 +770,7 @@ fn register(
         Some(ParsedTable::Pose(pose)) => pose,
         Some(ParsedTable::Removed | ParsedTable::Empty) => return Ok(()),
         None => {
-            table.native.push(&carrier_index(body).map_or_else(
+            table.native.push(carrier_index(body).map_or_else(
                 || cadmpeg_f3d_native::ids::native_scope(stream),
                 |carrier| table_name(stream, carrier),
             ));
@@ -803,9 +803,9 @@ fn register(
         }
         std::collections::btree_map::Entry::Occupied(mut entry) => {
             if let Some(earlier) = entry.get() {
-                table.native.push(&table_name(stream, earlier.carrier));
+                table.native.push(table_name(stream, earlier.carrier));
             }
-            table.native.push(&table_name(stream, carrier));
+            table.native.push(table_name(stream, carrier));
             entry.insert(None);
         }
     }

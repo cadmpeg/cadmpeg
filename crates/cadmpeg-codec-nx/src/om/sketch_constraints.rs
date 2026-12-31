@@ -1003,7 +1003,7 @@ fn decode_geo_constraint(
             ) else {
                 return ConstraintOutcome::Unread;
             };
-            verify_and_make_equal_distance([pa, pc], [pb, pc], env.tolerances)
+            verify_and_make_equal_distance(&[pa, pc], &[pb, pc], env.tolerances)
         }
         ((0x16, 0x08), [a, b, c, d]) if a != b && c != d => {
             let (Some(pa), Some(pb), Some(pc), Some(pd)) = (
@@ -1014,7 +1014,7 @@ fn decode_geo_constraint(
             ) else {
                 return ConstraintOutcome::Unread;
             };
-            verify_and_make_equal_distance([pa, pb], [pc, pd], env.tolerances)
+            verify_and_make_equal_distance(&[pa, pb], &[pc, pd], env.tolerances)
         }
         ((0x0c, 0x1d), [a, b, axis]) if a != b && a != axis && b != axis => {
             let (Some(pa), Some(pb), Some(ax)) = (
@@ -1187,8 +1187,8 @@ fn decode_geo_constraint(
 }
 
 fn verify_and_make_equal_distance(
-    first: [(ResolvedConstraintOperand, Shape); 2],
-    second: [(ResolvedConstraintOperand, Shape); 2],
+    first: &[(ResolvedConstraintOperand, Shape); 2],
+    second: &[(ResolvedConstraintOperand, Shape); 2],
     tolerances: &Tolerances,
 ) -> ConstraintOutcome {
     let (Ok(id_a), Ok(id_b), Ok(id_c), Ok(id_d)) = (

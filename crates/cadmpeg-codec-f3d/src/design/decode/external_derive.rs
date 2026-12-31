@@ -104,7 +104,7 @@ pub(crate) fn decode_external_derives(
                 .zip(view.child(frame.start, frame.member_end))
                 .and_then(|(record_index, bytes)| parse_frame(bytes.window(), record_index))
             else {
-                unread.push(&format!("record {} of {}", frame.entity_id, entry.name));
+                unread.push(format!("record {} of {}", frame.entity_id, entry.name));
                 continue;
             };
             derives.push(derive);

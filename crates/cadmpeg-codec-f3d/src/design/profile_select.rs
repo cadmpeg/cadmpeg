@@ -1200,13 +1200,7 @@ fn bind_one_extrude_profile_selection_indexed(
     let counts = resolution.profile_work.counts();
     let coincident = resolution.profile_work.coincident_selections();
     let scope = *scope;
-    let picks_text = scope
-        .extrude_profile()
-        .is_some_and(|operand| operand.text_record_index.is_some());
     let charged_from = losses.len();
-    let unresolved_profile_group = scope
-        .extrude_native_profiles()
-        .is_some_and(composable_sketch_profiles);
     let scoped_histories = histories_of_scope(
         resolution.scope_histories.of(&scope.id),
         resolution.histories,
@@ -1253,8 +1247,6 @@ fn bind_one_extrude_profile_selection_indexed(
         resolution,
         fast,
         curves,
-        picks_text,
-        unresolved_profile_group,
         scoped_histories,
         scoped_resolution,
         effective_previous_history_state_id,
@@ -1270,8 +1262,7 @@ fn bind_one_extrude_profile_selection_indexed(
         curved_face_note: None,
         untyped_local_id_note: None,
         absent_curves_read: false,
-        turned_profile: false,
-        curves_state_profiles: false,
+        spatial_facts: SpatialFacts::default(),
         transition_refused: false,
         refused_regions: None,
         transition_loss: None,
@@ -1365,11 +1356,15 @@ impl<'a> BindingCurves<'a> {
     }
 }
 
+/// What the spatial Sketch reading found of its profiles.
+#[derive(Default)]
+struct SpatialFacts {
+    turned_profile: bool,
+    /// Whether the curves of the profiles of the spatial Sketch state them.
+    curves_state_profiles: bool,
+}
+
 /// The inputs of one extrusion, its outputs, and what the readings tell each other.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each flag is what one reading tells the later ones"
-)]
 struct Binding<'a, 'r, 'e> {
     scope: &'a DesignParameterScope,
     feature_id: &'e cadmpeg_ir::design::ids::FeatureId,
@@ -1386,8 +1381,6 @@ struct Binding<'a, 'r, 'e> {
     resolution: ExtrudeProfileResolution<'r>,
     fast: Option<&'a ExtrudeFastIndex<'a>>,
     curves: BindingCurves<'a>,
-    picks_text: bool,
-    unresolved_profile_group: bool,
     scoped_histories: &'r [cadmpeg_f3d_native::history_records::AsmHistory],
     scoped_resolution: ScopedExtrudeProfileResolution<'r>,
     effective_previous_history_state_id: Option<i64>,
@@ -1403,14 +1396,26 @@ struct Binding<'a, 'r, 'e> {
     curved_face_note: Option<cadmpeg_ir::report::loss::LossNote>,
     untyped_local_id_note: Option<cadmpeg_ir::report::loss::LossNote>,
     absent_curves_read: bool,
-    turned_profile: bool,
-    /// Whether the curves of the profiles of the spatial Sketch state them.
-    curves_state_profiles: bool,
+    spatial_facts: SpatialFacts,
     transition_refused: bool,
     refused_regions: Option<PlanarProfileRef>,
     transition_loss: Option<cadmpeg_ir::report::loss::LossNote>,
     has_unstated: bool,
     cut_away: Option<(ChangedMaterial, crate::design::geometry::ReadingAssumptions)>,
+}
+
+impl Binding<'_, '_, '_> {
+    fn picks_text(&self) -> bool {
+        self.scope
+            .extrude_profile()
+            .is_some_and(|operand| operand.text_record_index.is_some())
+    }
+
+    fn unresolved_profile_group(&self) -> bool {
+        self.scope
+            .extrude_native_profiles()
+            .is_some_and(composable_sketch_profiles)
+    }
 }
 
 /// The planar Sketch of a pick, and what its readings tell each other.
@@ -1432,7 +1437,7 @@ type UnresolvedReading = fn(&mut Binding<'_, '_, '_>) -> Result<(), CodecError>;
 /// the profile ends the table.
 const EXTRUDE_READINGS: [ExtrudeReading; 4] = [
     read_native_selection,
-    read_historical_faces,
+    |st| Ok(read_historical_faces(st)),
     read_spatial_sketch,
     read_planar_sketch,
 ];
@@ -1440,10 +1445,10 @@ const EXTRUDE_READINGS: [ExtrudeReading; 4] = [
 /// The readings of a pick in a planar Sketch, strongest first.
 const PLANAR_READINGS: [PlanarReading; 12] = [
     read_text_glyphs,
-    read_text_pick,
+    |st, p| Ok(read_text_pick(st, p)),
     read_composed_group,
     read_compact_arrangement,
-    read_explicit_regions,
+    |st, p| Ok(read_explicit_regions(st, p)),
     read_region_selection,
     read_current_curves,
     read_group_selections,
@@ -1462,15 +1467,24 @@ const UNRESOLVED_READINGS: [UnresolvedReading; 15] = [
     read_parts_outline,
     read_edited_rings,
     read_changed_material,
-    note_transition_loss,
-    read_placed_section,
+    |st| {
+        note_transition_loss(st);
+        Ok(())
+    },
+    |st| {
+        read_placed_section(st);
+        Ok(())
+    },
     read_end_sections,
     read_stale_rings,
     read_construction_rings,
     read_stored_loops,
     read_crossing_loop,
     divide_whole_loops,
-    report_binding,
+    |st| {
+        report_binding(st);
+        Ok(())
+    },
 ];
 
 fn read_planar_sketch(st: &mut Binding<'_, '_, '_>) -> Result<Reading, CodecError> {
@@ -1772,8 +1786,7 @@ fn read_native_selection(st: &mut Binding<'_, '_, '_>) -> Result<Reading, CodecE
 }
 
 /// A profile of historical faces stands; the Sketch they lie on is noted.
-#[expect(clippy::unnecessary_wraps, reason = "an entry of a table of readings")]
-fn read_historical_faces(st: &mut Binding<'_, '_, '_>) -> Result<Reading, CodecError> {
+fn read_historical_faces(st: &mut Binding<'_, '_, '_>) -> Reading {
     let scope = st.scope;
     let profile = &mut *st.profile;
     let sketches = st.sketches;
@@ -1802,9 +1815,9 @@ fn read_historical_faces(st: &mut Binding<'_, '_, '_>) -> Result<Reading, CodecE
                 }
             }
         }
-        return Ok(Reading::Settled);
+        return Reading::Settled;
     }
-    Ok(Reading::Passed)
+    Reading::Passed
 }
 
 /// The profiles of a spatial Sketch, which ends every later reading of it.
@@ -1817,7 +1830,7 @@ fn read_spatial_sketch(st: &mut Binding<'_, '_, '_>) -> Result<Reading, CodecErr
     let members = st.members;
     let curve_resolution = st.curve_resolution;
     let resolution = st.resolution;
-    let unresolved_profile_group = st.unresolved_profile_group;
+    let unresolved_profile_group = st.unresolved_profile_group();
     let scoped_histories = st.scoped_histories;
     let scoped_resolution = st.scoped_resolution;
     let effective_previous_history_state_id = st.effective_previous_history_state_id;
@@ -1913,18 +1926,19 @@ fn read_spatial_sketch(st: &mut Binding<'_, '_, '_>) -> Result<Reading, CodecErr
                 )
             }),
         };
-        st.turned_profile = !parallel_to_sketch_plane(spatial_sketch, &profiles, placement);
-        if st.turned_profile {
+        st.spatial_facts.turned_profile =
+            !parallel_to_sketch_plane(spatial_sketch, &profiles, placement);
+        if st.spatial_facts.turned_profile {
             return Ok(Reading::Settled);
         }
-        st.curves_state_profiles = profiles.len() == 1
+        st.spatial_facts.curves_state_profiles = profiles.len() == 1
             || cap_regions::spatial::profiles_lie_apart(
                 spatial_sketch,
                 scoped_resolution.spatial_entities,
                 &profiles,
                 scoped_resolution.linear_tolerance,
             );
-        if st.spatial_group.is_some() && !st.curves_state_profiles {
+        if st.spatial_group.is_some() && !st.spatial_facts.curves_state_profiles {
             return Ok(Reading::Settled);
         }
         let selected = if profiles.len() == 1 {
@@ -1936,7 +1950,7 @@ fn read_spatial_sketch(st: &mut Binding<'_, '_, '_>) -> Result<Reading, CodecErr
             ProfileRef::spatial_sketch_profiles(spatial_sketch.id.clone(), profiles)
         {
             *profile = resolved;
-            if assumed && st.curves_state_profiles {
+            if assumed && st.spatial_facts.curves_state_profiles {
                 *inferred = true;
                 losses.push(crate::loss::F3dLossCode::FeatureSpatialProfileTransitionAssumed.note(format!(
                                 "Feature {feature_id} selects {selected} of a spatial Sketch that its stored selection names, or the one profile of the Sketch; its stored transition does not certify the profile (DR-780)."
@@ -1956,7 +1970,7 @@ fn planar_pick<'a>(st: &mut Binding<'a, '_, '_>) -> Option<PlanarPick<'a>> {
     let sketches = st.sketches;
     let curve_resolution = st.curve_resolution;
     let fast = st.fast;
-    let unresolved_profile_group = st.unresolved_profile_group;
+    let unresolved_profile_group = st.unresolved_profile_group();
     let matching_groups = st.matching_groups.clone();
     let (sketch_id_owned, native_group_id) = match profile {
         ProfileRef::Planar(PlanarProfileRef::Sketch(sketch_id)) => (sketch_id.clone(), None),
@@ -2014,7 +2028,7 @@ fn read_text_glyphs<'a>(
     let inferred = &mut *st.inferred;
     let losses = &mut *st.losses;
     let members = st.members;
-    let picks_text = st.picks_text;
+    let picks_text = st.picks_text();
     let scoped_resolution = st.scoped_resolution;
     let matching_groups = st.matching_groups.clone();
     let sketch = p.sketch;
@@ -2037,14 +2051,10 @@ fn read_text_glyphs<'a>(
 
 /// The distance to a termination face, and the end of the readings of a
 /// pick of text.
-#[expect(clippy::unnecessary_wraps, reason = "an entry of a table of readings")]
-fn read_text_pick<'a>(
-    st: &mut Binding<'a, '_, '_>,
-    p: &mut PlanarPick<'a>,
-) -> Result<Reading, CodecError> {
+fn read_text_pick<'a>(st: &mut Binding<'a, '_, '_>, p: &mut PlanarPick<'a>) -> Reading {
     let scope = st.scope;
     let resolution = st.resolution;
-    let picks_text = st.picks_text;
+    let picks_text = st.picks_text();
     let is_to_termination = st.travel.sides.limited();
     let scoped_histories = st.scoped_histories;
     let effective_previous_history_state_id = st.effective_previous_history_state_id;
@@ -2065,9 +2075,9 @@ fn read_text_pick<'a>(
         }
     }
     if picks_text {
-        return Ok(Reading::Settled);
+        return Reading::Settled;
     }
-    Ok(Reading::Passed)
+    Reading::Passed
 }
 
 /// Several profile members of one Sketch.
@@ -2078,7 +2088,7 @@ fn read_composed_group<'a>(
     let scope = st.scope;
     let profile = &mut *st.profile;
     let curve_resolution = st.curve_resolution;
-    let unresolved_profile_group = st.unresolved_profile_group;
+    let unresolved_profile_group = st.unresolved_profile_group();
     let scoped_resolution = st.scoped_resolution;
     let sketch = p.sketch;
     let sketch_id = &p.sketch_id;
@@ -2130,11 +2140,7 @@ fn read_compact_arrangement<'a>(
 }
 
 /// Reads the regions that the stored rings state, for the later readings.
-#[expect(clippy::unnecessary_wraps, reason = "an entry of a table of readings")]
-fn read_explicit_regions<'a>(
-    st: &mut Binding<'a, '_, '_>,
-    p: &mut PlanarPick<'a>,
-) -> Result<Reading, CodecError> {
+fn read_explicit_regions<'a>(st: &mut Binding<'a, '_, '_>, p: &mut PlanarPick<'a>) -> Reading {
     let scope = st.scope;
     let curve_resolution = st.curve_resolution;
     let fast = st.fast;
@@ -2167,7 +2173,7 @@ fn read_explicit_regions<'a>(
                 )
             })
         });
-    Ok(Reading::Passed)
+    Reading::Passed
 }
 
 /// A stored region selection of the profile operand.
@@ -2715,7 +2721,7 @@ fn measure_unresolved(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
     let travel = st.travel;
     let curve_resolution = st.curve_resolution;
     let resolution = st.resolution;
-    let picks_text = st.picks_text;
+    let picks_text = st.picks_text();
     let cut = travel.operation == DesignExtrudeOperation::Cut;
     let planar_source = st.planar_source;
     let held = st.curves;
@@ -2755,7 +2761,7 @@ fn read_after_state_cap(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> 
     let curve_resolution = st.curve_resolution;
     let resolution = st.resolution;
     let fast = st.fast;
-    let picks_text = st.picks_text;
+    let picks_text = st.picks_text();
     let planar_source = st.planar_source;
     let unstated = |profile: &ProfileRef| unstated_regions(profile, planar_source, resolution);
     let needs_cap = st.has_unstated
@@ -2918,7 +2924,7 @@ fn read_changed_material(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError>
     let profile_places = st.profile_places;
     let curve_resolution = st.curve_resolution;
     let resolution = st.resolution;
-    let picks_text = st.picks_text;
+    let picks_text = st.picks_text();
     let cut = travel.operation == DesignExtrudeOperation::Cut;
     let planar_source = st.planar_source;
     let held = st.curves;
@@ -2977,16 +2983,13 @@ fn read_changed_material(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError>
 }
 
 /// Charges the transition reading that still stands.
-#[expect(clippy::unnecessary_wraps, reason = "an entry of a table of readings")]
-fn note_transition_loss(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
+fn note_transition_loss(st: &mut Binding<'_, '_, '_>) {
     let losses = &mut *st.losses;
     losses.extend(st.transition_loss.take().filter(|_| !st.has_unstated));
-    Ok(())
 }
 
 /// The start section of the new body.
-#[expect(clippy::unnecessary_wraps, reason = "an entry of a table of readings")]
-fn read_placed_section(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
+fn read_placed_section(st: &mut Binding<'_, '_, '_>) {
     let scope = st.scope;
     let feature_id = st.feature_id;
     let profile = &mut *st.profile;
@@ -2996,7 +2999,7 @@ fn read_placed_section(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
     let profile_places = st.profile_places;
     let curve_resolution = st.curve_resolution;
     let resolution = st.resolution;
-    let picks_text = st.picks_text;
+    let picks_text = st.picks_text();
     let planar_source = st.planar_source;
     let contradiction = contradiction_note(st.transition_refused);
     if !picks_text
@@ -3022,7 +3025,6 @@ fn read_placed_section(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
                 ).with_entity(feature_id.as_str()));
         }
     }
-    Ok(())
 }
 
 /// Both end sections of the new body.
@@ -3036,7 +3038,7 @@ fn read_end_sections(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
     let profile_places = st.profile_places;
     let curve_resolution = st.curve_resolution;
     let resolution = st.resolution;
-    let picks_text = st.picks_text;
+    let picks_text = st.picks_text();
     let planar_source = st.planar_source;
     if !picks_text
         && !st.transition_refused
@@ -3073,7 +3075,7 @@ fn read_stale_rings(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
     let losses = &mut *st.losses;
     let curve_resolution = st.curve_resolution;
     let resolution = st.resolution;
-    let picks_text = st.picks_text;
+    let picks_text = st.picks_text();
     let planar_source = st.planar_source;
     let held = st.curves;
     let curves = || held.get();
@@ -3133,7 +3135,7 @@ fn read_construction_rings(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecErro
     let profile_places = st.profile_places;
     let curve_resolution = st.curve_resolution;
     let resolution = st.resolution;
-    let picks_text = st.picks_text;
+    let picks_text = st.picks_text();
     let planar_source = st.planar_source;
     let held = st.curves;
     let curves = || held.get();
@@ -3179,7 +3181,7 @@ fn read_stored_loops(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
     let profile_places = st.profile_places;
     let curve_resolution = st.curve_resolution;
     let resolution = st.resolution;
-    let picks_text = st.picks_text;
+    let picks_text = st.picks_text();
     let planar_source = st.planar_source;
     let stays_native = |profile: &ProfileRef| keeps_native_pick(profile, picks_text);
     let unstated = |profile: &ProfileRef| unstated_regions(profile, planar_source, resolution);
@@ -3279,8 +3281,7 @@ fn divide_whole_loops(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
 
 /// Charges what the settled profile leaves unstated, and records the properties
 /// that the readings found.
-#[expect(clippy::unnecessary_wraps, reason = "an entry of a table of readings")]
-fn report_binding(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
+fn report_binding(st: &mut Binding<'_, '_, '_>) {
     let scope = st.scope;
     let feature_id = st.feature_id;
     let profile = &mut *st.profile;
@@ -3324,7 +3325,7 @@ fn report_binding(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
     }
     let undivided = match &*profile {
         ProfileRef::SpatialSketchProfiles { sketch, profiles }
-            if profiles.len() > 1 && !st.curves_state_profiles =>
+            if profiles.len() > 1 && !st.spatial_facts.curves_state_profiles =>
         {
             Some(sketch.clone())
         }
@@ -3355,10 +3356,10 @@ fn report_binding(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
         })
         .map(|reason| format!("a native pick within its Sketch: {reason}"))
         .or_else(|| {
-            let reason = if st.curves_state_profiles {
+            let reason = if st.spatial_facts.curves_state_profiles {
                 None
             } else {
-                spatial_profile_reason(profile, resolution.spatial_sketches, st.turned_profile)
+                spatial_profile_reason(profile, resolution.spatial_sketches, st.spatial_facts.turned_profile)
             };
             reason.map(|reason| format!("a native pick within its spatial Sketch: {reason}"))
         })
@@ -3435,7 +3436,6 @@ fn report_binding(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
             .entry(cadmpeg_core::nonblank_literal!("extrude_to_distance"))
             .or_insert_with(|| dist.to_string());
     }
-    Ok(())
 }
 
 fn sorted(

@@ -1259,7 +1259,7 @@ pub(crate) fn project_assembly_joints_with_paths(
                     paired_joints.push(joint);
                 }
                 for ordinal in members.unprojected {
-                    unprojected_members.push(&format!("{} member ordinal {ordinal}", scope.id));
+                    unprojected_members.push(format!("{} member ordinal {ordinal}", scope.id));
                 }
                 for member in members.joints {
                     joints

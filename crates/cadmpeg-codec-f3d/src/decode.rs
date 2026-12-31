@@ -6260,7 +6260,7 @@ impl SelectedBreps {
                 .map_or(0, std::collections::HashSet::len),
         )? {
             part.sketch_region_bodies_omitted
-                .push(&format!("{blob_name}: {body}"));
+                .push(format!("{blob_name}: {body}"));
         }
         let reads_ordinals = match (
             selected_body_keys.get(blob_name),
@@ -6281,7 +6281,7 @@ impl SelectedBreps {
             let found = crate::brep::resolve_map_selector(keys, *selector, reads_ordinals);
             if consumed && found.is_some_and(|found| found.contested) {
                 part.contested_selectors
-                    .push(&format!("{blob_name}: {selector}"));
+                    .push(format!("{blob_name}: {selector}"));
             }
         }
         let no_bodies = !part.sketch_region_bodies_omitted.is_empty() && part.asm.bodies.is_empty();
@@ -6354,7 +6354,7 @@ impl SelectedBreps {
                 let (selectors, contested) = part.body_selectors_for(keys, reads_ordinals);
                 for selector in contested {
                     part.contested_selectors
-                        .push(&format!("{blob_name}: {selector}"));
+                        .push(format!("{blob_name}: {selector}"));
                 }
                 selectors
             }

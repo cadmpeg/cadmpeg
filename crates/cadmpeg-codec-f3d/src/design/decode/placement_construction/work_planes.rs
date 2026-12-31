@@ -477,7 +477,7 @@ fn decode_constructed_plane_entities(
                 }) => {
                     unread
                         .unscoped_named
-                        .push(&format!("record {} of {}", frame.entity_id, entry.name));
+                        .push(format!("record {} of {}", frame.entity_id, entry.name));
                 }
                 Some(PlaneBody::NullScope { display_name: None }) => {}
                 None => {

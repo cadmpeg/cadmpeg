@@ -1764,7 +1764,7 @@ fn browser_node_visibility(
     let (out, ambiguous) = node_visibility(&nodes, &presentations);
     let mut unassigned = NamedCount::default();
     for entity in ambiguous.iter().filter(|entity| mapped.contains(entity)) {
-        unassigned.push(&format!("{entry_name}: {entity}"));
+        unassigned.push(format!("{entry_name}: {entity}"));
     }
     losses.extend(F3dLossCode::BodyVisibilityAmbiguous.note_records_if_any(
         &unassigned,

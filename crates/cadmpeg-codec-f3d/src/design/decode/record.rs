@@ -191,7 +191,7 @@ pub(crate) fn recover_each<K: std::fmt::Display, R, T>(
     let mut cause = None;
     for (name, record) in records {
         let record = contain(read(record), |error| {
-            unread.push(&name.to_string());
+            unread.push(name.to_string());
             cause.get_or_insert_with(|| error.to_string());
             Ok(())
         })?;

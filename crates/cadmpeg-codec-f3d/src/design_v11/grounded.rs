@@ -215,7 +215,7 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
             pins.unread
                 .entry(document_prefix(stream).to_owned())
                 .or_default()
-                .push(&format!("{stream} entity {entity}"));
+                .push(format!("{stream} entity {entity}"));
         }
     }
     losses.extend(

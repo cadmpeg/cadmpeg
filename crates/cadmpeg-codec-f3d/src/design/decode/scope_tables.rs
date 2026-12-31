@@ -268,13 +268,13 @@ fn union<K: Ord, V: PartialEq>(
     let mut failed = false;
     for (entity, table) in tables {
         let Some(table) = table else {
-            unread.push(&format!("{label} record {entity} of {stream}"));
+            unread.push(format!("{label} record {entity} of {stream}"));
             failed = true;
             continue;
         };
         for (key, value) in table {
             if out.get(&key).is_some_and(|held| *held != value) {
-                unread.push(&format!("{label} record {entity} of {stream}"));
+                unread.push(format!("{label} record {entity} of {stream}"));
                 failed = true;
                 break;
             }
@@ -314,7 +314,7 @@ fn segment_tables(
         return Ok(out);
     }
     let Some(index) = readable(crate::metastream::RecordIndex::new(bytes, meta))? else {
-        unread.push(&format!("record index of {stream}"));
+        unread.push(format!("record index of {stream}"));
         return Ok(out);
     };
     let types = meta.registered_types();
@@ -328,7 +328,7 @@ fn segment_tables(
                 .record(entity, tag)
                 .and_then(|record| Fields::after_header(record.members, &types))
             else {
-                unread.push(&format!("record {entity} of {stream}"));
+                unread.push(format!("record {entity} of {stream}"));
                 continue;
             };
             let guid = row.type_guid.as_str();
@@ -343,7 +343,7 @@ fn segment_tables(
                     listed.entry(sketch).or_default().push(scope);
                 }
             } else {
-                unread.push(&format!("result-owner record {entity} of {stream}"));
+                unread.push(format!("result-owner record {entity} of {stream}"));
             }
         }
     }
@@ -353,7 +353,7 @@ fn segment_tables(
         if let [scope] = scopes.as_slice() {
             out.sketches.entry(*scope).or_default().push(sketch);
         } else {
-            unread.push(&format!("result owners of sketch {sketch} of {stream}"));
+            unread.push(format!("result owners of sketch {sketch} of {stream}"));
         }
     }
     Ok(out)

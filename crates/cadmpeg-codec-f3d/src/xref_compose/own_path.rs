@@ -274,7 +274,7 @@ fn place(
             if !bound.contains(&(reference.id.as_str(), ordinal)) {
                 counts
                     .unbound
-                    .push(&carrier_name(&reference.id, pose.carrier_record_index));
+                    .push(carrier_name(&reference.id, pose.carrier_record_index));
             }
         }
     }

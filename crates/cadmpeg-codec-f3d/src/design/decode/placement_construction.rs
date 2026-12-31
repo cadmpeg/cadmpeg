@@ -277,7 +277,7 @@ pub(crate) fn decode(
                     super::meta::has_module_and_base(kind, "Fusion", BASE_GUID);
                 for entity in kind.entities.values() {
                     let Some(frame) = by_entity.get(entity).copied() else {
-                        result.unparsed.push(&unparsed(entity));
+                        result.unparsed.push(unparsed(entity));
                         continue;
                     };
                     if !registration_valid
@@ -286,11 +286,11 @@ pub(crate) fn decode(
                             .and_then(|view| paired_header(view, frame.entity_id))
                             .is_none()
                     {
-                        result.unparsed.push(&unparsed(entity));
+                        result.unparsed.push(unparsed(entity));
                         continue;
                     }
                     let Some(view) = root.child(frame.start, frame.member_end) else {
-                        result.unparsed.push(&unparsed(entity));
+                        result.unparsed.push(unparsed(entity));
                         continue;
                     };
                     if View::u32_le_at(
@@ -300,7 +300,7 @@ pub(crate) fn decode(
                     .map(u64::from)
                         != Some(frame.entity_id)
                     {
-                        result.unparsed.push(&unparsed(entity));
+                        result.unparsed.push(unparsed(entity));
                         continue;
                     }
                     let id = super::text::design_record_id(
@@ -326,13 +326,13 @@ pub(crate) fn decode(
                         continue;
                     };
                     let Some(record) = parsed else {
-                        result.unparsed.push(&unparsed(entity));
+                        result.unparsed.push(unparsed(entity));
                         continue;
                     };
                     if record.record_index != frame.entity_id
                         || record.class_tag.dynamic_ordinal() != Some(ordinal)
                     {
-                        result.unparsed.push(&unparsed(entity));
+                        result.unparsed.push(unparsed(entity));
                         continue;
                     }
                     result.records.push(record);

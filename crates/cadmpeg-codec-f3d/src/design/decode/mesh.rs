@@ -2733,7 +2733,7 @@ where
         let known = || unresolved_textures.iter().map(String::as_str);
         let mut names = cadmpeg_core::text::NamedCount::default();
         for path in known() {
-            names.push(&crate::xref::message_name(path, known()));
+            names.push(crate::xref::message_name(path, known()));
         }
         losses.push(crate::loss::F3dLossCode::MeshTextureUnresolved.note(format!(
             "the archive has no single readable image for the mesh texture file(s) {names}; the meshes keep the names as external images"

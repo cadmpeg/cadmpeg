@@ -43,7 +43,7 @@ pub(crate) fn decode_configuration_roots(
             if is_root_record(record) {
                 match active_row(record) {
                     Some(row) => roots.rows.push(row),
-                    None => roots.unparsed.push(&format!(
+                    None => roots.unparsed.push(format!(
                         "{} record {}",
                         cadmpeg_f3d_native::ids::native_scope(&entry.name),
                         frame.entity_id

@@ -159,8 +159,7 @@ pub(crate) fn bind(
     let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.timelines);
     let scope_groups = ScopeGroups::of(inputs.groups);
     for extrusion in extrusions {
-        for (group, limit) in inputs
-            .start(extrusion, &scope_groups)
+        for (group, limit) in Inputs::start(extrusion, &scope_groups)
             .into_iter()
             .chain(inputs.ends(extrusion))
         {
@@ -351,7 +350,6 @@ impl Inputs<'_> {
 
     /// The one start group of `extrusion`, and its offset.
     fn start<'g>(
-        &self,
         extrusion: &Extrusion<'_>,
         groups: &ScopeGroups<'g>,
     ) -> Option<(&'g DesignConstructionOperandGroup, FaceLimit)> {
