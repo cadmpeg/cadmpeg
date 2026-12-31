@@ -260,11 +260,7 @@ fn height(mut view: View<'_>) -> Option<View<'_>> {
 
 fn leader(mut view: View<'_>) -> Option<NoteLeader> {
     label(&mut view)?;
-    match view.unread() {
-        [0xf4, 0x05, ..] => view.skip(2)?,
-        [0xf1..=0xf3, ..] => view.skip(1)?,
-        _ => {}
-    }
+    crate::psb::skip_wrapper(&mut view, &[0xf1, 0xf2, 0xf3], &[0x05])?;
     class(&mut view)?;
     expect(&mut view, &[0xe3])?;
     label(&mut view)?;

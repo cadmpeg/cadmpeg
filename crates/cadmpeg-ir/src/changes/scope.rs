@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The design scope of a definition, stated where a document has none.
 
-use crate::design::container::{Container, UnorderedKind};
+use crate::design::container::{Container, Folder, OrderedKind, Rollback, UnorderedKind};
 use crate::design::feature::Feature;
 use crate::design::ids::ContainerId;
 use crate::design::refs::Member;
@@ -54,5 +54,49 @@ impl CadIr {
     ) {
         self.design.add_feature_group(id.clone(), features);
         self.scope_entry(definition).roots.push(id);
+    }
+
+    /// Adds `features` as the ordered timeline container `id` at the root of
+    /// the design scope of `definition`.
+    pub fn add_scope_timeline(
+        &mut self,
+        definition: &ProductDefinitionId,
+        id: ContainerId,
+        features: Vec<Feature>,
+        folders: Vec<Folder>,
+        rollback: Option<Rollback>,
+    ) {
+        let members = features
+            .iter()
+            .map(|feature| Member::Feature(feature.id.clone()))
+            .collect();
+        self.design.features.extend(features);
+        self.add_scope_timeline_members(definition, id, None, members, folders, rollback);
+    }
+
+    /// Adds pre-built timeline `members` as an ordered timeline container `id`
+    /// at the root of the design scope of `definition` if not already listed.
+    pub fn add_scope_timeline_members(
+        &mut self,
+        definition: &ProductDefinitionId,
+        id: ContainerId,
+        name: Option<String>,
+        members: Vec<Member>,
+        folders: Vec<Folder>,
+        rollback: Option<Rollback>,
+    ) {
+        self.design.containers.push(Container::Ordered {
+            id: id.clone(),
+            name,
+            kind: OrderedKind::Timeline,
+            members,
+            folders,
+            rollback,
+            placement: None,
+        });
+        let scope = self.scope_entry(definition);
+        if !scope.roots.contains(&id) {
+            scope.roots.push(id);
+        }
     }
 }

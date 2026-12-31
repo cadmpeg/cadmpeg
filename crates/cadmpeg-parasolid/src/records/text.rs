@@ -376,9 +376,8 @@ impl NumberToken {
             .ok_or(TransmitStopReason::InvalidToken)?;
         if let Some(comma) = raw.iter().position(|byte| *byte == b',') {
             let mut normalized = [0_u8; MAX_NUMBER_TOKEN_BYTES];
-            let slice = normalized
-                .get_mut(..self.len)
-                .ok_or(TransmitStopReason::InvalidToken)?;
+            let slice = cadmpeg_core::bytes::slot_mut(&mut normalized, 0, self.len)
+                .map_err(|_| TransmitStopReason::InvalidToken)?;
             slice.copy_from_slice(raw);
             if let Some(slot) = slice.get_mut(comma) {
                 *slot = b'.';

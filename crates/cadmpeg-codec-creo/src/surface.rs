@@ -20,8 +20,9 @@ pub(crate) mod spline_rows;
 
 use std::ops::Range;
 
-use crate::uniqueness::{all_equal, exactly_one};
+use crate::uniqueness::all_equal;
 use cadmpeg_core::bytes::{find_from as find, find_in};
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::{bounded_len, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
@@ -165,9 +166,8 @@ pub(crate) fn unique_surface_row<'a>(
     rows: impl IntoIterator<Item = &'a SurfaceRow>,
     id: u32,
 ) -> Option<&'a SurfaceRow> {
-    let mut matches = rows.into_iter().filter(|row| row.id == id);
-    let row = matches.next()?;
-    matches.next().is_none().then_some(row)
+    let matches = rows.into_iter().filter(|row| row.id == id);
+    cadmpeg_core::decode::exactly_one(matches)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -309,9 +309,8 @@ pub(crate) struct SurfacePrototypeRecord {
 
 impl SurfacePrototypeRecord {
     pub(crate) fn field(&self, name: &str) -> Option<&SurfaceNamedParameter> {
-        let mut fields = self.parameters.iter().filter(|field| field.name == name);
-        let field = fields.next()?;
-        fields.next().is_none().then_some(field)
+        let fields = self.parameters.iter().filter(|field| field.name == name);
+        cadmpeg_core::decode::exactly_one(fields)
     }
 
     pub(crate) fn tabulated_cylinder_cubic_knots(&self) -> Option<[f64; 8]> {
@@ -1195,15 +1194,14 @@ fn perpendicular_round_edge_radius(envelope: Type24RoundEdgeEnvelope) -> Option<
         .flatten()
         .map(|value| value.abs())
         .fold(1.0, f64::max);
-    let mut pairs = [(0_usize, 1_usize), (0_usize, 2_usize), (1_usize, 2_usize)]
+    let pairs = [(0_usize, 1_usize), (0_usize, 2_usize), (1_usize, 2_usize)]
         .into_iter()
         .filter(|(first, second)| {
             delta[*first].abs() > EPS_CYLINDER_GEOMETRY_MIN * scale
                 && (delta[*first].abs() - delta[*second].abs()).abs()
                     <= EPS_CYLINDER_GEOMETRY_RELATIVE * scale
         });
-    let (first, second) = pairs.next()?;
-    pairs.next().is_none().then_some(())?;
+    let (first, second) = cadmpeg_core::decode::exactly_one(pairs)?;
     Some(f64::midpoint(delta[first].abs(), delta[second].abs()))
 }
 
@@ -1569,9 +1567,8 @@ impl SurfaceParameterRecord {
         if kind != SurfaceKind::TorusOrSphere {
             return None;
         }
-        let mut markers = torus_outline_markers(&self.body);
-        let (marker, after_selector, selector) = markers.next()?;
-        markers.next().is_none().then_some(())?;
+        let (marker, after_selector, selector) =
+            cadmpeg_core::decode::exactly_one(torus_outline_markers(&self.body))?;
         let mut slots = self
             .scalar_tokens
             .iter()
@@ -1673,12 +1670,11 @@ impl SurfaceParameterRecord {
             } else {
                 return None;
             };
-        let mut frames = self
+        let frames = self
             .scalar_frames
             .iter()
             .filter(|frame| frame.offset == frame_offset);
-        let frame = frames.next()?;
-        frames.next().is_none().then_some(())?;
+        let frame = cadmpeg_core::decode::exactly_one(frames)?;
         let slots = frame.slots.get(leading_count..)?;
         let [a1, a2, b0, b1, b2] = slots else {
             return None;
@@ -1935,13 +1931,12 @@ impl SurfaceParameterRecord {
         let second = *values.last_chunk::<3>()?;
         let spans = std::array::from_fn::<_, 3, _>(|axis| second[axis] - first[axis]);
         let scale = values.iter().map(|value| value.abs()).fold(1.0, f64::max);
-        let mut equal_pairs = [(0, 1), (0, 2), (1, 2)]
+        let equal_pairs = [(0, 1), (0, 2), (1, 2)]
             .into_iter()
             .filter(|(first, second)| {
                 (spans[*first].abs() - spans[*second].abs()).abs() <= EPS_SURFACE_AGREEMENT * scale
             });
-        let (first_radial, second_radial) = equal_pairs.next()?;
-        equal_pairs.next().is_none().then_some(())?;
+        let (first_radial, second_radial) = cadmpeg_core::decode::exactly_one(equal_pairs)?;
         let axis_index = 3_usize.checked_sub(first_radial.checked_add(second_radial)?)?;
         let diameter = f64::midpoint(spans[first_radial].abs(), spans[second_radial].abs());
         let length = spans[axis_index].abs();
@@ -2407,11 +2402,11 @@ fn cylinder_across_diameter(
 
 fn type24_round_edge_shell_end(body: &[u8], cache: &scalar::ScalarCache) -> Option<usize> {
     match body {
-        [0x1b | 0x34, _, 0x00, ..] => Some(3),
+        [head @ (0x1b | 0x34), _, 0x00, ..] => scalar::grouped_ieee_width(*head),
         [0x5a, 0xb2, ..] => Some(2),
-        [0x39, 0x19 | 0x29, 0x00, ..] => Some(3),
+        [head @ 0x39, 0x19 | 0x29, 0x00, ..] => scalar::grouped_ieee_width(*head),
         [0x18, ..] => Some(1),
-        [0x32, _, _, _, _, _, _, _, ..] => Some(8),
+        [head @ 0x32, _, _, _, _, _, _, _, ..] => scalar::grouped_ieee_width(*head),
         [0x19, ..] => scalar::decode_round_edge_coordinate(body, 1, cache).map(|(_, end)| end),
         [0xeb..=0xed, 0xba, _, _, _, ..] => Some(5),
         _ => None,
@@ -2432,8 +2427,9 @@ fn type24_round_edge_separator_end(
         return offset.checked_add(1_usize);
     }
     if matches!(body.get(offset), Some(0x00 | 0x34)) {
+        let width = scalar::grouped_ieee_width(0x34)?;
         let start = offset.checked_add(1_usize)?;
-        let end = offset.checked_add(3_usize)?;
+        let end = offset.checked_add(width)?;
         return body.get(start..end).map(|_| end);
     }
     None
@@ -2696,11 +2692,10 @@ pub(crate) fn positional_frame_planes(
                 return None;
             }
             let frame_end = record.body.len().checked_sub(2)?;
-            let mut frames = record.scalar_frames.iter().filter(|frame| {
+            let frames = record.scalar_frames.iter().filter(|frame| {
                 (7..=10).contains(&frame.slots.len()) && frame.end() == Some(frame_end)
             });
-            let terminal = frames.next()?;
-            frames.next().is_none().then_some(())?;
+            let terminal = cadmpeg_core::decode::exactly_one(frames)?;
             record.body.ends_with(&[0xf7, 0x0c]).then_some(())?;
             let corners = &terminal.slots[terminal.slots.len().checked_sub(6_usize)?..];
             Some((corners[0].offset, corners))
@@ -2833,14 +2828,11 @@ fn frame_bound_outline_plane_in(
         return None;
     }
     let normal_components: [f64; 3] = Vector3::from(normal).into();
-    let mut axes = normal_components
+    let axes = normal_components
         .iter()
         .enumerate()
         .filter_map(|(axis, value)| (value.abs() > EPS_AXIS_COMPONENT_NONZERO).then_some(axis));
-    let axis = axes.next()?;
-    if axes.next().is_some() {
-        return None;
-    }
+    let axis = exactly_one(axes)?;
     let held_slot = 4_usize.checked_add(axis)?;
     let shortened_held_coordinate = record.scalar_tokens.len() == 10
         && record.scalar_tokens[..8]
@@ -2918,11 +2910,11 @@ fn envelope_agrees_with_frames(
         let (Some(origin), Some(normal)) = (frame.origin, frame.normal()) else {
             continue;
         };
-        let mut axes = normal
+        let axes = normal
             .iter()
             .enumerate()
             .filter_map(|(axis, value)| (value.abs() > EPS_AXIS_COMPONENT_NONZERO).then_some(axis));
-        let (Some(axis), None) = (axes.next(), axes.next()) else {
+        let Some(axis) = cadmpeg_core::decode::exactly_one(axes) else {
             let PlaneEnvelope::Standard {
                 bounds_2d: [[Some(_), Some(_)], [Some(_), Some(_)]],
                 ..
@@ -4027,24 +4019,7 @@ struct NamedPrototypeParameterRange<'a> {
     filter_end: usize,
 }
 
-fn next_named_record_header(payload: &[u8], from: usize, end: usize) -> Option<usize> {
-    let limit = end.min(payload.len());
-    let mut cursor = from;
-    while cursor < limit {
-        let offset = payload
-            .get(cursor..limit)?
-            .iter()
-            .position(|byte| *byte == psb::token::NAMED_RECORD)?;
-        let at = cursor.checked_add(offset)?;
-        if named_record_length(payload, at)
-            .is_some_and(|length| at.checked_add(length).is_some_and(|end| end <= limit))
-        {
-            return Some(at);
-        }
-        cursor = at.checked_add(1_usize)?;
-    }
-    None
-}
+use crate::psb::{named_record_length, next_named_record_header};
 
 #[derive(Debug)]
 struct NamedPrototypeFrame<'a> {
@@ -4580,24 +4555,22 @@ fn torus_outline_markers(body: &[u8]) -> impl Iterator<Item = (usize, usize, u32
 }
 
 fn torus_radius_override_layout(body: &[u8]) -> Option<TorusRadiusOverrideLayout> {
-    let mut markers = body
+    let markers = body
         .windows(2)
         .enumerate()
         .filter(|(_, bytes)| *bytes == [0x18, 0x0d]);
-    let (offset, _) = markers.next()?;
-    markers.next().is_none().then_some(())?;
+    let (offset, _) = cadmpeg_core::decode::exactly_one(markers)?;
     let radius2_start = offset.checked_add(2_usize)?;
     let (stored_radius2, radius2_end) = scalar::decode(body, radius2_start)?;
     let radius1_marker = (radius2_end..=radius2_end.checked_add(1_usize)?)
         .find(|candidate| body.get(*candidate) == Some(&0x0e))?;
     let start_lo = radius1_marker.checked_add(1_usize)?;
     let start_hi = radius1_marker.checked_add(2_usize)?;
-    let mut radius1_candidates = (start_lo..=start_hi).filter_map(|start| {
+    let radius1_candidates = (start_lo..=start_hi).filter_map(|start| {
         let (value, end) = scalar::decode(body, start)?;
         (end == body.len()).then_some((value, start))
     });
-    let (radius1, radius1_start) = radius1_candidates.next()?;
-    radius1_candidates.next().is_none().then_some(())?;
+    let (radius1, radius1_start) = cadmpeg_core::decode::exactly_one(radius1_candidates)?;
     let (radius2, radius2_encoding) =
         if body.get(radius2_end..radius1_start) == Some(&[0x00, 0x0e, 0x01]) {
             (
@@ -4626,13 +4599,12 @@ fn unique_cone_half_angle_layout(
     body: &[u8],
     accepts_end: impl Fn(usize) -> bool,
 ) -> Option<ConeHalfAngleLayout> {
-    let mut layouts = (0..body.len()).filter_map(|start| {
+    let layouts = (0..body.len()).filter_map(|start| {
         let (value, end) = scalar::decode_positive_dict(body, start)?;
         let value = ApexConeHalfAngle::new(value)?;
         accepts_end(end).then_some(ConeHalfAngleLayout { value, start, end })
     });
-    let layout = layouts.next()?;
-    layouts.next().is_none().then_some(layout)
+    cadmpeg_core::decode::exactly_one(layouts)
 }
 
 fn terminal_cone_half_angle_layout(body: &[u8]) -> Option<ConeHalfAngleLayout> {
@@ -4781,7 +4753,7 @@ fn first_coordinate_plane_corner_tokens(
     } else {
         body.len()
     };
-    let mut candidates = (0_usize..frame_end).filter_map(|start| {
+    let candidates = (0_usize..frame_end).filter_map(|start| {
         (body.get(start.checked_sub(3_usize)?..start) == Some(&[0x00, 0x0c, 0x9a])).then_some(())?;
         let (stored_first_x, first_end) =
             scalar::decode_tabulated_cylinder_first_coordinate(body, start, cache)?;
@@ -4810,8 +4782,7 @@ fn first_coordinate_plane_corner_tokens(
             (second_z, second_z_start, end),
         ])
     });
-    let candidate = candidates.next()?;
-    candidates.next().is_none().then_some(candidate)
+    cadmpeg_core::decode::exactly_one(candidates)
 }
 
 fn opaque_spans(body: &[u8], tokens: &[SurfaceParameterScalar]) -> Vec<SurfaceParameterOpaqueSpan> {
@@ -4899,21 +4870,6 @@ fn split_cylinder_outline_bounds(
         .flatten()
         .all(|value| value.is_finite())
         .then_some(bounds)
-}
-
-fn named_record_length(body: &[u8], offset: usize) -> Option<usize> {
-    (body.get(offset) == Some(&psb::token::NAMED_RECORD)).then_some(())?;
-    let field_type = *body.get(offset.checked_add(1_usize)?)?;
-    (field_type <= 0x24).then_some(())?;
-    let name = body.get(offset.checked_add(2_usize)?..)?;
-    let name_len = name.iter().take(96).position(|byte| *byte == 0)?;
-    let name = name.get(..name_len)?;
-    (!name.is_empty()
-        && name[0].is_ascii_alphabetic()
-        && name
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'(' | b')')))
-    .then_some(name_len.checked_add(3_usize)?)
 }
 
 fn named_record_boundary(
@@ -5696,10 +5652,9 @@ fn decode_inline_selector_cylinder_envelope(
     let close = psb::skip_entity_ref_before(body, cursor, psb::token::COMPOUND_CLOSE)?;
     let axial_span = (second_axial - first_axial).abs();
     let spans = std::array::from_fn::<_, 3, _>(|axis| Some(corners[1][axis]? - corners[0][axis]?));
-    let mut axial_axes =
+    let axial_axes =
         (0..3).filter(|axis| spans[*axis].is_some_and(|span| inline_close(span.abs(), axial_span)));
-    let axis_index = axial_axes.next()?;
-    axial_axes.next().is_none().then_some(())?;
+    let axis_index = cadmpeg_core::decode::exactly_one(axial_axes)?;
     let mut radial = (0..3).filter(|axis| *axis != axis_index);
     let radial_axes = [radial.next()?, radial.next()?];
     radial.next().is_none().then_some(())?;
@@ -5921,14 +5876,13 @@ fn inline_suffix_frame_directions(slots: [f64; 12]) -> Option<([f64; 3], [f64; 3
 
 fn inline_frame_directions(slots: [f64; 12]) -> Option<(usize, [f64; 3])> {
     let (first, stored_axis, _) = orthonormal_inline_frame(slots)?;
-    let mut indices = (0..3).filter(|index| {
+    let indices = (0..3).filter(|index| {
         stored_axis[*index].abs() >= 1.0 - EPS_INLINE_FRAME
             && (0..3)
                 .filter(|other| *other != *index)
                 .all(|other| stored_axis[other].abs() <= EPS_INLINE_FRAME)
     });
-    let axis_index = indices.next()?;
-    indices.next().is_none().then_some(())?;
+    let axis_index = cadmpeg_core::decode::exactly_one(indices)?;
     let mut reference_direction = first;
     if reference_direction[axis_index].abs() > EPS_INLINE_FRAME {
         return None;
@@ -6010,7 +5964,7 @@ fn solve_inline_axis_endpoint(
             }
         }
     }
-    let mut stored_direction = direct
+    let stored_direction = direct
         .iter()
         .chain(&crosswise)
         .chain(&containing)
@@ -6018,13 +5972,13 @@ fn solve_inline_axis_endpoint(
         .flatten()
         .filter(|candidate| inline_close(candidate.1, stored_axis_sense))
         .copied();
-    if let (Some(candidate), None) = (stored_direction.next(), stored_direction.next()) {
+    if let Some(candidate) = cadmpeg_core::decode::exactly_one(stored_direction) {
         return Some(candidate);
     }
     for candidates in [direct, crosswise, containing, endpoint_anchored] {
-        let mut populated = candidates.into_iter().flatten();
-        if let Some(candidate) = populated.next() {
-            return populated.next().is_none().then_some(candidate);
+        let mut populated = candidates.into_iter().flatten().peekable();
+        if populated.peek().is_some() {
+            return cadmpeg_core::decode::exactly_one(populated);
         }
     }
     None
@@ -6699,8 +6653,9 @@ fn decode_surface_contour_envelope_scalar(
     cache: &scalar::ScalarCache,
 ) -> Option<(Option<f64>, usize)> {
     if payload.get(offset) == Some(&0x34) {
-        let end = offset.checked_add(3_usize)?;
-        payload.get(offset..end).map(|_| (None, end))
+        let width = scalar::grouped_ieee_width(0x34)?;
+        let end = offset.checked_add(width)?;
+        (end <= payload.len()).then_some((None, end))
     } else {
         scalar::decode_in_surface_row_lane(payload, offset, cache)
             .map(|(value, next)| (Some(value), next))
@@ -6935,9 +6890,8 @@ fn decode_compact_matrix_cone_frame(
             }
         }
     }
-    let mut frames = frames.into_iter();
-    let frame = frames.next()?;
-    frames.next().is_none().then_some(frame)
+    let frames = frames.into_iter();
+    cadmpeg_core::decode::exactly_one(frames)
 }
 
 fn compact_cone_body_end(body: &[u8], cache: &scalar::ScalarCache) -> Option<usize> {
@@ -7107,7 +7061,7 @@ fn paired_short_second_coordinate(
     let tail_start = offset.checked_add(1_usize)?;
     let tail_end = offset.checked_add(7_usize)?;
     let tail = body.get(tail_start..tail_end)?;
-    let mut partners = frame
+    let partners = frame
         .prefixes()
         .into_iter()
         .zip(frame.values().get())
@@ -7117,8 +7071,7 @@ fn paired_short_second_coordinate(
                 && bytes[0] == FULL_PARTNER_IEEE_BYTE_0
                 && bytes[2..] == *tail
         });
-    let (_, value) = partners.next()?;
-    partners.next().is_none().then_some((value, tail_end))
+    cadmpeg_core::decode::exactly_one(partners).map(|(_, value)| (value, tail_end))
 }
 
 pub(crate) fn tabulated_cylinder_curve_replays(
@@ -7786,14 +7739,7 @@ fn named_spline_scalar_slot(
 }
 
 fn named_positive_dict(body: &[u8], offset: usize) -> Option<(f64, usize)> {
-    let prefix = *body.get(offset)?;
-    if let Some(head) = scalar::positive_dict_head(prefix) {
-        return scalar::ieee7_dict(body, offset, head);
-    }
-    // wrapping-exception: DICT prefix remapping reconstructs the low IEEE byte modulo 256
-    let second = prefix.wrapping_sub(0x8b);
-    let first = if second >= 0x80 { 0x3f } else { 0x40 };
-    scalar::ieee7_with_prefix(body, offset, first, second)
+    scalar::decode_positive_dict_head_or_continuation(body, offset)
 }
 
 #[derive(Debug, Default)]
@@ -8445,17 +8391,14 @@ fn plane_frame(slots: &[Option<f64>]) -> PlaneFrame {
     {
         return PlaneFrame::without_directions(origin);
     }
-    let mut pairs = [(0, 1), (0, 2), (1, 2)]
+    let pairs = [(0, 1), (0, 2), (1, 2)]
         .into_iter()
         .filter(|(first, second)| {
             scalar::valid_equal_scale_orthogonal_directions(supports[*first], supports[*second])
         });
-    let Some((first_index, second_index)) = pairs.next() else {
+    let Some((first_index, second_index)) = exactly_one(pairs) else {
         return PlaneFrame::without_directions(origin);
     };
-    if pairs.next().is_some() {
-        return PlaneFrame::without_directions(origin);
-    }
     let first = supports[first_index];
     let second = supports[second_index];
     let u_axis = plane_unit_direction(first, magnitudes[first_index]);

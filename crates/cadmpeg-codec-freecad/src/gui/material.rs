@@ -99,7 +99,7 @@ impl<'a> MaterialElement<'a> {
         ]
         .into_iter()
         .filter_map(|(source, target)| {
-            let value = self.attribute(source)?.parse::<f64>().ok()?;
+            let value = crate::native::parse_finite(self.attribute(source)?)?;
             Some((target, FiniteReal::new(value)?))
         });
         let colors = [

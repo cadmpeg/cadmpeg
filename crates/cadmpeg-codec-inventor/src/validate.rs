@@ -16,7 +16,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::{
     report::{
-        check::{Check, Finding},
+        check::{Check, Finding, RuleName},
         Severity,
     },
     CadIr, NativeUnknownRecord,
@@ -251,7 +251,8 @@ pub(crate) fn validate_native(
             .collect::<Vec<_>>();
         missing.sort_unstable_by(Ord::cmp);
         unexpected.sort_unstable_by(Ord::cmp);
-        return Ok(vec![finding(
+        return Ok(vec![finding_with_rule(
+            NATIVE_ARENAS,
             Check::NativeLinks,
             format!(
                 "Inventor native namespace has missing arenas {missing:?} and unexpected arenas {unexpected:?}"
@@ -263,7 +264,7 @@ pub(crate) fn validate_native(
         Ok(data) => data,
         Err(error) => {
             return Ok(vec![error.into_finding(
-                cadmpeg_ir::rule_name!("inventor/validate.native-records"),
+                NATIVE_ARENAS,
                 "Inventor native arenas are invalid",
             )?]);
         }
@@ -286,7 +287,12 @@ pub(crate) fn validate_native(
         &data.pm_dc_features,
         &data.active_carrier,
     ) {
-        findings.push(finding(Check::NativeLinks, detail, None));
+        findings.push(finding_with_rule(
+            NATIVE_LINKS,
+            Check::NativeLinks,
+            detail,
+            None,
+        ));
     }
     let stored = StoredTypes::new(&data.records);
     validate_design(&data, &stored, &mut findings);
@@ -2851,6 +2857,11 @@ fn validate_spatial_curve_members<T>(
     );
 }
 
+const NATIVE_RECORDS: RuleName = cadmpeg_ir::rule_name!("inventor/validate.native-records");
+const NATIVE_ARENAS: RuleName = cadmpeg_ir::rule_name!("inventor/validate.native-arenas");
+const NATIVE_IDENTITY: RuleName = cadmpeg_ir::rule_name!("inventor/validate.native-identity");
+const NATIVE_LINKS: RuleName = cadmpeg_ir::rule_name!("inventor/validate.native-links");
+
 fn unique<T: Eq + std::hash::Hash>(
     findings: &mut Vec<Finding>,
     values: impl IntoIterator<Item = T>,
@@ -2859,7 +2870,8 @@ fn unique<T: Eq + std::hash::Hash>(
     let mut seen = HashSet::new();
     for value in values {
         if !seen.insert(value) {
-            findings.push(finding(
+            findings.push(finding_with_rule(
+                NATIVE_IDENTITY,
                 Check::NativeLinks,
                 format!("Inventor native data repeats a {field}"),
                 None,
@@ -2868,16 +2880,20 @@ fn unique<T: Eq + std::hash::Hash>(
     }
 }
 
-fn finding(check: Check, message: String, entity: Option<String>) -> Finding {
+fn finding_with_rule(
+    rule: RuleName,
+    check: Check,
+    message: String,
+    entity: Option<String>,
+) -> Finding {
     Finding {
         entity,
-        ..Finding::new(
-            check,
-            cadmpeg_ir::rule_name!("inventor/validate.native-records"),
-            Severity::Error,
-            message,
-        )
+        ..Finding::new(check, rule, Severity::Error, message)
     }
+}
+
+fn finding(check: Check, message: String, entity: Option<String>) -> Finding {
+    finding_with_rule(NATIVE_RECORDS, check, message, entity)
 }
 
 pub(crate) fn sketch_constraint_references(

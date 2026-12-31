@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
-use cadmpeg_core::decode::{u64_from_index, View, WorkBudget};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
@@ -54,12 +54,12 @@ pub(crate) fn detect_whole(root: View<'_>) -> Confidence {
 }
 
 /// Opens and parses a BRL-CAD v5 or v4 database under bounded work budgets.
-pub(crate) fn open(root: View<'_>) -> Result<OpenedBrlcad, CodecError> {
+pub(crate) fn open(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<OpenedBrlcad, CodecError> {
     let bytes = root.window();
     if v5::looks_like_v5_header(bytes) {
         let mut losses = Vec::new();
         let budget = WorkBudget::new(MAX_V5_SCAN_WORK);
-        let parsed = v5::parse_v5(root, &budget, &mut losses)?;
+        let parsed = v5::parse_v5(ctx, root, &budget, &mut losses)?;
         return Ok(OpenedBrlcad::V5 { parsed, losses });
     }
     if v4::looks_like_v4_header(bytes) {
@@ -74,8 +74,11 @@ pub(crate) fn open(root: View<'_>) -> Result<OpenedBrlcad, CodecError> {
 }
 
 /// Builds a classified [`ContainerSummary`] for `cadmpeg inspect`.
-pub(crate) fn summary(root: View<'_>) -> Result<ContainerSummary, CodecError> {
-    let opened = open(root)?;
+pub(crate) fn summary(
+    ctx: &DecodeContext<'_>,
+    root: View<'_>,
+) -> Result<ContainerSummary, CodecError> {
+    let opened = open(ctx, root)?;
     match opened {
         OpenedBrlcad::V5 { parsed, losses } => Ok(summary_v5(&parsed, losses)),
         OpenedBrlcad::V4 { parsed, losses } => summary_v4(&parsed, losses),
@@ -154,6 +157,16 @@ fn summary_v5(parsed: &ParsedV5, losses: Vec<LossNote>) -> ContainerSummary {
                 attrs.insert("comb_leaves".to_owned(), comb.leaves.len().to_string());
                 attrs.insert("comb_matrices".to_owned(), comb.matrices.len().to_string());
                 attrs.insert("comb_unions".to_owned(), comb.union_op_count.to_string());
+            }
+            V5ObjectPayload::CsgPrimitive(prim) => {
+                attrs.insert("csg_primitive".to_owned(), prim.label().to_owned());
+            }
+            V5ObjectPayload::ExtendedPrimitive(prim) => {
+                attrs.insert("csg_primitive".to_owned(), prim.label().to_owned());
+            }
+            V5ObjectPayload::Pnts(pc) => {
+                attrs.insert("pnts_count".to_owned(), pc.positions.len().to_string());
+                attrs.insert("pnts_type".to_owned(), pc.point_type.to_string());
             }
             V5ObjectPayload::Unparsed => {}
         }

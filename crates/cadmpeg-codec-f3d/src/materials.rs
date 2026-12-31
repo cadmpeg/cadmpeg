@@ -207,10 +207,8 @@ fn write_color(out: &mut [u8], offset: usize, color: Option<Color>) -> Result<()
             .checked_mul(8)
             .and_then(|delta| offset.checked_add(delta))
             .ok_or_else(|| CodecError::Malformed("Protein color offset overflow".into()))?;
-        let end = at
-            .checked_add(8)
-            .ok_or_else(|| CodecError::Malformed("Protein color offset overflow".into()))?;
-        out[at..end].copy_from_slice(&value.to_le_bytes());
+        cadmpeg_core::bytes::overwrite(out, at, &value.to_le_bytes())
+            .map_err(|_| CodecError::Malformed("Protein color offset overflow".into()))?;
     }
     Ok(())
 }
@@ -1997,7 +1995,7 @@ fn collect_body_appearances(
     if bodies.is_empty() {
         return Ok(out);
     }
-    let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes, workers);
+    let nodes = crate::design::decode::presentation::typed_browser_node_entities(bytes, metadata)?;
     let containers = metadata
         .types
         .iter()
@@ -2971,9 +2969,7 @@ fn generic_connection_delta(record: &[u8], value_block: usize) -> Option<usize> 
             for _ in 0..count {
                 let length = index_from_u32(View::u32_le_at(record, position)?);
                 position = position.checked_add(4)?;
-                let end = position.checked_add(length)?;
-                record.get(position..end)?;
-                position = end;
+                cadmpeg_core::bytes::take_at(record, &mut position, length)?;
             }
             position.checked_sub(slot.checked_add(1)?)
         }

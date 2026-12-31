@@ -74,6 +74,7 @@ impl CurveWrapper {
 
 impl SecondParameter {
     fn parse(form: u8, scalars: &[u8]) -> Option<Self> {
+        const WRAPPER_MAP_REL_TOL: f64 = 1.0e-9;
         let [lower, upper, tolerance, second_lower, second_upper] =
             read_f64_array::<5>(scalars, 0)?.map(FiniteReal::get);
         let (scale, offset) = match (form, scalars.len()) {
@@ -84,13 +85,23 @@ impl SecondParameter {
                 .into(),
             _ => return None,
         };
-        (lower < upper && second_lower < second_upper).then_some(Self {
-            map: ParameterMap::Affine(AffineMap {
-                scale: NonZeroReal::new(scale)?,
-                offset: FiniteReal::new(offset)?,
-            }),
+        let map = AffineMap {
+            scale: NonZeroReal::new(scale)?,
+            offset: FiniteReal::new(offset)?,
+        };
+        let tolerance = tolerance.abs();
+        let agrees = |mapped: f64, end: f64| {
+            mapped.is_finite()
+                && (mapped - end).abs()
+                    <= tolerance.max(WRAPPER_MAP_REL_TOL * (1.0 + mapped.abs().max(end.abs())))
+        };
+        (lower < upper
+            && second_lower < second_upper
+            && map.maps_interval([second_lower, second_upper], [lower, upper], agrees))
+        .then_some(Self {
+            map: ParameterMap::Affine(map),
             range: [second_lower, second_upper],
-            tolerance: tolerance.abs(),
+            tolerance,
         })
     }
 
@@ -138,12 +149,10 @@ impl SecondParameter {
         };
         let [lower, upper] = self.range;
         let nearest = value.clamp(lower, upper);
-        let value = if (value - nearest).abs() <= self.tolerance {
-            nearest
-        } else {
-            value
-        };
-        Some((value, interpolated))
+        if (value - nearest).abs() > self.tolerance {
+            return None;
+        }
+        Some((nearest, interpolated))
     }
 }
 
@@ -711,5 +720,59 @@ mod tests {
         assert_eq!(run(&surfaces, 1.0e-3), (Some(5.0), 1));
         // Missing surface metadata still reports interpolation loss.
         assert_eq!(run(&BTreeMap::new(), 1.0e-13), (Some(5.0), 1));
+    }
+
+    #[test]
+    fn form_0d_wrapper_with_mismatched_offset_refuses_map() {
+        let mut payload = vec![0x82, 0x81, 0x82, 0x81, 0x0d];
+        for value in [0.0_f64, 2.0, 1.0e-3, 0.0, 2.0, 1.0, 5.0, 0.0, 0.0, 0.0] {
+            payload.extend(value.to_le_bytes());
+        }
+        payload.push(0x01);
+        let wrapper = B5Record {
+            offset: 0,
+            family: 0xb5,
+            class: 0x25,
+            object_id: 40,
+            payload,
+        };
+        let edge = B5Edge {
+            object_id: 30,
+            support: 40,
+            vertices: [60, 61],
+            parameter_incidences: [50, 51],
+            terminal_control: B5EdgeTerminalControl::Control01,
+        };
+        let fr = |v: f64| FiniteReal::new(v).expect("finite");
+        let mut incidences: BTreeMap<_, _> = [(50, 0.0), (51, 2.0)]
+            .map(|(object_id, parameter)| {
+                (
+                    object_id,
+                    B5ParameterIncidence {
+                        object_id,
+                        lanes: vec![B5IncidenceLane {
+                            curve: 40,
+                            parameter: fr(parameter),
+                            control: 1,
+                        }],
+                    },
+                )
+            })
+            .into();
+        let edges = BTreeMap::from([(30, edge)]);
+        let by_id = HashMap::from([(40, &wrapper)]);
+        let mut refusal = LaneRefusals::new();
+        complete_incidences(
+            &edges,
+            &by_id,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &mut incidences,
+            &mut refusal,
+        );
+        assert!(
+            incidences[&50].lanes.iter().all(|lane| lane.curve != 2),
+            "form 0d offset missing p0 by 5 must not complete a station for the second pcurve"
+        );
     }
 }

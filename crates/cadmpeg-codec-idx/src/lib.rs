@@ -15,10 +15,12 @@
 //! <!-- /generated: capability idx -->
 
 mod container;
+mod cutouts;
 mod decode;
 mod dialect;
 mod loss;
 mod lower;
+mod stackup;
 mod xml;
 
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
@@ -73,3 +75,5 @@ impl CodecBackend for IdxCodec {
 mod integration_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod wave1_tests;

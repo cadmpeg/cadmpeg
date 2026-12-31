@@ -160,6 +160,7 @@ pub(super) fn pattern_profile_objects(spec: &PatternSpec<'_>) -> Vec<Object> {
         Member2d::Line(values) => Member2d::Line(*values),
         Member2d::Arc(values) => Member2d::Arc(*values),
         Member2d::DirectedArc(values, direction) => Member2d::DirectedArc(*values, *direction),
+        Member2d::ArcRecord(record) => Member2d::ArcRecord(*record),
         _ => panic!("a pattern references lines and arcs"),
     }));
     let mut extra = profile_group(PATTERN_SET, spec.frame, 1, FIRST_MEMBER, &members);

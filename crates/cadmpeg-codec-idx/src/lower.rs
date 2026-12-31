@@ -6,17 +6,18 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::f64::consts::TAU;
 
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::design::units::UnitSystem;
-use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, LineCurve, PlaneSurface};
-use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-};
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::decode::nurbs_curve_point_at;
+use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
+use cadmpeg_ir::geometry::nurbs::{nurbs_curve_parameter_domain, NurbsCurve};
+use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{
-    AttributeId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, OccurrenceId, PointId,
-    ProductDefinitionId, RegionId, ShellId, SurfaceId, VertexId,
+    AttributeId, BodyId, CurveId, EdgeId, OccurrenceId, PointId, ProductDefinitionId, RegionId,
+    ShellId, VertexId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
@@ -24,13 +25,17 @@ use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
-    LoopRing, Point, Region, Sense, Shell, Vertex,
+    Body, BodyKind, Edge, EdgeCarrier, EdgeEnds, Point, Region, Shell, Vertex,
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, ExternalDocument};
 
+use crate::cutouts::{
+    chain_segments_into_contours, dist_2d, resolve_arc, three_point_circle, ClosedLoop2d,
+    Contour2d, ResolvedArc, Seg2d, SolidBuilder, BOUND_DEPTH_TOL_MM, MIN_CURVE_LENGTH_MM,
+};
 use crate::loss::IdxLossCode;
+use crate::stackup;
 use crate::xml::{
     CurveRef, CurveSet2d, EdmdCurve, EdmdGeometricModel, EdmdItem, EdmdItemInstance,
     EdmdShapeElement, ItemKind, ParsedIdx, Point2Mm, PointRef,
@@ -42,12 +47,7 @@ const MAX_CURVE_NESTING: usize = 32;
 // resource-cap: MAX_LOWERED_BODIES = 4
 const MAX_LOWERED_BODIES: usize = 16_384;
 
-const MIN_CURVE_LENGTH_MM: f64 = 1.0e-7;
 const MIN_EXTRUSION_HEIGHT_MM: f64 = 1.0e-6;
-const CONTOUR_CLOSE_TOL_MM: f64 = 1.0e-3;
-const ARC_RADIUS_FIT_REL_TOL: f64 = 1.0e-4;
-const CIRCLE_3PT_MIN_AREA: f64 = 1.0e-10;
-const MIN_LOOP_AREA_MM2: f64 = 1.0e-10;
 
 /// Summary counts produced while lowering a parsed IDX document into CADIR.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -55,69 +55,54 @@ pub(crate) struct LowerSummary {
     pub(crate) solid_bodies: u64,
     pub(crate) wire_bodies: u64,
     pub(crate) cutout_shapes: u64,
+    pub(crate) subtracted_cutout_shapes: u64,
     pub(crate) keepout_shapes: u64,
     pub(crate) occurrences: u64,
-}
-
-#[derive(Debug, Clone, Copy)]
-enum Seg2d {
-    Line {
-        start: Point2Mm,
-        end: Point2Mm,
-    },
-    Arc {
-        center: Point2Mm,
-        radius: f64,
-        start: Point2Mm,
-        end: Point2Mm,
-        ccw: bool,
-        sweep: f64,
-    },
-}
-
-impl Seg2d {
-    fn start(self) -> Point2Mm {
-        match self {
-            Self::Line { start, .. } | Self::Arc { start, .. } => start,
-        }
-    }
-
-    fn end(self) -> Point2Mm {
-        match self {
-            Self::Line { end, .. } | Self::Arc { end, .. } => end,
-        }
-    }
-
-    fn reversed(self) -> Self {
-        match self {
-            Self::Line { start, end } => Self::Line {
-                start: end,
-                end: start,
-            },
-            Self::Arc {
-                center,
-                radius,
-                start,
-                end,
-                ccw,
-                sweep,
-            } => Self::Arc {
-                center,
-                radius,
-                start: end,
-                end: start,
-                ccw: !ccw,
-                sweep,
-            },
-        }
-    }
+    pub(crate) stackup_items: u64,
+    pub(crate) bend_area_items: u64,
 }
 
 #[derive(Debug, Clone)]
-enum Contour2d {
-    FullCircle { center: Point2Mm, radius: f64 },
-    ClosedChain(Vec<Seg2d>),
-    OpenChain(Vec<Seg2d>),
+enum ExtraWireCurve {
+    Ellipse {
+        center: Point2Mm,
+        major_dir: Point2Mm,
+        major_radius: f64,
+        minor_radius: f64,
+    },
+    Nurbs(NurbsCurve),
+}
+
+struct ExtractedCurveSet {
+    contours: Vec<Contour2d>,
+    extra_wires: Vec<ExtraWireCurve>,
+    z_min: f64,
+    z_max: f64,
+    extrude_solid: bool,
+}
+
+struct ResolvedShape {
+    shape: EdmdShapeElement,
+    model: Option<EdmdGeometricModel>,
+    extracted: Option<ExtractedCurveSet>,
+    is_keepout: bool,
+    is_cutout_classified: bool,
+}
+
+struct HostSolid {
+    shape_idx: usize,
+    contour_idx: usize,
+    outer: ClosedLoop2d,
+    z_min: f64,
+    z_max: f64,
+    holes: Vec<ClosedLoop2d>,
+}
+
+struct EmitCurveSetCtx<'a> {
+    shape_idx: usize,
+    host_holes_map: &'a BTreeMap<(usize, usize), Vec<ClosedLoop2d>>,
+    label: Option<&'a str>,
+    item_geometry_type: Option<&'a str>,
 }
 
 /// Lowers parsed IDX items, placements, and 2D profiles into `ir`.
@@ -145,6 +130,7 @@ struct LowerState<'a> {
     point_seq: usize,
     vertex_seq: usize,
     curve_seq: usize,
+    pcurve_seq: usize,
     edge_seq: usize,
     surface_seq: usize,
     coedge_seq: usize,
@@ -168,6 +154,7 @@ impl<'a> LowerState<'a> {
             point_seq: 0,
             vertex_seq: 0,
             curve_seq: 0,
+            pcurve_seq: 0,
             edge_seq: 0,
             surface_seq: 0,
             coedge_seq: 0,
@@ -191,8 +178,6 @@ impl<'a> LowerState<'a> {
 
     fn lower_all(&mut self) {
         if self.parsed.items.is_empty() {
-            // Standalone curve sets without an enclosing EDMDItem are still lowered
-            // under a synthetic root definition so geometry is not dropped.
             if self.parsed.models.is_empty() && self.parsed.shape_elements.is_empty() {
                 return;
             }
@@ -205,12 +190,18 @@ impl<'a> LowerState<'a> {
             root_def.units = Some(UnitSystem::new(self.parsed.effective_unit().symbol));
 
             let mut used_models = BTreeSet::new();
-            for shape in self.parsed.shape_elements.values() {
-                if let Some(ref mid) = shape.defining_shape_id {
-                    used_models.insert(mid.clone());
-                }
-                self.lower_shape_element(shape, None, &mut root_def.bodies);
-            }
+            let shapes: Vec<EdmdShapeElement> = self
+                .parsed
+                .shape_elements
+                .values()
+                .map(|s| {
+                    if let Some(ref mid) = s.defining_shape_id {
+                        used_models.insert(mid.clone());
+                    }
+                    s.clone()
+                })
+                .collect();
+            self.lower_shape_batch(&shapes, None, None, &mut root_def.bodies);
             for (model_id, model) in &self.parsed.models {
                 if !used_models.contains(model_id) {
                     self.lower_geometric_model(model, None, None, &mut root_def.bodies);
@@ -222,13 +213,11 @@ impl<'a> LowerState<'a> {
             return;
         }
 
-        // Index items by XML id (first definition wins if duplicate IDs appear).
         let mut item_by_id: BTreeMap<&str, usize> = BTreeMap::new();
         for (idx, item) in self.parsed.items.iter().enumerate() {
             item_by_id.entry(item.id.as_str()).or_insert(idx);
         }
 
-        // Determine which items are referenced as children by any ItemInstance.
         let mut referenced_children: BTreeSet<usize> = BTreeSet::new();
         for item in &self.parsed.items {
             for inst in self.resolve_item_instances(item) {
@@ -244,8 +233,6 @@ impl<'a> LowerState<'a> {
             .filter(|idx| !referenced_children.contains(idx))
             .collect();
 
-        // If exactly one unreferenced top-level item exists, promote it directly
-        // to the CADIR root definition; otherwise synthesize a root assembly.
         let promoted_root_idx = if top_level.len() == 1 {
             Some(top_level[0])
         } else {
@@ -291,26 +278,18 @@ impl<'a> LowerState<'a> {
             return;
         }
 
-        // Attach item metadata attributes and lower each item's shapes.
         for (idx, item) in self.parsed.items.iter().enumerate() {
             let def_id = def_ids[idx].clone();
             self.record_item_attributes(&def_id, item);
 
             let mut item_bodies = Vec::new();
+            let mut item_shapes = Vec::new();
+            let mut direct_models = Vec::new();
             for shape_ref in &item.shape_refs {
                 if let Some(shape) = self.parsed.shape_elements.get(shape_ref) {
-                    self.lower_shape_element(
-                        shape,
-                        item.geometry_type.as_deref(),
-                        &mut item_bodies,
-                    );
+                    item_shapes.push(shape.clone());
                 } else if let Some(model) = self.parsed.models.get(shape_ref) {
-                    self.lower_geometric_model(
-                        model,
-                        item.name.as_deref().or(Some(item.id.as_str())),
-                        item.geometry_type.as_deref(),
-                        &mut item_bodies,
-                    );
+                    direct_models.push(model.clone());
                 } else {
                     self.losses
                         .push(IdxLossCode::UnresolvedReference.note(format!(
@@ -319,20 +298,40 @@ impl<'a> LowerState<'a> {
                         )));
                 }
             }
-            for shape in &item.inline_shapes {
-                self.lower_shape_element(shape, item.geometry_type.as_deref(), &mut item_bodies);
+            item_shapes.extend(item.inline_shapes.iter().cloned());
+
+            let item_label = item.name.as_deref().or(Some(item.id.as_str()));
+            self.lower_shape_batch(
+                &item_shapes,
+                item_label,
+                item.geometry_type.as_deref(),
+                &mut item_bodies,
+            );
+            for model in &direct_models {
+                self.lower_geometric_model(
+                    model,
+                    item_label,
+                    item.geometry_type.as_deref(),
+                    &mut item_bodies,
+                );
+            }
+
+            if stackup::is_bend_area(item.geometry_type.as_deref()) {
+                let bend = stackup::extract_bend_meta(&item.properties);
+                for bid in &item_bodies {
+                    self.record_bend_body_attributes(bid, &bend);
+                }
             }
             definitions[idx].bodies = item_bodies;
         }
 
-        // Wire ItemInstances as CADIR occurrences, rejecting cycles and root placements.
         let mut adjacency: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for (parent_idx, item) in self.parsed.items.iter().enumerate() {
             let instances = self.resolve_item_instances(item);
             for inst in instances {
                 if inst.invalid_transform {
                     self.losses.push(IdxLossCode::InvalidTransform.note(format!(
-                        "instance `{}` on item `{}` carries a singular or non-finite transformation",
+                        "instance `{}` on item `{}` carries an invalid, sheared, scaled, or non-finite transformation",
                         inst.instance_name
                             .as_deref()
                             .or(inst.id.as_deref())
@@ -398,8 +397,6 @@ impl<'a> LowerState<'a> {
             }
         }
 
-        // If no single unreferenced item was promoted, create a synthetic root
-        // assembly placing every top-level item (or every item if all formed cycles).
         if promoted_root_idx.is_none() {
             if let Ok(root_id) = ProductDefinitionId::mint("idx:model:product-definition#root") {
                 let mut root_def = ProductDefinition::root(root_id, ExternalDocument::default());
@@ -454,85 +451,254 @@ impl<'a> LowerState<'a> {
         out
     }
 
-    fn lower_shape_element(
+    /// Lowers a batch of shape elements attached to one item (or standalone
+    /// document root), subtracting qualifying full-depth strictly-contained
+    /// pairwise-disjoint `Inverted="true"` cutouts/holes directly into their
+    /// enclosing positive solid B-rep.
+    fn lower_shape_batch(
         &mut self,
-        shape: &EdmdShapeElement,
+        shapes: &[EdmdShapeElement],
+        _item_label: Option<&str>,
         item_geometry_type: Option<&str>,
         out_bodies: &mut Vec<BodyId>,
     ) {
-        let is_keepout =
-            is_keepout_classification(item_geometry_type, shape.shape_element_type.as_deref());
-        let is_cutout = shape.inverted
-            || is_cutout_classification(item_geometry_type, shape.shape_element_type.as_deref());
-
-        if is_cutout {
-            self.summary.cutout_shapes = self
-                .summary
-                .cutout_shapes
-                .checked_add(1)
-                .unwrap_or(self.summary.cutout_shapes);
-            self.emit_once(FLAG_CUTOUT_LOSS, || {
-                IdxLossCode::CutoutBooleanPending.note(
-                    "subtractive cutout/hole shape elements are lowered as distinct bodies; boolean subtraction against host solids is not evaluated",
-                )
-            });
-        }
-        if is_keepout {
-            self.summary.keepout_shapes = self
-                .summary
-                .keepout_shapes
-                .checked_add(1)
-                .unwrap_or(self.summary.keepout_shapes);
-            self.emit_once(FLAG_KEEPOUT_LOSS, || {
-                IdxLossCode::KeepoutSemanticsNotModeled.note(
-                    "ECAD keepout/keepin regions are lowered as geometry with attributes; DRC rule semantics are not modeled in CADIR",
-                )
-            });
-        }
-
-        let start_len = out_bodies.len();
-        if let Some(ref model_id) = shape.defining_shape_id {
-            if let Some(model) = self.parsed.models.get(model_id) {
-                self.lower_geometric_model(
-                    model,
-                    shape.name.as_deref().or(shape.id.as_deref()),
-                    item_geometry_type,
-                    out_bodies,
-                );
+        let mut resolved = Vec::with_capacity(shapes.len());
+        for shape in shapes {
+            let model = if let Some(ref model_id) = shape.defining_shape_id {
+                if let Some(m) = self.parsed.models.get(model_id) {
+                    Some(m.clone())
+                } else {
+                    self.losses
+                        .push(IdxLossCode::UnresolvedReference.note(format!(
+                            "shape element `{}` references unknown defining shape `{model_id}`",
+                            shape.id.as_deref().unwrap_or("unnamed")
+                        )));
+                    None
+                }
             } else {
-                self.losses
-                    .push(IdxLossCode::UnresolvedReference.note(format!(
-                        "shape element `{}` references unknown defining shape `{model_id}`",
-                        shape.id.as_deref().unwrap_or("unnamed")
-                    )));
-            }
-        } else if let Some(ref inline) = shape.inline_model {
-            self.lower_geometric_model(
-                inline,
-                shape.name.as_deref().or(shape.id.as_deref()),
-                item_geometry_type,
-                out_bodies,
-            );
+                shape.inline_model.clone()
+            };
+
+            let extracted = match &model {
+                Some(EdmdGeometricModel::CurveSet2d(set)) => Some(self.extract_curve_set(set)),
+                _ => None,
+            };
+            let is_keepout =
+                is_keepout_classification(item_geometry_type, shape.shape_element_type.as_deref());
+            let is_cutout_classified = shape.inverted
+                || is_cutout_classification(
+                    item_geometry_type,
+                    shape.shape_element_type.as_deref(),
+                );
+            resolved.push(ResolvedShape {
+                shape: shape.clone(),
+                model,
+                extracted,
+                is_keepout,
+                is_cutout_classified,
+            });
         }
 
-        let new_bodies: Vec<BodyId> = out_bodies[start_len..].to_vec();
-        for body_id in &new_bodies {
-            if let Some(ref kind) = shape.shape_element_type {
-                self.push_string_attr(
-                    AttributeTarget::Body(body_id.clone()),
-                    "idx.shape_element_type",
-                    kind.clone(),
-                );
+        // Collect candidate positive host solids (non-inverted, non-keepout, non-cutout).
+        let mut hosts: Vec<HostSolid> = Vec::new();
+        for (shape_idx, entry) in resolved.iter().enumerate() {
+            if entry.shape.inverted || entry.is_keepout || entry.is_cutout_classified {
+                continue;
             }
-            if shape.inverted {
-                self.push_bool_attr(AttributeTarget::Body(body_id.clone()), "idx.inverted", true);
+            let Some(ref ext) = entry.extracted else {
+                continue;
+            };
+            if !ext.extrude_solid {
+                continue;
             }
-            for (k, v) in &shape.properties {
-                self.push_string_attr(
-                    AttributeTarget::Body(body_id.clone()),
-                    &format!("idx.property.{k}"),
-                    v.clone(),
-                );
+            for (contour_idx, contour) in ext.contours.iter().enumerate() {
+                if let Some(outer) = ClosedLoop2d::from_contour(contour) {
+                    hosts.push(HostSolid {
+                        shape_idx,
+                        contour_idx,
+                        outer,
+                        z_min: ext.z_min,
+                        z_max: ext.z_max,
+                        holes: Vec::new(),
+                    });
+                }
+            }
+        }
+
+        // Attempt exact through-cutout / through-hole subtraction for each inverted shape.
+        let mut subtracted_shapes = vec![false; resolved.len()];
+        for (shape_idx, entry) in resolved.iter().enumerate() {
+            if !entry.shape.inverted {
+                continue;
+            }
+            let Some(ref ext) = entry.extracted else {
+                continue;
+            };
+            if !ext.extrude_solid || ext.contours.is_empty() || !ext.extra_wires.is_empty() {
+                continue;
+            }
+            let mut assignments: Vec<(usize, ClosedLoop2d)> =
+                Vec::with_capacity(ext.contours.len());
+            let mut all_valid = true;
+            for contour in &ext.contours {
+                let Some(hole) = ClosedLoop2d::from_contour(contour) else {
+                    all_valid = false;
+                    break;
+                };
+                // Pick the smallest enclosing full-depth host solid.
+                let mut best_host: Option<(usize, f64)> = None;
+                for (h_idx, host) in hosts.iter().enumerate() {
+                    let full_depth = ext.z_min <= host.z_min + BOUND_DEPTH_TOL_MM
+                        && ext.z_max >= host.z_max - BOUND_DEPTH_TOL_MM;
+                    if !full_depth {
+                        continue;
+                    }
+                    if !host.outer.strictly_contains_loop(&hole) {
+                        continue;
+                    }
+                    let disjoint_existing = host
+                        .holes
+                        .iter()
+                        .all(|existing| existing.strictly_disjoint_from(&hole));
+                    let disjoint_pending = assignments
+                        .iter()
+                        .filter(|(prev_h, _)| *prev_h == h_idx)
+                        .all(|(_, prev_hole)| prev_hole.strictly_disjoint_from(&hole));
+                    if !disjoint_existing || !disjoint_pending {
+                        continue;
+                    }
+                    let area = host.outer.abs_area();
+                    if best_host.is_none_or(|(_, best_area)| area < best_area) {
+                        best_host = Some((h_idx, area));
+                    }
+                }
+                if let Some((h_idx, _)) = best_host {
+                    assignments.push((h_idx, hole));
+                } else {
+                    all_valid = false;
+                    break;
+                }
+            }
+            if all_valid && !assignments.is_empty() {
+                for (h_idx, hole) in assignments {
+                    hosts[h_idx].holes.push(hole);
+                }
+                subtracted_shapes[shape_idx] = true;
+            }
+        }
+
+        // Index holes by (shape_idx, contour_idx).
+        let mut host_holes_map: BTreeMap<(usize, usize), Vec<ClosedLoop2d>> = BTreeMap::new();
+        for host in hosts {
+            if !host.holes.is_empty() {
+                host_holes_map.insert((host.shape_idx, host.contour_idx), host.holes);
+            }
+        }
+
+        // Emit bodies for each shape element.
+        for (shape_idx, entry) in resolved.into_iter().enumerate() {
+            if entry.is_cutout_classified {
+                self.summary.cutout_shapes = self
+                    .summary
+                    .cutout_shapes
+                    .checked_add(1)
+                    .unwrap_or(self.summary.cutout_shapes);
+            }
+            if entry.is_keepout {
+                self.summary.keepout_shapes = self
+                    .summary
+                    .keepout_shapes
+                    .checked_add(1)
+                    .unwrap_or(self.summary.keepout_shapes);
+                self.emit_once(FLAG_KEEPOUT_LOSS, || {
+                    IdxLossCode::KeepoutSemanticsNotModeled.note(
+                        "ECAD keepout/keepin regions are lowered as geometry with attributes; DRC rule semantics are not modeled in CADIR",
+                    )
+                });
+            }
+
+            if subtracted_shapes[shape_idx] {
+                self.summary.subtracted_cutout_shapes = self
+                    .summary
+                    .subtracted_cutout_shapes
+                    .checked_add(1)
+                    .unwrap_or(self.summary.subtracted_cutout_shapes);
+                continue;
+            }
+
+            if entry.is_cutout_classified {
+                self.emit_once(FLAG_CUTOUT_LOSS, || {
+                    IdxLossCode::CutoutBooleanPending.note(
+                        "subtractive cutout/hole shape elements that cannot be cleanly subtracted as full-depth disjoint through-holes are lowered as distinct bodies",
+                    )
+                });
+            }
+
+            let start_len = out_bodies.len();
+            let label = entry.shape.name.as_deref().or(entry.shape.id.as_deref());
+            match entry.model {
+                Some(EdmdGeometricModel::ExternalModel {
+                    id,
+                    kind,
+                    model_ref,
+                }) => {
+                    self.losses
+                        .push(IdxLossCode::ExternalModelUnresolved.note(format!(
+                            "external 3D model `{}` ({kind}, ref `{}`) is not resolved",
+                            id.as_deref().unwrap_or("unnamed"),
+                            model_ref.as_deref().unwrap_or("unspecified")
+                        )));
+                }
+                Some(EdmdGeometricModel::CurveSet2d(ref set)) => {
+                    if let Some(ext) = entry.extracted {
+                        self.emit_extracted_curve_set(
+                            set,
+                            ext,
+                            &EmitCurveSetCtx {
+                                shape_idx,
+                                host_holes_map: &host_holes_map,
+                                label,
+                                item_geometry_type,
+                            },
+                            out_bodies,
+                        );
+                    }
+                }
+                None => {}
+            }
+
+            let new_bodies: Vec<BodyId> = out_bodies[start_len..].to_vec();
+            let is_stackup = stackup::is_layer_stackup(item_geometry_type);
+            let stackup_meta = if is_stackup {
+                Some(stackup::extract_shape_stackup_meta(&entry.shape))
+            } else {
+                None
+            };
+            for body_id in &new_bodies {
+                if let Some(ref kind) = entry.shape.shape_element_type {
+                    self.push_string_attr(
+                        AttributeTarget::Body(body_id.clone()),
+                        "idx.shape_element_type",
+                        kind.clone(),
+                    );
+                }
+                if entry.shape.inverted {
+                    self.push_bool_attr(
+                        AttributeTarget::Body(body_id.clone()),
+                        "idx.inverted",
+                        true,
+                    );
+                }
+                if let Some(ref sm) = stackup_meta {
+                    self.record_stackup_attributes(AttributeTarget::Body(body_id.clone()), sm);
+                }
+                for prop in &entry.shape.properties {
+                    self.push_string_attr(
+                        AttributeTarget::Body(body_id.clone()),
+                        &format!("idx.property.{}", prop.key),
+                        prop.value.clone(),
+                    );
+                }
             }
         }
     }
@@ -558,29 +724,39 @@ impl<'a> LowerState<'a> {
                     )));
             }
             EdmdGeometricModel::CurveSet2d(set) => {
-                self.lower_curve_set(set, label, item_geometry_type, out_bodies);
+                let ext = self.extract_curve_set(set);
+                let empty_holes = BTreeMap::new();
+                self.emit_extracted_curve_set(
+                    set,
+                    ext,
+                    &EmitCurveSetCtx {
+                        shape_idx: 0,
+                        host_holes_map: &empty_holes,
+                        label,
+                        item_geometry_type,
+                    },
+                    out_bodies,
+                );
             }
         }
     }
 
-    fn lower_curve_set(
-        &mut self,
-        set: &CurveSet2d,
-        label: Option<&str>,
-        item_geometry_type: Option<&str>,
-        out_bodies: &mut Vec<BodyId>,
-    ) {
+    fn extract_curve_set(&mut self, set: &CurveSet2d) -> ExtractedCurveSet {
         let mut contours = Vec::new();
         let mut loose_segments = Vec::new();
+        let mut extra_wires = Vec::new();
         for cref in &set.curves {
             let mut visited = BTreeSet::new();
-            self.collect_curve_ref(cref, 0, &mut visited, &mut contours, &mut loose_segments);
+            self.collect_curve_ref(
+                cref,
+                0,
+                &mut visited,
+                &mut contours,
+                &mut loose_segments,
+                &mut extra_wires,
+            );
         }
         chain_segments_into_contours(loose_segments, &mut contours);
-
-        if contours.is_empty() {
-            return;
-        }
 
         let (z_min, z_max, extrude_solid) = match (set.lower_bound_mm, set.upper_bound_mm) {
             (Some(lo), Some(hi)) => {
@@ -622,12 +798,34 @@ impl<'a> LowerState<'a> {
             }
         };
 
+        ExtractedCurveSet {
+            contours,
+            extra_wires,
+            z_min,
+            z_max,
+            extrude_solid,
+        }
+    }
+
+    fn emit_extracted_curve_set(
+        &mut self,
+        set: &CurveSet2d,
+        ext: ExtractedCurveSet,
+        ctx: &EmitCurveSetCtx<'_>,
+        out_bodies: &mut Vec<BodyId>,
+    ) {
+        let EmitCurveSetCtx {
+            shape_idx,
+            host_holes_map,
+            label,
+            item_geometry_type,
+        } = *ctx;
         let body_label = label
             .or(set.id.as_deref())
             .or(item_geometry_type)
             .map(str::to_owned);
 
-        for contour in contours {
+        for (contour_idx, contour) in ext.contours.into_iter().enumerate() {
             if self.body_seq >= MAX_LOWERED_BODIES {
                 self.emit_once(FLAG_BODY_CAP_LOSS, || {
                     IdxLossCode::WorkCapped.note(format!(
@@ -636,53 +834,130 @@ impl<'a> LowerState<'a> {
                 });
                 break;
             }
+            let holes = host_holes_map
+                .get(&(shape_idx, contour_idx))
+                .map_or(&[][..], Vec::as_slice);
+            let hole_count = holes.len();
             let body_id = match contour {
-                Contour2d::FullCircle { center, radius } if extrude_solid => {
-                    self.build_cylinder_solid(center, radius, z_min, z_max, body_label.clone())
+                Contour2d::FullCircle { center, radius } if ext.extrude_solid => {
+                    let outer = ClosedLoop2d::FullCircle { center, radius };
+                    self.build_solid_via_builder(
+                        &outer,
+                        holes,
+                        ext.z_min,
+                        ext.z_max,
+                        body_label.clone(),
+                    )
                 }
                 Contour2d::FullCircle { center, radius } => {
-                    self.build_circle_wire(center, radius, z_min, body_label.clone())
+                    self.build_circle_wire(center, radius, ext.z_min, body_label.clone())
                 }
-                Contour2d::ClosedChain(segs) if extrude_solid => {
-                    self.build_prism_solid(&segs, z_min, z_max, body_label.clone())
+                Contour2d::ClosedChain(segs) if ext.extrude_solid => {
+                    if let Some(outer) =
+                        ClosedLoop2d::from_contour(&Contour2d::ClosedChain(segs.clone()))
+                    {
+                        self.build_solid_via_builder(
+                            &outer,
+                            holes,
+                            ext.z_min,
+                            ext.z_max,
+                            body_label.clone(),
+                        )
+                    } else if segs.len() < 2 {
+                        self.losses.push(IdxLossCode::DegenerateGeometry.note(
+                            "closed contour has fewer than 2 segments and cannot form a solid prism",
+                        ));
+                        None
+                    } else {
+                        self.losses.push(IdxLossCode::DegenerateGeometry.note(
+                            "closed contour is degenerate or self-intersecting and cannot form a solid prism",
+                        ));
+                        None
+                    }
                 }
                 Contour2d::ClosedChain(segs) => {
-                    self.build_chain_wire(&segs, z_min, true, body_label.clone())
+                    self.build_chain_wire(&segs, ext.z_min, true, body_label.clone())
                 }
                 Contour2d::OpenChain(segs) => {
-                    if extrude_solid {
+                    if ext.extrude_solid {
                         self.losses.push(IdxLossCode::OpenContour.note(format!(
                             "CurveSet2d `{}` contains an open contour despite non-zero Z bounds; lowered as wire body",
                             set.id.as_deref().unwrap_or("unnamed")
                         )));
                     }
-                    self.build_chain_wire(&segs, z_min, false, body_label.clone())
+                    self.build_chain_wire(&segs, ext.z_min, false, body_label.clone())
                 }
             };
             if let Some(id) = body_id {
-                if let Some(gt) = item_geometry_type {
-                    self.push_string_attr(
-                        AttributeTarget::Body(id.clone()),
-                        "idx.geometry_type",
-                        gt.to_owned(),
-                    );
-                }
-                if let Some(lo) = set.lower_bound_mm {
-                    self.push_float_attr(
-                        AttributeTarget::Body(id.clone()),
-                        "idx.lower_bound_mm",
-                        lo,
-                    );
-                }
-                if let Some(hi) = set.upper_bound_mm {
-                    self.push_float_attr(
-                        AttributeTarget::Body(id.clone()),
-                        "idx.upper_bound_mm",
-                        hi,
-                    );
-                }
+                self.attach_curve_set_attrs(&id, set, item_geometry_type, hole_count);
                 out_bodies.push(id);
             }
+        }
+
+        for extra in ext.extra_wires {
+            if self.body_seq >= MAX_LOWERED_BODIES {
+                self.emit_once(FLAG_BODY_CAP_LOSS, || {
+                    IdxLossCode::WorkCapped.note(format!(
+                        "stopped lowering IDX bodies after {MAX_LOWERED_BODIES} bodies"
+                    ))
+                });
+                break;
+            }
+            if ext.extrude_solid {
+                self.losses.push(IdxLossCode::UnsupportedGeometry.note(format!(
+                    "CurveSet2d `{}` contains an ellipse or B-spline curve with non-zero Z bounds; lowered as a 2D wire body",
+                    set.id.as_deref().unwrap_or("unnamed")
+                )));
+            }
+            let body_id = match extra {
+                ExtraWireCurve::Ellipse {
+                    center,
+                    major_dir,
+                    major_radius,
+                    minor_radius,
+                } => self.build_ellipse_wire(
+                    center,
+                    major_dir,
+                    major_radius,
+                    minor_radius,
+                    ext.z_min,
+                    body_label.clone(),
+                ),
+                ExtraWireCurve::Nurbs(nurbs) => self.build_nurbs_wire(nurbs, body_label.clone()),
+            };
+            if let Some(id) = body_id {
+                self.attach_curve_set_attrs(&id, set, item_geometry_type, 0);
+                out_bodies.push(id);
+            }
+        }
+    }
+
+    fn attach_curve_set_attrs(
+        &mut self,
+        id: &BodyId,
+        set: &CurveSet2d,
+        item_geometry_type: Option<&str>,
+        subtracted_holes: usize,
+    ) {
+        if let Some(gt) = item_geometry_type {
+            self.push_string_attr(
+                AttributeTarget::Body(id.clone()),
+                "idx.geometry_type",
+                gt.to_owned(),
+            );
+        }
+        if let Some(lo) = set.lower_bound_mm {
+            self.push_float_attr(AttributeTarget::Body(id.clone()), "idx.lower_bound_mm", lo);
+        }
+        if let Some(hi) = set.upper_bound_mm {
+            self.push_float_attr(AttributeTarget::Body(id.clone()), "idx.upper_bound_mm", hi);
+        }
+        if subtracted_holes > 0 {
+            self.push_string_attr(
+                AttributeTarget::Body(id.clone()),
+                "idx.subtracted_hole_count",
+                subtracted_holes.to_string(),
+            );
         }
     }
 
@@ -693,6 +968,7 @@ impl<'a> LowerState<'a> {
         visited: &mut BTreeSet<String>,
         contours: &mut Vec<Contour2d>,
         loose_segments: &mut Vec<Seg2d>,
+        extra_wires: &mut Vec<ExtraWireCurve>,
     ) {
         if depth >= MAX_CURVE_NESTING {
             self.losses.push(IdxLossCode::WorkCapped.note(format!(
@@ -710,7 +986,14 @@ impl<'a> LowerState<'a> {
                     return;
                 }
                 if let Some(curve) = self.parsed.curves.get(id) {
-                    self.collect_curve(curve, depth, visited, contours, loose_segments);
+                    self.collect_curve(
+                        curve,
+                        depth,
+                        visited,
+                        contours,
+                        loose_segments,
+                        extra_wires,
+                    );
                 } else {
                     self.losses
                         .push(IdxLossCode::UnresolvedReference.note(format!(
@@ -720,7 +1003,7 @@ impl<'a> LowerState<'a> {
                 visited.remove(id);
             }
             CurveRef::Inline(curve) => {
-                self.collect_curve(curve, depth, visited, contours, loose_segments);
+                self.collect_curve(curve, depth, visited, contours, loose_segments, extra_wires);
             }
         }
     }
@@ -732,6 +1015,7 @@ impl<'a> LowerState<'a> {
         visited: &mut BTreeSet<String>,
         contours: &mut Vec<Contour2d>,
         loose_segments: &mut Vec<Seg2d>,
+        extra_wires: &mut Vec<ExtraWireCurve>,
     ) {
         match curve {
             EdmdCurve::PolyLine {
@@ -847,7 +1131,7 @@ impl<'a> LowerState<'a> {
                 let p1 = self.resolve_point(&points[0]);
                 let p2 = self.resolve_point(&points[1]);
                 let p3 = self.resolve_point(&points[2]);
-                match (p1, p2, p3).and_then_circle() {
+                match three_point_circle(p1, p2, p3) {
                     Some((center, radius)) => {
                         contours.push(Contour2d::FullCircle { center, radius });
                     }
@@ -886,6 +1170,132 @@ impl<'a> LowerState<'a> {
                     }
                 }
             }
+            EdmdCurve::Ellipse {
+                id,
+                center,
+                major_axis,
+                major_radius_mm,
+                minor_radius_mm,
+                rotation_deg,
+            } => {
+                let center_pt = center.as_ref().and_then(|pref| self.resolve_point(pref));
+                let r1 = major_radius_mm.filter(|r| r.is_finite() && *r > MIN_CURVE_LENGTH_MM);
+                let r2 = minor_radius_mm.filter(|r| r.is_finite() && *r > MIN_CURVE_LENGTH_MM);
+                let (Some(center_pt), Some(r1), Some(r2)) = (center_pt, r1, r2) else {
+                    self.losses
+                        .push(IdxLossCode::DegenerateGeometry.note(format!(
+                            "ellipse `{}` is missing a valid center or positive semi-axes",
+                            id.as_deref().unwrap_or("unnamed")
+                        )));
+                    return;
+                };
+                let base_dir = if let Some(ax) = major_axis {
+                    let len = ax.x.hypot(ax.y);
+                    if len.is_finite() && len > MIN_CURVE_LENGTH_MM {
+                        Point2Mm {
+                            x: ax.x / len,
+                            y: ax.y / len,
+                        }
+                    } else {
+                        Point2Mm { x: 1.0, y: 0.0 }
+                    }
+                } else if let Some(deg) = rotation_deg {
+                    let (s, c) = deg.to_radians().sin_cos();
+                    Point2Mm { x: c, y: s }
+                } else {
+                    Point2Mm { x: 1.0, y: 0.0 }
+                };
+                let (major_radius, minor_radius, major_dir) = if r2 > r1 {
+                    (
+                        r2,
+                        r1,
+                        Point2Mm {
+                            x: -base_dir.y,
+                            y: base_dir.x,
+                        },
+                    )
+                } else {
+                    (r1, r2, base_dir)
+                };
+                extra_wires.push(ExtraWireCurve::Ellipse {
+                    center: center_pt,
+                    major_dir,
+                    major_radius,
+                    minor_radius,
+                });
+            }
+            EdmdCurve::BSplineCurve {
+                id,
+                degree,
+                control_points,
+                knots,
+                weights,
+                periodic,
+            } => {
+                let mut pts = Vec::with_capacity(control_points.len());
+                for pref in control_points {
+                    if let Some(p) = self.resolve_point(pref) {
+                        pts.push(Point3::new(p.x, p.y, 0.0));
+                    }
+                }
+                let Some(deg) = *degree else {
+                    self.losses
+                        .push(IdxLossCode::DegenerateGeometry.note(format!(
+                            "B-spline `{}` is missing a valid degree",
+                            id.as_deref().unwrap_or("unnamed")
+                        )));
+                    return;
+                };
+                let deg_usize = match usize::try_from(deg) {
+                    Ok(d) if pts.len() > d => d,
+                    _ => {
+                        self.losses
+                            .push(IdxLossCode::DegenerateGeometry.note(format!(
+                                "B-spline `{}` has too few control points for degree {deg}",
+                                id.as_deref().unwrap_or("unnamed")
+                            )));
+                        return;
+                    }
+                };
+                let needed_knots = pts
+                    .len()
+                    .checked_add(deg_usize)
+                    .and_then(|v| v.checked_add(1));
+                let knot_vec = if let Some(expected) = needed_knots {
+                    if knots.len() == expected {
+                        knots.clone()
+                    } else if knots.is_empty() {
+                        synthesize_clamped_knots(pts.len(), deg_usize)
+                    } else {
+                        self.losses
+                            .push(IdxLossCode::DegenerateGeometry.note(format!(
+                                "B-spline `{}` knot count {} does not match expected {expected}",
+                                id.as_deref().unwrap_or("unnamed"),
+                                knots.len()
+                            )));
+                        return;
+                    }
+                } else {
+                    return;
+                };
+                let opt_weights = if weights.len() == pts.len()
+                    && weights.iter().all(|w| w.is_finite() && *w > 0.0)
+                {
+                    Some(weights.clone())
+                } else {
+                    None
+                };
+                match NurbsCurve::from_lanes(deg, knot_vec, pts, opt_weights, *periodic) {
+                    Ok(nurbs) => extra_wires.push(ExtraWireCurve::Nurbs(nurbs)),
+                    Err(err) => {
+                        self.losses
+                            .push(IdxLossCode::DegenerateGeometry.note(format!(
+                                "B-spline `{}` rejected: {err}",
+                                id.as_deref().unwrap_or("unnamed")
+                            )));
+                    }
+                }
+            }
             EdmdCurve::CompositeCurve { curves, .. } => {
                 let Some(next_depth) = depth.checked_add(1) else {
                     self.losses.push(IdxLossCode::WorkCapped.note(format!(
@@ -894,7 +1304,14 @@ impl<'a> LowerState<'a> {
                     return;
                 };
                 for child in curves {
-                    self.collect_curve_ref(child, next_depth, visited, contours, loose_segments);
+                    self.collect_curve_ref(
+                        child,
+                        next_depth,
+                        visited,
+                        contours,
+                        loose_segments,
+                        extra_wires,
+                    );
                 }
             }
             EdmdCurve::Unsupported { id, kind } => {
@@ -914,309 +1331,30 @@ impl<'a> LowerState<'a> {
         }
     }
 
-    fn build_cylinder_solid(
+    fn build_solid_via_builder(
         &mut self,
-        center: Point2Mm,
-        radius: f64,
+        outer: &ClosedLoop2d,
+        holes: &[ClosedLoop2d],
         z_min: f64,
         z_max: f64,
         name: Option<String>,
     ) -> Option<BodyId> {
-        let bot_circle = CircleCurve::try_new(
-            Point3::new(center.x, center.y, z_min),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            radius,
-        )
-        .ok()?;
-        let top_circle = CircleCurve::try_new(
-            Point3::new(center.x, center.y, z_max),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            radius,
-        )
-        .ok()?;
-        let bot_plane = PlaneSurface::try_new(
-            Point3::new(center.x, center.y, z_min),
-            Vector3::new(0.0, 0.0, -1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .ok()?;
-        let top_plane = PlaneSurface::try_new(
-            Point3::new(center.x, center.y, z_max),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .ok()?;
-        let cyl_surface = CylinderSurface::try_new(
-            Point3::new(center.x, center.y, z_min),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            radius,
-        )
-        .ok()?;
-
-        let body_id = self.next_body_id()?;
-        let region_id = self.next_region_id()?;
-        let shell_id = self.next_shell_id()?;
-
-        let bot_curve_id = self.push_curve(SolvedCurveGeometry::Circle(bot_circle))?;
-        let top_curve_id = self.push_curve(SolvedCurveGeometry::Circle(top_circle))?;
-        let bot_edge_id = self.push_closed_edge(bot_curve_id)?;
-        let top_edge_id = self.push_closed_edge(top_curve_id)?;
-
-        // Bottom cap face
-        let bot_surf_id = self.push_surface(SolvedSurfaceGeometry::Plane(bot_plane))?;
-        let bot_face_id = self.next_face_id()?;
-        let bot_loop_id = self.next_loop_id()?;
-        let bot_coedge_id =
-            self.push_coedge(bot_loop_id.clone(), bot_edge_id.clone(), Sense::Reversed)?;
-        self.push_loop(
-            bot_loop_id.clone(),
-            bot_face_id.clone(),
-            vec![bot_coedge_id],
-        )?;
-        self.ir.geometry.faces.push(Face::new(
-            bot_face_id,
-            shell_id.clone(),
-            bot_surf_id,
-            Sense::Forward,
-            FaceLoops::unspecified(vec![bot_loop_id]),
-        ));
-
-        // Top cap face
-        let top_surf_id = self.push_surface(SolvedSurfaceGeometry::Plane(top_plane))?;
-        let top_face_id = self.next_face_id()?;
-        let top_loop_id = self.next_loop_id()?;
-        let top_coedge_id =
-            self.push_coedge(top_loop_id.clone(), top_edge_id.clone(), Sense::Forward)?;
-        self.push_loop(
-            top_loop_id.clone(),
-            top_face_id.clone(),
-            vec![top_coedge_id],
-        )?;
-        self.ir.geometry.faces.push(Face::new(
-            top_face_id,
-            shell_id.clone(),
-            top_surf_id,
-            Sense::Forward,
-            FaceLoops::unspecified(vec![top_loop_id]),
-        ));
-
-        // Cylindrical side face bounded by bottom and top closed circle edges
-        let cyl_surf_id = self.push_surface(SolvedSurfaceGeometry::Cylinder(cyl_surface))?;
-        let cyl_face_id = self.next_face_id()?;
-        let cyl_bot_loop_id = self.next_loop_id()?;
-        let cyl_bot_coedge_id =
-            self.push_coedge(cyl_bot_loop_id.clone(), bot_edge_id, Sense::Forward)?;
-        self.push_loop(
-            cyl_bot_loop_id.clone(),
-            cyl_face_id.clone(),
-            vec![cyl_bot_coedge_id],
-        )?;
-        let cyl_top_loop_id = self.next_loop_id()?;
-        let cyl_top_coedge_id =
-            self.push_coedge(cyl_top_loop_id.clone(), top_edge_id, Sense::Reversed)?;
-        self.push_loop(
-            cyl_top_loop_id.clone(),
-            cyl_face_id.clone(),
-            vec![cyl_top_coedge_id],
-        )?;
-        self.ir.geometry.faces.push(Face::new(
-            cyl_face_id,
-            shell_id.clone(),
-            cyl_surf_id,
-            Sense::Forward,
-            FaceLoops::unspecified(vec![cyl_bot_loop_id, cyl_top_loop_id]),
-        ));
-
-        self.ir
-            .geometry
-            .shells
-            .push(Shell::new(shell_id.clone(), region_id.clone()));
-        self.ir
-            .geometry
-            .regions
-            .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
-        self.ir.geometry.bodies.push(Body {
-            name,
-            ..Body::new(body_id.clone(), BodyKind::Solid)
-        });
-        self.summary.solid_bodies = self
-            .summary
-            .solid_bodies
-            .checked_add(1)
-            .unwrap_or(self.summary.solid_bodies);
-        Some(body_id)
-    }
-
-    fn build_prism_solid(
-        &mut self,
-        raw_segs: &[Seg2d],
-        z_min: f64,
-        z_max: f64,
-        name: Option<String>,
-    ) -> Option<BodyId> {
-        if raw_segs.len() < 2 {
-            self.losses
-                .push(IdxLossCode::DegenerateGeometry.note(
-                    "closed contour has fewer than 2 segments and cannot form a solid prism",
-                ));
-            return None;
-        }
-        let area = signed_loop_area(raw_segs);
-        if !area.is_finite() || area.abs() <= MIN_LOOP_AREA_MM2 {
-            self.losses
-                .push(IdxLossCode::DegenerateGeometry.note(
-                    "closed contour has near-zero signed area and cannot form a solid prism",
-                ));
-            return None;
-        }
-        let segs: Vec<Seg2d> = if area < 0.0 {
-            raw_segs.iter().rev().map(|s| s.reversed()).collect()
-        } else {
-            raw_segs.to_vec()
+        let mut builder = SolidBuilder {
+            ir: self.ir,
+            point_seq: &mut self.point_seq,
+            vertex_seq: &mut self.vertex_seq,
+            curve_seq: &mut self.curve_seq,
+            pcurve_seq: &mut self.pcurve_seq,
+            edge_seq: &mut self.edge_seq,
+            surface_seq: &mut self.surface_seq,
+            coedge_seq: &mut self.coedge_seq,
+            loop_seq: &mut self.loop_seq,
+            face_seq: &mut self.face_seq,
+            shell_seq: &mut self.shell_seq,
+            region_seq: &mut self.region_seq,
+            body_seq: &mut self.body_seq,
         };
-
-        let n = segs.len();
-        let height = z_max - z_min;
-
-        // Pre-validate all curve and surface carriers before mutating IR arenas.
-        let mut bot_curves = Vec::with_capacity(n);
-        let mut top_curves = Vec::with_capacity(n);
-        let mut vert_curves = Vec::with_capacity(n);
-        let mut side_surfaces = Vec::with_capacity(n);
-        for seg in &segs {
-            let p0 = seg.start();
-            let v_line =
-                LineCurve::try_new(Point3::new(p0.x, p0.y, z_min), Vector3::new(0.0, 0.0, 1.0))
-                    .ok()?;
-            vert_curves.push((v_line, [0.0, height]));
-
-            let (bot_c, top_c, side_s) = build_segment_carriers(*seg, z_min, z_max)?;
-            bot_curves.push(bot_c);
-            top_curves.push(top_c);
-            side_surfaces.push(side_s);
-        }
-        let first_pt = segs[0].start();
-        let bot_plane = PlaneSurface::try_new(
-            Point3::new(first_pt.x, first_pt.y, z_min),
-            Vector3::new(0.0, 0.0, -1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .ok()?;
-        let top_plane = PlaneSurface::try_new(
-            Point3::new(first_pt.x, first_pt.y, z_max),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .ok()?;
-
-        let body_id = self.next_body_id()?;
-        let region_id = self.next_region_id()?;
-        let shell_id = self.next_shell_id()?;
-
-        let mut bot_verts = Vec::with_capacity(n);
-        let mut top_verts = Vec::with_capacity(n);
-        for seg in &segs {
-            let p = seg.start();
-            bot_verts.push(self.push_vertex(Point3::new(p.x, p.y, z_min))?);
-            top_verts.push(self.push_vertex(Point3::new(p.x, p.y, z_max))?);
-        }
-
-        let mut vert_edges = Vec::with_capacity(n);
-        for (i, (line, range)) in vert_curves.into_iter().enumerate() {
-            let cid = self.push_curve(SolvedCurveGeometry::Line(line))?;
-            let eid =
-                self.push_bounded_edge(cid, range, bot_verts[i].clone(), top_verts[i].clone())?;
-            vert_edges.push(eid);
-        }
-
-        let mut bot_edges = Vec::with_capacity(n);
-        let mut top_edges = Vec::with_capacity(n);
-        for (i, ((bc, br), (tc, tr))) in bot_curves.into_iter().zip(top_curves).enumerate() {
-            let next = i.checked_add(1)?.checked_rem(n)?;
-            let bcid = self.push_curve(bc)?;
-            let beid =
-                self.push_bounded_edge(bcid, br, bot_verts[i].clone(), bot_verts[next].clone())?;
-            bot_edges.push(beid);
-
-            let tcid = self.push_curve(tc)?;
-            let teid =
-                self.push_bounded_edge(tcid, tr, top_verts[i].clone(), top_verts[next].clone())?;
-            top_edges.push(teid);
-        }
-
-        // Side faces
-        for (i, (surf_geom, face_sense)) in side_surfaces.into_iter().enumerate() {
-            let next = i.checked_add(1)?.checked_rem(n)?;
-            let sid = self.push_surface(surf_geom)?;
-            let fid = self.next_face_id()?;
-            let lid = self.next_loop_id()?;
-            let c0 = self.push_coedge(lid.clone(), bot_edges[i].clone(), Sense::Forward)?;
-            let c1 = self.push_coedge(lid.clone(), vert_edges[next].clone(), Sense::Forward)?;
-            let c2 = self.push_coedge(lid.clone(), top_edges[i].clone(), Sense::Reversed)?;
-            let c3 = self.push_coedge(lid.clone(), vert_edges[i].clone(), Sense::Reversed)?;
-            self.push_loop(lid.clone(), fid.clone(), vec![c0, c1, c2, c3])?;
-            self.ir.geometry.faces.push(Face::new(
-                fid,
-                shell_id.clone(),
-                sid,
-                face_sense,
-                FaceLoops::unspecified(vec![lid]),
-            ));
-        }
-
-        // Bottom cap face (normal -Z; traverses bottom edges in reverse order)
-        let bot_sid = self.push_surface(SolvedSurfaceGeometry::Plane(bot_plane))?;
-        let bot_fid = self.next_face_id()?;
-        let bot_lid = self.next_loop_id()?;
-        let mut bot_coedges = Vec::with_capacity(n);
-        for edge_id in bot_edges.iter().rev() {
-            bot_coedges.push(self.push_coedge(
-                bot_lid.clone(),
-                edge_id.clone(),
-                Sense::Reversed,
-            )?);
-        }
-        self.push_loop(bot_lid.clone(), bot_fid.clone(), bot_coedges)?;
-        self.ir.geometry.faces.push(Face::new(
-            bot_fid,
-            shell_id.clone(),
-            bot_sid,
-            Sense::Forward,
-            FaceLoops::unspecified(vec![bot_lid]),
-        ));
-
-        // Top cap face (normal +Z; traverses top edges in forward order)
-        let top_sid = self.push_surface(SolvedSurfaceGeometry::Plane(top_plane))?;
-        let top_fid = self.next_face_id()?;
-        let top_lid = self.next_loop_id()?;
-        let mut top_coedges = Vec::with_capacity(n);
-        for edge_id in &top_edges {
-            top_coedges.push(self.push_coedge(top_lid.clone(), edge_id.clone(), Sense::Forward)?);
-        }
-        self.push_loop(top_lid.clone(), top_fid.clone(), top_coedges)?;
-        self.ir.geometry.faces.push(Face::new(
-            top_fid,
-            shell_id.clone(),
-            top_sid,
-            Sense::Forward,
-            FaceLoops::unspecified(vec![top_lid]),
-        ));
-
-        self.ir
-            .geometry
-            .shells
-            .push(Shell::new(shell_id.clone(), region_id.clone()));
-        self.ir
-            .geometry
-            .regions
-            .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
-        self.ir.geometry.bodies.push(Body {
-            name,
-            ..Body::new(body_id.clone(), BodyKind::Solid)
-        });
+        let body_id = builder.build_extruded_solid(outer, holes, z_min, z_max, name)?;
         self.summary.solid_bodies = self
             .summary
             .solid_bodies
@@ -1239,11 +1377,77 @@ impl<'a> LowerState<'a> {
             radius,
         )
         .ok()?;
+        self.build_closed_curve_wire(SolvedCurveGeometry::Circle(circle), name)
+    }
+
+    fn build_ellipse_wire(
+        &mut self,
+        center: Point2Mm,
+        major_dir: Point2Mm,
+        major_radius: f64,
+        minor_radius: f64,
+        z: f64,
+        name: Option<String>,
+    ) -> Option<BodyId> {
+        let ellipse = EllipseCurve::try_new(
+            Point3::new(center.x, center.y, z),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(major_dir.x, major_dir.y, 0.0),
+            major_radius,
+            minor_radius,
+        )
+        .ok()?;
+        self.build_closed_curve_wire(SolvedCurveGeometry::Ellipse(ellipse), name)
+    }
+
+    fn eval_nurbs_endpoint(&mut self, nurbs: &NurbsCurve, t: f64) -> Option<Point3> {
+        let eval = nurbs_curve_point_at(EvaluationAdmission::Standard, nurbs, t);
+        match finite_or_refusal(eval) {
+            Ok(Some(pt)) => Some(pt.get()),
+            Ok(None) => None,
+            Err(limit) => {
+                self.losses.push(IdxLossCode::WorkCapped.note(format!(
+                    "B-spline evaluation hit resource limit ({})",
+                    limit.operation
+                )));
+                None
+            }
+        }
+    }
+
+    fn build_nurbs_wire(&mut self, nurbs: NurbsCurve, name: Option<String>) -> Option<BodyId> {
+        let [t0, t1] = nurbs_curve_parameter_domain(&nurbs)?.endpoints();
+        let (p0, p1) = (
+            self.eval_nurbs_endpoint(&nurbs, t0)?,
+            self.eval_nurbs_endpoint(&nurbs, t1)?,
+        );
+        let gap = (p0.x - p1.x).hypot(p0.y - p1.y).hypot(p0.z - p1.z);
+        let is_closed = nurbs.periodic() || gap <= self.ir.tolerances.linear.get();
+        let cid = self.push_curve(SolvedCurveGeometry::Nurbs(nurbs))?;
+        let eid = if is_closed {
+            self.push_closed_edge(cid)?
+        } else {
+            let v0 = self.push_vertex(p0)?;
+            let v1 = self.push_vertex(p1)?;
+            self.push_bounded_edge(cid, [t0, t1], v0, v1)?
+        };
+        self.finish_wire_edge(eid, name)
+    }
+
+    fn build_closed_curve_wire(
+        &mut self,
+        geom: SolvedCurveGeometry,
+        name: Option<String>,
+    ) -> Option<BodyId> {
+        let cid = self.push_curve(geom)?;
+        let eid = self.push_closed_edge(cid)?;
+        self.finish_wire_edge(eid, name)
+    }
+
+    fn finish_wire_edge(&mut self, eid: EdgeId, name: Option<String>) -> Option<BodyId> {
         let body_id = self.next_body_id()?;
         let region_id = self.next_region_id()?;
         let shell_id = self.next_shell_id()?;
-        let cid = self.push_curve(SolvedCurveGeometry::Circle(circle))?;
-        let eid = self.push_closed_edge(cid)?;
         self.ir.geometry.shells.push(Shell::with_members(
             shell_id.clone(),
             region_id.clone(),
@@ -1387,21 +1591,98 @@ impl<'a> LowerState<'a> {
                 );
             }
         }
-        for (k, v) in &item.properties {
+        if stackup::is_layer_stackup(item.geometry_type.as_deref()) {
+            self.summary.stackup_items = self
+                .summary
+                .stackup_items
+                .checked_add(1)
+                .unwrap_or(self.summary.stackup_items);
+            let meta = stackup::extract_item_stackup_meta(item);
+            self.record_stackup_attributes(
+                AttributeTarget::ProductDefinition(def_id.clone()),
+                &meta,
+            );
+        }
+        if stackup::is_bend_area(item.geometry_type.as_deref()) {
+            self.summary.bend_area_items = self
+                .summary
+                .bend_area_items
+                .checked_add(1)
+                .unwrap_or(self.summary.bend_area_items);
+            let meta = stackup::extract_bend_meta(&item.properties);
+            self.record_bend_attributes(AttributeTarget::ProductDefinition(def_id.clone()), &meta);
+        }
+        for prop in &item.properties {
             self.push_string_attr(
                 AttributeTarget::ProductDefinition(def_id.clone()),
-                &format!("idx.property.{k}"),
-                v.clone(),
+                &format!("idx.property.{}", prop.key),
+                prop.value.clone(),
             );
         }
     }
 
+    fn record_stackup_attributes(
+        &mut self,
+        target: AttributeTarget,
+        meta: &stackup::StackupLayerMeta,
+    ) {
+        if let Some(ref v) = meta.layer_name {
+            self.push_string_attr(target.clone(), "idx.stackup.layer_name", v.clone());
+        }
+        if let Some(ref v) = meta.layer_type {
+            self.push_string_attr(target.clone(), "idx.stackup.layer_type", v.clone());
+        }
+        if let Some(ref v) = meta.layer_order {
+            self.push_string_attr(target.clone(), "idx.stackup.layer_order", v.clone());
+        }
+        if let Some(ref v) = meta.material {
+            self.push_string_attr(target.clone(), "idx.stackup.material", v.clone());
+        }
+        if let Some(v) = meta.dielectric_thickness_mm {
+            self.push_float_attr(target.clone(), "idx.stackup.dielectric_thickness_mm", v);
+        }
+        if let Some(v) = meta.copper_thickness_mm {
+            self.push_float_attr(target.clone(), "idx.stackup.copper_thickness_mm", v);
+        }
+        if let Some(v) = meta.total_thickness_mm {
+            self.push_float_attr(target.clone(), "idx.stackup.thickness_mm", v);
+        }
+        if let Some(ref v) = meta.copper_weight {
+            self.push_string_attr(target, "idx.stackup.copper_weight", v.clone());
+        }
+    }
+
+    fn record_bend_attributes(&mut self, target: AttributeTarget, meta: &stackup::BendAreaMeta) {
+        if let Some(v) = meta.bend_radius_mm {
+            self.push_float_attr(target.clone(), "idx.bend.radius_mm", v);
+        }
+        if let Some(v) = meta.bend_angle_deg {
+            self.push_float_attr(target.clone(), "idx.bend.angle_deg", v);
+        }
+        if let Some(ref v) = meta.bend_inner_side {
+            self.push_string_attr(target.clone(), "idx.bend.inner_side", v.clone());
+        }
+        if let Some(ref v) = meta.bend_outer_side {
+            self.push_string_attr(target.clone(), "idx.bend.outer_side", v.clone());
+        }
+        if let Some(ref v) = meta.bend_side {
+            self.push_string_attr(target.clone(), "idx.bend.side", v.clone());
+        }
+        if let Some(v) = meta.neutral_factor {
+            self.push_float_attr(target, "idx.bend.neutral_factor", v);
+        }
+    }
+
+    fn record_bend_body_attributes(&mut self, body_id: &BodyId, meta: &stackup::BendAreaMeta) {
+        self.record_bend_attributes(AttributeTarget::Body(body_id.clone()), meta);
+    }
+
     fn record_instance_attributes(&mut self, occ_id: &OccurrenceId, inst: &EdmdItemInstance) {
-        for (k, v) in &inst.properties {
+        for prop in &inst.properties {
             self.push_string_attr(
                 AttributeTarget::Occurrence(occ_id.clone()),
-                &format!("idx.property.{k}"),
-                v.clone(),
+                &format!("idx.property.{}", prop.key),
+                prop.value.clone(),
             );
         }
     }
@@ -1463,15 +1744,6 @@ impl<'a> LowerState<'a> {
         Some(cid)
     }
 
-    fn push_surface(&mut self, geom: SolvedSurfaceGeometry) -> Option<SurfaceId> {
-        let sid = self.next_surface_id()?;
-        self.ir
-            .geometry
-            .surfaces
-            .push(Surface::new(sid.clone(), SurfaceGeometry::Solved(geom)));
-        Some(sid)
-    }
-
     fn push_bounded_edge(
         &mut self,
         curve: CurveId,
@@ -1495,33 +1767,6 @@ impl<'a> LowerState<'a> {
         Some(eid)
     }
 
-    fn push_coedge(&mut self, loop_id: LoopId, edge_id: EdgeId, sense: Sense) -> Option<CoedgeId> {
-        let cid = self.next_coedge_id()?;
-        self.ir.geometry.coedges.push(Coedge::new(
-            cid.clone(),
-            loop_id,
-            edge_id,
-            cid.clone(),
-            sense,
-        ));
-        Some(cid)
-    }
-
-    fn push_loop(
-        &mut self,
-        loop_id: LoopId,
-        face_id: FaceId,
-        coedges: Vec<CoedgeId>,
-    ) -> Option<()> {
-        let ring = LoopRing::new(coedges, Vec::new()).ok()?;
-        self.ir.geometry.loops.push(Loop {
-            id: loop_id,
-            face: face_id,
-            boundary: LoopBoundary::Ring(ring),
-        });
-        Some(())
-    }
-
     fn next_point_id(&mut self) -> Option<PointId> {
         let id = PointId::mint(format!("idx:geometry:point#p{}", self.point_seq)).ok()?;
         self.point_seq = self.point_seq.checked_add(1)?;
@@ -1543,30 +1788,6 @@ impl<'a> LowerState<'a> {
     fn next_edge_id(&mut self) -> Option<EdgeId> {
         let id = EdgeId::mint(format!("idx:geometry:edge#e{}", self.edge_seq)).ok()?;
         self.edge_seq = self.edge_seq.checked_add(1)?;
-        Some(id)
-    }
-
-    fn next_surface_id(&mut self) -> Option<SurfaceId> {
-        let id = SurfaceId::mint(format!("idx:geometry:surface#s{}", self.surface_seq)).ok()?;
-        self.surface_seq = self.surface_seq.checked_add(1)?;
-        Some(id)
-    }
-
-    fn next_coedge_id(&mut self) -> Option<CoedgeId> {
-        let id = CoedgeId::mint(format!("idx:geometry:coedge#ce{}", self.coedge_seq)).ok()?;
-        self.coedge_seq = self.coedge_seq.checked_add(1)?;
-        Some(id)
-    }
-
-    fn next_loop_id(&mut self) -> Option<LoopId> {
-        let id = LoopId::mint(format!("idx:geometry:loop#l{}", self.loop_seq)).ok()?;
-        self.loop_seq = self.loop_seq.checked_add(1)?;
-        Some(id)
-    }
-
-    fn next_face_id(&mut self) -> Option<FaceId> {
-        let id = FaceId::mint(format!("idx:geometry:face#f{}", self.face_seq)).ok()?;
-        self.face_seq = self.face_seq.checked_add(1)?;
         Some(id)
     }
 
@@ -1599,261 +1820,6 @@ impl<'a> LowerState<'a> {
         self.attr_seq = self.attr_seq.checked_add(1)?;
         Some(id)
     }
-}
-
-enum ResolvedArc {
-    Segment(Seg2d),
-    FullCircle { center: Point2Mm, radius: f64 },
-}
-
-fn resolve_arc(
-    start: Option<Point2Mm>,
-    end: Option<Point2Mm>,
-    explicit_center: Option<Point2Mm>,
-    radius_mm: Option<f64>,
-    ccw: bool,
-) -> Option<ResolvedArc> {
-    let start = start?;
-    let end = end?;
-    if let Some(center) = explicit_center {
-        let r1 = dist_2d(start, center);
-        let r2 = dist_2d(end, center);
-        if !r1.is_finite()
-            || !r2.is_finite()
-            || r1 <= MIN_CURVE_LENGTH_MM
-            || r2 <= MIN_CURVE_LENGTH_MM
-        {
-            return None;
-        }
-        if (r1 - r2).abs() > ARC_RADIUS_FIT_REL_TOL * r1.max(1.0) {
-            return None;
-        }
-        let radius = 0.5 * (r1 + r2);
-        let a1 = (start.y - center.y).atan2(start.x - center.x);
-        let a2 = (end.y - center.y).atan2(end.x - center.x);
-        let sweep = if ccw {
-            f64::rem_euclid(a2 - a1, TAU)
-        } else {
-            f64::rem_euclid(a1 - a2, TAU)
-        };
-        if sweep <= MIN_CURVE_LENGTH_MM || (TAU - sweep).abs() <= MIN_CURVE_LENGTH_MM {
-            return Some(ResolvedArc::FullCircle { center, radius });
-        }
-        return Some(ResolvedArc::Segment(Seg2d::Arc {
-            center,
-            radius,
-            start,
-            end,
-            ccw,
-            sweep,
-        }));
-    }
-
-    let raw_radius = radius_mm?;
-    let r_abs = raw_radius.abs();
-    if !r_abs.is_finite() || r_abs <= MIN_CURVE_LENGTH_MM {
-        return None;
-    }
-    let dx = end.x - start.x;
-    let dy = end.y - start.y;
-    let chord = dx.hypot(dy);
-    if !chord.is_finite() || chord <= MIN_CURVE_LENGTH_MM {
-        return None;
-    }
-    let half = 0.5 * chord;
-    if half > r_abs * (1.0 + ARC_RADIUS_FIT_REL_TOL) {
-        return None;
-    }
-    let h = (r_abs * r_abs - half * half).max(0.0).sqrt();
-    let nx = -dy / chord;
-    let ny = dx / chord;
-    let major = raw_radius < 0.0;
-    let side = if ccw ^ major { 1.0 } else { -1.0 };
-    let center = Point2Mm {
-        x: 0.5 * (start.x + end.x) + side * h * nx,
-        y: 0.5 * (start.y + end.y) + side * h * ny,
-    };
-    let a1 = (start.y - center.y).atan2(start.x - center.x);
-    let a2 = (end.y - center.y).atan2(end.x - center.x);
-    let sweep = if ccw {
-        f64::rem_euclid(a2 - a1, TAU)
-    } else {
-        f64::rem_euclid(a1 - a2, TAU)
-    };
-    if !sweep.is_finite() || sweep <= MIN_CURVE_LENGTH_MM {
-        return None;
-    }
-    Some(ResolvedArc::Segment(Seg2d::Arc {
-        center,
-        radius: r_abs,
-        start,
-        end,
-        ccw,
-        sweep,
-    }))
-}
-
-trait ThreePointCircle {
-    fn and_then_circle(self) -> Option<(Point2Mm, f64)>;
-}
-
-impl ThreePointCircle for (Option<Point2Mm>, Option<Point2Mm>, Option<Point2Mm>) {
-    fn and_then_circle(self) -> Option<(Point2Mm, f64)> {
-        let (Some(p1), Some(p2), Some(p3)) = self else {
-            return None;
-        };
-        let ax = p2.x - p1.x;
-        let ay = p2.y - p1.y;
-        let bx = p3.x - p1.x;
-        let by = p3.y - p1.y;
-        let denom = 2.0 * (ax * by - ay * bx);
-        if !denom.is_finite() || denom.abs() <= CIRCLE_3PT_MIN_AREA {
-            return None;
-        }
-        let a2 = ax * ax + ay * ay;
-        let b2 = bx * bx + by * by;
-        let ux = (by * a2 - ay * b2) / denom;
-        let uy = (ax * b2 - bx * a2) / denom;
-        let radius = ux.hypot(uy);
-        let cx = p1.x + ux;
-        let cy = p1.y + uy;
-        if !(cx.is_finite() && cy.is_finite() && radius.is_finite() && radius > MIN_CURVE_LENGTH_MM)
-        {
-            return None;
-        }
-        Some((Point2Mm { x: cx, y: cy }, radius))
-    }
-}
-
-fn chain_segments_into_contours(mut remaining: Vec<Seg2d>, contours: &mut Vec<Contour2d>) {
-    while !remaining.is_empty() {
-        let mut chain = vec![remaining.remove(0)];
-        while let (Some(tail), Some(head)) = (
-            chain.last().map(|seg| seg.end()),
-            chain.first().map(|seg| seg.start()),
-        ) {
-            if dist_2d(head, tail) <= CONTOUR_CLOSE_TOL_MM {
-                break;
-            }
-            if let Some((idx, flip)) = find_connecting_segment(&remaining, tail) {
-                let seg = remaining.remove(idx);
-                chain.push(if flip { seg.reversed() } else { seg });
-                continue;
-            }
-            if let Some((idx, flip)) = find_connecting_segment_to_head(&remaining, head) {
-                let seg = remaining.remove(idx);
-                chain.insert(0, if flip { seg.reversed() } else { seg });
-                continue;
-            }
-            break;
-        }
-        if let (Some(head), Some(tail)) = (
-            chain.first().map(|seg| seg.start()),
-            chain.last().map(|seg| seg.end()),
-        ) {
-            if dist_2d(head, tail) <= CONTOUR_CLOSE_TOL_MM {
-                contours.push(Contour2d::ClosedChain(chain));
-            } else {
-                contours.push(Contour2d::OpenChain(chain));
-            }
-        }
-    }
-}
-
-fn find_connecting_segment(segs: &[Seg2d], target: Point2Mm) -> Option<(usize, bool)> {
-    for (idx, seg) in segs.iter().enumerate() {
-        if dist_2d(seg.start(), target) <= CONTOUR_CLOSE_TOL_MM {
-            return Some((idx, false));
-        }
-        if dist_2d(seg.end(), target) <= CONTOUR_CLOSE_TOL_MM {
-            return Some((idx, true));
-        }
-    }
-    None
-}
-
-fn find_connecting_segment_to_head(segs: &[Seg2d], head: Point2Mm) -> Option<(usize, bool)> {
-    for (idx, seg) in segs.iter().enumerate() {
-        if dist_2d(seg.end(), head) <= CONTOUR_CLOSE_TOL_MM {
-            return Some((idx, false));
-        }
-        if dist_2d(seg.start(), head) <= CONTOUR_CLOSE_TOL_MM {
-            return Some((idx, true));
-        }
-    }
-    None
-}
-
-fn signed_loop_area(segs: &[Seg2d]) -> f64 {
-    let mut sum = 0.0;
-    for seg in segs {
-        let p0 = seg.start();
-        let p1 = seg.end();
-        sum += 0.5 * (p0.x * p1.y - p1.x * p0.y);
-        if let Seg2d::Arc {
-            radius, ccw, sweep, ..
-        } = *seg
-        {
-            // Signed circular segment area between chord and arc.
-            let seg_area = 0.5 * radius * radius * (sweep - sweep.sin());
-            if ccw {
-                sum += seg_area;
-            } else {
-                sum -= seg_area;
-            }
-        }
-    }
-    sum
-}
-
-type SegmentCarriers = (
-    (SolvedCurveGeometry, [f64; 2]),
-    (SolvedCurveGeometry, [f64; 2]),
-    (SolvedSurfaceGeometry, Sense),
-);
-
-fn build_segment_carriers(seg: Seg2d, z_min: f64, z_max: f64) -> Option<SegmentCarriers> {
-    let bot_c = build_2d_curve_at_z(seg, z_min)?;
-    let top_c = build_2d_curve_at_z(seg, z_max)?;
-    let side_s = match seg {
-        Seg2d::Line { start, end } => {
-            let dx = end.x - start.x;
-            let dy = end.y - start.y;
-            let len = dx.hypot(dy);
-            if !len.is_finite() || len <= MIN_CURVE_LENGTH_MM {
-                return None;
-            }
-            let u_axis = Vector3::new(dx / len, dy / len, 0.0);
-            let normal = Vector3::new(dy / len, -dx / len, 0.0);
-            let plane =
-                PlaneSurface::try_new(Point3::new(start.x, start.y, z_min), normal, u_axis).ok()?;
-            (SolvedSurfaceGeometry::Plane(plane), Sense::Forward)
-        }
-        Seg2d::Arc {
-            center,
-            radius,
-            start,
-            ccw,
-            ..
-        } => {
-            let rx = start.x - center.x;
-            let ry = start.y - center.y;
-            let rlen = rx.hypot(ry);
-            if !rlen.is_finite() || rlen <= MIN_CURVE_LENGTH_MM {
-                return None;
-            }
-            let cyl = CylinderSurface::try_new(
-                Point3::new(center.x, center.y, z_min),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(rx / rlen, ry / rlen, 0.0),
-                radius,
-            )
-            .ok()?;
-            let sense = if ccw { Sense::Forward } else { Sense::Reversed };
-            (SolvedSurfaceGeometry::Cylinder(cyl), sense)
-        }
-    };
-    Some((bot_c, top_c, side_s))
 }
 
 fn build_2d_curve_at_z(seg: Seg2d, z: f64) -> Option<(SolvedCurveGeometry, [f64; 2])> {
@@ -1903,8 +1869,20 @@ fn build_2d_curve_at_z(seg: Seg2d, z: f64) -> Option<(SolvedCurveGeometry, [f64;
     }
 }
 
-fn dist_2d(a: Point2Mm, b: Point2Mm) -> f64 {
-    (b.x - a.x).hypot(b.y - a.y)
+fn synthesize_clamped_knots(pole_count: usize, degree: usize) -> Vec<f64> {
+    let mut knots = Vec::new();
+    let Some(end_mult) = degree.checked_add(1) else {
+        return knots;
+    };
+    let interior = pole_count.checked_sub(degree).unwrap_or(1);
+    knots.extend(std::iter::repeat_n(0.0, end_mult));
+    let interior_f = cadmpeg_core::convert::f64_from_index(interior).unwrap_or(1.0);
+    for i in 1..interior {
+        let i_f = cadmpeg_core::convert::f64_from_index(i).unwrap_or(0.0);
+        knots.push(i_f / interior_f);
+    }
+    knots.extend(std::iter::repeat_n(1.0, end_mult));
+    knots
 }
 
 fn creates_cycle(adjacency: &BTreeMap<usize, Vec<usize>>, parent: usize, child: usize) -> bool {
@@ -1945,7 +1923,7 @@ fn is_keepout_classification(item_geom: Option<&str>, shape_elem: Option<&str>) 
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_arc, signed_loop_area, ResolvedArc, Seg2d, ThreePointCircle};
+    use crate::cutouts::{resolve_arc, signed_loop_area, three_point_circle, ResolvedArc, Seg2d};
     use crate::xml::Point2Mm;
     use std::f64::consts::FRAC_PI_2;
 
@@ -1954,17 +1932,16 @@ mod tests {
         let p1 = Some(Point2Mm { x: 10.0, y: 0.0 });
         let p2 = Some(Point2Mm { x: 0.0, y: 10.0 });
         let p3 = Some(Point2Mm { x: -10.0, y: 0.0 });
-        let (center, radius) = (p1, p2, p3).and_then_circle().expect("valid circle");
+        let (center, radius) = three_point_circle(p1, p2, p3).expect("valid circle");
         assert!((center.x - 0.0).abs() < 1e-9);
         assert!((center.y - 0.0).abs() < 1e-9);
         assert!((radius - 10.0).abs() < 1e-9);
 
-        let col = (
+        let col = three_point_circle(
             Some(Point2Mm { x: 0.0, y: 0.0 }),
             Some(Point2Mm { x: 5.0, y: 5.0 }),
             Some(Point2Mm { x: 10.0, y: 10.0 }),
-        )
-            .and_then_circle();
+        );
         assert!(col.is_none());
     }
 

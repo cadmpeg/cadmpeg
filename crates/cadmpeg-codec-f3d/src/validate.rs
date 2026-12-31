@@ -63,7 +63,7 @@ use sketches::{
     validate_entity_headers, validate_profile_curve_selection, validate_sketch_geometry_identities,
     validate_sketch_placements, validate_sketch_relation_owners, validate_sketch_relations,
 };
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use xref::validate_xref_placement_sources;
 
 mod assembly;
@@ -570,7 +570,7 @@ fn validate_loaded(
         native.design_face_operands.clone()
     };
     let scope_histories = if compacted_with_source {
-        HashMap::new()
+        crate::design::scope_histories::HistoryDraft::default()
     } else {
         let scope_histories = ctx.documents.scope_histories(native);
         expected_face_operands = ctx.documents.bind(

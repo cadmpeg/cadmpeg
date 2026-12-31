@@ -168,11 +168,13 @@ impl<'a> Graph<'a> {
     }
 
     pub(super) fn points(&self, property: &PropertyRecord) -> Option<Vec<FinitePoint3>> {
-        let [name] = property.side_entries() else {
-            return property.side_entries().is_empty().then(Vec::new);
-        };
-        let entry = self.entries.get(name.as_str()).copied()?;
-        let points = crate::real_list::read(View::over_retained(entry.data())).ok()?;
+        let points = crate::real_list::read_property_list(property, |name| {
+            self.entries
+                .get(name)
+                .copied()
+                .map(|entry| View::over_retained(entry.data()))
+        })
+        .ok()?;
         Some(points.into_iter().map(Into::into).collect())
     }
 }
@@ -195,7 +197,7 @@ pub(super) fn integer(property: &PropertyRecord) -> Option<i64> {
 }
 
 pub(super) fn flag(property: &PropertyRecord) -> Option<bool> {
-    crate::native::parse_bool(value(property)?)
+    crate::native::property_bool_word(value(property)?)
 }
 
 pub(super) fn strings(property: &PropertyRecord) -> Vec<&str> {

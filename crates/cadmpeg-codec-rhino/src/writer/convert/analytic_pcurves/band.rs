@@ -106,7 +106,15 @@ pub(super) fn seam(
     let (Some(from), Some(to)) = (position(index, &vertex_a), position(index, &vertex_b)) else {
         return Ok(None);
     };
-    let tolerance = stated_write_tolerance(None, index.ir());
+    let edge_tol = |coedge: &Coedge| {
+        stated_write_tolerance(
+            index
+                .edges(coedge.edge.as_str(), StandardIndex)
+                .and_then(|edge| edge.tolerance),
+            index.ir(),
+        )
+    };
+    let tolerance = edge_tol(ring_a).max(edge_tol(ring_b));
     let chord = to.vector_from(from);
     let length = chord.norm();
     let direction = Vector3::new(chord.x / length, chord.y / length, chord.z / length);

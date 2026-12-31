@@ -482,6 +482,7 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
                 .arenas_mut()
                 .retain(|_, records| !records.is_empty());
         }
+        document.native.remove_if_empty(token);
     }
     if let Some(losses) = cadmpeg_lower::edits::edits_outside_digest(
         ctx,
