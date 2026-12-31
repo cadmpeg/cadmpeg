@@ -930,4 +930,81 @@ mod tests {
             "unsuppressed copy move must mark bodies untracked"
         );
     }
+
+    #[test]
+    fn a_consumed_combine_tool_no_longer_exists() {
+        use cadmpeg_ir::design::ops::body::Combine;
+        use cadmpeg_ir::design::ops::shared::ToolDisposition;
+        use cadmpeg_ir::design::options::BooleanOp;
+        let first = design::feature_id("Box1");
+        let tool = design::feature_id("Box2");
+        let mut lineage = Lineage {
+            active_bodies: vec!["Body1".into(), "Body2".into()],
+            feature_bodies: [
+                (first.clone(), "Body1".into()),
+                (tool.clone(), "Body2".into()),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let value = Combine {
+            target: Some(design::picked(PickTarget::FeatureResult(first.clone()))),
+            op: Some(BooleanOp::Join),
+            tools_after: Some(ToolDisposition::Consumed),
+            ..Combine::new(design::picked(PickTarget::FeatureResult(tool.clone())))
+        };
+        combine(
+            &mut lineage,
+            &value,
+            3,
+            &design::feature_id("Combine"),
+            "Combine",
+            false,
+        )
+        .unwrap();
+        assert_eq!(lineage.active_bodies, ["Body1"]);
+        assert!(lineage.require_feature(&tool).is_err());
+        assert!(lineage.require_feature(&first).is_ok());
+    }
+
+    #[test]
+    fn a_negative_pattern_extent_is_written_as_the_other_direction() {
+        let ir = design::cube();
+        let seed = design::feature_id("Box");
+        let mut lineage = Lineage {
+            active_bodies: vec!["Body1".into()],
+            feature_bodies: [(seed.clone(), "Body1".into())].into(),
+            ..Default::default()
+        };
+        let value = Pattern::new(
+            PatternSeeds::Bodies {
+                bodies: design::picked(PickTarget::FeatureResult(seed)),
+                join: Some(false),
+            },
+            PatternLayout::Linear(LinearLayout::new(LinearRun {
+                direction: Construction {
+                    inputs: vec![],
+                    after: vec![],
+                    solution: None,
+                    mode: None,
+                    resolved: Some(UnitVector3::X_AXIS),
+                    resolved_in: std::collections::BTreeMap::new(),
+                },
+                run: PatternRun {
+                    spacing: Spacing::Span {
+                        count: Some(Dimension::Literal(3)),
+                        span: Some(Dimension::Literal(Length::new(-20.0).unwrap())),
+                    },
+                    sides: None,
+                    seed: None,
+                    increments: vec![],
+                },
+            })),
+            PatternInstances::Implicit(vec![]),
+        );
+        let feature = design::feature_id("Pattern");
+        let written = pattern(&ir, &mut lineage, &value, 2, &feature, "Pattern", true).unwrap();
+        assert_eq!(written["pattern"]["extent1"], "20 mm");
+        assert_eq!(written["pattern"]["dir1"], json!([-1.0, -0.0, -0.0]));
+    }
 }

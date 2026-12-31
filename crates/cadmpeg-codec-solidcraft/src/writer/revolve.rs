@@ -290,12 +290,19 @@ pub(super) fn record(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_ir::scalar::Angle;
     use cadmpeg_ir::design::construction::{AxisValue, Construction};
     use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
     use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
-    #[test]
-    fn free_line_axis_round_trips() {
+    /// A revolve of a rectangle about a free line, with its sketch written.
+    fn lowered_revolve() -> (
+        serde_json::Value,
+        CadIr,
+        super::super::lower::Lineage,
+        Revolve,
+    ) {
         let doc = json!({
             "format": "solidcraft/87",
             "name": "Rev",
@@ -346,7 +353,13 @@ mod tests {
                 direction: UnitVector3::Y_AXIS,
             }),
         ));
-        let written = record(&ir, &lowered.lineage, &rev, 2, "Rev1", false).unwrap();
+        (doc, ir, lowered.lineage, rev)
+    }
+
+    #[test]
+    fn free_line_axis_round_trips() {
+        let (doc, ir, lineage, rev) = lowered_revolve();
+        let written = record(&ir, &lineage, &rev, 2, "Rev1", false).unwrap();
         assert_eq!(written["axis"]["type"], "line");
         let mut round_trip_doc = doc.clone();
         round_trip_doc["features"][1] = written;
@@ -358,6 +371,68 @@ mod tests {
             ),
             "free line axis decoded as {:?}",
             round_trip.design.features[1].definition.operation
+        );
+    }
+
+    #[test]
+    fn an_angle_that_the_reader_refuses_is_not_written() {
+        use cadmpeg_ir::design::dimension::Dimension;
+        let (_, ir, lineage, rev) = lowered_revolve();
+        let turn = |degrees: f64| {
+            Limit::Amount(Dimension::Literal(
+                Angle::new(degrees.to_radians()).unwrap(),
+            ))
+        };
+        for span in [
+            Span::between(turn(-10.0), turn(90.0)),
+            Span::between(turn(90.0), turn(0.0)),
+            Span::between(turn(90.0), turn(400.0)),
+            Span::one_side(turn(0.0)),
+            Span::one_side(turn(400.0)),
+        ] {
+            let mut rev = rev.clone();
+            rev.span = Some(span);
+            let written = record(&ir, &lineage, &rev, 2, "Rev1", false);
+            assert!(
+                matches!(written, Err(CodecError::NotImplemented(_))),
+                "{:?}: {written:?}",
+                rev.span
+            );
+        }
+    }
+
+    #[test]
+    fn every_level_refuses_one_region_of_a_sketch() {
+        use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+        let (_, mut ir, lineage, mut rev) = lowered_revolve();
+        let sketch = ir.design.sketches[0].id.clone();
+        let edges = ir
+            .design
+            .sketch_entities
+            .iter()
+            .filter(|entity| entity.sketch == sketch)
+            .filter(|entity| {
+                entity.construction != Some(true)
+                    && !matches!(
+                        entity.definition.solved_curve(),
+                        Some(PlanarCurve::Point(_))
+                    )
+            })
+            .map(|entity| BoundaryUse::whole(entity.id.clone()))
+            .collect();
+        ir.design.sketches[0].loops.clear();
+        rev.loops = Some(LoopNesting::EveryLevel);
+        rev.profile = cadmpeg_test_support::design::picked(PickTarget::SketchRegion {
+            sketch,
+            region: SketchRegion {
+                outer: edges,
+                ..SketchRegion::new()
+            },
+        });
+        let written = record(&ir, &lineage, &rev, 2, "Rev1", false);
+        assert!(
+            matches!(&written, Err(CodecError::NotImplemented(reason)) if reason.contains("loop nesting")),
+            "{written:?}"
         );
     }
 }
