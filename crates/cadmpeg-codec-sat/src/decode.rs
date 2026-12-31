@@ -349,11 +349,11 @@ fn retain_source(
         (None, Some(span)) => (HEADER, span),
         (None, None) => return Ok(()),
     };
-    let mut record = cadmpeg_ir::UnknownRecord::retained(
+    let mut record = cadmpeg_ir::UnknownRecord::retained_arc(
         cadmpeg_ir::ids::UnknownId::mint(format!("sat:source:{name}#0"))
             .map_err(CodecError::malformed)?,
         cadmpeg_core::decode::u64_from_index(span.start),
-        ctx.retained_copy(&bytes[span], "SAT recovered source bytes")?,
+        ctx.retain_image(&bytes[span], "SAT recovered source bytes")?,
         Vec::new(),
     );
     if !matches!(name, HEADER | CONCATENATED_STREAMS) {

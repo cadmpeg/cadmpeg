@@ -535,6 +535,26 @@ impl<'a> DecodeContext<'a> {
         Ok(bytes.to_vec())
     }
 
+    /// The bytes to keep as a retained source image: the session's own image
+    /// where `bytes` is that memory, or else a copy charged as retained.
+    ///
+    /// # Errors
+    ///
+    /// Returns the retained-byte refusal.
+    pub fn retain_image(
+        &self,
+        bytes: &[u8],
+        operation: &'static str,
+    ) -> Result<Arc<[u8]>, CodecError> {
+        match self
+            .source_image()
+            .filter(|image| std::ptr::eq(bytes, &image[..]))
+        {
+            Some(image) => Ok(Arc::clone(image)),
+            None => Ok(self.retained_copy(bytes, operation)?.into()),
+        }
+    }
+
     /// Concatenates owned chunks into one retained buffer without an arena copy.
     pub fn concat_retained(
         &self,

@@ -165,11 +165,7 @@ fn source_fidelity(
     source_bytes: &[u8],
     ctx: &DecodeContext<'_>,
 ) -> Result<SourceFidelity, CodecError> {
-    ctx.retain_bytes(
-        cadmpeg_core::decode::u64_from_index(source_bytes.len()),
-        "iges_source_image",
-    )?;
-    let retained_source = source_bytes.to_vec();
+    let retained_source = ctx.retain_image(source_bytes, "iges_source_image")?;
     let id = crate::SOURCE_IMAGE_ID.to_owned();
     let id = cadmpeg_ir::ids::UnknownId::try_from(id)
         .map_err(|_| CodecError::Malformed("IGES source image id is invalid".into()))?;

@@ -474,7 +474,7 @@ impl TryFrom<RetainedSourceRecordWire> for RetainedSourceRecord {
 impl RetainedSourceRecord {
     /// Retain a whole source stream. Its start is zero, so its extent fits.
     #[must_use]
-    pub fn whole(stream: impl Into<SourceOwner>, data: Vec<u8>) -> Self {
+    pub fn whole(stream: impl Into<SourceOwner>, data: impl Into<Arc<[u8]>>) -> Self {
         Self {
             stream: stream.into(),
             offset: 0,

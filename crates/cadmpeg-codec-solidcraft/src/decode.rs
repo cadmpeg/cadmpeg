@@ -318,11 +318,10 @@ pub(crate) fn decode_source<'a>(
         let records = retained_records(ctx, source, decodes_model.then_some(&unread))?;
         source_fidelity.attach_native_unknown_records(&mut ir, FORMAT, records, ctx)?;
         if ctx.depth() == DecodeDepth::Design {
-            let bytes =
-                ctx.retained_copy(source.root.window(), "retain SolidCraft source image")?;
+            let bytes = ctx.retain_image(source.root.window(), "retain SolidCraft source image")?;
             source_fidelity.retain_unknown_records(
                 FORMAT,
-                [UnknownRecord::retained(
+                [UnknownRecord::retained_arc(
                     crate::decode::source_image_id(),
                     0,
                     bytes,
