@@ -843,22 +843,16 @@ fn emit_ellipse_wire(
     let uy0 = cross(n0, ux0);
     let wu = xform_vec(m, ux0);
     let wv = xform_vec(m, uy0);
-    let (maj, min) = if major >= minor {
-        (major, minor)
-    } else {
-        (minor, major)
-    };
     if let (Some(rx), Some(rz)) = (normalize(wu), normalize(cross(wu, wv))) {
         let su = vec_norm(wu);
         let sv = vec_norm(wv);
         if (su - sv).abs() <= UNIFORM_SCALE_TOL * su.max(sv).max(1.0) {
             let wc = xform_pt(m, center, emit.unit_scale);
-            if let Ok(ellipse) = EllipseCurve::try_new(
+            if let Ok((ellipse, shift)) = EllipseCurve::try_from_semiaxes(
                 Point3::new(wc[0], wc[1], wc[2]),
                 Vector3::new(rz[0], rz[1], rz[2]),
                 Vector3::new(rx[0], rx[1], rx[2]),
-                maj * su * emit.unit_scale,
-                min * su * emit.unit_scale,
+                [major, minor].map(|radius| radius * su * emit.unit_scale),
             ) {
                 let ord = emit.wire_ord;
                 let Some(next_ord) = ord.checked_add(1) else {
@@ -874,7 +868,7 @@ fn emit_ellipse_wire(
                     && end_angle.is_finite()
                     && end_angle > start_angle
                     && end_angle - start_angle < core::f64::consts::TAU - ANGLE_EPS)
-                    .then_some([start_angle, end_angle]);
+                    .then_some([start_angle + shift, end_angle + shift]);
                 if push_wire_edge(
                     &emit.entity_key,
                     ord,
