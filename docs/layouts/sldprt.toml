@@ -215,21 +215,21 @@ name = "hole_wizard_record_end_sentinel"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/hole_data.rs"
 kind = "byte"
 section = "Extrusion feature objects"
-anchor = "seventeen zero bytes and u32 `0xffffffff` after its f64"
-size = 21
+anchor = "sixteen zero bytes and u32 `0xffffffff` after its f64"
+size = 20
 endianness = "little"
 note = "The end of a Hole Wizard record after its f64, in place of u32 `1` and eight zero bytes. Zero bytes up to the next object or the end of the stream follow it."
 
 [[record.field]]
 name = "zeros"
 offset = 0
-type = "bytes[17]"
+type = "bytes[16]"
 source = "spec"
-anchor = "seventeen zero bytes"
+anchor = "sixteen zero bytes"
 
 [[record.field]]
 name = "sentinel"
-offset = 17
+offset = 16
 type = "u32"
 source = "spec"
 anchor = "u32 `0xffffffff` after its f64"

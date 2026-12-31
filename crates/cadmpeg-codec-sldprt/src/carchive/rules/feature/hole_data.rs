@@ -309,7 +309,7 @@ fn record_end_lead(reader: &Reader<'_>, at: usize) -> bool {
     })
 }
 
-/// Whether the end that holds a sentinel stands at the reader: seventeen zero bytes and u32
+/// Whether the end that holds a sentinel stands at the reader: sixteen zero bytes and u32
 /// `0xffffffff`.
 fn sentinel_end_at(reader: &Reader<'_>) -> bool {
     reader

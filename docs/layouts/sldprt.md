@@ -83,7 +83,7 @@ Parsed by:
 
 ## `hole_wizard_record_end_sentinel`
 
-Spec §Extrusion feature objects · layout: byte offsets · size: 21 B
+Spec §Extrusion feature objects · layout: byte offsets · size: 20 B
 
 The end of a Hole Wizard record after its f64, in place of u32 `1` and eight zero bytes. Zero bytes up to the next object or the end of the stream follow it.
 
@@ -92,8 +92,8 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 17 | `zeros` | `bytes[17]` | little | spec | seventeen zero bytes |
-| 17 | 4 | `sentinel` | `u32` | little | spec | u32 `0xffffffff` after its f64 · value `4294967295` |
+| 0 | 16 | `zeros` | `bytes[16]` | little | spec | sixteen zero bytes |
+| 16 | 4 | `sentinel` | `u32` | little | spec | u32 `0xffffffff` after its f64 · value `4294967295` |
 
 ## `feature_input_shifted_scalar_trailer`
 

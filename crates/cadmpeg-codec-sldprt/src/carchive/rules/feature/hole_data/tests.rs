@@ -14,8 +14,8 @@ fn sentinel_end_bytes(lead: usize, sentinel: u32, zeros: usize) -> Vec<u8> {
 
 #[test]
 fn a_hole_record_ends_at_its_sentinel_and_the_zero_bytes_after_it() {
-    for zeros in [0, 8, 22] {
-        let mut bytes = sentinel_end_bytes(17, u32::MAX, zeros);
+    for zeros in [0, 8, 23] {
+        let mut bytes = sentinel_end_bytes(16, u32::MAX, zeros);
         let end = bytes.len();
         bytes.extend(inline_declaration("moCosmeticThread_c"));
         read_with(&bytes, Some(18000), |reader| {
@@ -28,7 +28,7 @@ fn a_hole_record_ends_at_its_sentinel_and_the_zero_bytes_after_it() {
 
 #[test]
 fn a_hole_record_that_ends_the_stream_ends_at_its_sentinel() {
-    let bytes = sentinel_end_bytes(17, u32::MAX, 26);
+    let bytes = sentinel_end_bytes(16, u32::MAX, 27);
     read_with(&bytes, Some(18000), |reader| {
         read_record_end(reader).expect("the end reads");
         assert_eq!(reader.p, bytes.len());
@@ -37,7 +37,7 @@ fn a_hole_record_that_ends_the_stream_ends_at_its_sentinel() {
 
 #[test]
 fn another_word_or_place_is_no_sentinel_of_a_hole_record() {
-    for (lead, sentinel) in [(17, u32::MAX - 1), (16, u32::MAX), (18, u32::MAX)] {
+    for (lead, sentinel) in [(16, u32::MAX - 1), (15, u32::MAX), (17, u32::MAX)] {
         let mut bytes = sentinel_end_bytes(lead, sentinel, 8);
         bytes.extend(inline_declaration("moCosmeticThread_c"));
         read_with(&bytes, Some(18000), |reader| {
@@ -48,7 +48,7 @@ fn another_word_or_place_is_no_sentinel_of_a_hole_record() {
         });
     }
     // A byte other than zero after the sentinel is no part of the record.
-    let mut bytes = sentinel_end_bytes(17, u32::MAX, 4);
+    let mut bytes = sentinel_end_bytes(16, u32::MAX, 4);
     bytes.push(7);
     read_with(&bytes, Some(18000), |reader| {
         assert!(matches!(read_record_end(reader), Err(Stop::Bad(_))));
