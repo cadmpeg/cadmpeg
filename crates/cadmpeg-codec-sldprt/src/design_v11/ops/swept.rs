@@ -5,6 +5,7 @@
 
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue, Relation};
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::BooleanPaths;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
@@ -276,8 +277,8 @@ impl Reader<'_> {
     }
 }
 
-pub(in crate::design_v11) const BOOLEAN_FIELD: &str = "definition.operation.value.output.boolean";
-pub(in crate::design_v11) const OWN_BOOLEAN_FIELD: &str = "definition.operation.value.boolean";
+pub(in crate::design_v11) const BOOLEAN_FIELD: &str = BooleanPaths::OF_OUTPUT.field;
+pub(in crate::design_v11) const OWN_BOOLEAN_FIELD: &str = BooleanPaths::OWN.field;
 
 pub(in crate::design_v11) const UNREAD_BOOLEAN: &str = "how the result combines with the bodies";
 

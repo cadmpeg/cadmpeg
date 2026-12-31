@@ -23,8 +23,6 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::SldprtLossCode;
 
-const OUTPUT: &str = "definition.operation.value.output.boolean.targets";
-const RIB: &str = "definition.operation.value.boolean.targets";
 const HOLE: &str = "definition.operation.value.targets";
 
 /// States the target of each Boolean feature and hole of `features` whose
@@ -55,14 +53,14 @@ pub(super) fn project(
             continue;
         }
         let (targets, field) = match &mut feature.definition.operation {
-            FeatureOperation::Extrude(op) => (boolean_targets(&mut op.output.boolean), OUTPUT),
-            FeatureOperation::Revolve(op) => (boolean_targets(&mut op.output.boolean), OUTPUT),
-            FeatureOperation::Sweep(op) => (boolean_targets(&mut op.output.boolean), OUTPUT),
-            FeatureOperation::HelicalSweep(op) => (boolean_targets(&mut op.output.boolean), OUTPUT),
-            FeatureOperation::Loft(op) => (boolean_targets(&mut op.output.boolean), OUTPUT),
-            FeatureOperation::Rib(op) => (boolean_targets(&mut op.boolean), RIB),
             FeatureOperation::Hole(op) => (Some(&mut op.targets), HOLE),
-            _ => continue,
+            operation => {
+                let Some(paths) = operation.boolean_paths() else {
+                    continue;
+                };
+                let boolean = operation.boolean_mut();
+                (boolean.and_then(boolean_targets), paths.targets)
+            }
         };
         if targets.is_some_and(resolve) {
             notes.push(

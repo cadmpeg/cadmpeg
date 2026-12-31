@@ -1077,8 +1077,57 @@ macro_rules! option_field {
     };
 }
 
+/// Where an operation states the `Boolean` of the body it builds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BooleanPaths {
+    /// The field path of the `Boolean` in a feature.
+    pub field: &'static str,
+    /// The field path of the targets of a `Boolean::Apply` there.
+    pub targets: &'static str,
+}
+
+impl BooleanPaths {
+    /// The paths where the solid output holds the `Boolean`.
+    pub const OF_OUTPUT: Self = Self {
+        field: "definition.operation.value.output.boolean",
+        targets: "definition.operation.value.output.boolean.targets",
+    };
+    /// The paths where the operation itself holds the `Boolean`.
+    pub const OWN: Self = Self {
+        field: "definition.operation.value.boolean",
+        targets: "definition.operation.value.boolean.targets",
+    };
+}
+
 /// The fields that operations of several kinds have.
 impl FeatureOperation {
+    /// Whether the operation builds a body and combines it by its own
+    /// `Boolean`: a swept, lofted, primitive, or implicit operation, a rib, a
+    /// thicken, and a boundary fill.
+    #[must_use]
+    pub fn builds_body(&self) -> bool {
+        self.boolean_paths().is_some()
+    }
+
+    /// The paths of the `Boolean` of an operation that [`Self::builds_body`].
+    #[must_use]
+    pub fn boolean_paths(&self) -> Option<BooleanPaths> {
+        match self {
+            Self::Rib(_) | Self::Thicken(_) | Self::BoundaryFill(_) => Some(BooleanPaths::OWN),
+            _ => self.solid_output().map(|_| BooleanPaths::OF_OUTPUT),
+        }
+    }
+
+    /// The `Boolean` of an operation that [`Self::builds_body`], to change it.
+    pub fn boolean_mut(&mut self) -> Option<&mut Option<Boolean>> {
+        match self {
+            Self::Rib(op) => Some(&mut op.boolean),
+            Self::Thicken(op) => Some(&mut op.boolean),
+            Self::BoundaryFill(op) => Some(&mut op.boolean),
+            _ => self.solid_output_mut().map(|output| &mut output.boolean),
+        }
+    }
+
     /// The options whose meaning or typed home is not established. `None` for
     /// a sketch and a spreadsheet, whose own records hold what they state, and
     /// for a material removal.
@@ -1108,13 +1157,11 @@ impl FeatureOperation {
     /// solid, thicken, or boundary-fill output to `Boolean::NewBody`, returning
     /// the exactness field path to mark `Exactness::Inferred`.
     pub fn promote_leading_new_body(&mut self) -> Option<&'static str> {
-        const OUTPUT: &str = "definition.operation.value.output.boolean";
-        const BOOLEAN: &str = "definition.operation.value.boolean";
-        let (boolean, field) = match self {
-            Self::Thicken(op) => (&mut op.boolean, BOOLEAN),
-            Self::BoundaryFill(op) => (&mut op.boolean, BOOLEAN),
-            _ => (&mut self.solid_output_mut()?.boolean, OUTPUT),
-        };
+        if matches!(self, Self::Rib(_)) {
+            return None;
+        }
+        let field = self.boolean_paths()?.field;
+        let boolean = self.boolean_mut()?;
         if matches!(
             boolean,
             Some(Boolean::Apply {

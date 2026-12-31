@@ -5,7 +5,7 @@
 //! operand the record does not read marks the feature `unstated`.
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily, StoredOrigin};
+use cadmpeg_ir::design::feature::{BooleanField, FeatureOperation, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::body::{Combine, DeleteFaces, Extract, Graft, Heal, Split, SplitMode};
 use cadmpeg_ir::design::ops::datum::DatumElement;
@@ -205,16 +205,12 @@ pub(super) const fn boolean(effect: Effect, place: Place<'_>) -> Boolean {
 }
 
 pub(super) fn inferred_boolean(operation: &FeatureOperation) -> Option<&'static str> {
-    match operation {
-        FeatureOperation::Rib(rib) => {
-            (rib.boolean == Some(Boolean::NewBody)).then_some("definition.operation.value.boolean")
-        }
-        _ => {
-            let output = operation.solid_output()?;
-            (output.body != Some(BodyForm::Sheet) && output.boolean == Some(Boolean::NewBody))
-                .then_some("definition.operation.value.output.boolean")
-        }
-    }
+    let paths = operation.boolean_paths()?;
+    let sheet = operation
+        .solid_output()
+        .is_some_and(|output| output.body == Some(BodyForm::Sheet));
+    (!sheet && operation.boolean() == BooleanField::Stated(&Boolean::NewBody))
+        .then_some(paths.field)
 }
 
 const fn apply(op: BooleanOp, place: Place<'_>) -> Boolean {

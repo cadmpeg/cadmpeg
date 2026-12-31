@@ -14,6 +14,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind, UnorderedKind};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
+use cadmpeg_ir::design::feature::BooleanPaths;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -264,7 +265,7 @@ pub(super) fn mark_inferred(
     ir: &CadIr,
     annotations: &mut AnnotationBuilder,
 ) -> Result<(), CodecError> {
-    const BOOLEAN: &str = "definition.operation.value.output.boolean";
+    const BOOLEAN: &str = BooleanPaths::OF_OUTPUT.field;
     const ORDER: &str = "value.members";
 
     let inferred = carriers

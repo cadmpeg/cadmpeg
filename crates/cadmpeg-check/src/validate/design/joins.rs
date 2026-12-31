@@ -274,12 +274,10 @@ fn has_unfilled_marked_body<'a>(
 }
 
 fn builds_solid(operation: &FeatureOperation) -> bool {
-    matches!(
-        operation,
-        FeatureOperation::Rib(_) | FeatureOperation::Thicken(_) | FeatureOperation::BoundaryFill(_)
-    ) || operation
-        .solid_output()
-        .is_some_and(|output| matches!(output.body, Some(BodyForm::Solid | BodyForm::Thin(_))))
+    operation.builds_body()
+        && operation
+            .solid_output()
+            .is_none_or(|output| matches!(output.body, Some(BodyForm::Solid | BodyForm::Thin(_))))
 }
 
 #[cfg(test)]
