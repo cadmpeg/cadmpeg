@@ -119,15 +119,15 @@ impl CadIr {
         &self,
         history: &History,
         member: &Member,
-    ) -> Result<BTreeSet<crate::design::ids::FeatureId>, EditError> {
+    ) -> BTreeSet<crate::design::ids::FeatureId> {
         let graph = Graph::new(&self.design, history);
         let seeds = history
             .features_from(member)
             .into_iter()
             .map(crate::queries::history::DependencyNode::Feature);
-        Ok(graph
+        graph
             .dependents(history, &currents(&self.design), seeds)
-            .features)
+            .features
     }
 
     #[doc(hidden)]
@@ -191,7 +191,7 @@ impl CadIr {
         design.programs.extend(records.programs);
         design.finalize();
         let history = History::new(&self.design);
-        let features = self.features_after_edit(&history, &member)?;
+        let features = self.features_after_edit(&history, &member);
         self.mark_states_stale(&history, &features);
         Ok(())
     }

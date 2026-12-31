@@ -243,7 +243,7 @@ impl CadIr {
         self.refuse_created_occurrences(&history, member, &removal)?;
         let held = self.held_listed_bodies();
         let stale = if step.order == ContainerOrder::Ordered {
-            self.features_after_edit(&history, member)?
+            self.features_after_edit(&history, member)
         } else {
             Graph::new(&self.design, &history)
                 .dependents(

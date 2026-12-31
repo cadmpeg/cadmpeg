@@ -140,7 +140,8 @@ impl CadIr {
             .chain(design)
             .collect();
         self.clear_choices(&named)?;
-        self.mark_process_stale(history, currents, dependents, &named)
+        self.mark_process_stale(history, currents, dependents, &named);
+        Ok(())
     }
 
     fn clear_bound_fits(&mut self, dependents: &Dependents) {
@@ -317,9 +318,9 @@ impl CadIr {
         currents: &Currents,
         dependents: &Dependents,
         named: &BTreeSet<String>,
-    ) -> Result<(), EditError> {
+    ) {
         if self.process.operations.is_empty() && self.process.setups.is_empty() {
-            return Ok(());
+            return;
         }
         let machining = Machining {
             operations: first_by(&self.process.operations, |record| &record.id, |_, r| r),
@@ -416,6 +417,5 @@ impl CadIr {
                 state.status = EvaluationStatus::Stale;
             }
         }
-        Ok(())
     }
 }
