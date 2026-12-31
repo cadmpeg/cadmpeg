@@ -2,7 +2,7 @@
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{bridge, clip, inside, polygon, segments_cross, triangulate, Rings};
+use super::{bridge_holes, clip, inside, polygon, segments_cross, triangulate, Rings};
 use crate::plane::{cross, cross2, dot, signed_area, sub, Uv};
 
 fn area(points: &[Uv], triangles: &[[usize; 3]]) -> f64 {
@@ -215,7 +215,7 @@ fn remembered_blockers_clip_the_ears_a_full_rescan_clips() {
                 })
                 .collect()]
         } else {
-            let mut ring = bridge(&points, outer, holes).unwrap();
+            let mut ring = bridge_holes(&points, outer, holes).unwrap();
             ring.dedup_by(|a, b| points[*a] == points[*b]);
             vec![ring]
         };

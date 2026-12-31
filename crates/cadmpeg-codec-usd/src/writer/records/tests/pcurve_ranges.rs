@@ -369,7 +369,7 @@ fn unranged_pcurve_on_reversed_coedge_is_accepted_in_either_direction() {
 
 #[test]
 fn a_pcurve_past_the_evaluation_nesting_limit_ends_the_write() {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeError, EncodeInput, Encoder};
     use cadmpeg_ir::geometry::{
         PlacedSurface, SolvedSurfaceGeometry, SurfaceGeometry, MAX_GEOMETRY_NESTING,
     };
@@ -420,7 +420,7 @@ fn a_pcurve_past_the_evaluation_nesting_limit_ends_the_write() {
 
     let written = crate::UsdCodec
         .plan(EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("usda-1.0")));
-    let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) = written else {
+    let Err(EncodeError::ResourceLimit(limit)) = written else {
         panic!("the limit ends the write");
     };
     assert_eq!(limit.operation, "independent geometry evaluation nesting");
