@@ -79,7 +79,7 @@ pub(super) fn trim_loops(
     Some(loops)
 }
 
-impl Writer<'_, '_> {
+impl Writer<'_> {
     pub(super) fn trim_attributes(&mut self, loops: &[Vec<Nurbs<2>>]) {
         let mut counts = Vec::new();
         let mut orders = Vec::new();

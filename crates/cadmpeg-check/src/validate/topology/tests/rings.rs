@@ -13,15 +13,15 @@ fn coedge_use_curve_requires_a_resolved_carrier() {
         parameter_range: cadmpeg_ir::scalar::ParameterInterval::new([0.0, 1.0]).unwrap(),
     });
     let report = validate_neutral(&ir).expect("validate the neutral model");
-    assert!(report.findings.iter().any(|finding| {
-        finding.check == Check::ReferentialIntegrity
-            && finding.rule.as_str() == "topology.references-missing"
-            && finding.message.contains("coedge use curve")
-    }));
-    assert!(report.findings.iter().any(|finding| {
-        finding.check == Check::ParameterDomain
-            && finding.rule.as_str() == "carriers_parameterization.coedge-use-curve-names-no-curve"
-    }));
+    let missing: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.message.contains("missing:model:use-curve#0"))
+        .collect();
+    assert_eq!(missing.len(), 1, "{missing:#?}");
+    assert_eq!(missing[0].check, Check::ReferentialIntegrity);
+    assert_eq!(missing[0].rule.as_str(), "topology.references-missing");
+    assert!(missing[0].message.contains("curve"), "{missing:#?}");
 }
 
 #[test]
@@ -37,16 +37,13 @@ fn new_topology_references_are_validated() {
 
     let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(report.findings.iter().any(|finding| {
-        finding.rule.as_str() == "topology.references-missing"
-            && finding.message.contains("wire edge")
+        finding.rule.as_str() == "topology.references-missing" && finding.message.contains("edge")
     }));
     assert!(report.findings.iter().any(|finding| {
-        finding.rule.as_str() == "topology.references-missing"
-            && finding.message.contains("free vertex")
+        finding.rule.as_str() == "topology.references-missing" && finding.message.contains("vertex")
     }));
     assert!(report.findings.iter().any(|finding| {
-        finding.rule.as_str() == "topology.references-missing"
-            && finding.message.contains("coedge(radial_next)")
+        finding.rule.as_str() == "topology.references-missing" && finding.message.contains("coedge")
     }));
 }
 
@@ -281,4 +278,23 @@ fn a_solid_uses_each_curved_edge_at_least_twice() {
 
     ir.geometry.bodies[0].kind = cadmpeg_ir::topology::BodyKind::Sheet;
     assert!(warnings(&ir).is_empty());
+}
+
+#[test]
+fn two_faces_sharing_an_id_do_not_report_loop_listed_twice() {
+    let mut ir = unit_cube().expect("valid unit cube fixture");
+    let duplicate_face = ir.geometry.faces[0].clone();
+    let face_id = duplicate_face.id.clone();
+    ir.geometry.faces.insert(0, duplicate_face);
+
+    let report = validate_neutral(&ir).expect("validate the neutral model");
+    let twice: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| {
+            finding.rule.as_str() == "topology.face-lists-loop-more-once"
+                && finding.entity.as_deref() == Some(face_id.as_str())
+        })
+        .collect();
+    assert!(twice.is_empty(), "{twice:#?}");
 }

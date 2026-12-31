@@ -282,19 +282,8 @@ pub(super) fn profile_owns_intervening_sketch_blocks<'a>(
     profile: &crate::records::Feature,
     objects: impl IntoIterator<Item = &'a crate::records::Feature>,
 ) -> bool {
-    let explicit_children = if let Some(encoded) = profile.properties.get("DissectableChildren") {
-        let mut children = HashSet::new();
-        for value in encoded.split(',') {
-            let Ok(source) = value.trim().parse::<u32>() else {
-                return false;
-            };
-            if source == 0 || !children.insert(source) {
-                return false;
-            }
-        }
-        Some(children)
-    } else {
-        None
+    let Ok(explicit_children) = super::profiles::dissectable_child_sources(profile) else {
+        return false;
     };
     let mut definitions = HashSet::new();
     let mut referenced_definitions = HashSet::new();

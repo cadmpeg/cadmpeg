@@ -176,6 +176,7 @@ fn shard_of_hash(hash: u64, count: usize) -> usize {
 #[derive(Clone, Copy, Default)]
 struct IdentityOwner {
     native: bool,
+    staged_native: bool,
     kind: Option<EntityKind>,
 }
 
@@ -183,6 +184,7 @@ impl IdentityOwner {
     fn neutral<T: EntitySchema>(_: &T) -> Self {
         Self {
             native: false,
+            staged_native: false,
             kind: Some(T::KIND),
         }
     }
@@ -600,7 +602,9 @@ macro_rules! define_model_index {
                     for &identity in &self.additional_native_identities {
                         let hash = hash_str(identity);
                         if shard_of_hash(hash, count) == shard {
-                            identities.entry_with_hash(identity, hash, IdentityOwner::default);
+                            identities
+                                .entry_with_hash(identity, hash, IdentityOwner::default)
+                                .staged_native = true;
                         }
                     }
                     (identities, recorded)
@@ -618,6 +622,36 @@ macro_rules! define_model_index {
 
             pub fn native_record_owns(&self, identity: &str) -> bool {
                 self.identity_universe().owner(identity).is_some_and(|owner| owner.native)
+            }
+
+            /// Whether a native record or staged additional native identity owns `identity`.
+            pub fn contains_native(&self, identity: &str) -> bool {
+                self.identity_universe()
+                    .owner(identity)
+                    .is_some_and(|owner| owner.native || owner.staged_native)
+            }
+
+            /// Whether the arena of `kind` holds `identity`.
+            pub fn contains_kind(&self, identity: &str, kind: EntityKind) -> bool {
+                $(if kind == <$element as EntitySchema>::KIND {
+                    return self.$lookup(identity, StandardIndex).is_some();
+                })*
+                false
+            }
+
+            /// Whether `identity` resolves under `kind`.
+            pub fn contains_reference(
+                &self,
+                identity: &str,
+                kind: crate::schema::rewrite::typed::ReferenceKind,
+            ) -> bool {
+                use crate::schema::rewrite::typed::ReferenceKind;
+                match kind {
+                    ReferenceKind::Arena(arena) => self.contains_kind(identity, arena),
+                    ReferenceKind::Native => self.contains_native(identity),
+                    ReferenceKind::Any => self.contains(identity, StandardIndex),
+                    ReferenceKind::Local => true,
+                }
             }
 
             /// The kind of the model record that owns `identity`; `None` where no
