@@ -845,6 +845,10 @@ fn profile_selection_head(
     bytes: &[u8],
     header: &DesignRecordHeader,
 ) -> Option<ProfileSelectionHead> {
+    const _: () = assert!(
+        typed_selection::ZERO_RUN_10 == compact_profile_selection::ZERO_RUN_10
+            && typed_selection::IDENTITY_REFERENCE == compact_profile_selection::IDENTITY_REFERENCE
+    );
     let start = usize::try_from(header.byte_offset).ok()?;
     let reference_at = start.checked_add(typed_selection::IDENTITY_REFERENCE)?;
     let mut after_reference = reference_at;
