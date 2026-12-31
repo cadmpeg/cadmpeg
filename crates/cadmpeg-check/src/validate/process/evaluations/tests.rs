@@ -353,3 +353,64 @@ fn a_process_state_base_in_an_unstated_scope_skips_missing_current() {
         process_findings(&ir)
     );
 }
+
+#[test]
+fn an_unresolved_material_removal_feature_is_named_by_one_operation() {
+    let mut ir = document();
+    ir.design.features[0].definition.operation = FeatureOperation::Unresolved {
+        family: cadmpeg_ir::design::feature::OperationFamily::MaterialRemoval,
+        native_options: cadmpeg_ir::design::options::NativeOptions::new(),
+        source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
+    };
+    for (key, operation) in [("removal-drill", "drill"), ("removal-mill", "mill")] {
+        let mut removal = state(
+            key,
+            ProcessStateOf::Removal(id("operation", operation)),
+            ProcessBase::Design(StateBase::Empty),
+        );
+        removal.content = None;
+        removal.feature = Some(cadmpeg_ir::test_support::design::feature("extrude"));
+        ir.process.states.push(removal);
+    }
+    ir.process
+        .states
+        .sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
+    assert_error(&ir, "process.material-removal-feature-named-removal-states");
+}
+
+#[test]
+fn a_configuration_overridden_material_removal_feature_is_named_by_one_operation() {
+    use cadmpeg_ir::design::configuration::FeatureStateOverride;
+    let mut ir = document();
+    let feature_id = cadmpeg_ir::test_support::design::feature("extrude");
+    ir.design.features[0].definition.operation = FeatureOperation::Unresolved {
+        family: cadmpeg_ir::design::feature::OperationFamily::Extrude,
+        native_options: cadmpeg_ir::design::options::NativeOptions::new(),
+        source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
+    };
+    let mut overridden = ir.design.features[0].definition.clone();
+    overridden.operation = FeatureOperation::MaterialRemoval;
+    ir.design.configurations[0].overrides.features.insert(
+        feature_id.clone(),
+        FeatureStateOverride {
+            definition: Some(overridden),
+            ..FeatureStateOverride::new()
+        },
+    );
+    let config_id = ir.design.configurations[0].id.clone();
+    for (key, operation) in [("removal-drill", "drill"), ("removal-mill", "mill")] {
+        let mut removal = state(
+            key,
+            ProcessStateOf::Removal(id("operation", operation)),
+            ProcessBase::Design(StateBase::Empty),
+        );
+        removal.configuration = Some(config_id.clone());
+        removal.content = None;
+        removal.feature = Some(feature_id.clone());
+        ir.process.states.push(removal);
+    }
+    ir.process
+        .states
+        .sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
+    assert_error(&ir, "process.material-removal-feature-named-removal-states");
+}

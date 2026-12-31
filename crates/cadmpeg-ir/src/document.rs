@@ -48,7 +48,7 @@ pub mod census;
 #[doc(hidden)]
 pub mod design_records;
 mod design_references;
-mod legacy;
+pub(crate) mod legacy;
 #[doc(hidden)]
 pub mod native_view;
 mod occurrence_references;
@@ -934,7 +934,7 @@ macro_rules! declare_arena_name {
 }
 
 /// The IR schema version this build produces and accepts.
-pub const IR_VERSION: &str = "12";
+pub const IR_VERSION: &str = "11";
 
 /// The current IR wire version. Every value writes [`IR_VERSION`].
 /// Deserialization refuses any other version.
@@ -2052,7 +2052,12 @@ impl CadIr {
 
         let probe = crate::bounds::read_json::<VersionProbe>(s)?;
         check_ir_version(probe.ir_version.as_ref())?;
-        let wire = one_zero::from_str::<CadIrReadWire>(s)?;
+        let wire = one_zero::from_str::<CadIrReadWire>(s).map_err(|error| {
+            match legacy::omitted_arena_refusal(&error.to_string()) {
+                Some(refusal) => serde::de::Error::custom(refusal),
+                None => error,
+            }
+        })?;
         check_ir_version(wire.ir_version.as_ref())?;
         wire.check_arena_order().map_err(serde::de::Error::custom)?;
         wire.admit()

@@ -656,7 +656,7 @@ impl<'a> Destination<'a> {
         }
         losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
-            "reads these configuration values differently in CADIR",
+            "reads these configuration values differently in CADIR v11",
             missing,
         ));
     }

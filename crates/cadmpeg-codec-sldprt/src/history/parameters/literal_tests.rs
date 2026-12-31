@@ -60,10 +60,12 @@ fn solidworks_length_units_convert_to_millimeters() {
         ("1in", 25.4),
         ("1ft", 304.8),
     ] {
-        assert_eq!(
-            parse_length_mm(literal).map(cadmpeg_ir::scalar::Length::get),
-            Some(expected),
-            "{literal}"
+        // A micro-inch is a millionth of 25.4 mm, which two roundings can miss
+        // by one unit in the last place.
+        let read = parse_length_mm(literal).map(cadmpeg_ir::scalar::Length::get);
+        assert!(
+            read.is_some_and(|read| (read - expected).abs() <= expected * f64::EPSILON),
+            "{literal}: {read:?}"
         );
     }
 }
