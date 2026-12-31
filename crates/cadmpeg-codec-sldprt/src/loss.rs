@@ -149,6 +149,9 @@ pub(crate) enum SldprtLossCode {
     /// gives it the family and the two sketch points of a kept relation
     /// forms no second relation instance (open item EV-05).
     SketchDimensionRepeated,
+    /// A spatial sketch whose configuration lanes state different points, vertex
+    /// lines, or framed curves leaves the disagreeing reading out.
+    SketchSpatialLaneDisagreement,
     FeatureNativeKindRetained,
     FeatureSplitOperandsUnread,
     FeatureSplitSurfacePrefixAssumed,
@@ -430,6 +433,10 @@ pub(crate) enum SldprtLossCode {
     /// A sheet-metal base flange is typed from its side word alone: its first
     /// tail flag word is unread (EV-23).
     DesignSheetWallFirstFlagUnread,
+    /// A base flange without a template before it is taken as a wall of the existing sheet.
+    DesignSheetWallAttachmentAssumed,
+    /// A base flange picks its whole sketch, which is not compared to the stored profile loops.
+    DesignSheetWallProfileUnchecked,
     DesignSheetFlangeUnread,
     DesignSheetFlangeReliefUnread,
     /// A flange over a part of its edge states the two setbacks of its bend
@@ -586,6 +593,8 @@ pub(crate) enum SldprtLossCode {
     DesignPatternAxisContradicted,
     DesignPatternAxisFromCopies,
     DesignPlanarBoundaryDefiningPaths,
+    /// The members of a composite curve come from the first of two different lists.
+    DesignCompositeCurveListAssumed,
     DesignExtensionMethodAssumed,
     /// Fillets of two distances whose sides the decoder takes from the order of
     /// the distances.
@@ -777,6 +786,7 @@ impl SldprtLossCode {
             Self::SketchRelationMultiplyProjected => "sketch.relation-multiply-projected",
             Self::SketchDimensionClassUnknown => "sketch.dimension-class-unknown",
             Self::SketchDimensionRepeated => "sketch.dimension-repeated",
+            Self::SketchSpatialLaneDisagreement => "sketch.spatial-lane-disagreement",
             Self::FeatureSplitSurfacePrefixAssumed => "feature.split-surface-prefix-assumed",
             Self::FeatureSplitSurfacePrefixConflict => "feature.split-surface-prefix-conflict",
             Self::FeatureSplitOperandsUnread => "feature.split-operands-unread",
@@ -1050,6 +1060,8 @@ impl SldprtLossCode {
             Self::DesignSheetAllowanceUnread => "design.sheet-allowance-unread",
             Self::DesignSheetWallUnread => "design.sheet-wall-unread",
             Self::DesignSheetWallFirstFlagUnread => "design.sheet-wall-first-flag-unread",
+            Self::DesignSheetWallAttachmentAssumed => "design.sheet-wall-attachment-assumed",
+            Self::DesignSheetWallProfileUnchecked => "design.sheet-wall-profile-unchecked",
             Self::DesignSheetFlangeUnread => "design.sheet-flange-unread",
             Self::DesignSheetFlangeReliefUnread => "design.sheet-flange-relief-unread",
             Self::DesignSheetFlangeExtentAssumed => "design.sheet-flange-extent-assumed",
@@ -1151,6 +1163,7 @@ impl SldprtLossCode {
             Self::DesignPatternAxisContradicted => "design.pattern-axis-contradicted",
             Self::DesignPatternAxisFromCopies => "design.pattern-axis-from-copies",
             Self::DesignPlanarBoundaryDefiningPaths => "design.planar-boundary-defining-paths",
+            Self::DesignCompositeCurveListAssumed => "design.composite-curve-list-assumed",
             Self::DesignExtensionMethodAssumed => "design.extension-method-assumed",
             Self::DesignFilletDistanceSideAssumed => "design.fillet-distance-side-assumed",
             Self::DesignSplitLineDirectionAssumed => "design.split-line-direction-assumed",
@@ -1590,6 +1603,7 @@ impl SldprtLossCode {
             | Self::DesignPatternAxisContradicted
             | Self::DesignPatternAxisFromCopies
             | Self::DesignPlanarBoundaryDefiningPaths
+            | Self::DesignCompositeCurveListAssumed
             | Self::DesignExtensionMethodAssumed
             | Self::DesignFilletDistanceSideAssumed
             | Self::DesignSplitLineDirectionAssumed
@@ -1657,6 +1671,8 @@ impl SldprtLossCode {
             | Self::DesignSheetAllowanceUnread
             | Self::DesignSheetWallUnread
             | Self::DesignSheetWallFirstFlagUnread
+            | Self::DesignSheetWallAttachmentAssumed
+            | Self::DesignSheetWallProfileUnchecked
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
             | Self::DesignSheetFlangeExtentAssumed
@@ -1671,6 +1687,7 @@ impl SldprtLossCode {
             | Self::DesignSheetBreakCornerUnproven
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
+            | Self::SketchSpatialLaneDisagreement
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignRevolveAxisLineInferred
             | Self::DesignRevolveProfileUnchecked
@@ -1807,6 +1824,8 @@ impl SldprtLossCode {
             | Self::DesignSheetAllowanceUnread
             | Self::DesignSheetWallUnread
             | Self::DesignSheetWallFirstFlagUnread
+            | Self::DesignSheetWallAttachmentAssumed
+            | Self::DesignSheetWallProfileUnchecked
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
             | Self::DesignSheetFlangeExtentAssumed
@@ -1891,6 +1910,7 @@ impl SldprtLossCode {
             | Self::DesignPatternAxisContradicted
             | Self::DesignPatternAxisFromCopies
             | Self::DesignPlanarBoundaryDefiningPaths
+            | Self::DesignCompositeCurveListAssumed
             | Self::DesignExtensionMethodAssumed
             | Self::DesignFilletDistanceSideAssumed
             | Self::DesignSplitLineDirectionAssumed
@@ -2075,6 +2095,7 @@ impl SldprtLossCode {
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchDimensionRepeated
+            | Self::SketchSpatialLaneDisagreement
             | Self::SketchRelationMultiplyProjected
             | Self::FeatureSplitSurfacePrefixAssumed
             | Self::FeatureSplitSurfacePrefixConflict
@@ -2313,6 +2334,7 @@ mod tests {
                 "sketch.relation-multiply-projected",
                 "sketch.dimension-class-unknown",
                 "sketch.dimension-repeated",
+                "sketch.spatial-lane-disagreement",
                 "feature.native-kind-retained",
                 "feature.split-operands-unread",
                 "feature.split-surface-prefix-assumed",
@@ -2540,6 +2562,8 @@ mod tests {
                 "design.sheet-template-fields-unread",
                 "design.sheet-wall-unread",
                 "design.sheet-wall-first-flag-unread",
+                "design.sheet-wall-attachment-assumed",
+                "design.sheet-wall-profile-unchecked",
                 "design.sheet-flange-unread",
                 "design.sheet-flange-relief-unread",
                 "design.sheet-flange-extent-assumed",
@@ -2638,6 +2662,7 @@ mod tests {
                 "design.pattern-axis-contradicted",
                 "design.pattern-axis-from-copies",
                 "design.planar-boundary-defining-paths",
+                "design.composite-curve-list-assumed",
                 "design.extension-method-assumed",
                 "design.fillet-distance-side-assumed",
                 "design.split-line-direction-assumed",

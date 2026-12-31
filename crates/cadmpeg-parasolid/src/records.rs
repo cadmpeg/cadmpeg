@@ -24,7 +24,7 @@ pub mod transcode;
 pub mod node_type;
 
 pub use deltas::DeltasRecords;
-pub use primary::{EdgeFrame, PrimaryRead, PrimaryRecords};
+pub use primary::{EdgeFrame, PrimaryRead, PrimaryReadLosses, PrimaryRecords};
 
 /// The node index that a pointer states when it names no node.
 pub(crate) const NULL_XMT: u32 = 1;

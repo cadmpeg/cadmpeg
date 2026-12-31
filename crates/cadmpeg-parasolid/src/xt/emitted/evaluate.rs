@@ -740,10 +740,12 @@ fn is_orthonormal(
     reference: cadmpeg_ir::math::Vector3,
     transverse: cadmpeg_ir::math::Vector3,
 ) -> bool {
-    (axis.dot(axis) - 1.0).abs() <= 1.0e-13
-        && (reference.dot(reference) - 1.0).abs() <= 1.0e-13
-        && (transverse.dot(transverse) - 1.0).abs() <= 1.0e-13
-        && axis.dot(reference).abs() <= 1.0e-13
+    cadmpeg_ir::transform::Transform::affine([
+        [axis.x, axis.y, axis.z, 0.0],
+        [reference.x, reference.y, reference.z, 0.0],
+        [transverse.x, transverse.y, transverse.z, 0.0],
+    ])
+    .is_some_and(|transform| transform.rigid_deviation() <= 1.0e-13)
 }
 
 impl HoistedFoot {

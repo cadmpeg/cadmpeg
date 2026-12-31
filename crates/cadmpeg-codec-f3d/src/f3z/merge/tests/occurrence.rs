@@ -140,6 +140,28 @@ fn saved_edge_loss_counts_final_archive_ownership_once() {
 }
 
 #[test]
+fn a_loss_of_a_member_names_its_feature_by_the_id_of_the_merged_document() {
+    use crate::loss::F3dLossCode;
+
+    let feature = "f3d:model:feature#1";
+    let mut losses = [F3dLossCode::FeatureDirectionFrameAssumed
+        .note(format!("feature {feature}: the frame is assumed."))
+        .with_entity(feature)
+        .about("f3d:design:scope#2")];
+    crate::f3z::merge::rescope_losses(
+        &mut losses,
+        |_| None,
+        |_| None,
+        |id| crate::f3z::merge::rescope_text(id, "member"),
+    )
+    .unwrap();
+    let merged = rescope(feature, "member").unwrap();
+    assert_eq!(losses[0].entity.as_deref(), Some(merged.as_str()));
+    assert!(losses[0].is_about(&merged));
+    assert!(losses[0].is_about("f3d:member@design:scope#2"));
+}
+
+#[test]
 fn repeated_occurrence_merge_remaps_typed_graphs_disjointly() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut merged = Topology::default();

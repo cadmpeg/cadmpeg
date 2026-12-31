@@ -176,7 +176,6 @@ fn the_losses_of_a_component_name_its_records_and_its_streams() {
             .note(table)
             .with_provenance(place)
             .with_entity(BODY)
-            .about(BODY)
             .about("table/1"),
     );
     let component = component

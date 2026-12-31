@@ -59,10 +59,7 @@ pub(crate) fn plain_block_at(payload: &[u8], anchor: usize) -> bool {
 pub(crate) const BLOCK_ANCHOR: [u8; 6] = [1, 0, 0, 1, 0, 0];
 
 pub(crate) fn zeros_at(payload: &[u8], offset: usize, len: usize) -> bool {
-    offset
-        .checked_add(len)
-        .and_then(|end| payload.get(offset..end))
-        .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+    crate::word::zeros_at(payload, offset, len)
 }
 
 #[derive(Clone, Copy)]

@@ -133,6 +133,8 @@ impl<'a> PrimaryRecords<'a> {
             },
             terminator_required: true,
             assumed: header.assumed,
+            user_fields: header.user_fields,
+            nonzero_user_fields: false,
         })
     }
 
@@ -166,6 +168,8 @@ impl<'a> PrimaryRecords<'a> {
             end: self.end.clone(),
             terminator_required: self.terminator_required,
             assumed: self.assumed,
+            user_fields: self.user_fields,
+            nonzero_user_fields: self.nonzero_user_fields,
         }
     }
 
