@@ -8,18 +8,13 @@ use crate::word::CLASS_TAG_BIT;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Bound;
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{bounded_len, View};
 
 use super::is_class_token;
 use super::parameter_classes::{has_assignment, only_assignments, DECLARATION_PREFIX};
 use super::selections::{component_vector_at, component_vector_markers};
 use crate::layout::{identity_hop_body as body, identity_reference_header as header};
 use crate::records::FeatureInputLane;
-
-const IDENTITY_CLASS_SUFFIX: &str = "IdRep_c";
-
-// resource-cap: MAX_VECTOR_HOPS = 1
-const MAX_VECTOR_HOPS: u32 = 64;
 
 // resource-cap: MAX_HOP_GAP = N
 const MAX_HOP_GAP: usize = 20;
@@ -34,27 +29,27 @@ type Joins = HashMap<u16, BTreeSet<&'static str>>;
 
 /// The classes of a hop that wraps no other: the class, its code in a
 /// `FACE_ID_2001` list (§5), and its own words.
-const CLASSES: [(&str, u32, usize); 20] = [
-    ("moFromSktEntSurfIdRep_c", 74, 1),
-    ("moFromSktEnt3IntSurfIdRep_c", 83, 3),
-    ("moEndFaceSurfIdRep_c", 40, 2),
-    ("moEndFace3IntSurfIdRep_c", 81, 3),
-    ("moFilletSurfIdRep_c", 72, 1),
-    ("moSurfaceIdRep_c", 36, 0),
-    ("moWzdHoleSurfIdRep_c", code::WIZARD_HOLE, 2),
-    ("moSweepSideSurfIdRep_c", 46, 2),
-    ("moSimpleSurfIdRep_c", 77, 1),
-    ("moThinOffsetSurfIdRep_c", 78, 1),
-    ("moBendEndSurfIdRep_c", 39, 2),
-    ("moRadiateSurfIdRep_c", 44, 2),
-    ("moThinClosingSurfIdRep_c", 47, 2),
-    ("moUnBendSurfIdRep_c", 48, 2),
-    ("moDraftSurfIdRep_c", 70, 1),
-    ("moFaceBlendSurfIdRep_c", 71, 1),
-    ("moSideFace3IntSurfIdRep_c", 82, 3),
-    ("moMoldPartingGeomSurfIdRep_c", 86, 2),
-    ("moNetSideSurfIdRep_c", 100, 2),
-    ("moPenetratedFace3IntSurfIdRep_c", 101, 3),
+const CLASSES: [(&str, u32); 20] = [
+    ("moFromSktEntSurfIdRep_c", 74),
+    ("moFromSktEnt3IntSurfIdRep_c", 83),
+    ("moEndFaceSurfIdRep_c", 40),
+    ("moEndFace3IntSurfIdRep_c", 81),
+    ("moFilletSurfIdRep_c", 72),
+    ("moSurfaceIdRep_c", 36),
+    ("moWzdHoleSurfIdRep_c", code::WIZARD_HOLE),
+    ("moSweepSideSurfIdRep_c", 46),
+    ("moSimpleSurfIdRep_c", 77),
+    ("moThinOffsetSurfIdRep_c", 78),
+    ("moBendEndSurfIdRep_c", 39),
+    ("moRadiateSurfIdRep_c", 44),
+    ("moThinClosingSurfIdRep_c", 47),
+    ("moUnBendSurfIdRep_c", 48),
+    ("moDraftSurfIdRep_c", 70),
+    ("moFaceBlendSurfIdRep_c", 71),
+    ("moSideFace3IntSurfIdRep_c", 82),
+    ("moMoldPartingGeomSurfIdRep_c", 86),
+    ("moNetSideSurfIdRep_c", 100),
+    ("moPenetratedFace3IntSurfIdRep_c", 101),
 ];
 
 #[derive(Debug, Default)]
@@ -70,18 +65,18 @@ pub(crate) struct SelectionHops<'c> {
 /// The classes of a hop that wraps the hop of a face it copies or offsets: the class, its code
 /// in a `FACE_ID_2001` list (§5), and its own words, which stand before the wrapped hop there and
 /// after it in a lane. A word that the lane leaves out is `0`.
-const WRAPPING_CLASSES: [(&str, u32, usize); 11] = [
-    ("moDerivedSurfIdRep_c", code::DERIVED, 1),
-    ("moDerivedSurfIdRep2_c", code::DERIVED_2, 1),
-    ("moPLineSurfIdRep_c", code::SPLIT_LINE, 1),
-    ("moMirPatternSurfIdRep_c", code::MIRROR_PATTERN, 0),
-    ("moMirPatternSurfIdRep2_c", code::MIRROR_PATTERN_2, 1),
-    ("moIndirectSurfIdRep_c", code::INDIRECT, 0),
-    ("moLPatternSurfIdRep_c", code::LINEAR_PATTERN, 2),
-    ("moCirPatternSurfIdRep_c", code::CIRCULAR_PATTERN, 1),
-    ("moCirPatternSurfIdRep2_c", code::CIRCULAR_PATTERN_2, 2),
-    ("moShellSurfIdRep_c", code::SHELL, 0),
-    ("moCopySurfIdRep_c", code::COPY, 1),
+const WRAPPING_CLASSES: [(&str, u32); 11] = [
+    ("moDerivedSurfIdRep_c", code::DERIVED),
+    ("moDerivedSurfIdRep2_c", code::DERIVED_2),
+    ("moPLineSurfIdRep_c", code::SPLIT_LINE),
+    ("moMirPatternSurfIdRep_c", code::MIRROR_PATTERN),
+    ("moMirPatternSurfIdRep2_c", code::MIRROR_PATTERN_2),
+    ("moIndirectSurfIdRep_c", code::INDIRECT),
+    ("moLPatternSurfIdRep_c", code::LINEAR_PATTERN),
+    ("moCirPatternSurfIdRep_c", code::CIRCULAR_PATTERN),
+    ("moCirPatternSurfIdRep2_c", code::CIRCULAR_PATTERN_2),
+    ("moShellSurfIdRep_c", code::SHELL),
+    ("moCopySurfIdRep_c", code::COPY),
 ];
 
 pub(crate) mod code {
@@ -100,14 +95,14 @@ pub(crate) mod code {
 }
 
 pub(crate) fn listed_class(class: &str) -> bool {
-    WRAPPING_CLASSES.iter().any(|(name, _, _)| *name == class)
+    WRAPPING_CLASSES.iter().any(|(name, _)| *name == class)
 }
 
 pub(crate) fn wrapper_words(code: u32) -> Option<usize> {
     let mut classes = WRAPPING_CLASSES.iter();
     classes
-        .find(|(_, known, _)| *known == code)
-        .map(|(_, _, words)| *words)
+        .find(|(_, known)| *known == code)
+        .and_then(|(name, _)| crate::word::wrapper_identity_words(name).map(|(_, list)| list))
 }
 
 /// A `FACE_ID_2001` list of a wrapping class.
@@ -151,9 +146,8 @@ pub(crate) fn wrapper_list(
     words: &[u32],
     inner: &[u32],
 ) -> Option<Vec<u32>> {
-    let &(_, code, own) = WRAPPING_CLASSES
-        .iter()
-        .find(|(name, _, _)| *name == class)?;
+    let &(_, code) = WRAPPING_CLASSES.iter().find(|(name, _)| *name == class)?;
+    let (_, own) = crate::word::wrapper_identity_words(class)?;
     let written = words.len().min(own);
     if words[written..].iter().any(|word| *word != 0) {
         return None;
@@ -170,8 +164,9 @@ pub(crate) fn wrapper_list(
 pub(crate) fn own_words(class: &str) -> Option<usize> {
     CLASSES
         .iter()
-        .find(|(name, _, _)| *name == class)
-        .map(|(_, _, words)| *words)
+        .any(|(name, _)| *name == class)
+        .then(|| crate::word::identity_own_words(class))
+        .flatten()
 }
 
 pub(crate) fn face_id_list(
@@ -180,7 +175,8 @@ pub(crate) fn face_id_list(
     timestamp: u32,
     own: &[u8],
 ) -> Option<Vec<u32>> {
-    let &(_, code, words) = CLASSES.iter().find(|(name, _, _)| *name == class)?;
+    let &(_, code) = CLASSES.iter().find(|(name, _)| *name == class)?;
+    let words = crate::word::identity_own_words(class)?;
     if own.len() != words.checked_mul(4)? {
         return None;
     }
@@ -243,9 +239,10 @@ pub(crate) fn face_lists(values: &[i64]) -> Option<Vec<&[i64]>> {
 pub(crate) fn face_list_prefix(mut values: &[i64]) -> Vec<&[i64]> {
     let mut lists = Vec::new();
     while let [code, _, _, 0, ..] = values {
-        let Some(&(_, _, words)) = CLASSES
+        let Some(words) = CLASSES
             .iter()
-            .find(|(_, class, _)| i64::from(*class) == *code)
+            .find(|(_, class)| i64::from(*class) == *code)
+            .and_then(|(name, _)| crate::word::identity_own_words(name))
         else {
             break;
         };
@@ -397,11 +394,14 @@ impl<'a> Vectors<'a> {
         })
     }
 
-    fn count(&self, marker: usize) -> Option<u32> {
-        let (count, _) = component_vector_at(&self.lane.native_payload, marker)?;
-        u32::try_from(count)
-            .ok()
-            .filter(|count| *count <= MAX_VECTOR_HOPS)
+    fn count(&self, marker: usize) -> Option<usize> {
+        let payload = &self.lane.native_payload;
+        let (count, _) = component_vector_at(payload, marker)?;
+        bounded_len(
+            u64::try_from(count).ok()?,
+            body::LEN,
+            payload.len().checked_sub(entries(marker)?)?,
+        )
     }
 
     fn hops(&self) -> BTreeMap<usize, Hop<'a>> {
@@ -458,7 +458,7 @@ impl<'a> Vectors<'a> {
                     .iter()
                     .map(|(&at, &(name, _))| (Some(at), name)),
             )
-            .filter(|(_, name)| name.ends_with(IDENTITY_CLASS_SUFFIX))
+            .filter(|(_, name)| crate::word::is_id_rep_class(name))
             .filter(|(_, name)| seen.insert(*name))
             .collect::<Vec<_>>();
         let (mut joined, contested) = self.joined(&hops, faces);
@@ -522,10 +522,12 @@ impl<'a> Vectors<'a> {
             let &[code, producer, timestamp, 0, ref fields @ ..] = list else {
                 continue;
             };
-            let class = CLASSES.iter().find(|&&(_, class, words)| {
-                class == code && words == fields.len() && !fields.is_empty()
+            let class = CLASSES.iter().find(|&&(name, class)| {
+                class == code
+                    && crate::word::identity_own_words(name) == Some(fields.len())
+                    && !fields.is_empty()
             });
-            if let Some(&(name, _, _)) = class {
+            if let Some(&(name, _)) = class {
                 by_stamp
                     .entry((producer, timestamp))
                     .or_default()
@@ -577,7 +579,8 @@ impl<'a> Vectors<'a> {
             HopClass::Declared(name) => name,
             HopClass::Tag(tag) => classes.get(&tag)?,
         };
-        let &(_, code, words) = CLASSES.iter().find(|(name, _, _)| *name == class)?;
+        let &(_, code) = CLASSES.iter().find(|(name, _)| *name == class)?;
+        let words = crate::word::identity_own_words(class)?;
         let mut list = vec![code, hop.producer, hop.timestamp, 0];
         list.extend(self.words(hop.own, words)?);
         Some((list, hop.own.checked_add(words.checked_mul(4)?)?))

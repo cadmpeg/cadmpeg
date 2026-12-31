@@ -18,7 +18,10 @@ use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 
-use crate::chunks::{open_long_chunk, warn_checksum, ArchiveVersion, BoundedReader};
+use crate::chunks::{
+    finish_anonymous_direct_chunk, open_long_chunk, open_versioned_anonymous, warn_checksum,
+    ArchiveVersion, BoundedReader,
+};
 use crate::decoded_curve::DecodedCurve;
 use crate::geometry_error::error;
 use crate::geometry_error::GeometryError;
@@ -27,7 +30,7 @@ use crate::nurbs_join::exact_nurbs;
 use crate::settings::{
     bbox, interval, plane, point, vector as native_vector, MillimeterScale, Plane,
 };
-use crate::wire::{increasing_interval, open_uuid_list, vector, Uuid};
+use crate::wire::{increasing_interval, open_uuid_list, vector, Uuid, ANONYMOUS};
 
 const EPS_SURFACE_DEGENERATE: f64 = 1.0e-10;
 
@@ -284,16 +287,13 @@ fn read_clipping_plane_surface(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<DecodedSurface, GeometryError> {
-    const ANONYMOUS: u32 = 0x4000_8000;
-    let (outer, mut payload) = open_long_chunk(
+    let (outer, mut payload, version) = open_versioned_anonymous(
         data,
         reader.position(),
         reader.end(),
         archive,
-        ANONYMOUS,
         "invalid clipping-plane outer chunk",
     )?;
-    let version = (payload.i32()?, payload.i32()?);
     if version.0 != 1 || version.1 < 0 {
         return Err(GeometryError::unsupported(
             outer.body().start,
@@ -310,8 +310,14 @@ fn read_clipping_plane_surface(
     )?;
     let geometry = read_plane_surface_with_parameterization(&mut plane_reader, scale)?;
     plane_reader.skip_remaining()?;
-    warn_checksum(data, &plane_chunk, &[], "clipping-plane carrier", warnings)?;
-    payload.advance_past(&plane_chunk)?;
+    finish_anonymous_direct_chunk(
+        &mut payload,
+        &plane_chunk,
+        &plane_reader,
+        &[],
+        "clipping-plane carrier",
+        warnings,
+    )?;
     let clipping_plane_range = read_clipping_plane(data, &mut payload, archive, warnings)?;
     payload.skip_remaining()?;
     warn_checksum(
@@ -334,22 +340,19 @@ fn read_clipping_plane(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Range<usize>, GeometryError> {
-    const ANONYMOUS: u32 = 0x4000_8000;
-    let (chunk, mut payload) = open_long_chunk(
+    let (chunk, mut payload, (major, minor)) = open_versioned_anonymous(
         data,
         reader.position(),
         reader.end(),
         archive,
-        ANONYMOUS,
         "invalid clipping-plane chunk",
     )?;
-    if payload.i32()? != 1 {
+    if major != 1 {
         return Err(GeometryError::unsupported(
             chunk.body().start,
             "unsupported clipping-plane major version",
         ));
     }
-    let minor = payload.i32()?;
     if minor < 0 {
         return Err(GeometryError::unsupported(
             chunk.body().start,
@@ -363,7 +366,7 @@ fn read_clipping_plane(
     let _enabled = payload.bool()?;
     let uuid_list_range = if minor != 0 {
         let (chunk, mut list, count) =
-            open_uuid_list(&mut payload, archive, "clipping viewport list")?;
+            open_uuid_list(&mut payload, archive, "clipping viewport list", 1 << 16)?;
         let skip_bytes = count
             .checked_mul(16)
             .ok_or_else(|| error(list.position(), "clipping viewport list size overflow"))?;
@@ -376,11 +379,7 @@ fn read_clipping_plane(
         None
     };
     if minor >= 2 {
-        let depth_offset = payload.position();
-        let depth = payload.f64()?;
-        if !depth.is_finite() {
-            return Err(error(depth_offset, "invalid clipping depth"));
-        }
+        crate::wire::read_finite(&mut payload, "clipping depth")?;
     }
     if minor >= 4 {
         payload.bool()?;
@@ -458,23 +457,18 @@ fn read_revolution(
             "unsupported revolution-surface version",
         ));
     }
+    let from_offset = reader.position();
     let from =
         crate::settings::scaled_point(point(reader)?.0.get(), scale).map_err(|unscaled| {
-            unscaled.charge(error(
-                reader.position(),
-                "scaled revolution axis is invalid",
-            ))
+            unscaled.charge(error(from_offset, "scaled revolution axis is invalid"))
         })?;
+    let to_offset = reader.position();
     let to = crate::settings::scaled_point(point(reader)?.0.get(), scale)
-        .map_err(|unscaled| {
-            unscaled.charge(error(
-                reader.position(),
-                "scaled revolution axis is invalid",
-            ))
-        })?
+        .map_err(|unscaled| unscaled.charge(error(to_offset, "scaled revolution axis is invalid")))?
         .get();
+    let angle_offset = reader.position();
     let angular_interval =
-        increasing_interval(interval(reader)?.0, reader.position(), "revolution angle")?.get();
+        increasing_interval(interval(reader)?.0, angle_offset, "revolution angle")?.get();
     if angular_interval[1] - angular_interval[0] > TAU + EPS_SURFACE_DEGENERATE {
         return Err(error(
             reader.position(),
@@ -482,9 +476,10 @@ fn read_revolution(
         ));
     }
     let parameter_interval = if major >= 2 {
+        let param_offset = reader.position();
         increasing_interval(
             interval(reader)?.0,
-            reader.position(),
+            param_offset,
             "revolution parameter interval",
         )?
         .get()
@@ -566,21 +561,22 @@ fn read_sum(
             "unsupported sum-surface version",
         ));
     }
+    let basepoint_offset = reader.position();
     let native = native_vector(reader)?;
     let offset = Vector3::new(
         crate::settings::scaled_coordinate(native.0[0], scale)
             .map_err(|unscaled| {
-                unscaled.charge(error(reader.position(), "scaled sum basepoint is invalid"))
+                unscaled.charge(error(basepoint_offset, "scaled sum basepoint is invalid"))
             })?
             .get(),
         crate::settings::scaled_coordinate(native.0[1], scale)
             .map_err(|unscaled| {
-                unscaled.charge(error(reader.position(), "scaled sum basepoint is invalid"))
+                unscaled.charge(error(basepoint_offset, "scaled sum basepoint is invalid"))
             })?
             .get(),
         crate::settings::scaled_coordinate(native.0[2], scale)
             .map_err(|unscaled| {
-                unscaled.charge(error(reader.position(), "scaled sum basepoint is invalid"))
+                unscaled.charge(error(basepoint_offset, "scaled sum basepoint is invalid"))
             })?
             .get(),
     );
@@ -821,26 +817,29 @@ fn read_plane_surface_with_parameterization(
             "unsupported plane-surface version",
         ));
     }
+    let plane_offset = reader.position();
     let native_plane = plane(reader)?;
-    let frame = validate_plane(native_plane, reader.position())?;
-    let domain =
-        increasing_interval(interval(reader)?.0, reader.position(), "plane U domain")?.get();
+    let frame = validate_plane(native_plane, plane_offset)?;
+    let u_domain_offset = reader.position();
+    let domain = increasing_interval(interval(reader)?.0, u_domain_offset, "plane U domain")?.get();
+    let v_domain_offset = reader.position();
     let v_domain =
-        increasing_interval(interval(reader)?.0, reader.position(), "plane V domain")?.get();
+        increasing_interval(interval(reader)?.0, v_domain_offset, "plane V domain")?.get();
     let (u_extents, v_extents) = if version & 0x0f == 1 {
-        (
-            increasing_interval(interval(reader)?.0, reader.position(), "plane U extents")?.get(),
-            increasing_interval(interval(reader)?.0, reader.position(), "plane V extents")?.get(),
-        )
+        let u_ext_offset = reader.position();
+        let u_ext =
+            increasing_interval(interval(reader)?.0, u_ext_offset, "plane U extents")?.get();
+        let v_ext_offset = reader.position();
+        let v_ext =
+            increasing_interval(interval(reader)?.0, v_ext_offset, "plane V extents")?.get();
+        (u_ext, v_ext)
     } else {
         (domain, v_domain)
     };
     let geometry = TypedSurface::Plane {
         plane: cadmpeg_ir::geometry::analytic::PlaneSurface::new(
             crate::settings::scaled_point(native_plane.origin.get(), scale).map_err(
-                |unscaled| {
-                    unscaled.charge(error(reader.position(), "scaled plane origin is invalid"))
-                },
+                |unscaled| unscaled.charge(error(plane_offset, "scaled plane origin is invalid")),
             )?,
             frame,
         ),
@@ -897,10 +896,7 @@ fn read_knots(
     let mut knots = Vec::new();
     for _ in 0..count {
         let knot_offset = reader.position();
-        let value = reader.f64()?;
-        let Some(value) = FiniteReal::new(value) else {
-            return Err(error(knot_offset, "NURBS knots are invalid"));
-        };
+        let value = crate::wire::read_finite(reader, "NURBS knot")?;
         if knots.last().is_some_and(|last| value < *last) {
             return Err(error(knot_offset, "NURBS knots are invalid"));
         }
@@ -975,16 +971,16 @@ fn read_poles(
     let mut weights = if rational { Some(Vec::new()) } else { None };
     for _ in 0..count {
         let pole_offset = reader.position();
-        let x = reader.f64()?;
-        let y = reader.f64()?;
-        let z = if dimension == 3 { reader.f64()? } else { 0.0 };
+        let [x, y] = crate::wire::read_finite_array::<2, FiniteReal>(reader, "NURBS pole")?;
+        let z = if dimension == 3 {
+            crate::wire::read_finite(reader, "NURBS pole")?
+        } else {
+            FiniteReal::ZERO
+        };
         let weight = weights
             .as_mut()
             .map(|target| reader.f64().map(|weight| (target, weight)))
             .transpose()?;
-        let [Some(x), Some(y), Some(z)] = [x, y, z].map(FiniteReal::new) else {
-            return Err(error(pole_offset, "NURBS pole is not finite"));
-        };
         let weight = if let Some((target, weight)) = weight {
             let Some(weight) = NonZeroReal::new(weight) else {
                 return Err(error(reader.position(), "NURBS weight is invalid"));

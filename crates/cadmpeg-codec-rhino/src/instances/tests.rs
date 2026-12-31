@@ -1042,6 +1042,34 @@ fn standard_unit_detail_keeps_its_unread_scale_and_name_without_a_loss() {
     assert!(warnings.is_empty());
 }
 
+#[test]
+fn custom_unit_detail_nan_scale_anchors_error_at_meters_per_unit_field() {
+    let archive = ArchiveVersion::V5;
+    let mut body = 11_u32.to_le_bytes().to_vec();
+    let meters_in_body = body.len();
+    body.extend(f64::NAN.to_le_bytes());
+    body.extend(utf16_bytes("custom"));
+    let data = anonymous_chunk(archive, 0, &body);
+    let expected_offset = 12 + 8 + meters_in_body;
+    let mut reader = BoundedReader::new(&data, 0, data.len()).expect("bounded units");
+    let mut warnings = Diagnostics::new();
+    let error = super::unit_detail(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &data,
+        &mut reader,
+        archive,
+        &mut warnings,
+    )
+    .expect_err("NaN custom unit scale");
+    assert!(
+        matches!(
+            error,
+            crate::chunks::FramingError::Structural { offset, .. } if offset == expected_offset
+        ),
+        "expected offset {expected_offset}, got {error:?}"
+    );
+}
+
 #[track_caller]
 fn decode_under_limits(
     scan: &crate::container::Scan<'_>,

@@ -883,12 +883,15 @@ pub(crate) fn flange_edge(reader: &mut Reader<'_>) -> Res<V> {
     if !reader.ptr(None)?.is_ref() {
         return Err(bad("flange edge: no back-reference"));
     }
+    let edge_at = reader.p;
     reader.ptr(Some(&["moCompEdge_c"]))?;
+    let edge = edge_at..reader.p;
     reader.expect_zeros(edge_zeros::LEN, "flange edge zeros")?;
     let geometry = reader.ptr(Some(&["moLinearEdgeGeom_c"]))?;
     if ver_or(reader, 0) >= FLANGE_EDGE_WORD_VERSION {
         reader.expect_zeros(U32_LEN, "flange edge end word")?;
     }
+    reader.note_flange_edge(edge);
     Ok(V::from(geometry))
 }
 
@@ -5118,24 +5121,23 @@ fn sew_keeper_names_at(r: &Reader<'_>, outputs: &[V]) -> Option<(usize, usize)> 
 
 /// Reads the two groups of counted u16 identifier lists that open a surface-identity keeper.
 fn keeper_groups(r: &mut Reader<'_>, what: &str) -> Res<Vec<V>> {
-    let mut groups = Vec::new();
-    for _ in 0..2 {
-        let g = r.u32()?;
-        if g > KEEPER_ENTRIES {
-            return Err(bad(what));
-        }
-        let mut lists = Vec::new();
-        for _ in 0..g {
-            let n = r.u16()?;
-            let mut ids = Vec::new();
-            for _ in 0..n {
-                ids.push(V::from(r.u16()?));
-            }
-            lists.push(V::List(ids));
-        }
-        groups.push(V::List(lists));
-    }
-    Ok(groups)
+    let mut groups = [Vec::new(), Vec::new()];
+    let end = super::idrep::walk_keeper_groups(
+        r,
+        r.p,
+        0..=KEEPER_ENTRIES,
+        0..=u32::from(u16::MAX),
+        |group, span| {
+            let ids = span
+                .step_by(2)
+                .filter_map(|at| r.pu16(at).ok().map(V::from))
+                .collect();
+            groups[group].push(V::List(ids));
+        },
+    )
+    .ok_or_else(|| bad(what))?;
+    r.p = end;
+    Ok(groups.into_iter().map(V::List).collect())
 }
 
 /// `moSewRefSurfIdKeeper_c`: two groups of u16 identifier lists, u16 `0`, a
@@ -6108,7 +6110,7 @@ const FILLET_HEAD_REACH: usize = 256;
 const FILLET_REP_LIMIT: u16 = 64;
 
 pub(crate) fn rep_declared_at(r: &Reader<'_>, at: usize) -> bool {
-    class_ends_with(r, at, &["IdRep_c", "IdRep2_c"])
+    super::refs::hop_at(r, at)
 }
 
 pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
@@ -7167,7 +7169,7 @@ pub(crate) fn compositebody(reader: &mut Reader<'_>) -> Res<()> {
                 && q.checked_add(2).is_some_and(|q2| {
                     reader
                         .tagged_class_at(q2)
-                        .is_some_and(|c| super::refs::is_id_rep_class(c))
+                        .is_some_and(|c| crate::word::is_id_rep_class(c))
                         && id_rep_body_at(reader, reader.tag_end(q2))
                         || declared_id_rep_body_at(reader, q2)
                 })
@@ -7975,6 +7977,12 @@ pub(crate) fn owner_objects(r: &mut Reader<'_>) -> Res<V> {
 const LOOP_LINK_EDGES: u16 = 4096;
 const LOOP_LINK_GAP: usize = 128;
 
+/// The place after the zero bytes that follow an edge of a shut-off loop at `at`.
+pub(crate) fn after_loop_edge(r: &Reader<'_>, at: usize) -> Option<usize> {
+    let next = at.checked_add(r.zero_run(at, LOOP_LINK_GAP))?;
+    (!r.zeros(next, 1)).then_some(next)
+}
+
 /// `moldLoopLink_c`: a little-endian u16 count and that many `moCompEdge_c` objects (the loop's
 /// edges), each followed by zero bytes, then a little-endian u32.
 pub(crate) fn loop_link(r: &mut Reader<'_>) -> Res<V> {
@@ -7985,12 +7993,8 @@ pub(crate) fn loop_link(r: &mut Reader<'_>) -> Res<V> {
     let mut edges = Vec::new();
     for _ in 0..n {
         edges.push(V::from(r.ptr(Some(&["moCompEdge_c"]))?));
-        let Some(z) = (0..=LOOP_LINK_GAP)
-            .find(|&z| r.zeros(r.p, z) && r.p.checked_add(z).is_some_and(|p| !r.zeros(p, 1)))
-        else {
-            return Err(bad(format!("loop link edge tail at +{}", r.p)));
-        };
-        r.skip(z);
+        r.p = after_loop_edge(r, r.p)
+            .ok_or_else(|| bad(format!("loop link edge tail at +{}", r.p)))?;
     }
     let word = r.u32()?;
     Ok(V::map([("edges", V::List(edges)), ("word", V::from(word))]))

@@ -581,16 +581,20 @@ const FLANGE_EDGE_GEOM_GAP: usize = 66;
 /// bytes and the edge's `moLinearEdgeGeom_c`.
 pub(crate) fn flangeperedge(r: &mut Reader<'_>) -> Res<V> {
     r.ptr(None)?;
+    let edge_at = r.p;
     let edge = r.ptr(None)?;
+    let named = edge_at..r.p;
     let z = r.zero_run(r.p, FLANGE_EDGE_ZERO_REACH);
     if z > FLANGE_EDGE_GEOM_GAP + 2 && !r.p.checked_add(z).is_some_and(|at| objat(r, at)) {
         // A null geometry pointer after the gap; the zero bytes that follow belong to the owner.
         r.skip(FLANGE_EDGE_GEOM_GAP);
         let geom = r.ptr(None)?;
+        r.note_flange_edge(named);
         return Ok(V::map([("edge", V::from(edge)), ("geom", V::from(geom))]));
     }
     r.skip(z);
     let geom = r.ptr(Some(&["moLinearEdgeGeom_c"]))?;
+    r.note_flange_edge(named);
     Ok(V::map([("edge", V::from(edge)), ("geom", V::from(geom))]))
 }
 

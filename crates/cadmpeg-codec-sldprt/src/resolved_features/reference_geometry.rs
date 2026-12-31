@@ -2248,19 +2248,9 @@ fn plane_intersection_axis_sources(
     const RECORD_LEN: usize = 46;
     let mut sources = [0; 2];
     let mut source_count = 0_usize;
-    let finder = memchr::memmem::Finder::new(TWO_HANDLE_SENTINELS);
-    let mut cursor = 38_usize;
-    while cursor < payload.len() {
-        let Some(rel) = finder.find(&payload[cursor..]) else {
-            break;
-        };
-        let Some(term) = cursor.checked_add(rel) else {
-            break;
-        };
-        let Some(next_cursor) = term.checked_add(1) else {
-            break;
-        };
-        cursor = next_cursor;
+    for term in
+        crate::word::matching_offsets(payload, TWO_HANDLE_SENTINELS, 38..payload.len(), |_| true)
+    {
         let Some(offset) = term.checked_sub(38) else {
             continue;
         };
@@ -2321,20 +2311,10 @@ fn compact_offset_plane_source(payload: &[u8]) -> Option<u32> {
 
 fn structured_offset_plane_sources(payload: &[u8]) -> impl Iterator<Item = u32> + '_ {
     const RECORD_LEN: usize = 140;
-    let finder = memchr::memmem::Finder::new(TWO_HANDLE_SENTINELS);
-    let mut cursor = 132_usize;
     let mut out = Vec::new();
-    while cursor < payload.len() {
-        let Some(rel) = finder.find(&payload[cursor..]) else {
-            break;
-        };
-        let Some(term) = cursor.checked_add(rel) else {
-            break;
-        };
-        let Some(next_cursor) = term.checked_add(1) else {
-            break;
-        };
-        cursor = next_cursor;
+    for term in
+        crate::word::matching_offsets(payload, TWO_HANDLE_SENTINELS, 132..payload.len(), |_| true)
+    {
         let Some(offset) = term.checked_sub(132) else {
             continue;
         };
@@ -2397,20 +2377,10 @@ fn offset_plane_reference_source(
     self_source: Option<u32>,
 ) -> Option<u32> {
     const RECORD_LEN: usize = 46;
-    let finder = memchr::memmem::Finder::new(TWO_HANDLE_SENTINELS);
     let mut typed_sources = Vec::new();
-    let mut cursor = 38_usize;
-    while cursor < payload.len() {
-        let Some(rel) = finder.find(&payload[cursor..]) else {
-            break;
-        };
-        let Some(term) = cursor.checked_add(rel) else {
-            break;
-        };
-        let Some(next_cursor) = term.checked_add(1) else {
-            break;
-        };
-        cursor = next_cursor;
+    for term in
+        crate::word::matching_offsets(payload, TWO_HANDLE_SENTINELS, 38..payload.len(), |_| true)
+    {
         let Some(offset) = term.checked_sub(38) else {
             continue;
         };
@@ -2466,19 +2436,9 @@ fn offset_plane_reference_source(
 
 fn legacy_offset_plane_face_alias(payload: &[u8]) -> Option<(usize, u32, u32)> {
     let mut unique = None;
-    let finder = memchr::memmem::Finder::new(TWO_HANDLE_SENTINELS);
-    let mut cursor = 107_usize;
-    while cursor < payload.len() {
-        let Some(rel) = finder.find(&payload[cursor..]) else {
-            break;
-        };
-        let Some(term) = cursor.checked_add(rel) else {
-            break;
-        };
-        let Some(next_cursor) = term.checked_add(1) else {
-            break;
-        };
-        cursor = next_cursor;
+    for term in
+        crate::word::matching_offsets(payload, TWO_HANDLE_SENTINELS, 107..payload.len(), |_| true)
+    {
         let Some(offset) = term.checked_sub(107) else {
             continue;
         };

@@ -3,10 +3,10 @@
 
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Chamfer, ChamferSize, Fillet, FilletSection, FilletSet, FilletSize,
-    StationAt, Stations, ValueStation,
+    Stations,
 };
 use cadmpeg_ir::design::selection::OrderedSelection;
-use cadmpeg_ir::scalar::{Fraction, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
 
 use crate::design::edge_sizes::ReadEdgeSizes;
 
@@ -25,7 +25,7 @@ pub(super) fn fillet(
         let size = if set.sizes[0] == set.sizes[1] {
             Some(FilletSize::Radius(Dimension::Literal(set.sizes[0])))
         } else {
-            stations(&edges, set.sizes).map(FilletSize::Variable)
+            Some(FilletSize::Variable(stations(&edges, set.sizes)))
         };
         sets.push(FilletSet::Edges {
             edges,
@@ -85,25 +85,7 @@ fn note(mut dropped: Vec<&'static str>, stating: &Stating<'_>, losses: &mut Vec<
     stating.note(&dropped, losses);
 }
 
-fn stations(
-    edge: &OrderedSelection,
-    radii: [PositiveLength; 2],
-) -> Option<Stations<NonNegativeLength>> {
-    let points = [0.0, 1.0]
-        .into_iter()
-        .zip(radii)
-        .map(|(at, radius)| {
-            Some(ValueStation {
-                value: Some(Dimension::Literal(NonNegativeLength::from(radius))),
-                ..ValueStation::new(StationAt::Parameter {
-                    along: Along::Edge(edge.clone()),
-                    fraction: Some(Dimension::Literal(Fraction::new(at)?)),
-                })
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(Stations {
-        points,
-        ..Stations::new()
-    })
+fn stations(edge: &OrderedSelection, radii: [PositiveLength; 2]) -> Stations<NonNegativeLength> {
+    let ends = radii.map(|radius| Some(Dimension::Literal(NonNegativeLength::from(radius))));
+    Stations::between(Along::Edge(edge.clone()), ends)
 }

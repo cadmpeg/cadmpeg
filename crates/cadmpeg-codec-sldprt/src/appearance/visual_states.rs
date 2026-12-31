@@ -559,7 +559,7 @@ pub(crate) fn resolve(
                 "moCompSolidBody_c" => Layer::Body,
                 "moCompFeature_c" => Layer::Feature,
                 "moCompFace_c" => Layer::Face,
-                name if name.ends_with("SurfIdRep_c") => Layer::Face,
+                name if crate::word::is_surf_id_rep_class(name) => Layer::Face,
                 _ => continue,
             };
             let Some(last_record) = class.content.end().checked_sub(record::LEN - 1) else {

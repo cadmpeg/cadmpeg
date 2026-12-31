@@ -1003,3 +1003,123 @@ fn a_parameter_edit_excuses_the_relations_of_its_own_sketch_only() {
     };
     assert_ne!(unmet("#horizontal", &turned), 0);
 }
+
+#[test]
+fn stating_scalars_keeps_a_thin_revolve_value_only_scalar() {
+    use crate::design_read::nodes::Role;
+    use crate::design_read::parameters::Parameter;
+    use crate::design_read::DesignRead;
+    use crate::records::{
+        Feature as NativeFeature, FeatureHistory, FeatureInputLane, FeatureInputName,
+        FeatureInputScalar, FeatureInputScalarRole, FeatureSource, ObjectId,
+    };
+    use crate::test_support::records::feature_node;
+
+    let build = |input_class: &str, expression: &str| {
+        let mut payload = vec![0x00, 0x00, 0xff, 0xfe, 0xff, 0x02];
+        payload.extend("D1".encode_utf16().flat_map(u16::to_le_bytes));
+        let header_at = payload.len();
+        assert_eq!(header_at, 10);
+        payload.extend([
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00,
+        ]);
+        let value_at = payload.len();
+        payload.extend((90.0_f64.to_radians()).to_le_bytes());
+        assert_eq!(value_at, header_at + 14);
+        let mut feature = NativeFeature {
+            id: "feat".into(),
+            parent: "history".into(),
+            xml_tag: "Feature".into(),
+            tree_parent: None,
+            source_id: FeatureSource::from_value(1),
+            ordinal: 0,
+            name: "RevThin".into(),
+            kind: "Feature".into(),
+            input_class: Some(input_class.into()),
+            suppressed: false,
+            parameters: std::collections::BTreeMap::new(),
+            dimension_properties: std::collections::BTreeMap::new(),
+            properties: std::collections::BTreeMap::new(),
+            text: None,
+            content: Vec::new(),
+        };
+        feature
+            .parameters
+            .insert(nonblank_literal!("D1"), expression.into());
+        let param_id =
+            cadmpeg_ir::design::ids::ParameterId::mint("sldprt:model:parameter#d1").unwrap();
+        let node_id = cadmpeg_ir::design::ids::FeatureId::mint("sldprt:model:feature#1").unwrap();
+        let native = crate::native::SldprtNative {
+            feature_histories: vec![FeatureHistory {
+                id: "history".into(),
+                part_name: None,
+                properties: std::collections::BTreeMap::new(),
+                content: Vec::new(),
+                configurations: Vec::new(),
+                features: vec![feature],
+            }],
+            feature_input_lanes: vec![FeatureInputLane {
+                id: "lane".into(),
+                configuration: None,
+                native_payload: payload.into(),
+                classes: Vec::new(),
+                names: vec![FeatureInputName {
+                    id: "name".into(),
+                    parent: "lane".into(),
+                    ordinal: 0,
+                    offset: 0,
+                    value: "D1".into(),
+                    object_id: ObjectId::from_value(2),
+                }],
+                scalars: vec![FeatureInputScalar {
+                    id: "scalar".into(),
+                    parent: "lane".into(),
+                    feature_ref: Some("feat".into()),
+                    ordinal: 0,
+                    offset: u64::try_from(value_at).unwrap(),
+                    object_id: Some(2),
+                    name: "name".into(),
+                    value: FiniteReal::new(90.0_f64.to_radians()),
+                    role: FeatureInputScalarRole::Driving,
+                    operands: Vec::new(),
+                    archive_class: None,
+                    archive_object_id: None,
+                }],
+                relation_bindings: Vec::new(),
+                relation_instances: Vec::new(),
+                body_selections: Vec::new(),
+                edge_selections: Vec::new(),
+                surface_selections: Vec::new(),
+                generated_surface_identities: Vec::new(),
+                references: Vec::new(),
+                sketch_entities: Vec::new(),
+            }],
+            ..Default::default()
+        };
+        let mut read = DesignRead::default();
+        read.nodes.push(feature_node(
+            node_id.clone(),
+            Some("RevThin"),
+            "feat",
+            Role::Other,
+        ));
+        read.parameters.push(Parameter {
+            id: param_id.clone(),
+            owner: Some(node_id),
+            ordinal: 0,
+            name: "D1".into(),
+            expression: expression.into(),
+            display: None,
+            value: None,
+            dependencies: Vec::new(),
+            properties: std::collections::BTreeMap::new(),
+            pmi: None,
+            native_ref: None,
+        });
+        (super::carriers::stating_scalars(&native, &read), param_id)
+    };
+    let (thin, thin_id) = build("moRevolutionThin_c", "90°");
+    assert_eq!(thin[0].get(&thin_id), Some(&vec![0]));
+    let (ordinary, ordinary_id) = build("moExtrusion_c", "90°");
+    assert_eq!(ordinary[0].get(&ordinary_id), None);
+}
