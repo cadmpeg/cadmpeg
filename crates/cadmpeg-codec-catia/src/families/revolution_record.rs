@@ -8,7 +8,9 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
-use crate::checked::{ExactDeviation, ExactUnitVector3, SquaredLength, UnitFrame3};
+use crate::checked::{
+    ExactDeviation, ExactHypotUnitVector3, ExactUnitVector3, SquaredLength, UnitFrame3,
+};
 use crate::families::knot_lane::limit_ordinals;
 use crate::wire::bytes::read_f64_array;
 
@@ -93,8 +95,8 @@ impl RevolutionRecord {
 /// A 112-byte circle in model space, whose parameter is arc length.
 pub(in crate::families) struct SpatialCircle {
     pub(in crate::families) center: Point3,
-    pub(in crate::families) x: ExactUnitVector3,
-    pub(in crate::families) y: ExactUnitVector3,
+    pub(in crate::families) x: ExactHypotUnitVector3,
+    pub(in crate::families) y: ExactHypotUnitVector3,
     pub(in crate::families) radius: f64,
     pub(in crate::families) range: [f64; 2],
     pub(in crate::families) shift: cadmpeg_ir::scalar::FiniteReal,
@@ -114,8 +116,8 @@ impl SpatialCircle {
         }
         Some(Self {
             center: Point3::new(cx, cy, cz),
-            x: ExactUnitVector3::new([xx, xy, xz])?,
-            y: ExactUnitVector3::new([yx, yy, yz])?,
+            x: ExactHypotUnitVector3::new([xx, xy, xz])?,
+            y: ExactHypotUnitVector3::new([yx, yy, yz])?,
             radius,
             range: IncreasingParameterInterval::new([lo, hi])?.endpoints(),
             shift,

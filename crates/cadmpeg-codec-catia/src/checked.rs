@@ -46,15 +46,6 @@ impl LengthMeasurement for SquaredLength {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct NormLength;
-
-impl LengthMeasurement for NormLength {
-    fn length(value: [f64; 3]) -> f64 {
-        SquaredLength::length(value).sqrt()
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct HypotLength;
 
 impl LengthMeasurement for HypotLength {
@@ -71,7 +62,7 @@ impl LengthMeasurement for HypotLength {
 /// Every measurement and tolerance admits a subset of the IR
 /// [`cadmpeg_ir::scalar::UnitVector3`] set, whose admission is the `hypot`
 /// length within `1e-9` of one. A squared length within `1e-9` of one puts
-/// the norm within about `5e-10` of one, and the square-root and `hypot`
+/// the norm within about `5e-10` of one, and the sum-of-squares and `hypot`
 /// measurements differ from each other by a few units in the last place. The
 /// type holds the admitted IR direction, so the conversion into it is total.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -82,8 +73,6 @@ pub(crate) struct UnitVector3<Tolerance: DeviationTolerance, Measurement: Length
 );
 
 pub(crate) type ExactUnitVector3 = UnitVector3<ExactDeviation, SquaredLength>;
-
-pub(crate) type ExactNormUnitVector3 = UnitVector3<ExactDeviation, NormLength>;
 
 pub(crate) type ExactHypotUnitVector3 = UnitVector3<ExactDeviation, HypotLength>;
 
@@ -335,9 +324,6 @@ mod tests {
         let exact_edge = [0.0, (1.0_f64 + 9.9e-13).sqrt(), 0.0];
         let exact = ExactUnitVector3::new(exact_edge).expect("squared length in the band");
         same_ir_direction(exact.get(), exact.into());
-        let norm =
-            super::ExactNormUnitVector3::new([0.6, 0.8 + 9.0e-13, 0.0]).expect("norm in the band");
-        same_ir_direction(norm.get(), norm.into());
         let exact_hypot =
             ExactHypotUnitVector3::new([0.0, 0.0, -1.0 - 9.0e-13]).expect("hypot band");
         same_ir_direction(exact_hypot.get(), exact_hypot.into());

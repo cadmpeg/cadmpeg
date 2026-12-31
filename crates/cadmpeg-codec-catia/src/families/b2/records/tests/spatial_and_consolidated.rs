@@ -7,6 +7,19 @@ use crate::test_support::test_a5a8::a5_surface_stream;
 use crate::test_support::test_b2::b2_edge_node_stream;
 
 #[test]
+fn b2_spatial_circle_admits_a_direction_by_its_length() {
+    let mut stream = b2_spatial_circle_stream();
+    let offset = 5 + 3 * 8;
+    // The length is within 1e-12 of one and the squared length is not.
+    stream[offset..offset + 8].copy_from_slice(&(1.0_f64 + 8.0e-13).to_le_bytes());
+
+    assert_eq!(
+        crate::families::b2::records::b2_spatial_circles(&stream).len(),
+        1
+    );
+}
+
+#[test]
 fn b2_spatial_circle_parser_rejects_nonorthonormal_invalid_charts_and_nonfinite_payload() {
     for scalar in [3usize, 6, 9, 11, 12] {
         let mut broken = b2_spatial_circle_stream();
