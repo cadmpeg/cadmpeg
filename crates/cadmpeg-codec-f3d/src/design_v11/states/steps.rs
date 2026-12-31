@@ -42,7 +42,7 @@ use crate::history::stored_states::{Revisions, Sink, Slots, StateRecords, Want};
 ///   [`Arc::try_unwrap`] at final materialization when uniquely owned).
 /// - [`RowEdit::Current`]: compact 16-byte handle addressing `&CadIr::geometry`
 ///   directly for BOTH whole and partial [`ResolvedStateView`] extents.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) enum RowEdit<T> {
     Historical(Arc<T>),
     Current(GlobalRowHandle),

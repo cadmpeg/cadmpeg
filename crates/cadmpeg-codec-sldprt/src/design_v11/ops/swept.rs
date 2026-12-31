@@ -351,9 +351,10 @@ impl Reader<'_> {
             .iter()
             .filter(|entity| entity.sketch == sketch && entity.construction != Some(true))
             .filter_map(|entity| {
-                let curve = sketch_chain::curve(&entity.definition);
+                let curve = entity.definition.solved_curve();
                 let point = curve.is_some_and(|curve| matches!(curve, PlanarCurve::Point(_)));
-                (!point).then_some((entity, curve))
+                let ends = self.context.evaluated_ends.get(&entity.id).copied();
+                (!point).then_some((entity, curve.map(|curve| (curve, ends))))
             })
             .unzip();
         let curves = curves.into_iter().collect::<Option<Vec<_>>>()?;

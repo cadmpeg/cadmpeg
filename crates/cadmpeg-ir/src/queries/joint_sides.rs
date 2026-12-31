@@ -26,7 +26,7 @@ use crate::document::CadIr;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::math::{Point3, Vector3};
 use crate::physics::PhysicsTarget;
-use crate::products::ProductDefinition;
+use crate::products::{first_listing, ProductDefinition};
 use crate::queries::design::DesignRecords;
 use crate::queries::{CurrentOccurrence, CurrentProducts, Held, Holders, Placement, Shows};
 use crate::scalar::UnitVector3;
@@ -77,12 +77,9 @@ impl<'ir> JointSides<'ir> {
     /// Reads the structure of `ir`.
     #[must_use]
     pub fn new(ir: &'ir CadIr) -> Self {
-        let mut owners = HashMap::new();
-        for definition in &ir.model.product_definitions {
-            for occurrence in &definition.occurrences {
-                owners.entry(occurrence).or_insert(definition);
-            }
-        }
+        let owners = first_listing(&ir.model.product_definitions, |definition| {
+            &definition.occurrences
+        });
         let mut rigid = BTreeSet::new();
         let mut rigid_definitions = BTreeSet::new();
         for body in &ir.model.rigid_bodies {

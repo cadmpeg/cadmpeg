@@ -6,13 +6,13 @@
 //! a definition it uses is inactive; it is visible where every occurrence
 //! of its path is visible. A value no record states is unknown.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::ProductDefinition;
+use cadmpeg_ir::products::{first_listing, ProductDefinition};
 use cadmpeg_ir::queries::ResolvedOccurrence;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, Storage};
@@ -149,7 +149,7 @@ struct Instance {
 struct Walk<'a> {
     ir: &'a CadIr,
     definitions: BTreeMap<&'a ProductDefinitionId, &'a ProductDefinition>,
-    owners: BTreeMap<&'a OccurrenceId, &'a ProductDefinitionId>,
+    owners: HashMap<&'a OccurrenceId, &'a ProductDefinition>,
     names: BTreeMap<&'a OccurrenceId, Option<&'a str>>,
     requested: Option<&'a ConfigurationId>,
     rolled_back: BTreeSet<&'a OccurrenceId>,
@@ -159,13 +159,12 @@ struct Walk<'a> {
 impl<'a> Walk<'a> {
     fn of(ir: &'a CadIr, requested: Option<&'a ConfigurationId>) -> Self {
         let mut definitions = BTreeMap::new();
-        let mut owners = BTreeMap::new();
         for definition in &ir.model.product_definitions {
             definitions.entry(&definition.id).or_insert(definition);
-            for id in &definition.occurrences {
-                owners.entry(id).or_insert(&definition.id);
-            }
         }
+        let owners: HashMap<_, _> = first_listing(&ir.model.product_definitions, |definition| {
+            &definition.occurrences
+        });
         let occurrences = ir.model.occurrences.iter().rev();
         Self {
             ir,
@@ -264,7 +263,7 @@ impl<'a> Walk<'a> {
             .resolved_occurrences(&steps, self.requested)?
             .with_context(|| format!("occurrence {} is not in the document", id.as_str()))?;
         let last = levels.last().context("an occurrence path is empty")?;
-        let owner = self.owners.get(&path[0]).copied();
+        let owner = self.owners.get(&path[0]).map(|owner| &owner.id);
         let definition = self.definitions.get(&last.prototype).copied();
         self.rows.push(Instance {
             path: path.iter().map(|id| id.as_str().to_owned()).collect(),
