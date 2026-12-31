@@ -96,3 +96,39 @@ fn active_brep_face_namespace_accepts_default_or_matching_named_source() {
         "history"
     ));
 }
+
+#[test]
+fn sole_history_for_faces_disambiguates_unqualified_ids_by_primary_brep() {
+    use cadmpeg_ir::ids::FaceId;
+
+    let histories = histories(["a", "b"]);
+    let unqualified = FaceId::mint("f3d:brep:entity#17").expect("identity grammar");
+    let qualified_a = FaceId::mint("f3d:brep/a/brep:entity#17").expect("identity grammar");
+    for mode in [super::FaceMatch::Any, super::FaceMatch::All] {
+        assert_eq!(
+            super::sole_history_for_faces(&histories, &[&unqualified], mode, None)
+                .map(|h| h.id.as_str()),
+            None
+        );
+        assert_eq!(
+            super::sole_history_for_faces(
+                &histories,
+                &[&unqualified],
+                mode,
+                Some("Breps.BlobParts/BREP.b"),
+            )
+            .map(|h| h.id.as_str()),
+            Some(histories[1].id.as_str())
+        );
+        assert_eq!(
+            super::sole_history_for_faces(&histories, &[&qualified_a], mode, None)
+                .map(|h| h.id.as_str()),
+            Some(histories[0].id.as_str())
+        );
+    }
+    assert_eq!(
+        super::sole_history_for_faces(&histories, &[], super::FaceMatch::All, Some("BREP.a"))
+            .map(|h| h.id.as_str()),
+        None
+    );
+}

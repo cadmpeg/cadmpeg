@@ -10,8 +10,10 @@
 //! picks and their names as its native selection, and a body operand keeps the
 //! body names.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::array::cross;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::json;
@@ -39,8 +41,8 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::ops::sheet_metal::{BendSpec, SheetMetal, SheetMetalKind};
 use cadmpeg_ir::design::ops::swept::{
     Guide, HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, HelixStart, Loft, LoftShape,
-    ScalingLaw, Section, SectionForm, SectionPlacement, SectionShape, SpineLimits, Sweep,
-    SweepControls, SweepOrientation, SweepSection, Twist,
+    ScalingLaw, Section, SectionPlacement, SectionShape, SpineLimits, Sweep, SweepControls,
+    SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
     Hand, LoopNesting, NativeOptions, SymmetricMeasure, Targets, Thickness, WallSide,
@@ -59,7 +61,7 @@ use super::expr::{Kind, Scope};
 use super::make;
 use super::names;
 use super::sketch::{self, Frame, V3};
-use super::{RunFields, SketchUse, COUNT_EXTENT, RUN_FIELDS};
+use super::{pattern_keys, RunFields, SketchUse, COUNT_EXTENT, RUN_FIELDS};
 
 const DRAFT_PULL_PARALLEL: f64 = 1.0e-9;
 
@@ -72,8 +74,13 @@ pub(super) struct Inputs<'i> {
     pub(super) replays: &'i BTreeMap<u64, crate::seed_replay::SeedReplay>,
     /// The names of the bodies that the features so far make.
     pub(super) bodies: &'i super::bind::BodyNames,
+    pub(super) sketch_entities: &'i [cadmpeg_ir::design::ops::sketch::SketchEntity<
+        cadmpeg_ir::design::ops::sketch::Planar,
+    >],
     /// The count of the selections that are only native text.
     pub(super) unread: Cell<usize>,
+    /// The fields of a typed operation that no native option holds.
+    pub(super) omitted: RefCell<Vec<String>>,
 }
 
 /// Whether each field of `record` that has a value is a field of every feature
@@ -110,8 +117,23 @@ fn unit(vector: V3) -> Option<V3> {
 
 impl Inputs<'_> {
     fn unread<O: MemberOrder>(&self, source: &Value) -> Option<Selection<O>> {
-        self.unread.set(self.unread.get() + 1);
+        if let Some(next) = self.unread.get().checked_add(1) {
+            self.unread.set(next);
+        }
         make::unread(source.to_string())
+    }
+
+    fn note_native_picks<O: MemberOrder>(&self, selection: &Selection<O>) {
+        if let Picks::Named(picks) = &selection.picks {
+            let count = picks
+                .as_slice()
+                .iter()
+                .filter(|pick| matches!(pick.target, PickTarget::Native { .. }))
+                .count();
+            if let Some(next) = self.unread.get().checked_add(count) {
+                self.unread.set(next);
+            }
+        }
     }
 
     /// The picks of `record`, each by its stored name.
@@ -126,8 +148,13 @@ impl Inputs<'_> {
             return None;
         }
         let names = record.get(names).unwrap_or(&Value::Null);
-        names::picks(names, points, self.faces, parse)
-            .or_else(|| self.unread(&json!({"picks": points, "names": names})))
+        match names::picks(names, points, self.faces, parse) {
+            Some(selection) => {
+                self.note_native_picks(&selection);
+                Some(selection)
+            }
+            None => self.unread(&json!({"picks": points, "names": names})),
+        }
     }
 
     fn faces<O: MemberOrder>(&self, record: &Value) -> Option<Selection<O>> {
@@ -140,7 +167,7 @@ impl Inputs<'_> {
 
     /// The selection of named bodies, by the features that make them where the
     /// names say which.
-    fn bodies<O: MemberOrder>(&self, names: &Value) -> Option<Selection<O>> {
+    pub(super) fn bodies<O: MemberOrder>(&self, names: &Value) -> Option<Selection<O>> {
         match names {
             Value::String(_) => self.bodies.selection(std::slice::from_ref(names)),
             Value::Array(names) if !names.is_empty() => self.bodies.selection(names),
@@ -209,6 +236,10 @@ impl Inputs<'_> {
             )))),
             "construction_axis" => self.construction_axis(record),
             "sheet_contour" => self.sheet_contour(record),
+            "cell_grid" => self.cell_grid(record),
+            "living_hinge" => self.living_hinge(record),
+            "finger_joint" => self.finger_joint(record),
+            "tab_slot" => self.tab_slot(record),
             _ => None,
         }
     }
@@ -433,11 +464,14 @@ impl Inputs<'_> {
 
     fn draft(&self, record: &Value) -> Option<FeatureOperation> {
         let faces = self.faces(record)?;
-        let name = record.get("neutral")?.as_str()?.to_ascii_uppercase();
-        if !matches!(name.as_str(), "XY" | "XZ" | "YZ") {
-            return None;
-        }
-        let frame = sketch::origin_plane(&name)?;
+        let neutral = record.get("neutral")?;
+        let frame = match neutral.as_str() {
+            Some(name) if matches!(name.to_ascii_uppercase().as_str(), "XY" | "XZ" | "YZ") => {
+                sketch::origin_plane(name)?
+            }
+            Some(_) => return None,
+            None => sketch::plane(neutral, self.scope, self.planes, 0)?,
+        };
         let normal = unit(frame.normal())?;
         let pull = match record.get("pull") {
             None | Some(Value::Null) => None,
@@ -484,10 +518,10 @@ impl Inputs<'_> {
                     .strip_prefix('M')
                     .is_some_and(|size| size.starts_with(|digit: char| digit.is_ascii_digit())) =>
             {
-                Some(StandardSize {
-                    size: make::text(designation).map(Dimension::Literal),
-                    ..StandardSize::new(make::text("metric")?)
-                })
+                Some(StandardSize::sized(
+                    make::text("metric")?,
+                    make::text(designation),
+                ))
             }
             Some(designation) => {
                 if let (Some(name), Some(value)) = (
@@ -512,32 +546,72 @@ impl Inputs<'_> {
         })))
     }
 
+    fn check_tangent_chain(record: &Value) -> bool {
+        record
+            .get("tangent_chain")
+            .filter(|value| !value.is_null())
+            .is_none_or(|value| value.as_bool() == Some(false))
+    }
+
     fn fillet(&self, record: &Value) -> Option<FeatureOperation> {
-        let radius = self.positive(record.get("radius"))?;
-        let size = match record.get("style").and_then(|style| {
-            style
-                .as_str()
-                .or_else(|| style.get("type").and_then(Value::as_str))
-        }) {
-            None | Some("constant") => FilletSize::Radius(radius),
-            Some("chord") => FilletSize::Chord(radius),
+        if !Self::check_tangent_chain(record) {
+            return None;
+        }
+        let chord = match record
+            .get("style")
+            .and_then(|s| s.as_str().or_else(|| s.get("type").and_then(Value::as_str)))
+        {
+            None | Some("constant") => false,
+            Some("chord") => true,
             Some(_) => return None,
         };
+        let make_set = |edges, radius| FilletSet::Edges {
+            edges,
+            section: FilletSection {
+                size: Some(if chord {
+                    FilletSize::Chord(radius)
+                } else {
+                    FilletSize::Radius(radius)
+                }),
+                ..FilletSection::new()
+            },
+            spine: None,
+            hold: [None, None],
+        };
+        let edges = self.edges(record)?;
+        let sets = match record.get("edge_radii").filter(|v| !v.is_null()) {
+            None => vec![make_set(edges, self.positive(record.get("radius"))?)],
+            Some(radii) => {
+                let radii = radii.as_array()?;
+                let Picks::Named(members) = edges.picks else {
+                    return None;
+                };
+                let picks = members.as_slice();
+                if radii.is_empty() || radii.len() != picks.len() {
+                    return None;
+                }
+                picks
+                    .iter()
+                    .zip(radii)
+                    .map(|(p, r)| {
+                        Some(make_set(
+                            make::selection(vec![p.clone()])?,
+                            self.positive(Some(r))?,
+                        ))
+                    })
+                    .collect::<Option<Vec<_>>>()?
+            }
+        };
         Some(FeatureOperation::Fillet(Box::new(Fillet {
-            sets: vec![FilletSet::Edges {
-                edges: self.edges(record)?,
-                section: FilletSection {
-                    size: Some(size),
-                    ..FilletSection::new()
-                },
-                spine: None,
-                hold: [None, None],
-            }],
+            sets,
             ..Fillet::new(BlendControls::default())
         })))
     }
 
     fn chamfer(&self, record: &Value) -> Option<FeatureOperation> {
+        if !Self::check_tangent_chain(record) {
+            return None;
+        }
         let distance = self.positive(record.get("distance"))?;
         let second = record.get("distance2").filter(|value| !value.is_null());
         let angle = record.get("angle").filter(|value| !value.is_null());
@@ -715,9 +789,9 @@ impl Inputs<'_> {
     fn pattern(&self, record: &Value) -> Option<FeatureOperation> {
         let kind = record.get("pattern")?;
         let layout = match kind.get("type")?.as_str()? {
-            "rectangular" => self.rectangular(kind)?,
-            "circular" => self.circular(kind)?,
-            "path" => self.path(kind)?,
+            pattern_keys::RECTANGULAR => self.rectangular(kind)?,
+            pattern_keys::CIRCULAR => self.circular(kind)?,
+            pattern_keys::PATH => self.path(kind)?,
             _ => return None,
         };
         self.patterned(record, layout)
@@ -786,12 +860,13 @@ impl Inputs<'_> {
     }
 
     fn circular(&self, pattern: &Value) -> Option<PatternLayout> {
-        let origin = sketch::point(pattern.get("origin"), self.scope)?;
-        let mut axis = unit(sketch::numbers3(pattern.get("axis"))?)?;
-        let count = bind::count_dimension(self.scope, pattern.get("count")?, self.integers)?;
-        let angle = pattern.get("angle")?;
+        let origin = sketch::point(pattern.get(pattern_keys::ORIGIN), self.scope)?;
+        let mut axis = unit(sketch::numbers3(pattern.get(pattern_keys::AXIS))?)?;
+        let count =
+            bind::count_dimension(self.scope, pattern.get(pattern_keys::COUNT)?, self.integers)?;
+        let angle = pattern.get(pattern_keys::ANGLE)?;
         let total = self.scope.eval_json(angle, Kind::Angle)?;
-        let (left, sides) = match pattern.get("alignment").and_then(Value::as_str) {
+        let (left, sides) = match pattern.get(pattern_keys::ALIGNMENT).and_then(Value::as_str) {
             None | Some("right") => (false, RunSides::One),
             Some("left") => (true, RunSides::One),
             Some("center") => (
@@ -803,13 +878,41 @@ impl Inputs<'_> {
             ),
             Some(_) => return None,
         };
-        let reversed = pattern.get("reversed").and_then(Value::as_bool) == Some(true);
+        let reversed = pattern.get(pattern_keys::REVERSED).and_then(Value::as_bool) == Some(true);
         if (total < 0.0) != (left != reversed) {
             axis = axis.map(|component| -component);
         }
         let span = super::linked_angle(self.scope, angle, total.abs())?;
+        let mut axis_construction = make::axis(origin, axis)?;
+        let mut axis_extras = serde_json::Map::new();
+        let known = [
+            "type",
+            pattern_keys::ORIGIN,
+            pattern_keys::AXIS,
+            pattern_keys::COUNT,
+            pattern_keys::ANGLE,
+            pattern_keys::ALIGNMENT,
+            pattern_keys::REVERSED,
+        ];
+        for (key, value) in pattern.as_object().into_iter().flatten() {
+            if value.is_null() || known.contains(&key.as_str()) {
+                continue;
+            }
+            if key.starts_with("axis_") || key == "reference" {
+                axis_extras.insert(key.clone(), value.clone());
+            } else {
+                self.omitted.borrow_mut().push(key.clone());
+            }
+        }
+        if !axis_extras.is_empty() {
+            if let Some(selection) = self.unread(&Value::Object(axis_extras)) {
+                axis_construction
+                    .inputs
+                    .push(ConstructionInput::coincident(selection));
+            }
+        }
         Some(PatternLayout::Circular(CircularLayout::new(
-            make::axis(origin, axis)?,
+            axis_construction,
             PatternRun::new(
                 Spacing::Span {
                     count: Some(count),
@@ -847,7 +950,7 @@ impl Inputs<'_> {
         {
             return None;
         }
-        let count_expr = pattern.get("count")?;
+        let count_expr = pattern.get(pattern_keys::COUNT)?;
         let spacing_expr = pattern.get("spacing")?;
         length(self.scope, Some(spacing_expr))?;
         let distance = bind::signed_length(self.scope, spacing_expr)?;
@@ -877,10 +980,16 @@ impl Inputs<'_> {
         self.patterned(record, PatternLayout::Mirror(MirrorLayout::new(plane)))
     }
 
+    pub(super) fn decode_profile(&self, record: &Value, sketch: u64) -> Option<Selection<Ordered>> {
+        let selection = super::decode_profile(record, sketch, self.sketch_entities)?;
+        self.note_native_picks(&selection);
+        Some(selection)
+    }
+
     fn section(&self, record: &Value) -> Option<Selection<Ordered>> {
         let sketch = record.get("sketch")?.as_u64()?;
         self.sketches.contains_key(&sketch).then_some(())?;
-        profile(record, sketch)
+        self.decode_profile(record, sketch)
     }
 
     fn sweep(&self, record: &Value) -> Option<FeatureOperation> {
@@ -894,10 +1003,10 @@ impl Inputs<'_> {
             return None;
         }
         let orientation = match record.get("orientation") {
-            None | Some(Value::Null) => SweepOrientation::FollowPath,
+            None | Some(Value::Null) => None,
             Some(Value::String(name)) => match name.as_str() {
-                "perpendicular" => SweepOrientation::FollowPath,
-                "parallel" => SweepOrientation::Fixed,
+                "perpendicular" => Some(SweepOrientation::FollowPath),
+                "parallel" => Some(SweepOrientation::Fixed),
                 _ => return None,
             },
             Some(_) => return None,
@@ -925,7 +1034,7 @@ impl Inputs<'_> {
             SweepSection::Profile(self.section(record)?),
             self.path_curves(record)?,
             SweepControls {
-                orientation: Some(orientation),
+                orientation,
                 twist,
                 scaling,
                 ..SweepControls::new()
@@ -975,7 +1084,7 @@ impl Inputs<'_> {
         let placed = make::frame(FrameValue::from_axes(
             make::point3(base)?,
             axis,
-            cadmpeg_ir::units::reference::ReferenceRule::SOLIDCRAFT_COIL.direction(axis),
+            cadmpeg_ir::scalar::reference::ReferenceRule::SOLIDCRAFT_COIL.direction(axis),
         )?);
         Some(FeatureOperation::HelicalSweep(Box::new(HelicalSweep::new(
             HelicalSection::Generated {
@@ -1020,13 +1129,25 @@ impl Inputs<'_> {
         if unsupported || !scale_fit {
             return None;
         }
-        let sections = record
-            .get("sections")?
-            .as_array()?
+        let items = record.get("sections")?.as_array()?;
+        (items.len() >= 2).then_some(())?;
+        let mut has_readable = false;
+        let sections: Vec<Section> = items
             .iter()
-            .map(|section| Some(Section::new(SectionForm::Profile(self.section(section)?))))
-            .collect::<Option<Vec<_>>>()?;
-        (sections.len() >= 2).then_some(())?;
+            .map(|section| {
+                let selection = match self.section(section) {
+                    Some(selection) => {
+                        has_readable = true;
+                        selection
+                    }
+                    None => self.unread(section).unwrap_or_else(|| {
+                        Selection::new(cadmpeg_ir::design::selection::Anchor::Input, Picks::Unread)
+                    }),
+                };
+                Section::of(selection)
+            })
+            .collect();
+        has_readable.then_some(())?;
         let guides = match record.get("rails") {
             None | Some(Value::Null) => Vec::new(),
             Some(rails) => rails

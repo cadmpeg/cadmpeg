@@ -720,5 +720,72 @@ fn header_unestablished_base_matches_full_deltas_read() {
             .unestablished_base()
     );
     assert!(DeltasRecords::header_unestablished_base(&wrong_base).is_some());
+    let parsed = crate::stream::read(&wrong_base, crate::stream::TransmitForm::Transmit)
+        .expect("complete wrong-base header frames");
+    let truncated = &wrong_base[..parsed.schema_end];
+    assert_eq!(
+        DeltasRecords::header_unestablished_base(truncated).map(|base| base.base),
+        Some(12006)
+    );
     assert_eq!(DeltasRecords::header_unestablished_base(b"bad"), None);
+}
+
+#[test]
+fn full_counts_uses_node_type_census_names() {
+    let mut bytes = test_pmarks::prefix(1);
+    // SPUN_SURF (68): base-13006 list has 16 fixed fields.
+    bytes.extend([0, 68, 255]);
+    bytes.extend([0, 10]); // xmt = 10
+    bytes.extend(1u32.to_be_bytes()); // node_id
+    bytes.extend([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]); // attributes_features, owner, next, previous, geometric_owner (null + status)
+    bytes.push(b'+'); // sense
+    bytes.extend([0, 1, 0]); // profile (null + status)
+    bytes.extend([0.0_f64; 3].iter().flat_map(|v| v.to_be_bytes())); // base
+    bytes.extend([0.0_f64, 0.0, 1.0].iter().flat_map(|v| v.to_be_bytes())); // axis
+    bytes.extend([0.0_f64; 3].iter().flat_map(|v| v.to_be_bytes())); // start
+    bytes.extend([0.0_f64; 3].iter().flat_map(|v| v.to_be_bytes())); // end
+    bytes.extend(0.0_f64.to_be_bytes()); // start_param
+    bytes.extend(0.0_f64.to_be_bytes()); // end_param
+    bytes.extend([1.0_f64, 0.0, 0.0].iter().flat_map(|v| v.to_be_bytes())); // x_axis
+    bytes.extend(0.0_f64.to_be_bytes()); // scale
+
+    // KNOT_MULT (127): base-13006 list has 1 variable short field.
+    bytes.extend([0, 127, 255]);
+    bytes.extend(1u32.to_be_bytes()); // length = 1
+    bytes.extend([0, 11]); // xmt = 11
+    bytes.extend(2u16.to_be_bytes()); // mult[0]
+    let bytes = test_pmarks::complete(bytes);
+    with_decode_context(|_ctx| {
+        let owner = DeltasRecords::read(&bytes).unwrap();
+        assert_eq!(owner.end(), &DeltasEnd::Complete);
+        let counts = owner.census().full_counts();
+        assert_eq!(counts.get("SPUN_SURF"), Some(&1), "counts: {counts:?}");
+        assert_eq!(counts.get("KNOT_MULT"), Some(&1), "counts: {counts:?}");
+    });
+}
+
+#[test]
+fn transmit_state_enforces_deltas_maximum_and_zero_user_fields() {
+    use super::transmit_state::TransmitState;
+    assert!(TransmitState::new(
+        "Transmit (deltas)".to_owned(),
+        "SCH_999_13006".to_owned(),
+        4,
+        0,
+    )
+    .is_ok());
+    assert!(TransmitState::new(
+        "Transmit (deltas)".to_owned(),
+        "SCH_999_13006".to_owned(),
+        3,
+        0,
+    )
+    .is_err());
+    assert!(TransmitState::new(
+        "Transmit (deltas)".to_owned(),
+        "SCH_999_13006".to_owned(),
+        4,
+        1,
+    )
+    .is_err());
 }

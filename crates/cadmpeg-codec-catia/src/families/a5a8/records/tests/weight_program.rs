@@ -5,8 +5,11 @@ use super::*;
 #[track_caller]
 fn read_weights(bytes: &[u8], rows: usize, columns: usize, end: usize) -> (Vec<f64>, bool, usize) {
     let mut at = 0;
-    let weights = super::super::a5_weights(bytes, &mut at, rows, columns, end)
-        .expect("decode the weight program");
+    let weights = crate::test_support::with_service_context(|ctx| {
+        super::super::a5_weights(ctx, bytes, &mut at, rows, columns, end)
+    })
+    .expect("weight allocation")
+    .expect("decode the weight program");
     let values = weights
         .values
         .into_iter()
@@ -54,7 +57,10 @@ fn only_a_row_control_without_a_stated_meaning_charges_the_assumption() {
     for (program, assumed) in [(literal, false), (partial, true), (repeated, true)] {
         let bytes = surface_with_six_weight_columns(&program);
         let mut refusal = crate::nurbs::LaneRefusals::new();
-        let surfaces = super::super::a5_surfaces(&bytes, &mut refusal).expect("surface decode");
+        let surfaces = crate::test_support::with_service_context(|ctx| {
+            super::super::a5_surfaces(ctx, &bytes, &mut refusal)
+        })
+        .expect("surface decode");
         assert_eq!(surfaces.len(), 1);
         assert_eq!(
             (
@@ -109,7 +115,10 @@ fn direct_positive_weight_grid_retains_each_weight_and_charges_the_grid_loss() {
         &weights.into_iter().flat_map(le_f64).collect::<Vec<_>>(),
     );
     let mut refusal = crate::nurbs::LaneRefusals::new();
-    let surfaces = super::super::a5_surfaces(&bytes, &mut refusal).expect("direct weight grid");
+    let surfaces = crate::test_support::with_service_context(|ctx| {
+        super::super::a5_surfaces(ctx, &bytes, &mut refusal)
+    })
+    .expect("direct weight grid");
     assert_eq!(surfaces.len(), 1);
     assert_eq!(
         surfaces[0]
@@ -130,8 +139,10 @@ fn direct_positive_weight_grid_retains_each_weight_and_charges_the_grid_loss() {
     prefixed.extend(weights.into_iter().flat_map(le_f64));
     let prefixed = rational_surface_with_weight_bytes(&prefixed);
     let mut prefixed_refusal = crate::nurbs::LaneRefusals::new();
-    let prefixed_surfaces = super::super::a5_surfaces(&prefixed, &mut prefixed_refusal)
-        .expect("command-00 weight grid");
+    let prefixed_surfaces = crate::test_support::with_service_context(|ctx| {
+        super::super::a5_surfaces(ctx, &prefixed, &mut prefixed_refusal)
+    })
+    .expect("command-00 weight grid");
     assert_eq!(
         prefixed_surfaces[0]
             .geometry
@@ -144,7 +155,7 @@ fn direct_positive_weight_grid_retains_each_weight_and_charges_the_grid_loss() {
 }
 
 #[test]
-fn direct_nonpositive_weight_refuses_the_surface_without_a_loss() {
+fn direct_nonpositive_weight_refuses_the_surface_with_a_loss() {
     for bad in [0.0, -1.5] {
         let mut weights = [1.25, bad, 1.5, 1.75]
             .into_iter()
@@ -153,10 +164,15 @@ fn direct_nonpositive_weight_refuses_the_surface_without_a_loss() {
         weights[0] = 0x11;
         let bytes = rational_surface_with_weight_bytes(&weights);
         let mut refusal = crate::nurbs::LaneRefusals::new();
-        assert!(super::super::a5_surfaces(&bytes, &mut refusal)
-            .expect("refused weight grid")
-            .is_empty());
-        assert!(refusal.take_notes().is_empty());
+        assert!(crate::test_support::with_service_context(|ctx| {
+            super::super::a5_surfaces(ctx, &bytes, &mut refusal)
+        })
+        .expect("refused weight grid")
+        .is_empty());
+        assert!(
+            refusal.holds(super::super::A5_NURBS_SURFACE_PART, 0),
+            "refused mode 0x05 weight program must record a give-up"
+        );
     }
 }
 

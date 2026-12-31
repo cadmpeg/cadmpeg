@@ -4,8 +4,8 @@
 use crate::test_support::decode;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{Coedge, LoopBoundaryRole, Sense};
 use cadmpeg_ir::CadIr;
 
@@ -104,7 +104,7 @@ fn pcurve_area(ir: &CadIr, loop_id: &str) -> f64 {
                 .unwrap();
             let [start, end] = pcurve_use.parameter_range.map_or_else(
                 || pcurve.parameter_range().unwrap().get(),
-                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints,
+                cadmpeg_ir::scalar::DirectedParameterRange::endpoints,
             );
             for step in 0..=SAMPLES_PER_COEDGE {
                 let t = start + (end - start) * f64::from(step) / f64::from(SAMPLES_PER_COEDGE);
@@ -135,10 +135,8 @@ fn face_loops(ir: &CadIr) -> Vec<(String, LoopBoundaryRole)> {
 
 fn decoded(bytes: Vec<u8>) -> CadIr {
     let result = decode(bytes);
-    assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok());
+    crate::test_support::assert_lossless(&result);
+    crate::test_support::assert_valid_model(result.ir());
     result.ir().clone()
 }
 
@@ -307,7 +305,15 @@ fn a_band_with_a_bare_closed_hole_resolves_its_hole_and_rings() {
 fn an_invalid_face_charges_no_unresolved_winding_for_its_valid_boundaries() {
     let result = crate::test_support::decode(ring_band_with_bare_hole_file(false));
     let losses = &result.report().losses;
-    assert!(result.ir().geometry.faces.is_empty());
+    assert_eq!(result.ir().geometry.faces.len(), 1);
+    assert!(
+        matches!(
+            result.ir().geometry.faces[0].loops,
+            cadmpeg_ir::topology::FaceLoops::PartialClassified { .. }
+        ),
+        "{:?}",
+        result.ir().geometry.faces[0].loops
+    );
     assert!(
         losses.iter().any(|loss| {
             crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)

@@ -8,13 +8,10 @@ const OPERATION: usize = 28;
 
 fn at_operation(extent: DesignExtrudeExtent) -> DesignExtrudePrologue {
     let mut stated = prologue(extent, DesignExtrudeStart::ProfilePlane);
-    let DesignExtrudePrologue::ReferenceAware {
-        operation_offset, ..
-    } = &mut stated
-    else {
+    let Some(common) = crate::test_support::extrusion::shifted_mut(&mut stated) else {
         panic!("a reference-aware prologue")
     };
-    *operation_offset = u64_from_index(OPERATION);
+    common.operation_offset = u64_from_index(OPERATION);
     stated
 }
 
@@ -59,11 +56,8 @@ fn an_opposed_normal_needs_its_place_a_unit_length_and_a_distance_for_caps() {
     };
     assert!(opposed_normal_admitted(undecided, through_all));
     let mut reversed = distance;
-    if let DesignExtrudePrologue::ReferenceAware {
-        direction_reversed, ..
-    } = &mut reversed
-    {
-        *direction_reversed = true;
+    if let Some(common) = crate::test_support::extrusion::shifted_mut(&mut reversed) {
+        common.direction_reversed = true;
     }
     assert!(!opposed_normal_admitted(opposed, reversed));
     for refused in [

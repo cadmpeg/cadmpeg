@@ -4,7 +4,6 @@
 use crate::families::b2::records::packed_roster;
 #[cfg(test)]
 use crate::native::test_only::require_ordered_records;
-use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
@@ -96,45 +95,41 @@ pub(super) fn records(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedClass61Record>, CodecError> {
-    let mut output = Vec::new();
-    for record in records.iter().filter(|record| {
-        record.family() == ConsolidatedFamily::B
-            && record.class() == 0x61
-            && record.flag() == ConsolidatedFrameFlag::Flag03
-    }) {
-        let Some(payload) = record.payload().and_then(|range| bytes.get(range)) else {
-            continue;
-        };
-        let Some(roster) = packed_roster(payload) else {
-            continue;
-        };
-        let mut members = Vec::new();
-        let mut at = 1;
-        for index in 0..roster.count {
-            let Some(reference) = allocation_reference(payload, &mut at) else {
-                return Err(CodecError::malformed(
-                    "validated class-0x61 reference disappeared",
-                ));
-            };
-            members.push(Class61Member {
-                value: reference.value,
-                encoding: native_allocation_reference_encoding(reference.encoding),
-                orientation_bit: roster.member_bit(index),
-            });
-        }
-        let frame = ConsolidatedRawFrame::from_record(record, (payload).to_vec())?;
-        let value = CatiaConsolidatedClass61Record {
-            id: format!("catia:consolidated:class61-record#{}", output.len()),
-            source_index: u64_from_index(record.source_index()),
-            source_offset: u64_from_index(record.source_range().start),
-            frame: frame.into(),
-            zero_prefix: roster.zero_prefix,
-            roster_control: roster.control(),
-            members,
-        };
-        output.push(value);
-    }
-    Ok(output)
+    super::collect_consolidated_raw_records(
+        bytes,
+        records,
+        (
+            ConsolidatedFamily::B,
+            0x61,
+            Some(ConsolidatedFrameFlag::Flag03),
+            "class61-record",
+        ),
+        |payload| {
+            let roster = packed_roster(payload)?;
+            let mut members = Vec::with_capacity(roster.count);
+            let mut at = 1;
+            for index in 0..roster.count {
+                let reference = allocation_reference(payload, &mut at)?;
+                members.push(Class61Member {
+                    value: reference.value,
+                    encoding: native_allocation_reference_encoding(reference.encoding),
+                    orientation_bit: roster.member_bit(index),
+                });
+            }
+            Some((roster.zero_prefix, roster.control(), members))
+        },
+        |id, source_index, source_offset, frame, (zero_prefix, roster_control, members)| {
+            Ok(CatiaConsolidatedClass61Record {
+                id,
+                source_index,
+                source_offset,
+                frame,
+                zero_prefix,
+                roster_control,
+                members,
+            })
+        },
+    )
 }
 
 #[cfg(test)]

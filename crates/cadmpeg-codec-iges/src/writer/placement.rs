@@ -14,27 +14,26 @@ use super::{
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::value_unwritable;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::placement::composed;
 use cadmpeg_ir::geometry::placement::image::{
     curve_image, solved_surface_image, surface_image, Linear, ParameterMap, UvMap,
 };
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::body_placement::{
+use cadmpeg_ir::queries::body_placement::{
     placed_records, stretch_tolerances, BodyCopies, SharedRecord,
 };
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
 use cadmpeg_ir::topology::reversal::reverse_uses;
-use cadmpeg_ir::topology::{
-    Body, IncreasingParameterInterval, ParameterInterval, PcurveUse, Sense,
-};
+use cadmpeg_ir::topology::{Body, PcurveUse, Sense};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -432,7 +431,7 @@ pub(super) fn placed_bodies<'ir>(
         }
     }
 
-    let mut losses = value_unwritable(
+    let mut losses = ListedExportLoss::ValueUnwritable.note(
         "IGES",
         "drops the tolerance of these records, which the body transform scales out of the finite \
          range",
@@ -538,6 +537,7 @@ fn composite_map(
     segments: &[cadmpeg_ir::geometry::CompositeCurveSegment],
     maps: &BTreeMap<&str, (ParameterMap, &str)>,
 ) -> Result<ParameterMap, String> {
+    let lookup = super::CurveLookup::new(index.ir);
     let mut breaks = vec![[0.0, 0.0]];
     for segment in segments {
         let child = index
@@ -547,7 +547,7 @@ fn composite_map(
         let geometry = solved_curve(child)
             .and_then(flatten_curve)
             .map_err(|error| error.to_string())?;
-        let span = curve_reference_span(ctx, index.ir, &segment.curve, &geometry)
+        let span = curve_reference_span(ctx, index.ir, &lookup, &segment.curve, &geometry)
             .map_err(|error| error.to_string())?;
         let [start, end] = span.range.finite_components().map(FiniteReal::get);
         let (map, _) = maps

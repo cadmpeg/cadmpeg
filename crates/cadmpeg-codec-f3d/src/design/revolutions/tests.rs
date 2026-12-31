@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_histories::ScopeHistories;
+use crate::design::scope_members::Operands;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveAngle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2};
 
 use super::*;
 use crate::design::profile_select::EntitySelectionPathResolution;
@@ -21,9 +23,7 @@ use cadmpeg_f3d_native::records::identity::{DesignSecondaryIdentity, Located};
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
-use cadmpeg_f3d_native::records::topology::entity_selection::{
-    DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft,
-};
+use cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperandDraft;
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 
 fn scope(operation: DesignExtrudeOperation, angle: PositiveAngle) -> DesignParameterScope {
@@ -105,6 +105,7 @@ fn directed_by(
             types: &[],
         },
         body: (&[], &[]),
+        places: &[],
     };
     let mut revolutions = read(std::slice::from_ref(scope), &sources);
     let [revolution] = revolutions.as_mut_slice() else {
@@ -116,12 +117,12 @@ fn directed_by(
     let resolution = SketchProfileResolution {
         entities: &[],
         histories: &[],
-        scope_histories: &std::collections::HashMap::new(),
+        scope_histories: &ScopeHistories::default(),
         linear_tolerance: 1e-6,
         angular_tolerance: 1e-6,
         paths: EntitySelectionPathResolution {
             profile_curves: &[],
-            operands: picked,
+            operands: Operands::held(picked),
             placements: &[sketch_placement()],
             curve_identities: &drawn.curves,
             sketches: &[drawn.sketch],
@@ -447,3 +448,5 @@ fn a_full_turn_keeps_the_axis_of_its_record() {
         assert_eq!(oriented(&scope, u), (Some(axis_value(1.0)), None));
     }
 }
+
+mod stored_lines;

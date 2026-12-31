@@ -45,12 +45,7 @@ fn assert_summary_accepts(stdout: &[u8], command: &str) {
 }
 
 fn format_row<'a>(report: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
-    report["formats"]
-        .as_array()
-        .expect("formats")
-        .iter()
-        .find(|row| row["format"] == id)
-        .unwrap_or_else(|| panic!("missing {id}"))
+    cadmpeg_test_support::wire::row(&report["formats"], "format", id)
 }
 
 #[test]

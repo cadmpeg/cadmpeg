@@ -14,6 +14,8 @@
 //! surface parameters reach no interval takes the line parameters whose surface
 //! points lie nearest the vertices inside the knot rectangle.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
@@ -23,15 +25,17 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{LoopId, SurfaceId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
-use cadmpeg_ir::math::minimum;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, IncreasingParameterInterval, Sense};
+use cadmpeg_ir::numeric::minimum;
+use cadmpeg_ir::queries::body_reach::stated_support;
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, Sense};
 
 /// The pcurve uses of a model and the intervals over which they reach the
 /// ends of their edges.
@@ -71,7 +75,7 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         let mut on_face = Vec::with_capacity(coedge.pcurves.len());
         for (place, use_) in coedge.pcurves.iter().enumerate() {
             if let Some(pcurve) = self.index.pcurves(use_.pcurve.as_str(), StandardIndex) {
-                if support(pcurve).is_none_or(|on| face == Some(on)) {
+                if stated_support(pcurve).is_none_or(|on| face == Some(on)) {
                     on_face.push((place, pcurve));
                 }
             }
@@ -121,19 +125,13 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         interval: [f64; 2],
     ) -> Result<Option<DirectedParameterRange>, ResourceLimit> {
         let face = self.loop_surfaces.get(&coedge.owner_loop).copied();
-        let Some([low, high]) =
-            ascending(interval).filter(|_| support(pcurve).is_none_or(|on| face == Some(on)))
+        let Some([low, high]) = ascending(interval)
+            .filter(|_| stated_support(pcurve).is_none_or(|on| face == Some(on)))
         else {
             return Ok(None);
         };
         let sense = self.use_sense(coedge, pcurve, [low, high])?;
-        Ok(sense.and_then(|sense| {
-            DirectedParameterRange::new(match sense {
-                Sense::Forward => [low, high],
-                Sense::Reversed => [high, low],
-            })
-            .ok()
-        }))
+        Ok(sense.and_then(|sense| DirectedParameterRange::new(sense.along([low, high])).ok()))
     }
 
     fn face_surface(&self, coedge: &Coedge) -> Option<&'a Surface> {
@@ -399,7 +397,7 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
             &curve.geometry,
             first + fraction * (second - first),
         ))?
-        .map(cadmpeg_ir::units::FinitePoint3::get))
+        .map(cadmpeg_ir::scalar::FinitePoint3::get))
     }
 
     fn vertex(&self, id: &VertexId) -> Option<(Point3, Option<f64>)> {
@@ -427,7 +425,7 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
             uv.u,
             uv.v,
         ))?
-        .map(cadmpeg_ir::units::FinitePoint3::get))
+        .map(cadmpeg_ir::scalar::FinitePoint3::get))
     }
 
     fn vertex_parameter(
@@ -438,12 +436,13 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
     ) -> Result<Option<f64>, ResourceLimit> {
         let uv = match surface {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-                cadmpeg_ir::eval::nurbs_surface_parameter_near_point(
+                cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
                     self.admission,
                     nurbs,
                     point,
                     None,
-                )?
+                )
+                .map(|found| found.map(|(uv, _)| uv))?
             }
             _ => cadmpeg_ir::eval::analytic_surface_parameters(surface, point),
         };
@@ -577,13 +576,6 @@ fn along_coedge(along_edge: Sense, coedge: &Coedge) -> Sense {
     }
 }
 
-fn support(pcurve: &Pcurve) -> Option<&SurfaceId> {
-    match &pcurve.metadata {
-        PcurveMetadata::General { form } => form.support_surface.as_ref(),
-        PcurveMetadata::AsmInline { .. } => None,
-    }
-}
-
 fn fit_tolerance(pcurve: &Pcurve) -> f64 {
     pcurve
         .fit_tolerance()
@@ -607,7 +599,8 @@ fn doubled_area(
             return Ok(None);
         };
         let next = at.vector_from(*origin.get_or_insert(at));
-        area = area + previous.cross(next);
+        let cross = previous.cross(next);
+        area = Vector3::new(area.x + cross.x, area.y + cross.y, area.z + cross.z);
         previous = next;
     }
     Ok(Some(area))
@@ -634,16 +627,20 @@ const PERIOD_LIFTS: [f64; 3] = [0.0, -TAU, TAU];
 #[must_use]
 pub fn finite_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
     let domain = match geometry {
-        PcurveGeometry::Nurbs { nurbs } => cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
-            nurbs.degree(),
-            nurbs.knots(),
-            nurbs.pole_rows().count(),
-        )?,
-        PcurveGeometry::PolarNurbs { nurbs } => cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
-            nurbs.degree(),
-            nurbs.knots(),
-            nurbs.pole_rows().count(),
-        )?,
+        PcurveGeometry::Nurbs { nurbs } => {
+            cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
+                nurbs.degree(),
+                nurbs.knots(),
+                nurbs.pole_rows().count(),
+            )?
+        }
+        PcurveGeometry::PolarNurbs { nurbs } => {
+            cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
+                nurbs.degree(),
+                nurbs.knots(),
+                nurbs.pole_rows().count(),
+            )?
+        }
         PcurveGeometry::Trimmed(trimmed) => {
             return ascending(trimmed.parameter_range().endpoints())
         }

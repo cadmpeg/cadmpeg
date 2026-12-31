@@ -8,9 +8,6 @@ const HEAD_REACH: usize = 64;
 /// The most references in a list of the head.
 const REFERENCES: u16 = 4096;
 const BODIES: u32 = 256;
-/// A u16 reference with this value has its index in the u32 after it.
-const LONG_REFERENCE: u16 = 0x7fff;
-const NEW_OBJECT: u32 = 0x8000_0000;
 
 /// Keep the bodies that the knit makes, whose object starts at `at` and whose feature fields end
 /// here.
@@ -50,21 +47,9 @@ fn made_bodies(reader: &Reader<'_>, at: usize) -> Option<Vec<u32>> {
 /// The end of the u16 count at `at` and that many references to objects of the stream.
 fn references(reader: &Reader<'_>, at: usize) -> Option<usize> {
     let count = reader.pu16(at).ok().filter(|count| *count <= REFERENCES)?;
-    let mut at = at.checked_add(2)?;
-    for _ in 0..count {
-        let index = reader.pu16(at).ok()?;
-        at = at.checked_add(2)?;
-        if index == LONG_REFERENCE {
-            reader
-                .pu32(at)
-                .ok()
-                .filter(|index| index & NEW_OBJECT == 0)?;
-            at = at.checked_add(4)?;
-        } else if index == 0 || index > LONG_REFERENCE {
-            return None;
-        }
-    }
-    Some(at)
+    (0..count).try_fold(at.checked_add(2)?, |at, _| {
+        reader.back_ref_at(at).map(|_| reader.tag_end(at))
+    })
 }
 
 #[cfg(test)]

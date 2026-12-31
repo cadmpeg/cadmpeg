@@ -2,7 +2,7 @@
 
 use super::{admit_with_annotations, admit_with_native_unknowns, ANNOTATED_DRAFT};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::unknown::{NativeUnknownRecord, UnknownRecord};
+use cadmpeg_ir::native::unknown::{NativeUnknownRecord, UnknownRecord};
 
 const NATIVE_LINKS_AND_ORDER: &super::Admission =
     &super::Admission::new(NATIVE_LINKS_AND_ORDER_RULES, false);

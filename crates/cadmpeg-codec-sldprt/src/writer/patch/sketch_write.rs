@@ -1,30 +1,30 @@
 //! Sketch record patching in native streams.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::{design::ids::SketchId, geometry::analytic::OrderedMajorRadius};
-use cadmpeg_parasolid::xt::encode::metres;
 use std::collections::BTreeMap;
 use std::io::Write;
 
-use crate::brep::patch::StreamPatch;
+use crate::brep::patch::{same_point, StreamPatch};
 use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::design_read::DesignRead;
 use crate::stored::IR_TO_NATIVE;
 
-const EPS_SKETCH_WRITE_GEOMETRY: f64 = 1.0e-9;
-
 pub(super) fn patch_line_profile(
     read: &DesignRead,
+    previous: &[(usize, SketchGeometry)],
     id: &SketchId,
     native: &mut crate::native::SldprtNative,
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     source: Option<&crate::container::ContainerScan<'_>>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut requested = BTreeMap::<(usize, u32), Point3>::new();
+    let mut requested = BTreeMap::<(usize, u32), (Point3, Point3)>::new();
     let mut streams = BTreeMap::<usize, StreamPatches>::new();
     let sketch = read
         .sketches
@@ -43,11 +43,14 @@ pub(super) fn patch_line_profile(
         ))
     })?;
     let v_axis = normal.get().cross(u_axis.get());
-    let mut request = |reference: &str, point: Point2| {
+    let mut request = |reference: &str, old: Point2, new: Point2| {
         let (stream, attr) = parse_point_ref(reference)?;
-        let point = lift_point(point, origin.get(), u_axis.get(), v_axis);
-        match requested.insert((stream, attr), point) {
-            Some(previous) if Point3::distance(previous, point) > EPS_SKETCH_WRITE_GEOMETRY => {
+        let old = lift_point(old, origin.get(), u_axis.get(), v_axis);
+        let new = lift_point(new, origin.get(), u_axis.get(), v_axis);
+        match requested.insert((stream, attr), (old, new)) {
+            Some((prev_old, prev_new))
+                if !same_point(prev_new, new) || !same_point(prev_old, old) =>
+            {
                 Err(cadmpeg_core::CodecError::malformed(format_args!(
                     "SLDPRT shared sketch point {reference} has conflicting positions"
                 )))
@@ -55,10 +58,11 @@ pub(super) fn patch_line_profile(
             _ => Ok(()),
         }
     };
-    for entity in read
+    for (at, entity) in read
         .sketch_entities
         .iter()
-        .filter(|entity| entity.sketch == sketch.id)
+        .enumerate()
+        .filter(|(_, entity)| entity.sketch == sketch.id)
     {
         let lacks_references = || {
             cadmpeg_core::CodecError::malformed(format_args!(
@@ -66,25 +70,44 @@ pub(super) fn patch_line_profile(
                 entity.id()
             ))
         };
+        let old_geometry = previous
+            .iter()
+            .find(|(index, _)| *index == at)
+            .map_or(&entity.geometry, |(_, geometry)| geometry);
         let geometry = entity.geometry.definition();
-        if let SketchGeometryDefinition::Point { position } = geometry {
+        if let (
+            SketchGeometryDefinition::Point { position },
+            SketchGeometryDefinition::Point {
+                position: old_position,
+            },
+        ) = (geometry, old_geometry.definition())
+        {
             let point = entity.endpoint_refs.first().ok_or_else(lacks_references)?;
-            request(point, position.get())?;
+            request(point, old_position.get(), position.get())?;
             continue;
         }
         let [start, end] = entity.endpoint_refs.as_slice() else {
             return Err(lacks_references());
         };
-        let geometry = match geometry {
-            SketchGeometryDefinition::Line {
-                start: start_point,
-                end: end_point,
-            } => {
-                request(start, start_point.get())?;
-                request(end, end_point.get())?;
+        let (old, geometry) = match (old_geometry.definition(), geometry) {
+            (
+                SketchGeometryDefinition::Line {
+                    start: old_start,
+                    end: old_end,
+                },
+                SketchGeometryDefinition::Line {
+                    start: start_point,
+                    end: end_point,
+                },
+            ) => {
+                request(start, old_start.get(), start_point.get())?;
+                request(end, old_end.get(), end_point.get())?;
                 continue;
             }
-            _ => PatchCurve::try_from(&entity.geometry)?,
+            _ => (
+                PatchCurve::try_from(old_geometry)?,
+                PatchCurve::try_from(&entity.geometry)?,
+            ),
         };
         let geometry_ref = entity.geometry_ref.as_deref().ok_or_else(|| {
             cadmpeg_core::CodecError::Malformed(
@@ -92,24 +115,27 @@ pub(super) fn patch_line_profile(
             )
         })?;
         let (stream, carrier_attr) = parse_point_ref(geometry_ref)?;
-        if let Some([start_point, end_point]) = entity.geometry.edge_ends() {
-            request(start, start_point)?;
-            request(end, end_point)?;
+        if let (Some([old_start, old_end]), Some([start_point, end_point])) =
+            (old_geometry.edge_ends(), entity.geometry.edge_ends())
+        {
+            request(start, old_start, start_point)?;
+            request(end, old_end, end_point)?;
         }
         streams.entry(stream).or_default().curves.push(CurvePatch {
             carrier_attr,
+            old,
             geometry,
             origin,
             u_axis,
             v_axis,
         });
     }
-    for ((stream, attr), point) in requested {
+    for ((stream, attr), (old, new)) in requested {
         streams
             .entry(stream)
             .or_default()
             .points
-            .push((attr, point_metres(point)));
+            .push((attr, old, new));
     }
     if streams.is_empty() {
         return Ok(());
@@ -153,49 +179,41 @@ pub(super) fn patch_line_profile(
         }
         Ok::<_, cadmpeg_core::CodecError>(())
     })?;
-    edits.ranges.sort_unstable_by_key(|(span, _)| span.start);
-    let mut end = 0;
-    for (span, _) in &edits.ranges {
-        if span.start < end || lane.native_payload.get(span.clone()).is_none() {
-            return Err(cadmpeg_core::CodecError::malformed(
-                "SLDPRT sketch stream ranges overlap or leave their lane",
-            ));
-        }
-        end = span.end;
-    }
     let payload = &mut lane.native_payload;
+    let cap = edits
+        .sizes
+        .len()
+        .checked_add(edits.ranges.len())
+        .ok_or_else(|| cadmpeg_core::CodecError::malformed("SLDPRT sketch edit count overflows"))?;
+    let mut splices = Vec::with_capacity(cap);
     for (at, size) in edits.sizes {
-        payload[at..at + 4].copy_from_slice(&size.to_le_bytes());
+        let end = at.checked_add(4).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("SLDPRT sketch stream size field leaves its lane")
+        })?;
+        splices.push(cadmpeg_core::bytes::Splice {
+            range: at..end,
+            with: std::borrow::Cow::Owned(size.to_le_bytes().to_vec()),
+        });
     }
-    if edits
-        .ranges
-        .iter()
-        .all(|(span, bytes)| span.len() == bytes.len())
-    {
-        for (span, bytes) in edits.ranges {
-            payload[span].copy_from_slice(&bytes);
-        }
-    } else if edits.ranges.len() == 1 {
-        for (span, bytes) in edits.ranges {
-            payload.splice(span, bytes);
-        }
-    } else {
-        let mut rebuilt = Vec::with_capacity(payload.len());
-        let mut start = 0;
-        for (span, bytes) in edits.ranges {
-            rebuilt.extend_from_slice(&payload[start..span.start]);
-            rebuilt.extend_from_slice(&bytes);
-            start = span.end;
-        }
-        rebuilt.extend_from_slice(&payload[start..]);
-        **payload = rebuilt;
+    for (range, bytes) in edits.ranges {
+        splices.push(cadmpeg_core::bytes::Splice {
+            range,
+            with: std::borrow::Cow::Owned(bytes),
+        });
+    }
+    if !splices.is_empty() {
+        **payload = cadmpeg_core::bytes::splice(payload, &mut splices).map_err(|_| {
+            cadmpeg_core::CodecError::malformed(
+                "SLDPRT sketch stream ranges overlap or leave their lane",
+            )
+        })?;
     }
     Ok(())
 }
 
 #[derive(Default)]
 struct StreamPatches {
-    points: Vec<(u32, [f64; 3])>,
+    points: Vec<(u32, Point3, Point3)>,
     curves: Vec<CurvePatch>,
 }
 
@@ -246,9 +264,10 @@ impl TryFrom<&SketchGeometry> for PatchCurve {
 
 struct CurvePatch {
     carrier_attr: u32,
+    old: PatchCurve,
     geometry: PatchCurve,
-    origin: cadmpeg_ir::units::FinitePoint3,
-    u_axis: cadmpeg_ir::units::FiniteVector3,
+    origin: cadmpeg_ir::scalar::FinitePoint3,
+    u_axis: cadmpeg_ir::scalar::FiniteVector3,
     v_axis: Vector3,
 }
 
@@ -275,18 +294,45 @@ fn lift_point(point: Point2, origin: Point3, u_axis: Vector3, v_axis: Vector3) -
     )
 }
 
-fn point_metres(point: Point3) -> [f64; 3] {
-    [point.x, point.y, point.z].map(|value| metres(value, IR_TO_NATIVE))
+fn lift_circle(
+    request: &CurvePatch,
+    frame: cadmpeg_ir::scalar::OrthonormalFrame3,
+    center_2d: FinitePoint2,
+    radius: PositiveLength,
+) -> Result<CurveGeometry, cadmpeg_core::CodecError> {
+    let center = cadmpeg_ir::scalar::FinitePoint3::new(lift_point(
+        center_2d.get(),
+        request.origin.get(),
+        request.u_axis.get(),
+        request.v_axis,
+    ))
+    .ok_or_else(|| cadmpeg_core::CodecError::malformed("CircleCurve.center must be finite"))?;
+    Ok(CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        cadmpeg_ir::geometry::analytic::CircleCurve::new(center, frame, radius),
+    )))
 }
 
 fn patch_direct_curve_body(
     patch: &mut StreamPatch<'_>,
     request: &CurvePatch,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let (center_2d, radius) = match &request.geometry {
-        PatchCurve::Circle { center, radius } => (*center, *radius),
-        PatchCurve::Ellipse(ellipse) => return patch_direct_ellipse(patch, request, ellipse),
-        PatchCurve::Nurbs(curve) => return patch_direct_nurbs(patch, request, curve),
+    let (center_2d, radius, old_center, old_radius) = match (&request.geometry, &request.old) {
+        (
+            PatchCurve::Circle { center, radius },
+            PatchCurve::Circle {
+                center: old_center,
+                radius: old_radius,
+            },
+        ) => (*center, *radius, *old_center, *old_radius),
+        (PatchCurve::Ellipse(ellipse), PatchCurve::Ellipse(old)) => {
+            return patch_direct_ellipse(patch, request, old, ellipse);
+        }
+        (PatchCurve::Nurbs(curve), _) => return patch_direct_nurbs(patch, request, curve),
+        _ => {
+            return Err(cadmpeg_core::CodecError::Malformed(
+                "SLDPRT sketch carrier family changed".into(),
+            ));
+        }
     };
     let frame = match patch.curve(request.carrier_attr) {
         Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve))) => {
@@ -303,22 +349,14 @@ fn patch_direct_curve_body(
             ));
         }
     };
-    let center = cadmpeg_ir::units::FinitePoint3::new(lift_point(
-        center_2d.get(),
-        request.origin.get(),
-        request.u_axis.get(),
-        request.v_axis,
-    ))
-    .ok_or_else(|| cadmpeg_core::CodecError::malformed("CircleCurve.center must be finite"))?;
-    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::new(center, frame, radius),
-    ));
+    let old_curve = lift_circle(request, frame, old_center, old_radius)?;
+    let curve = lift_circle(request, frame, center_2d, radius)?;
     let values = cadmpeg_parasolid::xt::encode::curve_values(
         &curve,
         IR_TO_NATIVE,
         crate::writer::XT_PRODUCT_LABEL,
     )?;
-    if !patch.curve_values(request.carrier_attr, &values) {
+    if !patch.curve_values(request.carrier_attr, &old_curve, &values) {
         return Err(cadmpeg_core::CodecError::Malformed(
             "SLDPRT sketch circle carrier cannot be patched".into(),
         ));
@@ -341,10 +379,10 @@ fn edit_stream(
     use crate::parasolid::StreamCarrier;
     let edit_stream_bytes = |bytes: &mut [u8]| {
         let mut patch = StreamPatch::new(bytes);
-        for (attr, xyz_m) in &patches.points {
-            if !patch.point(*attr, *xyz_m) {
+        for (attr, old, new) in &patches.points {
+            if !patch.point(*attr, *old, *new) {
                 return Err(cadmpeg_core::CodecError::malformed(format_args!(
-                    "SLDPRT sketch point {attr} is missing"
+                    "SLDPRT sketch point {attr} is missing or changed"
                 )));
             }
         }
@@ -357,7 +395,14 @@ fn edit_stream(
     let span = match &stream.carrier {
         StreamCarrier::Direct => {
             let start = stream.offset;
-            let end = stream.offset + stream.payload.len();
+            let end = stream
+                .offset
+                .checked_add(stream.payload.len())
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed(
+                        "SLDPRT direct sketch stream offset overflow",
+                    )
+                })?;
             let bytes = payload.get(start..end).ok_or_else(|| {
                 cadmpeg_core::CodecError::malformed("SLDPRT direct sketch stream leaves its lane")
             })?;
@@ -368,7 +413,15 @@ fn edit_stream(
         }
         StreamCarrier::Zlib(span) => span.clone(),
         StreamCarrier::Wrapped { frame, .. } => {
-            frame.start + crate::layout::parasolid_chain_frame_header::LEN..frame.end
+            let body_start = frame
+                .start
+                .checked_add(crate::layout::parasolid_chain_frame_header::LEN)
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed(
+                        "SLDPRT sketch frame header offset overflow",
+                    )
+                })?;
+            body_start..frame.end
         }
         StreamCarrier::Unwritable => {
             return Err(cadmpeg_core::CodecError::NotImplemented(
@@ -392,8 +445,17 @@ fn edit_stream(
                 "SLDPRT sketch compressed member exceeds its size field",
             )
         })?;
-        let at = frame.start + crate::layout::parasolid_chain_frame_header::ZLIB_MEMBER_SIZE;
-        if payload.get(at..at + 4).is_none() {
+        let at = frame
+            .start
+            .checked_add(crate::layout::parasolid_chain_frame_header::ZLIB_MEMBER_SIZE)
+            .ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("SLDPRT sketch frame size offset overflow")
+            })?;
+        if at
+            .checked_add(4)
+            .and_then(|end| payload.get(at..end))
+            .is_none()
+        {
             return Err(cadmpeg_core::CodecError::malformed(
                 "SLDPRT sketch frame size is missing",
             ));
@@ -451,26 +513,11 @@ fn patch_direct_nurbs(
     Ok(())
 }
 
-fn patch_direct_ellipse(
-    patch: &mut StreamPatch<'_>,
+fn lift_ellipse(
     request: &CurvePatch,
+    axis: cadmpeg_ir::scalar::UnitVector3,
     ellipse: &PatchEllipse,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let axis = match patch.curve(request.carrier_attr) {
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve))) => {
-            *ellipse_curve.frame().axis()
-        }
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))) => {
-            return Err(cadmpeg_core::CodecError::Malformed(
-                "SLDPRT sketch carrier family changed".into(),
-            ));
-        }
-        _ => {
-            return Err(cadmpeg_core::CodecError::Malformed(
-                "SLDPRT sketch analytic carrier is missing".into(),
-            ));
-        }
-    };
+) -> Result<CurveGeometry, cadmpeg_core::CodecError> {
     let PatchEllipse {
         center,
         major_angle,
@@ -489,26 +536,51 @@ fn patch_direct_ellipse(
         u_axis.y * major_angle_value.cos() + request.v_axis.y * major_angle_value.sin(),
         u_axis.z * major_angle_value.cos() + request.v_axis.z * major_angle_value.sin(),
     );
-    let frame = cadmpeg_ir::units::UnitVector3::new(major_direction)
+    let frame = cadmpeg_ir::scalar::UnitVector3::new(major_direction)
         .and_then(|major_direction| {
-            cadmpeg_ir::units::OrthonormalFrame3::from_units(axis, major_direction)
+            cadmpeg_ir::scalar::OrthonormalFrame3::from_units(axis, major_direction)
         })
         .ok_or_else(|| {
             cadmpeg_core::CodecError::malformed(
                 "EllipseCurve.axis/major_direction must form an orthonormal frame",
             )
         })?;
-    let center_3d = cadmpeg_ir::units::FinitePoint3::new(center_3d)
+    let center_3d = cadmpeg_ir::scalar::FinitePoint3::new(center_3d)
         .ok_or_else(|| cadmpeg_core::CodecError::malformed("EllipseCurve.center must be finite"))?;
-    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
+    Ok(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
         cadmpeg_ir::geometry::analytic::EllipseCurve::new(center_3d, frame, radii),
-    ));
+    )))
+}
+
+fn patch_direct_ellipse(
+    patch: &mut StreamPatch<'_>,
+    request: &CurvePatch,
+    old: &PatchEllipse,
+    ellipse: &PatchEllipse,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let axis = match patch.curve(request.carrier_attr) {
+        Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve))) => {
+            *ellipse_curve.frame().axis()
+        }
+        Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))) => {
+            return Err(cadmpeg_core::CodecError::Malformed(
+                "SLDPRT sketch carrier family changed".into(),
+            ));
+        }
+        _ => {
+            return Err(cadmpeg_core::CodecError::Malformed(
+                "SLDPRT sketch analytic carrier is missing".into(),
+            ));
+        }
+    };
+    let old_curve = lift_ellipse(request, axis, old)?;
+    let curve = lift_ellipse(request, axis, ellipse)?;
     let values = cadmpeg_parasolid::xt::encode::curve_values(
         &curve,
         IR_TO_NATIVE,
         crate::writer::XT_PRODUCT_LABEL,
     )?;
-    if !patch.curve_values(request.carrier_attr, &values) {
+    if !patch.curve_values(request.carrier_attr, &old_curve, &values) {
         return Err(cadmpeg_core::CodecError::Malformed(
             "SLDPRT sketch ellipse carrier cannot be patched".into(),
         ));
@@ -577,8 +649,17 @@ mod tests {
             feature_input_lanes: vec![feature_lane("lane#0", payload)],
             ..Default::default()
         };
+        let previous = [(
+            0,
+            SketchGeometry::try_from(SketchGeometryDefinition::Line {
+                start: Point2::new(0.0, 0.0),
+                end: Point2::new(1000.0, 0.0),
+            })
+            .unwrap(),
+        )];
         patch_line_profile(
             &read,
+            &previous,
             &read.sketches[0].id,
             &mut native,
             &cadmpeg_core::decode::test_support::service_decode_context(),

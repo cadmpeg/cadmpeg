@@ -2,6 +2,7 @@
 //! The bodies that a feature makes or changes and that a later timeline item
 //! consumes (§5.5).
 
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -14,8 +15,9 @@ use cadmpeg_ir::CadIr;
 use super::records::Records;
 use super::states::{Scope, Tails};
 use super::stored::consumed::{PairBodies, ScopeBodies};
-use crate::history::feature_outputs::{UNBOUND_BINDING, UNBOUND_SLOTS};
+use crate::history::body_closures::stable_ref;
 use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::records::feature::derived_base::{derived_base_group, is_derived_base};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 #[cfg(test)]
@@ -32,24 +34,31 @@ pub(super) enum Unbound {
     /// Each result body of a Base Feature, of which one or more are not
     /// current.
     Base(Vec<BodyId>),
+    /// The bodies of the changed slots of a derived base scope that no current
+    /// body has, and those of them that the states of the scope insert.
+    Derived {
+        changed: Vec<BodyId>,
+        inserted: Vec<BodyId>,
+    },
 }
 
 /// The bodies that `feature.output-body-unbound` reports of the feature `id`.
 /// The thread of a hole has an id and no timeline item.
 pub(super) struct Reported {
-    id: FeatureId,
-    unbound: Unbound,
+    pub(super) id: FeatureId,
+    pub(super) unbound: Unbound,
 }
 
 /// The bodies that `feature.output-body-unbound` can report, by the feature of
 /// `scope` whose state after it is the state of their scope. `pairs` holds the
-/// bodies that the body-map pairs select. A scope whose history is an
-/// inference is left out.
+/// bodies that the body-map pairs select, and `scope_histories` the history of
+/// each parameter scope. A scope whose history is an inference is left out.
 pub(super) fn unbound(
     records: &Records,
     scope: &Scope,
     tails: &Tails<'_>,
     pairs: &PairBodies,
+    scope_histories: &ScopeHistories,
 ) -> BTreeMap<FeatureId, Vec<Reported>> {
     let features = scope
         .items
@@ -90,6 +99,11 @@ pub(super) fn unbound(
                     return None;
                 }
                 Unbound::Base(bodies)
+            } else if is_derived_base(parameters) && parameters.derived_base_source.is_none() {
+                Unbound::Derived {
+                    changed: parameters.unbound_outputs.clone(),
+                    inserted: inserted_outputs(records, parameters, scope_histories),
+                }
             } else {
                 Unbound::Slots(parameters.unbound_outputs.clone())
             };
@@ -99,6 +113,31 @@ pub(super) fn unbound(
         out.entry(feature).or_default().push(reported);
     }
     out
+}
+
+/// The bodies of `parameters.unbound_outputs` that the states of its derived
+/// base group insert. The other ones are revisions of earlier bodies.
+fn inserted_outputs(
+    records: &Records,
+    parameters: &DesignParameterScope,
+    scope_histories: &ScopeHistories,
+) -> Vec<BodyId> {
+    let group = derived_base_group(parameters, &records.design_parameter_scopes)
+        .unwrap_or_else(|| vec![parameters]);
+    let inserted = group
+        .into_iter()
+        .filter_map(|scope| {
+            let bound = scope_histories.of(&scope.id);
+            records.body_slots.inserted(scope, bound)
+        })
+        .flatten()
+        .collect::<BTreeSet<_>>();
+    parameters
+        .unbound_outputs
+        .iter()
+        .filter(|body| stable_ref(body.as_str()).is_some_and(|slot| inserted.contains(&slot)))
+        .cloned()
+        .collect()
 }
 
 /// What the state after a feature gives of its [`Unbound`] bodies.
@@ -137,10 +176,14 @@ impl StatedOutputs {
             };
             let states = states.get_or_insert_with(|| ScopeBodies::new(ctx, ir, scope));
             for Reported { id, unbound } in unbound {
-                let (Unbound::Slots(bodies) | Unbound::Base(bodies)) = unbound;
+                let (Unbound::Slots(bodies)
+                | Unbound::Base(bodies)
+                | Unbound::Derived {
+                    changed: bodies, ..
+                }) = unbound;
                 let held = states.held_after(at, &bodies.iter().collect());
                 let held = match unbound {
-                    Unbound::Slots(_) if held > 0 => Stated::Slots(held),
+                    Unbound::Slots(_) | Unbound::Derived { .. } if held > 0 => Stated::Slots(held),
                     Unbound::Base(bodies) if held == bodies.len() => Stated::Base,
                     _ => continue,
                 };
@@ -158,34 +201,29 @@ impl StatedOutputs {
     /// as unbound, and removes a loss that reports no other body.
     pub(crate) fn note(&self, losses: &mut Vec<LossNote>) {
         let unbound = F3dLossCode::FeatureOutputBodyUnbound.kind();
-        losses.retain_mut(|loss| loss.code != unbound || self.leaves(&mut loss.message));
+        losses.retain_mut(|loss| loss.code != unbound || self.leaves(loss));
     }
 
-    /// Whether `message` still reports a body, once it counts only the bodies
-    /// that the states do not give.
-    fn leaves(&self, message: &mut String) -> bool {
-        let Some((head, reported)) = message.rsplit_once(" has ") else {
-            return true;
-        };
-        // The label of an archive member can stand before the feature.
-        let feature = head.rsplit_once(' ').map_or(head, |(_, feature)| feature);
-        let stated = FeatureId::mint(feature)
-            .ok()
-            .and_then(|feature| self.0.get(&feature));
-        match stated {
-            None => true,
-            Some(Stated::Base) => reported != UNBOUND_BINDING,
-            Some(Stated::Slots(held)) => {
-                let slots = reported.strip_suffix(UNBOUND_SLOTS);
-                let Some(slots) = slots.and_then(|slots| slots.parse::<usize>().ok()) else {
-                    return true;
-                };
+    /// Whether `loss` still reports a body, once it counts only the bodies
+    /// that the states do not give. The loss of a Base Feature counts none.
+    fn leaves(&self, loss: &mut LossNote) -> bool {
+        let stated = loss
+            .subjects()
+            .find_map(|subject| self.0.get(&FeatureId::mint(subject).ok()?));
+        match (stated, loss.tally()) {
+            (Some(Stated::Base), None) => false,
+            (Some(Stated::Slots(held)), Some(slots)) => {
                 let Some(remaining) = slots.checked_sub(*held) else {
                     return true;
                 };
-                *message = format!("{head} has {remaining}{UNSTATED_SLOTS}");
+                // The label of an archive member can stand before the feature.
+                if let Some((head, _)) = loss.message.rsplit_once(" has ") {
+                    loss.message = format!("{head} has {remaining}{UNSTATED_SLOTS}");
+                }
+                loss.set_tally(remaining);
                 remaining > 0
             }
+            _ => true,
         }
     }
 }

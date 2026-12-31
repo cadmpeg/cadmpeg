@@ -2,6 +2,8 @@
 //! Validated pairing of a [`RawSabArchive`] with its stream bytes, batch
 //! binding, and budgeted single-record materialization.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::fmt;
 use std::sync::Arc;
 
@@ -12,8 +14,7 @@ use super::summary::ChunkSummary;
 use crate::history::DeltaStateView;
 use crate::kernel_header::RefWidth;
 use crate::sab::{
-    lex, Extent, Lexed, Record, RecordScan, RecordScanner, RecordSink, ScanToken, SymStr, Token,
-    TokenSlice,
+    lex, Extent, Lexed, Record, RecordScan, RecordScanner, SymStr, Token, TokenSlice,
 };
 use crate::stream_error::StreamError;
 use cadmpeg_core::decode::u64_from_index;
@@ -354,21 +355,18 @@ impl<'a> ArchiveLease<'a> {
     ) -> Result<(Record, u8), MaterializeError> {
         let (start, end) =
             Self::extent(meta).ok_or_else(|| malformed("record extent overflows"))?;
-        let mut sink = SlotSink {
-            lease: self,
-            tokens,
-            flags: 0,
-            unplaced: false,
-        };
-        let scan = RecordScanner::new(self.bytes, start..end, self.archive.width, Extent::OpenEnd)
-            .and_then(|mut scanner| {
-                scanner.scan_after(start, usize::from(meta.header_len()), &mut sink)
-            })
-            .map_err(|error| MaterializeError::Malformed(CodecError::malformed(error)))?;
+        let (scan, flags, unplaced) =
+            RecordScanner::new(self.bytes, start..end, self.archive.width, Extent::OpenEnd)
+                .and_then(|mut scanner| {
+                    scanner.scan_slot_refs(start, usize::from(meta.header_len()), tokens, |r| {
+                        self.resolve(r).map(SlotId::get)
+                    })
+                })
+                .map_err(|error| MaterializeError::Malformed(CodecError::malformed(error)))?;
         if scan != (RecordScan::Record { end }) {
             return Err(malformed("leased record does not frame to its extent"));
         }
-        if sink.unplaced {
+        if unplaced {
             return Err(malformed("leased record names an unplaced revision"));
         }
         let index = meta
@@ -380,9 +378,11 @@ impl<'a> ArchiveLease<'a> {
             name: self.archive.kind_name(meta.kind()).to_owned(),
             tokens: TokenSlice::empty(),
             offset: start,
-            len: end - start,
+            len: end
+                .checked_sub(start)
+                .ok_or_else(|| malformed("record extent is inverted"))?,
         };
-        Ok((record, TokenSlice::summary(sink.flags)))
+        Ok((record, TokenSlice::summary(flags)))
     }
 
     fn resolve(&self, revision: i64) -> Option<SlotId> {
@@ -401,7 +401,7 @@ impl<'a> ArchiveLease<'a> {
 
     fn payload_cursor(&self, meta: &RevisionMeta) -> Option<TokenCursor<'a>> {
         let (start, end) = Self::extent(meta)?;
-        let payload = start + usize::from(meta.header_len());
+        let payload = start.checked_add(usize::from(meta.header_len()))?;
         Some(TokenCursor::new(*self, payload, end, payload > start))
     }
 
@@ -447,36 +447,6 @@ impl<'a> ArchiveLease<'a> {
             .transpose()
             .map(|token| token.as_ref().map(ChunkSummary::of_raw))
             .map_err(|error| MaterializeError::Malformed(CodecError::malformed(error)))
-    }
-}
-
-/// The payload of one leased record, its references resolved to slots.
-struct SlotSink<'s, 'a> {
-    lease: &'s ArchiveLease<'a>,
-    tokens: &'s mut Vec<Token>,
-    flags: u8,
-    /// Whether a reference names a revision without a slot.
-    unplaced: bool,
-}
-
-impl<'b> RecordSink<'b> for SlotSink<'_, '_> {
-    type Refusal = StreamError;
-
-    #[inline]
-    fn token(&mut self, token: ScanToken<'b>) {
-        let mut token = token.into_token();
-        if let Token::Ref(reference @ 0..) = &mut token {
-            match self.lease.resolve(*reference) {
-                Some(slot) => *reference = slot.get(),
-                None => self.unplaced = true,
-            }
-        }
-        self.flags |= TokenSlice::flags_of(&token);
-        self.tokens.push(token);
-    }
-
-    fn subtype_depth(&mut self, _depth: usize) -> Result<(), StreamError> {
-        Ok(())
     }
 }
 
@@ -620,8 +590,10 @@ impl<'a> BoundRevisions<'a> {
                 let first = slab.len();
                 let (record, flags) = self.lease.read_record(meta?, &mut slab)?;
                 let part = u32::try_from(first)
-                    .and_then(|first| Ok((first, u32::try_from(slab.len())? - first)))
-                    .map_err(|_| malformed("batch token slab exceeds u32 index space"))?;
+                    .ok()
+                    .zip(u32::try_from(slab.len()).ok())
+                    .and_then(|(first, end)| end.checked_sub(first).map(|len| (first, len)))
+                    .ok_or_else(|| malformed("batch token slab exceeds u32 index space"))?;
                 read.push((record, part, flags));
             }
             let slab: Arc<[Token]> = slab.into();

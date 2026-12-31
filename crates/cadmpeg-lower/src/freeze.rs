@@ -9,16 +9,18 @@
 //! holds and what stays live. The writer decides only whether its target can
 //! build on stored geometry, and whether it can write what follows a boundary.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::refs::{Member, Position};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::queries::state_view::{CurrentResult, ResolvedState};
+use cadmpeg_ir::queries::state_view::{is_usable_root, CurrentResult, ResolvedState};
 
 /// What a feature does to the bodies of its timeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,7 +159,10 @@ impl<'a> Timeline<'a> {
             .flat_map(move |at| match self.stored_after(at, limits) {
                 Ok(stored) => stored
                     .into_iter()
-                    .filter_map(|stored| Some(Ok((self.boundary(Some(refused), at + 1)?, stored))))
+                    .filter_map(|stored| {
+                        let end = at.checked_add(1)?;
+                        Some(Ok((self.boundary(Some(refused), end)?, stored)))
+                    })
                     .collect(),
                 Err(limit) => vec![Err(limit)],
             })
@@ -192,8 +197,11 @@ impl<'a> Timeline<'a> {
         at: usize,
         limits: &ResourceLimits,
     ) -> Result<Vec<Stored<'a>>, ResourceLimit> {
-        let same = self.steps[at + 1..]
-            .iter()
+        let same = at
+            .checked_add(1)
+            .and_then(|start| self.steps.get(start..))
+            .into_iter()
+            .flatten()
             .take_while(|step| step.effect == Effect::Keeps);
         let positions = std::iter::once(&self.steps[at])
             .chain(same)
@@ -208,7 +216,7 @@ impl<'a> Timeline<'a> {
                     && state.poses().is_empty()
                     && state.instance_bodies().is_empty()
             });
-        let last = at + positions.len() == self.steps.len();
+        let last = at.checked_add(positions.len()) == Some(self.steps.len());
         let current = last
             && positions.last().is_some_and(|last| {
                 current_is_after(self.ir, self.scope, self.configuration, last)
@@ -242,7 +250,7 @@ pub fn current_is_after(
                 return false;
             };
             let mut held = current.bodies.iter().collect::<BTreeSet<_>>();
-            current.status == EvaluationStatus::Current
+            is_usable_root(&ir.design, &scope.definition, configuration, current)
                 && current.poses.is_empty()
                 && !bodies.is_empty()
                 && current.bodies.len() == bodies.len()

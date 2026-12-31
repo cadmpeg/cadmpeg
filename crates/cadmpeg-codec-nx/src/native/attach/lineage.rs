@@ -23,7 +23,7 @@ pub(super) struct Writer {
     pub(super) family: WriterFamily,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum WriterFamily {
     HolePackage,
     Hole,

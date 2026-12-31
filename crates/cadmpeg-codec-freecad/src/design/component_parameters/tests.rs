@@ -302,3 +302,68 @@ fn linked_object_labels_referenced_by_formulas_project_as_scope_parameters() {
     assert_eq!(dropped.len(), 1, "{dropped:?}");
     assert!(dropped[0].contains("#Sheet:cell:A3"), "{dropped:?}");
 }
+
+#[test]
+fn dynamic_component_uses_pre_parsed_values_without_reparsing_raw_xml() {
+    use crate::native::{PropertyBody, PropertyFamily, PropertyRecord, RetainedXml, ValueRecord};
+    use std::collections::BTreeMap;
+    let property = PropertyRecord {
+        id: "fcstd:native:property#VarSet:Length".to_owned(),
+        owner: "fcstd:native:object#VarSet".to_owned(),
+        name: "Length".to_owned(),
+        type_name: "App::PropertyLength".to_owned(),
+        family: PropertyFamily::Unknown,
+        status: None,
+        body: PropertyBody::Persisted {
+            dynamic: None,
+            values: vec![ValueRecord {
+                tag: "Float".to_owned(),
+                order: 0,
+                attributes: BTreeMap::from([("value".to_owned(), "42.5".to_owned())]),
+                text: None,
+                raw_xml: String::new(),
+            }],
+            links: Vec::new(),
+            side_entries: Vec::new(),
+        },
+        order: 0,
+        xml: RetainedXml::from_text("<Property><broken".to_owned(), 0).expect("raw xml"),
+    };
+    let (value, text) = super::dynamic_component(&property).expect("pre-parsed value");
+    assert_eq!(text, "42.5");
+    assert!(matches!(value, crate::design::stored::StoredValue::Length(l) if l.get() == 42.5));
+}
+
+#[test]
+fn a_vector_with_an_unreadable_axis_gives_no_component() {
+    let vector = |name: &str, y: &str| {
+        format!(
+            r#"<Property name="{name}" type="App::PropertyVector"><PropertyVector valueX="7" valueY="{y}" valueZ="1"/></Property>"#
+        )
+    };
+    let document = format!(
+        r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2"><Object name="Sketch" type="Sketcher::SketchObject"/><Object name="Box" type="Part::Box"/></Objects>
+<ObjectData Count="2">
+<Object name="Sketch"><Properties Count="2">{good}{bad}</Properties></Object>
+<Object name="Box"><Properties Count="4">
+<Property name="Length" type="App::PropertyLength"><Float value="7"/></Property>
+<Property name="Width" type="App::PropertyLength"><Float value="7"/></Property>
+<Property name="Height" type="App::PropertyLength"><Float value="4"/></Property>
+<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="2"><Expression path="Length" expression="Sketch.Good.x"/><Expression path="Width" expression="Sketch.Bad.x"/></ExpressionEngine></Property>
+</Properties></Object>
+</ObjectData></Document>"#,
+        good = vector("Good", "2"),
+        bad = vector("Bad", "nan"),
+    );
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(&document)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert_valid_document(decoded.ir());
+    let held = |id: &str| parameter(decoded.ir(), id).is_some();
+    assert!(held("fcstd:design:parameter#Sketch:Good.x"));
+    assert!(!held("fcstd:design:parameter#Sketch:Bad.x"));
+}

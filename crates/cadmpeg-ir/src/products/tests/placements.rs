@@ -2,7 +2,8 @@
 //! The path from a definition down to an occurrence.
 
 use crate::ids::{OccurrenceId, ProductDefinitionId};
-use crate::products::{sole, ExternalDocument, Occurrence, Placements, ProductDefinition, Storage};
+use crate::products::{sole, Occurrence, Placements, ProductDefinition, Storage};
+use crate::provenance::ExternalDocument;
 
 fn definition_id(key: &str) -> ProductDefinitionId {
     ProductDefinitionId::try_from(format!("test:model:product-definition#{key}").as_str()).unwrap()

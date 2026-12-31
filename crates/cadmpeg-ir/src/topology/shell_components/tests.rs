@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{connected_faces, Join, ShellArenas};
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::ids::{BodyId, CoedgeId, EdgeId, LoopId, RegionId, ShellId, SurfaceId, VertexId};
 use crate::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Region,

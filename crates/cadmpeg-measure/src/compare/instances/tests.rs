@@ -3,7 +3,8 @@
 #[test]
 fn an_instance_of_an_inactive_definition_places_nothing() {
     use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::ExternalDocument;
 
     let id = |key: &str| ProductDefinitionId::mint(format!("test:model:product#{key}")).unwrap();
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
@@ -25,8 +26,8 @@ fn an_instance_of_an_inactive_definition_places_nothing() {
 #[test]
 fn instance_matching_finds_the_order_independent_bottleneck() {
     use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::FiniteVector3;
     use cadmpeg_ir::transform::Transform;
-    use cadmpeg_ir::units::FiniteVector3;
     use std::collections::BTreeMap;
 
     let shifted = |tx: f64| {
@@ -48,8 +49,8 @@ fn instance_matching_finds_the_order_independent_bottleneck() {
 fn instance_matching_past_cap_reports_not_compared() {
     use super::{CompareCause, Rule, MAX_EXACT_MATCHING_INSTANCES};
     use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::FiniteVector3;
     use cadmpeg_ir::transform::Transform;
-    use cadmpeg_ir::units::FiniteVector3;
     use std::collections::BTreeMap;
 
     let shifted = |tx: f64| {
@@ -85,8 +86,8 @@ fn instance_matching_past_cap_reports_not_compared() {
 fn non_finite_deviation_reports_not_compared() {
     use super::{CompareCause, Rule};
     use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::FiniteVector3;
     use cadmpeg_ir::transform::Transform;
-    use cadmpeg_ir::units::FiniteVector3;
     use std::collections::BTreeMap;
 
     let shifted = |tx: f64| {

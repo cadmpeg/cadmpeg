@@ -33,6 +33,7 @@ fn bilinear_surface_partials_follow_stored_parameterization() {
         &surface,
         0.25,
         0.75,
+        None,
     )
     .expect("partials");
     assert_eq!(partials.point, Point3::new(0.5, 2.25, 0.0));
@@ -69,6 +70,7 @@ fn quadratic_surface_second_partials_follow_stored_parameterization() {
         &surface,
         0.25,
         0.75,
+        None,
     )
     .expect("second partials");
     assert_eq!(partials.point, Point3::new(0.25, 0.75, 0.625));
@@ -236,7 +238,7 @@ fn analytic_and_rational_curve_derivatives_are_exact() {
             parameter
         )
         .ok()
-        .map(crate::units::FiniteVector3::get),
+        .map(crate::scalar::FiniteVector3::get),
         Some(Vector3::new(
             -3.0 * parameter.portable_cos(),
             -3.0 * parameter.portable_sin(),
@@ -321,7 +323,7 @@ fn analytic_and_rational_curve_derivatives_are_exact() {
             0.5
         )
         .ok()
-        .map(crate::units::FiniteVector3::get),
+        .map(crate::scalar::FiniteVector3::get),
         Some(Vector3::new(1.0, 0.0, 0.0))
     );
     assert_eq!(
@@ -356,6 +358,7 @@ fn rational_surface_partials_apply_the_weight_quotient_rule() {
         &surface,
         0.5,
         0.25,
+        None,
     )
     .expect("partials");
     assert!((partials.point.x - 4.0 / 3.0).abs() < EPS_DERIVATIVE_COORDINATE);
@@ -368,6 +371,7 @@ fn rational_surface_partials_apply_the_weight_quotient_rule() {
         &surface,
         0.5,
         0.25,
+        None,
     )
     .expect("second partials");
     assert!((second.duu.x + 64.0 / 27.0).abs() < EPS_DERIVATIVE_COORDINATE);

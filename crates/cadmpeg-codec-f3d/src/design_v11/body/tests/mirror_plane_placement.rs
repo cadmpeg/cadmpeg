@@ -12,7 +12,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::Storage;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 fn plane_group(
     placed: bool,
@@ -131,7 +131,7 @@ fn construction(
             .then(|| {
                 cadmpeg_f3d_native::records::feature::patterns::DesignPlane::from_parts(
                     FinitePoint3::ZERO,
-                    cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
+                    cadmpeg_ir::scalar::FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
                 )
             })
             .flatten(),

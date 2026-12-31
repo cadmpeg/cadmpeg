@@ -45,6 +45,33 @@ fn nonfinite_full_width_coordinate_is_opaque_and_cannot_use_duplicate_value() {
 }
 
 #[test]
+fn reconciled_points_marks_undefined_coordinate_beside_value_ambiguous() {
+    use crate::feature::definitions::{FeatureVariableRow, FeatureVariableTable, VariableType};
+    let row = |value| FeatureVariableRow {
+        variable_type: VariableType::U,
+        key: 1,
+        value,
+        value_body: Vec::new(),
+        guess: ScalarLane::Undefined,
+        guess_body: Vec::new(),
+        known: None,
+        homogeneity: None,
+        uvar_id: None,
+        offset: 0,
+    };
+    let table = FeatureVariableTable {
+        rows_end: 0,
+        declared_count: 2,
+        entity_ref: None,
+        rows: vec![row(ScalarLane::Value(10.0)), row(ScalarLane::Undefined)],
+        offset: 0,
+    };
+    let reconciled = table.reconciled_points();
+    assert!(reconciled.ambiguous.contains(&1));
+    assert!(!reconciled.points.contains_key(&1));
+}
+
+#[test]
 fn variable_rows_require_complete_full_width_value_and_guess_images() {
     use crate::feature::definitions::{positional_variable_table, VariableType};
     let cache = scalar::ScalarCache::default();

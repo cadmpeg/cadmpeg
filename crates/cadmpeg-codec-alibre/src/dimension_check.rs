@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Agreement of a linear dimension with its axis, its parameter, and the
 //! extrusion that states it (`alibre.md` §4.2).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::ccw_range;
 
 use crate::frame::{Frame, Vec2, Vec3};
 use crate::part21::{Instance, Part21, Value};

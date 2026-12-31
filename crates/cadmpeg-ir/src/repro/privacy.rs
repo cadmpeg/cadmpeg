@@ -16,6 +16,12 @@ struct Tokens {
     codec_names: BTreeSet<String>,
 }
 
+#[derive(Clone, Copy)]
+enum SanitizeTarget<'a> {
+    Neutral(&'a Tokens),
+    Native(&'a RecordFields),
+}
+
 pub(super) fn strip(
     mut value: Value,
     roots: Vec<String>,
@@ -93,7 +99,14 @@ pub(super) fn strip(
                 for record in records {
                     let original = record["id"].as_str().unwrap_or_default();
                     let fields = native_fields.get(original).unwrap_or(&empty);
-                    sanitize_native(record, "", "", false, fields, &mut replacements);
+                    sanitize(
+                        record,
+                        "",
+                        "",
+                        false,
+                        SanitizeTarget::Native(fields),
+                        &mut replacements,
+                    );
                 }
             }
         }
@@ -101,7 +114,14 @@ pub(super) fn strip(
     let native = value
         .as_object_mut()
         .and_then(|object| object.remove("native"));
-    sanitize(&mut value, "", "", false, &tokens, &mut replacements);
+    sanitize(
+        &mut value,
+        "",
+        "",
+        false,
+        SanitizeTarget::Neutral(&tokens),
+        &mut replacements,
+    );
     if let (Some(native), Some(object)) = (native, value.as_object_mut()) {
         object.insert("native".into(), native);
     }
@@ -245,24 +265,65 @@ fn sanitize(
     path: &str,
     key: &str,
     private: bool,
-    tokens: &Tokens,
+    target: SanitizeTarget<'_>,
     replacements: &mut BTreeMap<String, String>,
 ) {
     let private = private || private_field(key);
     match value {
         Value::String(text) => {
-            if text.is_empty()
-                || tokens.strings.contains(path)
-                || (key == "ir_version" && text == crate::document::IR_VERSION)
-                || (key == "format" && crate::design::names::CodecId::new(text.as_str()).is_some())
-            {
+            if let SanitizeTarget::Native(fields) = target {
+                if fields.payloads.contains(path) {
+                    if private || holds_text(payload_bytes(text)) {
+                        *text = "0".repeat(text.len());
+                    }
+                    return;
+                }
+                if crate::ids::is_valid_identity(text)
+                    || matches!(
+                        key,
+                        "stream" | "source_namespace" | "blob_name" | "source_brep"
+                    )
+                {
+                    if let Some(replacement) = replacements.get(text) {
+                        *text = replacement.clone();
+                        return;
+                    }
+                }
+            }
+            if text.is_empty() {
                 return;
             }
-            let codec = tokens
-                .codec_names
-                .contains(path)
-                .then(|| text.split_once(':').map(|(codec, _)| codec.to_owned()))
-                .flatten();
+            let keep = match target {
+                SanitizeTarget::Neutral(tokens) => {
+                    tokens.strings.contains(path)
+                        || (key == "ir_version" && text == crate::document::IR_VERSION)
+                        || (key == "format"
+                            && crate::design::names::CodecId::new(text.as_str()).is_some())
+                }
+                SanitizeTarget::Native(fields) => !private && fields.tokens.contains(path),
+            };
+            if keep {
+                return;
+            }
+            if !crate::native::privacy::has_path_shape(text)
+                && crate::native::privacy::has_guid_shape(text)
+            {
+                let ordinal = replacements.len() + 1;
+                *text = replacements
+                    .entry(text.clone())
+                    .or_insert_with(|| {
+                        let stand_in = format!("00000000-0000-4000-8000-{ordinal:012x}");
+                        crate::native::privacy::replace_guid(text, &stand_in).unwrap_or(stand_in)
+                    })
+                    .clone();
+                return;
+            }
+            let codec = match target {
+                SanitizeTarget::Neutral(tokens) if tokens.codec_names.contains(path) => {
+                    text.split_once(':').map(|(codec, _)| codec.to_owned())
+                }
+                _ => None,
+            };
             let replacement = stand_in(text, "redacted", replacements);
             *text = match codec {
                 Some(codec) if !replacement.starts_with(&format!("{codec}:")) => {
@@ -272,6 +333,16 @@ fn sanitize(
             };
         }
         Value::Array(values) => {
+            if let SanitizeTarget::Native(fields) = target {
+                if fields.payloads.contains(path) {
+                    if private {
+                        values.fill(0.into());
+                    } else {
+                        clear_spelled_text(values);
+                    }
+                    return;
+                }
+            }
             if private {
                 clear_spelled_text(values);
             }
@@ -281,19 +352,30 @@ fn sanitize(
                     &format!("{path}/{index}"),
                     key,
                     private,
-                    tokens,
+                    target,
                     replacements,
                 );
             }
         }
         Value::Object(values) => {
-            if private {
+            let rename_keys = match target {
+                SanitizeTarget::Neutral(_) => private,
+                SanitizeTarget::Native(_) => {
+                    matches!(key, "metadata" | "attributes" | "properties")
+                        || key.ends_with("_properties")
+                }
+            };
+            if rename_keys {
                 let old = std::mem::take(values);
                 for (field, mut value) in old {
                     let pointer = field.replace('~', "~0").replace('/', "~1");
                     let field_path = format!("{path}/{pointer}");
-                    sanitize(&mut value, &field_path, &field, true, tokens, replacements);
-                    let replacement = if tokens.fields.contains(&field_path) {
+                    sanitize(&mut value, &field_path, &field, true, target, replacements);
+                    let keep_key = matches!(
+                        target,
+                        SanitizeTarget::Neutral(tokens) if tokens.fields.contains(&field_path)
+                    );
+                    let replacement = if keep_key {
                         field
                     } else {
                         stand_in(&field, "key", replacements)
@@ -301,119 +383,24 @@ fn sanitize(
                     values.insert(replacement, value);
                 }
             } else {
+                let spelled = matches!(target, SanitizeTarget::Native(_))
+                    .then(|| spelled_members(values))
+                    .unwrap_or_default();
                 for (field, value) in values.iter_mut() {
                     let pointer = field.replace('~', "~0").replace('/', "~1");
                     sanitize(
                         value,
                         &format!("{path}/{pointer}"),
                         field,
-                        false,
-                        tokens,
+                        private,
+                        target,
                         replacements,
                     );
                 }
-            }
-        }
-        _ => {}
-    }
-}
-
-fn sanitize_native(
-    value: &mut Value,
-    path: &str,
-    key: &str,
-    private: bool,
-    fields: &RecordFields,
-    replacements: &mut BTreeMap<String, String>,
-) {
-    let private = private || private_field(key);
-    match value {
-        Value::String(text) if fields.payloads.contains(path) => {
-            if private || holds_text(payload_bytes(text)) {
-                *text = "0".repeat(text.len());
-            }
-        }
-        Value::Array(values) if fields.payloads.contains(path) => {
-            if private {
-                values.fill(0.into());
-            } else {
-                clear_spelled_text(values);
-            }
-        }
-        Value::String(text) => {
-            if crate::ids::is_valid_identity(text)
-                || matches!(
-                    key,
-                    "stream" | "source_namespace" | "blob_name" | "source_brep"
-                )
-            {
-                if let Some(replacement) = replacements.get(text) {
-                    *text = replacement.clone();
-                    return;
+                for (lane, text) in spelled {
+                    let units = values[&text].as_str().unwrap_or_default().encode_utf16();
+                    values[&lane] = units.map(Value::from).collect();
                 }
-            }
-            if text.is_empty()
-                || (!private
-                    && (fields.tokens.contains(path)
-                        || text.bytes().all(|byte| byte.is_ascii_digit())
-                        || is_guid_hyphenated(text)))
-            {
-                return;
-            }
-            if is_guid_hyphenated(text) {
-                let ordinal = replacements.len();
-                replacements
-                    .entry(text.clone())
-                    .or_insert_with(|| format!("00000000-0000-0000-0000-{ordinal:012x}"));
-            }
-            *text = stand_in(text, "redacted", replacements);
-        }
-        Value::Array(values) => {
-            for (index, value) in values.iter_mut().enumerate() {
-                sanitize_native(
-                    value,
-                    &format!("{path}/{index}"),
-                    key,
-                    private,
-                    fields,
-                    replacements,
-                );
-            }
-        }
-        Value::Object(values) => {
-            if matches!(key, "metadata" | "attributes" | "properties")
-                || key.ends_with("_properties")
-            {
-                let old = std::mem::take(values);
-                for (field, mut value) in old {
-                    let pointer = field.replace('~', "~0").replace('/', "~1");
-                    sanitize_native(
-                        &mut value,
-                        &format!("{path}/{pointer}"),
-                        &field,
-                        true,
-                        fields,
-                        replacements,
-                    );
-                    values.insert(stand_in(&field, "key", replacements), value);
-                }
-                return;
-            }
-            let spelled = spelled_members(values);
-            for (field, value) in values.iter_mut() {
-                let pointer = field.replace('~', "~0").replace('/', "~1");
-                sanitize_native(
-                    value,
-                    &format!("{path}/{pointer}"),
-                    field,
-                    private,
-                    fields,
-                    replacements,
-                );
-            }
-            for (lane, text) in spelled {
-                let units = values[&text].as_str().unwrap_or_default().encode_utf16();
-                values[&lane] = units.map(Value::from).collect();
             }
         }
         _ => {}

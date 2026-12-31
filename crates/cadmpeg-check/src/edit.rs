@@ -16,6 +16,8 @@
 //! held before it is refused, and the document is left unchanged, so no edit
 //! adds an Error. An Error the document held before the edit refuses nothing.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::feature::FeatureDefinition;
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId, ParameterId};
 use cadmpeg_ir::design::refs::Member;
@@ -81,7 +83,10 @@ pub(crate) fn added_errors(before: &[Finding], after: &[Finding]) -> Vec<Finding
         .iter()
         .filter(|finding| finding.severity >= Severity::Error)
     {
-        *held.entry(rule(finding)).or_default() += 1;
+        let slot = held.entry(rule(finding)).or_default();
+        if let Some(next) = slot.checked_add(1_usize) {
+            *slot = next;
+        }
     }
     let mut added = Vec::new();
     for finding in after
@@ -89,7 +94,11 @@ pub(crate) fn added_errors(before: &[Finding], after: &[Finding]) -> Vec<Finding
         .filter(|finding| finding.severity >= Severity::Error)
     {
         match held.get_mut(&rule(finding)) {
-            Some(count) if *count > 0 => *count -= 1,
+            Some(count) if *count > 0 => {
+                if let Some(next) = count.checked_sub(1_usize) {
+                    *count = next;
+                }
+            }
             _ => added.push(finding.clone()),
         }
     }
@@ -123,6 +132,29 @@ impl Editor<'_> {
         *self.document = next;
         self.findings = findings;
         Ok(done)
+    }
+
+    /// Runs `edit` on one clone of the document and validates once. Commits
+    /// and returns `Some(result)` when no Error finding is added; otherwise
+    /// leaves the document unchanged and returns `None`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Editor::new`].
+    pub fn apply_batch<T>(
+        &mut self,
+        edit: impl FnOnce(&mut CadIr) -> T,
+    ) -> Result<Option<T>, EditError> {
+        let mut next = self.document.clone();
+        let done = edit(&mut next);
+        let findings = findings(&next)?;
+        if added_errors(&self.findings, &findings).is_empty() {
+            *self.document = next;
+            self.findings = findings;
+            Ok(Some(done))
+        } else {
+            Ok(None)
+        }
     }
 
     /// Sets a parameter's value to a literal: its base definition becomes a

@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use crate::appearance::{AppearanceBinding, AppearanceTarget};
 use crate::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{
     AppearanceBindingId, AppearanceId, AttributeId, CurveId, Identity, IdentityKey,
@@ -317,7 +317,7 @@ mod tests {
         ];
         ir.geometry.coedges[0].use_curve = Some(crate::topology::CoedgeUseCurve {
             curve: beside.clone(),
-            parameter_range: crate::topology::ParameterInterval::UNIT,
+            parameter_range: crate::scalar::ParameterInterval::UNIT,
         });
         let segments = pieces.clone().map(|curve| CompositeCurveSegment {
             curve,

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::geometry::intersection_curves::IntcurveSupportSide;
 use crate::geometry::pcurve::PcurveGeometry;
-use crate::geometry::procedural_curves::{DirectedParameterRange, SupportPcurve};
+use crate::geometry::procedural_curves::SupportPcurve;
+use crate::scalar::DirectedParameterRange;
 use crate::scalar::FiniteReal;
+use crate::scalar::ParameterInterval;
 use crate::test_support::nurbs::pcurve;
-use crate::topology::ParameterInterval;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -119,7 +120,7 @@ fn support_mapping_preserves_endpoints_despite_subtraction_cancellation() {
 #[test]
 fn an_unstated_discontinuity_list_is_not_a_stated_empty_list() {
     use crate::geometry::intersection_curves::IntcurveSupportContext;
-    use crate::topology::IncreasingParameterInterval;
+    use crate::scalar::IncreasingParameterInterval;
 
     let side = |range| IntcurveSupportSide {
         pcurve: Some(SupportPcurve::new(

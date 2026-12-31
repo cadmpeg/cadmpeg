@@ -8,28 +8,35 @@
 //! `Contents/Definition` containing `moDrawing_c`, `moDrSheet`,
 //! `moDrTemplate`, view records, and referenced model paths.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::error::readable;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::{
-    Drawing, DrawingDefinition, DrawingId, DrawingSet, SetSheet, Sheet, SheetSize, Template,
+    Drawing, DrawingDefinition, DrawingSet, SetSheet, Sheet, SheetSize, Template,
 };
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::unknown::part::GivenUpPart;
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::SourceMeta;
 
 use crate::container::{normalized_section_name, ContainerScan, Section};
 use crate::design_read::DesignRead;
 use crate::dialect::LayerClassification;
 use crate::framed_string;
 use crate::loss::{named, SldprtLossCode};
+use crate::metadata::saved_properties::xml::property_children;
+use cadmpeg_core::mfc_string;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
 use cadmpeg_ir::codec::DecodeBody;
 
@@ -42,7 +49,7 @@ const APP_XML_SECTION: &str = "docprops/app.xml";
 const SHEET_IMAGE_PREFIX: &str = "images/sheet_";
 
 const SHEET_SIZE_TRAILER: &[u8] = &[0x00, 0x00, 0x00, 0x00, 0x00];
-const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+use cadmpeg_ir::assets::PNG_MAGIC;
 const METRES_TO_MILLIMETRES: f64 = 1000.0;
 const MIN_SHEET_METRES: f64 = 0.001;
 // resource-cap: MAX_SHEET_METRES = N
@@ -144,7 +151,7 @@ fn scan_definition_summary(bytes: &[u8]) -> DefinitionSummary {
     let mut summary = DefinitionSummary::default();
     let mut seen_templates = BTreeSet::new();
 
-    for offset in memchr::memmem::find_iter(bytes, framed_string::MARKER.as_slice()) {
+    for offset in memchr::memmem::find_iter(bytes, mfc_string::MARKER.as_slice()) {
         // Expect `01 <u16> 00 00 00 00 00` immediately before the framed string,
         // preceded by `height_m: f64 LE`, `width_m: f64 LE`.
         let Some(record_head) = offset.checked_sub(8) else {
@@ -170,7 +177,9 @@ fn scan_definition_summary(bytes: &[u8]) -> DefinitionSummary {
         }
         let (Some(height_m), Some(width_m)) = (
             View::f64_le_at(bytes, size_start),
-            View::f64_le_at(bytes, size_start + 8),
+            size_start
+                .checked_add(8)
+                .and_then(|at| View::f64_le_at(bytes, at)),
         ) else {
             continue;
         };
@@ -199,12 +208,14 @@ fn scan_definition_summary(bytes: &[u8]) -> DefinitionSummary {
 }
 
 fn count_view_declarations(bytes: &[u8]) -> usize {
-    let mut count = 0usize;
+    let mut count = 0_usize;
     for pos in memchr::memmem::find_iter(bytes, &[0xff, 0xff]) {
-        let Some(len) = View::u16_le_at(bytes, pos + 4) else {
+        let Some(len) = pos.checked_add(4).and_then(|at| View::u16_le_at(bytes, at)) else {
             continue;
         };
-        let start = pos + 6;
+        let Some(start) = pos.checked_add(6) else {
+            continue;
+        };
         let Some(end) = start.checked_add(usize::from(len)) else {
             continue;
         };
@@ -213,7 +224,9 @@ fn count_view_declarations(bytes: &[u8]) -> usize {
         };
         if let Ok(name) = std::str::from_utf8(raw) {
             if VIEW_CLASS_NAMES.contains(&name) {
-                count += 1;
+                if let Some(next) = count.checked_add(1) {
+                    count = next;
+                }
             }
         }
     }
@@ -238,22 +251,26 @@ fn parse_format_size_mm(text: &str) -> Option<(f64, f64)> {
 fn extract_format_size_from_custom_xml(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Option<(f64, f64)>, CodecError> {
     let Some(section) = find_section(scan, CUSTOM_XML_SECTION) else {
         return Ok(None);
     };
-    let Some(text) = crate::container::xml_text(section.payload()) else {
+    let Some(decoded) = crate::container::xml_text_checked(section.payload()) else {
         return Ok(None);
     };
-    let Some(doc) = readable(ctx.parse_xml(&text, "SLDDRW custom.xml"))? else {
+    if decoded.utf16_damaged {
+        losses.push(crate::container::utf16_damage_note(
+            section.source_stream().as_str(),
+        ));
+    }
+    let Some(doc) = readable(ctx.parse_xml(decoded.text.as_ref(), "SLDDRW custom.xml"))? else {
         return Ok(None);
     };
     for node in doc.descendants().filter(roxmltree::Node::is_element) {
         if node.tag_name().name() == "property" && node.attribute("name") == Some("SWFormatSize") {
-            let value = node
-                .descendants()
-                .find(roxmltree::Node::is_element)
-                .and_then(|child| child.text());
+            let (typed, _) = property_children(node);
+            let value = typed.unwrap_or(node).text();
             if let Some(size) = value.and_then(parse_format_size_mm) {
                 return Ok(Some(size));
             }
@@ -273,10 +290,15 @@ fn add_doc_props_xml(
     let Some(section) = find_section(scan, section_name) else {
         return Ok(());
     };
-    let Some(text) = crate::container::xml_text(section.payload()) else {
+    let Some(decoded) = crate::container::xml_text_checked(section.payload()) else {
         return Ok(());
     };
-    let Some(doc) = readable(ctx.parse_xml(&text, "SLDDRW docProps XML"))? else {
+    if decoded.utf16_damaged {
+        losses.push(crate::container::utf16_damage_note(
+            section.source_stream().as_str(),
+        ));
+    }
+    let Some(doc) = readable(ctx.parse_xml(decoded.text.as_ref(), "SLDDRW docProps XML"))? else {
         return Ok(());
     };
     for node in doc.descendants().filter(roxmltree::Node::is_element) {
@@ -313,7 +335,7 @@ fn referenced_model_paths(scan: &ContainerScan<'_>) -> Vec<String> {
 fn collect_model_paths(bytes: &[u8]) -> Vec<String> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
-    for pos in memchr::memmem::find_iter(bytes, framed_string::MARKER.as_slice()) {
+    for pos in memchr::memmem::find_iter(bytes, mfc_string::MARKER.as_slice()) {
         let Some((text, _)) = framed_string::text_at(bytes, pos) else {
             continue;
         };
@@ -347,7 +369,7 @@ fn collect_sheet_images<'a>(scan: &'a ContainerScan<'_>) -> BTreeMap<usize, &'a 
             continue;
         };
         let payload = section.payload();
-        if payload.starts_with(PNG_MAGIC) {
+        if payload.starts_with(&PNG_MAGIC) {
             images.insert(index, payload);
         }
     }
@@ -392,7 +414,12 @@ pub(crate) fn decode(
     root_id: ProductDefinitionId,
     mut losses: Vec<LossNote>,
 ) -> Result<DrawingOutput, CodecError> {
-    let container_entities = u64_from_index(scan.blocks.len() + scan.compound_streams.len());
+    let container_entities = scan
+        .blocks
+        .len()
+        .checked_add(scan.compound_streams.len())
+        .map(u64_from_index)
+        .ok_or_else(|| CodecError::malformed("SLDDRW container entity count overflows"))?;
     ctx.charge_entities(container_entities, "admit SLDDRW container entities")?;
 
     let mut ir = CadIr::empty();
@@ -446,6 +473,9 @@ pub(crate) fn decode(
     for deviation in &scan.noncanonical {
         losses.push(SldprtLossCode::ContainerNoncanonical.note(deviation.clone()));
     }
+    for section in &scan.solidworks.utf16_damaged {
+        losses.push(crate::container::utf16_damage_note(section));
+    }
     classification.append_losses(&mut losses);
 
     if ctx.container_only() {
@@ -468,7 +498,7 @@ pub(crate) fn decode(
     let definition = find_section(scan, DEFINITION_SECTION)
         .map(|section| scan_definition_summary(section.payload()))
         .unwrap_or_default();
-    let fallback_size = extract_format_size_from_custom_xml(ctx, scan)?;
+    let fallback_size = extract_format_size_from_custom_xml(ctx, scan, &mut losses)?;
     let sheet_images = collect_sheet_images(scan);
     let model_paths = referenced_model_paths(scan);
 
@@ -518,11 +548,14 @@ pub(crate) fn decode(
     let mut unsized_sheets = Vec::new();
     for idx in 0..sheet_count {
         ctx.charge_entities(1, "admit SLDDRW sheet")?;
+        let one_based = idx
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("SLDDRW sheet index overflows"))?;
         let name = sheet_names
             .names
             .get(idx)
             .cloned()
-            .unwrap_or_else(|| format!("Sheet{}", idx + 1));
+            .unwrap_or_else(|| format!("Sheet{one_based}"));
         let measured_size = definition
             .sheet_sizes
             .get(idx)
@@ -574,7 +607,7 @@ pub(crate) fn decode(
         drawing.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
         ir.model.drawings.push(drawing);
         sheet_refs.push(SetSheet {
-            number: NonBlankString::new((idx + 1).to_string()),
+            number: NonBlankString::new(one_based.to_string()),
             ..SetSheet::new(id)
         });
     }
@@ -742,6 +775,22 @@ mod tests {
             parse_sheet_names_bytes(&sheet_names_payload(&["Sheet1", "Sheet2"], Some(1))).unwrap();
         assert_eq!(parsed.names, vec!["Sheet1", "Sheet2"]);
         assert_eq!(parsed.active_index, Some(1));
+    }
+
+    #[test]
+    fn a_format_size_in_a_typed_property_child_is_read() {
+        let mut bytes = outer_header();
+        bytes.extend(make_block(
+            0x01,
+            "docProps/custom.xml",
+            br#"<?xml version="1.0"?><Properties xmlns:vt="u"><property name="SWFormatSize"><vt:lpwstr>210mm*297mm</vt:lpwstr></property></Properties>"#,
+        ));
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
+        let scan = crate::container::scan(&ctx, root).unwrap();
+        let size = extract_format_size_from_custom_xml(&ctx, &scan, &mut Vec::new()).unwrap();
+        assert_eq!(size, Some((210.0, 297.0)));
     }
 
     #[test]

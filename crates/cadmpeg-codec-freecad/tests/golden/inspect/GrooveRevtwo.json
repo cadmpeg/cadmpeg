@@ -1,0 +1,292 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "11621",
+        "crc32": "bcb5f18d",
+        "data_offset": "42",
+        "header_offset": "0"
+      },
+      "expanded": 54734,
+      "kind": "deflate",
+      "name": "Document.xml",
+      "role": "document",
+      "stored": 4036
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11679",
+        "crc32": "a884dc26",
+        "data_offset": "4130",
+        "header_offset": "4078"
+      },
+      "expanded": 326,
+      "kind": "deflate",
+      "name": "StringHasher.Table.txt",
+      "role": "auxiliary",
+      "stored": 129
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11747",
+        "crc32": "14c6f343",
+        "data_offset": "4303",
+        "header_offset": "4259"
+      },
+      "expanded": 13073,
+      "kind": "deflate",
+      "name": "Body.Shape.brp",
+      "role": "brep",
+      "stored": 1245
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11807",
+        "crc32": "38a37d89",
+        "data_offset": "5596",
+        "header_offset": "5548"
+      },
+      "expanded": 776,
+      "kind": "deflate",
+      "name": "Body.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 276
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11871",
+        "crc32": "00000000",
+        "data_offset": "5924",
+        "header_offset": "5872"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "Disc.InternalShape.brp",
+      "role": "brep",
+      "stored": 2
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11939",
+        "crc32": "04482e57",
+        "data_offset": "5970",
+        "header_offset": "5926"
+      },
+      "expanded": 2079,
+      "kind": "deflate",
+      "name": "Disc.Shape.brp",
+      "role": "brep",
+      "stored": 302
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11999",
+        "crc32": "92ab0c07",
+        "data_offset": "6320",
+        "header_offset": "6272"
+      },
+      "expanded": 181,
+      "kind": "deflate",
+      "name": "Disc.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 114
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12063",
+        "crc32": "2ea29da6",
+        "data_offset": "6483",
+        "header_offset": "6434"
+      },
+      "expanded": 3012,
+      "kind": "deflate",
+      "name": "Pad.AddSubShape.brp",
+      "role": "brep",
+      "stored": 429
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12128",
+        "crc32": "697a37d3",
+        "data_offset": "6965",
+        "header_offset": "6912"
+      },
+      "expanded": 403,
+      "kind": "deflate",
+      "name": "Pad.AddSubShape.Map.txt",
+      "role": "auxiliary",
+      "stored": 203
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12197",
+        "crc32": "213450c7",
+        "data_offset": "7211",
+        "header_offset": "7168"
+      },
+      "expanded": 3234,
+      "kind": "deflate",
+      "name": "Pad.Shape.brp",
+      "role": "brep",
+      "stored": 436
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12256",
+        "crc32": "23162806",
+        "data_offset": "7694",
+        "header_offset": "7647"
+      },
+      "expanded": 403,
+      "kind": "deflate",
+      "name": "Pad.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 200
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12319",
+        "crc32": "00000000",
+        "data_offset": "7947",
+        "header_offset": "7894"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "Pad.SuppressedShape.brp",
+      "role": "brep",
+      "stored": 2
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12388",
+        "crc32": "00000000",
+        "data_offset": "8004",
+        "header_offset": "7949"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "Profile.InternalShape.brp",
+      "role": "brep",
+      "stored": 2
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12459",
+        "crc32": "22e1063e",
+        "data_offset": "8053",
+        "header_offset": "8006"
+      },
+      "expanded": 4895,
+      "kind": "deflate",
+      "name": "Profile.Shape.brp",
+      "role": "brep",
+      "stored": 592
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12522",
+        "crc32": "a1d66c09",
+        "data_offset": "8696",
+        "header_offset": "8645"
+      },
+      "expanded": 267,
+      "kind": "deflate",
+      "name": "Profile.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 143
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12589",
+        "crc32": "64086c1b",
+        "data_offset": "8891",
+        "header_offset": "8839"
+      },
+      "expanded": 8203,
+      "kind": "deflate",
+      "name": "Groove.AddSubShape.brp",
+      "role": "brep",
+      "stored": 898
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12657",
+        "crc32": "a0b36c89",
+        "data_offset": "9845",
+        "header_offset": "9789"
+      },
+      "expanded": 639,
+      "kind": "deflate",
+      "name": "Groove.AddSubShape.Map.txt",
+      "role": "auxiliary",
+      "stored": 230
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12729",
+        "crc32": "795d65eb",
+        "data_offset": "10121",
+        "header_offset": "10075"
+      },
+      "expanded": 11605,
+      "kind": "deflate",
+      "name": "Groove.Shape.brp",
+      "role": "brep",
+      "stored": 1163
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12791",
+        "crc32": "8216fb63",
+        "data_offset": "11334",
+        "header_offset": "11284"
+      },
+      "expanded": 575,
+      "kind": "deflate",
+      "name": "Groove.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 229
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12857",
+        "crc32": "00000000",
+        "data_offset": "11619",
+        "header_offset": "11563"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "Groove.SuppressedShape.brp",
+      "role": "brep",
+      "stored": 2
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "file_version": "1",
+          "program_version": "1.1R20260928 (Git shallow)",
+          "schema_version": "4"
+        },
+        "dialect": "fcstd:schema-4"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "SchemaVersion=4",
+    "FileVersion=1",
+    "document root=Document",
+    "document kind=part-design",
+    "object count=13",
+    "physical ledger spans=141 coverage=exact",
+    "ProgramVersion=1.1R20260928 (Git shallow)"
+  ]
+}

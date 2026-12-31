@@ -2,8 +2,11 @@
 
 mod document_links;
 mod flexible;
+mod flexible_shape;
 mod joints;
+mod listed;
 mod mates;
+mod nested_visibility;
 mod occurrences;
 mod part_model;
 mod placements;
@@ -121,18 +124,10 @@ fn occurrence<'p>(
     projection: &'p super::AssemblyProjection,
     id: &str,
 ) -> &'p cadmpeg_ir::products::Occurrence {
-    projection
-        .occurrences()
-        .iter()
-        .find(|occurrence| occurrence.id.as_str() == id)
-        .unwrap_or_else(|| panic!("occurrence {id}"))
+    cadmpeg_test_support::ids::find_by_id(projection.occurrences(), id, |o| o.id.as_str())
 }
 fn definition<'p>(projection: &'p super::AssemblyProjection, id: &str) -> &'p ProductDefinition {
-    projection
-        .definitions()
-        .iter()
-        .find(|definition| definition.id.as_str() == id)
-        .unwrap_or_else(|| panic!("definition {id}"))
+    cadmpeg_test_support::ids::find_by_id(projection.definitions(), id, |d| d.id.as_str())
 }
 fn prototype<'p>(projection: &'p super::AssemblyProjection, id: &str) -> &'p ProductDefinition {
     definition(projection, occurrence(projection, id).prototype.as_str())

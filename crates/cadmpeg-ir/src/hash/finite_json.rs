@@ -239,7 +239,7 @@ pub fn to_json_value<T: Serialize + ?Sized>(
     let mut bytes = Vec::new();
     write_json_value_bytes(&mut bytes, value)?;
     let text = String::from_utf8(bytes).map_err(serde_json::Error::custom)?;
-    crate::native::replay::value(&text)
+    crate::json_text::replay::value(&text)
 }
 
 pub fn write_json_value_bytes<T: Serialize + ?Sized>(

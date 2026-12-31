@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Entity-table bodies and their resolved native productions.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -48,8 +49,8 @@ impl Eq for CachedValueViews {}
 const COMPACT_PREFIX_STALE_FLAG: u8 = 0x04;
 
 /// One `7C05` entity-table record paired with a `7C09` object record.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "CatiaEntityRecordWire", into = "CatiaEntityRecordWire")]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "CatiaEntityRecordWire")]
 pub(crate) struct CatiaEntityRecord {
     /// Globally unique entity-record identity.
     pub(crate) id: String,
@@ -98,20 +99,19 @@ impl CatiaEntityRecordBody {
 }
 
 impl CatiaEntityRecord {
-    pub(crate) fn byte_len(&self) -> u64 {
+    pub(crate) fn byte_len(&self) -> Option<u64> {
         match &self.body {
-            CatiaEntityRecordBody::Inline(bytes) => 6 + u64_from_index(bytes.len()),
+            CatiaEntityRecordBody::Inline(bytes) => 6_u64.checked_add(u64_from_index(bytes.len())),
             CatiaEntityRecordBody::Nested {
                 definition_prefix,
                 definition_suffix,
                 value_payload,
                 record_suffix,
-            } => {
-                24 + u64_from_index(definition_prefix.len())
-                    + u64_from_index(definition_suffix.len())
-                    + u64_from_index(value_payload.len())
-                    + u64_from_index(record_suffix.len())
-            }
+            } => 24_u64
+                .checked_add(u64_from_index(definition_prefix.len()))?
+                .checked_add(u64_from_index(definition_suffix.len()))?
+                .checked_add(u64_from_index(value_payload.len()))?
+                .checked_add(u64_from_index(record_suffix.len())),
         }
     }
 
@@ -151,7 +151,7 @@ impl CatiaEntityRecord {
         }
     }
 
-    pub(crate) fn definition_class_and_keys(&self) -> Option<(u32, [Option<u32>; 2])> {
+    pub(crate) fn definition_class_and_key(&self) -> Option<(u32, u32)> {
         let CatiaEntityRecordBody::Nested {
             definition_suffix, ..
         } = &self.body
@@ -175,7 +175,10 @@ impl CatiaEntityRecord {
                 _ => matches!(words.u8()?, 0x81 | 0x82).then_some(key),
             }
         };
-        Some((class, [key(15), key(11)]))
+        match [key(15), key(11)] {
+            [Some(key), None] | [None, Some(key)] => Some((class, key)),
+            _ => None,
+        }
     }
 
     /// Whether the compact `7C06` definition prefix sets
@@ -305,8 +308,21 @@ pub(super) struct CatiaEntityRecordWire {
     suffix_framing: Option<CatiaEntitySuffixFraming>,
 }
 
-impl From<CatiaEntityRecord> for CatiaEntityRecordWire {
-    fn from(mut value: CatiaEntityRecord) -> Self {
+impl Serialize for CatiaEntityRecord {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        CatiaEntityRecordWire::try_from(self.clone())
+            .map_err(serde::ser::Error::custom)?
+            .serialize(serializer)
+    }
+}
+
+impl TryFrom<CatiaEntityRecord> for CatiaEntityRecordWire {
+    type Error = String;
+
+    fn try_from(mut value: CatiaEntityRecord) -> Result<Self, Self::Error> {
         let (value_fields, value_packets) = if let Some(cached) = value.cached_value_views.0.take()
         {
             cached
@@ -319,17 +335,19 @@ impl From<CatiaEntityRecord> for CatiaEntityRecordWire {
             let packets = entity_table::value_packets(payload, &fields);
             (fields, packets)
         };
-        Self::from_with_views(value, value_fields, value_packets)
+        Self::try_from_with_views(value, value_fields, value_packets)
     }
 }
 
 impl CatiaEntityRecordWire {
-    fn from_with_views(
+    fn try_from_with_views(
         value: CatiaEntityRecord,
         value_fields: Vec<value_block::ValueField>,
         value_packets: Vec<entity_table::EntityValuePacket>,
-    ) -> Self {
-        let byte_len = value.byte_len();
+    ) -> Result<Self, String> {
+        let byte_len = value
+            .byte_len()
+            .ok_or_else(|| "byte_len overflows u64".to_owned())?;
         let (
             inline_body,
             definition_len,
@@ -353,19 +371,27 @@ impl CatiaEntityRecordWire {
                 definition_suffix,
                 value_payload,
                 record_suffix,
-            } => (
-                None,
-                11 + u64_from_index(definition_prefix.len())
-                    + u64_from_index(definition_suffix.len()),
-                definition_prefix,
-                definition_suffix,
-                6 + u64_from_index(value_payload.len()),
-                value_payload,
-                record_suffix,
-            ),
+            } => {
+                let definition_len = 11_u64
+                    .checked_add(u64_from_index(definition_prefix.len()))
+                    .and_then(|len| len.checked_add(u64_from_index(definition_suffix.len())))
+                    .ok_or_else(|| "definition_len overflows u64".to_owned())?;
+                let value_len = 6_u64
+                    .checked_add(u64_from_index(value_payload.len()))
+                    .ok_or_else(|| "value_len overflows u64".to_owned())?;
+                (
+                    None,
+                    definition_len,
+                    definition_prefix,
+                    definition_suffix,
+                    value_len,
+                    value_payload,
+                    record_suffix,
+                )
+            }
         };
         let numeric_pair = entity_table::parse_numeric_pair(&value_payload);
-        Self {
+        Ok(Self {
             id: value.id,
             object_graph: value.object_graph,
             object_record: value.object_record,
@@ -391,7 +417,7 @@ impl CatiaEntityRecordWire {
             reference_signature: value.reference_signature,
             record_suffix: (record_suffix).into(),
             suffix_framing: value.suffix_framing,
-        }
+        })
     }
 }
 
@@ -400,23 +426,28 @@ impl TryFrom<CatiaEntityRecordWire> for CatiaEntityRecord {
 
     fn try_from(wire: CatiaEntityRecordWire) -> Result<Self, Self::Error> {
         if wire.inline_body.is_none() {
-            if wire.definition_len
-                != 11
-                    + u64_from_index(wire.definition_prefix.len())
-                    + u64_from_index(wire.definition_suffix.len())
-            {
+            let expected_definition_len = 11_u64
+                .checked_add(u64_from_index(wire.definition_prefix.len()))
+                .and_then(|len| len.checked_add(u64_from_index(wire.definition_suffix.len())))
+                .ok_or_else(|| "definition_len overflows u64".to_owned())?;
+            if wire.definition_len != expected_definition_len {
                 return Err("definition_len disagrees with definition bytes".to_owned());
             }
-            if wire.value_len != 6 + u64_from_index(wire.value_payload.len()) {
+            let expected_value_len = 6_u64
+                .checked_add(u64_from_index(wire.value_payload.len()))
+                .ok_or_else(|| "value_len overflows u64".to_owned())?;
+            if wire.value_len != expected_value_len {
                 return Err("value_len disagrees with value_payload".to_owned());
             }
         }
         let byte_len = match &wire.inline_body {
-            Some(bytes) => 6 + u64_from_index(bytes.len()),
-            None => {
-                7 + wire.definition_len + wire.value_len + u64_from_index(wire.record_suffix.len())
-            }
-        };
+            Some(bytes) => 6_u64.checked_add(u64_from_index(bytes.len())),
+            None => 7_u64
+                .checked_add(wire.definition_len)
+                .and_then(|len| len.checked_add(wire.value_len))
+                .and_then(|len| len.checked_add(u64_from_index(wire.record_suffix.len()))),
+        }
+        .ok_or_else(|| "byte_len overflows u64".to_owned())?;
         if wire.byte_len != byte_len {
             return Err("byte_len disagrees with body".to_owned());
         }

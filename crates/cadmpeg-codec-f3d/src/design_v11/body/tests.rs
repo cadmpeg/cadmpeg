@@ -31,20 +31,21 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks, Witness};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::Fraction;
-use cadmpeg_ir::units::FinitePoint3;
 
 mod circular_controls;
-mod circular_spacing;
+pub(in crate::design_v11) mod circular_spacing;
 mod mirror_origin_plane;
 pub(in crate::design_v11) mod mirror_plane_placement;
 mod named_delete_face;
 mod operand_places;
+mod operand_sets;
 mod path_patterns;
 mod pattern_seed_scopes;
 mod pipe;
 mod shell;
-mod split_compact_selection;
+pub(in crate::design_v11) mod split_compact_selection;
 mod split_direction;
 mod split_sketch_tool;
 mod split_tool_resolution;
@@ -54,6 +55,7 @@ pub(in crate::design_v11) mod unclosed_groups;
 
 pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";
 pub(in crate::design_v11) const SCOPE: u32 = 10;
+const MEMBER: &str = "part.f3d@";
 
 pub(in crate::design_v11) fn place_last_parameter(
     mut document: Document,
@@ -182,8 +184,14 @@ pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) outside_design: Vec<u32>,
     pub(in crate::design_v11) occurrences: Vec<Occurrence>,
     pub(in crate::design_v11) component: Option<ProductDefinitionId>,
+    /// Whether the document is a member of an archive that has a definition.
+    member: bool,
+    /// The model owner of a feature of an archive member.
+    pub(in crate::design_v11) member_owner: Option<ProductDefinitionId>,
     pub(in crate::design_v11) sketch_components:
         HashMap<cadmpeg_ir::design::ids::SketchId, ProductDefinitionId>,
+    /// The component of the features that make spatial sketches.
+    pub(in crate::design_v11) spatial_sketch_component: Option<ProductDefinitionId>,
 }
 
 pub(in crate::design_v11) struct Stated {
@@ -217,7 +225,10 @@ impl Document {
             outside_design: Vec::new(),
             occurrences: Vec::new(),
             component: None,
+            member: false,
+            member_owner: None,
             sketch_components: HashMap::new(),
+            spatial_sketch_component: None,
         }
     }
 
@@ -263,7 +274,7 @@ impl Document {
                 record_index: record,
                 scope_record_index: SCOPE,
                 local_ordinal,
-                evaluated_value: value,
+                evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(value).unwrap(),
                 evaluated_value_offset: 160,
                 parameter_record_index: record - 1,
                 owned_ordinal: 0,
@@ -288,6 +299,52 @@ impl Document {
             .map(|id| Occurrence::new(id.clone(), root.id.clone(), None))
             .collect();
         self.definitions = vec![root];
+        self
+    }
+
+    /// The same document as a member of an archive, whose features state no
+    /// component. [`Self::stating_component`] states it.
+    pub(in crate::design_v11) fn in_archive(mut self) -> Self {
+        let records = &mut self.records;
+        let ids = records
+            .design_parameter_scopes
+            .iter_mut()
+            .map(|scope| &mut scope.id)
+            .chain(
+                records
+                    .design_construction_operand_groups
+                    .iter_mut()
+                    .map(|group| &mut group.id),
+            )
+            .chain(
+                records
+                    .design_face_operands
+                    .iter_mut()
+                    .map(|operand| &mut operand.id),
+            )
+            .chain(
+                records
+                    .design_entity_selection_operands
+                    .iter_mut()
+                    .map(|operand| &mut operand.id),
+            )
+            .chain(
+                records
+                    .design_sketch_placements
+                    .iter_mut()
+                    .map(|placement| &mut placement.id),
+            );
+        for id in ids {
+            *id = id.replacen("f3d:", &format!("f3d:{MEMBER}"), 1);
+        }
+        self.member = true;
+        self.member_owner = self.component.take();
+        self
+    }
+
+    /// The same member with its model owner as the stated component.
+    pub(in crate::design_v11) fn stating_component(mut self) -> Self {
+        self.component = self.member_owner.clone();
         self
     }
 
@@ -332,6 +389,13 @@ impl Document {
         &self,
         transfers: &HashMap<FeatureId, OccurrenceId>,
     ) -> Stated {
+        self.with_read(|read, places, spanned| self.stated_from(read, (places, spanned), transfers))
+    }
+
+    pub(in crate::design_v11) fn with_read<T>(
+        &self,
+        visit: impl FnOnce(&Read<'_>, &Places<'_>, &BTreeSet<ProductDefinitionId>) -> T,
+    ) -> T {
         let ids = self
             .records
             .design_parameter_scopes
@@ -340,7 +404,10 @@ impl Document {
             .map(crate::record_ids::neutral_feature_id)
             .collect::<BTreeSet<_>>();
         let root = crate::tree::file_root_id();
-        let definitions = BTreeMap::from([(String::new(), root.clone())]);
+        let definitions = std::iter::once("")
+            .chain(self.member.then_some(MEMBER))
+            .map(|document| (document.to_owned(), root.clone()))
+            .collect::<BTreeMap<_, _>>();
         let mut spanned = BTreeSet::from([root.clone()]);
         spanned.extend(self.definitions.iter().map(|held| held.id.clone()));
         let places = Places::new(
@@ -375,6 +442,33 @@ impl Document {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
+        read.sketch_owner_components = self
+            .sketches
+            .records
+            .iter()
+            .filter_map(|sketch| {
+                let component = self.sketch_components.get(&sketch.id)?;
+                Some((sketch.owner.clone(), component.clone()))
+            })
+            .chain(self.sketches.spatial.iter().filter_map(|sketch| {
+                let component = self.spatial_sketch_component.as_ref()?;
+                Some((sketch.owner.clone(), component.clone()))
+            }))
+            .collect();
+        read.member_owners = self
+            .member_owner
+            .iter()
+            .map(|owner| (self.id(), owner.clone()))
+            .collect();
+        visit(&read, &places, &spanned)
+    }
+
+    fn stated_from(
+        &self,
+        read: &Read<'_>,
+        (places, spanned): (&Places<'_>, &BTreeSet<ProductDefinitionId>),
+        transfers: &HashMap<FeatureId, OccurrenceId>,
+    ) -> Stated {
         let mut features = [Feature {
             component: self.component.clone(),
             native_ref: cadmpeg_ir::native::native_record_id(
@@ -390,8 +484,8 @@ impl Document {
             &[],
             &BTreeMap::new(),
             &self.records,
-            &places,
-            &spanned,
+            places,
+            spanned,
         );
         joined.extend(
             transfers
@@ -404,7 +498,7 @@ impl Document {
             project(
                 ctx,
                 &mut features,
-                &read,
+                read,
                 Inputs {
                     parameters: &self.parameters.iter().collect::<Vec<_>>(),
                     scopes: &self.records.design_parameter_scopes,
@@ -489,7 +583,7 @@ pub(in crate::design_v11) fn names<O: MemberOrder>(selection: &Selection<O>) -> 
     records(picks(selection))
 }
 
-pub(super) fn records(picks: &[Picked]) -> Vec<i64> {
+pub(in crate::design_v11) fn records(picks: &[Picked]) -> Vec<i64> {
     picks
         .iter()
         .map(|pick| match &pick.native.as_ref().unwrap().value {
@@ -940,8 +1034,11 @@ pub(in crate::design_v11) fn circular_with(
         axis_entity: None,
         axis_separator_flag_offset: separator.then_some(0),
         symmetric: symmetric.map(|value| Located { value, offset: 0 }),
+        compute_option: suppressed.is_some().then_some(Located {
+            value: 1,
+            offset: 0,
+        }),
         suppressed: suppressed.map(|value| Located { value, offset: 0 }),
-        compute_option: None,
         seed_kind: None,
         count: std::num::NonZeroU32::new(count).unwrap(),
         count_record_index: 11,
@@ -1113,7 +1210,7 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
                 .then(|| {
                     cadmpeg_f3d_native::records::feature::patterns::DesignPlane::from_parts(
                         origin,
-                        cadmpeg_ir::units::FiniteVector3::new(normal).unwrap(),
+                        cadmpeg_ir::scalar::FiniteVector3::new(normal).unwrap(),
                     )
                 })
                 .flatten(),
@@ -1617,4 +1714,15 @@ fn a_scope_with_no_reference_records_still_reports_an_unstated_operation() {
         panic!("one omission: {losses:?}");
     };
     assert!(loss.message.contains(feature_id.as_str()));
+}
+
+#[test]
+fn outputs_are_rejects_empty_output_bodies() {
+    let document = Document::new([scope_at(DesignScopePayload::Loft(None), SCOPE)]);
+    let scope = &document.records.design_parameter_scopes[0];
+    assert!(scope.output_bodies.is_empty());
+    document.with_read(|read, _, _| {
+        assert!(!read.outputs_are(scope, cadmpeg_ir::topology::BodyKind::Solid));
+        assert!(!read.outputs_are(scope, cadmpeg_ir::topology::BodyKind::Sheet));
+    });
 }

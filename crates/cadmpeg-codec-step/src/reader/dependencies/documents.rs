@@ -3,6 +3,7 @@
 //! Practices for External References 3.1. The file that gives the shape of a
 //! part becomes the storage of its product definition; each other document is
 //! a source attribute of the definition.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -12,12 +13,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{AttributeId, IdentityKey, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::ids::{self, key_word, kind};
 use crate::loss::StepLossCode;
@@ -229,7 +229,9 @@ pub(super) fn decode(
             continue;
         }
         ctx.charge_entities(1, "step_document_reference_decode")?;
-        *admitted_ir_entities += 1;
+        *admitted_ir_entities = admitted_ir_entities
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("admitted IR entity count overflow"))?;
         ir.model.attributes.push(SourceAttribute {
             values: link.values(document),
             ..SourceAttribute::new(
@@ -833,7 +835,11 @@ fn document_name(document: &Document) -> String {
 }
 
 fn document_note(document: &Document, source: Option<&str>) -> String {
-    let mut note = format!("external document {}", document_name(document));
+    let mut note = format!(
+        "{}{}",
+        super::EXTERNAL_DOCUMENT_NOTE_PREFIX,
+        document_name(document)
+    );
     if let Some(source) = source {
         note.push_str(" from ");
         note.push_str(source);

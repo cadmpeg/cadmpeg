@@ -24,9 +24,9 @@ use cadmpeg_ir::document::Design;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::export::{ExportReport, WritePath};
 use cadmpeg_ir::report::strictness::Strictness;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Unstated;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 use serde_json::Value;
 
@@ -540,6 +540,42 @@ fn a_feature_rename_rewrites_the_references_to_its_parameters() {
 }
 
 #[test]
+fn a_feature_rename_rewrites_a_reference_that_differs_in_case() {
+    let source = part(
+        r#"<Keywords><Feature Name="Sketch1" Type="Sketch" id="10"><Dimension Name="D1">2mm</Dimension></Feature><Feature Name="Equations" Type="EquationDriven" id="12"><Dimension Name="Result">D1@sketch1 * 2</Dimension></Feature></Keywords>"#,
+    );
+    let mut ir = source.ir().clone();
+    ir.design
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some("Sketch1"))
+        .unwrap()
+        .name = Some("Profile".to_owned());
+    let (_, written) = carried(&ir, &source);
+    let native = crate::test_support::native::sldprt_native(written.ir());
+    let equations = &native.feature_histories[0].features[1];
+    assert_eq!(equations.parameters["Result"], "D1@Profile * 2");
+}
+
+#[test]
+fn a_feature_rename_rewrites_a_reference_to_a_name_that_two_features_hold() {
+    let source = part(
+        r#"<Keywords><Feature Name="Sketch1" Type="Sketch" id="10"><Dimension Name="D1">2mm</Dimension></Feature><Feature Name="Sketch1" Type="Sketch" id="11"><Dimension Name="D2">3mm</Dimension></Feature><Feature Name="Equations" Type="EquationDriven" id="12"><Dimension Name="Result">D1@Sketch1 * 2</Dimension></Feature></Keywords>"#,
+    );
+    let mut ir = source.ir().clone();
+    ir.design
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some("Sketch1"))
+        .unwrap()
+        .name = Some("Profile".to_owned());
+    let (_, written) = carried(&ir, &source);
+    let native = crate::test_support::native::sldprt_native(written.ir());
+    let equations = &native.feature_histories[0].features[2];
+    assert_eq!(equations.parameters["Result"], "D1@Profile * 2");
+}
+
+#[test]
 fn a_driver_edit_changes_the_driven_value() {
     let by_token = r#"<Keywords><Feature Name="Equations" Type="EquationDriven" id="7"><Dimension Name="Width">4mm</Dimension></Feature><Extrusion Name="Boss" Type="BossExtrude" id="8" Operation="Join" EndCondition="Blind"><Dimension Name="Depth" Value="8mm">Width * 2</Dimension></Extrusion></Keywords>"#;
     let by_class = r#"<Keywords><Feature Name="Ecuaciones" Type="Ecuaciones" id="102"><Dimension Name="Width">4mm</Dimension></Feature><Extrusion Name="Boss" Type="BossExtrude" id="8" Operation="Join" EndCondition="Blind"><Dimension Name="Depth" Value="8mm">Width * 2</Dimension></Extrusion></Keywords>"#;
@@ -855,6 +891,36 @@ fn a_dimension_that_every_configuration_shares_is_written_in_each_stream() {
 }
 
 #[test]
+fn a_value_that_the_parent_of_a_configuration_states_is_written_for_the_child() {
+    let lanes: [(&[&str], f64); 4] = [
+        (&["Sketch1", "D1"], 0.025),
+        (&["Sketch1", "D1"], 0.040),
+        (&["Sketch1", "D1"], 0.030),
+        (&["Sketch1", "D1"], 0.035),
+    ];
+    let source = with_dimension_lanes("25mm", &lanes);
+    let mut ir = source.ir().clone();
+    let id = owned_parameter(&ir, "Sketch1", "D1").id.clone();
+    // The fourth configuration inherits through the third, which states nothing.
+    for child in [2, 3] {
+        let parent = ir.design.configurations[child - 1].id.clone();
+        let child = &mut ir.design.configurations[child];
+        child.parent = Some(parent);
+        child.overrides.parameters.remove(&id).unwrap();
+    }
+    let (report, bytes) = write(&ir, source.source_fidelity());
+    assert!(
+        matches!(report.write_path(), WritePath::Patched { .. }),
+        "{:?}",
+        report.write_path()
+    );
+    assert_eq!(
+        scalar_values(decode(bytes).ir()),
+        [[0.025], [0.040], [0.040], [0.040]]
+    );
+}
+
+#[test]
 fn a_dimension_with_two_stored_numbers_is_reported_as_kept() {
     let source = with_dimension_lanes("25mm", &[(&["Sketch1", "D1", "D1"], 0.025)]);
     let (report, written) = with_d1_at_30_mm(&source);
@@ -1002,4 +1068,124 @@ fn a_parameter_edit_excuses_the_relations_of_its_own_sketch_only() {
         *relation = SketchRelation::Vertical { a, b: None };
     };
     assert_ne!(unmet("#horizontal", &turned), 0);
+}
+
+#[test]
+fn stating_scalars_keeps_a_thin_revolve_value_only_scalar() {
+    use crate::design_read::nodes::Role;
+    use crate::design_read::parameters::Parameter;
+    use crate::design_read::DesignRead;
+    use crate::records::{
+        Feature as NativeFeature, FeatureHistory, FeatureInputLane, FeatureInputName,
+        FeatureInputScalar, FeatureInputScalarRole, FeatureSource, ObjectId,
+    };
+    use crate::test_support::records::feature_node;
+
+    let build = |input_class: &str, expression: &str| {
+        let mut payload = vec![0x00, 0x00, 0xff, 0xfe, 0xff, 0x02];
+        payload.extend("D1".encode_utf16().flat_map(u16::to_le_bytes));
+        let header_at = payload.len();
+        assert_eq!(header_at, 10);
+        payload.extend([
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00,
+        ]);
+        let value_at = payload.len();
+        payload.extend((90.0_f64.to_radians()).to_le_bytes());
+        assert_eq!(value_at, header_at + 14);
+        let mut feature = NativeFeature {
+            id: "feat".into(),
+            parent: "history".into(),
+            xml_tag: "Feature".into(),
+            tree_parent: None,
+            source_id: FeatureSource::from_value(1),
+            ordinal: 0,
+            name: "RevThin".into(),
+            kind: "Feature".into(),
+            input_class: Some(input_class.into()),
+            suppressed: false,
+            parameters: std::collections::BTreeMap::new(),
+            dimension_properties: std::collections::BTreeMap::new(),
+            properties: std::collections::BTreeMap::new(),
+            text: None,
+            content: Vec::new(),
+        };
+        feature
+            .parameters
+            .insert(nonblank_literal!("D1"), expression.into());
+        let param_id =
+            cadmpeg_ir::design::ids::ParameterId::mint("sldprt:model:parameter#d1").unwrap();
+        let node_id = cadmpeg_ir::design::ids::FeatureId::mint("sldprt:model:feature#1").unwrap();
+        let native = crate::native::SldprtNative {
+            feature_histories: vec![FeatureHistory {
+                id: "history".into(),
+                part_name: None,
+                properties: std::collections::BTreeMap::new(),
+                content: Vec::new(),
+                configurations: Vec::new(),
+                features: vec![feature],
+            }],
+            feature_input_lanes: vec![FeatureInputLane {
+                id: "lane".into(),
+                configuration: None,
+                native_payload: payload.into(),
+                classes: Vec::new(),
+                names: vec![FeatureInputName {
+                    id: "name".into(),
+                    parent: "lane".into(),
+                    ordinal: 0,
+                    offset: 0,
+                    value: "D1".into(),
+                    object_id: ObjectId::from_value(2),
+                }],
+                scalars: vec![FeatureInputScalar {
+                    id: "scalar".into(),
+                    parent: "lane".into(),
+                    feature_ref: Some("feat".into()),
+                    ordinal: 0,
+                    offset: u64::try_from(value_at).unwrap(),
+                    object_id: Some(2),
+                    name: "name".into(),
+                    value: FiniteReal::new(90.0_f64.to_radians()),
+                    role: FeatureInputScalarRole::Driving,
+                    operands: Vec::new(),
+                    archive_class: None,
+                    archive_object_id: None,
+                }],
+                relation_bindings: Vec::new(),
+                relation_instances: Vec::new(),
+                body_selections: Vec::new(),
+                edge_selections: Vec::new(),
+                surface_selections: Vec::new(),
+                generated_surface_identities: Vec::new(),
+                references: Vec::new(),
+                sketch_entities: Vec::new(),
+            }],
+            ..Default::default()
+        };
+        let mut read = DesignRead::default();
+        read.nodes.push(feature_node(
+            node_id.clone(),
+            Some("RevThin"),
+            "feat",
+            Role::Other,
+        ));
+        read.parameters.push(Parameter {
+            id: param_id.clone(),
+            owner: Some(node_id),
+            ordinal: 0,
+            name: "D1".into(),
+            expression: expression.into(),
+            display: None,
+            value: None,
+            dependencies: Vec::new(),
+            properties: std::collections::BTreeMap::new(),
+            pmi: None,
+            native_ref: None,
+        });
+        (super::carriers::stating_scalars(&native, &read), param_id)
+    };
+    let (thin, thin_id) = build("moRevolutionThin_c", "90°");
+    assert_eq!(thin[0].get(&thin_id), Some(&vec![0]));
+    let (ordinary, ordinary_id) = build("moExtrusion_c", "90°");
+    assert_eq!(ordinary[0].get(&ordinary_id), None);
 }

@@ -3,12 +3,16 @@
 use super::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
 use super::stated::StatedTolerance;
 use super::{
-    DatumTargetForm, DimensionModifier, FitStandard, GeometricToleranceKind, PmiDefinition,
-    PmiDimension, PmiDimensionKind, PmiMagnitude, PmiQuantity, PmiTarget, PmiValue,
+    DatumTargetForm, DimensionModifier, GeometricToleranceKind, PmiDefinition, PmiDimension,
+    PmiDimensionKind, PmiMagnitude, PmiQuantity, PmiTarget, PmiValue,
 };
 use crate::design::dimension::Dimension;
 use crate::design::ids::ParameterId;
+use crate::design::options::NativeOption;
+use crate::design::parameter::DesignParameter;
+use crate::design::parameter::FitStandard;
 use crate::design::parameter::{Deviations, Tolerance};
+use crate::design::units::{Area, Quantity, ValueKind};
 use crate::scalar::{FiniteReal, Length, PositiveLength};
 use crate::test_support::pmi::{length, named};
 use cadmpeg_core::json;
@@ -464,4 +468,28 @@ fn stated_limits_and_deviations_admit_one_tolerance() {
     ] {
         assert_eq!(PmiDimension::admit(kind, nominal, stated), Err(reason));
     }
+}
+
+#[test]
+fn area_option_preserves_area_quantity() {
+    let measured = NativeOption::measured(PmiValue::from_parts(
+        FiniteReal::new(25.0).unwrap(),
+        PmiQuantity::Area,
+    ));
+    assert_eq!(
+        measured,
+        NativeOption::Area(Dimension::Literal(Area::new(25.0).unwrap()))
+    );
+    let parameter = DesignParameter {
+        kind: Some(ValueKind::Quantity(Quantity::AREA)),
+        ..DesignParameter::new(
+            crate::design::ids::ParameterId::mint("test:design:parameter#area").unwrap(),
+            crate::ids::ProductDefinitionId::mint("test:model:product-definition#part").unwrap(),
+            crate::design::parameter::ParameterDefinition::Unset,
+        )
+    };
+    assert_eq!(
+        NativeOption::of_parameter(&parameter),
+        Some(NativeOption::Area(Dimension::Parameter(parameter.id)))
+    );
 }

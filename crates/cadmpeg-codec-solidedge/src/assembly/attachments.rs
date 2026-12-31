@@ -2,6 +2,7 @@
 //! Root `Attachments` stream (`docs/formats/solidedge.md` §9.3): external
 //! document monikers and site identifiers, walked deterministically across
 //! per-occurrence records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -28,7 +29,8 @@ const OCC_TAIL_V5_LEN: usize = 36;
 const OCC_TAIL_V7_LEN: usize = 40;
 const NAMED_OCC_TAIL_TAG: u32 = 0x8000_001E;
 const NAMED_OCC_TAIL_LEN: usize = 32;
-const MIN_SITE_LEN: usize = 16 + MATRIX_LEN + BOUNDS_LEN + 16 + OCC_TAIL_V5_LEN;
+const MIN_OCC_LEN: usize = MATRIX_LEN + BOUNDS_LEN + 16 + OCC_TAIL_V5_LEN;
+const MIN_SITE_LEN: usize = 16 + MIN_OCC_LEN;
 const EPS_HOMO: f64 = 1e-9;
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -52,14 +54,18 @@ fn valid_homogeneous_placement(bytes: &[u8], at: usize) -> Option<usize> {
         return None;
     }
     // CADIR rows are the columns of the stored rotation (§9.2).
-    let rows = std::array::from_fn(|j| [m[j], m[4 + j], m[8 + j], m[12 + j]]);
+    let rows = [
+        [m[0], m[4], m[8], m[12]],
+        [m[1], m[5], m[9], m[13]],
+        [m[2], m[6], m[10], m[14]],
+    ];
     crate::placement::rigid(Transform::affine(rows)?)?;
     at.checked_add(MATRIX_LEN)
 }
 
 fn valid_bounds(bytes: &[u8], at: usize) -> Option<usize> {
     let b = View::finite_f64s_le_at::<6>(bytes, at)?;
-    if !(0..3).all(|k| b[k] <= b[k + 3] + EPS_HOMO) {
+    if !(b[0] <= b[3] + EPS_HOMO && b[1] <= b[4] + EPS_HOMO && b[2] <= b[5] + EPS_HOMO) {
         return None;
     }
     at.checked_add(BOUNDS_LEN)
@@ -67,8 +73,8 @@ fn valid_bounds(bytes: &[u8], at: usize) -> Option<usize> {
 
 fn utf16_block(bytes: &[u8], at: usize, expected: Option<&str>) -> Option<(u32, usize)> {
     let outer = View::u32_le_at(bytes, at)?;
-    let (raw, end) = crate::counted_span(bytes, at.checked_add(4)?, 1)?;
-    let text = cadmpeg_core::decode::utf16le(raw)?;
+    let count_at = at.checked_add(4)?;
+    let (text, end) = crate::counted_utf16_bytes(bytes, count_at, count_at.checked_add(4)?)?;
     if expected.is_some_and(|want| text != want) {
         return None;
     }
@@ -137,7 +143,7 @@ fn parse_site(
     let site = View::u32_le_at(bytes, after_rel.checked_add(8)?)?;
     let _flags = View::u32_le_at(bytes, after_rel.checked_add(12)?)?;
     let mut cursor = after_rel.checked_add(16)?;
-    let room = bytes.len().checked_sub(cursor)? / (MATRIX_LEN + BOUNDS_LEN + 16 + OCC_TAIL_V5_LEN);
+    let room = bytes.len().checked_sub(cursor)?.checked_div(MIN_OCC_LEN)?;
     if occ_count > room {
         return None;
     }
@@ -180,7 +186,10 @@ pub(super) fn read(bytes: &[u8]) -> Option<Attachments> {
     {
         return None;
     }
-    let room = bytes.len().checked_sub(attachments_header::LEN)? / MIN_SITE_LEN;
+    let room = bytes
+        .len()
+        .checked_sub(attachments_header::LEN)?
+        .checked_div(MIN_SITE_LEN)?;
     if site_count > room {
         return None;
     }
@@ -197,7 +206,7 @@ pub(super) fn read(bytes: &[u8]) -> Option<Attachments> {
                 paths.insert(site, path);
             }
         }
-        if index + 1 < site_count {
+        if index.checked_add(1)? < site_count {
             let clsid_end = next.checked_add(file_moniker::CLSID_VALUE.len())?;
             if bytes.get(next..clsid_end)? != file_moniker::CLSID_VALUE {
                 return None;
@@ -217,7 +226,7 @@ pub(super) fn read(bytes: &[u8]) -> Option<Attachments> {
         count_at = count_at.checked_add(4)?;
     }
     let (ids, _) = crate::counted_span(bytes, count_at, 4)?;
-    (ids.len() / 4 == occ_count_total).then_some(Attachments { paths })
+    (ids.len().checked_div(4) == Some(occ_count_total)).then_some(Attachments { paths })
 }
 
 #[cfg(test)]

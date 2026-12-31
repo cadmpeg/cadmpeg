@@ -73,7 +73,7 @@ fn write(
     let target = resolved.target_id();
     let preserves = resolved.preserves_source();
     let attempt = || write_first(ctx, token, input, resolved, source);
-    let (first, reusable) = if preserves && input.fidelity.is_none() {
+    let (first, reusable) = if preserves && input.fidelity().is_none() {
         let (first, trace) = ctx.record_trace(attempt);
         let uncharged = ctx.resource_refusal().is_none() && trace.retained_bytes_estimate() == 0;
         (first, uncharged)
@@ -104,14 +104,14 @@ fn write(
         }
     }
     let synthesis =
-        match SldprtCodec::synthesize(input.ir, SemanticFidelity::NotConsumed, ctx, token) {
+        match SldprtCodec::synthesize(input.ir(), SemanticFidelity::NotConsumed, ctx, token) {
             Ok((Written::Semantic { dialect, .. }, _))
                 if stored.is_some() && dialect != *target =>
             {
                 format!("lands on dialect {dialect}")
             }
             Ok((mut written, bytes)) => {
-                drop_history(&mut written, preserves && input.fidelity.is_some());
+                drop_history(&mut written, preserves && input.fidelity().is_some());
                 return Ok((written, bytes, Some(declined)));
             }
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -121,7 +121,7 @@ fn write(
         return first;
     };
     let why = format!("{declined}, and the synthesis without the SolidWorks history {synthesis}");
-    let losses = stored_losses(ctx, token, input.ir, image, &why)?;
+    let losses = stored_losses(ctx, token, input.ir(), image, &why)?;
     Ok((Written::Stored { losses }, image.bytes().to_vec(), None))
 }
 
@@ -175,13 +175,13 @@ fn write_first(
     source: Option<&SourceInput<'_>>,
 ) -> Result<(Written, Vec<u8>), CodecError> {
     let replay_eligible = resolved.preserves_source();
-    match input.fidelity {
+    match input.fidelity() {
         Some(value) if replay_eligible => {
-            let records = source_records(input.ir, value)?;
+            let records = source_records(input.ir(), value)?;
             let kept = input.kept_source(ctx, crate::SOURCE_IMAGE_ID)?;
             let mut bytes = Vec::new();
             let written = SldprtCodec::write_preserved_with_annotations(
-                input.ir,
+                input.ir(),
                 value,
                 kept,
                 RetainedRecords {
@@ -195,9 +195,9 @@ fn write_first(
             Ok((written, bytes))
         }
         None if replay_eligible => {
-            SldprtCodec::synthesize(input.ir, SemanticFidelity::SourceUnavailable, ctx, token)
+            SldprtCodec::synthesize(input.ir(), SemanticFidelity::SourceUnavailable, ctx, token)
         }
-        _ => SldprtCodec::synthesize(input.ir, SemanticFidelity::NotConsumed, ctx, token),
+        _ => SldprtCodec::synthesize(input.ir(), SemanticFidelity::NotConsumed, ctx, token),
     }
 }
 
@@ -235,7 +235,7 @@ fn finish(
     {
         lowering.clone_from(written_lowering);
         losses.extend(written_losses.iter().cloned());
-        losses.extend(super::accounting::losses(input.ir, *regenerated_brep));
+        losses.extend(super::accounting::losses(input.ir(), *regenerated_brep));
         losses.extend(unwritten.notes());
     }
     if let Written::Stored { losses: stored } = written {
@@ -253,12 +253,12 @@ fn finish(
         WritePath::Synthesized { .. } => "source container regenerated from IR",
     };
     // The SLDPRT form holds no cage, so the census counts no cage body (§5.6).
-    let cageless = cadmpeg_ir::codec::write::without_cage_bodies(input.ir);
+    let cageless = cadmpeg_ir::codec::write::without_cage_bodies(input.ir());
     {
         let mut body = ExportBody::new(
             bytes,
             cadmpeg_ir::report::export::EntityCensus {
-                counts: cageless.as_ref().unwrap_or(input.ir).census(),
+                counts: cageless.as_ref().unwrap_or(input.ir()).census(),
                 ..cadmpeg_ir::report::export::EntityCensus::new(
                     cadmpeg_ir::report::export::CensusBasis::IrArenas,
                 )

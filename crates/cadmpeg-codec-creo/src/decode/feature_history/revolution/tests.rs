@@ -120,3 +120,41 @@ fn saved_spline_revolution_scan() -> crate::container::ContainerScan<'static> {
 
     scan
 }
+
+#[test]
+fn duplicate_saved_internal_id_refuses_revolution_surface_join() {
+    let mut scan = saved_spline_revolution_scan();
+    scan.features.definitions[0]
+        .saved_section
+        .as_mut()
+        .expect("saved section")
+        .entities
+        .push(crate::feature::definitions::FeatureSavedEntity::Line(
+            crate::feature::definitions::FeatureSavedLine {
+                entity_id: 1,
+                references: Vec::new(),
+                attributes: Vec::new(),
+                endpoints: [
+                    [Some(2.0), Some(0.0), Some(0.0)],
+                    [Some(4.0), Some(0.0), Some(0.0)],
+                ],
+                body: Vec::new(),
+                offset: 10,
+            },
+        ));
+    let mut ir = CadIr::empty();
+    let mut source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let transferred = crate::decode::with_service_context(|ctx| {
+        transfer_resolved_revolution_surfaces(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut AnnotationBuilder::new(),
+            &mut Vec::new(),
+            &mut source_carriers,
+        )
+    })
+    .expect("valid source object identity");
+    assert_eq!(transferred, 0);
+    assert!(ir.geometry.surfaces.is_empty());
+}

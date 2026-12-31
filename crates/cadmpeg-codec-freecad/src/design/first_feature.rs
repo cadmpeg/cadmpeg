@@ -12,7 +12,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use std::collections::HashMap;
 
-fn is_solid_feature(kind: &str) -> bool {
+pub(super) fn is_solid_feature(kind: &str) -> bool {
     let Some(name) = kind.strip_prefix("PartDesign::") else {
         return false;
     };

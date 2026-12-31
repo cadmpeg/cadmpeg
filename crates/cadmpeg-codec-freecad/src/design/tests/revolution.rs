@@ -166,3 +166,46 @@ fn revolve_and_groove_keep_reversed_axis_and_each_side() {
         }
     }
 }
+
+#[test]
+fn named_revolve_axis_states_coincident_whole_role() {
+    use cadmpeg_ir::design::construction::{InputRole, Relation, Subject};
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2"><Object type="Sketcher::SketchObject" name="Sketch"/><Object type="PartDesign::Revolution" name="Sweep"/></Objects>
+<ObjectData Count="2"><Object name="Sketch"><Properties Count="1">
+<Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+</Properties></Object>
+<Object name="Sweep"><Properties Count="7">
+<Property name="Profile" type="App::PropertyLink"><Link value="Sketch"/></Property>
+<Property name="Base" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="0"/></Property>
+<Property name="Axis" type="App::PropertyVector"><PropertyVector valueX="0" valueY="1" valueZ="0"/></Property>
+<Property name="Type" type="App::PropertyEnumeration"><Integer value="0"/></Property>
+<Property name="Angle" type="App::PropertyAngle"><Float value="90"/></Property>
+<Property name="Reversed" type="App::PropertyBool"><Bool value="false"/></Property>
+<Property name="ReferenceAxis" type="App::PropertyLinkSub"><LinkSub value="Sketch" count="1"><Sub value="V_Axis"/></LinkSub></Property>
+</Properties></Object></ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode");
+    let feature = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|f| crate::test_support::of_object(f, "Sweep"))
+        .unwrap();
+    let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
+        panic!("expected revolve")
+    };
+    let axis = revolve.axis.as_ref().expect("axis");
+    assert_eq!(
+        axis.inputs[0].role,
+        Some(InputRole {
+            subject: Subject::Whole,
+            relation: Relation::Coincident,
+        })
+    );
+}

@@ -2,6 +2,8 @@
 //! The inspection summary of a container scan: its streams, the dialect that
 //! admits it, and the admission of its product structure.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{CompressionMethod, ContainerRole, EntryStorage, VerbatimLabel};
@@ -140,7 +142,15 @@ pub(crate) fn summarize(
             role: ContainerRole::FinjplSegment,
             storage: EntryStorage::verbatim(
                 VerbatimLabel::None,
-                u64_from_index(segment.range.end - segment.range.start),
+                u64_from_index(
+                    segment
+                        .range
+                        .end
+                        .checked_sub(segment.range.start)
+                        .ok_or_else(|| {
+                            CodecError::malformed("CATIA FINJPL segment range inverted")
+                        })?,
+                ),
             ),
             attributes,
         });
@@ -167,7 +177,7 @@ pub(crate) fn summarize(
     if let Some(loss) = crate::dialect::dialect_loss(&matched) {
         losses.push(loss);
     }
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         cadmpeg_core::dialect::DialectLayers::of(matched),
         cadmpeg_ir::ContainerKind::V5Cfv2,
         entries,

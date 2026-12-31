@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fillet radius groups and fixed fillet assignments.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::scope_members::ScopeGroups;
 use crate::design::treatment_sets::{lane_groups, law_of_roles, Law};
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use cadmpeg_f3d_native::ids::native_stream;
@@ -54,21 +56,15 @@ pub(crate) fn fillet_edge_and_face_groups<'a>(
 
 pub(crate) fn fixed_fillet_assignment_is_unresolved(
     scope: &DesignParameterScope,
-    groups: &[DesignConstructionOperandGroup],
+    groups: &ScopeGroups<'_>,
     edges: &EdgeOperandKeys<'_>,
 ) -> bool {
     let Some(fixed) = scope.fixed_fillet_parameters() else {
         return false;
     };
     let stream = native_stream(&scope.id);
-    let mut scope_groups = groups
-        .iter()
-        .filter(|group| {
-            native_stream(&group.id) == stream
-                && group.scope_record_index == scope.record_index
-                && !group.members().is_empty()
-        })
-        .collect::<Vec<_>>();
+    let mut scope_groups = groups.of_scope(scope).to_vec();
+    scope_groups.retain(|group| !group.members().is_empty());
     scope_groups.sort_by_key(|group| group.scope_reference_ordinal);
     !scope_groups.is_empty()
         && lane_groups(fixed.groups.len(), &scope_groups, |record| {
@@ -95,22 +91,22 @@ pub(crate) fn edge_operand_keys(operands: &[DesignEdgeOperand]) -> EdgeOperandKe
 /// parameters, neither fixed lanes nor an admitted list of sets, and no radius
 pub(crate) fn fillet_set_list_is_unadmitted(
     scope: &DesignParameterScope,
-    groups: &[DesignConstructionOperandGroup],
+    groups: &ScopeGroups<'_>,
     radius_groups: &[DesignFilletRadiusGroup],
     owners: &[DesignParameterOwner],
 ) -> bool {
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Fillet)
         || scope.fixed_fillet_parameters().is_some()
-        || scope.fillet_sets().is_some()
+        || scope
+            .fillet_sets()
+            .is_some_and(|list| !list.treating_sets().is_empty())
         || scope.full_rounds().is_some()
     {
         return false;
     }
     let stream = native_stream(&scope.id);
     scope.referenced_owners(owners).next().is_some()
-        && groups.iter().any(|group| {
-            native_stream(&group.id) == stream && group.scope_record_index == scope.record_index
-        })
+        && !groups.of_scope(scope).is_empty()
         && radius_groups.iter().all(|group| {
             native_stream(&group.id) != stream || group.scope_record_index != scope.record_index
         })
@@ -122,9 +118,10 @@ pub(crate) fn fillet_set_list_losses(
     radius_groups: &[DesignFilletRadiusGroup],
     owners: &[DesignParameterOwner],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let groups = ScopeGroups::of(groups);
     scopes
         .iter()
-        .filter(|scope| fillet_set_list_is_unadmitted(scope, groups, radius_groups, owners))
+        .filter(|scope| fillet_set_list_is_unadmitted(scope, &groups, radius_groups, owners))
         .map(|scope| {
             crate::loss::F3dLossCode::FeatureFilletSetListNative.note(format!(
                 "scope {} retains its operand groups and owned parameters because its fillet set list is not an admitted form",
@@ -146,9 +143,10 @@ pub(crate) fn fixed_fillet_assignment_losses(
         return Vec::new();
     }
     let edges = edge_operand_keys(edge_operands);
+    let groups = ScopeGroups::of(groups);
     scopes
         .iter()
-        .filter(|scope| fixed_fillet_assignment_is_unresolved(scope, groups, &edges))
+        .filter(|scope| fixed_fillet_assignment_is_unresolved(scope, &groups, &edges))
         .map(|scope| crate::loss::F3dLossCode::FeatureFixedFilletAssignmentNative.note(format!(
             "scope {} retains its fixed Fillet scalar lanes and operand groups because their radius assignment is unresolved", scope.id
         )))
@@ -161,6 +159,7 @@ pub(crate) fn decode_fillet_radius_groups(
     owners: &[DesignParameterOwner],
     parameters: &[DesignParameter],
 ) -> Vec<DesignFilletRadiusGroup> {
+    let groups = ScopeGroups::of(groups);
     let mut parameter_index = HashMap::new();
     for parameter in parameters {
         let Some(stream) = native_stream(&parameter.id) else {
@@ -177,13 +176,7 @@ pub(crate) fn decode_fillet_radius_groups(
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
-        let mut scope_groups = groups
-            .iter()
-            .filter(|group| {
-                native_stream(&group.id) == Some(stream)
-                    && group.scope_record_index == scope.record_index
-            })
-            .collect::<Vec<_>>();
+        let mut scope_groups = groups.of_scope(scope).to_vec();
         if scope.fillet_sets().is_some_and(|sets| {
             sets.projects_short_sets(
                 scope_groups
@@ -240,7 +233,7 @@ pub(crate) fn decode_fillet_radius_groups(
                 (parameter.source_kind() == "TangencyWeight").then_some(*parameter)
             })
             .collect::<Vec<_>>();
-        if owned_parameters.len() == radii.len() + weights.len()
+        if Some(owned_parameters.len()) == radii.len().checked_add(weights.len())
             && scope_groups.len() == radii.len()
             && (weights.is_empty() || weights.len() == scope_groups.len())
         {
@@ -272,8 +265,8 @@ pub(crate) fn decode_fillet_radius_groups(
             .count();
         if edge_groups.len() > 1
             && face_group_count > 0
-            && edge_groups.len() + face_group_count == scope_groups.len()
-            && owned_parameters.len() == radii.len() + weights.len()
+            && edge_groups.len().checked_add(face_group_count) == Some(scope_groups.len())
+            && Some(owned_parameters.len()) == radii.len().checked_add(weights.len())
             && edge_groups.len() == radii.len()
             && (weights.is_empty() || weights.len() == edge_groups.len())
         {
@@ -297,7 +290,9 @@ pub(crate) fn decode_fillet_radius_groups(
         if let (Some(pair), [radius]) =
             (fillet_edge_and_face_groups(&scope_groups), radii.as_slice())
         {
-            if owned_parameters.len() == 1 + weights.len() && weights.len() <= 1 {
+            if Some(owned_parameters.len()) == 1_usize.checked_add(weights.len())
+                && weights.len() <= 1
+            {
                 for (ordinal, group) in (0_u32..).zip(pair) {
                     push_fillet_radius_group(
                         &mut out,
@@ -356,23 +351,32 @@ pub(crate) fn decode_fillet_radius_groups(
             Law::Variable {
                 ends: [start, end],
                 middle,
-            } => (
-                2 + 2 * middle.len(),
-                DesignFilletRadiusLaw::Variable {
-                    start_radius_parameter_record_index: start,
-                    end_radius_parameter_record_index: end,
-                    middle: middle
-                        .into_iter()
-                        .map(|[radius, position]| DesignFilletMidpoint {
-                            radius_parameter_record_index: radius,
-                            parameter_record_index: position,
-                        })
-                        .collect(),
-                },
-            ),
+            } => {
+                let Some(scalars) = middle
+                    .len()
+                    .checked_mul(2_usize)
+                    .and_then(|count| count.checked_add(2_usize))
+                else {
+                    continue;
+                };
+                (
+                    scalars,
+                    DesignFilletRadiusLaw::Variable {
+                        start_radius_parameter_record_index: start,
+                        end_radius_parameter_record_index: end,
+                        middle: middle
+                            .into_iter()
+                            .map(|[radius, position]| DesignFilletMidpoint {
+                                radius_parameter_record_index: radius,
+                                parameter_record_index: position,
+                            })
+                            .collect(),
+                    },
+                )
+            }
             Law::Unread => continue,
         };
-        if weights.len() > 1 || owned_parameters.len() != scalars + weights.len() {
+        if weights.len() > 1 || scalars.checked_add(weights.len()) != Some(owned_parameters.len()) {
             continue;
         }
         push_fillet_radius_group(

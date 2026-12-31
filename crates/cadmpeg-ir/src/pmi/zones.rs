@@ -71,6 +71,11 @@ impl ToleranceProjection {
     pub fn targets(&self) -> impl Iterator<Item = &InstanceTarget<PmiTarget>> {
         self.boundaries.iter().chain(&self.end)
     }
+
+    /// Mutable features that bound or terminate this projection.
+    pub(crate) fn targets_mut(&mut self) -> impl Iterator<Item = &mut InstanceTarget<PmiTarget>> {
+        self.boundaries.iter_mut().chain(&mut self.end)
+    }
 }
 
 #[cfg(test)]

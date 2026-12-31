@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Model camera and scene (page) conversion into CADIR `DrawingDefinition::View`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashSet;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, View};
+use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, View};
+use cadmpeg_ir::ids::DrawingId;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::NonzeroVector;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::NonzeroVector;
 use cadmpeg_ir::CadIr;
 
 use crate::ids;
@@ -102,7 +106,7 @@ fn build_view_from_camera(
             .push(SkpLossCode::CameraInvalid.note(format!("{context}: non-finite camera vectors")));
         return (view, has_native_lens);
     };
-    let diff = eye - target;
+    let diff = Vector3::new(eye.x - target.x, eye.y - target.y, eye.z - target.z);
     let dist_in = diff.norm();
     let up_norm = up.norm();
     if dist_in <= MIN_DIR_NORM || up_norm <= MIN_DIR_NORM {

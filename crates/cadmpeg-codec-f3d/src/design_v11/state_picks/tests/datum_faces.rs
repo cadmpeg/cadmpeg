@@ -2,6 +2,7 @@
 //! Datum inputs whose faces the solved datum selects.
 
 use super::*;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
@@ -72,24 +73,20 @@ fn settle_with(
     input: &serde_json::Value,
     faces: Vec<(i64, SolvedSurfaceGeometry)>,
     recipes: &[&[i64]],
-    mut losses: Vec<LossNote>,
+    losses: Vec<LossNote>,
 ) -> (Vec<Option<i64>>, Vec<LossNote>) {
-    let base = feature(
-        "f3d:model:feature#base",
-        None,
-        FeatureOperation::unresolved(OperationFamily::Extrude),
-    );
-    let scope = scope_at(DesignFeatureKind::WorkPlane, SCOPE);
-    let operation = json::from_value(cadmpeg_core::json!({
-        "kind": "datum", "value": {
-            "element": {"kind": element, "value": {
-                "inputs": [input], "after": [], "resolved_in": {}, "resolved": resolved
-            }}, "native_options": {}, "source_settings": {}
-        }
-    }))
-    .unwrap();
-    let datum = feature("f3d:model:feature#datum", Some(&scope.id), operation);
-    let base_id = base.id.clone();
+    let inputs = cadmpeg_core::json!([input]);
+    settle_states(
+        element,
+        resolved,
+        &inputs,
+        [faces, Vec::new()],
+        recipes,
+        losses,
+    )
+}
+
+fn topology_of(faces: Vec<(i64, SolvedSurfaceGeometry)>) -> Topology {
     let mut topology = Topology::default();
     for (slot, geometry) in faces {
         let mut face = bare_face(&format!("f3d:brep:entity#{slot}"));
@@ -101,7 +98,44 @@ fn settle_with(
             .surfaces
             .push(Surface::new(surface, SurfaceGeometry::Solved(geometry)));
     }
-    let (mut ir, definition) = base_ir(vec![base, datum], Some((&base_id, topology)));
+    topology
+}
+
+/// The first of `inputs` with the faces of the entering state and those that
+/// a state after the datum states again.
+fn settle_states(
+    element: &str,
+    resolved: &serde_json::Value,
+    inputs: &serde_json::Value,
+    [faces, later]: [Vec<(i64, SolvedSurfaceGeometry)>; 2],
+    recipes: &[&[i64]],
+    mut losses: Vec<LossNote>,
+) -> (Vec<Option<i64>>, Vec<LossNote>) {
+    let base = feature(
+        "f3d:model:feature#base",
+        None,
+        FeatureOperation::unresolved(OperationFamily::Extrude),
+    );
+    let scope = scope_at(DesignFeatureKind::WorkPlane, SCOPE);
+    let operation = json::from_value(cadmpeg_core::json!({
+        "kind": "datum", "value": {
+            "element": {"kind": element, "value": {
+                "inputs": inputs, "after": [], "resolved_in": {}, "resolved": resolved
+            }}, "native_options": {}, "source_settings": {}
+        }
+    }))
+    .unwrap();
+    let datum = feature("f3d:model:feature#datum", Some(&scope.id), operation);
+    let base_id = base.id.clone();
+    let datum_id = datum.id.clone();
+    let (mut ir, definition) = base_ir(vec![base, datum], Some((&base_id, topology_of(faces))));
+    if !later.is_empty() {
+        let mut evaluation = ir.design.evaluations[0].clone();
+        evaluation.id = EvaluationId::mint("f3d:eval:evaluation#after-2").unwrap();
+        evaluation.of = Evaluated::State(Position::After(Member::Feature(datum_id)));
+        evaluation.content.as_mut().unwrap().delta.records = topology_of(later);
+        ir.design.evaluations.push(evaluation);
+    }
     let mut records = Records::default();
     records.design_parameter_scopes.push(scope);
     for (record, slots) in (101..).zip(recipes) {
@@ -119,7 +153,7 @@ fn settle_with(
         &records,
         &definition,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },
@@ -219,8 +253,12 @@ fn only_a_midplane_between_its_two_faces_withdraws_its_unchecked_roles() {
         (F3dLossCode::WorkPlaneInputRolesUnchecked, "datum"),
         (F3dLossCode::WorkPlaneInputRolesUnchecked, "other"),
         (F3dLossCode::WorkPlaneOffsetParentInferred, "datum"),
+        (F3dLossCode::WorkPlaneEdgeListAssumed, "datum"),
     ]
-    .map(|(code, feature)| code.note(format!("feature f3d:model:feature#{feature}: assumed")));
+    .map(|(code, feature)| {
+        let id = format!("f3d:model:feature#{feature}");
+        code.note(format!("feature {id}: assumed")).about(&id)
+    });
     let faces = || {
         vec![
             plane(1, [2.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
@@ -304,6 +342,55 @@ fn a_normal_axis_selects_the_plane_face_that_holds_its_origin() {
     assert!(losses.is_empty(), "{losses:?}");
 
     let (slots, losses) = settle("axis", &axis_z(1.0, 5.0), &normal(), faces(), &[&[1]]);
+    assert_eq!(slots, [Some(1)]);
+    assert_code(&losses, F3dLossCode::FeatureDatumReferencedFaceAssumed);
+
+    // The axis runs in the plane of the one referenced face.
+    let turned = vec![plane(1, [1.0, 0.0, 0.0], [1.0, 0.0, 0.0])];
+    let (slots, losses) = settle("axis", &axis_z(1.0, 7.0), &normal(), turned, &[&[1]]);
+    assert_eq!(slots, [None]);
+    assert_code(&losses, F3dLossCode::FeatureDatumElementUnresolved);
+}
+
+#[test]
+fn an_axis_normal_to_a_face_at_a_point_refuses_a_face_with_another_normal() {
+    let inputs = cadmpeg_core::json!([
+        input("perpendicular", &[101], serde_json::Value::Null),
+        {"role": {"subject": "whole", "relation": {"kind": "coincident"}}}
+    ]);
+    for (normal, slot) in [([1.0, 0.0, 0.0], None), ([0.0, 0.0, 1.0], Some(1))] {
+        let faces = vec![plane(1, [1.0, 0.0, 0.0], normal)];
+        let (slots, losses) = settle_states(
+            "axis",
+            &axis_z(1.0, 7.0),
+            &inputs,
+            [faces, Vec::new()],
+            &[&[1]],
+            Vec::new(),
+        );
+        assert_eq!(slots, [slot]);
+        let code = match slot {
+            Some(_) => F3dLossCode::FeatureDatumReferencedFaceAssumed,
+            None => F3dLossCode::FeatureDatumElementUnresolved,
+        };
+        assert_code(&losses, code);
+    }
+}
+
+#[test]
+fn a_normal_axis_keeps_a_face_that_another_state_holds_turned() {
+    let inputs = cadmpeg_core::json!([input("perpendicular", &[101], serde_json::Value::Null)]);
+    let (slots, losses) = settle_states(
+        "axis",
+        &axis_z(1.0, 7.0),
+        &inputs,
+        [
+            vec![plane(1, [0.0, 0.0, 7.0], [0.0, 0.0, 1.0])],
+            vec![plane(1, [0.0, 0.0, 7.0], [1.0, 0.0, 0.0])],
+        ],
+        &[&[1]],
+        Vec::new(),
+    );
     assert_eq!(slots, [Some(1)]);
     assert_code(&losses, F3dLossCode::FeatureDatumReferencedFaceAssumed);
 }

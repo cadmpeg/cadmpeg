@@ -46,7 +46,8 @@ use crate::text::{CodecId, NonBlankString};
 /// Serializes and deserializes as the plain string. Read it with
 /// [`DialectId::as_str`] or print it; there is no other access to the raw
 /// string.
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash, Deserialize)]
+#[serde(try_from = "String")]
 #[cfg_attr(feature = "schema", derive(JsonSchema), schemars(with = "String"))]
 pub struct DialectId {
     value: Cow<'static, str>,
@@ -222,9 +223,10 @@ impl Serialize for DialectId {
     }
 }
 
-impl<'de> Deserialize<'de> for DialectId {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::parse(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+impl TryFrom<String> for DialectId {
+    type Error = DialectIdError;
+    fn try_from(id: String) -> Result<Self, Self::Error> {
+        Self::parse(id)
     }
 }
 
@@ -579,6 +581,18 @@ impl<T: FormatIdentityPayload> FormatIdentity<T> {
             Self::Classified { dialects } => Some(dialects),
             Self::Unclassified { .. } => None,
         }
+    }
+}
+
+impl<T: FormatIdentityPayload> From<T> for FormatIdentity<T> {
+    fn from(payload: T) -> Self {
+        Self::classified(payload)
+    }
+}
+
+impl<T: FormatIdentityPayload> From<CodecId> for FormatIdentity<T> {
+    fn from(format: CodecId) -> Self {
+        Self::unclassified(format)
     }
 }
 

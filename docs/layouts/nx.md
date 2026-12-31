@@ -15,12 +15,6 @@ XT fixed-record layouts are in `docs/layouts/parasolid.toml`.
 SPLMSSTR and UG_PART fields are little-endian. Each record states its own
 endianness.
 
-## Composite types
-
-| Type | Bytes | Endianness | Meaning |
-| ---- | ----: | ---------- | ------- |
-| `u48` | 6 | little | 48-bit unsigned little-endian offset word used by the SPLMSSTR header. |
-
 ## `studio_post_branch_prefix`
 
 Spec §7.1 · layout: byte offsets · size: 22 B
@@ -86,15 +80,9 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 8 | `magic` | `bytes[8]` | little | spec | 0x00..0x07 ASCII "SPLMSSTR" · value `"SPLMSSTR"` |
 | 8 | 1 | `version_tag` | `u8` | little | spec | 0x08 version tag, constant 0x06 |
-| 9 | 3 | `file_tag` | `u24` | little | spec | 0x09..0x0b file-specific uint24 LE (correlates with file complexity, not footer offset) |
-| 12 | 4 | `zero_word` | `u32` | little | spec | 0x0c..0x0f constant 0x00000000 |
-| 16 | 1 | `zero_byte` | `u8` | little | spec | 0x10 constant 0x00 |
-| 17 | 6 | `footer_offset` | `u48` | little | spec | 0x11..0x16 FOOTER offset, 48-bit LE (points into the FOOTER region near EOF) |
+| 9 | 8 | `part_offset` | `u64` | little | spec | 0x09..0x10 part offset:u64 LE (the first byte of the `/Root/UG_PART/UG_PART` content) |
+| 17 | 8 | `footer_offset` | `u64` | little | spec | 0x11..0x18 FOOTER offset:u64 LE (points into the FOOTER region near EOF) |
 | 25 | 6 | `header_marker` | `bytes[6]` | little | spec | 0x19..0x1e ASCII "HEADER" · value `"HEADER"` |
-
-Unstated regions:
-
-- `23..25` (2 B): Bytes 0x17..0x18. The spec's byte map skips from `0x11..0x16` to `0x19..0x1e` and states nothing for these two bytes; the parser does not read them either.
 
 ## `directory_entry`
 
@@ -334,7 +322,7 @@ The spec's field list places the record region at byte 20. The parser expects th
 
 Spec §9.1 · layout: byte offsets · size: 25 B
 
-Fixed prefix only. `count - 1` occurrences of `e0 + handle:u32 BE` follow at +25, then a closing byte equal to `count`. Note the mixed lane: `n` is big-endian while the four ID slots are little-endian.
+Fixed prefix only. `count - 1` occurrences of `e0 + handle:u32 BE` follow at +25, then a closing byte equal to `count`. `count` is the one-byte form of an object-id token; its two-byte form at +24 moves the handles by one byte and stands again behind them. Note the mixed lane: `n` is big-endian while the four ID slots are little-endian.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

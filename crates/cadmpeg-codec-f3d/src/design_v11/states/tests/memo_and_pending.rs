@@ -16,7 +16,8 @@
 //! plus deterministic later-fork eviction and wave resumption, and `DigestCache`
 //! hooked into `MemoryLedger`.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use crate::design::scope_histories::ScopeHistories;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use cadmpeg_asm::history::{ExecutionAuthority, MemoryLedger};
@@ -126,7 +127,7 @@ fn t19_pass2_hits_memo_when_owned_item_shifts_items_and_matches_unmemoized() {
         &[pcb_rec],
     );
     let scope_id = records.design_parameter_scopes[0].id.clone();
-    let scope_histories = HashMap::from([(scope_id, h1_name)]);
+    let scope_histories = crate::test_support::history::settled_histories([(scope_id, h1_name)]);
     let history_owners = HashMap::new();
     let fidelity = no_fidelity();
     let walk = Inputs {
@@ -234,6 +235,7 @@ fn t19_pass2_hits_memo_when_owned_item_shifts_items_and_matches_unmemoized() {
     assert_eq!(memo_proj.carried, base_proj.carried);
     assert_eq!(memo_proj.projected_ends, base_proj.projected_ends);
     assert_eq!(memo_proj.head_consumed, base_proj.head_consumed);
+    assert_eq!(memo_proj.head_working, base_proj.head_working);
 
     // Verify `ordinal_keys` toggle produces a distinct `HistoryWalkKey` (memo miss).
     let base_key = HistoryWalkKey {
@@ -287,12 +289,12 @@ fn t19_memo_hit_parity_with_consumed_unnamed_key_lost_working_and_unread_project
     };
     let make_first = || Target {
         bodies: vec![body_consumed.clone(), body_key_lost.clone()],
-        named: HashSet::new(),
+        named: Arc::default(),
         source: None,
     };
     let make_step_target = || Target {
         bodies: vec![body_consumed.clone()],
-        named: HashSet::new(),
+        named: Arc::default(),
         source: Some(super::super::steps::Source {
             projected_ends: 2,
             unknowns: Vec::new(),
@@ -312,6 +314,7 @@ fn t19_memo_hit_parity_with_consumed_unnamed_key_lost_working_and_unread_project
             )],
             unnamed: true,
             stops_at: None,
+            stops_chain: false,
         },
     };
     let stored_steps = StoredWalkSteps::from_walk(walk);
@@ -451,7 +454,7 @@ fn t19_rejected_pass1_unread_owed_zero_keeps_true_rescued_and_unrescued() {
         &[pcb_rec],
     );
     let scope_id = records.design_parameter_scopes[0].id.clone();
-    let scope_histories = HashMap::from([(scope_id, h1_name)]);
+    let scope_histories = crate::test_support::history::settled_histories([(scope_id, h1_name)]);
     let history_owners = HashMap::new();
     let fidelity = no_fidelity();
     let walk = Inputs {
@@ -634,7 +637,7 @@ fn t19_resident_spilled_after_intervening_commit_replays_cleanly_on_pre_checkpoi
         &[pcb_rec],
     );
     let scope_id = records.design_parameter_scopes[0].id.clone();
-    let scope_histories = HashMap::from([(scope_id, h1_name)]);
+    let scope_histories = crate::test_support::history::settled_histories([(scope_id, h1_name)]);
     let history_owners = HashMap::new();
     let fidelity = no_fidelity();
     let walk = Inputs {
@@ -835,6 +838,7 @@ fn t19_four_retries_sweep_abandoned_walk_ids_and_trim_base_chain_suffixes() {
             unnamed: false,
             changes,
             stops_at,
+            stops_chain: false,
         });
         let trace = {
             let da = DecodeArena::new();
@@ -958,7 +962,7 @@ fn t19_four_retries_sweep_abandoned_walk_ids_and_trim_base_chain_suffixes() {
         ((BULK, c_rec), tail(h0_states[2], Some(h0_states[1]))),
         ((BULK, d_rec), tail(h0_states[3], Some(h0_states[2]))),
     ]);
-    let empty_scopes = HashMap::new();
+    let empty_scopes = ScopeHistories::default();
     let history_owners = HashMap::new();
     let fidelity = no_fidelity();
     let walk = Inputs {
@@ -1010,6 +1014,7 @@ fn t19_multi_inert_forwarding_first_owns_delta_and_keeps_checks_all_inert_ids() 
     let native_inert = |kind: &str, marker: Option<TimelineMarker>| FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).expect("codec name"),
         marker,
+        geometry: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     };
@@ -1052,7 +1057,7 @@ fn t19_multi_inert_forwarding_first_owns_delta_and_keeps_checks_all_inert_ids() 
         ((STREAM, a_rec), tail(h0_states[1], Some(h0_states[0]))),
         ((STREAM, b_rec), tail(h0_states[2], Some(h0_states[1]))),
     ]);
-    let empty_scopes = HashMap::new();
+    let empty_scopes = ScopeHistories::default();
     let history_owners = HashMap::new();
     let fidelity = no_fidelity();
     let walk = Inputs {

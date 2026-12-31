@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::value_unwritable;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::configuration::PartNumber;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
@@ -223,7 +223,14 @@ impl<'a> Destination<'a> {
         }
         if self.rows.is_empty() {
             read_written(archive, policy, |ctx, root| {
-                let scan = crate::container::scan_configurations(ctx, root)?;
+                let scan = crate::container::scan_with(
+                    ctx,
+                    root,
+                    crate::container::ScanOptions::new(
+                        crate::container::ScanScope::Configurations,
+                        1,
+                    ),
+                )?;
                 let decoded = crate::design::configurations::decode_configurations(
                     ctx,
                     &scan,
@@ -267,7 +274,19 @@ impl<'a> Destination<'a> {
     }
 
     fn compare_parameters(&self, target: &CadIr, read: &CadIr, losses: &mut Vec<LossNote>) {
+        let named = self
+            .rows
+            .values()
+            .flat_map(|row| row.parameters.keys())
+            .chain(&self.configured_parameters)
+            .collect::<BTreeSet<_>>();
         if read.design.scopes.is_empty() {
+            if !named.is_empty() {
+                losses.push(F3dLossCode::WriterConfigurationReadBackUnread.note(format!(
+                    "the F3D write read back no design scope, so {} configuration parameter(s) could not be compared",
+                    named.len()
+                )));
+            }
             return;
         }
         let actual = read
@@ -276,40 +295,47 @@ impl<'a> Destination<'a> {
             .iter()
             .map(|parameter| (&parameter.id, parameter))
             .collect::<BTreeMap<_, _>>();
-        let vocabulary = Vocabulary::new(&read.design.parameters);
-        let named = self
-            .rows
-            .values()
-            .flat_map(|row| row.parameters.keys())
-            .chain(&self.configured_parameters)
-            .collect::<BTreeSet<_>>();
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "reads these configuration parameters from Design with a different name, own expression or value",
             named.into_iter().filter_map(|id| {
                 let ParameterPlacement { id: placed, name, expression, value } =
                     self.parameters.get(id)?;
-                let Some(actual) = actual.get(placed) else {
+                let Some(actual_param) = actual.get(placed) else {
                     return Some(format!("{id}: expected Design parameter {name:?}"));
                 };
                 let value_agrees = match (
                     value,
-                    actual.value.as_ref().and_then(|value| CellValue::stated(value, actual.kind.as_ref())),
+                    actual_param.value.as_ref().and_then(|value| CellValue::stated(value, actual_param.kind.as_ref())),
                 ) {
                     (Some(want), Some(got)) => agree(want, &got, &target.tolerances),
                     (want, got) => want.as_ref() == got.as_ref(),
                 };
-                let agrees = actual.name.as_ref().is_some_and(|read| read.as_str() == name)
-                    && (matches!(actual.definition, ParameterDefinition::Driven)
-                        || actual.definition
+                let scoped = match &actual_param.definition {
+                    ParameterDefinition::Expression(expr) => expr
+                        .references()
+                        .into_iter()
+                        .filter_map(|reference| match &reference.target {
+                            cadmpeg_ir::design::dimension::RefTarget::Parameter(ref_id) => {
+                                actual.get(ref_id).copied()
+                            }
+                            cadmpeg_ir::design::dimension::RefTarget::External { .. } => None,
+                        })
+                        .collect::<Vec<_>>(),
+                    _ => Vec::new(),
+                };
+                let vocabulary = Vocabulary::new(scoped);
+                let agrees = actual_param.name.as_ref().is_some_and(|read| read.as_str() == name)
+                    && (matches!(actual_param.definition, ParameterDefinition::Driven)
+                        || actual_param.definition
                             == ParameterDefinition::Expression(
-                                vocabulary.expression(expression, actual),
+                                vocabulary.expression(expression, actual_param),
                             ))
                     && value_agrees;
                 (!agrees).then(|| {
                     format!(
                         "{id}: expected {name:?} {expression:?} {value:?}, reads {:?} {:?} {:?}",
-                        actual.name, actual.definition, actual.value
+                        actual_param.name, actual_param.definition, actual_param.value
                     )
                 })
             }),
@@ -471,13 +497,14 @@ impl<'a> Destination<'a> {
         }
         NativeComparison {
             matches_plan,
-            losses: value_unwritable(
-                "F3D",
-                "reads different configuration facts from the written archive",
-                changes,
-            )
-            .into_iter()
-            .collect(),
+            losses: ListedExportLoss::ValueUnwritable
+                .note(
+                    "F3D",
+                    "reads different configuration facts from the written archive",
+                    changes,
+                )
+                .into_iter()
+                .collect(),
         }
     }
 
@@ -626,10 +653,141 @@ impl<'a> Destination<'a> {
                 }
             }
         }
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "reads these configuration values differently in CADIR v11",
             missing,
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+    use cadmpeg_ir::design::expr::{AddOp, Expression, Neutral, Node};
+    use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
+    use cadmpeg_ir::design::scope::DesignScope;
+    use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
+    use cadmpeg_ir::ids::ProductDefinitionId;
+    use cadmpeg_ir::scalar::{FiniteReal, Length};
+
+    #[test]
+    fn compare_parameters_uses_scoped_vocabulary_for_colliding_names() {
+        let scope = ProductDefinitionId::mint("test:design:def#0").unwrap();
+        let feature = FeatureId::mint("test:design:feature#0").unwrap();
+        let doc_x_id = ParameterId::mint("test:design:param#doc_x").unwrap();
+        let feat_x_id = ParameterId::mint("test:design:param#feat_x").unwrap();
+        let feat_y_id = ParameterId::mint("test:design:param#feat_y").unwrap();
+        let mm = Unit::from(UnitSymbol::Mm);
+        let mk_param = |id: ParameterId,
+                        owner: Option<ParameterOwner>,
+                        name: &str,
+                        definition: ParameterDefinition,
+                        value: f64| {
+            DesignParameter {
+                owner,
+                name: Some(cadmpeg_core::text::NonBlankString::new(name).unwrap()),
+                kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
+                unit: Some(mm.clone()),
+                value: Some(ParameterValue::Number(FiniteReal::new(value).unwrap())),
+                ..DesignParameter::new(id, scope.clone(), definition)
+            }
+        };
+        let doc_x = mk_param(
+            doc_x_id,
+            None,
+            "x",
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(
+                Node::literal(10.0, UnitSymbol::Mm.into()).unwrap(),
+            ))),
+            10.0,
+        );
+        let feat_x = mk_param(
+            feat_x_id.clone(),
+            Some(ParameterOwner::Feature(feature.clone())),
+            "x",
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(
+                Node::literal(2.0, UnitSymbol::Mm.into()).unwrap(),
+            ))),
+            2.0,
+        );
+        let feat_y = mk_param(
+            feat_y_id.clone(),
+            Some(ParameterOwner::Feature(feature)),
+            "y",
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::add(
+                Node::Reference(ParameterRef::new(RefTarget::Parameter(feat_x_id))),
+                AddOp::Add,
+                Node::literal(1.0, UnitSymbol::Mm.into()).unwrap(),
+            )))),
+            3.0,
+        );
+        let mut ir = CadIr::empty();
+        ir.design.scopes.push(DesignScope::new(scope));
+        ir.design.parameters = vec![doc_x, feat_x, feat_y];
+        let mut parameters = BTreeMap::new();
+        parameters.insert(
+            feat_y_id.clone(),
+            ParameterPlacement {
+                id: feat_y_id.clone(),
+                name: "y".to_owned(),
+                expression: "x + 1 mm".to_owned(),
+                value: Some(CellValue::Length(Length::new(3.0).unwrap())),
+            },
+        );
+        let mut configured_parameters = BTreeSet::new();
+        configured_parameters.insert(feat_y_id);
+        let destination = Destination {
+            documents: Cow::Owned(Vec::new()),
+            rows: BTreeMap::new(),
+            test_rows: None,
+            parameters,
+            features: BTreeMap::new(),
+            configured_parameters,
+            part_numbers: BTreeMap::new(),
+            generated: true,
+        };
+        let mut losses = Vec::new();
+        destination.compare_parameters(&ir, &ir, &mut losses);
+        assert!(losses.is_empty(), "unexpected false losses: {losses:#?}");
+    }
+
+    #[test]
+    fn compare_parameters_reports_loss_when_read_back_has_no_design_scope() {
+        let scope = ProductDefinitionId::mint("test:design:def#0").unwrap();
+        let param_id = ParameterId::mint("test:design:param#x").unwrap();
+        let mut target = CadIr::empty();
+        target.design.scopes.push(DesignScope::new(scope));
+        let read = CadIr::empty();
+        let mut parameters = BTreeMap::new();
+        parameters.insert(
+            param_id.clone(),
+            ParameterPlacement {
+                id: param_id.clone(),
+                name: "x".to_owned(),
+                expression: "3 mm".to_owned(),
+                value: Some(CellValue::Length(Length::new(3.0).unwrap())),
+            },
+        );
+        let mut configured_parameters = BTreeSet::new();
+        configured_parameters.insert(param_id);
+        let destination = Destination {
+            documents: Cow::Owned(Vec::new()),
+            rows: BTreeMap::new(),
+            test_rows: None,
+            parameters,
+            features: BTreeMap::new(),
+            configured_parameters,
+            part_numbers: BTreeMap::new(),
+            generated: true,
+        };
+        let mut losses = Vec::new();
+        destination.compare_parameters(&target, &read, &mut losses);
+        assert!(
+            !losses.is_empty(),
+            "empty read-back design.scopes must report a loss instead of skipping comparison"
+        );
     }
 }

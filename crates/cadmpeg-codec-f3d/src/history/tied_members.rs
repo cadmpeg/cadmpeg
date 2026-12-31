@@ -16,9 +16,10 @@ use crate::design::edge_resolve::group_edges::{
     GroupEdges, Treatment, TreatmentSet, TreatmentSize,
 };
 use crate::design::edge_resolve::{
-    first_side_pair_note, first_side_shared_edges, member_edge_readings, resolved_edge_operand,
-    treated_pieces_note,
+    first_side_pair_note, first_side_shared_edges, is_edge_of_sole_faces, member_edge_readings,
+    resolved_edge_operand, treated_pieces_note,
 };
+use crate::design::scope_members::Operands;
 use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::unique_rows;
@@ -160,6 +161,85 @@ impl StripRows<'_> {
         beside.retain(|row| row.2 <= nearest + FILLET_BLEND_EXTENT_TOLERANCE);
         Some(beside.into_iter().map(|row| row.0).collect())
     }
+
+    /// Whether the straight edge `piece` lies on the line of the straight
+    /// `edge` and the new face with `boundary` runs beside its whole length.
+    fn is_piece_beside(&self, piece: i64, edge: i64, boundary: &[i64]) -> bool {
+        let read = || {
+            let [start, end] = self.ends.edge_ends(edge)?;
+            let direction = end.vector_from(start).unit()?;
+            let [first, last] = self.ends.edge_ends(piece)?;
+            let middle = |edge: i64| self.points.get(&edge).copied().flatten();
+            let on_line = [middle(edge)?, first, middle(piece)?, last]
+                .into_iter()
+                .all(|point| {
+                    point.vector_from(start).cross(direction).norm()
+                        <= FILLET_BLEND_EXTENT_TOLERANCE
+                });
+            let length = last.vector_from(first).norm();
+            let beside = self.overlap(piece, boundary)?;
+            Some(on_line && beside >= length - FILLET_BLEND_EXTENT_TOLERANCE)
+        };
+        read().unwrap_or(false)
+    }
+}
+
+/// The deleted edges of the input state by the surfaces of their two faces.
+struct DeletedEdges {
+    faces: FastMap<i64, Vec<i64>>,
+    carriers: FastMap<i64, Option<i64>>,
+}
+
+impl DeletedEdges {
+    fn new(
+        input: &AsmHistoricalTopology,
+        boundaries: &BoundaryEdges,
+        deleted: &FastSet<i64>,
+    ) -> Self {
+        let mut faces = FastMap::<i64, Vec<i64>>::default();
+        for (face, boundary) in boundaries.iter() {
+            for &edge in boundary {
+                if deleted.contains(&edge) {
+                    faces.entry(edge).or_default().push(face);
+                }
+            }
+        }
+        Self {
+            faces,
+            carriers: unique_face_carriers(input),
+        }
+    }
+
+    /// The surfaces of the two faces of `edge`, in slot order.
+    fn surfaces(&self, edge: i64) -> Option<[i64; 2]> {
+        let [left, right] = *self.faces.get(&edge)?.as_slice() else {
+            return None;
+        };
+        let carrier = |face: i64| self.carriers.get(&face).copied().flatten();
+        let mut surfaces = [carrier(left)?, carrier(right)?];
+        surfaces.sort_unstable();
+        Some(surfaces)
+    }
+
+    /// The other edges between the two surfaces of `edge` whose faces are all
+    /// `admitted`.
+    fn between_the_surfaces_of(&self, edge: i64, admitted: impl Fn(i64) -> bool) -> Vec<i64> {
+        let Some(surfaces) = self.surfaces(edge) else {
+            return Vec::new();
+        };
+        let mut pieces = self
+            .faces
+            .iter()
+            .filter(|(piece, faces)| {
+                **piece != edge
+                    && faces.iter().all(|face| admitted(*face))
+                    && self.surfaces(**piece) == Some(surfaces)
+            })
+            .map(|(piece, _)| *piece)
+            .collect::<Vec<_>>();
+        pieces.sort_unstable();
+        pieces
+    }
 }
 
 /// Each edge of an input face that is absent from the output together with its
@@ -224,9 +304,12 @@ fn edges_beside<'a>(
 /// along it. Where they share several, it replaces the one beside which it
 /// runs longest, and of edges with one length the nearest. A new face that
 /// bounds an edge of a removed face took the place of that face there, so the
-/// removed face is a support too, for the edge that the new face replaces. An
-/// edge beside a new face that the rows do not read is neither replaced nor
-/// passed.
+/// removed face is a support too, for the edge that the new face replaces.
+/// Another deleted edge on the line of the replaced edge, between the same two
+/// surfaces, is a further piece of it: the new face replaces the piece too
+/// where it runs beside its whole length and each face of the piece is a
+/// support or absent from the output. An edge beside a new face that the rows
+/// do not read is neither replaced nor passed.
 /// `None` where a face beside a new face is not read.
 pub(super) fn replaced_edges(
     transition: &AsmHistoricalTransition,
@@ -259,6 +342,14 @@ pub(super) fn replaced_edges(
         .collect::<FastSet<_>>();
     let mut found = ReplacedEdges::default();
     let mut unread = BTreeSet::new();
+    let mut deleted_edges = None;
+    let deleted_faces = transition
+        .topology
+        .faces
+        .deleted
+        .iter()
+        .copied()
+        .collect::<FastSet<_>>();
     let faces = treatment_face_supports(
         &transition.topology.faces.inserted,
         output,
@@ -350,12 +441,26 @@ pub(super) fn replaced_edges(
         let across = kept_shared.iter().filter(|edge| !along.contains(edge));
         found.crossed.extend(across);
         found.passed.extend(along);
-        if let [edge] = beside.as_slice() {
+        let Some((edge, others)) = beside.split_first() else {
+            continue;
+        };
+        let pieces = deleted_edges
+            .get_or_insert_with(|| DeletedEdges::new(input, &input_boundaries, &deleted))
+            .between_the_surfaces_of(*edge, |face| {
+                kept_supports.contains(&face) || deleted_faces.contains(&face)
+            })
+            .into_iter()
+            .filter(|piece| rows.is_piece_beside(*piece, *edge, boundary))
+            .collect::<Vec<_>>();
+        if others.iter().all(|other| pieces.contains(other)) {
             let radius = match strip {
                 Some(Strip::Blend(_)) => radii.get(carrier).copied().flatten(),
                 _ => None,
             };
             found.replaced.push((*edge, radius));
+            found
+                .replaced
+                .extend(pieces.into_iter().map(|piece| (piece, radius)));
         }
     }
     for (edge, _) in &found.replaced {
@@ -389,6 +494,7 @@ pub(crate) fn complete(
     replaced: &HashMap<String, ReplacedEdges>,
     losses: &mut Vec<LossNote>,
 ) {
+    let operands = &Operands::of(operands);
     for treatment in treatments {
         let (Some(state_id), Some(replaced)) = (
             treatment.scope.previous_history_state_id(),
@@ -459,7 +565,7 @@ impl<'a> OpenSet<'a> {
     fn read(
         set: &'a TreatmentSet<'_>,
         state_id: i64,
-        operands: &'a [DesignEdgeOperand],
+        operands: &Operands<'a, DesignEdgeOperand>,
         identities: &'a [DesignEdgeIdentityOperand],
     ) -> Option<Self> {
         let group = replaceable(set)?;
@@ -476,12 +582,7 @@ impl<'a> OpenSet<'a> {
         let mut records = BTreeSet::new();
         let mut members = Vec::new();
         for member in group.members() {
-            let mut matches = operands.iter().filter(|operand| {
-                operand.record_index() == member.value
-                    && operand.scope_record_index == group.scope_record_index
-                    && native_stream(&operand.id) == stream
-            });
-            let operand = matches.next().filter(|_| matches.next().is_none())?;
+            let operand = operands.sole(group, member.value)?;
             if !records.insert(member.value) {
                 return None;
             }
@@ -533,7 +634,7 @@ impl<'a> OpenSet<'a> {
 fn covered_edges(
     set: &TreatmentSet<'_>,
     state_id: i64,
-    operands: &[DesignEdgeOperand],
+    operands: &Operands<'_, DesignEdgeOperand>,
     identities: &[DesignEdgeIdentityOperand],
 ) -> Option<Vec<i64>> {
     let open = OpenSet::read(set, state_id, operands, identities)?;
@@ -545,22 +646,31 @@ fn covered_edges(
 /// such member the candidates that the new faces replace, of each other member
 /// its edge.
 ///
+/// Several members state one edge once where each of them names it by the only
+/// two faces with its names, see [`is_edge_of_sole_faces`].
 /// `None` where the readings of a recipe give a member other treated edges,
 /// where a candidate is neither replaced nor crossed, where two members have
-/// one edge, and where no member has several candidates.
+/// one edge in another way, and where no member has several candidates.
 fn treated_edges(
     set: &TreatmentSet<'_>,
     state_id: i64,
-    operands: &[DesignEdgeOperand],
+    operands: &Operands<'_, DesignEdgeOperand>,
     identities: &[DesignEdgeIdentityOperand],
     replaced: &ReplacedEdges,
 ) -> Option<Vec<i64>> {
     let open = OpenSet::read(set, state_id, operands, identities)?;
     let mut edges = Vec::new();
+    let mut repeatable = BTreeSet::new();
     let mut several = false;
     for operand in &open.members {
         if let Some(edge) = resolved_edge_operand(operand) {
-            edges.push(edge);
+            let sole = is_edge_of_sole_faces(operand, edge);
+            if !(sole && repeatable.contains(&edge)) {
+                edges.push(edge);
+            }
+            if sole {
+                repeatable.insert(edge);
+            }
             continue;
         }
         let readings = member_edge_readings(operand);

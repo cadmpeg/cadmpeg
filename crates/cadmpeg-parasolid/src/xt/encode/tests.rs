@@ -133,3 +133,27 @@ fn a_reversed_torus_states_a_negative_major_radius_that_reads_back_reversed() {
     assert!((read.major_radius().get() - 40.0).abs() <= 1e-9);
     assert!((read.minor_radius().get() - 8.0).abs() <= 1e-9);
 }
+
+#[test]
+fn a_self_intersecting_torus_writes_its_compact_values() {
+    use cadmpeg_ir::geometry::analytic::TorusSurface;
+
+    let torus = TorusSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        5.0,
+        10.0,
+    )
+    .expect("a self-intersecting torus");
+    let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus));
+    let values = surface_values(
+        &geometry,
+        surface_reference(&SolvedSurfaceGeometry::Torus(torus)),
+        0.001,
+        "SLDPRT",
+    )
+    .expect("a self-intersecting torus has compact values");
+    assert_eq!(values[6], 0.005);
+    assert_eq!(values[7], 0.01);
+}

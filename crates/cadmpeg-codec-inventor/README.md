@@ -1,6 +1,6 @@
 # cadmpeg-codec-inventor
 
-`cadmpeg-codec-inventor` decodes Autodesk Inventor part (`.ipt`) and assembly (`.iam`) documents into [`cadmpeg-ir`][ir] (read-only).
+`cadmpeg-codec-inventor` decodes Autodesk Inventor part (`.ipt`), assembly (`.iam`), drawing (`.idw`), and presentation (`.ipn`) documents into [`cadmpeg-ir`][ir] (read-only).
 
 Decodes the Compound File Binary container, RSe segment databases, OLE property sets, Protein appearance assets, `UFRxDoc` external references, assembly occurrences, supported design records, and embedded ASM/ACIS B-rep carriers (through [`cadmpeg-asm`][asm]).
 
@@ -72,7 +72,11 @@ The active part path selects one typed kernel-carrier record in the `PmBRep` seg
 
 Occurrences join their external prototype via the persisted file-reference ID and resolve placement through active finite `AmGraphics` transforms. Translations convert from centimetres to millimetres. Suppressed occurrences transfer with hidden visibility and fall back to an identity transform when graphics placement is absent. External prototypes remain unresolved `Storage::External` definitions; the codec performs no filesystem access.
 
-Open branches (multiple coherent RSe databases, multiple active/historical carriers, local prototypes, nested parent links, additional OLE code pages, CFB v4, and IDW/IPN) are tracked in [Inventor open items][open-items].
+### Drawings and presentations (`.idw`, `.ipn`)
+
+Drawing (`.idw`, dialect `inventor:idw`) and presentation (`.ipn`, dialect `inventor:ipn`) CFB containers are detected and classified from RSe segment families, root CLSIDs, OLE2 `Design Tracking Properties` subtype/type metadata, and companion stream markers. The codec extracts container summaries, RSe segment inventories, OLE2 summary/design-tracking metadata, creation/save versions, and referenced model filenames (as external `ProductDefinition` records), and emits typed losses (`drawing.views-not-transferred`, `drawing.models-external`, `presentation.tweaks-not-transferred`, `presentation.models-external`) for unmodeled 2D sheets/views/annotations and exploded-view tweaks/trails/storyboards.
+
+Open branches (multiple coherent RSe databases, multiple active/historical carriers, local prototypes, nested parent links, additional OLE code pages, CFB v4, 2D drawing geometry, and IPN tweak/storyboard records) are tracked in [Inventor open items][open-items].
 
 ## Documentation
 

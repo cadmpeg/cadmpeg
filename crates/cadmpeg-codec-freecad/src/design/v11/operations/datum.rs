@@ -7,7 +7,7 @@ use cadmpeg_ir::design::construction::{ConstructionKind, PlaneValue, Relation};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{Picked, PrincipalEntity};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use crate::design::datum::{ReadDatum, ReadElement};
 use crate::loss::FreecadLossCode;
@@ -66,13 +66,9 @@ pub(super) fn state(
             ))
         }
         ReadElement::Line => {
-            if stating
-                .context
-                .scope
-                .source
-                .property(stating.object, "MapMode")
-                .and_then(crate::attachment::map_mode_name)
-                != Some("TwoPointLine")
+            if crate::attachment::effective_map_mode_name(|name| {
+                stating.context.scope.source.property(stating.object, name)
+            }) != Some("TwoPointLine")
             {
                 no_roles(&mut frame, stating, losses);
             }

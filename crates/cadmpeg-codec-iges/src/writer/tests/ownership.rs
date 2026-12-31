@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact domains and source dependencies at semantic export.
-use super::write_at;
 use crate::loss::IgesLossCode;
 use crate::test_support::decode;
+use crate::test_support::write_at;
 use crate::{IgesCodec, IgesVersion};
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
@@ -10,7 +10,7 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload;
 use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::{CadIr, SourceGeometryRole, SourceObjectAssociation};
 use cadmpeg_test_support::losses::charged_kind;
 
@@ -106,7 +106,7 @@ fn unowned_support_surface_and_point_are_withheld_with_loss() {
     ir.geometry.surfaces.push(support);
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         "test:model:point#support".try_into().unwrap(),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 3.0, 4.0)).unwrap(),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(2.0, 3.0, 4.0)).unwrap(),
         Some(support_association()),
     ));
     let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).unwrap();
@@ -287,10 +287,14 @@ fn topology_owned_curve_without_a_role_is_support_of_its_edge() {
     for curve in &mut ir.geometry.curves {
         curve.source_object = None;
     }
-    let ownership = super::super::ownership::SourceOwnership::build(
-        cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
-        &ir,
-    );
+    let ownership = crate::test_support::with_desktop_context(|ctx| {
+        super::super::ownership::SourceOwnership::build(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
+            &ir,
+        )
+    })
+    .unwrap();
     assert!(ownership.topology_status(None).is_physically_dependent());
     assert!(!ownership.status(None).is_physically_dependent());
     let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).unwrap();
@@ -607,4 +611,49 @@ fn unowned_parameter_curve_is_withheld_on_the_free_geometry_path() {
     let result = decode(generated.bytes);
     assert!(result.ir().geometry.curves.is_empty());
     assert_eq!(result.ir().geometry.points.len(), 1);
+}
+
+#[test]
+fn a_curve_that_only_an_unwritten_construction_names_is_no_free_curve() {
+    let line = |name: &str, x: f64| cadmpeg_ir::geometry::Curve {
+        parameter_range: IncreasingParameterInterval::new([0.0, 10.0]),
+        ..cadmpeg_ir::geometry::Curve::new(
+            format!("test:model:curve#{name}").try_into().unwrap(),
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Line(
+                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                        Point3::new(x, 0.0, 0.0),
+                        cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
+                    )
+                    .unwrap(),
+                ),
+            ),
+        )
+    };
+    let mut ir = rectangle();
+    ir.geometry.curves = vec![
+        line("first-rail", 0.0),
+        line("second-rail", 10.0),
+        line("alone", 20.0),
+    ];
+    let lines = |ir: &CadIr| directory_cards(&write_at(ir, IgesVersion::V5_3).1, b"110").len();
+    assert_eq!(lines(&ir), 2 * 3);
+
+    let [first, second] = [0, 1].map(|index: usize| ir.geometry.curves[index].id.clone());
+    let owner = ir.geometry.surfaces[0].id.clone();
+    ir.geometry
+        .add_procedural_surface(
+            &owner,
+            ProceduralSurface::new(
+                "test:model:procedure#ruled".try_into().unwrap(),
+                ProceduralSurfaceDefinition::Ruled {
+                    first,
+                    second,
+                    cache: None,
+                },
+                None,
+            ),
+        )
+        .unwrap();
+    assert_eq!(lines(&ir), 2);
 }

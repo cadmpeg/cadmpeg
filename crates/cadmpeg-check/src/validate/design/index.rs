@@ -8,6 +8,8 @@
 //! features the names it picks by mention, and the features of a state outside
 //! its own container chain that a selection is pinned to.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -19,6 +21,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity, Spatial};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, NativeOwner, OccurrencePath, PickTarget};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::ProductDefinitionId;
 
 use super::{Held, Holder};
@@ -45,6 +48,29 @@ impl<'a> StateKey<'a> {
     }
 }
 
+struct DenseFeatures<'a> {
+    index: HashMap<&'a str, usize, FastBuildHasher>,
+    deps: Vec<Vec<usize>>,
+}
+
+struct ContainerTimeline {
+    first_at: Vec<u32>,
+    invalid_from: usize,
+}
+
+impl ContainerTimeline {
+    fn contains(&self, cutoff: usize, feature_idx: usize) -> Option<bool> {
+        if cutoff >= self.invalid_from {
+            return None;
+        }
+        Some(
+            usize::try_from(self.first_at[feature_idx])
+                .ok()
+                .is_some_and(|at| at <= cutoff),
+        )
+    }
+}
+
 pub(in crate::validate) struct DesignIndex<'a> {
     pub(super) records: Arc<DesignRecords<'a>>,
     places: BTreeMap<MemberKey<'a>, (&'a Container, usize)>,
@@ -53,6 +79,8 @@ pub(in crate::validate) struct DesignIndex<'a> {
     pub(super) spatial_sketch_entities: BTreeMap<&'a str, &'a SketchEntity<Spatial>>,
     pub(super) publications: BTreeSet<&'a str>,
     dependencies: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    dense: OnceCell<DenseFeatures<'a>>,
+    timelines: RefCell<HashMap<&'a str, Option<Rc<ContainerTimeline>>, FastBuildHasher>>,
     state_cache: RefCell<HashMap<StateKey<'a>, Option<Rc<HashSet<&'a str>>>>>,
     current_cache: RefCell<HashMap<&'a str, Option<Rc<HashSet<&'a str>>>>>,
 }
@@ -88,12 +116,16 @@ impl<'a> DesignIndex<'a> {
                 .map(|publication| publication.id.as_str())
                 .collect(),
             dependencies: BTreeMap::new(),
+            dense: OnceCell::new(),
+            timelines: RefCell::new(HashMap::with_hasher(FastBuildHasher::default())),
             state_cache: RefCell::new(HashMap::new()),
             current_cache: RefCell::new(HashMap::new()),
         }
     }
 
     pub(super) fn add_dependencies(&mut self, held: &[Held<'a>]) {
+        self.dense = OnceCell::new();
+        self.timelines.borrow_mut().clear();
         self.state_cache.borrow_mut().clear();
         self.current_cache.borrow_mut().clear();
         for feature in &self.records.ir.design.features {
@@ -167,11 +199,7 @@ impl<'a> DesignIndex<'a> {
     /// The definition a feature's selections resolve in: its `component`
     /// where stated, else its scope's definition (§5.8).
     pub(super) fn owner_definition(&self, feature: &str) -> Option<&'a ProductDefinitionId> {
-        let (&feature, record) = self.records.features.get_key_value(feature)?;
-        record
-            .component
-            .as_ref()
-            .or_else(|| self.scope_of(MemberKey::Feature(feature)))
+        self.records.owner_definition(feature)
     }
 
     pub(super) fn target_feature(&self, target: &'a PickTarget) -> Option<&'a str> {
@@ -274,6 +302,168 @@ impl<'a> DesignIndex<'a> {
         }
         self.listed_features(StateAt::Position(position))
             .unwrap_or_default()
+    }
+
+    /// Queries whether `position` exists (its container chain is stated) and
+    /// which of `wanted` belong to the state's dependency closure, using a
+    /// monotonic per-container `first_at` timeline in `O(|wanted|)` after one
+    /// `O(F + E_deps)` pass per ordered container.
+    pub(super) fn state_contains_batch<'b>(
+        &self,
+        at: StateAt<'a>,
+        wanted: impl IntoIterator<Item = &'b str>,
+    ) -> Option<Vec<bool>> {
+        let wanted: Vec<&str> = wanted.into_iter().collect();
+        if let Some((container, cutoff)) = self.ordered_cutoff(at) {
+            if let Some(timeline) = self.container_timeline(container) {
+                if cutoff >= timeline.invalid_from {
+                    return None;
+                }
+                let dense = self.dense_features();
+                let mut out = Vec::with_capacity(wanted.len());
+                for id in wanted {
+                    let present = match dense.index.get(id) {
+                        Some(&idx) => timeline.contains(cutoff, idx)?,
+                        None => false,
+                    };
+                    out.push(present);
+                }
+                return Some(out);
+            }
+        }
+        let features = self.state_features(at)?;
+        Some(wanted.into_iter().map(|id| features.contains(id)).collect())
+    }
+
+    fn dense_features(&self) -> &DenseFeatures<'a> {
+        self.dense.get_or_init(|| {
+            let mut index: HashMap<&'a str, usize, FastBuildHasher> =
+                HashMap::with_hasher(FastBuildHasher::default());
+            let mut intern = |id: &'a str| -> usize {
+                let next = index.len();
+                *index.entry(id).or_insert(next)
+            };
+            for &id in self.records.features.keys() {
+                intern(id);
+            }
+            for (&from, needed) in &self.dependencies {
+                intern(from);
+                for &to in needed {
+                    intern(to);
+                }
+            }
+            for container in &self.records.ir.design.containers {
+                for member in container.members() {
+                    if let Member::Feature(feature) = member {
+                        intern(feature.as_str());
+                    }
+                }
+            }
+            let mut deps = vec![Vec::new(); index.len()];
+            for (&from, needed) in &self.dependencies {
+                let from_idx = index[from];
+                deps[from_idx] = needed.iter().map(|&to| index[to]).collect();
+            }
+            DenseFeatures { index, deps }
+        })
+    }
+
+    fn ordered_cutoff(&self, at: StateAt<'a>) -> Option<(&'a Container, usize)> {
+        match at {
+            StateAt::Entering(feature) => {
+                let (container, idx) = self.place(MemberKey::Feature(feature))?;
+                matches!(container, Container::Ordered { .. }).then_some((container, idx))
+            }
+            StateAt::Position(Position::Start(container)) => {
+                let container = self.records.containers.get(container.as_str()).copied()?;
+                matches!(container, Container::Ordered { .. }).then_some((container, 0))
+            }
+            StateAt::Position(Position::After(member)) => {
+                let key = MemberKey::of(member);
+                if matches!(key, MemberKey::Container(_)) {
+                    return None;
+                }
+                let (container, idx) = self.place(key)?;
+                matches!(container, Container::Ordered { .. })
+                    .then_some((container, idx.checked_add(1)?))
+            }
+        }
+    }
+
+    fn container_timeline(&self, container: &'a Container) -> Option<Rc<ContainerTimeline>> {
+        let id = container.id().as_str();
+        if let Some(cached) = self.timelines.borrow().get(id) {
+            return cached.clone();
+        }
+        let built = self.build_container_timeline(container).map(Rc::new);
+        self.timelines.borrow_mut().insert(id, built.clone());
+        built
+    }
+
+    fn build_container_timeline(&self, container: &'a Container) -> Option<ContainerTimeline> {
+        let Container::Ordered { members, .. } = container else {
+            return None;
+        };
+        let dense = self.dense_features();
+        let mut first_at = vec![u32::MAX; dense.deps.len()];
+        let mut stack: Vec<usize> = Vec::new();
+        let mark = |id: &str,
+                    cutoff: u32,
+                    first_at: &mut [u32],
+                    stack: &mut Vec<usize>,
+                    dense: &DenseFeatures<'a>| {
+            let Some(&idx) = dense.index.get(id) else {
+                return;
+            };
+            if first_at[idx] != u32::MAX {
+                return;
+            }
+            first_at[idx] = cutoff;
+            stack.push(idx);
+            while let Some(cur) = stack.pop() {
+                for &next in &dense.deps[cur] {
+                    if first_at[next] == u32::MAX {
+                        first_at[next] = cutoff;
+                        stack.push(next);
+                    }
+                }
+            }
+        };
+        let mut parent_found = HashSet::new();
+        if let Some((parent, index)) = self.place(MemberKey::Container(container.id().as_str())) {
+            self.add_chain(parent, Some(index), &mut parent_found)?;
+        }
+        for feature in parent_found {
+            mark(feature, 0, &mut first_at, &mut stack, dense);
+        }
+        let mut invalid_from = usize::MAX;
+        let mut member_found = HashSet::new();
+        for (pos, member) in members.iter().enumerate() {
+            let Some(cutoff) = pos.checked_add(1_usize) else {
+                invalid_from = pos;
+                break;
+            };
+            let Ok(cutoff_u32) = u32::try_from(cutoff) else {
+                invalid_from = cutoff;
+                break;
+            };
+            if cutoff_u32 == u32::MAX {
+                invalid_from = cutoff;
+                break;
+            }
+            member_found.clear();
+            if self.add_member(member, &mut member_found).is_none() {
+                invalid_from = cutoff;
+                break;
+            }
+            for feature in member_found.drain() {
+                mark(feature, cutoff_u32, &mut first_at, &mut stack, dense);
+            }
+        }
+        Some(ContainerTimeline {
+            first_at,
+            invalid_from,
+        })
     }
 
     /// The features a state depends on (§5.3), or `None` where a member the
@@ -411,8 +601,14 @@ impl<'a> DesignIndex<'a> {
             }
             match container {
                 Container::Unstated { .. } => return None,
-                Container::Ordered { members, .. } => {
-                    for member in container.built().unwrap_or(members) {
+                Container::Ordered {
+                    members, rollback, ..
+                } => {
+                    let built = match rollback {
+                        None => members.as_slice(),
+                        Some(rollback) => rollback.built(members)?,
+                    };
+                    for member in built {
                         match member {
                             Member::Feature(feature) => {
                                 found.insert(feature.as_str());

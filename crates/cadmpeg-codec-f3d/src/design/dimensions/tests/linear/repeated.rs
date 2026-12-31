@@ -85,7 +85,6 @@ fn a_typed_frame_states_its_points_where_two_lines_have_the_measured_length() {
     assert_eq!(
         conflicts,
         TypedFrameConflicts {
-            kept: Vec::new(),
             replaced: vec![ReplacedMeasures {
                 frame: frame.id.clone(),
                 measures: [RepeatedMeasure {
@@ -94,6 +93,7 @@ fn a_typed_frame_states_its_points_where_two_lines_have_the_measured_length() {
                 }]
                 .into(),
             }],
+            ..TypedFrameConflicts::default()
         }
     );
 }

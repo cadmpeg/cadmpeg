@@ -3,10 +3,10 @@
 use crate::validate::validate_neutral;
 use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_ir::annotations::Annotations;
-use cadmpeg_ir::codec::loss::DecodeLossCode;
 use cadmpeg_ir::codec::vertex_tolerance::widen;
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::decode::DecodeLossCode;
 use cadmpeg_ir::test_support::vertex_tolerance::{
     assert_close, assert_widened_in_deltas, chained_corner_points, delta_vertex_tolerance,
     moved_corner_gap, moved_origin_corner, vertex_id, vertex_tolerance,

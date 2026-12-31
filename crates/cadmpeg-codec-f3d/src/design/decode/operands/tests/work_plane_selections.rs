@@ -3,7 +3,6 @@
 use crate::test_support::indexed_header;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID;
-use std::collections::HashMap;
 
 const INPUT: u32 = 100;
 const SELECTION: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
@@ -44,14 +43,13 @@ fn header() -> DesignRecordHeader {
     }
 }
 
-fn types(
-    selection: (&'static str, u32),
-    identity: (&'static str, u32),
-) -> HashMap<u64, Vec<(&'static str, u32)>> {
-    HashMap::from([
-        (u64::from(INPUT), vec![selection]),
-        (u64::from(INPUT + 3), vec![identity]),
-    ])
+type Rows = Vec<(u64, (&'static str, u32))>;
+
+fn types(selection: (&'static str, u32), identity: (&'static str, u32)) -> Rows {
+    vec![
+        (u64::from(INPUT), selection),
+        (u64::from(INPUT + 3), identity),
+    ]
 }
 
 #[test]
@@ -66,7 +64,8 @@ fn a_line_plane_input_reads_the_selection_that_its_identity_type_states() {
     let curve = selection(&pair, INPUT + 4);
     let named_twice = selection(&expanded(300), INPUT + 4);
     let read = |bytes: &[u8], identity: &'static str| {
-        work_plane_line_input(bytes, &types((SELECTION, 1), (identity, 0)), &header())
+        let rows = type_rows(&types((SELECTION, 1), (identity, 0)));
+        work_plane_line_input(bytes, &crate::metastream::sole_types(&rows), &header())
     };
     let Some(DesignWorkPlaneInput::Entity(read_entity)) = read(&entity, IDENTITY) else {
         panic!("an entity selection")
@@ -127,13 +126,21 @@ fn recipe_selection(
     (bytes, recipes, next_at)
 }
 
-fn envelope(selection: (&'static str, u32)) -> HashMap<u64, Vec<(&'static str, u32)>> {
-    HashMap::from([
-        (200, vec![selection]),
-        (201, vec![("6CCF41D5-40BE-48ED-A834-18F3EAED6C57", 1)]),
-        (202, vec![("5FBE538E-139B-46D4-BCAF-CC796D1E1F78", 0)]),
-        (203, vec![("7ACC2A03-0261-4879-A14A-A93D661A5BDC", 3)]),
-    ])
+fn envelope(selection: (&'static str, u32)) -> Rows {
+    vec![
+        (200, selection),
+        (201, ("6CCF41D5-40BE-48ED-A834-18F3EAED6C57", 1)),
+        (202, ("5FBE538E-139B-46D4-BCAF-CC796D1E1F78", 0)),
+        (203, ("7ACC2A03-0261-4879-A14A-A93D661A5BDC", 3)),
+    ]
+}
+
+fn type_rows(rows: &Rows) -> Vec<cadmpeg_f3d_native::records::entity_header::SegmentTypeData> {
+    rows.iter()
+        .map(|(entity, (guid, version))| {
+            crate::design::test_support::design_type(guid, None, *version, "Fusion", vec![*entity])
+        })
+        .collect()
 }
 
 #[test]
@@ -155,7 +162,7 @@ fn a_tangent_plane_input_reads_the_one_face_or_vertex_recipe_of_its_envelope() {
     };
     let read = |families: Families<'_>,
                 next: u32,
-                registrations: &HashMap<u64, Vec<(&'static str, u32)>>,
+                registrations: &Rows,
                 (past_limit, later_record): (bool, bool)| {
         let (bytes, recipes, next_at) = recipe_selection(families, next, later_record);
         let limit = if past_limit { next_at - 1 } else { next_at };
@@ -164,7 +171,10 @@ fn a_tangent_plane_input_reads_the_one_face_or_vertex_recipe_of_its_envelope() {
             &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
             "f3d:Design/BulkStream.dat",
             &header,
-            (&recipes, registrations),
+            (
+                &recipes,
+                &crate::metastream::sole_types(&type_rows(registrations)),
+            ),
             limit,
         )
         .map(|input| {
@@ -189,11 +199,11 @@ fn a_tangent_plane_input_reads_the_one_face_or_vertex_recipe_of_its_envelope() {
         Some((200, ConstructionRecipeKind::Face, true))
     );
     let mut twice = registered.clone();
-    twice.get_mut(&200).unwrap().push((RECIPE_GUID, 3));
+    twice.push((200, (RECIPE_GUID, 3)));
     let mut nested_other = registered.clone();
-    nested_other.insert(203, vec![(IDENTITY, 0)]);
+    nested_other[3].1 = (IDENTITY, 0);
     let mut nested_missing = registered.clone();
-    nested_missing.remove(&202);
+    nested_missing.remove(2);
     let other = envelope((SELECTION, 1));
     let old = envelope((RECIPE_GUID, 1));
     for (families, registrations, alter) in [
@@ -232,7 +242,10 @@ fn a_tangent_plane_input_reads_the_one_face_or_vertex_recipe_of_its_envelope() {
         &crate::design::test_support::indexed_record_offsets_for_test(&gapped),
         "f3d:Design/BulkStream.dat",
         &header,
-        (&shifted, &registered),
+        (
+            &shifted,
+            &crate::metastream::sole_types(&type_rows(&registered))
+        ),
         u64::try_from(gapped.len()).unwrap(),
     )
     .is_none());
@@ -255,7 +268,10 @@ fn a_tangent_plane_input_reads_the_one_face_or_vertex_recipe_of_its_envelope() {
         &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
         "f3d:Design/BulkStream.dat",
         &header,
-        (&recipes, &registered),
+        (
+            &recipes,
+            &crate::metastream::sole_types(&type_rows(&registered))
+        ),
         u64::try_from(bytes.len()).unwrap(),
     )
     .is_none());

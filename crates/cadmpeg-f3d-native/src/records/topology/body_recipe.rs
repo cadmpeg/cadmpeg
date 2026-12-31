@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body-recipe operands, operand groups, owners and persistent references.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -32,6 +33,7 @@ pub struct DesignBodyRecipeOperand {
     pub context_id: DesignRelaxedGuidText,
     /// Byte offset of the context UUID's UTF-16LE code units.
     context_id_offset: u64,
+    nested_record_index_offset: u64,
     nested_index_delta: u32,
     typed_nested_reference: bool,
     /// Serialization form after the fixed `u32 2`.
@@ -140,6 +142,11 @@ impl DesignBodyRecipeOperand {
             Some(58) => true,
             _ => return Err("asset_id_offset disagrees with local reference width".into()),
         };
+        let nested_record_index_offset = u64_from_index(draft.references.len())
+            .checked_mul(12)
+            .and_then(|len| len.checked_add(26))
+            .and_then(|delta| draft.byte_offset.checked_add(delta))
+            .ok_or("nested_record_index_offset overflows")?;
         let value = Self {
             frame,
             id: draft.id,
@@ -149,6 +156,7 @@ impl DesignBodyRecipeOperand {
             asset_id: draft.asset_id,
             context_id: draft.context_id,
             context_id_offset: draft.context_id_offset,
+            nested_record_index_offset,
             nested_index_delta,
             typed_nested_reference,
             selector_tail: draft.selector_tail.map(|tail| Located {
@@ -218,7 +226,9 @@ impl DesignBodyRecipeOperand {
         self.frame.offset(0)
     }
     fn asset_id_offset(&self) -> u64 {
-        self.nested_record_index_offset() + if self.typed_nested_reference { 58 } else { 18 }
+        let base = self.nested_record_index_offset();
+        let delta: u64 = if self.typed_nested_reference { 58 } else { 18 };
+        base.checked_add(delta).unwrap_or(base)
     }
     pub fn context_id_offset(&self) -> u64 {
         self.context_id_offset
@@ -233,8 +243,7 @@ impl DesignBodyRecipeOperand {
         self.nested_index_delta == 2
     }
     fn nested_record_index_offset(&self) -> u64 {
-        self.frame
-            .offset(26 + u64_from_index(self.references.len()) * 12)
+        self.nested_record_index_offset
     }
     pub fn next_record_index(&self) -> u32 {
         self.next_record_index
@@ -246,43 +255,7 @@ impl DesignBodyRecipeOperand {
 
 impl Serialize for DesignBodyRecipeOperand {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            id: &'a str,
-            scope_record_index: u32,
-            #[serde(flatten)]
-            owner: DesignOperandOwner,
-            record_index: u32,
-            byte_offset: u64,
-            class_tag: &'a str,
-            asset_id: &'a str,
-            asset_id_offset: u64,
-            context_id: &'a str,
-            context_id_offset: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            selector_tail: Option<NativeBytes<[u8; 4]>>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            selector_tail_offset: Option<u64>,
-            references: &'a [DesignBodyRecipeReference],
-            nested_record_index: u64,
-            nested_record_index_offset: u64,
-            recipe_id: &'a str,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            resolved_face_slot: Option<i64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            resolved_body_state_id: Option<i64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            resolved_body_slot: Option<i64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            disputed_body_slot: Option<i64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            component_body: Option<&'a DesignComponentBody>,
-            #[serde(skip_serializing_if = "<[i64]>::is_empty")]
-            resolved_body_face_slots: &'a [i64],
-            next_record_index: u32,
-            next_byte_offset: u64,
-        }
-        WireRef {
+        DesignBodyRecipeOperandWireRef {
             id: &self.id,
             scope_record_index: self.scope_record_index,
             owner: self.owner,
@@ -337,97 +310,74 @@ pub struct DesignBodyRecipeOperandDraft {
     pub next_byte_offset: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignBodyRecipeOperandWire {
-    /// Globally unique deterministic identifier for this native operand.
-    id: String,
-    /// Owning feature scope record.
-    scope_record_index: u32,
-    /// Exact feature-scope ownership form.
-    #[serde(flatten)]
-    owner: DesignOperandOwner,
-    /// Primary indexed-record identity.
-    record_index: u32,
-    /// Primary indexed-header byte offset.
-    byte_offset: u64,
-    /// Source per-file dynamic primary class tag.
-    class_tag: String,
-    /// Asset UUID qualifying the persistent selection namespace.
-    asset_id: String,
-    /// Byte offset of the asset UUID's UTF-16LE code units.
-    asset_id_offset: u64,
-    /// UUID of the selection context.
-    context_id: String,
-    /// Byte offset of the context UUID's UTF-16LE code units.
-    context_id_offset: u64,
-    /// Raw four-byte selector-tail member after the fixed `u32 2`.
-    ///
-    /// Class `365` varies this member without a settled neutral meaning;
-    /// class `367` stores `01 00 00 00`.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_selector_tail"
-    )]
-    selector_tail: Option<NativeBytes<[u8; 4]>>,
-    /// Byte offset of the raw selector-tail member.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_selector_tail_offset"
-    )]
-    selector_tail_offset: Option<u64>,
-    /// Counted persistent Design references carried by this operand.
-    references: Vec<DesignBodyRecipeReference>,
-    /// Tagged nested record reference following the Design reference.
-    nested_record_index: u64,
-    /// Byte offset of `nested_record_index`.
-    nested_record_index_offset: u64,
-    /// Body construction recipe contained by this operand record.
-    recipe_id: String,
-    /// Unique input-state face selected by this operand.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_resolved_face_slot"
-    )]
-    resolved_face_slot: Option<i64>,
-    /// Exact ASM input state containing the resolved body.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_resolved_body_state_id"
-    )]
-    resolved_body_state_id: Option<i64>,
-    /// Unique input-state body containing every reference's candidate faces.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_resolved_body_slot"
-    )]
-    resolved_body_slot: Option<i64>,
-    /// The other body, where the design link of the recipe and the agreeing
-    /// face clauses name two bodies of the input state.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_disputed_body_slot"
-    )]
-    disputed_body_slot: Option<i64>,
-    /// The body that a `Combine` tool of another component selects.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_component_body"
-    )]
-    component_body: Option<DesignComponentBody>,
-    /// Complete boundary-face set of the resolved body in its input state.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    resolved_body_face_slots: Vec<i64>,
-    /// Identity of the indexed record immediately following this operand.
-    next_record_index: u32,
-    /// Byte offset of the indexed record immediately following this operand.
-    next_byte_offset: u64,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignBodyRecipeOperandWire;
+    #[derive(Serialize)]
+    struct DesignBodyRecipeOperandWireRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native operand.
+        id: String => &'a str,
+        /// Owning feature scope record.
+        scope_record_index: u32,
+        /// Exact feature-scope ownership form.
+        #[serde(flatten)]
+        owner: DesignOperandOwner,
+        /// Primary indexed-record identity.
+        record_index: u32,
+        /// Primary indexed-header byte offset.
+        byte_offset: u64,
+        /// Source per-file dynamic primary class tag.
+        class_tag: String => &'a str,
+        /// Asset UUID qualifying the persistent selection namespace.
+        asset_id: String => &'a str,
+        /// Byte offset of the asset UUID's UTF-16LE code units.
+        asset_id_offset: u64,
+        /// UUID of the selection context.
+        context_id: String => &'a str,
+        /// Byte offset of the context UUID's UTF-16LE code units.
+        context_id_offset: u64,
+        /// Raw four-byte selector-tail member after the fixed `u32 2`.
+        ///
+        /// Class `365` varies this member without a settled neutral meaning;
+        /// class `367` stores `01 00 00 00`.
+        #[serde(default, deserialize_with = "deserialize_selector_tail", skip_serializing_if = "Option::is_none")]
+        selector_tail: Option<NativeBytes<[u8; 4]>>,
+        /// Byte offset of the raw selector-tail member.
+        #[serde(default, deserialize_with = "deserialize_selector_tail_offset", skip_serializing_if = "Option::is_none")]
+        selector_tail_offset: Option<u64>,
+        /// Counted persistent Design references carried by this operand.
+        references: Vec<DesignBodyRecipeReference> => &'a [DesignBodyRecipeReference],
+        /// Tagged nested record reference following the Design reference.
+        nested_record_index: u64,
+        /// Byte offset of `nested_record_index`.
+        nested_record_index_offset: u64,
+        /// Body construction recipe contained by this operand record.
+        recipe_id: String => &'a str,
+        /// Unique input-state face selected by this operand.
+        #[serde(default, deserialize_with = "deserialize_resolved_face_slot", skip_serializing_if = "Option::is_none")]
+        resolved_face_slot: Option<i64>,
+        /// Exact ASM input state containing the resolved body.
+        #[serde(default, deserialize_with = "deserialize_resolved_body_state_id", skip_serializing_if = "Option::is_none")]
+        resolved_body_state_id: Option<i64>,
+        /// Unique input-state body containing every reference's candidate faces.
+        #[serde(default, deserialize_with = "deserialize_resolved_body_slot", skip_serializing_if = "Option::is_none")]
+        resolved_body_slot: Option<i64>,
+        /// The other body, where the design link of the recipe and the agreeing
+        /// face clauses name two bodies of the input state.
+        #[serde(default, deserialize_with = "deserialize_disputed_body_slot", skip_serializing_if = "Option::is_none")]
+        disputed_body_slot: Option<i64>,
+        /// The body that a `Combine` tool of another component selects.
+        #[serde(default, deserialize_with = "deserialize_component_body", skip_serializing_if = "Option::is_none")]
+        component_body: Option<DesignComponentBody> => Option<&'a DesignComponentBody>,
+        /// Complete boundary-face set of the resolved body in its input state.
+        #[serde(default, skip_serializing_if = "<[i64]>::is_empty")]
+        resolved_body_face_slots: Vec<i64> => &'a [i64],
+        /// Identity of the indexed record immediately following this operand.
+        next_record_index: u32,
+        /// Byte offset of the indexed record immediately following this operand.
+        next_byte_offset: u64,
+    }
 }
 
 impl TryFrom<DesignBodyRecipeOperandWire> for DesignBodyRecipeOperand {
@@ -463,41 +413,6 @@ impl TryFrom<DesignBodyRecipeOperandWire> for DesignBodyRecipeOperand {
         operand.disputed_body_slot = wire.disputed_body_slot;
         operand.component_body = wire.component_body;
         Ok(operand)
-    }
-}
-
-#[cfg(test)]
-impl From<DesignBodyRecipeOperand> for DesignBodyRecipeOperandWire {
-    fn from(record: DesignBodyRecipeOperand) -> Self {
-        let disputed_body_slot = record.disputed_body_slot;
-        let component_body = record.component_body.clone();
-        let record = record.into_draft();
-        Self {
-            id: record.id,
-            scope_record_index: record.scope_record_index,
-            owner: record.owner,
-            record_index: record.record_index,
-            byte_offset: record.byte_offset,
-            class_tag: record.class_tag.into(),
-            asset_id: record.asset_id.into(),
-            asset_id_offset: record.asset_id_offset,
-            context_id: record.context_id.into(),
-            context_id_offset: record.context_id_offset,
-            selector_tail: (record.selector_tail.map(|tail| tail.value)).map(Into::into),
-            selector_tail_offset: record.selector_tail.map(|tail| tail.offset),
-            references: record.references,
-            nested_record_index: record.nested_record_index,
-            nested_record_index_offset: record.nested_record_index_offset,
-            recipe_id: record.recipe_id,
-            resolved_face_slot: record.resolved_face_slot,
-            resolved_body_state_id: record.resolved_body_state_id,
-            resolved_body_slot: record.resolved_body_slot,
-            disputed_body_slot,
-            component_body,
-            resolved_body_face_slots: record.resolved_body_face_slots,
-            next_record_index: record.next_record_index,
-            next_byte_offset: record.next_byte_offset,
-        }
     }
 }
 

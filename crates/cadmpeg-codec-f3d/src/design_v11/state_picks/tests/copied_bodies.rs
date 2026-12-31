@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The source bodies of a body paste.
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::feature::{Link, StoredOrigin};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, SetSelection};
@@ -103,15 +104,16 @@ fn settled(
     };
     records.design_body_bindings[1].asm_body_key = 10;
     let mut marks = Vec::new();
-    let mut losses = vec![F3dLossCode::FeatureDesignOperandNative.note(format!(
-        "feature {paste_id}: the design operation states all or part of source in the terms of the source alone."
-    ))];
+    let mut losses = vec![crate::design_v11::state_picks::native_operand_loss(
+        &paste_id,
+        &BTreeSet::from(["source".to_owned()]),
+    )];
     resolve(
         &mut ir,
         &records,
         &definition,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },

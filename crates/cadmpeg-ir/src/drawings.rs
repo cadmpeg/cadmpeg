@@ -17,18 +17,13 @@ use std::collections::BTreeMap;
 use crate::assets::AssetId;
 use crate::design::options::NativeOptions;
 use crate::geometry::pcurve::PcurveNurbs;
-use crate::ids::Identity;
+use crate::ids::{DrawingId, Identity};
 use crate::math::Vector3;
 use crate::pmi::PmiTarget;
 use crate::references::InstanceTarget;
+use crate::scalar::FinitePoint3;
 use crate::scalar::{Angle, PositiveLength, PositiveReal};
-use crate::units::FinitePoint3;
-use crate::units::{FiniteVector, NonzeroVector, UnitVector2};
-
-crate::ids::id_type!(
-    /// Stable identity of one neutral drawing record.
-    DrawingId, compose
-);
+use crate::scalar::{FiniteVector, NonzeroVector, UnitVector2, UnitVector3};
 
 /// What one drawing record is.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -368,14 +363,14 @@ impl View {
     /// where the two are parallel.
     #[must_use]
     pub fn axes(&self) -> Option<[Vector3; 3]> {
-        let z = Vector3::from(*self.direction?.as_raw()).unit()?;
-        let x = Vector3::from(*self.x_direction?.as_raw()).unit()?;
-        let across = x - z.scale(z.dot(x));
+        let z = UnitVector3::normalized(Vector3::from(*self.direction?.as_raw()))?;
+        let x = *UnitVector3::normalized(Vector3::from(*self.x_direction?.as_raw()))?.as_raw();
+        let across = z.perpendicular_part(x);
         if across.norm() <= EPS_PARALLEL_VIEW_AXES {
             return None;
         }
-        let x = across.unit()?;
-        Some([x, z.cross(x), z])
+        let x = *z.perpendicular_direction(x)?.as_raw();
+        Some([x, z.as_raw().cross(x), *z.as_raw()])
     }
 
     /// Whether `direction` and `x_direction` are parallel.
@@ -1162,7 +1157,8 @@ cadmpeg_core::named_optional_field!(deserialize_template_text_field, NonBlankStr
 
 #[cfg(test)]
 mod tests {
-    use super::{Drawing, DrawingDefinition, DrawingId};
+    use super::{Drawing, DrawingDefinition};
+    use crate::ids::DrawingId;
     use cadmpeg_core::serde_erase::json;
 
     fn record(definition: &serde_json::Value) -> serde_json::Value {
@@ -1233,6 +1229,37 @@ mod tests {
         rejected["definition"]["curves"][0]["visibility"] = serde_json::Value::Null;
         let error = json::from_value::<Drawing>(rejected).unwrap_err();
         assert!(error.to_string().contains("visibility"), "{error}");
+    }
+
+    #[test]
+    fn a_view_frame_is_perpendicular_for_the_near_parallel_pair() {
+        use super::View;
+        use crate::scalar::NonzeroVector;
+
+        let s = 1.0 / 3.0_f64.sqrt();
+        let axis = [s, s, s];
+        let axes = |tilt: f64| {
+            let view = View {
+                direction: NonzeroVector::new(axis),
+                x_direction: NonzeroVector::new([s + tilt, s, s]),
+                ..View::default()
+            };
+            view.axes()
+        };
+        let mut failures = Vec::new();
+        if axes(1.0e-12).is_some() {
+            failures.push("the 1e-12 step was accepted".to_owned());
+        }
+        match axes(2.0e-9) {
+            None => failures.push("the 2e-9 step was refused".to_owned()),
+            Some([x, _, z]) => {
+                let dot = z.dot(x).abs();
+                if dot > 1.0e-15 {
+                    failures.push(format!("2e-9 |dot| = {dot}"));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
     }
 
     #[test]
@@ -1412,7 +1439,7 @@ mod tests {
     fn a_piece_of_a_conic_is_complete_from_one_turn_on() {
         use super::DrawingCurveGeometry as Geometry;
         use crate::scalar::PositiveLength;
-        use crate::units::{FiniteVector, UnitVector2};
+        use crate::scalar::{FiniteVector, UnitVector2};
         use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
         let piece = |minor: f64, range| {

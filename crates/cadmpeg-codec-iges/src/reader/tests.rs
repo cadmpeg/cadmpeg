@@ -312,7 +312,10 @@ fn tagged_loss(tag: &str) -> LossNote {
 }
 
 fn attributed_index(losses: &[LossNote]) -> std::collections::BTreeSet<u32> {
-    crate::reader::attributed_sequences(losses)
+    losses
+        .iter()
+        .filter_map(crate::directory::entry_named_by)
+        .collect()
 }
 
 #[test]
@@ -462,5 +465,106 @@ fn spline_tokens_are_cleared_after_projection_and_summary_count_is_preserved() {
         decoded.report().notes.contains(&expected_note),
         "decoded report notes must preserve pre-clear count: {:?}",
         decoded.report().notes
+    );
+}
+
+#[test]
+fn unresolved_directory_pointer_is_attributed_in_transfer_ledger() {
+    use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+
+    let bytes = owned_test_file(&[OwnedTestEntity::new(
+        116,
+        0,
+        "PT",
+        "00000000",
+        "116,1,2,3,0;",
+    )]);
+    let mut patched = bytes;
+    let d1_start = patched
+        .windows(8)
+        .position(|w| w == b"D      1")
+        .map(|pos| pos - 72)
+        .expect("D1 card");
+    // Directory Entry field 8 (Label Display Associativity pointer) occupies columns 57..=64.
+    patched[d1_start + 56..d1_start + 64].copy_from_slice(b"      99");
+
+    let decoded = decode(patched);
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == IgesLossCode::PointerUnresolved.kind()),
+        "expected PointerUnresolved loss: {:?}",
+        decoded.report().losses
+    );
+    let entry = decoded
+        .report()
+        .transfer_ledger
+        .entries
+        .iter()
+        .find(|entry| entry.source == "D1")
+        .expect("D1 ledger entry");
+    let note = match &entry.outcome {
+        cadmpeg_ir::report::decode::TransferOutcome::Retained { note, .. } => note.as_deref(),
+        other => panic!("unexpected outcome: {other:#?}"),
+    };
+    assert_eq!(
+        note,
+        Some("native record retained; semantic projection emitted with an attributed loss"),
+        "{entry:#?}"
+    );
+}
+
+#[test]
+fn consumed_transform_with_noncanonical_status_is_reported_as_consumed() {
+    use crate::test_support::test_owned::{
+        owned_test_file_with_fields, DirectoryFields, OwnedTestEntity, FIXTURE_GLOBAL,
+    };
+
+    // D1 is a Type 124 transform matrix with leading blank padding in its status field;
+    // D3 is a Type 116 point referencing D1 as its Directory transformation matrix.
+    let bytes = owned_test_file_with_fields(
+        &[
+            OwnedTestEntity::new(124, 0, "XFORM", "       0", "124,1,0,0,10,0,1,0,0,0,0,1,0;"),
+            OwnedTestEntity::new(116, 0, "PT", "00000000", "116,1,2,3,0;"),
+        ],
+        FIXTURE_GLOBAL,
+        DirectoryFields {
+            transforms: &[(3, 1)],
+            ..DirectoryFields::default()
+        },
+    );
+
+    let decoded = decode(bytes);
+    assert!(
+        decoded.report().losses.iter().any(|loss| {
+            loss.code == IgesLossCode::DirectoryMetadataNoncanonical.kind()
+                && loss
+                    .provenance
+                    .as_ref()
+                    .and_then(|prov| prov.tag.as_deref())
+                    == Some("directory_entry:D1")
+        }),
+        "expected noncanonical metadata loss on D1: {:?}",
+        decoded.report().losses
+    );
+    let entry = decoded
+        .report()
+        .transfer_ledger
+        .entries
+        .iter()
+        .find(|entry| entry.source == "D1")
+        .expect("D1 ledger entry");
+    let note = match &entry.outcome {
+        cadmpeg_ir::report::decode::TransferOutcome::Retained { note, .. } => note.as_deref(),
+        other => panic!("unexpected outcome: {other:#?}"),
+    };
+    assert_eq!(
+        note,
+        Some(
+            "native record retained; record was consumed as construction support with an attributed loss"
+        ),
+        "{entry:#?}"
     );
 }

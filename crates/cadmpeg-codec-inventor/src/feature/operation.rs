@@ -10,25 +10,17 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{
     Angle, Length, NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, SlopeAngle,
 };
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, NonzeroVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, NonzeroVector3};
 
 use super::maps::{BodyOperand, ProfileRead};
 
 pub(crate) mod operands;
 
 use operands::{Bend, ChamferSize, EdgeRead, FaceRead, FilletSet, Hole, PlateSide};
-
-#[derive(Clone, Copy)]
-pub(crate) enum CombineOp {
-    Cut,
-    Join,
-    Intersect,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BodyBoolean {
@@ -47,6 +39,16 @@ impl BodyBoolean {
             4 => Self::Intersect,
             _ => return None,
         })
+    }
+
+    pub(crate) fn boolean_op(self) -> Option<cadmpeg_ir::design::options::BooleanOp> {
+        use cadmpeg_ir::design::options::BooleanOp;
+        match self {
+            Self::NewBody => None,
+            Self::Cut => Some(BooleanOp::Cut),
+            Self::Join => Some(BooleanOp::Join),
+            Self::Intersect => Some(BooleanOp::Intersect),
+        }
     }
 }
 
@@ -70,23 +72,7 @@ pub(crate) enum PlaneSource {
     FaceSurface,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) struct PlaneFrame {
-    pub(crate) origin: FinitePoint3,
-    pub(crate) normal: UnitVector3,
-    pub(crate) u_axis: UnitVector3,
-}
-
-impl PlaneFrame {
-    pub(crate) fn new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Option<Self> {
-        let unit = |axis| UnitVector3::normalized_nonzero(NonzeroVector3::new(axis)?.into());
-        Some(Self {
-            origin: FinitePoint3::new(origin)?,
-            normal: unit(normal)?,
-            u_axis: unit(u_axis)?,
-        })
-    }
-}
+use crate::sketch::read::PlaneFrame;
 
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) struct PlaneTarget {
@@ -162,6 +148,7 @@ pub(crate) struct MirrorPlane {
     pub(crate) origin: FinitePoint3,
     pub(crate) normal: UnitVector3,
     pub(crate) record: String,
+    pub(crate) supplier: Option<cadmpeg_ir::design::ids::FeatureId>,
 }
 
 #[derive(Clone)]
@@ -236,7 +223,7 @@ pub(crate) enum Operation {
     Combine {
         target: BodyOperand,
         tools: BodyOperand,
-        op: CombineOp,
+        op: cadmpeg_ir::design::options::BooleanOp,
         keep_tools: bool,
     },
     Trim {
@@ -347,7 +334,7 @@ pub(crate) enum Operation {
         thickness: PositiveLength,
     },
     Thicken {
-        controls: Option<(u16, u16)>,
+        controls: Option<(Option<u16>, u16)>,
         faces: FaceRead,
         thickness: PositiveLength,
     },
@@ -371,6 +358,7 @@ pub(crate) enum Operation {
         pitch: Option<PositiveLength>,
         standard: Option<NonBlankString>,
         designation: Option<NonBlankString>,
+        decimal_comma_assumed: bool,
     },
     MirrorBodies {
         source: BodyOperand,
@@ -431,46 +419,33 @@ pub(crate) struct Turn {
     pub(crate) angle: Angle,
 }
 
-impl Operation {
-    pub(crate) fn edges(&self) -> Vec<&EdgeRead> {
-        match self {
-            Self::Fillet { sets } => sets.iter().map(|set| &set.edges).collect(),
-            Self::Chamfer { edges, .. }
-            | Self::Draft {
-                hold: DraftHold::Edges(edges),
-                ..
+macro_rules! impl_edges {
+    ($name:ident, [$($mut_:tt)?], $iter:ident) => {
+        pub(crate) fn $name(& $($mut_)? self) -> Vec<&$($mut_)? EdgeRead> {
+            match self {
+                Self::Fillet { sets } => sets.$iter().map(|set| & $($mut_)? set.edges).collect(),
+                Self::Chamfer { edges, .. }
+                | Self::Draft {
+                    hold: DraftHold::Edges(edges),
+                    ..
+                }
+                | Self::AttachedPlate {
+                    attachment: edges, ..
+                }
+                | Self::WallWithUnreadAttachment {
+                    selection: Some(edges),
+                    ..
+                } => vec![edges],
+                Self::Bend(bend) => vec![& $($mut_)? bend.attachment],
+                _ => Vec::new(),
             }
-            | Self::AttachedPlate {
-                attachment: edges, ..
-            }
-            | Self::WallWithUnreadAttachment {
-                selection: Some(edges),
-                ..
-            } => vec![edges],
-            Self::Bend(bend) => vec![&bend.attachment],
-            _ => Vec::new(),
         }
-    }
+    };
+}
 
-    pub(crate) fn edges_mut(&mut self) -> Vec<&mut EdgeRead> {
-        match self {
-            Self::Fillet { sets } => sets.iter_mut().map(|set| &mut set.edges).collect(),
-            Self::Chamfer { edges, .. }
-            | Self::Draft {
-                hold: DraftHold::Edges(edges),
-                ..
-            }
-            | Self::AttachedPlate {
-                attachment: edges, ..
-            }
-            | Self::WallWithUnreadAttachment {
-                selection: Some(edges),
-                ..
-            } => vec![edges],
-            Self::Bend(bend) => vec![&mut bend.attachment],
-            _ => Vec::new(),
-        }
-    }
+impl Operation {
+    impl_edges!(edges, [], iter);
+    impl_edges!(edges_mut, [mut], iter_mut);
 
     pub(crate) fn faces(&self) -> Option<&FaceRead> {
         match self {
@@ -826,3 +801,25 @@ impl Operation {
 pub(crate) type Operations = std::collections::BTreeMap<String, Operation>;
 
 pub(crate) const NO_OPERATIONS: Operations = Operations::new();
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    #[test]
+    fn plane_frame_rejects_non_orthonormal_axes() {
+        assert!(PlaneFrame::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.1, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .is_none());
+        assert!(PlaneFrame::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.1, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .is_some());
+    }
+}

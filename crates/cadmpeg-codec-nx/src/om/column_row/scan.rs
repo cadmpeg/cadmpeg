@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete source-frame admission for compact-index column rows.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{IndexRow, LinkedRow, TargetRow};
 use crate::om::compact::LocatedCompactIndex;
 use crate::om::{color::PaletteIndex, discriminators};
@@ -10,36 +12,29 @@ fn framed_rows<T, const N: usize>(
     prefix: [u8; N],
     frame: impl Fn(usize) -> Option<(Option<T>, usize)>,
 ) -> Vec<T> {
-    let mut rows = Vec::new();
-    let mut start = 0;
-    while start + N <= bytes.len() {
-        let framed = (bytes.get(start..start + N) == Some(&prefix))
+    crate::om::scan::frames(bytes, |start| {
+        (bytes.get(start..start.checked_add(N)?) == Some(&prefix))
             .then(|| frame(start))
-            .flatten();
-        let Some((row, end)) = framed else {
-            start += 1;
-            continue;
-        };
-        rows.extend(row);
-        start = end;
-    }
-    rows
+            .flatten()
+    })
 }
 
 pub(crate) fn index_rows(bytes: &[u8]) -> Vec<IndexRow> {
     use super::{INDEX_MIDDLE as MIDDLE, INDEX_PREFIX as PREFIX, INDEX_SUFFIX as SUFFIX};
     framed_rows(bytes, PREFIX, |start| {
-        let first_index_offset = start + PREFIX.len();
+        let first_index_offset = start.checked_add(PREFIX.len())?;
         let first_token = LocatedCompactIndex::read(bytes, first_index_offset)?;
-        let marker = first_token.offset + first_token.atom.raw().len();
-        if bytes.get(marker..marker + 2) != Some(&MIDDLE[..2]) {
+        let marker = first_token
+            .offset
+            .checked_add(first_token.atom.raw().len())?;
+        if bytes.get(marker..marker.checked_add(2_usize)?) != Some(&MIDDLE[..2]) {
             return None;
         }
         let flag = bytes
-            .get(marker + 2)
+            .get(marker.checked_add(2_usize)?)
             .copied()
             .and_then(|value| discriminators::LinkedIndexFlag::try_from(value).ok())?;
-        let mut at = marker + 3;
+        let mut at = marker.checked_add(3_usize)?;
         let index_tokens = LocatedCompactIndex::read_array(bytes, &mut at)?;
         let end = at.checked_add(SUFFIX.len())?;
         if bytes.get(at..end) != Some(&SUFFIX) {
@@ -60,37 +55,43 @@ pub(crate) fn index_rows(bytes: &[u8]) -> Vec<IndexRow> {
 pub(crate) fn linked_rows(bytes: &[u8]) -> Vec<LinkedRow> {
     use super::{ROW_SUFFIX as SUFFIX, TARGET_MIDDLE as MIDDLE};
     framed_rows(bytes, super::LINKED_PREFIX, |start| {
-        let first_offset = start + 2;
+        let first_offset = start.checked_add(2_usize)?;
         let first_token = LocatedCompactIndex::read(bytes, first_offset)?;
-        let marker = first_token.offset + first_token.atom.raw().len();
-        if bytes.get(marker..marker + 2) != Some(&super::LINKED_MIDDLE) {
+        let marker = first_token
+            .offset
+            .checked_add(first_token.atom.raw().len())?;
+        if bytes.get(marker..marker.checked_add(2_usize)?) != Some(&super::LINKED_MIDDLE) {
             return None;
         }
         let discriminator = bytes
-            .get(marker + 2)
+            .get(marker.checked_add(2_usize)?)
             .copied()
             .and_then(|value| discriminators::LinkedIndexDiscriminator::try_from(value).ok())?;
-        let target_offset = marker + 3;
+        let target_offset = marker.checked_add(3_usize)?;
         let target_token = LocatedCompactIndex::read(bytes, target_offset)?;
-        let mut at = target_token.offset + target_token.atom.raw().len();
-        if bytes.get(at..at + MIDDLE.len()) != Some(&MIDDLE) {
+        let mut at = target_token
+            .offset
+            .checked_add(target_token.atom.raw().len())?;
+        let mid_end = at.checked_add(MIDDLE.len())?;
+        if bytes.get(at..mid_end) != Some(&MIDDLE) {
             return None;
         }
-        at += MIDDLE.len();
+        at = mid_end;
         let index_tokens = LocatedCompactIndex::read_array(bytes, &mut at)?;
-        if bytes.get(at..at + 2) != Some(&[0x00, 0x47]) {
+        if bytes.get(at..at.checked_add(2_usize)?) != Some(&[0x00, 0x47]) {
             return None;
         }
         let flag = bytes
-            .get(at + 2)
+            .get(at.checked_add(2_usize)?)
             .copied()
             .and_then(|value| discriminators::LinkedIndexFlag::try_from(value).ok())?;
         let mode = bytes
-            .get(at + 3)
+            .get(at.checked_add(3_usize)?)
             .copied()
             .and_then(|value| discriminators::IndexRowMode::try_from(value).ok())?;
-        let end = at.checked_add(4 + SUFFIX.len())?;
-        if bytes.get(at + 4..end) != Some(&SUFFIX) {
+        let suffix_start = at.checked_add(4_usize)?;
+        let end = suffix_start.checked_add(SUFFIX.len())?;
+        if bytes.get(suffix_start..end) != Some(&SUFFIX) {
             return None;
         }
         Some((
@@ -112,23 +113,27 @@ pub(crate) fn target_rows(bytes: &[u8]) -> Vec<TargetRow> {
     use super::TARGET_PREFIX as PREFIX;
     use super::{ROW_SUFFIX as SUFFIX, TARGET_MIDDLE as MIDDLE};
     framed_rows(bytes, PREFIX, |start| {
-        let target_offset = start + PREFIX.len();
+        let target_offset = start.checked_add(PREFIX.len())?;
         let target_token = LocatedCompactIndex::read(bytes, target_offset)?;
-        let mut at = target_token.offset + target_token.atom.raw().len();
-        if bytes.get(at..at + MIDDLE.len()) != Some(&MIDDLE) {
+        let mut at = target_token
+            .offset
+            .checked_add(target_token.atom.raw().len())?;
+        let mid_end = at.checked_add(MIDDLE.len())?;
+        if bytes.get(at..mid_end) != Some(&MIDDLE) {
             return None;
         }
-        at += MIDDLE.len();
+        at = mid_end;
         let index_tokens = LocatedCompactIndex::read_array(bytes, &mut at)?;
-        if bytes.get(at..at + 3) != Some(&[0x00, 0x47, 0x03]) {
+        if bytes.get(at..at.checked_add(3_usize)?) != Some(&[0x00, 0x47, 0x03]) {
             return None;
         }
         let mode = bytes
-            .get(at + 3)
+            .get(at.checked_add(3_usize)?)
             .copied()
             .and_then(|value| discriminators::IndexRowMode::try_from(value).ok())?;
-        let end = at.checked_add(4 + SUFFIX.len())?;
-        if bytes.get(at + 4..end) != Some(&SUFFIX) {
+        let suffix_start = at.checked_add(4_usize)?;
+        let end = suffix_start.checked_add(SUFFIX.len())?;
+        if bytes.get(suffix_start..end) != Some(&SUFFIX) {
             return None;
         }
         Some((

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source-adjacent parameter boundaries of consolidated A5 surfaces.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::families::chart_curve::{ChartLine, LineRecord};
 use crate::wire::compact_unsigned::CompactUnsigned;
 use crate::wire::records::{
@@ -104,14 +106,14 @@ pub(crate) fn chart_side_payload(bytes: &[u8], pos: usize, expected: u32) -> Opt
         direction,
         sign_ambiguous,
     } = line;
-    let along = |axis: usize| {
-        direction[1 - axis].abs() <= AXIS_DIRECTION_TOLERANCE
+    let along = |axis: usize, other: usize| {
+        direction[other].abs() <= AXIS_DIRECTION_TOLERANCE
             && (direction[axis].abs() - 1.0).abs() <= AXIS_DIRECTION_TOLERANCE
     };
-    let (axis, varying) = if along(1) {
-        (ChartAxis::U, 1)
-    } else if along(0) {
-        (ChartAxis::V, 0)
+    let (axis, varying, fixed_axis) = if along(1, 0) {
+        (ChartAxis::U, 1, 0)
+    } else if along(0, 1) {
+        (ChartAxis::V, 0, 1)
     } else {
         return None;
     };
@@ -132,7 +134,7 @@ pub(crate) fn chart_side_payload(bytes: &[u8], pos: usize, expected: u32) -> Opt
         source_offset: 0,
         operand,
         axis,
-        fixed: origin[1 - varying],
+        fixed: origin[fixed_axis],
         interval,
         reverse_interval,
         line,

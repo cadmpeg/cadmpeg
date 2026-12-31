@@ -3,6 +3,7 @@
 use crate::test_support::design::parameter;
 use std::io::Cursor;
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{self as expr, Expression, ExpressionDialect, ExpressionToken};
@@ -829,6 +830,18 @@ fn an_integer_parameter_takes_the_rounded_line_unless_it_links_an_integer() {
         kept.len() == 1 && kept[0].contains(disagreeing.id.as_str()),
         "{kept:?}"
     );
+}
+
+#[test]
+fn lines_whose_names_differ_in_case_each_make_a_parameter() {
+    let mut parameters = Vec::new();
+    linked(&mut parameters, &["\"a\" = 1", "\"A\" = 2"]);
+    let names = parameters
+        .iter()
+        .filter_map(|parameter| parameter.name.as_ref())
+        .map(NonBlankString::as_str)
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["a", "A"]);
 }
 
 fn managers(stored: &[(usize, Option<&[&str]>)]) -> Managers {

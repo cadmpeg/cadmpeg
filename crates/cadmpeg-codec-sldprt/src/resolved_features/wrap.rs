@@ -3,11 +3,14 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::is_class_token;
+use super::names::name_end;
 use super::scalars::LaneObjects;
 use crate::layout::{wrap_scalar_compact as compact, wrap_scalar_expanded as expanded};
 use crate::loss::SldprtLossCode;
 use crate::records::{indexed_features, FeatureHistory, FeatureInputLane};
 use crate::stored::finite_f64;
+use cadmpeg_core::mfc_string::text_range;
 use std::ops::Range;
 
 fn scalar(bytes: &[u8]) -> Option<f64> {
@@ -31,10 +34,9 @@ fn scalar(bytes: &[u8]) -> Option<f64> {
     .into_iter()
     .filter_map(|(value, reference, count, text)| {
         let token = View::u16_le_at(bytes, reference)?;
-        if token & 0x8000 == 0
-            || token == u16::MAX
+        if !is_class_token(token)
             || View::u32_le_at(bytes, count)? != 30
-            || bytes.get(text..text.checked_add(4)?)? != [0xff, 0xfe, 0xff, 0]
+            || !text_range(bytes, text)?.is_empty()
         {
             return None;
         }
@@ -44,11 +46,7 @@ fn scalar(bytes: &[u8]) -> Option<f64> {
 }
 
 fn object_scalar(object: &[u8]) -> Option<f64> {
-    let count = usize::from(*object.get(5)?);
-    if count == 0xff || object.get(2..5)? != [0xff, 0xfe, 0xff] {
-        return None;
-    }
-    scalar(object.get(6 + count * 2..)?)
+    scalar(object.get(name_end(object, 0)?..)?)
 }
 
 pub(crate) fn enrich(

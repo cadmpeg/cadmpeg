@@ -15,8 +15,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::surface::{CurveDefinition, CurveFeature};
 use cadmpeg_ir::design::ops::swept::{Helix, HelixLaw, HelixShape, HelixStart};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
-use cadmpeg_ir::units::FinitePoint3;
 
 pub(super) fn read(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<helix::Helix> {
     helix::read(source.record, source.ordinal, context.topology, &|key| {
@@ -58,11 +58,11 @@ pub(super) fn standalone(
     ]);
     let length = |role, value| {
         let value = PositiveLength::new(value).ok_or("a helix length is not positive")?;
-        Ok::<_, &str>(Some(bound(context.owned(source, role), value)))
+        Ok::<_, &str>(Some(bound(source.owned_parameter(role), value)))
     };
     let turns = |value| {
         let value = PositiveReal::new(value).ok_or("the helix turns are not positive")?;
-        Ok::<_, &str>(Some(bound(context.owned(source, "Turns"), value)))
+        Ok::<_, &str>(Some(bound(source.owned_parameter("Turns"), value)))
     };
     let law = match read.law {
         Law::PitchTurns { pitch, turns: n } => HelixLaw::PitchTurns {
@@ -131,9 +131,7 @@ pub(super) fn swept_path(
                 || !operations.is_some_and(|ids| {
                     ids.len() == 1
                         && ids[0].as_str().is_some_and(|id| {
-                            [".wireOp", ".opHelix"]
-                                .iter()
-                                .any(|suffix| id.strip_suffix(suffix) == Some(native))
+                            crate::reader::sweep::strip_path_operation_suffix(id) == Some(native)
                         })
                 })
             {

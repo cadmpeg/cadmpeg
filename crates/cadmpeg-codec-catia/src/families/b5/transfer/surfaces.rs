@@ -17,16 +17,17 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId, UnknownId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::super::graph::{B5Graph, B5Profile, B5Surface};
-use super::super::vecmath::{add, coordinates, scale};
+use super::super::vecmath::coordinates;
 use super::{point3, RevolutionPlan, SurfacePlan, SurfaceProcedure, TransferPlan};
 use crate::assemble::cgm_source;
+use cadmpeg_ir::math::array::{add, scale};
 
 pub(super) enum B5SurfaceCarrier<'a> {
     Analytic(SurfaceGeometry),

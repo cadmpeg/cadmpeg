@@ -3,7 +3,10 @@
     "ir": {
       "design": {
         "arrangements": [],
+        "cable_routes": [],
+        "configuration_rules": [],
         "configurations": [],
+        "contact_sets": [],
         "containers": [
           {
             "kind": "ordered",
@@ -113,6 +116,8 @@
             "native_ref": "nx:feature-history:operation-label#0000000001-0000000000"
           }
         ],
+        "motion_studies": [],
+        "motion_traces": [],
         "names": [],
         "parameters": [],
         "programs": [],
@@ -149,7 +154,8 @@
         "spatial_sketch_constraints": [],
         "spatial_sketch_entities": [],
         "spatial_sketches": [],
-        "spreadsheets": []
+        "spreadsheets": [],
+        "welds": []
       },
       "fragment": false,
       "geometry": {
@@ -201,6 +207,7 @@
           }
         ],
         "rigid_bodies": [],
+        "saved_views": [],
         "solver_settings": [],
         "tessellations": []
       },
@@ -637,7 +644,7 @@
         }
       ],
       "notes": [
-        "SPLMSSTR container: file tag 0, footer offset 652, 1 HEADER and 0 FOOTER directory entry/ies, fingerprint 00000000",
+        "SPLMSSTR container: part offset 76, footer offset 652, 1 HEADER and 0 FOOTER directory entry/ies, checksum 8c58c52a",
         "embedded streams: 0 partition, 0 deltas, 0 plain (cached body), 0 preview/non-Parasolid",
         "NX object model: 2 size-framed section(s), 4 class declaration(s), 4 field declaration(s)"
       ],
@@ -783,7 +790,7 @@
       },
       "codec_digests": {},
       "content_digest": "<elided: digest over tolerantly compared geometry>",
-      "decode_digest": "1b93d2895bc5438cbc863495cf1607f2e2ac4f315edf29c7e38366c6424227fc",
+      "decode_digest": "e906e60cbee15c483e8d35915548ca66a5db810c3a1a4b8abe9ce787dd2dd4de",
       "file_digests": {},
       "retained_records": {},
       "unrepresented": []
@@ -823,7 +830,7 @@
     },
     "losses": [],
     "notes": [
-      "SPLMSSTR container: file tag 0, footer offset 652, 1 HEADER and 0 FOOTER directory entry/ies, fingerprint 00000000",
+      "SPLMSSTR container: part offset 76, footer offset 652, 1 HEADER and 0 FOOTER directory entry/ies, checksum 8c58c52a",
       "embedded streams: 0 partition, 0 deltas, 0 plain (cached body), 0 preview/non-Parasolid",
       "NX object model: 2 size-framed section(s), 4 class declaration(s), 4 field declaration(s)"
     ]

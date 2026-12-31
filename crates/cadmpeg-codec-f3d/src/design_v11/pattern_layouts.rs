@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Circular, mirror and path patterns in the v11 design layer (§6.5).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::construction::{
     AxisValue, ConstructionInput, PlaneValue, PostStep, Relation, Subject,
@@ -18,25 +20,26 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, PathRef, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity, Witness};
+use cadmpeg_ir::design::selection::{PickTarget, Picks, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveReal};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::body::{input, Source, MM_PER_CM};
-use super::pattern::{insert_compute_option, seed_kind, state_compute_option};
+use super::pattern::{insert_compute_option, seed_kind, state_compute_option, COMPUTE_OPTION};
 use super::read;
-use crate::design::feature_project::pattern_seeds::seed_kind_conflicts;
+use crate::design::feature_project::pattern_seeds::{seed_kind_conflicts, BODY_SEED};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::same_axis_line_within;
 use cadmpeg_f3d_native::records::feature::mirror::DesignMirrorConstruction;
 use cadmpeg_f3d_native::records::feature::patterns::{
     DesignCircularPatternAxis, DesignCircularPatternConstruction, DesignComponentPatternRun,
-    DesignPathPatternSettings, DesignPlane, AXIS_ALONG_LINEAR_EDGE, AXIS_ALONG_SKETCH_LINE,
-    AXIS_ENTITY, AXIS_OF_CIRCULAR_EDGE, AXIS_OF_CIRCULAR_SKETCH_CURVE, AXIS_OF_FACE,
+    DesignPathPatternSettings, DesignPlane, DesignRectangularPatternConstruction,
+    AXIS_ALONG_LINEAR_EDGE, AXIS_ALONG_SKETCH_LINE, AXIS_ENTITY, AXIS_OF_CIRCULAR_EDGE,
+    AXIS_OF_CIRCULAR_SKETCH_CURVE, AXIS_OF_FACE,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::identity::Located;
@@ -50,16 +53,20 @@ const NO_MIRROR_PLANE: &str =
     "the mirror states no plane, because its plane selection resolves to none";
 const STITCH_TOLERANCE: &str = "the stitch tolerance";
 const COMBINE: &str = "whether each mirrored body merges with its seed";
-const EPS_FULL_TURN: f64 = 1e-9;
+use crate::design::geometry::FULL_CIRCLE_SPAN_TOLERANCE;
+
+/// The native options and the source settings of a pattern.
+pub(super) type PatternOptions = [NativeOptions; 2];
 
 pub(super) fn pattern(
     seeds: PatternSeeds,
     layout: PatternLayout,
     instances: Vec<InstanceOverride>,
-    native_options: NativeOptions,
+    [native_options, source_settings]: PatternOptions,
 ) -> FeatureOperation {
     FeatureOperation::Pattern(Box::new(Pattern {
         native_options,
+        source_settings,
         ..Pattern::new(seeds, layout, PatternInstances::Implicit(instances))
     }))
 }
@@ -88,7 +95,47 @@ pub(super) fn seeds(source: &mut Source<'_>) -> PatternSeeds {
     group_seeds(group, source)
 }
 
-/// The scopes that the members of `group` name by a compact identity.
+pub(super) fn apply_suppressed(
+    suppressed: Option<&[u32]>,
+    key_to_index: impl Fn(u32) -> Option<InstanceIndex>,
+    symmetric_assumption: Option<&str>,
+    source: &mut Source<'_>,
+) -> Vec<InstanceOverride> {
+    let mut instances = Vec::new();
+    let Some(keys) = suppressed else {
+        return instances;
+    };
+    for &key in keys {
+        match key_to_index(key) {
+            Some(index) => instances.push(InstanceOverride {
+                index,
+                change: InstanceChange::Skipped,
+            }),
+            None => source.unstated("a suppressed instance"),
+        }
+    }
+    if let Some(message) = symmetric_assumption.filter(|_| !instances.is_empty()) {
+        source.assume(F3dLossCode::FeatureCircularPatternControlsAssumed, message);
+    }
+    instances
+}
+
+pub(super) fn check_suppressed_in_run(
+    run: Option<&DesignComponentPatternRun>,
+    suppressed: Option<&[u32]>,
+    source: &mut Source<'_>,
+) {
+    let held = |key: &u32| run.is_some_and(|run| run.instances.iter().any(|i| i.key == *key));
+    if suppressed.is_some_and(|keys| keys.iter().any(held)) {
+        source.unstated("a suppressed instance");
+    }
+}
+
+fn compact_seed_identity(member: u32, source: &Source<'_>) -> Option<i64> {
+    let operand = source.read.entity(source.scope, member)?;
+    i64::try_from(operand.compact_identity()?).ok()
+}
+
 fn named_seeds<'a>(
     group: &DesignConstructionOperandGroup,
     source: &Source<'a>,
@@ -97,16 +144,29 @@ fn named_seeds<'a>(
         .members()
         .iter()
         .filter_map(|member| {
-            let operand = source.read.entity(source.scope, member.value)?;
-            seed_scope(u32::try_from(operand.compact_identity()?).ok()?, source)
+            let identity = compact_seed_identity(member.value, source)?;
+            seed_scope(u32::try_from(identity).ok()?, source)
                 .filter(|seed| seed.history_state_id().is_some())
         })
         .collect()
 }
 
-/// Role 0x8 selects bodies, or in a Mirror the features whose scopes every
-/// member names, and role 0x10 selects faces where every member is
-/// the operand of a bounded face. Role 0x4 selects bodies where every member is
+fn stores_body_seeds(scope: &DesignParameterScope) -> bool {
+    let rectangular = scope
+        .rectangular_pattern_construction()
+        .and_then(DesignRectangularPatternConstruction::distribution)
+        .map(|distribution| distribution.seed_kind);
+    let circular = scope
+        .circular_pattern_construction()
+        .and_then(|stored| stored.seed_kind);
+    rectangular
+        .or(circular)
+        .is_some_and(|kind| kind.value == BODY_SEED)
+}
+
+/// Role 0x8 selects bodies, or the features whose scopes every member names, and
+/// role 0x10 selects faces where every member is the operand of a bounded face.
+/// Role 0x4 selects bodies where every member is
 /// a whole-body operand, the features whose listed scopes its members name, or
 /// else faces.
 fn group_seeds(
@@ -148,7 +208,7 @@ fn group_seeds(
         if face_seeds {
             return PatternSeeds::Faces(source.members(Some(group), SEEDS));
         }
-        if source.scope.kind() == DesignFeatureKind::Mirror {
+        if source.scope.kind() != DesignFeatureKind::PathPattern && !stores_body_seeds(scope) {
             let features = named_seeds(group, source)
                 .into_iter()
                 .filter_map(|seed| source.read.feature(seed))
@@ -218,7 +278,12 @@ pub(super) fn unread(source: &mut Source<'_>) -> Option<FeatureOperation> {
     }
     let seeds = read_seeds(source)?;
     source.unstated("the runs");
-    Some(pattern(seeds, layout, Vec::new(), NativeOptions::new()))
+    Some(pattern(
+        seeds,
+        layout,
+        Vec::new(),
+        PatternOptions::default(),
+    ))
 }
 
 fn read_seeds(source: &mut Source<'_>) -> Option<PatternSeeds> {
@@ -237,47 +302,44 @@ pub(super) fn circular(
     if let Some(run) = source.scope.component_pattern.as_ref() {
         return Some(circular_components(stored, run, source));
     }
-    let mut instances = Vec::new();
-    let mut native_options = NativeOptions::new();
-    let mut source_settings = NativeOptions::new();
-    let (seeds, layout) = match stored {
-        Some(stored) => {
-            let mut seeds = seeds(source);
-            let conflicts = stored
-                .seed_kind
-                .map(|stored| seed_kind_conflicts(stored, Some(seed_kind(&seeds))))
-                .filter(|conflicts| !conflicts.is_empty());
-            if let Some(conflicts) = conflicts {
-                source.assume(
-                    F3dLossCode::FeaturePatternPayloadSeedUnconfirmed,
-                    format_args!(
-                        "the seeds are those of the operand groups, and the pattern payload {}",
-                        conflicts.join(", and ")
-                    ),
-                );
-            }
-            if let Some(option) = stored.compute_option {
-                state_compute_option(
-                    option.value,
-                    &mut seeds,
-                    [&mut native_options, &mut source_settings],
-                    source,
-                );
-            }
-            (seeds, circle(stored, &[], &mut instances, source))
-        }
-        None => (read_seeds(source)?, unread_circle(source)),
+    let Some(stored) = stored else {
+        let seeds = read_seeds(source)?;
+        let layout = unread_circle(source);
+        source.unstated(COMPUTE_OPTION);
+        return Some(pattern(
+            seeds,
+            PatternLayout::Circular(layout),
+            Vec::new(),
+            PatternOptions::default(),
+        ));
     };
-    let mut operation = pattern(
+    let mut seeds = seeds(source);
+    let conflicts = stored
+        .seed_kind
+        .map(|kind| seed_kind_conflicts(kind, Some(seed_kind(&seeds))))
+        .filter(|conflicts| !conflicts.is_empty());
+    if let Some(conflicts) = conflicts {
+        source.assume(
+            F3dLossCode::FeaturePatternPayloadSeedUnconfirmed,
+            format_args!(
+                "the seeds are those of the operand groups, and the pattern payload {}",
+                conflicts.join(", and ")
+            ),
+        );
+    }
+    let mut options = PatternOptions::default();
+    match stored.compute_option {
+        Some(option) => state_compute_option(option.value, &mut seeds, &mut options, source),
+        None => source.unstated(COMPUTE_OPTION),
+    }
+    let mut instances = Vec::new();
+    let layout = circle(stored, &[], &mut instances, source);
+    Some(pattern(
         seeds,
         PatternLayout::Circular(layout),
         instances,
-        native_options,
-    );
-    if let FeatureOperation::Pattern(pattern) = &mut operation {
-        pattern.source_settings = source_settings;
-    }
-    Some(operation)
+        options,
+    ))
 }
 
 fn unread_circle(source: &mut Source<'_>) -> CircularLayout {
@@ -307,11 +369,10 @@ fn circular_components(
         Some(stored) => circle(stored, &instances, &mut skipped, source),
         None => unread_circle(source),
     };
-    let held = |key: &u32| run.instances.iter().any(|instance| instance.key == *key);
-    let suppressed = stored.and_then(|stored| stored.suppressed.as_ref());
-    if suppressed.is_some_and(|keys| keys.value.iter().any(held)) {
-        source.unstated("a suppressed instance");
-    }
+    let suppressed = stored
+        .and_then(|stored| stored.suppressed.as_ref())
+        .map(|s| s.value.as_slice());
+    check_suppressed_in_run(Some(run), suppressed, source);
     let symmetric = stored
         .and_then(|stored| stored.symmetric.as_ref())
         .is_some_and(|symmetric| symmetric.value);
@@ -322,8 +383,9 @@ fn circular_components(
         );
     }
     let mut native_options = NativeOptions::new();
-    if let Some(option) = stored.and_then(|stored| stored.compute_option) {
-        insert_compute_option(&mut native_options, option.value);
+    match stored.and_then(|stored| stored.compute_option) {
+        Some(option) => insert_compute_option(&mut native_options, option.value),
+        None => source.unstated(COMPUTE_OPTION),
     }
     super::place::pattern(
         PatternLayout::Circular(layout),
@@ -388,7 +450,7 @@ pub(super) fn mirror(
         seeds,
         PatternLayout::Mirror(layout),
         Vec::new(),
-        NativeOptions::new(),
+        PatternOptions::default(),
     ))
 }
 
@@ -439,8 +501,8 @@ fn sense_decides(
         return true;
     }
     let count = f64::from(stored.count.get());
-    let closed =
-        (angle * count - std::f64::consts::TAU * (count - 1.0)).abs() <= EPS_FULL_TURN * count;
+    let closed = (angle * count - std::f64::consts::TAU * (count - 1.0)).abs()
+        <= FULL_CIRCLE_SPAN_TOLERANCE * count;
     let balanced = stored
         .symmetric
         .as_ref()
@@ -466,7 +528,7 @@ fn moves_with_sense(
     index.0.iter().any(|steps| {
         let between = 2.0 * step * f64::from(*steps);
         let turns = (between / std::f64::consts::TAU).round();
-        (between - std::f64::consts::TAU * turns).abs() > EPS_FULL_TURN * count
+        (between - std::f64::consts::TAU * turns).abs() > FULL_CIRCLE_SPAN_TOLERANCE * count
     })
 }
 
@@ -503,12 +565,10 @@ fn travelled(stored: &DesignCircularPatternConstruction, full: bool, key: u32) -
         return None;
     }
     let steps = i32::try_from(key.checked_sub(1)?).ok()?;
-    Some(if !symmetric {
-        steps
-    } else if steps % 2 == 0 {
-        steps / 2
+    Some(if symmetric {
+        super::pattern::alternating(steps)
     } else {
-        -(steps / 2) - 1
+        steps
     })
 }
 
@@ -520,19 +580,40 @@ fn axis_input(
     source: &mut Source<'_>,
 ) -> ConstructionInput {
     let record = stored.selection_record_index;
-    let named = stored
-        .axis_entity
-        .as_ref()
-        .and_then(|entity| source.read.axis_entity(source.scope, entity));
+    let linear = source.read.tolerances.linear.get();
+    let agree = |own: &AxisValue, line: &AxisValue| {
+        same_axis_line_within(
+            (own.origin.get(), own.direction),
+            (line.origin.get(), line.direction),
+            linear,
+        )
+    };
+    let named = stored.axis_entity.as_ref().and_then(|entity| {
+        source
+            .read
+            .axis_entity(source.scope, entity, source.component)
+    });
     let (pick, own, by_identity) = match named {
-        Some((target, own)) => {
-            let origin_axis = principal_axis(&target);
-            let by_identity = origin_axis.is_none();
-            (
-                read::named(target, record),
-                own.or(origin_axis),
-                by_identity,
-            )
+        Some(named) => {
+            let agrees = |own: &AxisValue| line.is_some_and(|line| agree(own, line));
+            let present = named.present_line();
+            let moved =
+                present.is_none_or(|own| !agrees(own)) && named.line.as_ref().is_some_and(agrees);
+            let own = if moved {
+                named.line.as_ref()
+            } else {
+                present.or(named.line.as_ref())
+            }
+            .cloned();
+            let assumed = match named.holder {
+                read::AxisHolder::Unread => Some("the component of the pattern is assumed to hold the selected entity of the axis (DR-338)"),
+                _ => moved.then_some("the component that holds the selected entity of the axis is assumed to have stood in the component of the pattern without a displacement when the pattern was made (DR-338)"),
+            };
+            if let Some(assumed) = assumed {
+                source.assume(F3dLossCode::FeaturePatternAxisComponentAssumed, assumed);
+            }
+            let by_identity = !named.own_origin;
+            (named.pick(record), own, by_identity)
         }
         None => {
             let pick = source.read.pick(source.scope, record);
@@ -548,16 +629,11 @@ fn axis_input(
             (pick, own, false)
         }
     };
-    let linear = source.read.tolerances.linear.get();
-    let along = |axis: &AxisValue| (axis.origin.get(), axis.direction);
-    let lines = own
-        .as_ref()
-        .zip(line)
-        .map(|(own, line)| (along(own), along(line)));
-    let agrees = lines.map(|(own, line)| same_axis_line_within(own, line, linear));
+    let lines = own.as_ref().zip(line);
+    let agrees = lines.map(|(own, line)| agree(own, line));
     let reversed = lines
         .filter(|_| agrees == Some(true) && relation.is_some())
-        .map(|(own, line)| own.1.as_raw().dot(*line.1.as_raw()) < 0.0);
+        .map(|(own, line)| own.direction.as_raw().dot(*line.direction.as_raw()) < 0.0);
     let picks = if agrees == Some(false) && !by_identity {
         Vec::new()
     } else {
@@ -586,22 +662,6 @@ fn axis_input(
     }
 }
 
-fn principal_axis(target: &PickTarget) -> Option<AxisValue> {
-    let PickTarget::Principal { entity, .. } = target else {
-        return None;
-    };
-    let direction = match entity {
-        PrincipalEntity::XAxis => UnitVector3::X_AXIS,
-        PrincipalEntity::YAxis => UnitVector3::Y_AXIS,
-        PrincipalEntity::ZAxis => UnitVector3::Z_AXIS,
-        _ => return None,
-    };
-    Some(AxisValue {
-        origin: FinitePoint3::ZERO,
-        direction,
-    })
-}
-
 fn face_axis(surface: &InlineSurface) -> Option<AxisValue> {
     let (origin, direction) = match surface {
         InlineSurface::Cylinder(surface) => (surface.origin(), *surface.frame().axis()),
@@ -613,7 +673,7 @@ fn face_axis(surface: &InlineSurface) -> Option<AxisValue> {
 }
 
 fn full_turn(stored: &DesignCircularPatternConstruction) -> bool {
-    (stored.angle.abs().get() - std::f64::consts::TAU).abs() <= EPS_FULL_TURN
+    (stored.angle.abs().get() - std::f64::consts::TAU).abs() <= FULL_CIRCLE_SPAN_TOLERANCE
 }
 
 fn against_travel(stored: &DesignCircularPatternConstruction) -> bool {
@@ -628,7 +688,7 @@ fn against_travel(stored: &DesignCircularPatternConstruction) -> bool {
 fn keyed_step(stored: &DesignCircularPatternConstruction, key: u32) -> Option<InstanceIndex> {
     let step = travelled(stored, full_turn(stored), key)?;
     Some(InstanceIndex(vec![if against_travel(stored) {
-        -step
+        step.checked_neg()?
     } else {
         step
     }]))
@@ -685,23 +745,15 @@ fn circle(
             None
         }
     };
-    if let Some(suppressed) = &stored.suppressed {
-        for key in &suppressed.value {
-            match keyed_step(stored, *key) {
-                Some(index) => instances.push(InstanceOverride {
-                    index,
-                    change: InstanceChange::Skipped,
-                }),
-                None => source.unstated("a suppressed instance"),
-            }
-        }
-        if symmetric == Some(true) && !instances.is_empty() {
-            source.assume(
-                F3dLossCode::FeatureCircularPatternControlsAssumed,
-                "the keys of the suppressed instances are assumed to alternate between the two sides of the seed (DR-925)",
-            );
-        }
-    }
+    let assumption = (symmetric == Some(true)).then_some(
+        "the keys of the suppressed instances are assumed to alternate between the two sides of the seed (DR-925)",
+    );
+    *instances = apply_suppressed(
+        stored.suppressed.as_ref().map(|s| s.value.as_slice()),
+        |key| keyed_step(stored, key),
+        assumption,
+        source,
+    );
     let sense = |direction: UnitVector3| {
         if reversed {
             direction.negated()
@@ -888,13 +940,7 @@ fn seed_scope<'a>(identity: u32, source: &Source<'a>) -> Option<&'a DesignParame
     let seed = source.read.scope(source.scope, identity)?;
     let holder = crate::record_ids::neutral_feature_id(source.scope);
     let feature = crate::record_ids::neutral_feature_id(seed);
-    (feature != holder
-        && source
-            .read
-            .order
-            .as_ref()
-            .is_none_or(|order| order.precedes(&feature, &holder)))
-    .then_some(seed)
+    (feature != holder && source.read.precedes_if_ordered(&feature, &holder)).then_some(seed)
 }
 
 /// The frame that the plane selection of the mirror stores, in the component of
@@ -960,7 +1006,7 @@ fn picked_path(path: &PathRef, read: &read::Read<'_>) -> Option<PickedPath> {
             PlanarCurve::Line { start, end } => (end.u - start.u).hypot(end.v - start.v),
             PlanarCurve::Arc {
                 radius, start, end, ..
-            } => radius.get() * (end.get() - start.get()).rem_euclid(std::f64::consts::TAU),
+            } => radius.get() * f64::rem_euclid(end.get() - start.get(), std::f64::consts::TAU),
             _ => return None,
         };
         ends.extend(curve.ends()?.map(|end| [end.u, end.v]));
@@ -1045,7 +1091,7 @@ fn plane_placement(group: &DesignConstructionOperandGroup) -> Option<Transform> 
     }
 }
 
-fn placed(plane: PlaneValue, placement: Option<Transform>) -> Option<PlaneValue> {
+pub(super) fn placed(plane: PlaneValue, placement: Option<Transform>) -> Option<PlaneValue> {
     let Some(placement) = placement.filter(|placement| *placement != Transform::identity()) else {
         return Some(plane);
     };
@@ -1061,7 +1107,7 @@ fn solved_plane(plane: DesignPlane) -> PlaneValue {
     PlaneValue {
         origin: plane.origin(),
         normal,
-        x_axis: cadmpeg_ir::units::reference::ReferenceRule::F3D_SOLVED_PLANE.direction(normal),
+        x_axis: cadmpeg_ir::scalar::reference::ReferenceRule::F3D_SOLVED_PLANE.direction(normal),
     }
 }
 
@@ -1104,7 +1150,9 @@ pub(super) fn path(
     let start_fraction = stored
         .and_then(|stored| stored.start_fraction.as_ref())
         .map(|fraction| fraction.value);
-    let displaced = start_fraction.map_or(total.is_some(), |fraction| fraction != FiniteReal::ZERO);
+    let alone = quantity == Some(1);
+    let displaced =
+        !alone && start_fraction.map_or(total.is_some(), |fraction| fraction != FiniteReal::ZERO);
     let step = stored
         .filter(|_| start_fraction.is_some() && displaced)
         .and_then(|stored| stored.first_distance.as_ref())
@@ -1172,6 +1220,13 @@ pub(super) fn path(
         native_options.insert(
             cadmpeg_ir::codec_name!("f3d:path_flipped"),
             NativeOption::Bool(Dimension::Literal(flipped)),
+        );
+    }
+    if let Some(fraction) = start_fraction.filter(|fraction| alone && *fraction != FiniteReal::ZERO)
+    {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:path_start_fraction"),
+            NativeOption::Real(Dimension::Literal(fraction)),
         );
     }
     let sides = if symmetric == Some(true) {
@@ -1272,10 +1327,7 @@ pub(super) fn path(
     let identities = seeds
         .members()
         .iter()
-        .map(|member| {
-            let operand = source.read.entity(source.scope, member.value)?;
-            i64::try_from(operand.compact_identity()?).ok()
-        })
+        .map(|member| compact_seed_identity(member.value, source))
         .collect::<Option<Vec<_>>>()
         .filter(|_| seeds.role() == DesignOperandRole::BODIES_A);
     let mut seeds = match identities {
@@ -1303,19 +1355,10 @@ pub(super) fn path(
         }
         None => group_seeds(Some(seeds), source),
     };
-    let mut source_settings = NativeOptions::new();
+    let mut options = [native_options, NativeOptions::new()];
     match stored.and_then(|stored| stored.compute_option.as_ref()) {
-        Some(option) => state_compute_option(
-            option.value,
-            &mut seeds,
-            [&mut native_options, &mut source_settings],
-            source,
-        ),
-        None => source.unstated("the Compute option"),
+        Some(option) => state_compute_option(option.value, &mut seeds, &mut options, source),
+        None => source.unstated(COMPUTE_OPTION),
     }
-    let mut operation = pattern(seeds, layout, Vec::new(), native_options);
-    if let FeatureOperation::Pattern(pattern) = &mut operation {
-        pattern.source_settings = source_settings;
-    }
-    Some(operation)
+    Some(pattern(seeds, layout, Vec::new(), options))
 }

@@ -6,7 +6,10 @@
 //! expected side writes each scalar through the same writer, so equal scalars
 //! have equal text.
 
-use super::{canon, replay, NativeConvertError, NativeRecord, MAX_NATIVE_NESTING_DEPTH};
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use super::{canon, NativeConvertError, NativeRecord};
+use crate::json_text::{replay, MAX_NATIVE_NESTING_DEPTH};
 use cadmpeg_core::decode::{DecodeContext, DepthGuard};
 use serde::{ser, Serialize};
 use std::collections::BTreeSet;
@@ -76,7 +79,7 @@ fn matches_erased(
         Matcher {
             ctx,
             actual: Some(&actual),
-            remaining: MAX_NATIVE_NESTING_DEPTH + 1,
+            remaining: const { MAX_NATIVE_NESTING_DEPTH + 1 },
         },
         write,
     )
@@ -93,7 +96,7 @@ impl<'a, 'arena> Matcher<'a, 'arena> {
     fn container(self) -> Result<DepthGuard<'a>, Error> {
         if self.remaining == 0 {
             return Err(<Error as ser::Error>::custom(
-                super::nests_too_deep_message(),
+                crate::json_text::nests_too_deep_message(),
             ));
         }
         Ok(self.ctx.enter_nested(OPERATION)?)
@@ -101,15 +104,14 @@ impl<'a, 'arena> Matcher<'a, 'arena> {
     fn child(self, actual: Option<&'a str>) -> Result<Self, Error> {
         Ok(Self {
             actual,
-            remaining: self
-                .remaining
-                .checked_sub(1)
-                .ok_or_else(|| <Error as ser::Error>::custom(super::nests_too_deep_message()))?,
+            remaining: self.remaining.checked_sub(1).ok_or_else(|| {
+                <Error as ser::Error>::custom(crate::json_text::nests_too_deep_message())
+            })?,
             ..self
         })
     }
     fn scalar(self, value: impl Serialize) -> Result<bool, Error> {
-        let expected = canon::to_text(self.ctx, MAX_NATIVE_NESTING_DEPTH + 1, &value)?;
+        let expected = canon::to_text(self.ctx, const { MAX_NATIVE_NESTING_DEPTH + 1 }, &value)?;
         Ok(self.actual == Some(expected.as_str()))
     }
     fn sequence(
@@ -143,7 +145,7 @@ impl<'a, 'arena> Matcher<'a, 'arena> {
             matched: parent_matches && members.is_some(),
             members,
             seen: BTreeSet::new(),
-            key: None,
+            key: canon::PendingKey::default(),
             raw: false,
             _nested: nested,
             _outer: outer,
@@ -198,11 +200,7 @@ impl<'a, 'arena> ser::Serializer for Matcher<'a, 'arena> {
         Ok(renders(self.actual, value))
     }
     fn serialize_bytes(self, value: &[u8]) -> Result<bool, Error> {
-        let mut sequence = self.sequence(None, true)?;
-        for byte in value {
-            ser::SerializeSeq::serialize_element(&mut sequence, byte)?;
-        }
-        ser::SerializeSeq::end(sequence)
+        canon::serialize_bytes_as_seq(self, value)
     }
     fn serialize_none(self) -> Result<bool, Error> {
         self.serialize_unit()
@@ -339,7 +337,7 @@ struct Object<'a, 'arena> {
     matcher: Matcher<'a, 'arena>,
     members: Option<replay::MemberTexts<'a>>,
     seen: BTreeSet<String>,
-    key: Option<String>,
+    key: canon::PendingKey,
     matched: bool,
     raw: bool,
     _nested: DepthGuard<'a>,
@@ -378,9 +376,7 @@ impl Object<'_, '_> {
         Ok(())
     }
     fn finish(self) -> Result<bool, Error> {
-        if self.key.is_some() {
-            return Err(<Error as ser::Error>::custom("native map key has no value"));
-        }
+        self.key.finish()?;
         Ok(self.matched
             && if self.raw {
                 self.seen.len() == 1
@@ -393,19 +389,10 @@ impl ser::SerializeMap for Object<'_, '_> {
     type Ok = bool;
     type Error = Error;
     fn serialize_key<T: Serialize + ?Sized>(&mut self, key: &T) -> Result<(), Error> {
-        if self.key.is_some() {
-            return Err(<Error as ser::Error>::custom("native map key has no value"));
-        }
-        self.key = Some(key.serialize(canon::CanonKey {
-            ctx: self.matcher.ctx,
-        })?);
-        Ok(())
+        self.key.push(self.matcher.ctx, key)
     }
     fn serialize_value<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
-        let key = self
-            .key
-            .take()
-            .ok_or_else(|| <Error as ser::Error>::custom("native map value has no key"))?;
+        let key = self.key.take()?;
         self.field(key, value)
     }
     fn end(self) -> Result<bool, Error> {

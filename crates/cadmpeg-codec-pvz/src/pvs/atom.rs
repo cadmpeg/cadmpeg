@@ -1,42 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ULEB128 values (§2.2), string atoms (§2.3), and the string pool (§3.5).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::rc::Rc;
 
 use cadmpeg_core::decode::{index_from_u64, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-const ULEB_GROUP_BITS: u32 = 7;
-/// Bit 7 of a ULEB128 byte: another byte follows.
-const ULEB_CONTINUE: u8 = 0x80;
-const ULEB_VALUE_BITS: u32 = 64;
 const MIN_POOL_ENTRY_LEN: usize = 1;
 
 pub(super) fn uleb128(view: &mut View<'_>) -> Result<u64, CodecError> {
-    let start = view.position();
-    let mut value = 0_u64;
-    let mut shift = 0_u32;
-    loop {
-        let byte = view.req_u8()?;
-        let group = u64::from(byte & !ULEB_CONTINUE);
-        let shifted = group
-            .checked_shl(shift)
-            .filter(|shifted| shift < ULEB_VALUE_BITS && shifted.checked_shr(shift) == Some(group));
-        let Some(shifted) = shifted else {
-            return Err(CodecError::malformed(format_args!(
-                "ULEB128 value at offset {start} exceeds 64 bits"
-            )));
-        };
-        value |= shifted;
-        if byte & ULEB_CONTINUE == 0 {
-            return Ok(value);
-        }
-        shift = shift.checked_add(ULEB_GROUP_BITS).ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "ULEB128 value at offset {start} exceeds 64 bits"
-            ))
-        })?;
-    }
+    view.req_uleb128().map_err(CodecError::from)
 }
 
 pub(super) fn uleb_index(view: &mut View<'_>) -> Result<usize, CodecError> {

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A face pick whose recipe binds the face and a face of a copied body.
 
-use super::deleted_group::{bind_member, bind_operation, operation_scope};
+use super::deleted_group::{bind_member, bind_operation, named_by_references, operation_scope};
 use super::prior_feature::without_face;
 use crate::loss::F3dLossCode;
 use crate::test_support::history::{
-    face_name_tag, standard_prefix_operand, two_tetrahedra_topology,
+    face_name_tag, standard_prefix_operand, tetrahedron_topology, two_tetrahedra_topology,
 };
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalPlane,
@@ -253,4 +253,30 @@ fn a_member_stays_open_where_no_selection_of_its_group_has_its_face() {
     };
     assert_eq!(bind(&[106], true), (vec![], vec![]));
     assert_eq!(bind(&[106, 107], false), (vec![100], vec![every_name()]));
+}
+
+#[test]
+fn a_member_takes_the_face_of_an_earlier_feature_that_the_motion_shows() {
+    let [x, z] = [(1.0, 0.0), (0.0, 1.0)].map(|(x, z)| Vector3::new(x, 0.0, z));
+    let prior_feature = F3dLossCode::FeatureFaceRecipePriorFeatureAssumed.kind();
+    // The recipe names face 100. The operation has a second member and states a
+    // motion of 2; the face rises by the first height.
+    for (scope, moves) in sized_scopes().iter().zip([true, true, false]) {
+        let bind = |heights: [f64; 2]| {
+            let (operand, topology) = named_by_references(tetrahedron_topology(), [-5; 4]);
+            let state = |base, [own, other]: [f64; 2]| {
+                with_planes(topology.clone(), base, &[(100, z, own), (101, x, other)])
+            };
+            let states = (state(300, [0.0, 0.0]), state(400, heights));
+            bind_member(scope, &[21, 22], operand, states, &[100, 101])
+        };
+        let kind = scope.kind();
+        let shown = if moves {
+            (vec![100], vec![prior_feature.clone()])
+        } else {
+            (vec![], vec![])
+        };
+        assert_eq!(bind([2.0, 0.0]), shown, "{kind:?}");
+        assert_eq!(bind([3.0, 0.0]), (vec![], vec![]), "{kind:?}");
+    }
 }

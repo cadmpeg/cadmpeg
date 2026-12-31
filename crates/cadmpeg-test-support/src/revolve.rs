@@ -12,17 +12,7 @@ const HALF_TURNS_REACHED: i32 = 3;
 /// `point` turned right-handed about `axis` by `radians`.
 #[must_use]
 pub fn turned(point: Point3, axis: &AxisValue, radians: f64) -> Point3 {
-    let direction = *axis.direction.as_raw();
-    let origin = axis.origin.get();
-    let offset = point.vector_from(origin);
-    let along = direction.dot(offset);
-    let across = direction.cross(offset);
-    let (sine, cosine) = radians.sin_cos();
-    Point3::new(
-        origin.x + offset.x * cosine + across.x * sine + direction.x * along * (1.0 - cosine),
-        origin.y + offset.y * cosine + across.y * sine + direction.y * along * (1.0 - cosine),
-        origin.z + offset.z * cosine + across.z * sine + direction.z * along * (1.0 - cosine),
-    )
+    cadmpeg_ir::transform::Turn::new(axis.direction, radians).point(axis.origin.get(), point)
 }
 
 /// The lowest and highest coordinates of `points` over the angular `travel`,
@@ -75,7 +65,7 @@ mod tests {
 
     use cadmpeg_ir::design::construction::AxisValue;
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
     use super::{swept_box, turned};
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face source groups, carriers, and reference headers.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::extrude_selections::parse_extrude_identity_member;
 use super::sketch_profiles::parse_sketch_profile;
@@ -16,6 +17,7 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::entity_header::DesignEntityHeader;
@@ -88,8 +90,9 @@ pub(crate) fn decode_face_source_groups(
                 record_index: paired_record_index,
                 byte_offset: paired_byte_offset,
                 class_tag: paired_class_tag,
-            }) = reference_headers
-                .get(carrier_ordinal + 1)
+            }) = carrier_ordinal
+                .checked_add(1_usize)
+                .and_then(|next| reference_headers.get(next))
                 .and_then(Option::as_ref)
             else {
                 continue;
@@ -303,26 +306,21 @@ pub(crate) fn face_source_record_is_registered(
     let Some(segment) = cadmpeg_f3d_native::ids::design_segment(source_id) else {
         return false;
     };
-    let mut matches = types.iter().filter(|row| {
-        cadmpeg_f3d_native::ids::design_segment(row.id()) == Some(segment)
-            && role.matches(row)
-            && row
-                .entities
-                .values()
-                .any(|entity| *entity == u64::from(record_index))
-    });
-    let Some(row) = matches.next() else {
+    let rows = || {
+        types
+            .iter()
+            .filter(|row| cadmpeg_f3d_native::ids::design_segment(row.id()) == Some(segment))
+            .map(|row| &**row)
+            .enumerate()
+    };
+    let Some((_, row)) = crate::metastream::sole_row(
+        rows().filter(|(_, row)| role.matches(row)),
+        u64::from(record_index),
+    ) else {
         return false;
     };
-    if matches.next().is_some() {
-        return false;
-    }
-    let ordinal = types
-        .iter()
-        .filter(|other| {
-            cadmpeg_f3d_native::ids::design_segment(other.id()) == Some(segment)
-                && other.byte_offset < row.byte_offset
-        })
+    let ordinal = rows()
+        .filter(|(_, other)| other.byte_offset < row.byte_offset)
         .count();
     cadmpeg_f3d_native::records::references::tagged_row(class_tag) == Some(ordinal)
 }
@@ -440,7 +438,12 @@ pub(super) fn parse_face_source_carrier_prefix(
         "F3D sheet-metal source-region references",
     )?;
     for (ordinal, slot) in references.iter_mut().enumerate() {
-        let offset = start + layout.source_reference_offset + ordinal * region_reference::LEN;
+        let Some(offset) = start
+            .checked_add(layout.source_reference_offset)
+            .and_then(|base| base.checked_add(ordinal.checked_mul(region_reference::LEN)?))
+        else {
+            return Ok(None);
+        };
         let Some(record) = marked_face_source_reference(bytes, offset) else {
             return Ok(None);
         };
@@ -472,18 +475,12 @@ pub(super) fn indexed_operand_recipes(
     indexed
 }
 
-pub(super) fn indexed_operand_headers(
-    headers: &[DesignRecordHeader],
-) -> HashMap<(&str, u32), &DesignRecordHeader> {
-    let mut indexed = HashMap::new();
-    for header in headers {
-        let Some(stream) = native_stream(&header.id) else {
-            continue;
-        };
-        let key = (stream, header.record_index);
-        indexed.insert(key, header);
-    }
-    indexed
+/// The last header for each stream and record index. An id [`native_stream`]
+/// cannot read is absent.
+pub(crate) type OperandHeaderIndex<'a> = FastMap<(&'a str, u32), &'a DesignRecordHeader>;
+
+pub(crate) fn indexed_operand_headers(headers: &[DesignRecordHeader]) -> OperandHeaderIndex<'_> {
+    crate::design::index_by_stream_record(headers, |header| (&header.id, header.record_index))
 }
 
 pub(super) fn referenced_operand_faces(

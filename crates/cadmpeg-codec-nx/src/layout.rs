@@ -28,9 +28,9 @@ pub(crate) mod splmsstr_header {
     pub(crate) const MAGIC_VALUE: [u8; 8] = *b"SPLMSSTR";
     /// Offset of `version_tag` (`u8`). Spec §2.
     pub(crate) const VERSION_TAG: usize = 8;
-    /// Offset of `file_tag` (`u24`, little-endian). Spec §2.
-    pub(crate) const FILE_TAG: usize = 9;
-    /// Offset of `footer_offset` (`u48`). Spec §2.
+    /// Offset of `part_offset` (`u64`, little-endian). Spec §2.
+    pub(crate) const PART_OFFSET: usize = 9;
+    /// Offset of `footer_offset` (`u64`, little-endian). Spec §2.
     pub(crate) const FOOTER_OFFSET: usize = 17;
     /// Offset of `header_marker` (`bytes[6]`). Spec §2.
     pub(crate) const HEADER_MARKER: usize = 25;
@@ -250,7 +250,7 @@ pub(crate) mod fastload_structure_envelope {
 /// Spec §9.1. Record length 25 B.
 ///
 /// ```text
-/// Fixed prefix only. `count - 1` occurrences of `e0 + handle:u32 BE` follow at +25, then a closing byte equal to `count`. Note the mixed lane: `n` is big-endian while the four ID slots are little-endian.
+/// Fixed prefix only. `count - 1` occurrences of `e0 + handle:u32 BE` follow at +25, then a closing byte equal to `count`. `count` is the one-byte form of an object-id token; its two-byte form at +24 moves the handles by one byte and stands again behind them. Note the mixed lane: `n` is big-endian while the four ID slots are little-endian.
 /// ```
 pub(crate) mod extrefstream_handle_set_record {
     /// Record length in bytes. Spec §9.1.

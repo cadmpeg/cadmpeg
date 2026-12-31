@@ -2,6 +2,8 @@
 //! Decode source attribute chains into typed attribute values, colors, names,
 //! and transforms.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::ids::{brep_id, IdFormat};
 use crate::sab::{AttributeBase, Record, Token};
 use crate::units::LEN_TO_MM;
@@ -47,7 +49,11 @@ pub(crate) fn attribute_chain<'r>(
         if let Some(slot) = inline.get_mut(given) {
             *slot = current;
         }
-        given += 1;
+        if given < INLINE {
+            if let Some(next) = given.checked_add(1) {
+                given = next;
+            }
+        }
         let record = lookup(current)?;
         next = attribute_next(record);
         Some((current, record))
@@ -87,12 +93,12 @@ pub(super) fn host_or_parent<T>(
 pub fn attribute_key(attribute: &SourceAttribute) -> &str {
     let s = attribute.id.as_str();
     let bytes = s.as_bytes();
-    let mut i = bytes.len();
-    while i > 0 {
-        i -= 1;
-        if bytes[i] == b'#' {
-            return &s[i + 1..];
+    let mut i: usize = bytes.len();
+    while let Some(prev) = i.checked_sub(1) {
+        if bytes[prev] == b'#' {
+            return &s[i..];
         }
+        i = prev;
     }
     s
 }
@@ -116,10 +122,32 @@ pub(super) fn scoped_source_attribute(
     record: &Record,
     id: AttributeId,
     target: AttributeTarget,
+    reference: impl FnMut(i64) -> String,
+) -> Result<SourceAttribute, cadmpeg_core::CodecError> {
+    scoped_source_attribute_tokens(record, record.chunks(), id, target, reference)
+}
+
+/// Like [`scoped_source_attribute`], but retains `Token::Ident` / `SubIdent`
+/// tokens from `record.tokens` (for records whose text form carries unprefixed
+/// counted strings that lex as `(integer length, identifier)` pairs).
+pub(super) fn scoped_source_attribute_all_tokens(
+    record: &Record,
+    id: AttributeId,
+    target: AttributeTarget,
+    reference: impl FnMut(i64) -> String,
+) -> Result<SourceAttribute, cadmpeg_core::CodecError> {
+    scoped_source_attribute_tokens(record, record.tokens.iter(), id, target, reference)
+}
+
+fn scoped_source_attribute_tokens<'a>(
+    record: &Record,
+    tokens: impl Iterator<Item = &'a Token>,
+    id: AttributeId,
+    target: AttributeTarget,
     mut reference: impl FnMut(i64) -> String,
 ) -> Result<SourceAttribute, cadmpeg_core::CodecError> {
     let mut values = Vec::with_capacity(record.tokens.len());
-    for token in record.chunks() {
+    for token in tokens {
         let value = attribute_value(token, &mut reference).ok_or_else(|| {
             cadmpeg_core::CodecError::malformed(format_args!(
                 "attribute record {} ({}) holds a non-finite number",

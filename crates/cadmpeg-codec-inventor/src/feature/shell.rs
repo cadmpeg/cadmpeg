@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shell direction assumptions and unread extensions.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::operation::Operation;
 use crate::loss::InventorLossCode;
@@ -8,21 +9,26 @@ use cadmpeg_ir::report::loss::LossNote;
 pub(crate) fn direction_losses<'a>(
     operations: impl IntoIterator<Item = &'a Operation>,
 ) -> Vec<LossNote> {
-    let (mut one_sided, mut both_sides) = (0usize, 0usize);
+    let mut one_sided = Some(0_usize);
+    let mut both_sides = Some(0_usize);
     for operation in operations {
         if let Operation::Shell { direction, .. } = operation {
             match direction {
-                Some(0 | 1) => one_sided += 1,
-                Some(2) => both_sides += 1,
+                Some(0 | 1) => one_sided = one_sided.and_then(|count| count.checked_add(1)),
+                Some(2) => both_sides = both_sides.and_then(|count| count.checked_add(1)),
                 _ => {}
             }
         }
     }
-    if one_sided + both_sides == 0 {
+    if one_sided == Some(0) && both_sides == Some(0) {
         return Vec::new();
     }
+    let format_count =
+        |count: Option<usize>| count.map_or_else(|| "overflowing".to_owned(), |n| n.to_string());
     vec![InventorLossCode::FeatureShellDirectionAssumed.note(format!(
-        "Read {one_sided} one-sided Inventor shell direction(s) with value 0 as inside and value 1 as outside, and {both_sides} both-sides direction(s) with value 2 as a total wall thickness that each side shares in equal halves; saved outside and both-direction shells have not established either reading."
+        "Read {} one-sided Inventor shell direction(s) with value 0 as inside and value 1 as outside, and {} both-sides direction(s) with value 2 as a total wall thickness that each side shares in equal halves; saved outside and both-direction shells have not established either reading.",
+        format_count(one_sided),
+        format_count(both_sides),
     ))]
 }
 

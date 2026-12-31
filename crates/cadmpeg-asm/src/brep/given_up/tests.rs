@@ -5,9 +5,7 @@ use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts};
 
 use super::super::tests::CONE_WITH_POINT_APEX_SAT;
-use super::super::{
-    decode_with_header, inspect_with_header, inspect_with_source, AsmBrep, DecodePurpose,
-};
+use super::super::{decode_with_header, AsmBrep, DecodeOptions, DecodePurpose, SubtypeSource};
 use crate::ids::IdFormat;
 
 const FORMAT: IdFormat = crate::asm_format!("f3d");
@@ -64,7 +62,17 @@ fn inspect(source: &str) -> AsmBrep {
         let parsed = crate::sat::parse(ctx, bytes).expect("synthetic SAT stream");
         let header = parsed.header.as_kernel_header();
         ctx.scratch(bytes.len(), |scratch| {
-            inspect_with_header(scratch, &parsed.records, Some(&header), "stream", FORMAT)
+            crate::brep::inspect(
+                scratch,
+                &parsed.records,
+                DecodeOptions {
+                    header: Some(&header),
+                    source_bytes: None,
+                    subtypes: SubtypeSource::Auto,
+                    stream: "stream",
+                    format: FORMAT,
+                },
+            )
         })
         .expect("synthetic cone decodes")
         .expect("the graph fits the retained allowance")
@@ -195,13 +203,16 @@ fn a_state_inspection_keeps_undecoded_bytes_and_their_carrier_location() {
         let parsed = crate::sat::parse(ctx, bytes).expect("cone with an undecoded vertex");
         let header = parsed.header.as_kernel_header();
         ctx.scratch(bytes.len(), |scratch| {
-            inspect_with_source(
+            crate::brep::inspect(
                 scratch,
                 &parsed.records,
-                bytes,
-                Some(&header),
-                "carrier",
-                FORMAT,
+                DecodeOptions {
+                    header: Some(&header),
+                    source_bytes: Some(bytes),
+                    subtypes: SubtypeSource::Auto,
+                    stream: "carrier",
+                    format: FORMAT,
+                },
             )
         })
         .expect("state decodes")
@@ -418,4 +429,100 @@ fn a_history_decode_gives_up_no_record() {
         "face $-1 -1 $-1 $-1 $6 $2 $-1 $99 forward single #",
     );
     assert!(decode(&source, DecodePurpose::History).withheld.is_empty());
+}
+
+fn child_indices_of_face(source: &str, face_index: i64) -> Vec<i64> {
+    let bytes = source.as_bytes();
+    crate::test_support::with_service_context(bytes, |ctx| {
+        let parsed = crate::sat::parse(ctx, bytes).expect("synthetic SAT stream");
+        let view = super::super::dense::RecordTableView::new(None, &parsed.records)
+            .expect("record table view");
+        let reach = super::super::dense::ReachableBits::new(&view, false);
+        let graph = super::super::entity::TableGraph {
+            records: &parsed.records,
+            view: &view,
+            reach: &reach,
+        };
+        let face_pos = view.pos_of(face_index).expect("face record");
+        super::face_children(&graph, face_index, &parsed.records[face_pos])
+            .into_iter()
+            .map(|(index, _)| index)
+            .collect()
+    })
+    .expect("service decode context")
+}
+
+#[test]
+fn walk_single_face_agrees_with_face_children_on_mismatched_loop_owner() {
+    // Point loop 9's owner face (slot 5) to face 4 instead of face 3.
+    let source = edited(
+        "loop $-1 -1 $-1 $-1 $12 $3 #",
+        "loop $-1 -1 $-1 $-1 $12 $4 #",
+    );
+    let brep = decode(&source, DecodePurpose::Model);
+    assert!(
+        !brep
+            .loops
+            .iter()
+            .any(|lp| lp.id.as_str() == "f3d:brep:entity#9"),
+        "loop 9 claims owner face 4 (not face 3) and must not be walked from face 3: {:?}",
+        brep.loops
+    );
+    let children = child_indices_of_face(&source, 3);
+    assert!(
+        !children.contains(&9),
+        "face_children must also exclude mismatched loop 9: {children:?}"
+    );
+    assert!(
+        brep.withheld.iter().all(|record| !record
+            .dropped
+            .iter()
+            .any(|id| id.as_str() == "f3d:brep:entity#9")),
+        "mismatched loop 9 must not be dropped by face 3: {:?}",
+        brep.withheld
+    );
+}
+
+#[test]
+fn mismatched_coedge_owner_is_withheld_and_excluded_from_face_children() {
+    let coedge = "coedge $-1 -1 $-1 $12 $12 $-1 $14 forward $99 0 $-1 #";
+    let source = edited(
+        "coedge $-1 -1 $-1 $12 $12 $-1 $14 forward $9 0 $-1 #",
+        coedge,
+    );
+    let children = child_indices_of_face(&source, 3);
+    assert!(
+        children.contains(&9) && !children.contains(&12),
+        "face_children must include loop 9 and stop before mismatched coedge 12: {children:?}"
+    );
+    let brep = decode(&source, DecodePurpose::Model);
+    assert!(
+        !brep
+            .coedges
+            .iter()
+            .any(|ce| ce.id.as_str() == "f3d:brep:entity#12"),
+        "mismatched coedge 12 must not be emitted: {:?}",
+        brep.coedges
+    );
+    assert!(
+        brep.withheld.iter().any(|r| r.kind == "coedge"
+            && r.dropped
+                .iter()
+                .any(|id| id.as_str() == "f3d:brep:entity#12")),
+        "mismatched coedge 12 must be withheld: {:?}",
+        brep.withheld
+    );
+    assert!(
+        brep.withheld.iter().any(|r| r.kind == "loop"
+            && r.dropped
+                .iter()
+                .any(|id| id.as_str() == "f3d:brep:entity#9")),
+        "emptied loop 9 must be withheld: {:?}",
+        brep.withheld
+    );
+    assert!(
+        !brep.stats.unread_record_kinds.contains_key("coedge"),
+        "withheld mismatched coedge must not be double-counted as unread: {:?}",
+        brep.stats.unread_record_kinds
+    );
 }

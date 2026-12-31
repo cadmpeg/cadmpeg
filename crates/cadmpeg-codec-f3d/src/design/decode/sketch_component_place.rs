@@ -2,8 +2,10 @@
 //! The placement in the root component that a sketch container stores for the
 //! component of its Sketch
 //! ([spec, Records of a Sketch item](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#records-of-a-sketch-item)).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::Utf16Controls;
 
 use super::sketch::{parse_genesis_entity_header, parse_settled_entity_header};
 use crate::layout::sketch_item_container_placed_words as words;
@@ -58,14 +60,14 @@ fn placement_after_runs(
     }
     let byte = |field: usize| record.get(at.checked_add(field)?).copied();
     if byte(words::ZERO_BYTE)? != words::ZERO_BYTE_VALUE
-        || View::u32_le_at(record, at + words::WORD)? > 1
+        || View::u32_le_at(record, at.checked_add(words::WORD)?)? > 1
         || byte(words::FLAG)? > 1
         || byte(words::IDENTITY_MARKER)? != words::IDENTITY_MARKER_VALUE
     {
         return None;
     }
-    let rows = matrix_rows_at(record, at + words::COMPONENT_PLACEMENT)?;
-    let mut at = at + words::X_COUNT;
+    let rows = matrix_rows_at(record, at.checked_add(words::COMPONENT_PLACEMENT)?)?;
+    let mut at = at.checked_add(words::X_COUNT)?;
     take_run(record, &mut at)?;
     take_reference(record, &mut at)?;
     take_one(record, &mut at)?;
@@ -80,7 +82,8 @@ fn closes(tail: &[u8]) -> bool {
     let Some((0, rest)) = tail.split_first() else {
         return false;
     };
-    let end = lp_utf16_bounded_view(rest, 0, GUID_UNITS..=GUID_UNITS).map_or(0, |(_, end)| end);
+    let end = lp_utf16_bounded_view(rest, 0, GUID_UNITS..=GUID_UNITS, Utf16Controls::Allow)
+        .map_or(0, |(_, end)| end);
     rest.get(end..) == Some(&[0, 1, 1][..])
 }
 
@@ -88,13 +91,13 @@ fn take_one(record: &[u8], at: &mut usize) -> Option<()> {
     if record.get(*at) != Some(&1) {
         return None;
     }
-    *at += 1;
+    *at = at.checked_add(1)?;
     Some(())
 }
 
 fn take_run(record: &[u8], at: &mut usize) -> Option<()> {
     let count = View::u32_le_at(record, *at)?;
-    *at += size_of::<u32>();
+    *at = at.checked_add(size_of::<u32>())?;
     for _ in 0..count {
         take_local(record, at)?;
     }

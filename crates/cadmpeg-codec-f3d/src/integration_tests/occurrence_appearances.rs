@@ -4,7 +4,8 @@
 //! The design places module `200` twice, at `401` and `404`, and the module
 //! places component `300`, which holds the body, twice, at `402` and `403`.
 
-use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget};
+use cadmpeg_ir::appearance::AppearanceTarget;
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_test_support::EditableDecodeResult;
 

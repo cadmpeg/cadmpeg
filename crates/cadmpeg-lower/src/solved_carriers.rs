@@ -19,7 +19,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::interpolate;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 /// `ir` with a fitted spline for each surface of a face and each curve of an
 /// edge that has a construction and no solved form, or only a polyline of its

@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod missing_readings;
+
 mod construction_curves;
 mod construction_offsets;
+mod damaged_documents;
+mod fuzz_seeds;
+mod lofted_surfaces;
 mod open_protrusions;
 mod part_copies;
+mod reference_plane_parents;
 mod reference_planes;
 mod standalone_profiles;
 
@@ -1359,3 +1365,5 @@ fn sole_roleless_body_targets_all_while_multibody_roleless_stays_construction() 
             && loss.message.contains("treated as a construction body")
     }));
 }
+
+mod pattern_tables;

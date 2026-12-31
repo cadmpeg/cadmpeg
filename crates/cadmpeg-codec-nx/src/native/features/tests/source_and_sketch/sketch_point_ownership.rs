@@ -30,7 +30,7 @@ fn sketch_point_groups_follow_first_witness_order_over_many_names() {
             operation_label: label.into(),
             named_record: "record".into(),
             name,
-            coordinates: cadmpeg_ir::units::FiniteVector::new(coordinates).expect("finite point"),
+            coordinates: cadmpeg_ir::scalar::FiniteVector::new(coordinates).expect("finite point"),
             scalar_fields: ["scalar-a".into(), "scalar-b".into()],
         };
     let mut points = (0..4096)
@@ -38,7 +38,7 @@ fn sketch_point_groups_follow_first_witness_order_over_many_names() {
         .collect::<Vec<_>>();
     points.push(point(4096, "sketch", "Point7".into(), [1.0, 2.0]));
     points.push(point(4097, "sketch", "Point9".into(), [1.0, -0.0]));
-    points[9].coordinates = cadmpeg_ir::units::FiniteVector::new([1.0, 0.0]).expect("finite");
+    points[9].coordinates = cadmpeg_ir::scalar::FiniteVector::new([1.0, 0.0]).expect("finite");
     points.push(point(4098, "other", "Point7".into(), [3.0, 4.0]));
 
     let groups = sketch_point_groups(&points);
@@ -231,10 +231,8 @@ fn sketch_preceding_named_point_uses_require_a_complete_unique_consecutive_lane(
             "nx:om-data-blocks-2:block#11",
         ],
     );
-    let uses = {
-        feature_sketch_preceding_named_point_uses(&references, std::slice::from_ref(&preceding))
-    }
-    .unwrap();
+    let uses =
+        feature_sketch_preceding_named_point_uses(&references, std::slice::from_ref(&preceding));
     assert_eq!(uses.len(), 1);
     assert_eq!(uses[0].first_sketch_reference, references[0].id);
     assert_eq!(uses[0].named_point, preceding.id);
@@ -248,7 +246,6 @@ fn sketch_preceding_named_point_uses_require_a_complete_unique_consecutive_lane(
         &references,
         &[preceding.clone(), ambiguous]
     )
-    .unwrap()
     .is_empty());
     let gap = point(
         "nx:offset-store:named-point#2-9",
@@ -258,18 +255,13 @@ fn sketch_preceding_named_point_uses_require_a_complete_unique_consecutive_lane(
         "nx:offset-store:named-point#3-11",
         &["nx:om-data-blocks-3:block#11"],
     );
-    assert!(
-        feature_sketch_preceding_named_point_uses(&references, &[gap, other_store])
-            .unwrap()
-            .is_empty()
-    );
+    assert!(feature_sketch_preceding_named_point_uses(&references, &[gap, other_store]).is_empty());
 
     let unresolved = [references[0].clone(), reference(1, 2, None)];
     assert!(feature_sketch_preceding_named_point_uses(
         &unresolved,
         std::slice::from_ref(&preceding)
     )
-    .unwrap()
     .is_empty());
     let noncontiguous = [
         references[0].clone(),
@@ -279,7 +271,6 @@ fn sketch_preceding_named_point_uses_require_a_complete_unique_consecutive_lane(
         &noncontiguous,
         std::slice::from_ref(&preceding)
     )
-    .unwrap()
     .is_empty());
     let mut bad_terminal = json::to_value(&references[1]).unwrap();
     bad_terminal["terminal"] = cadmpeg_core::json!(false);
@@ -297,7 +288,7 @@ fn sketch_point_uses_retain_identical_witnesses_and_reject_conflicts() {
         operation_label: operation_label.clone(),
         named_record: "named-record".to_string(),
         name: "Point1".to_string(),
-        coordinates: cadmpeg_ir::units::FiniteVector::new([1.0, 2.0]).expect("finite coordinates"),
+        coordinates: cadmpeg_ir::scalar::FiniteVector::new([1.0, 2.0]).expect("finite coordinates"),
         scalar_fields: ["scalar-1".to_string(), "scalar-2".to_string()],
     };
     let named_point = OffsetStoreNamedPoint {
@@ -361,7 +352,7 @@ fn sketch_point_uses_retain_identical_witnesses_and_reject_conflicts() {
     let mut different = point.clone();
     different.id = "different".to_string();
     different.coordinates =
-        cadmpeg_ir::units::FiniteVector::new([1.0, f64::from_bits(2.0_f64.to_bits() + 1)])
+        cadmpeg_ir::scalar::FiniteVector::new([1.0, f64::from_bits(2.0_f64.to_bits() + 1)])
             .expect("finite coordinates");
     let different_groups = sketch_point_groups(std::slice::from_ref(&different));
     assert!(feature_sketch_point_uses(

@@ -276,3 +276,25 @@ fn decode_places_helix_from_complete_curve_expression_frame() {
     assert_eq!(apex_factor.get(), 0.0);
     assert_eq!(*axis, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0));
 }
+
+#[test]
+fn rel_model_type_in_assembly_is_not_part() {
+    let expr = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
+        \xe0\x0aexpression\0\xf8\x01kind=rel_model_type()\0"
+        .to_vec();
+    let data = crate::test_support::build_asm_sections(&[("FullMData", expr)]);
+    let scan = crate::container::scan_bytes_ok(data);
+    let kind = scan
+        .curves
+        .expressions
+        .iter()
+        .flat_map(|record| record.assignments.iter())
+        .find(|assignment| assignment.parameter_target().map(|(n, _)| n) == Some("kind"))
+        .and_then(|assignment| assignment.value.as_ref());
+    assert_eq!(
+        kind,
+        Some(&crate::curve::CurveExpressionValue::String(
+            "assembly".to_owned()
+        ))
+    );
+}

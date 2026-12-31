@@ -86,10 +86,7 @@ fn links(records: &[(u64, Vec<u8>)]) -> Vec<(u64, u64)> {
         bytes.extend_from_slice(record);
         frames.insert(*item, (start, bytes.len()));
     }
-    let types: HashMap<u64, Vec<&str>> = TYPES
-        .into_iter()
-        .map(|(record, guid)| (record, vec![guid]))
-        .collect();
+    let types = TYPES.into_iter().collect();
     let items = records.iter().map(|(item, _)| *item).collect::<Vec<_>>();
     ItemTails {
         bytes: &bytes,
@@ -151,4 +148,16 @@ fn the_links_of_a_timeline_name_its_items_in_order() {
     assert!(timeline()
         .with_pastes(vec![paste(OTHER_ITEM), paste(ITEM)])
         .is_err());
+}
+
+#[test]
+fn a_paste_tail_rejects_a_foreign_closing_reference_or_trailing_bytes() {
+    let mut foreign = record(ITEM, false, "", &[ITEM, SCOPE]);
+    let own_at = foreign.len() - 12;
+    foreign[own_at + 1..own_at + 9].copy_from_slice(&OTHER_ITEM.to_le_bytes());
+    assert_eq!(link(foreign), None);
+
+    let mut trailing = record(ITEM, false, "", &[ITEM, SCOPE]);
+    trailing.push(9);
+    assert_eq!(link(trailing), None);
 }

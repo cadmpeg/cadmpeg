@@ -103,6 +103,7 @@ fn parametric_cube() -> CadIr {
         FeatureDefinition::new(FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("test:width"),
             marker: None,
+            geometry: None,
             native_options: NativeOptions::from([(
                 cadmpeg_ir::codec_name!("test:length"),
                 NativeOption::Length(Dimension::Parameter(width.clone())),
@@ -1093,4 +1094,97 @@ fn convert_writes_an_unedited_cadir_to_f3d() {
     )
     .success();
     assert!(dir.path().join("back.f3d").exists());
+}
+
+#[test]
+fn set_angle_parameter_prints_authored_unit_in_summary() {
+    use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
+
+    let dir = tempdir().expect("temporary directory");
+    let mut document = parametric_cube();
+    let scope = document.design.scopes[0].definition.clone();
+    let angle_id: ParameterId = identity("test:edit:parameter#angle");
+    document.design.parameters.push(DesignParameter {
+        name: NonBlankString::new("a".to_owned()),
+        kind: Some(ValueKind::Quantity(Quantity::of(0, 0, 1, 0))),
+        unit: Some(Unit::from(UnitSymbol::Deg)),
+        value: Some(ParameterValue::Number(real(std::f64::consts::FRAC_PI_4))),
+        ..DesignParameter::new(
+            angle_id,
+            scope,
+            ParameterDefinition::Expression(expression("45[deg]", &[])),
+        )
+    });
+    document.finalize();
+    fixture(dir.path(), "angle.cadir.json", &document);
+    let asserted = run_in(
+        dir.path(),
+        &[
+            "edit",
+            "angle.cadir.json",
+            "--set",
+            "a=90deg",
+            "-o",
+            "out.cadir.json",
+            "--report",
+            "-",
+        ],
+    )
+    .success();
+    let stderr = String::from_utf8_lossy(&asserted.get_output().stderr);
+    assert!(
+        stderr.contains("edit: a 45 deg -> 90 deg"),
+        "expected authored degree unit in edit summary, got:\n{stderr}"
+    );
+}
+
+#[test]
+fn switch_from_unknown_base_suppression_to_active_marks_feature_affected() {
+    use cadmpeg_ir::design::units::ValueKind;
+
+    let dir = tempdir().expect("temporary directory");
+    let mut document = parametric_cube();
+    let scope = document.design.scopes[0].definition.clone();
+    let feature = document.design.features[0].id.clone();
+    let flag_id: ParameterId = identity("test:edit:parameter#flag");
+    document.design.parameters.push(DesignParameter {
+        name: NonBlankString::new("flag".to_owned()),
+        kind: Some(ValueKind::Boolean),
+        ..DesignParameter::new(flag_id.clone(), scope, ParameterDefinition::Unset)
+    });
+    document.design.features[0].suppressed = Some(Dimension::Parameter(flag_id));
+    document.design.scopes[0].active_configuration = None;
+    document.design.configurations[1].overrides.features.insert(
+        feature,
+        FeatureStateOverride {
+            suppressed: Some(false),
+            ..FeatureStateOverride::new()
+        },
+    );
+    document.finalize();
+    fixture(dir.path(), "unknown_base.cadir.json", &document);
+    let asserted = run_in(
+        dir.path(),
+        &[
+            "edit",
+            "unknown_base.cadir.json",
+            "--config",
+            "cfg2",
+            "-o",
+            "out.cadir.json",
+            "--report",
+            "-",
+        ],
+    )
+    .success();
+    let report = report_on_stdout(&asserted);
+    let features = report["edit"]["affected_features"]
+        .as_array()
+        .expect("affected_features");
+    assert!(
+        features.iter().any(|feature| feature["id"]
+            .as_str()
+            .is_some_and(|id| id.ends_with("#width"))),
+        "switching from unknown (None) base suppression to active (false) must mark feature affected: {features:?}"
+    );
 }

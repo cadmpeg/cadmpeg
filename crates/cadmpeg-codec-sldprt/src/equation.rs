@@ -2,11 +2,13 @@
 //! The text of a `SolidWorks` equation (`docs/formats/sldprt.md`): its
 //! tokens, its syntax tree, and the parameters that its names reach.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
+use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::ops::Range;
 
-use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::design::expr::{AddOp, MulOp};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -33,11 +35,42 @@ pub(crate) enum Symbol {
     Comma,
 }
 
-const SYMBOLS: [(&str, Symbol); 18] = [
-    ("<MOD-DIAM>", Symbol::Display),
-    ("&lt;MOD-DIAM&gt;", Symbol::Display),
-    ("<MOD-RHO>", Symbol::Display),
-    ("&lt;MOD-RHO&gt;", Symbol::Display),
+/// A `SolidWorks` modifier mark that precedes a decimal number in rendered text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mark {
+    Diameter,
+    Radius,
+    SphericalDiameter,
+    Depth,
+}
+
+impl Mark {
+    pub(crate) const fn tokens(self) -> [&'static str; 2] {
+        match self {
+            Self::Diameter => ["<MOD-DIAM>", "&lt;MOD-DIAM&gt;"],
+            Self::Radius => ["<MOD-RHO>", "&lt;MOD-RHO&gt;"],
+            Self::SphericalDiameter => ["<MOD-SPHDIA>", "&lt;MOD-SPHDIA&gt;"],
+            Self::Depth => ["<HOLE-DEPTH>", "&lt;HOLE-DEPTH&gt;"],
+        }
+    }
+
+    pub(crate) fn strip(self, text: &str) -> Option<&str> {
+        let [raw, escaped] = self.tokens();
+        text.strip_prefix(raw)
+            .or_else(|| text.strip_prefix(escaped))
+    }
+}
+
+const DIAMETER: [&str; 2] = Mark::Diameter.tokens();
+const RADIUS: [&str; 2] = Mark::Radius.tokens();
+
+const SYMBOLS: [(&str, Symbol); 20] = [
+    (DIAMETER[0], Symbol::Display),
+    (DIAMETER[1], Symbol::Display),
+    (RADIUS[0], Symbol::Display),
+    (RADIUS[1], Symbol::Display),
+    ("\u{2300}", Symbol::Display),
+    ("\u{00d8}", Symbol::Display),
     ("<=", Symbol::Comparison("<=")),
     (">=", Symbol::Comparison(">=")),
     ("<>", Symbol::Comparison("<>")),
@@ -73,7 +106,7 @@ pub(crate) fn tokens(
         if rest.is_empty() {
             return None;
         }
-        let start = text.len() - rest.len();
+        let start = text.len().checked_sub(rest.len())?;
         let symbol = SYMBOLS.iter().find(|(symbol, _)| rest.starts_with(symbol));
         let (token, length) = if let Some((text, symbol)) = symbol {
             (Token::Symbol(*symbol), text.len())
@@ -82,12 +115,12 @@ pub(crate) fn tokens(
                 at = text.len();
                 return Some(None);
             };
-            (Token::Name(name), rest.len() - after.len())
+            (Token::Name(name), rest.len().checked_sub(after.len())?)
         } else {
             let length = word_length(rest);
             (Token::Word(&rest[..length]), length)
         };
-        at = start + length;
+        at = start.checked_add(length)?;
         Some(Some((start..at, token)))
     })
 }
@@ -109,13 +142,14 @@ fn opens_number(text: &str) -> bool {
 
 pub(crate) fn quoted_name(text: &str) -> Option<(Cow<'_, str>, &str)> {
     let body = text.strip_prefix('"')?;
-    let mut end = 0;
+    let mut end = 0_usize;
     loop {
-        end += body[end..].find('"')?;
-        if !body[end + 1..].starts_with('"') {
+        end = end.checked_add(body.get(end..)?.find('"')?)?;
+        let after_quote = end.checked_add(1)?;
+        if !body.get(after_quote..)?.starts_with('"') {
             break;
         }
-        end += 2;
+        end = end.checked_add(2)?;
     }
     let name = &body[..end];
     let name = if name.contains('"') {
@@ -123,7 +157,8 @@ pub(crate) fn quoted_name(text: &str) -> Option<(Cow<'_, str>, &str)> {
     } else {
         Cow::Borrowed(name)
     };
-    Some((name, &body[end + 1..]))
+    let after_quote = end.checked_add(1)?;
+    Some((name, body.get(after_quote..)?))
 }
 
 pub(crate) fn quoted(name: &str) -> String {
@@ -145,6 +180,13 @@ impl Name<'_> {
     }
 }
 
+/// Whether `word` is a constant of the equation language, and so no name.
+pub(crate) fn is_constant(word: &str) -> bool {
+    ["pi", "true", "false"]
+        .iter()
+        .any(|constant| word.eq_ignore_ascii_case(constant))
+}
+
 pub(crate) fn names(text: &str) -> Option<Vec<Name<'_>>> {
     let mut names = Vec::new();
     for token in tokens(text) {
@@ -154,9 +196,7 @@ pub(crate) fn names(text: &str) -> Option<Vec<Name<'_>>> {
             Token::Word(word) => {
                 let calls = || text[at.end..].trim_start().starts_with('(');
                 let syntax = opens_number(word)
-                    || ["pi", "true", "false"]
-                        .iter()
-                        .any(|constant| word.eq_ignore_ascii_case(constant))
+                    || is_constant(word)
                     || (Function::parse(word).is_some() && calls());
                 if syntax {
                     continue;
@@ -200,6 +240,9 @@ pub(crate) fn parse<'a, N>(
 
 struct Parser<I: Iterator>(std::iter::Peekable<I>);
 
+/// The node of a first operand and the operators and operands after it.
+type Join<'a, N, Op> = fn(Box<Tree<'a, N>>, Vec<(Op, Tree<'a, N>)>) -> Tree<'a, N>;
+
 impl<'a, N, I: Iterator<Item = Option<Token<'a, N>>>> Parser<I> {
     fn symbol(&mut self) -> Option<Symbol> {
         match self.0.peek() {
@@ -229,30 +272,37 @@ impl<'a, N, I: Iterator<Item = Option<Token<'a, N>>>> Parser<I> {
     }
 
     fn sum(&mut self, depth: usize) -> Option<Tree<'a, N>> {
-        let first = self.product(depth)?;
-        let mut rest = Vec::new();
-        while let Some(Symbol::Sum(operator)) = self.symbol() {
-            self.0.next();
-            rest.push((operator, self.product(depth)?));
-        }
-        Some(if rest.is_empty() {
-            first
-        } else {
-            Tree::Sum(Box::new(first), rest)
+        self.chain(depth, Self::product, Tree::Sum, |symbol| match symbol {
+            Symbol::Sum(operator) => Some(operator),
+            _ => None,
         })
     }
 
     fn product(&mut self, depth: usize) -> Option<Tree<'a, N>> {
-        let first = self.unary(depth)?;
+        self.chain(depth, Self::unary, Tree::Product, |symbol| match symbol {
+            Symbol::Product(operator) => Some(operator),
+            _ => None,
+        })
+    }
+
+    /// A run of operands joined by operators of one rank.
+    fn chain<Op>(
+        &mut self,
+        depth: usize,
+        operand: fn(&mut Self, usize) -> Option<Tree<'a, N>>,
+        build: Join<'a, N, Op>,
+        operator: fn(Symbol) -> Option<Op>,
+    ) -> Option<Tree<'a, N>> {
+        let first = operand(self, depth)?;
         let mut rest = Vec::new();
-        while let Some(Symbol::Product(operator)) = self.symbol() {
+        while let Some(operator) = self.symbol().and_then(operator) {
             self.0.next();
-            rest.push((operator, self.unary(depth)?));
+            rest.push((operator, operand(self, depth)?));
         }
         Some(if rest.is_empty() {
             first
         } else {
-            Tree::Product(Box::new(first), rest)
+            build(Box::new(first), rest)
         })
     }
 
@@ -260,19 +310,21 @@ impl<'a, N, I: Iterator<Item = Option<Token<'a, N>>>> Parser<I> {
         if depth >= MAX_DEPTH {
             return None;
         }
+        let next_depth = depth.checked_add(1)?;
         while self.take(Symbol::Sum(AddOp::Add)) {}
         if self.take(Symbol::Sum(AddOp::Subtract)) {
-            return Some(Tree::Negate(Box::new(self.unary(depth + 1)?)));
+            return Some(Tree::Negate(Box::new(self.unary(next_depth)?)));
         }
         let base = self.primary(depth)?;
         Some(if self.take(Symbol::Power) {
-            Tree::Power(Box::new([base, self.unary(depth + 1)?]))
+            Tree::Power(Box::new([base, self.unary(next_depth)?]))
         } else {
             base
         })
     }
 
     fn primary(&mut self, depth: usize) -> Option<Tree<'a, N>> {
+        let next_depth = depth.checked_add(1)?;
         match self.0.next()?? {
             Token::Name(name) => Some(Tree::Name(name)),
             Token::Word(word) => {
@@ -280,15 +332,15 @@ impl<'a, N, I: Iterator<Item = Option<Token<'a, N>>>> Parser<I> {
                     return Some(Tree::Word(word));
                 }
                 let function = Function::parse(word)?;
-                let mut arguments = vec![self.comparison(depth + 1)?];
+                let mut arguments = vec![self.comparison(next_depth)?];
                 while self.take(Symbol::Comma) {
-                    arguments.push(self.comparison(depth + 1)?);
+                    arguments.push(self.comparison(next_depth)?);
                 }
                 self.take(Symbol::Close)
                     .then_some(Tree::Call(function, arguments))
             }
             Token::Symbol(Symbol::Open) => {
-                let tree = self.comparison(depth + 1)?;
+                let tree = self.comparison(next_depth)?;
                 self.take(Symbol::Close).then_some(tree)
             }
             Token::Symbol(Symbol::Display) => match self.0.next()?? {
@@ -351,11 +403,74 @@ impl Function {
     }
 }
 
+/// The values of `SolidWorks` names. A name reaches its value by its own
+/// letters, else without regard to letter case. A name that two values claim
+/// reaches none.
+#[derive(Debug)]
+pub(crate) struct NameMap<T> {
+    exact: HashMap<String, Option<T>>,
+    folded: HashMap<String, Option<T>>,
+}
+
+impl<T> Default for NameMap<T> {
+    fn default() -> Self {
+        Self {
+            exact: HashMap::new(),
+            folded: HashMap::new(),
+        }
+    }
+}
+
+impl<T: Clone + PartialEq> NameMap<T> {
+    pub(crate) fn insert(&mut self, name: &str, value: T) {
+        self.insert_where(name, value, T::eq);
+    }
+
+    /// As [`Self::insert`], where `same` says whether two values agree.
+    pub(crate) fn insert_where(&mut self, name: &str, value: T, same: impl Fn(&T, &T) -> bool) {
+        merge(&mut self.folded, name.to_lowercase(), value.clone(), &same);
+        merge(&mut self.exact, name.to_owned(), value, &same);
+    }
+
+    pub(crate) fn exact(&self, name: &str) -> Option<&Option<T>> {
+        self.exact.get(name)
+    }
+
+    pub(crate) fn folded(&self, name: &str) -> Option<&Option<T>> {
+        self.folded.get(&name.to_lowercase())
+    }
+
+    /// The value of the exact name, or of the folded one where no exact name
+    /// is stated; `None` where the name that answers holds two values.
+    pub(crate) fn resolve(&self, name: &str) -> Option<&T> {
+        self.exact(name).or_else(|| self.folded(name))?.as_ref()
+    }
+}
+
+/// Keeps `value` for `key` while each value stated for the key agrees.
+fn merge<T>(
+    held: &mut HashMap<String, Option<T>>,
+    key: String,
+    value: T,
+    same: impl Fn(&T, &T) -> bool,
+) {
+    match held.entry(key) {
+        Entry::Occupied(mut entry) => {
+            if !entry.get().as_ref().is_some_and(|held| same(held, &value)) {
+                *entry.get_mut() = None;
+            }
+        }
+        Entry::Vacant(entry) => {
+            entry.insert(Some(value));
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct ParameterNames {
-    qualified: HashMap<String, Option<ParameterId>>,
-    local: HashMap<FeatureId, HashMap<String, Option<ParameterId>>>,
-    global: HashMap<String, Option<ParameterId>>,
+    qualified: NameMap<ParameterId>,
+    local: HashMap<FeatureId, NameMap<ParameterId>>,
+    global: NameMap<ParameterId>,
 }
 
 pub(crate) struct Naming<'a> {
@@ -373,31 +488,55 @@ impl ParameterNames {
             bare => (None, bare),
         };
         if let Some(stated) = stated {
-            insert_consistent(&mut self.qualified, stated.to_owned(), id.clone());
+            self.qualified.insert(stated, id.clone());
         }
         for name in std::iter::once(naming.name).chain(equation_id) {
             if let Some(feature) = naming.feature_name {
                 let qualified = format!("{name}@{feature}");
-                insert_consistent(&mut self.qualified, qualified, id.clone());
+                self.qualified.insert(&qualified, id.clone());
             }
             if let Some(feature) = naming.feature {
-                let local = self.local.entry(feature.clone()).or_default();
-                insert_consistent(local, name.to_owned(), id.clone());
+                if !self.local.contains_key(feature) {
+                    self.local.insert(feature.clone(), NameMap::default());
+                }
+                if let Some(local) = self.local.get_mut(feature) {
+                    local.insert(name, id.clone());
+                }
             }
             if naming.global {
-                insert_consistent(&mut self.global, name.to_owned(), id.clone());
+                self.global.insert(name, id.clone());
             }
         }
     }
 
     pub(crate) fn resolve(&self, name: &str, feature: Option<&FeatureId>) -> Option<&ParameterId> {
         let local = feature.and_then(|feature| self.local.get(feature));
-        [Some(&self.qualified), local, Some(&self.global)]
+        let scopes = [Some(&self.qualified), local, Some(&self.global)]
             .into_iter()
-            .flatten()
-            .find_map(|names| names.get(name))?
-            .as_ref()
+            .flatten();
+        for names in scopes.clone() {
+            if let Some(stated) = names.exact(name) {
+                return stated.as_ref();
+            }
+        }
+        for names in scopes {
+            if let Some(stated) = names.folded(name) {
+                return stated.as_ref();
+            }
+        }
+        None
     }
+}
+
+/// Reads a relation token's UTF-16LE text byte range, lead word, and end offset after
+/// `equation_token_words`.
+pub(crate) fn token_body_at(payload: &[u8], at: usize) -> Option<(Range<usize>, u32, usize)> {
+    let range = cadmpeg_core::mfc_string::text_range(payload, at)?;
+    let lead = cadmpeg_core::decode::View::u32_le_at(payload, range.end)?;
+    let after = range
+        .end
+        .checked_add(crate::layout::equation_token_words::LEN)?;
+    (after <= payload.len()).then_some((range, lead, after))
 }
 
 #[cfg(test)]

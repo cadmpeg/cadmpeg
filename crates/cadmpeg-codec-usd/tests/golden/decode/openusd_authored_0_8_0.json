@@ -2,10 +2,15 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -18,7 +23,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -81,7 +87,7 @@
             }
           ],
           "radial_next": "usd:stage:coedge#/Plant/Roof:orientedEdge:2",
-          "sense": "forward"
+          "sense": "reversed"
         },
         {
           "edge": "usd:stage:edge#/Plant/Roof:edge:3",
@@ -97,7 +103,7 @@
             }
           ],
           "radial_next": "usd:stage:coedge#/Plant/Roof:orientedEdge:3",
-          "sense": "forward"
+          "sense": "reversed"
         }
       ],
       "curves": [
@@ -177,9 +183,9 @@
                     "z": 3000.0
                   },
                   {
-                    "x": 1999.9999999999998,
+                    "x": 2000.0,
                     "y": 0.0,
-                    "z": 4000.000000000001
+                    "z": 4000.0
                   },
                   {
                     "x": 4000.0,
@@ -243,17 +249,17 @@
                 "kind": "polynomial",
                 "points": [
                   {
-                    "x": 4000.0,
+                    "x": 0.0,
                     "y": 3000.0,
                     "z": 3000.0
                   },
                   {
-                    "x": 2000.0000000000005,
-                    "y": 3000.000000000001,
-                    "z": 4000.000000000001
+                    "x": 2000.0,
+                    "y": 3000.0,
+                    "z": 4000.0
                   },
                   {
-                    "x": 0.0,
+                    "x": 4000.0,
                     "y": 3000.0,
                     "z": 3000.0
                   }
@@ -281,12 +287,12 @@
                 "points": [
                   {
                     "x": 0.0,
-                    "y": 3000.0,
+                    "y": 0.0,
                     "z": 3000.0
                   },
                   {
                     "x": 0.0,
-                    "y": 0.0,
+                    "y": 3000.0,
                     "z": 3000.0
                   }
                 ]
@@ -348,8 +354,8 @@
             ]
           },
           "ends": {
-            "end": "usd:stage:vertex#/Plant/Roof:vertex:3",
-            "start": "usd:stage:vertex#/Plant/Roof:vertex:2"
+            "end": "usd:stage:vertex#/Plant/Roof:vertex:2",
+            "start": "usd:stage:vertex#/Plant/Roof:vertex:3"
           },
           "id": "usd:stage:edge#/Plant/Roof:edge:2"
         },
@@ -362,8 +368,8 @@
             ]
           },
           "ends": {
-            "end": "usd:stage:vertex#/Plant/Roof:vertex:0",
-            "start": "usd:stage:vertex#/Plant/Roof:vertex:3"
+            "end": "usd:stage:vertex#/Plant/Roof:vertex:3",
+            "start": "usd:stage:vertex#/Plant/Roof:vertex:0"
           },
           "id": "usd:stage:edge#/Plant/Roof:edge:3"
         }
@@ -527,7 +533,7 @@
         {
           "id": "usd:stage:point#/Plant/Frame/Rail:0:0",
           "position": {
-            "x": 1000.0000000000001,
+            "x": 1000.0,
             "y": 0.0,
             "z": 2333.3333333333335
           }
@@ -535,7 +541,7 @@
         {
           "id": "usd:stage:point#/Plant/Frame/Rail:0:1",
           "position": {
-            "x": 3000.0000000000005,
+            "x": 3000.0,
             "y": 0.0,
             "z": 2333.3333333333335
           }
@@ -1041,6 +1047,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": [
         {

@@ -7,6 +7,7 @@
 //! rejections, [`SchemaCatalog::load`] to parse the schemas alone, [`framing`]
 //! for paged logical-record assembly, [`property`] for typed property carriers,
 //! and [`appearance`] for neutral material and texture projection.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -18,8 +19,14 @@ use serde::{Deserialize, Serialize};
 /// Neutral material and texture projection.
 pub mod appearance;
 
+/// Definition catalog decoding (`DefinitionIteratorProperties.bin`).
+pub mod catalog;
+
 /// Paged logical-record framing.
 pub mod framing;
+
+/// Physical material extraction from `PhysMatSchema` records and aspects.
+pub mod physics;
 
 /// Decoded property carriers and their serialized representation.
 pub mod property;
@@ -47,6 +54,10 @@ const MAX_RECOVERY_VALUES: u64 = 1_024;
 // resource-cap: MAX_INHERITED_PROPERTIES = 4
 const MAX_INHERITED_PROPERTIES: usize = 1 << 18;
 
+pub(crate) fn take_lp_utf8(bytes: &[u8], at: &mut usize) -> Option<String> {
+    take_lp_utf8_capped(bytes, at, 1_048_576)
+}
+
 fn take_lp_utf8_capped(bytes: &[u8], at: &mut usize, max: usize) -> Option<String> {
     let count = usize::try_from(View::u32_le_at(bytes, *at)?).ok()?;
     let start = at.checked_add(4)?;
@@ -54,10 +65,8 @@ fn take_lp_utf8_capped(bytes: &[u8], at: &mut usize, max: usize) -> Option<Strin
     if count > max {
         return None;
     }
-    let end = start.checked_add(count)?;
-    let value = std::str::from_utf8(bytes.get(start..end)?).ok()?.to_owned();
-    *at = end;
-    Some(value)
+    let raw = cadmpeg_core::bytes::take_at(bytes, at, count)?;
+    Some(std::str::from_utf8(raw).ok()?.to_owned())
 }
 
 fn schema_too_large(bytes: u64) -> CodecError {
@@ -104,6 +113,15 @@ struct Schema {
     unsupported: Vec<String>,
 }
 
+/// Result of fault-isolating schema loading from one Protein archive.
+#[derive(Default)]
+pub struct SchemaLoadOutcome {
+    /// Catalog containing every admitted schema, or `None` when none loaded.
+    pub catalog: Option<SchemaCatalog>,
+    /// Non-fatal per-member schema errors paired with their archive entry name.
+    pub errors: Vec<(String, CodecError)>,
+}
+
 /// Parsed Protein schemas with inherited properties resolved once per schema.
 #[derive(Default)]
 pub struct SchemaCatalog {
@@ -130,17 +148,38 @@ impl SchemaCatalog {
     pub fn load_indexed<'a, Payload: AsRef<[u8]>>(
         ctx: &DecodeContext<'a>,
         archive: &ArchiveSnapshot<'a>,
-        mut open: impl FnMut(&str) -> Result<Payload, CodecError>,
+        open: impl FnMut(&str) -> Result<Payload, CodecError>,
     ) -> Result<Option<Self>, CodecError> {
+        let outcome = Self::load_indexed_isolated(ctx, archive, open)?;
+        if let Some((_, error)) = outcome.errors.into_iter().next() {
+            return Err(error);
+        }
+        Ok(outcome.catalog)
+    }
+
+    /// Parse schemas while isolating individual member failures so healthy
+    /// schemas remain available. Session-fatal errors are returned in `Err`.
+    pub fn load_indexed_isolated<'a, Payload: AsRef<[u8]>>(
+        ctx: &DecodeContext<'a>,
+        archive: &ArchiveSnapshot<'a>,
+        mut open: impl FnMut(&str) -> Result<Payload, CodecError>,
+    ) -> Result<SchemaLoadOutcome, CodecError> {
         let mut catalog = Self::default();
+        let mut errors = Vec::new();
         for entry in archive
             .entries()
             .iter()
             .filter(|entry| is_schema_entry(&entry.name))
         {
-            ctx.run_part(|| catalog.admit_member(ctx, archive, entry, &mut open))??;
+            match ctx.run_part(|| catalog.admit_member(ctx, archive, entry, &mut open))? {
+                Ok(()) => {}
+                Err(error) => errors.push((entry.name.clone(), error)),
+            }
         }
-        Ok((!catalog.is_empty()).then_some(catalog))
+        Ok(SchemaLoadOutcome {
+            catalog: (!catalog.is_empty()).then_some(catalog),
+            errors,
+        })
     }
 
     /// Whether the catalog contains any admitted schema.
@@ -263,7 +302,9 @@ fn resolve_inheritance(
             .ok_or_else(|| inherited_properties_exceeded(current))?;
         let mut properties = inherited.cloned().unwrap_or_default();
         properties.extend(schema.properties.clone());
-        *inherited_entries += properties.len();
+        *inherited_entries = inherited_entries
+            .checked_add(properties.len())
+            .ok_or_else(|| inherited_properties_exceeded(current))?;
         resolved.insert(current.to_owned(), properties);
         drop(depth_guards.pop());
     }
@@ -360,6 +401,20 @@ pub fn decode_frames(
 #[must_use]
 pub fn is_schema_entry(name: &str) -> bool {
     (name.starts_with("Schemas/") || name.contains("/Schemas/")) && name.ends_with("Schema.xml")
+}
+
+/// Builds a valid identity key from a Protein asset GUID, preserving ASCII
+/// casing and percent-encoding any reserved separator or whitespace so odd
+/// GUIDs never abort document decoding.
+#[must_use]
+pub fn guid_identity_key(guid: &str) -> cadmpeg_ir::ids::IdentityKey {
+    if guid.is_empty() {
+        return cadmpeg_ir::identity_key!("empty");
+    }
+    cadmpeg_ir::ids::IdentityKey::try_new(guid).unwrap_or_else(|_| {
+        cadmpeg_ir::identity_key!("g")
+            .with_tail(&cadmpeg_ir::ids::IdentityKeyTail::percent_encode(guid))
+    })
 }
 
 fn parse_schema_document(
@@ -769,10 +824,7 @@ fn read_connections(bytes: &[u8], at: &mut usize) -> Result<Vec<String>, CodecEr
 }
 
 fn take<const N: usize>(bytes: &[u8], at: &mut usize) -> Option<[u8; N]> {
-    let end = at.checked_add(N)?;
-    let value = bytes.get(*at..end)?.try_into().ok()?;
-    *at = end;
-    Some(value)
+    cadmpeg_core::bytes::take_at(bytes, at, N)?.try_into().ok()
 }
 
 #[cfg(test)]
@@ -1577,5 +1629,31 @@ mod tests {
             .expect_err("a header without any complete page is malformed");
         assert!(matches!(error, CodecError::Malformed(message)
             if message == "Protein page stream is shorter than its header and one page"));
+    }
+
+    #[test]
+    fn load_indexed_isolated_keeps_healthy_schemas_after_a_corrupt_entry() {
+        let protein = schema_archive(&[
+            ("Schemas/BadSchema.xml", r#"<Schema><UID val="Bad"#),
+            (
+                "Schemas/GoodSchema.xml",
+                r#"<Schema><UID val="GoodSchema"/><String id="comment"/></Schema>"#,
+            ),
+        ]);
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&protein, &arena, &DecodePolicy::service())
+                .expect("ZIP fits service input limit");
+        let archive = cadmpeg_container::ArchiveSnapshot::new(&ctx, root).expect("archive");
+        let outcome = super::SchemaCatalog::load_indexed_isolated(&ctx, &archive, |name| {
+            archive
+                .open(&ctx, name)
+                .map(cadmpeg_core::decode::View::window)
+        })
+        .expect("isolated load");
+        assert_eq!(outcome.errors.len(), 1);
+        assert_eq!(outcome.errors[0].0, "Schemas/BadSchema.xml");
+        let catalog = outcome.catalog.expect("healthy schema kept");
+        assert!(catalog.schemas.contains_key("GoodSchema"));
     }
 }

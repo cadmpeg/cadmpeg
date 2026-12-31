@@ -4,10 +4,12 @@
 //! archive holds no `ON_SubD` object (§7.2.6); or, for a T-spline cage at
 //! archive version 50, as a mesh of the control net only.
 
+use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::export::ExportReport;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::Color;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::CadIr;
+use cadmpeg_ir::{CadIr, ExternalDocument};
 use cadmpeg_test_support::cages::{push_cage, push_cage_body, CageBody};
 
 use super::planar_tetrahedron;
@@ -66,6 +68,31 @@ fn a_cage_body_is_written_as_a_subd_object() {
         .find(|body| body.name.as_deref() == Some("cage"))
         .expect("the cage body keeps its name");
     assert_eq!(written.color, Some(color));
+}
+
+#[test]
+fn an_unnamed_cage_body_takes_the_root_name_without_a_cut_name_loss() {
+    let mut ir = CadIr::empty();
+    let cage = push_cage(&mut ir, "rhino", two_quad_cage());
+    let mut root = ProductDefinition::root(
+        ProductDefinitionId::mint("cadir:model:product#root").expect("id"),
+        ExternalDocument::default(),
+    );
+    root.source_name = Some("Widget".to_owned());
+    root.bodies = vec![cage.body.clone()];
+    ir.model.product_definitions = vec![root];
+    ir.finalize();
+
+    let (report, decoded) = write(&ir, RhinoArchiveVersion::V8);
+    assert_eq!(decoded.geometry.bodies[0].name.as_deref(), Some("Widget"));
+    assert!(
+        report
+            .losses
+            .iter()
+            .all(|loss| loss.code != crate::loss::RhinoLossCode::WriterAttributesOmitted.kind()),
+        "{:#?}",
+        report.losses
+    );
 }
 
 #[test]

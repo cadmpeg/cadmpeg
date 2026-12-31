@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 
 use cadmpeg_ir::design::options::BooleanOp;
@@ -80,12 +82,72 @@ fn extrude_profile(
     )?)))
 }
 
+pub(super) fn assemble_extrusion_span(
+    end: cadmpeg_ir::design::ops::shared::Limit<cadmpeg_ir::scalar::Length>,
+    symmetric: bool,
+    second: Option<Reading<cadmpeg_ir::design::ops::shared::Limit<cadmpeg_ir::scalar::Length>>>,
+) -> Reading<cadmpeg_ir::design::ops::shared::Span<cadmpeg_ir::scalar::Length>> {
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::options::SymmetricMeasure;
+    Ok(match end {
+        Limit::Amount(total) if symmetric => Span::symmetric(total, SymmetricMeasure::Total),
+        end @ Limit::ThroughAll if symmetric => Span::each_side(end),
+        end if symmetric => Span::one_side(end),
+        end => match second {
+            Some(start) => Span::between(start?, end),
+            None => Span::one_side(end),
+        },
+    })
+}
+
+pub(super) enum RevolveExtent {
+    Full,
+    Blind,
+}
+
+pub(super) fn is_full_turn(angle_rad: f64) -> bool {
+    const FULL_TURN_TOLERANCE_RAD: f64 = 1e-12;
+    (angle_rad.abs() - std::f64::consts::TAU).abs() <= FULL_TURN_TOLERANCE_RAD
+}
+
+pub(super) fn revolve_extent(feature: &Value) -> Reading<RevolveExtent> {
+    let revolve_type = value(feature, "revolveType");
+    if revolve_type == Some("FULL") || enabled(feature, "fullRevolve")? {
+        return Ok(RevolveExtent::Full);
+    }
+    let end_bound = value(feature, "endBound");
+    if revolve_type == Some("ONE_DIRECTION")
+        || end_bound == Some("BLIND")
+        || (end_bound.is_none() && parameter(feature, "fullRevolve").is_ok())
+    {
+        return Ok(RevolveExtent::Blind);
+    }
+    Err("this revolve extent is not supported yet".into())
+}
+
+pub(super) const fn extrude_depth_role(symmetric: bool) -> &'static str {
+    if symmetric {
+        "TotalDistance"
+    } else {
+        "AlongDistance"
+    }
+}
+
 pub(super) fn extrude_reversal_key(feature: &Value) -> &'static str {
     const CURRENT: &str = "oppositeExtrudeDirection";
     if parameter(feature, CURRENT).is_ok() {
         CURRENT
     } else {
         "oppositeDirection"
+    }
+}
+
+pub(super) fn extrude_reversal(feature: &Value, thin: bool) -> Reading<bool> {
+    let key = extrude_reversal_key(feature);
+    if thin {
+        required_boolean(feature, key)
+    } else {
+        enabled(feature, key)
     }
 }
 
@@ -169,34 +231,7 @@ pub(super) fn quantity(parameter: &Value, angle: bool, history: &History) -> Rea
     } else {
         Dimension::Length
     };
-    let evaluated = parameter.get("expression").map(|source| {
-        let text = source
-            .as_str()
-            .ok_or("quantity expression must be a string")?;
-        super::expression::evaluate(text, dimension, history)
-            .map(|value| value.value)
-            .or_else(|reason| {
-                let Some((scalar, unit)) = text.trim().rsplit_once(char::is_whitespace) else {
-                    return Err(reason);
-                };
-                let Some((factor, actual, _)) = super::expression::unit(unit) else {
-                    return Err(reason);
-                };
-                if actual != dimension {
-                    return Err(reason);
-                }
-                let value =
-                    super::expression::evaluate(scalar, Dimension::Scalar, history)?.value * factor;
-                value.is_finite().then_some(value).ok_or(reason)
-            })
-    });
-    if let Some(Ok(value)) = evaluated {
-        return Ok(value);
-    }
-    super::expression::stored(parameter, dimension).ok_or_else(|| match evaluated {
-        Some(Err(reason)) => reason,
-        _ => "quantity has no finite value in supported units".into(),
-    })
+    super::expression::quantity(parameter, dimension, history)
 }
 
 pub(super) fn length(feature: &Value, key: &str, history: &History) -> Reading<f64> {
@@ -299,38 +334,39 @@ pub(super) fn profile(
 }
 
 fn decode_profile(feature: &Value, key: &str, inputs: &topology::Inputs<'_>) -> Reading<Profile> {
+    let entity_type = if key == "surfaceEntities"
+        && feature.get("featureType").and_then(Value::as_str) == Some("extrude")
+        || value(feature, "bodyType") == Some("THIN")
+    {
+        "EDGE"
+    } else {
+        "VERTEX"
+    };
+    profile_queries(feature, key, entity_type, inputs)
+}
+
+pub(super) fn profile_queries(
+    feature: &Value,
+    key: &str,
+    entity_type: &str,
+    inputs: &topology::Inputs<'_>,
+) -> Reading<Profile> {
     inputs
         .regions
         .try_borrow()
         .map_err(|_| "the sketch-region recovery state is already in use")?
         .check()?;
     let query = queries(feature, key)?;
-    if key == "surfaceEntities"
-        && feature.get("featureType").and_then(Value::as_str) == Some("extrude")
-        && query.iter().all(|query| {
-            super::query::resolved_leaves(query).is_ok_and(|leaves| {
-                leaves
+    if query.iter().all(|query| {
+        super::query::resolved_leaves(query).is_ok_and(|leaves| {
+            !leaves.is_empty()
+                && leaves
                     .iter()
                     .all(|leaf| leaf["queryType"] == "SKETCH_ENTITY")
-            })
         })
-    {
-        return sketch_entities(query, &inputs.sketches.borrow(), "EDGE").map(Profile::Entities);
-    }
-    if query.iter().all(|q| {
-        super::query::resolved(q)
-            .is_ok_and(|q| q.get("queryType").and_then(Value::as_str) == Some("SKETCH_ENTITY"))
     }) {
-        return sketch_entities(
-            query,
-            &inputs.sketches.borrow(),
-            if value(feature, "bodyType") == Some("THIN") {
-                "EDGE"
-            } else {
-                "VERTEX"
-            },
-        )
-        .map(Profile::Entities);
+        return sketch_entities(query, &inputs.sketches.borrow(), entity_type)
+            .map(Profile::Entities);
     }
     if query.iter().any(|q| {
         q.get("queryString")
@@ -836,9 +872,7 @@ pub(super) fn validate_dependencies(
                             .as_str()
                             .ok_or("the sweep path producer is unresolved")?;
                         push_unique(&mut identities.operation_ids, full);
-                        let native = full
-                            .strip_suffix(".wireOp")
-                            .or_else(|| full.strip_suffix(".opHelix"))
+                        let native = super::sweep::strip_path_operation_suffix(full)
                             .ok_or("the sweep path producer is unresolved")?;
                         reference(native)?;
                         dependencies
@@ -981,7 +1015,7 @@ pub(super) fn validate_dependencies(
                         }
                         found => found?,
                     };
-                    superseded += explicit
+                    let extra = explicit
                         .iter()
                         .filter(|named| {
                             *named != &producer
@@ -989,6 +1023,9 @@ pub(super) fn validate_dependencies(
                                 && inputs.created_before(named, &producer)
                         })
                         .count();
+                    superseded = superseded
+                        .checked_add(extra)
+                        .ok_or("superseded producer count overflows")?;
                     if explicit.iter().any(|named| {
                         named != &producer
                             && !((created || untyped) && inputs.created_before(named, &producer))
@@ -1421,17 +1458,13 @@ pub(super) fn map(
                     feature,
                     ordinal,
                     "depth",
-                    if symmetric_extrude(feature)? {
-                        "TotalDistance"
-                    } else {
-                        "AlongDistance"
-                    },
+                    extrude_depth_role(symmetric_extrude(feature)?),
                     Dimension::Length,
                     history,
                     staged,
                 )?;
             }
-            enabled(feature, "oppositeDirection")?;
+            extrude_reversal(feature, thin)?;
             enabled(feature, "symmetric")?;
             operation(feature)?;
             Ok(Operation::Extrude { end })
@@ -1459,24 +1492,14 @@ pub(super) fn map(
                     .axis(feature, "axis")
                     .map_err(|reason| Refusal::new(Cause::Axis, reason))?
             };
-            let angle = match value(feature, "revolveType") {
-                Some("FULL") => std::f64::consts::TAU,
-                Some("ONE_DIRECTION") => quantity(parameter(feature, "angle")?, true, history)?,
-                None if enabled(feature, "fullRevolve")? => std::f64::consts::TAU,
-                None if parameter(feature, "fullRevolve")
-                    .ok()
-                    .and_then(|p| p.get("value"))
-                    .and_then(Value::as_bool)
-                    == Some(false) =>
-                {
-                    quantity(parameter(feature, "angle")?, true, history)?
-                }
-                _ => return Err("this revolve extent is not supported yet".into()),
+            let angle = match revolve_extent(feature)? {
+                RevolveExtent::Full => std::f64::consts::TAU,
+                RevolveExtent::Blind => quantity(parameter(feature, "angle")?, true, history)?,
             };
             if angle < 0.0 {
                 return Err(negative_angle());
             }
-            if angle < std::f64::consts::TAU {
+            if !is_full_turn(angle) {
                 owned_formula(
                     feature,
                     ordinal,
@@ -1669,10 +1692,11 @@ pub(super) fn pitch_mm(source: &str) -> Option<f64> {
     if parts.next().is_some() || !number.is_finite() || number <= 0.0 {
         return None;
     }
+    let mm_per_in = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
     Some(match units {
         "mm" => number,
-        "tpi" => 25.4 / number,
-        _ => number * 25.4,
+        "tpi" => mm_per_in / number,
+        _ => number * mm_per_in,
     })
 }
 

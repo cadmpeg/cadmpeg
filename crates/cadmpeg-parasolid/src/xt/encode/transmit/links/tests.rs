@@ -8,10 +8,10 @@ use cadmpeg_ir::ids::{BodyId, LoopId, RegionId, ShellId};
 use cadmpeg_ir::topology::{BodyKind, Loop, LoopBoundary, Region, Shell};
 use cadmpeg_test_support::polyhedron::{solids_of_shells, ShellShape};
 
+use crate::records::fields::NULL_REAL as MISSING_TOLERANCE;
 use crate::records::node_type as kind;
 use crate::records::{PrimaryRead, PrimaryRecords};
 use crate::test_support::mesh::profile;
-use crate::xt::driver::MISSING_TOLERANCE;
 use crate::xt::encode::transmit::tests::{extended_model, pcurve_model, surface_curve_model};
 use crate::xt::encode::write_transmit_stream;
 use crate::xt::topology::shell_roles::{shell_evidence, ShellRole};
@@ -273,7 +273,7 @@ fn a_body_states_an_unindexed_part_without_nominal_geometry() {
 fn a_trimmed_edge_curve_belongs_to_its_edge_and_the_basis_to_the_body() {
     let mut ir = cube();
     for edge in &mut ir.geometry.edges {
-        edge.set_param_range(cadmpeg_ir::topology::ParameterInterval::new([0.0, 1.0]).ok());
+        edge.set_param_range(cadmpeg_ir::scalar::ParameterInterval::new([0.0, 1.0]).ok());
     }
     let mut profile = profile();
     profile.line_edge_trims = true;
@@ -294,7 +294,7 @@ fn a_trimmed_edge_curve_belongs_to_its_edge_and_the_basis_to_the_body() {
 fn a_basis_curve_names_the_ring_of_the_curves_that_depend_on_it() {
     let mut ir = cube();
     for edge in &mut ir.geometry.edges {
-        edge.set_param_range(cadmpeg_ir::topology::ParameterInterval::new([0.0, 1.0]).ok());
+        edge.set_param_range(cadmpeg_ir::scalar::ParameterInterval::new([0.0, 1.0]).ok());
     }
     // Two edges on one basis curve.
     ir.geometry.edges[1].carrier = ir.geometry.edges[0].carrier.clone();

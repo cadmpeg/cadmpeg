@@ -8,10 +8,10 @@ use cadmpeg_ir::eval::{admission::EvaluationAdmission, decode, model_surface_poi
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{EdgeCarrier, PcurveUse};
 
 #[test]
@@ -105,7 +105,7 @@ fn tolerant_pcurves_recover_and_parse_on_plane_cylinder_and_nurbs() {
                     .iter_mut()
                     .find(|p| p.id == vertex.point)
                     .unwrap()
-                    .set_position(cadmpeg_ir::units::FinitePoint3::new(point).unwrap());
+                    .set_position(cadmpeg_ir::scalar::FinitePoint3::new(point).unwrap());
             }
             let id: cadmpeg_ir::ids::PcurveId = "test:tolerant:pcurve#0".try_into().unwrap();
             ir.geometry.pcurves.push(Pcurve {
@@ -216,7 +216,8 @@ fn tolerant_pcurves_recover_and_parse_on_plane_cylinder_and_nurbs() {
                 .find(|point| point.id == end_point)
                 .unwrap()
                 .set_position(
-                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(100.0, 100.0, 100.0)).unwrap(),
+                    cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(100.0, 100.0, 100.0))
+                        .unwrap(),
                 );
             let refusal = crate::target::recover_tolerant_edges(&refused, &context).unwrap();
             assert_eq!(

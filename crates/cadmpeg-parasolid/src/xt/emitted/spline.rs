@@ -15,12 +15,14 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{index_from_u32, View};
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 
-use crate::layout::{b_curve_short as b_curve, bspline_vertices_header as arr_hdr};
+use crate::layout::b_curve_short as b_curve;
 use crate::xt::emitted::topology::word_at;
-use crate::xt::encode::{metres, weighted_metres};
+use crate::xt::encode::length::{
+    curve_homogeneous_poles, grid_homogeneous_poles, unique_knots as grouped_knots,
+};
+use crate::xt::lane::{array_header_at, read_prefix};
 
 /// One retained-array write a host patch applies without changing the storage
 /// shape.
@@ -208,27 +210,6 @@ fn parse_surface_descriptor(bytes: &[u8], off: usize) -> Option<SurfaceDescripto
     candidates.next().is_none().then_some(first)
 }
 
-fn array_body(bytes: &[u8], off: usize, tag: u8) -> Option<usize> {
-    if bytes.get(off..off + 2) != Some(&[0x00, tag]) {
-        return None;
-    }
-    let mut p = off + 2;
-    if matches!(bytes.get(p), Some(0x2b | 0x2d)) {
-        p += 1;
-    }
-    if bytes.get(p) == Some(&0xff) {
-        p += 1;
-    }
-    Some(p)
-}
-
-fn array_header(bytes: &[u8], p: usize) -> Option<(usize, u32, usize)> {
-    let count = View::u32_be_at(bytes, p + arr_hdr::COUNT).map(index_from_u32)?;
-    let mut at = p + arr_hdr::XMT;
-    let attr = crate::pointer::read_at(bytes, &mut at)?;
-    Some((count, attr, at))
-}
-
 fn wrapper_fields(bytes: &[u8], p: usize) -> Option<(u32, u32, usize)> {
     let mut at = p;
     let attr = crate::pointer::read_at(bytes, &mut at)?;
@@ -259,24 +240,22 @@ fn scan_arrays(bytes: &[u8], attrs: &HashSet<u32>) -> Arrays {
                 }
             }
         }
-        let tag = match bytes.get(off..off + 2) {
-            Some([0x00, tag @ (0x2d | 0x7f | 0x80)]) => *tag,
+        let (tag, stride) = match bytes.get(off..off + 2) {
+            Some([0x00, tag @ (0x2d | 0x80)]) => (*tag, 8),
+            Some([0x00, tag @ 0x7f]) => (*tag, 2),
             _ => continue,
         };
-        let Some(p) = array_body(bytes, off, tag) else {
+        let Some(header) = array_header_at(bytes, off, tag, stride) else {
             continue;
         };
-        let Some((count, attr, values_at)) = array_header(bytes, p) else {
-            continue;
-        };
-        if count <= MAX_ARRAY_VALUES && attrs.contains(&attr) {
+        if header.count <= MAX_ARRAY_VALUES && attrs.contains(&header.reference) {
             arrays
                 .spans
-                .entry((tag, attr))
+                .entry((tag, header.reference))
                 .or_default()
                 .push(ArraySpan {
-                    start: values_at,
-                    count,
+                    start: header.data,
+                    count: header.count,
                 });
         }
     }
@@ -393,22 +372,6 @@ fn tripled_b_curve_nurbs(bytes: &[u8], attr_at: usize) -> Option<(u32, usize)> {
     Some((u32::from(nurbs), nurbs_at.checked_add(2)?))
 }
 
-fn unique_knots(knots: &[f64]) -> (Vec<f64>, Vec<usize>) {
-    let mut values = Vec::new();
-    let mut multiplicities = Vec::<usize>::new();
-    for &knot in knots {
-        if values.last() == Some(&knot) {
-            if let Some(multiplicity) = multiplicities.last_mut() {
-                *multiplicity += 1;
-            }
-        } else {
-            values.push(knot);
-            multiplicities.push(1);
-        }
-    }
-    (values, multiplicities)
-}
-
 fn array_spans(arrays: &Arrays, tag: u8, attr: u32) -> Vec<ArraySpan> {
     let mut spans = arrays.spans.get(&(tag, attr)).cloned().unwrap_or_default();
     for array in arrays.compact.get(&attr).into_iter().flatten() {
@@ -423,23 +386,15 @@ fn array_spans(arrays: &Arrays, tag: u8, attr: u32) -> Vec<ArraySpan> {
 }
 
 fn f64_values(bytes: &[u8], span: ArraySpan) -> Option<Vec<f64>> {
-    (0..span.count)
-        .map(|index| {
-            span.start
-                .checked_add(index.checked_mul(8)?)
-                .and_then(|offset| View::f64_be_at(bytes, offset))
-        })
-        .collect()
+    bytes
+        .get(span.start..)
+        .and_then(|raw| read_prefix(raw, span.count, 8, View::f64_be_at))
 }
 
 fn u16_values(bytes: &[u8], span: ArraySpan) -> Option<Vec<u16>> {
-    (0..span.count)
-        .map(|index| {
-            span.start
-                .checked_add(index.checked_mul(2)?)
-                .and_then(|offset| View::u16_be_at(bytes, offset))
-        })
-        .collect()
+    bytes
+        .get(span.start..)
+        .and_then(|raw| read_prefix(raw, span.count, 2, View::u16_be_at))
 }
 
 fn unique_control_span(
@@ -527,8 +482,8 @@ struct KnotEdit {
 
 impl KnotEdit {
     fn new(old: &[f64], new: &[f64]) -> Option<Self> {
-        let (old, multiplicities) = unique_knots(old);
-        let (new, new_multiplicities) = unique_knots(new);
+        let (old, multiplicities): (Vec<_>, Vec<_>) = grouped_knots(old).into_iter().unzip();
+        let (new, new_multiplicities): (Vec<_>, Vec<_>) = grouped_knots(new).into_iter().unzip();
         (multiplicities == new_multiplicities).then_some(Self {
             old,
             multiplicities,
@@ -556,65 +511,6 @@ impl KnotEdit {
             values: self.new,
         })
     }
-}
-
-fn append_homogeneous_pole(
-    out: &mut Vec<f64>,
-    point: FinitePoint3,
-    weight: Option<f64>,
-    scale: f64,
-) -> Option<()> {
-    let point = point.get();
-    let factor = weight.unwrap_or(1.0);
-    if factor.abs() <= f64::EPSILON {
-        return None;
-    }
-    let homogeneous = [point.x, point.y, point.z].map(|value| match weight {
-        Some(weight) => weighted_metres(value, weight, scale),
-        None => metres(value, scale),
-    });
-    if !homogeneous.iter().all(|value| value.is_finite()) {
-        return None;
-    }
-    out.extend(homogeneous);
-    if let Some(weight) = weight {
-        out.push(weight);
-    }
-    Some(())
-}
-
-fn homogeneous_poles(poles: &NurbsPoles3<FinitePoint3>, scale: f64) -> Option<Vec<f64>> {
-    let mut out = Vec::new();
-    match poles {
-        NurbsPoles3::Polynomial { points } => {
-            for point in points {
-                append_homogeneous_pole(&mut out, *point, None, scale)?;
-            }
-        }
-        NurbsPoles3::Rational { points } => {
-            for pole in points {
-                append_homogeneous_pole(&mut out, pole.point, Some(pole.weight.get()), scale)?;
-            }
-        }
-    }
-    Some(out)
-}
-
-fn homogeneous_grid_poles(poles: &NurbsPoleGrid<FinitePoint3>, scale: f64) -> Option<Vec<f64>> {
-    let mut out = Vec::new();
-    match poles {
-        NurbsPoleGrid::Polynomial { rows } => {
-            for point in rows.iter().flatten() {
-                append_homogeneous_pole(&mut out, *point, None, scale)?;
-            }
-        }
-        NurbsPoleGrid::Rational { rows } => {
-            for pole in rows.iter().flatten() {
-                append_homogeneous_pole(&mut out, pole.point, Some(pole.weight.get()), scale)?;
-            }
-        }
-    }
-    Some(out)
 }
 
 fn scan_surface_descriptors(bytes: &[u8]) -> HashMap<u32, SurfaceDescriptor> {
@@ -717,8 +613,8 @@ pub fn curve_patch_plan(
             descriptor.knot_attr,
         ]),
     );
-    let old_poles = homogeneous_poles(old.pole_rows(), scale)?;
-    let poles = homogeneous_poles(new.pole_rows(), scale)?;
+    let old_poles = curve_homogeneous_poles(old.pole_rows(), scale)?;
+    let poles = curve_homogeneous_poles(new.pole_rows(), scale)?;
     let control_span = unique_control_span(bytes, &arrays, descriptor.control_attr, &old_poles)?;
     Some(vec![
         ArrayWrite {
@@ -780,8 +676,8 @@ pub fn surface_patch_plan(
         return None;
     }
     let arrays = scan_arrays(bytes, &HashSet::from(descriptor.refs));
-    let old_poles = homogeneous_grid_poles(old.pole_grid(), scale)?;
-    let poles = homogeneous_grid_poles(new.pole_grid(), scale)?;
+    let old_poles = grid_homogeneous_poles(old.pole_grid(), scale)?;
+    let poles = grid_homogeneous_poles(new.pole_grid(), scale)?;
     let control_span = unique_control_span(bytes, &arrays, control_attr, &old_poles)?;
     Some(vec![
         ArrayWrite {

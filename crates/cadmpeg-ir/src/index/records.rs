@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use super::{lookup_identity, public_result, IdentityIndex, StandardIndex};
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::geometry::{pcurve::Pcurve, Curve, ProceduralCurve, ProceduralSurface, Surface};
 use crate::subd::SubdSurface as Subd;
 use crate::topology::{Body, ChildLists, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};

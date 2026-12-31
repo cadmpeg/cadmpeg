@@ -38,6 +38,8 @@
 //!   classes declared after it move to it on the same evidence.
 //! - The root class has one object, so a tag naming it never opens one.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
@@ -50,8 +52,8 @@ type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 
 use crate::container::ContainerScan;
 use crate::declaration::{declarations, Declaration};
-use crate::framed_string::{text_range, MARKER as STRING_MARKER};
-use crate::word::{word_at, Word, CLASS_TAG_BIT};
+use crate::word::{is_class_token, word_at, Word, CLASS_TAG_BIT};
+use cadmpeg_core::mfc_string::{text_range, MARKER as STRING_MARKER};
 
 const WALKED_CONFIGURATION_COUNT: CoverageKey =
     CoverageKey::new("object_stream_class_map_configuration_count");
@@ -125,10 +127,11 @@ pub(crate) fn coverage(
     scan: &ContainerScan<'_>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Coverage, CodecError> {
-    let mut streams = HashMap::<String, &[u8]>::new();
+    let mut streams = HashMap::<String, Option<&[u8]>>::new();
     for section in scan.sections() {
         if let Some(name) = section.name() {
-            streams.insert(
+            cadmpeg_core::collections::insert_consistent(
+                &mut streams,
                 name.replace('\\', "/").to_ascii_lowercase(),
                 section.payload(),
             );
@@ -138,10 +141,17 @@ pub(crate) fn coverage(
     let mut reconciled = 0_usize;
     let mut declarations = 0_usize;
     for (name, payload) in &streams {
+        let Some(payload) = *payload else {
+            continue;
+        };
         if !crate::container::is_configuration(name) {
             continue;
         }
-        let Some(features) = streams.get(&format!("{name}-resolvedfeatures")).copied() else {
+        let Some(features) = streams
+            .get(&format!("{name}-resolvedfeatures"))
+            .copied()
+            .flatten()
+        else {
             continue;
         };
         let Some(count) = resolved_count(features) else {
@@ -177,7 +187,9 @@ pub(crate) fn compound_opening(resolved: &[u8]) -> bool {
 }
 
 fn declaration_at(stream: &[u8], at: usize) -> bool {
-    stream.get(at..at + NEW_CLASS_TAG.len()) == Some(&NEW_CLASS_TAG[..])
+    at.checked_add(NEW_CLASS_TAG.len())
+        .and_then(|end| stream.get(at..end))
+        == Some(&NEW_CLASS_TAG[..])
 }
 
 fn count_overflow() -> CodecError {
@@ -413,8 +425,14 @@ impl<'p, 'a, 'c> ObjectStream<'p, 'a, 'c> {
             .and_then(|bytes| bytes.checked_add(self.payload.len()))
             .and_then(|bytes| bytes.checked_add(self.features.len()))
             .ok_or_else(count_overflow)?;
-        let index_charges = index_bytes / CLASS_MAP_INDEX_BYTES_PER_CHARGE
-            + usize::from(index_bytes % CLASS_MAP_INDEX_BYTES_PER_CHARGE != 0);
+        let index_charges = index_bytes
+            .checked_div(CLASS_MAP_INDEX_BYTES_PER_CHARGE)
+            .and_then(|quot| {
+                index_bytes
+                    .checked_rem(CLASS_MAP_INDEX_BYTES_PER_CHARGE)
+                    .and_then(|rem| quot.checked_add(usize::from(rem != 0)))
+            })
+            .ok_or_else(count_overflow)?;
         self.ctx.charge_entities(
             u64_from_index(index_charges),
             "walk SLDPRT object-stream class map",
@@ -443,14 +461,17 @@ impl<'p> StreamIndex<'p> {
             &mut single_openings,
             declarations
                 .iter()
-                .map(|declaration| (opening(payload, declaration.body()), ())),
+                .filter_map(|declaration| Some((opening(payload, declaration.body()?), ()))),
         );
         let unique =
             |bytes: &[u8]| single_openings.get(bytes) == Some(&Some(())) && distinct_bytes(bytes);
         let mut site_openings = FastMap::default();
         let mut openings = FastMap::<&[u8], Vec<usize>>::default();
         for declaration in &declarations {
-            let bytes = opening(payload, declaration.body());
+            let Some(body) = declaration.body() else {
+                continue;
+            };
+            let bytes = opening(payload, body);
             if unique(bytes) {
                 openings.entry(bytes).or_default();
                 if !AMBIGUOUS_OPENING_CLASSES.contains(&declaration.name) {
@@ -462,7 +483,9 @@ impl<'p> StreamIndex<'p> {
         for bytes in openings.keys() {
             if let (Some(&b0), Some(&b1)) = (bytes.first(), bytes.get(1)) {
                 let code = (usize::from(b0) << 8) | usize::from(b1);
-                starts[code >> 6] |= 1u64 << (code & 63);
+                if let Some(bit) = 1_u64.checked_shl(u32::from(b1 & 63)) {
+                    starts[code >> 6] |= bit;
+                }
             }
         }
         let candidates = |stream: &'p [u8]| {
@@ -471,7 +494,9 @@ impl<'p> StreamIndex<'p> {
                 .enumerate()
                 .filter(move |(_, window)| {
                     let code = (usize::from(window[0]) << 8) | usize::from(window[1]);
-                    (starts[code >> 6] & (1u64 << (code & 63))) != 0
+                    1_u64
+                        .checked_shl(u32::from(window[1] & 63))
+                        .is_some_and(|bit| (starts[code >> 6] & bit) != 0)
                 })
         };
         let mut feature_openings = FastMap::<&[u8], Vec<usize>>::default();
@@ -562,10 +587,11 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
     }
 
     fn run(&mut self) -> Result<(), CodecError> {
+        const SITE_OPENING_LEN: usize = 2 + OPENING_LEN;
         let payload = self.payload;
         let mut declaration = 0_usize;
         let mut at = 0_usize;
-        while at + 1 < payload.len() {
+        while at.checked_add(1).is_some_and(|next| next < payload.len()) {
             if self.seed.as_ref().is_some_and(|seed| at >= seed.at) {
                 if let Some(seed) = self.seed.take() {
                     self.apply(&seed);
@@ -577,7 +603,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
                 .get(declaration)
                 .is_some_and(|found| found.offset < at)
             {
-                declaration += 1;
+                declaration = declaration.checked_add(1).ok_or_else(count_overflow)?;
             }
             if let Some(found) = self
                 .index
@@ -586,15 +612,15 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
                 .copied()
                 .filter(|found| found.offset == at)
             {
-                declaration += 1;
+                declaration = declaration.checked_add(1).ok_or_else(count_overflow)?;
                 self.declare(found)?;
-                at = found.body();
+                at = found.body().ok_or_else(count_overflow)?;
                 continue;
             }
             let Some(word) = View::u16_le_at(payload, at) else {
                 break;
             };
-            if word & CLASS_TAG_BIT != 0 && word != u16::MAX {
+            if is_class_token(word) {
                 let index = i64::from(word & !CLASS_TAG_BIT);
                 let held = self
                     .known
@@ -604,16 +630,20 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
                 if let Some(name) = held {
                     if self.opens_object(at, name) {
                         self.next = add(self.next, 1)?;
-                        at += 2;
+                        at = at.checked_add(2).ok_or_else(count_overflow)?;
                         continue;
                     }
-                } else if at + 2 + OPENING_LEN <= payload.len() && self.reference_site(at, index)? {
+                } else if at
+                    .checked_add(SITE_OPENING_LEN)
+                    .is_some_and(|end| end <= payload.len())
+                    && self.reference_site(at, index)?
+                {
                     self.next = add(self.next, 1)?;
-                    at += 2;
+                    at = at.checked_add(2).ok_or_else(count_overflow)?;
                     continue;
                 }
             }
-            at += 1;
+            at = at.checked_add(1).ok_or_else(count_overflow)?;
         }
         Ok(())
     }
@@ -637,11 +667,12 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
     }
 
     fn declare(&mut self, found: Declaration<'p>) -> Result<(), CodecError> {
-        let bytes = opening(self.payload, found.body());
+        let body = found.body().ok_or_else(count_overflow)?;
+        let bytes = opening(self.payload, body);
         let mut index = self.next;
         let mut confirmed = false;
         if self.index.single_openings.get(bytes) == Some(&Some(())) && distinct_bytes(bytes) {
-            let readings = self.readings(found.body(), index)?;
+            let readings = self.readings(body, index)?;
             if readings.get(&0).is_some_and(|count| *count > 0) {
                 confirmed = true;
             } else if let Some(shift) = dominant_shift(&readings) {
@@ -656,10 +687,10 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         }
         self.known.insert(index, found.name);
         self.order.push(found.name);
-        let opening_word = word_at(self.payload, found.body());
+        let opening_word = word_at(self.payload, body);
         let class = self.classes.entry(found.name).or_insert_with(|| Class {
             index,
-            body: found.body(),
+            body,
             opening: opening_word,
             anchors: 0,
             anchored: false,
@@ -677,7 +708,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             .get(found.name)
             .is_some_and(|class| !class.anchored)
         {
-            let anchors = self.anchors(found.body());
+            let anchors = self.anchors(body);
             if let Some(class) = self.classes.get_mut(found.name) {
                 class.anchors = anchors;
                 class.anchored = true;
@@ -690,42 +721,57 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         let Some(class) = self.classes.get(name) else {
             return false;
         };
-        let after = word_at(self.payload, at + 2);
+        let Some(body_at) = at.checked_add(2) else {
+            return false;
+        };
+        let after = word_at(self.payload, body_at);
         if after == Word::Tag
             && class.opening != Word::Data
             && self.nested_tags == NestedTagReading::Held
-            && !self.event(at + 2)
+            && !self.event(body_at)
         {
             return false;
         }
         let mut opens = class.opening == Word::Data
             || match after {
                 Word::Data => false,
-                Word::Tag => self.nested_tags == NestedTagReading::Unchecked || self.event(at + 2),
+                Word::Tag => self.nested_tags == NestedTagReading::Unchecked || self.event(body_at),
                 _ => true,
             };
         if opens && class.samples < ANCHOR_SAMPLES {
-            let anchors = self.anchors(at + 2);
+            let anchors = self.anchors(body_at);
             if let Some(class) = self.classes.get_mut(name) {
                 class.anchors &= anchors;
-                class.samples += 1;
+                if let Some(next_samples) = class.samples.checked_add(1) {
+                    class.samples = next_samples;
+                }
             }
         }
         let anchors = self.classes.get(name).map_or(0, |class| class.anchors);
         if !opens && anchors != 0 {
-            opens = self.event(at + 2 + first_anchor(anchors));
+            opens = body_at
+                .checked_add(first_anchor(anchors))
+                .is_some_and(|pos| self.event(pos));
         }
         if !opens && name.ends_with("Handle") {
-            opens = self.payload.get(at + 2..at + 6) == Some(&EXTENDED_HANDLE_CELL[..]);
+            opens = body_at
+                .checked_add(4)
+                .and_then(|end| self.payload.get(body_at..end))
+                == Some(&EXTENDED_HANDLE_CELL[..]);
         }
         opens
     }
 
     fn reference_site(&mut self, at: usize, index: i64) -> Result<bool, CodecError> {
+        const NEG_LARGEST_MOVE_DOWN: i64 = -LARGEST_MOVE_DOWN;
         self.charge(1)?;
         let payload = self.payload;
-        let Some(&name) = payload
-            .get(at + 2..at + 2 + OPENING_LEN)
+        let Some(body_at) = at.checked_add(2) else {
+            return Ok(false);
+        };
+        let Some(&name) = body_at
+            .checked_add(OPENING_LEN)
+            .and_then(|end| payload.get(body_at..end))
             .and_then(|bytes| self.index.site_openings.get(bytes))
         else {
             return Ok(false);
@@ -737,13 +783,13 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             return Ok(false);
         }
         let shift = sub(index, held)?;
-        if shift == 0 || !(-LARGEST_MOVE_DOWN..=LARGEST_MOVE_UP).contains(&shift) {
+        if shift == 0 || !(NEG_LARGEST_MOVE_DOWN..=LARGEST_MOVE_UP).contains(&shift) {
             return Ok(false);
         }
         if self.site_occurrences(at)? < MIN_REFERENCE_SITE_OCCURRENCES {
             return Ok(false);
         }
-        let bytes = clipped(payload, at + 2, OPENING_LEN);
+        let bytes = clipped(payload, body_at, OPENING_LEN);
         if self.feature_support(held, bytes)? > self.feature_support(index, bytes)? {
             return Ok(false);
         }
@@ -754,7 +800,11 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             class.index = index;
         }
         if let Some(position) = self.order.iter().position(|declared| *declared == name) {
-            let later = self.order[position + 1..].to_vec();
+            let later = position
+                .checked_add(1)
+                .and_then(|start| self.order.get(start..))
+                .unwrap_or(&[])
+                .to_vec();
             self.move_classes(&later, shift, at)?;
         }
         if self.since.contains(&name) {
@@ -804,7 +854,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         after
             .checked_sub(1)
             .and_then(|last| self.index.declarations.get(last))
-            .is_some_and(|found| at < found.body())
+            .is_some_and(|found| found.body().is_some_and(|body| at < body))
     }
 
     fn classes(&self) -> std::collections::BTreeMap<u32, String> {
@@ -931,6 +981,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
     }
 
     fn readings(&self, body: usize, index: i64) -> Result<HashMap<i64, usize>, CodecError> {
+        const NEG_LARGEST_MOVE_DOWN: i64 = -LARGEST_MOVE_DOWN;
         let payload = self.payload;
         let bytes = opening(payload, body);
         let mut readings = HashMap::<i64, usize>::new();
@@ -951,16 +1002,17 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             let Some(word) = View::u16_le_at(payload, tag_at) else {
                 continue;
             };
-            if word & CLASS_TAG_BIT == 0 || word == u16::MAX {
+            if !is_class_token(word) {
                 continue;
             }
             let shift = sub(i64::from(word & !CLASS_TAG_BIT), index)?;
             let named = add(index, shift)?;
-            if (-LARGEST_MOVE_DOWN..=LARGEST_MOVE_UP).contains(&shift)
+            if (NEG_LARGEST_MOVE_DOWN..=LARGEST_MOVE_UP).contains(&shift)
                 && named >= 0
                 && (shift == 0 || !self.known.contains_key(&named))
             {
-                *readings.entry(shift).or_default() += 1;
+                let entry = readings.entry(shift).or_default();
+                *entry = entry.checked_add(1).ok_or_else(count_overflow)?;
             }
         }
         Ok(readings)
@@ -976,10 +1028,14 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             return Ok(in_features);
         };
         let first = sites.partition_point(|&at| at <= body);
-        self.charge(u64_from_index(sites.len() - first))?;
-        let in_payload = sites[first..]
+        let tail = &sites[first..];
+        self.charge(u64_from_index(tail.len()))?;
+        let in_payload = tail
             .iter()
-            .filter(|&&at| clipped(self.payload, at + 2, OPENING_LEN) == bytes)
+            .filter(|&&at| {
+                at.checked_add(2)
+                    .is_some_and(|body_at| clipped(self.payload, body_at, OPENING_LEN) == bytes)
+            })
             .count();
         in_features
             .checked_add(in_payload)
@@ -1012,24 +1068,31 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
     }
 
     fn site_occurrences(&self, at: usize) -> Result<usize, CodecError> {
+        const PATTERN_LEN: usize = 2 + OPENING_LEN;
         let payload = self.payload;
-        let pattern = clipped(payload, at, 2 + OPENING_LEN);
-        let key = tag_key(payload[at], payload[at + 1]);
-        let mut count = 0;
+        let pattern = clipped(payload, at, PATTERN_LEN);
+        let second = at.checked_add(1).ok_or_else(count_overflow)?;
+        let key = tag_key(payload[at], payload[second]);
+        let mut count = 0_usize;
         let sites = &self.index.tags[key];
         let start = sites.partition_point(|&site| site < at);
         let mut scanned = 0_usize;
         let mut free = at;
         for &site in &sites[start..] {
             scanned = scanned.checked_add(1).ok_or_else(count_overflow)?;
-            if site < free || payload.get(site..site + pattern.len()) != Some(pattern) {
+            if site < free
+                || site
+                    .checked_add(pattern.len())
+                    .and_then(|end| payload.get(site..end))
+                    != Some(pattern)
+            {
                 continue;
             }
-            count += 1;
+            count = count.checked_add(1).ok_or_else(count_overflow)?;
             if count >= MIN_REFERENCE_SITE_OCCURRENCES {
                 break;
             }
-            free = site + pattern.len();
+            free = site.checked_add(pattern.len()).ok_or_else(count_overflow)?;
         }
         self.charge(u64_from_index(scanned))?;
         Ok(count)
@@ -1037,16 +1100,24 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
 
     fn anchors(&self, body: usize) -> u32 {
         (FIRST_ANCHOR_OFFSET..=LAST_ANCHOR_OFFSET)
-            .filter(|&offset| self.event(body + offset))
-            .fold(0, |mask, offset| mask | 1 << offset)
+            .filter(|&offset| body.checked_add(offset).is_some_and(|pos| self.event(pos)))
+            .fold(0_u32, |mask, offset| {
+                u32::try_from(offset)
+                    .ok()
+                    .and_then(|shift| 1_u32.checked_shl(shift))
+                    .map_or(mask, |bit| mask | bit)
+            })
     }
 
     fn event(&self, at: usize) -> bool {
         let payload = self.payload;
-        if at + 3 > payload.len() {
+        let Some(end) = at.checked_add(3) else {
+            return false;
+        };
+        if end > payload.len() {
             return false;
         }
-        if payload[at..at + 3] == STRING_MARKER
+        if payload[at..end] == STRING_MARKER
             || self
                 .index
                 .declarations
@@ -1056,15 +1127,14 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             return true;
         }
         View::u16_le_at(payload, at).is_some_and(|word| {
-            word & CLASS_TAG_BIT != 0
-                && word != u16::MAX
-                && self.known.contains_key(&i64::from(word & !CLASS_TAG_BIT))
+            is_class_token(word) && self.known.contains_key(&i64::from(word & !CLASS_TAG_BIT))
         })
     }
 }
 
 fn first_anchor(anchors: u32) -> usize {
-    usize::try_from(anchors.trailing_zeros()).unwrap_or(LAST_ANCHOR_OFFSET + 1)
+    const FALLBACK_ANCHOR_OFFSET: usize = LAST_ANCHOR_OFFSET + 1;
+    usize::try_from(anchors.trailing_zeros()).unwrap_or(FALLBACK_ANCHOR_OFFSET)
 }
 
 fn dominant_shift(readings: &HashMap<i64, usize>) -> Option<i64> {
@@ -1079,47 +1149,51 @@ fn dominant_shift(readings: &HashMap<i64, usize>) -> Option<i64> {
 }
 
 fn declared_first_index(payload: &[u8]) -> Option<i64> {
+    const MARKED_STRING_LEN: usize = 2 + STRING_MARKER.len();
     let declarations = class_declarations(payload).collect::<Vec<_>>();
     let position = declarations
         .iter()
         .position(|declaration| declaration.name == NAME_CLASS)?;
-    let name = declarations.get(position)?.body();
+    let name = declarations.get(position)?.body()?;
     let mut at = text_range(payload, name)?.end;
     let before = i64::try_from(position)
         .ok()?
         .checked_mul(DECLARATION_INDICES)?;
-    while at.checked_add(2 + STRING_MARKER.len())? <= payload.len() {
+    while at.checked_add(MARKED_STRING_LEN)? <= payload.len() {
         let word = View::u16_le_at(payload, at)?;
-        if word & CLASS_TAG_BIT != 0
-            && word != u16::MAX
-            && payload.get(at + 2..at + 2 + STRING_MARKER.len()) == Some(&STRING_MARKER[..])
+        let marker_start = at.checked_add(2)?;
+        let marker_end = marker_start.checked_add(STRING_MARKER.len())?;
+        if is_class_token(word) && payload.get(marker_start..marker_end) == Some(&STRING_MARKER[..])
         {
             let first = i64::from(word & !CLASS_TAG_BIT).checked_sub(before)?;
             return (0..=HIGHEST_DECLARED_FIRST_INDEX)
                 .contains(&first)
                 .then_some(first);
         }
-        at += 1;
+        at = at.checked_add(1)?;
     }
     None
 }
 
 fn name_tag_first_index(payload: &[u8]) -> Option<i64> {
     let mut counts = Vec::<(u8, usize)>::new();
-    let mut at = 0;
-    while at + 5 <= payload.len() {
+    let mut at = 0_usize;
+    while at.checked_add(5)? <= payload.len() {
         let index = payload[at];
+        let at1 = at.checked_add(1)?;
+        let at2 = at.checked_add(2)?;
+        let at5 = at.checked_add(5)?;
         if (1..=HIGHEST_NAME_TAG_INDEX).contains(&index)
-            && payload[at + 1] == 0x80
-            && payload[at + 2..at + 5] == STRING_MARKER
+            && payload[at1] == 0x80
+            && payload[at2..at5] == STRING_MARKER
         {
             match counts.iter_mut().find(|(found, _)| *found == index) {
-                Some((_, count)) => *count += 1,
+                Some((_, count)) => *count = count.checked_add(1)?,
                 None => counts.push((index, 1)),
             }
-            at += 5;
+            at = at5;
         } else {
-            at += 1;
+            at = at1;
         }
     }
     let mut best: Option<(u8, usize)> = None;
@@ -1128,7 +1202,7 @@ fn name_tag_first_index(payload: &[u8]) -> Option<i64> {
             best = Some((index, count));
         }
     }
-    best.map(|(index, _)| i64::from(index) - NAME_CLASS_ABOVE_FIRST_INDEX)
+    best.and_then(|(index, _)| i64::from(index).checked_sub(NAME_CLASS_ABOVE_FIRST_INDEX))
 }
 
 pub(crate) fn first_map_index(payload: &[u8]) -> u32 {

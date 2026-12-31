@@ -296,3 +296,15 @@ fn a_loft_name_matches_every_section() {
     attribute[7] = 9;
     assert!(!matched(LOFT_NAME, &tail, &attribute));
 }
+
+#[test]
+fn failed_relation_intent_adds_one_unresolved_target() {
+    let mut fixture = Fixture::dimension(6, 0, 0.015, -0.015);
+    let mut bad_relation = relation(INTENT_AT, &[ITEM_AT]);
+    // Non-zero relation link makes relation() fail while keeping the intent
+    // reference at relation_intent_offset.
+    bad_relation[22..26].copy_from_slice(&1_u32.to_le_bytes());
+    fixture.put(RELATION_AT, SIZE_RELATION, bad_relation);
+    let (_, outcome) = run_on(&fixture, &labels(), &Selections::default(), &body_names());
+    assert_eq!(outcome.unresolved_targets, 1);
+}

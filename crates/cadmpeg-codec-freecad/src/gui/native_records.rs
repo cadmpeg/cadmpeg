@@ -5,44 +5,20 @@ use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::CodecError;
 
 use super::property_value::validate_gui_property;
-use crate::native::{
-    parse_bool, GuiPropertyRecord, GuiStateRecord, GuiViewProviderRecord, ValueRecord,
-};
+use crate::native::{parse_int_flag, GuiPropertyRecord, GuiStateRecord, GuiViewProviderRecord};
+
+fn value_copy_bound_error(context: impl std::fmt::Display) -> CodecError {
+    CodecError::malformed(format_args!("{context} exceeds the value XML copy bound"))
+}
 
 pub(super) fn gui_state(
     xml: &XmlDocument<'_>,
     order: usize,
     node: roxmltree::Node<'_, '_>,
 ) -> Result<GuiStateRecord, CodecError> {
-    let mut values = Vec::new();
-    for (value_order, value) in node
-        .descendants()
-        .filter(|value| value.is_element() && *value != node)
-        .enumerate()
-    {
-        values.push(ValueRecord {
-            tag: value.tag_name().name().to_owned(),
-            order: value_order,
-            attributes: value
-                .attributes()
-                .map(|attribute| Ok((attribute.name().to_owned(), attribute.value().to_owned())))
-                .collect::<Result<_, CodecError>>()?,
-            text: value.text().map(ToOwned::to_owned),
-            raw_xml: crate::persistence::source_xml(xml, value).to_owned(),
-        });
-    }
-    let mut side_entries = Vec::new();
-    for value in node
-        .descendants()
-        .filter(roxmltree::Node::is_element)
-        .flat_map(|element| element.attributes())
-        .filter(|attribute| matches!(attribute.name(), "file" | "File"))
-        .map(|attribute| attribute.value())
-        .filter(|value| !value.is_empty())
-    {
-        side_entries.push(value.to_owned());
-    }
     let kind = node.tag_name().name().to_owned();
+    let (values, side_entries) = crate::persistence::extract_property_values(xml, node, None, true)
+        .map_err(|_| value_copy_bound_error(format_args!("GUI state {kind}")))?;
     let attributes = node
         .attributes()
         .map(|attribute| Ok((attribute.name().to_owned(), attribute.value().to_owned())))
@@ -57,24 +33,6 @@ pub(super) fn gui_state(
         side_entries,
         xml,
     })
-}
-
-pub(super) fn unique_child<'a, 'input>(
-    parent: roxmltree::Node<'a, 'input>,
-    tag: &str,
-) -> Result<Option<roxmltree::Node<'a, 'input>>, CodecError> {
-    let mut children = parent
-        .children()
-        .filter(|child| child.is_element() && child.has_tag_name(tag));
-    let Some(first) = children.next() else {
-        return Ok(None);
-    };
-    if children.next().is_some() {
-        return Err(CodecError::Malformed(
-            "GUI record has multiple child containers".into(),
-        ));
-    }
-    Ok(Some(first))
 }
 
 pub(super) fn append_native_provider(
@@ -100,11 +58,16 @@ pub(super) fn append_native_provider(
             })
             .transpose()?,
         name: name.to_owned(),
-        expanded: provider.attribute("expanded").and_then(parse_bool),
+        expanded: provider.attribute("expanded").and_then(parse_int_flag),
         order,
         raw_xml: crate::persistence::source_xml(xml, provider).to_owned(),
     });
-    let Some(container) = unique_child(provider, "Properties")? else {
+    let Some(container) = crate::native::unique_child_element(
+        provider,
+        "Properties",
+        "GUI record has multiple child containers",
+    )?
+    else {
         return Err(CodecError::malformed(format_args!(
             "ViewProvider {name} has no Properties"
         )));
@@ -146,38 +109,11 @@ pub(super) fn append_native_provider(
             ))
         })?;
         validate_gui_property(property, property_name, type_name)?;
-        let mut values = Vec::new();
-        for (value_order, value) in property
-            .descendants()
-            .filter(|value| value.is_element() && *value != property)
-            .enumerate()
-        {
-            values.push(ValueRecord {
-                tag: value.tag_name().name().to_owned(),
-                order: value_order,
-                attributes: value
-                    .attributes()
-                    .map(|attribute| {
-                        Ok((attribute.name().to_owned(), attribute.value().to_owned()))
-                    })
-                    .collect::<Result<_, CodecError>>()?,
-                text: value.text().map(ToOwned::to_owned),
-                raw_xml: crate::persistence::source_xml(xml, value).to_owned(),
-            });
-        }
-        let mut side_entries = Vec::new();
-        for value in values
-            .iter()
-            .flat_map(|value| value.attributes.iter())
-            .filter(|(attribute, _)| {
-                matches!(attribute.as_str(), "file" | "File")
-                    && !crate::property_type::is_xlink_type(type_name)
-            })
-            .map(|(_, value)| value.as_str())
-            .filter(|value| !value.is_empty())
-        {
-            side_entries.push(value.to_owned());
-        }
+        let (values, side_entries) =
+            crate::persistence::extract_property_values(xml, property, Some(type_name), false)
+                .map_err(|_| {
+                    value_copy_bound_error(format_args!("ViewProvider {name}.{property_name}"))
+                })?;
         properties.push(GuiPropertyRecord {
             id: crate::native::native_child_id("gui-property", &id, property_name),
             owner: id.clone(),

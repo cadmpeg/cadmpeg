@@ -17,27 +17,12 @@ const PLAIN_REFERENCE_LEN: usize =
     payload::FIRST_SIDE_TARGET_WORD - payload::FIRST_SIDE_OFFSET_REFERENCE;
 
 fn target_extents(prologue: DesignExtrudePrologue) -> [Option<u64>; 2] {
-    let (DesignExtrudePrologue::ReferenceAware {
-        direction_face_extend_values: [direction, _],
-        side_extent_discriminators: extents,
-        side_extent_discriminator_offsets: offsets,
-        ..
-    }
-    | DesignExtrudePrologue::ShiftedReferenceAware {
-        direction_face_extend_values: [direction, _],
-        side_extent_discriminators: extents,
-        side_extent_discriminator_offsets: offsets,
-        ..
-    }
-    | DesignExtrudePrologue::LegacyShifted {
-        direction_face_extend_values: [direction, _],
-        side_extent_discriminators: extents,
-        side_extent_discriminator_offsets: offsets,
-        ..
-    }) = prologue
-    else {
+    let Some(common) = prologue.shifted() else {
         return [None; 2];
     };
+    let [direction, _] = common.direction_face_extend_values;
+    let extents = common.side_extent_discriminators;
+    let offsets = common.side_extent_discriminator_offsets;
     let first = (extents[0] == TO_TARGET).then_some(offsets[0]);
     let second = if extents[1] == TO_TARGET {
         Some(offsets[1])

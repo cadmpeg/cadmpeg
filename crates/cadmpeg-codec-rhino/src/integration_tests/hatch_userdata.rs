@@ -11,7 +11,7 @@ use crate::test_support::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 const HATCH_OBJECT_TYPE: i64 = 0x0001_0000;
 const GRADIENT_APPLICATION: [u8; 16] = [
@@ -219,5 +219,93 @@ fn current_gradient_userdata_retains_the_hatch_loop() {
         )
     );
     assert_eq!(result.ir().geometry.curves.len(), 1);
+    assert_valid(&result);
+}
+
+#[test]
+fn repeated_gradient_userdata_charges_duplicate_record_resolved() {
+    let archive = ArchiveVersion::V8;
+    let first = gradient_userdata(archive, 1);
+    let second = gradient_userdata(archive, 1);
+    let hatch = hatch_record(archive, &[first, second].concat());
+    let result = decode(support::archive_writer("80", 202_608_010, &[hatch]));
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::RhinoLossCode::DuplicateRecordResolved.kind()),
+        "expected DuplicateRecordResolved for repeated GRADIENT_COLOR_DATA: {:?}",
+        result.report().losses
+    );
+    assert_valid(&result);
+}
+
+#[test]
+fn hatch_polycurve_loop_preserves_nested_class_wrapper_crc_warning() {
+    let archive = ArchiveVersion::V8;
+    let mut line_payload = support::polyline_payload(
+        &[
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [2.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0],
+        ],
+        &[0.0, 1.0, 2.0, 3.0],
+    );
+    let end = line_payload.len();
+    line_payload[end - 4..].copy_from_slice(&2_i32.to_le_bytes());
+    let mut child_wrapper = crate::test_support::test_dump::class_wrapper(
+        archive,
+        support::POLYLINE_CLASS,
+        &line_payload,
+    );
+    // Flip the child class-UUID chunk CRC byte (outer 12B + uuid chunk 12B hdr + 16B uuid + 4B crc - 1).
+    child_wrapper[43] ^= 1;
+
+    let mut polycurve = vec![0x10];
+    polycurve.extend_from_slice(&1_i32.to_le_bytes()); // segment count
+    polycurve.extend_from_slice(&0_i32.to_le_bytes()); // m_dim? / reserved
+    polycurve.extend_from_slice(&0_i32.to_le_bytes());
+    polycurve.extend_from_slice(&[0_u8; 48]);
+    polycurve.extend_from_slice(&2_i32.to_le_bytes()); // param count (segment_count + 1)
+    polycurve.extend_from_slice(&0.0_f64.to_le_bytes());
+    polycurve.extend_from_slice(&1.0_f64.to_le_bytes());
+    polycurve.extend_from_slice(&child_wrapper);
+
+    let mut payload = vec![0x12];
+    payload.extend_from_slice(&crate::hatch::tests::plane_bytes());
+    payload.extend_from_slice(&2.5_f64.to_le_bytes());
+    payload.extend_from_slice(&0.25_f64.to_le_bytes());
+    payload.extend_from_slice(&7_i32.to_le_bytes());
+    payload.extend_from_slice(&1_i32.to_le_bytes());
+    payload.push(0x11);
+    payload.extend_from_slice(&0_i32.to_le_bytes());
+    payload.extend_from_slice(&crate::test_support::test_dump::class_wrapper(
+        archive,
+        crate::curves::POLYCURVE.to_wire(),
+        &polycurve,
+    ));
+    payload.extend_from_slice(&3.0_f64.to_le_bytes());
+    payload.extend_from_slice(&4.0_f64.to_le_bytes());
+
+    let hatch = crate::test_support::test_dump::object_record_with_class_userdata(
+        archive,
+        HATCH_OBJECT_TYPE,
+        crate::hatch::CLASS.to_wire(),
+        &payload,
+        &[],
+    );
+    let result = decode(support::archive_writer("80", 202_608_011, &[hatch]));
+    assert_eq!(result.ir().geometry.curves.len(), 2);
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::RhinoLossCode::IntegrityFailure.kind()),
+        "expected IntegrityFailure for nested polycurve child wrapper CRC mismatch: {:?}",
+        result.report().losses
+    );
     assert_valid(&result);
 }

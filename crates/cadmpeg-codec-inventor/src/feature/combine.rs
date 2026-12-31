@@ -41,15 +41,17 @@ pub(super) fn stated<'a>(
     let tools = members(tools, PmDcFeatureReferenceFamily::ObjectCollection)
         .and_then(|tools| tools.iter().map(body).collect::<Option<Vec<_>>>())
         .ok_or(TOOLS)?;
+    if tools.is_empty() {
+        return Err("slot 1 is an empty tool collection");
+    }
     if tools.contains(&target) {
         return Err("a tool body is the target body");
     }
-    let op = match resolve(operation.index()).and_then(PmDcFeatureProperty::part_operation) {
-        Some(2) => super::operation::CombineOp::Cut,
-        Some(3) => super::operation::CombineOp::Join,
-        Some(4) => super::operation::CombineOp::Intersect,
-        _ => return Err("slot 2 is not a cut, join, or intersect operation"),
-    };
+    let op = resolve(operation.index())
+        .and_then(PmDcFeatureProperty::part_operation)
+        .and_then(super::operation::BodyBoolean::from_code)
+        .and_then(super::operation::BodyBoolean::boolean_op)
+        .ok_or("slot 2 is not a cut, join, or intersect operation")?;
     let Some(PmDcFeaturePropertyKind::Boolean {
         value: keep_tools, ..
     }) = resolve(keep_tools.index()).map(|property| &property.kind)

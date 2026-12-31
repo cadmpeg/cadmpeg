@@ -13,16 +13,19 @@ use cadmpeg_core::CodecError;
 
 use super::admission::EvaluationAdmission;
 use super::{decode, finite_or_refusal, model_curve_parameter_near_point_in_index_with_tolerance};
+use crate::geometry::nurbs::nurbs_curve_parameter_domain;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::surface_curves::SurfaceCurveFamily;
 use crate::geometry::{Curve, SolvedCurveGeometry};
 use crate::ids::CurveId;
 use crate::index::{ModelIndex, StandardIndex};
 use crate::math::portable::Portable;
-use crate::math::{wrap_parameter, Point3, Vector3};
+use crate::math::{Point3, Vector3};
+use crate::scalar::wrap_parameter;
+use crate::scalar::FinitePoint3;
 use crate::scalar::FiniteReal;
-use crate::topology::{IncreasingParameterInterval, Sense};
-use crate::units::FinitePoint3;
+use crate::scalar::IncreasingParameterInterval;
+use crate::topology::Sense;
 
 const TAU: f64 = std::f64::consts::TAU;
 
@@ -306,17 +309,23 @@ pub fn conic_angle_within(
     }
 }
 
-pub fn bounded_domain(curve: &Curve) -> Option<[f64; 2]> {
-    curve
-        .parameter_range
+fn curve_parameter_interval(
+    index: Option<&ModelIndex<'_>>,
+    curve: &Curve,
+    allow_periodic: bool,
+) -> Option<IncreasingParameterInterval> {
+    index
+        .and_then(|index| trim_interval(index, &curve.id))
+        .or(curve.parameter_range)
         .or_else(|| {
             let solved = curve.geometry.solved()?;
-            match solved.period() {
-                Some(_) => None,
-                None => solved.closed_traversal_range(),
-            }
+            (allow_periodic || solved.period().is_none())
+                .then(|| solved.closed_traversal_range())?
         })
-        .map(IncreasingParameterInterval::endpoints)
+}
+
+pub fn bounded_domain(curve: &Curve) -> Option<[f64; 2]> {
+    curve_parameter_interval(None, curve, false).map(IncreasingParameterInterval::endpoints)
 }
 
 fn trim_interval(index: &ModelIndex<'_>, curve: &CurveId) -> Option<IncreasingParameterInterval> {
@@ -348,27 +357,76 @@ pub fn model_curve_period(
         .period()
 }
 
+/// The parameters of one turn of a `curve` that closes: its
+/// [period](SolvedCurveGeometry::period), or the knot domain of a B-spline
+/// whose ends meet and that states no period.
+///
+/// # Errors
+///
+/// Returns the resource limit that an evaluation reaches.
+pub fn closed_turn<'ctx, 'arena: 'ctx>(
+    admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
+    curve: &SolvedCurveGeometry,
+) -> Result<Option<[f64; 2]>, ResourceLimit> {
+    if let Some(period) = curve.period() {
+        return Ok(Some(period.endpoints()));
+    }
+    let SolvedCurveGeometry::Nurbs(nurbs) = curve else {
+        return Ok(None);
+    };
+    let Some(domain) = nurbs_curve_parameter_domain(nurbs) else {
+        return Ok(None);
+    };
+    let domain = domain.endpoints();
+    let gap = closure(admission, curve, domain)?;
+    Ok(gap
+        .is_some_and(|(start, gap)| closes_within_rounding(start.get(), gap))
+        .then_some(domain))
+}
+
+/// The parameter in the knot domain of the B-spline `curve` that has the same
+/// place as `parameter` on the [closed turn](closed_turn). It is `parameter`
+/// itself within the domain, on an open curve and on another curve.
+///
+/// # Errors
+///
+/// Returns the resource limit that an evaluation reaches.
+pub fn parameter_in_closed_turn<'ctx, 'arena: 'ctx>(
+    admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
+    curve: &SolvedCurveGeometry,
+    parameter: f64,
+) -> Result<f64, ResourceLimit> {
+    let SolvedCurveGeometry::Nurbs(nurbs) = curve else {
+        return Ok(parameter);
+    };
+    if nurbs_curve_parameter_domain(nurbs).is_none_or(|domain| {
+        let [low, high] = domain.endpoints();
+        (low..=high).contains(&parameter)
+    }) {
+        return Ok(parameter);
+    }
+    Ok(
+        closed_turn(admission, curve)?.map_or(parameter, |[first, last]| {
+            first + (parameter - first).rem_euclid(last - first)
+        }),
+    )
+}
+
 /// The range of an edge that covers the whole of `curve`: the parameters of a
 /// trimmed curve, the interval that the curve states, or the
 /// [closed traversal](SolvedCurveGeometry::closed_traversal_range) of its
 /// solved form.
 #[must_use]
 pub fn whole_range(index: &ModelIndex<'_>, curve: &Curve) -> Option<[f64; 2]> {
-    trim_interval(index, &curve.id)
-        .or(curve.parameter_range)
-        .or_else(|| curve.geometry.solved()?.closed_traversal_range())
-        .map(IncreasingParameterInterval::endpoints)
+    curve_parameter_interval(Some(index), curve, true).map(IncreasingParameterInterval::endpoints)
 }
 
 pub fn seed_domain(index: &ModelIndex<'_>, curve: &Curve) -> Option<[f64; 2]> {
     let mut curve = curve;
     let mut visited = HashSet::new();
     while visited.insert(curve.id.as_str()) {
-        let stated = trim_interval(index, &curve.id)
-            .map(IncreasingParameterInterval::endpoints)
-            .or_else(|| bounded_domain(curve));
-        if stated.is_some() {
-            return stated;
+        if let Some(stated) = curve_parameter_interval(Some(index), curve, false) {
+            return Some(stated.endpoints());
         }
         let construction = index
             .procedural_curves_for_curve(curve.id.as_str(), StandardIndex)
@@ -459,6 +517,35 @@ pub fn vertex_parameters(
     Ok(last.map(|last| [first, last]))
 }
 
+/// The largest finite distance from each vertex in `points` to `curve` at its
+/// corresponding parameter in `params`. Returns `0.0` where neither evaluation
+/// yields a finite point.
+///
+/// # Errors
+///
+/// Returns a resource-limit error where curve evaluation exhausts a ceiling of
+/// the session `ctx`.
+pub fn worst_endpoint_offset(
+    ctx: &DecodeContext<'_>,
+    index: &ModelIndex<'_>,
+    curve: &CurveId,
+    points: [Point3; 2],
+    params: [f64; 2],
+) -> Result<f64, CodecError> {
+    let mut worst = 0.0f64;
+    for (point, parameter) in points.into_iter().zip(params) {
+        if let Some(foot) = finite_or_refusal(super::model_curve_point_by_id(
+            EvaluationAdmission::Decode(ctx),
+            index,
+            curve,
+            parameter,
+        ))? {
+            worst = worst.max(foot.get().distance(point));
+        }
+    }
+    Ok(worst)
+}
+
 /// The point where `curve` starts over `range`, and the distance from it to
 /// the point where the curve ends. The curve closes over `range` where that
 /// distance is within the tolerance of the edge.
@@ -472,8 +559,7 @@ pub fn closure<'ctx, 'arena: 'ctx>(
     [start, end]: [f64; 2],
 ) -> Result<Option<(FinitePoint3, f64)>, ResourceLimit> {
     let admission = admission.into();
-    let point =
-        |parameter| finite_or_refusal(decode::curve_point_solved(admission, curve, parameter));
+    let point = |parameter| finite_or_refusal(decode::curve_point(admission, curve, parameter));
     let (Some(first), Some(last)) = (point(start)?, point(end)?) else {
         return Ok(None);
     };
@@ -487,6 +573,89 @@ pub fn closure<'ctx, 'arena: 'ctx>(
 pub fn closes_within_rounding(start: Point3, gap: f64) -> bool {
     let scale = start.distance(Point3::new(0.0, 0.0, 0.0)).max(1.0);
     gap <= scale * (f64::EPSILON * 1024.0)
+}
+
+/// Whether `geometry` (bare or under `Transformed`) is one of the five
+/// analytic curve kinds: line, circle, ellipse, parabola, or hyperbola.
+#[must_use]
+pub fn is_analytic_curve(geometry: &SolvedCurveGeometry) -> bool {
+    matches!(
+        geometry.unplaced(),
+        SolvedCurveGeometry::Line(_)
+            | SolvedCurveGeometry::Circle(_)
+            | SolvedCurveGeometry::Ellipse(_)
+            | SolvedCurveGeometry::Parabola(_)
+            | SolvedCurveGeometry::Hyperbola(_)
+    )
+}
+
+/// World-space projection of `point` onto the frame of a `Circle` or `Ellipse`
+/// (bare or under `Transformed`): `(world_in_plane_distance, circle_offset)`.
+/// `circle_offset` is `Some((in_plane - radius).hypot(along_axis))` only for an
+/// unplaced `Circle`. Returns `None` for non-conic curves or singular transforms.
+#[must_use]
+pub fn conic_frame_projection(
+    geometry: &SolvedCurveGeometry,
+    point: Point3,
+) -> Option<(f64, Option<f64>)> {
+    let (current, transforms) = geometry.unplaced_with_placements();
+    let mut local = point;
+    for transform in &transforms {
+        let inverse = transform.try_inverse_affine().ok()?;
+        local = inverse.apply_point(local)?.get();
+    }
+    let (center, frame, circle_radius) = match current {
+        SolvedCurveGeometry::Circle(circle) => (
+            circle.center().get(),
+            circle.frame(),
+            Some(circle.radius().get()),
+        ),
+        SolvedCurveGeometry::Ellipse(ellipse) => (ellipse.center().get(), ellipse.frame(), None),
+        _ => return None,
+    };
+    let axis = *frame.axis().as_raw();
+    let reference = *frame.reference().as_raw();
+    let transverse = axis.cross(reference);
+    let delta = local.vector_from(center);
+    let local_in_plane = delta.dot(reference).portable_hypot(delta.dot(transverse));
+    let along_axis = delta.dot(axis);
+    if !local_in_plane.is_finite() || !along_axis.is_finite() {
+        return None;
+    }
+    if transforms.is_empty() {
+        let offset = circle_radius
+            .map(|radius| (local_in_plane - radius).portable_hypot(along_axis))
+            .filter(|offset| offset.is_finite());
+        return Some((local_in_plane, offset));
+    }
+    let mut axis_foot = center.translated(axis, along_axis);
+    for transform in transforms.into_iter().rev() {
+        axis_foot = transform.apply_point(axis_foot)?.get();
+    }
+    let world_in_plane = point.distance(axis_foot);
+    world_in_plane.is_finite().then_some((world_in_plane, None))
+}
+
+/// Whether unconstrained foot inversion is admissible for `point` on
+/// `geometry`: true for all five analytic curve kinds, except a point within
+/// world-space `tolerance` of a circle/ellipse axis (or under a singular
+/// transform).
+#[must_use]
+pub fn analytic_fallback_allowed(
+    geometry: &SolvedCurveGeometry,
+    point: Point3,
+    tolerance: f64,
+) -> bool {
+    match geometry.unplaced() {
+        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
+            conic_frame_projection(geometry, point)
+                .is_some_and(|(in_plane, _)| in_plane > tolerance)
+        }
+        SolvedCurveGeometry::Line(_)
+        | SolvedCurveGeometry::Parabola(_)
+        | SolvedCurveGeometry::Hyperbola(_) => true,
+        _ => false,
+    }
 }
 
 #[cfg(test)]

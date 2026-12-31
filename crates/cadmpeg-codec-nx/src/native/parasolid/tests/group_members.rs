@@ -62,12 +62,13 @@ fn group_primary_scopes_include_plain_and_partition_sources() {
             source.inflated = bytes;
             let current_streams = [source];
             let events = crate::native::parasolid::parasolid_deltas_events(&current_streams);
-            let (groups, members) = crate::native::parasolid::parasolid_groups(
+            let (groups, members, broken) = crate::native::parasolid::parasolid_groups(
                 &current_streams,
                 &BTreeMap::new(),
                 &events,
             )
             .unwrap();
+            assert!(broken.is_empty());
             assert_eq!(groups.len(), 1);
             assert_eq!(members.len(), 1);
             assert_eq!(members[0].primary_stream_ordinal, 0);
@@ -87,12 +88,15 @@ fn group_members_follow_complete_bidirectional_type_91_chain() {
     let tail_member = membership_record(16, 101, Some(51), Vec::new());
     let records = [group, head, tail, head_member, tail_member];
 
-    let members = {
-        let mut members = Vec::new();
-        crate::native::parasolid::group_state::GroupState::from_records(&records)
-            .append_members(4, &mut members);
-        members
-    };
+    let (members, broken_valid) =
+        {
+            let mut members = Vec::new();
+            let mut broken = Vec::new();
+            crate::native::parasolid::group_state::GroupState::from_records(&records)
+                .append_members(4, &mut members, &mut broken);
+            (members, broken)
+        };
+    assert!(broken_valid.is_empty());
 
     assert_eq!(members.len(), 2);
     assert_eq!(members[0].list_record_xmt, 30);
@@ -125,13 +129,44 @@ fn group_members_follow_complete_bidirectional_type_91_chain() {
         next_member: 1,
         previous_member: 99,
     };
-    let broken_members = {
-        let mut members = Vec::new();
-        crate::native::parasolid::group_state::GroupState::from_records(&broken)
-            .append_members(4, &mut members);
-        members
-    };
+    let (broken_members, broken_reported) =
+        {
+            let mut members = Vec::new();
+            let mut broken_chains = Vec::new();
+            crate::native::parasolid::group_state::GroupState::from_records(&broken)
+                .append_members(4, &mut members, &mut broken_chains);
+            (members, broken_chains)
+        };
     assert!(broken_members.is_empty());
+    assert_eq!(broken_reported.len(), 1);
+    assert_eq!(broken_reported[0].stream_ordinal, 4);
+    assert_eq!(broken_reported[0].group_node_id, 7);
+}
+
+#[test]
+fn colliding_group_xmt_keeps_unique_group_members_and_reports_unresolved() {
+    let colliding_a = membership_record(90, 10, Some(7), vec![3, 4, 5, 6, 40]);
+    let colliding_b = membership_record(90, 10, Some(7), vec![3, 4, 5, 6, 41]);
+    let readable_group = membership_record(90, 11, Some(7), vec![3, 4, 5, 6, 30]);
+    let head = membership_record(91, 30, None, vec![11, 100, 3, 4, 1, 1]);
+    let member = membership_record(14, 100, Some(50), Vec::new());
+    let records = [colliding_a, colliding_b, readable_group, head, member];
+
+    let mut members = Vec::new();
+    let mut broken = Vec::new();
+    crate::native::parasolid::group_state::GroupState::from_records(&records).append_members(
+        4,
+        &mut members,
+        &mut broken,
+    );
+
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0].group_xmt, 11);
+    assert_eq!(members[0].group_node_id, 7);
+    assert_eq!(members[0].target.node_id, 50);
+    assert_eq!(broken.len(), 1);
+    assert_eq!(broken[0].stream_ordinal, 4);
+    assert_eq!(broken[0].group_node_id, 7);
 }
 
 #[test]
@@ -182,13 +217,15 @@ fn group_members_reject_ambiguous_owners_cycles_and_wrong_selectors() {
     for duplicate in [0, 1, 3] {
         let mut ambiguous = records.to_vec();
         ambiguous.push(records[duplicate]);
-        let members = crate::test_support::with_decode_context(|_ctx| {
+        let (members, broken) = crate::test_support::with_decode_context(|_ctx| {
             let state = crate::native::parasolid::group_state::GroupState::from_records(&ambiguous);
             let mut members = Vec::new();
-            state.append_members(4, &mut members);
-            members
+            let mut broken = Vec::new();
+            state.append_members(4, &mut members, &mut broken);
+            (members, broken)
         });
         assert!(members.is_empty());
+        assert_eq!(broken.len(), 1);
     }
     for replacement in [
         MembershipKind::Member {
@@ -218,13 +255,15 @@ fn group_members_reject_ambiguous_owners_cycles_and_wrong_selectors() {
     ] {
         let mut broken = records;
         broken[2].kind = replacement;
-        let members = crate::test_support::with_decode_context(|_ctx| {
+        let (members, broken_chains) = crate::test_support::with_decode_context(|_ctx| {
             let state = crate::native::parasolid::group_state::GroupState::from_records(&broken);
             let mut members = Vec::new();
-            state.append_members(4, &mut members);
-            members
+            let mut broken_chains = Vec::new();
+            state.append_members(4, &mut members, &mut broken_chains);
+            (members, broken_chains)
         });
         assert!(members.is_empty());
+        assert_eq!(broken_chains.len(), 1);
     }
     let mut wrong_selector = records;
     wrong_selector[0].kind = MembershipKind::Group {
@@ -236,8 +275,10 @@ fn group_members_reject_ambiguous_owners_cycles_and_wrong_selectors() {
         let state =
             crate::native::parasolid::group_state::GroupState::from_records(&wrong_selector);
         let mut members = Vec::new();
-        state.append_members(4, &mut members);
+        let mut broken = Vec::new();
+        state.append_members(4, &mut members, &mut broken);
         assert!(members.is_empty());
+        assert_eq!(broken.len(), 1);
     });
 }
 
@@ -365,6 +406,48 @@ fn group_records_assign_only_paired_deltas_to_a_partition_scope() {
     assert_eq!(groups[1].origin.partition_stream_ordinal(), Some(0));
     assert_eq!(groups[2].origin.partition_stream_ordinal(), None);
     assert_eq!(groups[1].origin.stream_kind().label(), "deltas");
+}
+
+#[test]
+fn colliding_delta_pairs_do_not_assign_last_partition() {
+    let owned_group = |xmt, node, linked| {
+        let mut bytes = cadmpeg_parasolid::test_support::test_pmarks::prefix(1);
+        let mut record = group_record(xmt, node, linked);
+        record.insert(2, 0xff);
+        bytes.extend(record);
+        cadmpeg_parasolid::test_support::test_pmarks::complete(bytes)
+    };
+    let streams = [
+        stream(
+            cadmpeg_parasolid::xt::XtKind::Partition,
+            "SCH_TEST_13006",
+            primary_group_stream(10, 7, 8),
+        ),
+        stream(
+            cadmpeg_parasolid::xt::XtKind::Partition,
+            "SCH_TEST_13006",
+            primary_group_stream(11, 8, 9),
+        ),
+        stream(
+            cadmpeg_parasolid::xt::XtKind::Deltas,
+            "SCH_TEST",
+            owned_group(12, 9, 10),
+        ),
+    ];
+    let events = crate::native::parasolid::parasolid_deltas_events(&streams);
+    let pairs = BTreeMap::from([(0, vec![2]), (1, vec![2])]);
+
+    let groups = crate::test_support::with_decode_context(|_ctx| {
+        crate::native::parasolid::parasolid_groups(&streams, &pairs, &events)
+    })
+    .unwrap()
+    .0;
+
+    let delta = groups
+        .iter()
+        .find(|group| group.origin.stream_ordinal() == 2)
+        .unwrap();
+    assert_eq!(delta.origin.partition_stream_ordinal(), None);
 }
 
 fn group_record(xmt: u16, node_id: u32, linked_reference: u16) -> Vec<u8> {

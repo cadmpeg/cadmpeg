@@ -4,6 +4,9 @@
 //! class identifier. Edge and face picks carry their stored analytic geometry.
 //!
 //! Stored lengths are metres; the design states millimetres.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_ir::design::ids::FeatureId;
@@ -12,18 +15,21 @@ use cadmpeg_ir::design::selection::{
     Anchor, Continuity, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
     Picks, Propagation, RuleTerm, Selection, SelectionRule, Witness,
 };
-use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, EllipseCurve, PlaneSurface};
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
 };
 use cadmpeg_ir::geometry::{InlineCurve, InlineSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::transform::Turn;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 pub(crate) mod monikers;
 
-use crate::layout::{bend_arc, spline_edge, spline_face, topology_proxy};
+use crate::layout::{
+    bend_arc, spline_edge, spline_face, topology_proxy, topology_proxy_bodies as bodies,
+    topology_proxy_body as member,
+};
 use crate::psm::Object;
 use crate::slots::unit_axis;
 use crate::units::MM_PER_M;
@@ -68,7 +74,7 @@ const WORD: usize = 4;
 const POLE: usize = 3 * REAL;
 const EPS_DIRECTION_UNIT: f64 = 1e-6;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub(crate) struct EdgeLine {
     pub(crate) start: Vector3,
     pub(crate) direction: Vector3,
@@ -77,7 +83,12 @@ pub(crate) struct EdgeLine {
 
 impl EdgeLine {
     pub(crate) fn end(&self) -> Vector3 {
-        self.start + self.direction.scale(self.length)
+        let offset = self.direction.scale(self.length);
+        Vector3::new(
+            self.start.x + offset.x,
+            self.start.y + offset.y,
+            self.start.z + offset.z,
+        )
     }
 }
 
@@ -88,7 +99,7 @@ fn geometry_records(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
         .windows(GEOMETRY_TAIL.len())
         .enumerate()
         .filter(|(_, window)| *window == GEOMETRY_TAIL)
-        .map(|(at, _)| at + GEOMETRY_TAIL.len())
+        .map_while(|(at, _)| at.checked_add(GEOMETRY_TAIL.len()))
 }
 
 fn geometry_at(bytes: &[u8]) -> Option<usize> {
@@ -120,27 +131,85 @@ pub(crate) fn listed_faces(bytes: &[u8]) -> Option<usize> {
     (count == stated).then_some(count)
 }
 
+const EXTENDED_HEADER_FLAG: u32 = 0x8000_0000;
+const EXTENDED_HEADER_SHIFT: usize = 4;
+
 /// The body identifier (§12.1) of the whole body that a proxy picks. `None`
-/// where the proxy picks another entity or names a face (§7.6).
+/// where the proxy picks another entity or names a face (§7.6). Handles the
+/// four-byte extended header shift when bit `0x80000000` is set in the
+/// offset-8 flags word.
 pub(crate) fn picked_body(bytes: &[u8]) -> Option<u32> {
-    if bytes.get(topology_proxy::MARKER) != Some(&topology_proxy::MARKER_VALUE)
-        || bytes.get(topology_proxy::ENTITY_KIND) != Some(&ENTITY_BODY)
-        || View::u32_le_at(bytes, topology_proxy::FACE_NAME_COUNT)? != 0
+    let shift = if View::u32_le_at(bytes, 8)? & EXTENDED_HEADER_FLAG != 0 {
+        EXTENDED_HEADER_SHIFT
+    } else {
+        0
+    };
+    let marker = topology_proxy::MARKER.checked_add(shift)?;
+    let kind = topology_proxy::ENTITY_KIND.checked_add(shift)?;
+    let face_count = topology_proxy::FACE_NAME_COUNT.checked_add(shift)?;
+    let body_key = topology_proxy::BODY_KEY.checked_add(shift)?;
+    if bytes.get(marker) != Some(&topology_proxy::MARKER_VALUE)
+        || bytes.get(kind) != Some(&ENTITY_BODY)
+        || View::u32_le_at(bytes, face_count)? != 0
     {
         return None;
     }
-    View::u32_le_at(bytes, topology_proxy::BODY_KEY)
+    View::u32_le_at(bytes, body_key)
+}
+
+/// The offset of the geometry record of an object that holds only one.
+pub(crate) fn lone_geometry_at(bytes: &[u8]) -> Option<usize> {
+    let mut records = geometry_records(bytes);
+    let first = records.next()?;
+    records.next().is_none().then_some(first)
+}
+
+pub(crate) fn picked_bodies(bytes: &[u8]) -> Option<BTreeSet<u32>> {
+    if let Some(body) = picked_body(bytes) {
+        return Some(BTreeSet::from([body]));
+    }
+    if bytes.get(bodies::MARKER) != Some(&bodies::MARKER_VALUE)
+        || bytes.get(bodies::ENTITY_KIND) != Some(&8)
+    {
+        return None;
+    }
+    let count = View::u32_le_at(bytes, bodies::COUNT)?;
+    let count = bounded_len(
+        u64::from(count),
+        member::LEN,
+        bytes.len().checked_sub(bodies::LEN)?,
+    )?;
+    let mut picked = BTreeSet::new();
+    for index in 0..count {
+        let at = bodies::LEN.checked_add(index.checked_mul(member::LEN)?)?;
+        if bytes.get(at.checked_add(member::ENTITY_KIND)?) != Some(&ENTITY_BODY)
+            || !picked.insert(View::u32_le_at(bytes, at.checked_add(member::BODY_KEY)?)?)
+        {
+            return None;
+        }
+    }
+    (!picked.is_empty()).then_some(picked)
+}
+
+/// The offset of the sole geometry record of a proxy that states one record
+/// and holds no other.
+fn sole_geometry_at(bytes: &[u8]) -> Option<usize> {
+    let first = lone_geometry_at(bytes)?;
+    let count_at = first
+        .checked_sub(GEOMETRY_CLASS_BYTES)?
+        .checked_sub(RECORD_COUNT_BEFORE_CLASS)?;
+    (View::u32_le_at(bytes, count_at) == Some(1)).then_some(first)
 }
 
 /// Whether a proxy states one geometry record and holds no other.
 pub(crate) fn holds_one_record(bytes: &[u8]) -> bool {
-    stated_records(bytes) == Some(1) && geometry_records(bytes).nth(1).is_none()
+    sole_geometry_at(bytes).is_some()
 }
 
 /// Whether a proxy selects one edge and holds each record that it states.
 pub(crate) fn selects_one_edge(proxy: &Object<'_>) -> bool {
     let (picks, unread, count_matches) = edge_picks(proxy);
-    count_matches && picks.len() + unread.len() == 1
+    count_matches && picks.len().checked_add(unread.len()) == Some(1)
 }
 
 fn vector(bytes: &[u8], at: usize) -> Option<Vector3> {
@@ -176,11 +245,11 @@ fn edge_line_at(bytes: &[u8], at: usize) -> Option<EdgeLine> {
 }
 
 pub(crate) fn vertex_point(bytes: &[u8]) -> Option<Vector3> {
-    Some(vector(bytes, geometry_at(bytes)?)?.scale(MM_PER_M))
+    Some(vector(bytes, sole_geometry_at(bytes)?)?.scale(MM_PER_M))
 }
 
 pub(crate) fn key_point(bytes: &[u8]) -> Option<Vector3> {
-    let at = geometry_at(bytes)?;
+    let at = sole_geometry_at(bytes)?;
     if bytes.get(at.checked_sub(16)?..at.checked_sub(10)?)? != [0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a]
     {
         return None;
@@ -225,7 +294,12 @@ fn edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
             ARC_CLASS
         },
     )?;
-    if View::f64_le_at(bytes, at.checked_add(bend_arc::ONE)?)? != 1.0 {
+    let ratio = View::f64_le_at(bytes, at.checked_add(bend_arc::ONE)?)?;
+    if !ratio.is_finite()
+        || ratio <= 0.0
+        || ratio > 1.0
+        || (kind == GEOMETRY_CIRCLE && ratio != 1.0)
+    {
         return None;
     }
     let angles = if kind == GEOMETRY_CIRCLE {
@@ -246,17 +320,47 @@ fn edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
     let radial = vector(bytes, at.checked_add(bend_arc::RADIUS_VECTOR)?)?.scale(MM_PER_M);
     let radius = radial.norm();
     let origin = Point3::new(center.x, center.y, center.z);
-    let curve = CircleCurve::try_new(origin, axis, radial.scale(1.0 / radius), radius).ok()?;
-    let endpoints = match angles {
-        Some((start, end)) => {
-            let axis = *curve.frame().axis();
-            let at = |angle| FinitePoint3::new(origin + Turn::new(axis, angle).vector(radial));
-            Some([at(start)?, at(end)?])
-        }
-        None => None,
+    let major_direction = radial.scale(1.0 / radius);
+    let (curve, endpoints) = if ratio == 1.0 {
+        let curve = CircleCurve::try_new(origin, axis, major_direction, radius).ok()?;
+        let endpoints = match angles {
+            Some((start, end)) => {
+                let axis = *curve.frame().axis();
+                let at = |angle| {
+                    let offset = Turn::new(axis, angle).vector(radial);
+                    FinitePoint3::new(Point3::new(
+                        origin.x + offset.x,
+                        origin.y + offset.y,
+                        origin.z + offset.z,
+                    ))
+                };
+                Some([at(start)?, at(end)?])
+            }
+            None => None,
+        };
+        (InlineCurve::Circle(curve), endpoints)
+    } else {
+        let curve =
+            EllipseCurve::try_new(origin, axis, major_direction, radius, radius * ratio).ok()?;
+        let endpoints = match angles {
+            Some((start, end)) => {
+                let minor = curve.frame().binormal().as_raw().scale(radius * ratio);
+                let at = |angle: f64| {
+                    let (sin, cos) = angle.sin_cos();
+                    FinitePoint3::new(Point3::new(
+                        origin.x + cos * radial.x + sin * minor.x,
+                        origin.y + cos * radial.y + sin * minor.y,
+                        origin.z + cos * radial.z + sin * minor.z,
+                    ))
+                };
+                Some([at(start)?, at(end)?])
+            }
+            None => None,
+        };
+        (InlineCurve::Ellipse(curve), endpoints)
     };
     Some(Witness {
-        curves: vec![InlineCurve::Circle(curve)],
+        curves: vec![curve],
         endpoints,
         ..empty_witness()
     })
@@ -339,7 +443,7 @@ fn spline_edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
         POLE,
     )?;
     let coordinates = finite_reals(poles)?;
-    let count = poles.len() / POLE;
+    let count = poles.len().checked_div(POLE)?;
     if View::u32_le_at(bytes, flag_at)? != 0 {
         return None;
     }
@@ -419,7 +523,7 @@ fn face_witness_at(bytes: &[u8], at: usize) -> Option<Witness> {
     })
 }
 
-/// The `0x01 93 42 02` face moniker bytes of a single-face proxy, when the
+/// The `0x01 vv 42 02` face moniker bytes of a single-face proxy, when the
 /// header frames sequentially and states one record.
 pub(crate) fn single_face_moniker(bytes: &[u8]) -> Option<&[u8]> {
     let first_class_at = geometry_at(bytes)?.checked_sub(GEOMETRY_CLASS_BYTES)?;
@@ -443,7 +547,7 @@ fn framed_monikers<'a>(
 
 /// The faces a proxy selects, one pick for each geometry record, and whether
 /// each of them states its surface and their number is the stored one. Two
-/// faces can share one surface, so each pick carries its `0x01 93 42 02`
+/// faces can share one surface, so each pick carries its `0x01 vv 42 02`
 /// moniker when the header frames cleanly, or its object and record index. A
 /// record of another geometry class stays a witnessless named pick and marks
 /// the selection incomplete.
@@ -486,7 +590,7 @@ fn record_name(proxy: &Object<'_>, index: i64) -> NativeName {
 
 /// The edge selection of a round or chamfer proxy. When every record reads
 /// without a 1-to-1 edge moniker and the header frames cleanly as
-/// `SEGetSmoothEdgeSeq` wrappers over `0x02 93 42 02` start-edge monikers,
+/// `SEGetSmoothEdgeSeq` wrappers over `0x02 vv 42 02` start-edge monikers,
 /// returns a G1 tangent-connected rule selection retaining all geometry
 /// witnesses in `resolved`.
 pub(crate) fn dressup_edge_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Selection<O>, bool) {
@@ -551,9 +655,7 @@ fn edge_selection_from<O: MemberOrder>(
     count_matches: bool,
 ) -> (Selection<O>, bool) {
     let complete = unread.is_empty() && count_matches;
-    if !picks.is_empty() {
-        picks.append(&mut unread);
-    }
+    picks.append(&mut unread);
     selection(picks, complete)
 }
 
@@ -577,15 +679,15 @@ pub(crate) fn counted_name_ends<'a>(
     bytes
         .windows(name.len())
         .enumerate()
-        .filter_map(move |(at, value)| {
-            (value == name
+        .filter(move |&(at, value)| {
+            value == name
                 && at
                     .checked_sub(4)
                     .and_then(|start| View::u32_le_at(bytes, start))
                     .and_then(|count| usize::try_from(count).ok())
-                    == Some(name.len()))
-            .then_some(at.checked_add(name.len())?)
+                    == Some(name.len())
         })
+        .map_while(move |(at, _)| at.checked_add(name.len()))
 }
 
 pub(crate) fn counted_name_end(bytes: &[u8], name: &[u8]) -> Option<usize> {
@@ -623,12 +725,13 @@ pub(crate) fn curve_path(
 
 /// The distinct edges of the records that read, one named pick for each
 /// other record, and whether the proxy states the same number of records as
-/// were parsed. When the header frames sequentially as `0x02 93 42 02` edge
+/// were parsed. When the header frames sequentially as `0x02 vv 42 02` edge
 /// monikers matching the stated geometry record count, each readable pick
 /// preserves that moniker verbatim in `native`.
 fn edge_picks(proxy: &Object<'_>) -> (Vec<Picked>, Vec<Picked>, bool) {
     let mut picks: Vec<Picked> = Vec::new();
     let mut unread: Vec<Picked> = Vec::new();
+    let mut seen: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     let records: Vec<usize> = geometry_records(proxy.bytes).collect();
     let count_matches = stated_records(proxy.bytes) == Some(records.len());
     let monikers = framed_monikers(proxy.bytes, &records, monikers::MonikerQuery::Edge);
@@ -643,7 +746,10 @@ fn edge_picks(proxy: &Object<'_>) -> (Vec<Picked>, Vec<Picked>, bool) {
                         value: NativeNameValue::Bytes(Base64Bytes(bytes.to_vec())),
                     });
                 let pick = native_pick(native, Some(witness));
-                if !picks.contains(&pick) {
+                let key = format!("{pick:?}").replace("-0.0", "0.0");
+                let bucket = seen.entry(key).or_default();
+                if !bucket.iter().any(|&at| picks.get(at) == Some(&pick)) {
+                    bucket.push(picks.len());
                     picks.push(pick);
                 }
             }

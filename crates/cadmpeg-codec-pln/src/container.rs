@@ -2,6 +2,8 @@
 //! Graphisoft `ArchiCAD` `.pln` / `.pla` header detection, `ROF FDB ` block
 //! container traversal, and container summary.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
@@ -62,6 +64,9 @@ const MAX_INNER_BL_BLOCKS: usize = 262_144;
 /// Maximum `QuickLZ` chunks allowed inside a single `ZBLK` super-block.
 // resource-cap: MAX_ZBLK_CHUNKS = 2
 const MAX_ZBLK_CHUNKS: usize = 1_024;
+
+// resource-cap: MAX_ZBLK_EXPANDED_LIMIT = 1
+const MAX_ZBLK_EXPANDED_LIMIT: usize = MAX_QLZ_CHUNK_BYTES * 8;
 
 /// Maximum total decompressed bytes expanded across all `ZBLK` super-blocks.
 // resource-cap: MAX_TOTAL_EXPANDED_BYTES = 1
@@ -208,8 +213,8 @@ pub(crate) fn detect(prefix: View<'_>) -> Confidence {
         // ends before the first block finishes.
         if bytes.len() == ROF_FDB_HEADER_LEN
             || bytes
-                .get(ROF_FDB_HEADER_LEN..ROF_FDB_HEADER_LEN + 2)
-                .is_some_and(|b| b == BL_TAG)
+                .get(ROF_FDB_HEADER_LEN..)
+                .is_some_and(|rest| rest.starts_with(BL_TAG))
         {
             return Confidence::Medium;
         }
@@ -300,7 +305,7 @@ pub(crate) fn summary(
         }
     }
 
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         dialect::layers(opened.generation, declared),
         ContainerKind::Binary,
         entries,
@@ -407,16 +412,24 @@ fn open_rof_fdb(
             )));
             break;
         }
-        records += 1;
+        let Some(next_records) = records.checked_add(1) else {
+            scan_capped = true;
+            break;
+        };
+        records = next_records;
 
         let rem = &bytes[off..];
         if rem.len() >= 16 && rem.starts_with(BL_TAG) {
             let Some(npara) = read_u32_le(rem, 2) else {
-                noncanonical_count += 1;
+                if let Some(next) = noncanonical_count.checked_add(1) {
+                    noncanonical_count = next;
+                }
                 break;
             };
             let Some(size) = index_from_u32(npara).checked_mul(align) else {
-                noncanonical_count += 1;
+                if let Some(next) = noncanonical_count.checked_add(1) {
+                    noncanonical_count = next;
+                }
                 stats
                     .losses
                     .push(PlnLossCode::ContainerNoncanonical.note(format!(
@@ -425,7 +438,9 @@ fn open_rof_fdb(
                 break;
             };
             if size < 16 || size > rem.len() {
-                noncanonical_count += 1;
+                if let Some(next) = noncanonical_count.checked_add(1) {
+                    noncanonical_count = next;
+                }
                 stats
                     .losses
                     .push(PlnLossCode::ContainerNoncanonical.note(format!(
@@ -438,30 +453,53 @@ fn open_rof_fdb(
             let kind = read_u16_le(block, 6).unwrap_or(0);
             let header_version = block[8];
             if header_version != 1 {
-                noncanonical_count += 1;
+                if let Some(next) = noncanonical_count.checked_add(1) {
+                    noncanonical_count = next;
+                }
             }
             if off == ROF_FDB_HEADER_LEN && kind == KIND_ROOT {
                 root_block = parse_root_block(block);
             }
-            top_level_bl_count += 1;
-            *kind_counts.entry(kind).or_insert(0) += 1;
+            let Some(next_top_level) = top_level_bl_count.checked_add(1) else {
+                scan_capped = true;
+                break;
+            };
+            top_level_bl_count = next_top_level;
+            let entry = kind_counts.entry(kind).or_insert(0);
+            let Some(next_kind_count) = entry.checked_add(1) else {
+                scan_capped = true;
+                break;
+            };
+            *entry = next_kind_count;
 
             if scan_payloads {
                 metadata::inspect_bl_block(ctx, u64_from_index(off), kind, block, &mut stats);
             }
 
-            off += size;
+            let Some(next_off) = off.checked_add(size) else {
+                if let Some(next) = noncanonical_count.checked_add(1) {
+                    noncanonical_count = next;
+                }
+                break;
+            };
+            off = next_off;
         } else if rem.len() >= 36 && rem.starts_with(&ZBLK_MARKER) {
             let Some(declared_uncomp) = read_u64_le(rem, 16) else {
-                noncanonical_count += 1;
+                if let Some(next) = noncanonical_count.checked_add(1) {
+                    noncanonical_count = next;
+                }
                 break;
             };
             let Some(chunk_count) = read_u64_le(rem, 24) else {
-                noncanonical_count += 1;
+                if let Some(next) = noncanonical_count.checked_add(1) {
+                    noncanonical_count = next;
+                }
                 break;
             };
             if chunk_count == 0 || chunk_count > u64_from_index(MAX_ZBLK_CHUNKS) {
-                noncanonical_count += 1;
+                if let Some(next) = noncanonical_count.checked_add(1) {
+                    noncanonical_count = next;
+                }
                 stats
                     .losses
                     .push(PlnLossCode::ContainerNoncanonical.note(format!(
@@ -469,8 +507,18 @@ fn open_rof_fdb(
                     )));
                 break;
             }
-            let count_usize = index_from_u64(chunk_count).unwrap_or(MAX_ZBLK_CHUNKS + 1);
-            let mut pos = off + 32;
+            let Some(count_usize) = index_from_u64(chunk_count) else {
+                if let Some(next) = noncanonical_count.checked_add(1) {
+                    noncanonical_count = next;
+                }
+                break;
+            };
+            let Some(mut pos) = off.checked_add(32) else {
+                if let Some(next) = noncanonical_count.checked_add(1) {
+                    noncanonical_count = next;
+                }
+                break;
+            };
             let mut chunk_slices: Vec<&[u8]> = Vec::new();
             let mut chunk_error = false;
             for _ in 0..count_usize {
@@ -479,7 +527,10 @@ fn open_rof_fdb(
                     break;
                 };
                 let comp_len = index_from_u32(comp_len_u32);
-                let data_start = pos + 4;
+                let Some(data_start) = pos.checked_add(4) else {
+                    chunk_error = true;
+                    break;
+                };
                 let Some(data_end) = data_start.checked_add(comp_len) else {
                     chunk_error = true;
                     break;
@@ -492,7 +543,9 @@ fn open_rof_fdb(
                 pos = data_end;
             }
             if chunk_error {
-                noncanonical_count += 1;
+                if let Some(next) = noncanonical_count.checked_add(1) {
+                    noncanonical_count = next;
+                }
                 stats
                     .losses
                     .push(PlnLossCode::ContainerNoncanonical.note(format!(
@@ -501,7 +554,9 @@ fn open_rof_fdb(
                 break;
             }
             let Some(pad_len) = read_u16_le(bytes, pos) else {
-                noncanonical_count += 1;
+                if let Some(next) = noncanonical_count.checked_add(1) {
+                    noncanonical_count = next;
+                }
                 stats
                     .losses
                     .push(PlnLossCode::ContainerNoncanonical.note(format!(
@@ -509,25 +564,45 @@ fn open_rof_fdb(
                     )));
                 break;
             };
-            let exp_pad = (align - ((pos + 2) % align)) % align;
-            let pad_usize = usize::from(pad_len);
-            let Some(next_off) = (pos + 2).checked_add(pad_usize) else {
-                noncanonical_count += 1;
+            let Some(pad_end_hdr) = pos.checked_add(2) else {
+                if let Some(next) = noncanonical_count.checked_add(1) {
+                    noncanonical_count = next;
+                }
                 break;
             };
-            if next_off > bytes.len() {
-                noncanonical_count += 1;
+            let Some(exp_pad) = pad_end_hdr
+                .checked_rem(align)
+                .and_then(|rem_val| align.checked_sub(rem_val))
+                .and_then(|diff| diff.checked_rem(align))
+            else {
+                if let Some(next) = noncanonical_count.checked_add(1) {
+                    noncanonical_count = next;
+                }
+                break;
+            };
+            let pad_usize = usize::from(pad_len);
+            let Some(next_off) = pad_end_hdr.checked_add(pad_usize) else {
+                if let Some(next) = noncanonical_count.checked_add(1) {
+                    noncanonical_count = next;
+                }
+                break;
+            };
+            let Some(pad_bytes) = bytes.get(pad_end_hdr..next_off) else {
+                if let Some(next) = noncanonical_count.checked_add(1) {
+                    noncanonical_count = next;
+                }
                 stats
                     .losses
                     .push(PlnLossCode::ContainerNoncanonical.note(format!(
                         "ZBLK at offset 0x{off:x} padding extends past end of file"
                     )));
                 break;
-            }
-            let pad_bytes = &bytes[pos + 2..next_off];
+            };
             let pad_canonical = pad_usize == exp_pad && pad_bytes.iter().all(|&b| b == 0);
             if !pad_canonical {
-                noncanonical_count += 1;
+                if let Some(next) = noncanonical_count.checked_add(1) {
+                    noncanonical_count = next;
+                }
             }
 
             let mut z_inner_bl = 0_usize;
@@ -550,20 +625,30 @@ fn open_rof_fdb(
                                 total_expanded_bytes = sum;
                             }
                             expanded_ok = true;
-                            if inner_bl_count < MAX_INNER_BL_BLOCKS {
-                                let (count, ok_walk) = walk_inner_bl_blocks(
-                                    ctx,
-                                    u64_from_index(off),
-                                    &joined,
-                                    align,
-                                    MAX_INNER_BL_BLOCKS - inner_bl_count,
-                                    &mut kind_counts,
-                                    &mut stats,
-                                );
-                                z_inner_bl = count;
-                                inner_bl_count += count;
-                                if !ok_walk {
-                                    noncanonical_count += 1;
+                            if let Some(remaining_budget) =
+                                MAX_INNER_BL_BLOCKS.checked_sub(inner_bl_count)
+                            {
+                                if remaining_budget > 0 {
+                                    let (count, ok_walk) = walk_inner_bl_blocks(
+                                        ctx,
+                                        u64_from_index(off),
+                                        &joined,
+                                        align,
+                                        remaining_budget,
+                                        &mut kind_counts,
+                                        &mut stats,
+                                    );
+                                    z_inner_bl = count;
+                                    if let Some(next_inner) = inner_bl_count.checked_add(count) {
+                                        inner_bl_count = next_inner;
+                                    } else {
+                                        scan_capped = true;
+                                    }
+                                    if !ok_walk {
+                                        if let Some(next) = noncanonical_count.checked_add(1) {
+                                            noncanonical_count = next;
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -578,9 +663,15 @@ fn open_rof_fdb(
                 }
             }
 
+            let Some(physical_len) = next_off.checked_sub(off) else {
+                if let Some(next) = noncanonical_count.checked_add(1) {
+                    noncanonical_count = next;
+                }
+                break;
+            };
             zblk_records.push(ZblkRecord {
                 offset: u64_from_index(off),
-                physical_len: next_off - off,
+                physical_len,
                 declared_uncompressed_len: declared_uncomp,
                 chunk_count,
                 pad_len,
@@ -590,22 +681,20 @@ fn open_rof_fdb(
             });
             off = next_off;
         } else {
-            noncanonical_count += 1;
+            if let Some(next) = noncanonical_count.checked_add(1) {
+                noncanonical_count = next;
+            }
             stats
                 .losses
                 .push(PlnLossCode::ContainerNoncanonical.note(format!(
                     "unrecognized record framing at offset 0x{off:x} ({} trailing bytes)",
-                    bytes.len() - off
+                    rem.len()
                 )));
             break;
         }
     }
 
-    let trailing_bytes = u64_from_index(if bytes.len() > off {
-        bytes.len() - off
-    } else {
-        0
-    });
+    let trailing_bytes = u64_from_index(bytes.get(off..).map_or(0, <[u8]>::len));
     if noncanonical_count > 0 && stats.losses.is_empty() {
         stats
             .losses
@@ -658,7 +747,7 @@ fn expand_zblk(
     declared_uncomp: u64,
 ) -> Result<Vec<u8>, quicklz::QlzError> {
     let mut joined = Vec::new();
-    let limit = declared_uncomp.min(u64_from_index(MAX_QLZ_CHUNK_BYTES * 8));
+    let limit = declared_uncomp.min(u64_from_index(MAX_ZBLK_EXPANDED_LIMIT));
     for &chunk in chunks {
         let part = quicklz::decompress_level1(ctx, chunk, MAX_QLZ_CHUNK_BYTES)?;
         let next_len =
@@ -731,10 +820,20 @@ fn walk_inner_bl_blocks(
         }
         let block = &rem[..size];
         let kind = read_u16_le(block, 6).unwrap_or(0);
-        *kind_counts.entry(kind).or_insert(0) += 1;
+        let entry = kind_counts.entry(kind).or_insert(0);
+        let Some(next_kind_count) = entry.checked_add(1) else {
+            return (count, false);
+        };
+        *entry = next_kind_count;
         metadata::inspect_bl_block(ctx, zblk_offset, kind, block, stats);
-        count += 1;
-        bo += size;
+        let Some(next_count) = count.checked_add(1) else {
+            return (count, false);
+        };
+        count = next_count;
+        let Some(next_bo) = bo.checked_add(size) else {
+            return (count, false);
+        };
+        bo = next_bo;
     }
     (count, true)
 }

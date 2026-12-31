@@ -35,6 +35,13 @@ macro_rules! rewrite_scalar {
             ) -> Result<(), cadmpeg_core::CodecError> {
                 Ok(())
             }
+            fn visit_typed_references(
+                &self,
+                _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                _visitor: &mut dyn FnMut(&str, crate::schema::rewrite::typed::ReferenceKind) -> Result<(), cadmpeg_core::CodecError>,
+            ) -> Result<(), cadmpeg_core::CodecError> {
+                Ok(())
+            }
             fn rewrite_identities(
                 self,
                 _rewrite_context: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -49,15 +56,103 @@ macro_rules! rewrite_scalar {
     };
 }
 
+macro_rules! reference_kind {
+    (Any) => {
+        crate::schema::rewrite::typed::ReferenceKind::Any
+    };
+    (Native) => {
+        crate::schema::rewrite::typed::ReferenceKind::Native
+    };
+    ($kind:ident) => {
+        crate::schema::rewrite::typed::ReferenceKind::Arena(crate::schema::EntityKind::$kind)
+    };
+}
+
+macro_rules! rewrite_identity_wrapper {
+    ($name:ty, $kind:ident) => {
+        impl crate::schema::rewrite::typed::RewriteIdentities for $name {
+            fn visit_identity_references(
+                &self,
+                _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
+            ) -> Result<(), cadmpeg_core::CodecError> {
+                visitor(self.0.as_str())
+            }
+            fn visit_typed_references(
+                &self,
+                _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                visitor: &mut dyn FnMut(
+                    &str,
+                    crate::schema::rewrite::typed::ReferenceKind,
+                ) -> Result<(), cadmpeg_core::CodecError>,
+            ) -> Result<(), cadmpeg_core::CodecError> {
+                visitor(self.0.as_str(), reference_kind!($kind))
+            }
+            fn rewrite_identities(
+                self,
+                ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
+            ) -> Result<Self, cadmpeg_core::CodecError> {
+                crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities(
+                    self.0, ctx, map,
+                )
+                .map(Self)
+            }
+        }
+    };
+}
+
+macro_rules! rewrite_local_wrapper {
+    ($name:ty) => {
+        impl crate::schema::rewrite::typed::RewriteIdentities for $name {
+            fn visit_identity_references(
+                &self,
+                _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
+            ) -> Result<(), cadmpeg_core::CodecError> {
+                visitor(&self.0)
+            }
+            fn visit_typed_references(
+                &self,
+                _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                visitor: &mut dyn FnMut(
+                    &str,
+                    crate::schema::rewrite::typed::ReferenceKind,
+                ) -> Result<(), cadmpeg_core::CodecError>,
+            ) -> Result<(), cadmpeg_core::CodecError> {
+                visitor(&self.0, crate::schema::rewrite::typed::ReferenceKind::Local)
+            }
+            fn visit_local_members(
+                &self,
+                _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
+            ) -> Result<(), cadmpeg_core::CodecError> {
+                visitor(&self.0)
+            }
+            fn rewrite_identities(
+                self,
+                ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
+            ) -> Result<Self, cadmpeg_core::CodecError> {
+                let _depth = ctx.enter_nested("typed rewrite tuple")?;
+                crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities(
+                    self.0, ctx, map,
+                )
+                .map(Self)
+            }
+        }
+    };
+}
+
 macro_rules! rewrite_record_field {
     (literal, $value:expr, $ctx:expr, $map:expr) => {
         Ok::<_, cadmpeg_core::CodecError>($value)
     };
     (native_options, $value:expr, $ctx:expr, $map:expr) => {
-        crate::design::options::rewrite_options($value, $ctx, $map)
+        crate::schema::rewrite::typed::rewrite_options($value, $ctx, $map)
     };
     (source_settings, $value:expr, $ctx:expr, $map:expr) => {
-        crate::design::options::rewrite_options($value, $ctx, $map)
+        crate::schema::rewrite::typed::rewrite_options($value, $ctx, $map)
     };
     (native_ref, $value:expr, $ctx:expr, $map:expr) => {
         crate::schema::rewrite::typed::native_fields::FullFidelityReference::rewrite($value, $map)
@@ -75,10 +170,10 @@ macro_rules! rewrite_record_field {
 
 macro_rules! visit_record_field {
     (native_ref, $value:expr, $ctx:expr, $visitor:expr) => {
-        crate::schema::rewrite::typed::native_fields::FullFidelityReference::visit($value, $visitor)
+        Ok::<_, cadmpeg_core::CodecError>(())
     };
     ($field:ident, $value:expr, $ctx:expr, $visitor:expr) => {
-        crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references(
+        crate::schema::rewrite::typed::RewriteIdentities::visit_typed_references(
             $value, $ctx, $visitor,
         )
     };
@@ -88,6 +183,9 @@ macro_rules! rewrite_record_identity {
     ($type:ty, [$($generic:ident $(: $bound:path)?),*]; {$($field:ident),* $(,)?}; literal {$($literal:ident),* $(,)?}) => {
         impl<$($generic: crate::schema::rewrite::typed::RewriteIdentities $(+ $bound)?),*> crate::schema::rewrite::typed::RewriteIdentities for $type {
             fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
+                self.visit_typed_references(ctx, &mut |id, _| visitor(id))
+            }
+            fn visit_typed_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str, crate::schema::rewrite::typed::ReferenceKind) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
                 let _depth = ctx.enter_nested("visit identity fields")?;
                 $(visit_record_field!($field, &self.$field, ctx, visitor)?;)*
                 Ok(())
@@ -102,6 +200,9 @@ macro_rules! rewrite_record_identity {
     ($type:ty, [$($generic:ident $(: $bound:path)?),*]; {$($field:ident),* $(,)?}) => {
         impl<$($generic: crate::schema::rewrite::typed::RewriteIdentities $(+ $bound)?),*> crate::schema::rewrite::typed::RewriteIdentities for $type {
             fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
+                self.visit_typed_references(ctx, &mut |id, _| visitor(id))
+            }
+            fn visit_typed_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str, crate::schema::rewrite::typed::ReferenceKind) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
                 let _depth = ctx.enter_nested("walk typed reference fields")?;
                 $(visit_record_field!($field, &self.$field, ctx, visitor)?;)*
                 Ok(())
@@ -121,9 +222,12 @@ macro_rules! rewrite_record_identity {
     ($type:ty, [$($generic:ident $(: $bound:path)?),*]; ($($field:ident),* $(,)?)) => {
         impl<$($generic: crate::schema::rewrite::typed::RewriteIdentities $(+ $bound)?),*> crate::schema::rewrite::typed::RewriteIdentities for $type {
             fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
+                self.visit_typed_references(ctx, &mut |id, _| visitor(id))
+            }
+            fn visit_typed_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str, crate::schema::rewrite::typed::ReferenceKind) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
                 let _depth = ctx.enter_nested("walk typed reference fields")?;
                 let Self($($field),*) = self;
-                $(crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references($field, ctx, visitor)?;)*
+                $(crate::schema::rewrite::typed::RewriteIdentities::visit_typed_references($field, ctx, visitor)?;)*
                 Ok(())
             }
             fn visit_local_members(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
@@ -181,11 +285,14 @@ macro_rules! rewrite_enum_identity {
     }) => {
         impl<$($generic: crate::schema::rewrite::typed::RewriteIdentities $(+ $bound)?),*> crate::schema::rewrite::typed::RewriteIdentities for $type {
             fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
+                self.visit_typed_references(ctx, &mut |id, _| visitor(id))
+            }
+            fn visit_typed_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str, crate::schema::rewrite::typed::ReferenceKind) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
                 let _depth = ctx.enter_nested("walk typed reference fields")?;
                 match self {
                     $(Self::$variant $(($($tuple),*))? $({$($field),*})? => {
-                        $($(crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references($tuple, ctx, visitor)?;)*)?
-                        $($(crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references($field, ctx, visitor)?;)*)?
+                        $($(crate::schema::rewrite::typed::RewriteIdentities::visit_typed_references($tuple, ctx, visitor)?;)*)?
+                        $($(crate::schema::rewrite::typed::RewriteIdentities::visit_typed_references($field, ctx, visitor)?;)*)?
                         Ok(())
                     },)*
                 }

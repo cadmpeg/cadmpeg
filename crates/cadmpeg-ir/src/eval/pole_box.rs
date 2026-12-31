@@ -10,12 +10,12 @@
 
 use crate::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, WeightedPole3};
 use crate::math::Point3;
-use crate::units::FinitePoint3;
+use crate::scalar::FinitePoint3;
 use std::cmp::Ordering;
 use std::ops::RangeInclusive;
 
 /// Relative rounding allowance of an evaluated point against its pole box.
-const EPS_HULL_ROUNDING: f64 = 1.0e-9;
+pub const EPS_HULL_ROUNDING: f64 = 1.0e-9;
 
 /// The axis-aligned box of a non-empty pole set.
 #[derive(Clone, Copy, Debug)]
@@ -180,14 +180,11 @@ fn span_pole_range(knots: &[f64], degree: usize, count: usize, span: usize) -> O
 /// The first of the `degree + 1` poles that act on each knot span of an axis
 /// with `count` poles, without the empty spans.
 pub(super) fn first_poles(knots: &[f64], degree: usize, count: usize) -> Option<Vec<usize>> {
-    let active = knots.get(degree..=count)?;
-    let mut poles = Vec::new();
-    for (first, pair) in active.windows(2).enumerate() {
-        if pair[0] < pair[1] {
-            poles.push(first);
-        }
-    }
-    Some(poles)
+    Some(
+        crate::geometry::nurbs::nonzero_knot_spans(knots, degree, count)?
+            .map(|(first, _)| first)
+            .collect(),
+    )
 }
 
 /// The pole box of a surface and that of each pair of its nonzero knot spans.

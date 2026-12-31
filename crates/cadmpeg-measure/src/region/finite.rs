@@ -14,7 +14,8 @@
 //!   reaches the domain's natural edges and 0 otherwise; a point just left
 //!   of a loop is a member and fixes `c`.
 
-use cadmpeg_ir::math::Point2;
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::topology::{Face, FaceLoops};
 
 use super::{
@@ -104,7 +105,10 @@ pub(super) fn classify(
     if context.implicit_outer {
         let mut loops = vertex_loops;
         for (position, (index, shape)) in members.iter().enumerate() {
-            for (_, other_shape) in members.iter().skip(position + 1) {
+            let next = position
+                .checked_add(1_usize)
+                .ok_or_else(|| invalid("member index overflow"))?;
+            for (_, other_shape) in members.iter().skip(next) {
                 if super::contains_sample(shape, other_shape)
                     || super::contains_sample(other_shape, shape)
                 {
@@ -174,7 +178,11 @@ fn exterior_constant(members: &[(usize, &LoopShape)], sign: f64) -> Measure<f64>
     for (_, shape) in members {
         let points = &shape.points;
         for (index, a) in points.iter().enumerate() {
-            let b = points[(index + 1) % points.len()];
+            let next = index
+                .checked_add(1_usize)
+                .and_then(|next| next.checked_rem(points.len()))
+                .ok_or_else(|| invalid("loop point index overflow"))?;
+            let b = points[next];
             let length = (b[0] - a[0]).hypot(b[1] - a[1]);
             if best.is_none_or(|(_, _, longest)| length > longest) {
                 best = Some((*a, b, length));
@@ -211,11 +219,6 @@ fn exterior_constant(members: &[(usize, &LoopShape)], sign: f64) -> Measure<f64>
 }
 
 fn polyline_size(points: &[[f64; 2]]) -> f64 {
-    let mut low = Point2::new(f64::INFINITY, f64::INFINITY);
-    let mut high = Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for point in points {
-        low = Point2::new(low.u.min(point[0]), low.v.min(point[1]));
-        high = Point2::new(high.u.max(point[0]), high.v.max(point[1]));
-    }
-    (high.u - low.u).hypot(high.v - low.v)
+    let [low, high] = cadmpeg_ir::numeric::planar::bounds(points);
+    (high[0] - low[0]).hypot(high[1] - low[1])
 }

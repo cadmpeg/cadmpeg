@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The one specification that the prefix of a version-0 `Chamfer` scope stores.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::chamfer_set::spec_owners;
 use super::shared_frames::treatment_scope_prologue;
@@ -22,10 +23,10 @@ pub(super) fn chamfer_specification(
 ) -> Option<DesignChamferSpecification> {
     let (frame, mut cursor) = treatment_scope_prologue(bytes, scope, DesignFeatureFamily::Chamfer)?;
     let kind = View::u32_le_at(frame, cursor)?;
-    if *frame.get(cursor + 4)? != 1 {
+    if *frame.get(cursor.checked_add(4)?)? != 1 {
         return None;
     }
-    cursor += 5;
+    cursor = cursor.checked_add(5)?;
     let mut owner = || match take_reference(frame, &mut cursor)? {
         Reference::Null => Some(None),
         reference => u32::try_from(reference.into_local()?.0).ok().map(Some),
@@ -53,7 +54,7 @@ pub(super) fn chamfer_specification(
     if View::u32_le_at(frame, cursor)? != 1 {
         return None;
     }
-    cursor += 4;
+    cursor = cursor.checked_add(4)?;
     let (group, _) = take_reference(frame, &mut cursor)?.into_local()?;
     let specification = DesignChamferSpecification {
         spec,

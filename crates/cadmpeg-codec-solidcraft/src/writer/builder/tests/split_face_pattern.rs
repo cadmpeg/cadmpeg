@@ -38,7 +38,12 @@ fn split_of(feature: &str, side: SplitSide, from: TopoName) -> TopoName {
     }
 }
 
-fn push_datum(ir: &mut CadIr, name: &str, input: ConstructionInput, resolved: PlaneValue) {
+pub(super) fn push_datum(
+    ir: &mut CadIr,
+    name: &str,
+    input: ConstructionInput,
+    resolved: PlaneValue,
+) {
     design::push_feature(
         ir,
         name,
@@ -517,7 +522,13 @@ fn a_sketch_on_a_datum_keeps_the_emitted_solidcraft_basis() {
     let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
     assert!(!imported);
     let losses = without_assumed_joints(losses);
-    assert_eq!(losses, []);
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.code.to_string())
+            .collect::<Vec<_>>(),
+        ["solidcraft/writer.datum-frame-adjusted"]
+    );
     assert_eq!(feature(&output, "DatumXZ")["plane"]["type"], "offset");
     assert_eq!(
         feature(&output, "Sketch1")["plane"],
@@ -529,6 +540,108 @@ fn a_sketch_on_a_datum_keeps_the_emitted_solidcraft_basis() {
         assert_eq!(bbox["min"], json!([0.0, 10.0, 0.0]));
         assert_eq!(bbox["max"], json!([5.0, 20.0, 20.0]));
     }
+}
+
+#[test]
+fn datum_frame_readback_reports_adjusted_x_axis_and_in_plane_origin() {
+    let mut ir = design::cube();
+    let distance = design::push_length::<Length>(&mut ir, "Datum1", "lift", 10.0);
+    push_datum(
+        &mut ir,
+        "Datum1",
+        plane_input(
+            Relation::Offset,
+            xz_origin(),
+            Some(ScalarDimension::Length(distance)),
+            None,
+        ),
+        plane_value([5.0, 10.0, 0.0], UnitVector3::Y_AXIS, UnitVector3::Z_AXIS),
+    );
+    push_datum(
+        &mut ir,
+        "Datum2",
+        plane_input(
+            Relation::Coincident,
+            PickTarget::Datum {
+                feature: design::feature_id("Datum1"),
+                part: None,
+            },
+            None,
+            None,
+        ),
+        plane_value([0.0, 10.0, 0.0], UnitVector3::Y_AXIS, UnitVector3::X_AXIS),
+    );
+    design::push_sketch(
+        &mut ir,
+        "Sketch1",
+        FrameValue {
+            origin: point3(0.0, 10.0, 0.0),
+            x_axis: UnitVector3::Z_AXIS,
+            y_axis: UnitVector3::X_AXIS,
+            z_axis: UnitVector3::Y_AXIS,
+        },
+        design::polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 5.0], [0.0, 5.0]]),
+    );
+    let sketch = ir
+        .design
+        .sketches
+        .iter_mut()
+        .find(|s| s.id == design::sketch_id("Sketch1"))
+        .unwrap();
+    let SketchPlane::Placed(plane) = &mut sketch.plane else {
+        panic!("sketch plane");
+    };
+    plane.inputs = vec![plane_input(
+        Relation::Coincident,
+        PickTarget::Datum {
+            feature: design::feature_id("Datum1"),
+            part: None,
+        },
+        None,
+        None,
+    )];
+    let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+    assert!(!imported);
+    let adjusted: Vec<_> = losses
+        .iter()
+        .filter(|loss| loss.code == SolidcraftLossCode::WriterDatumFrameAdjusted.kind())
+        .collect();
+    assert_eq!(adjusted.len(), 1, "{losses:?}");
+    assert!(adjusted[0].message.contains("x_axis"), "{adjusted:?}");
+    assert!(
+        adjusted[0].message.contains("in-plane origin"),
+        "{adjusted:?}"
+    );
+    let round_trip = crate::test_support::design_ir(&output);
+    let datum1 = round_trip
+        .design
+        .features
+        .iter()
+        .find(|f| f.name.as_deref() == Some("Datum1"))
+        .unwrap();
+    let FeatureOperation::Datum(d1) = &datum1.definition.operation else {
+        panic!("datum1");
+    };
+    let cadmpeg_ir::design::ops::datum::DatumElement::Plane(p1) = &d1.element else {
+        panic!("plane1");
+    };
+    let r1 = p1.resolved.as_ref().unwrap();
+    assert_eq!(r1.x_axis, UnitVector3::X_AXIS);
+    assert_eq!(r1.origin.get().x, 0.0);
+    let datum2 = round_trip
+        .design
+        .features
+        .iter()
+        .find(|f| f.name.as_deref() == Some("Datum2"))
+        .unwrap();
+    let FeatureOperation::Datum(d2) = &datum2.definition.operation else {
+        panic!("datum2");
+    };
+    let cadmpeg_ir::design::ops::datum::DatumElement::Plane(p2) = &d2.element else {
+        panic!("plane2");
+    };
+    assert_eq!(p2.resolved.as_ref().unwrap().x_axis, UnitVector3::X_AXIS);
+    assert_eq!(feature(&output, "Sketch1")["plane"]["type"], "placed");
 }
 
 fn second_plate(ir: &mut CadIr) {

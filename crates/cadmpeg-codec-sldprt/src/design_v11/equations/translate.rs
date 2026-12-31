@@ -27,7 +27,7 @@ use std::collections::HashMap;
 
 use super::Names;
 use crate::equation::{self, Token, Tree};
-use crate::history::literals::LITERAL_UNITS;
+use crate::history::literals::strip_unit;
 
 pub(super) struct Typing<'a> {
     pub(super) parameters: &'a [DesignParameter],
@@ -92,8 +92,10 @@ fn number(word: &str) -> Option<(f64, Option<UnitSymbol>)> {
     if suffix.is_empty() {
         return Some((value, None));
     }
-    let (_, unit) = LITERAL_UNITS.iter().find(|(name, _)| *name == suffix)?;
-    Some((value, Some(*unit)))
+    let ("", unit, factor) = strip_unit(suffix)? else {
+        return None;
+    };
+    Some((value * factor, Some(unit)))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -129,9 +131,8 @@ impl Typing<'_> {
     fn blind(&self, quantity: Quantity) -> Option<Blind> {
         match quantity {
             Quantity::REAL => Some(Blind::Dimensionless),
-            Quantity::LENGTH => Some(Blind::Unit(self.length_unit?)),
-            Quantity::ANGLE => Some(Blind::Unit(UnitSymbol::Deg)),
-            _ => None,
+            other => crate::history::parameters::eval::blind_unit(other, self.length_unit)
+                .map(Blind::Unit),
         }
     }
 

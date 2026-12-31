@@ -1,22 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved profile chains and solver-only section entities.
 
-use super::super::feature_history::dimensions::feature_skamp_table_complete;
 use super::super::sketch::radii::trim_segment_id;
 use super::super::sketch::skamp::unique_decoded_section_segment;
 use super::super::sketch_ids::sketch_entity_id;
 use crate::decode::section::SectionUse;
-use crate::decode::sketch_transfer::identity::saved_section_entity_fallback_allowed;
+use crate::decode::sketch_transfer::identity::{
+    saved_section_entity_fallback_allowed, unique_opaque_section_entity,
+};
 use crate::decode::sketch_transfer::loci::{
     complete_section_skamps, section_degenerate_axis_line, section_saved_entity,
-    section_skamp_active, unique_bounded_curve_segment, unique_centered_line_segment,
-    unique_circle_segment, unique_point_segment, unique_reference_line_segment,
+    section_skamp_active, unique_segment_row,
 };
-use crate::feature::definitions::{
-    FeatureDefinition, FeatureRelationTable, FeatureSegment, FeatureSegmentKind,
-};
+use crate::feature::definitions::{FeatureDefinition, FeatureRelationTable, FeatureSegmentKind};
 use crate::feature::segment_rows::SegmentRow;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::regions::chains::{begun_by_least, chains, Chain, Link};
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,10 +38,6 @@ pub(in super::super) fn chain_uses(
         .collect()
 }
 
-fn runs_against_its_points(segment: &FeatureSegment) -> bool {
-    matches!(segment.kind, FeatureSegmentKind::Arc(_)) && segment.arc_orientation == Some(0)
-}
-
 pub(in super::super) fn resolved_profile_chains(
     definition: &FeatureDefinition,
     sketch: &SketchId,
@@ -52,21 +46,24 @@ pub(in super::super) fn resolved_profile_chains(
     let Some(table) = &definition.trim_entities else {
         return resolved_segment_profile_chains(definition, sketch, emitted);
     };
-    if !table.has_complete_bucket_frame() || !table.has_unique_external_ids() {
+    if !table.has_complete_bucket_frame() {
+        return resolved_segment_profile_chains(definition, sketch, emitted);
+    }
+    if !table.has_unique_external_ids() {
         return Vec::new();
     }
     let rows = table
         .rows
         .iter()
-        .filter_map(|row| Some((trim_segment_id(definition, row)?, row.vertices)))
+        .filter_map(|row| {
+            let id = trim_segment_id(definition, row)?;
+            (!definition
+                .segments
+                .as_ref()
+                .is_some_and(|table| table.rows.excludes_profile(id)))
+            .then_some((id, row.vertices))
+        })
         .collect::<Vec<_>>();
-    let against = |external_id: u32| {
-        definition
-            .segments
-            .as_ref()
-            .and_then(|table| table.segment(external_id))
-            .is_some_and(runs_against_its_points)
-    };
     let vertices = rows.iter().map(|row| row.1).collect::<Vec<_>>();
     chains(&vertices)
         .into_iter()
@@ -79,7 +76,7 @@ pub(in super::super) fn resolved_profile_chains(
             links
                 .iter()
                 .all(|link| emitted.contains(&rows[link.curve].0))
-                .then(|| chain_uses(sketch, links, |row| (rows[row].0, against(rows[row].0))))?
+                .then(|| chain_uses(sketch, links, |row| (rows[row].0, false)))?
         })
         .collect()
 }
@@ -101,6 +98,8 @@ fn resolved_segment_profile_chains(
         .ordinary()
         .filter(|segment| {
             emitted.contains(&segment.external_id)
+                && !table.rows.excludes_profile(segment.external_id)
+                && !section_degenerate_axis_line(definition, segment)
                 && matches!(
                     segment.kind,
                     FeatureSegmentKind::Line(_) | FeatureSegmentKind::Arc(_)
@@ -124,10 +123,7 @@ fn resolved_segment_profile_chains(
             chain_uses(sketch, links, |row| {
                 let segment = rows[row];
                 let [first, second] = segment.point_ids();
-                (
-                    segment.external_id,
-                    (first > second) ^ runs_against_its_points(segment),
-                )
+                (segment.external_id, first > second)
             })
         })
         .collect()
@@ -136,6 +132,11 @@ fn resolved_segment_profile_chains(
 pub(in super::super) fn solver_only_section_entities(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> BTreeMap<u32, usize> {
+    let segment_ids: BTreeSet<u32> = definition
+        .segments
+        .iter()
+        .flat_map(|table| table.rows.ids())
+        .collect();
     let mut entities = BTreeMap::<u32, usize>::new();
     for (id, offset) in definition
         .relations
@@ -148,12 +149,7 @@ pub(in super::super) fn solver_only_section_entities(
                 .map(move |item| (item.entity_id, skamp.offset))
         })
     {
-        if definition
-            .segments
-            .iter()
-            .flat_map(|table| table.rows.ids())
-            .any(|segment_id| segment_id == id)
-        {
+        if segment_ids.contains(&id) {
             continue;
         }
         if let Some(first_offset) = entities.get_mut(&id) {
@@ -252,21 +248,270 @@ impl FromIterator<SectionEntityIncidenceFamily> for IncidenceEvidence {
     }
 }
 
+/// Precomputed solver-only offsets, conic owners, and raw strict incidence
+/// evidence for one sketch definition.
+pub(in super::super) struct DefinitionIncidence {
+    solver_only_offsets: BTreeMap<u32, usize>,
+    conic_owners: BTreeSet<u32>,
+    strict_raw: BTreeMap<u32, IncidenceEvidence>,
+}
+
+impl DefinitionIncidence {
+    pub(in super::super) fn new(definition: &FeatureDefinition) -> Self {
+        let solver_only_offsets = solver_only_section_entities(definition);
+        let conic_owners: BTreeSet<u32> = definition
+            .segments
+            .iter()
+            .flat_map(|segments| {
+                segments.rows.conics().map(|row| row.external_id).chain(
+                    segments
+                        .rows
+                        .opaque()
+                        .filter(|row| row.kind == 58)
+                        .map(|row| row.external_id),
+                )
+            })
+            .collect();
+        let mut strict_raw = BTreeMap::<u32, IncidenceEvidence>::new();
+        for skamp in complete_section_skamps(definition) {
+            if matches!(
+                (skamp.kind, skamp.items.as_slice()),
+                (1 | 2, [item]) if item.sense == 0
+            ) {
+                strict_raw
+                    .entry(skamp.items[0].entity_id)
+                    .or_default()
+                    .insert(SectionEntityIncidenceFamily::Line);
+            }
+            for item in &skamp.items {
+                if matches!(item.sense, 2 | 3) {
+                    strict_raw
+                        .entry(item.entity_id)
+                        .or_default()
+                        .insert(SectionEntityIncidenceFamily::BoundedCurve);
+                }
+                if item.sense == 4 {
+                    strict_raw
+                        .entry(item.entity_id)
+                        .or_default()
+                        .insert(SectionEntityIncidenceFamily::Circular);
+                }
+            }
+            if let (5 | 7 | 8, [first, second]) = (skamp.kind, skamp.items.as_slice()) {
+                if first.sense == 0 && second.sense == 0 {
+                    for id in [first.entity_id, second.entity_id] {
+                        if solver_only_offsets.contains_key(&id) {
+                            strict_raw
+                                .entry(id)
+                                .or_default()
+                                .insert(SectionEntityIncidenceFamily::Line);
+                        }
+                    }
+                }
+            }
+            if section_skamp_active(skamp.status) {
+                if let (6, [first, second]) = (skamp.kind, skamp.items.as_slice()) {
+                    if first.sense == 0 && second.sense == 0 {
+                        for id in [first.entity_id, second.entity_id] {
+                            strict_raw
+                                .entry(id)
+                                .or_default()
+                                .insert(SectionEntityIncidenceFamily::Circular);
+                        }
+                    }
+                }
+            }
+        }
+        Self {
+            solver_only_offsets,
+            conic_owners,
+            strict_raw,
+        }
+    }
+
+    pub(in super::super) fn solver_only_offsets(&self) -> &BTreeMap<u32, usize> {
+        &self.solver_only_offsets
+    }
+
+    pub(in super::super) fn has_conic_owner(&self, entity_id: u32) -> bool {
+        self.conic_owners.contains(&entity_id)
+    }
+
+    fn strict_raw(&self, entity_id: u32) -> IncidenceEvidence {
+        if self.has_conic_owner(entity_id) {
+            return IncidenceEvidence::default();
+        }
+        self.strict_raw.get(&entity_id).copied().unwrap_or_default()
+    }
+
+    fn strict(&self, entity_id: u32) -> IncidenceEvidence {
+        let mut evidence = self.strict_raw(entity_id);
+        normalize_section_incidence_curve_family_evidence(&mut evidence);
+        evidence
+    }
+
+    fn evidence_with_solver_roles(
+        &self,
+        definition: &FeatureDefinition,
+        entity_id: u32,
+        solver_roles: SolverRoles,
+    ) -> IncidenceEvidence {
+        if self.has_conic_owner(entity_id) {
+            return IncidenceEvidence::default();
+        }
+        let mut evidence = self.strict_raw(entity_id);
+        let entity_is_target = self.solver_only_offsets.contains_key(&entity_id)
+            || unique_opaque_section_entity(definition, entity_id);
+        let extended_target = matches!(solver_roles, SolverRoles::Extended) && entity_is_target;
+        let type_zero_target = matches!(
+            solver_roles,
+            SolverRoles::WithoutType35Target | SolverRoles::Extended
+        ) && entity_is_target;
+        if extended_target || type_zero_target {
+            for skamp in complete_section_skamps(definition) {
+                if extended_target {
+                    if let (35, [first, second]) = (skamp.kind, skamp.items.as_slice()) {
+                        let target_role =
+                            |target: &crate::feature::definitions::FeatureSkampItem,
+                             point: &crate::feature::definitions::FeatureSkampItem| {
+                                target.entity_id == entity_id
+                                    && target.sense == 0
+                                    && !(point.sense == 4
+                                        && matches!(
+                                            unique_segment_row(definition, point.entity_id),
+                                            Some(SegmentRow::CenteredLine(_))
+                                        ))
+                                    && section_skamp_has_proven_point_locus(
+                                        definition, point, self,
+                                    )
+                            };
+                        if target_role(first, second) || target_role(second, first) {
+                            evidence.insert(SectionEntityIncidenceFamily::LineOrArc);
+                        }
+                    }
+                }
+                if type_zero_target {
+                    if let (0, [first, second]) = (skamp.kind, skamp.items.as_slice()) {
+                        let point_role =
+                            |target: &crate::feature::definitions::FeatureSkampItem,
+                             point: &crate::feature::definitions::FeatureSkampItem| {
+                                target.entity_id == entity_id
+                                    && target.sense == 0
+                                    && section_skamp_has_proven_point_locus(
+                                        definition, point, self,
+                                    )
+                            };
+                        if point_role(first, second) || point_role(second, first) {
+                            evidence.insert(SectionEntityIncidenceFamily::Point);
+                        }
+                    }
+                }
+            }
+        }
+        normalize_section_incidence_curve_family_evidence(&mut evidence);
+        evidence
+    }
+
+    pub(in super::super) fn unique_family(
+        &self,
+        definition: &FeatureDefinition,
+        entity_id: u32,
+    ) -> Option<SectionEntityIncidenceFamily> {
+        exactly_one(
+            self.evidence_with_solver_roles(definition, entity_id, SolverRoles::Extended)
+                .iter(),
+        )
+    }
+
+    pub(in super::super) fn solver_only_family(
+        &self,
+        definition: &FeatureDefinition,
+        entity_id: u32,
+    ) -> Option<SectionEntityIncidenceFamily> {
+        if !self.solver_only_offsets.contains_key(&entity_id) {
+            return None;
+        }
+        let mut evidence =
+            self.evidence_with_solver_roles(definition, entity_id, SolverRoles::Extended);
+        if !evidence.contains(SectionEntityIncidenceFamily::Arc)
+            && complete_section_skamps(definition).any(|skamp| {
+                skamp
+                    .items
+                    .iter()
+                    .any(|item| item.entity_id == entity_id && item.sense == 4)
+            })
+        {
+            evidence.insert(SectionEntityIncidenceFamily::Circular);
+            normalize_section_incidence_curve_family_evidence(&mut evidence);
+        }
+        if !evidence.contains(SectionEntityIncidenceFamily::Point) {
+            let solver_only_point_from_midpoint = complete_section_skamps(definition).any(|skamp| {
+                let (35, [first, second]) = (skamp.kind, skamp.items.as_slice()) else {
+                    return false;
+                };
+                [(first, second), (second, first)]
+                    .into_iter()
+                    .filter(|(point, target)| {
+                        point.sense == 0
+                            && point.entity_id == entity_id
+                            && target.sense == 0
+                            && (unique_decoded_section_segment(definition, target.entity_id)
+                                .is_some_and(|segment| {
+                                    matches!(
+                                        segment.kind,
+                                        crate::feature::definitions::FeatureSegmentKind::Line(_)
+                                            | crate::feature::definitions::FeatureSegmentKind::Arc(
+                                                _
+                                            )
+                                    )
+                                })
+                                || (saved_section_entity_fallback_allowed(
+                                    definition,
+                                    target.entity_id,
+                                ) && section_saved_entity(definition, target.entity_id).is_some_and(
+                                    |saved| {
+                                        matches!(
+                                            saved,
+                                            crate::feature::definitions::FeatureSavedEntity::Line(
+                                                _
+                                            ) | crate::feature::definitions::FeatureSavedEntity::Arc(
+                                                _
+                                            )
+                                        )
+                                    },
+                                )))
+                    })
+                    .count()
+                    == 1
+            });
+            if solver_only_point_from_midpoint {
+                evidence.insert(SectionEntityIncidenceFamily::Point);
+            }
+        }
+        let evidence = evidence.iter();
+        cadmpeg_core::decode::exactly_one(evidence)
+    }
+}
+
 fn section_skamp_has_proven_point_locus(
     definition: &crate::feature::definitions::FeatureDefinition,
     item: &crate::feature::definitions::FeatureSkampItem,
+    incidence: &DefinitionIncidence,
 ) -> bool {
     if item.sense == 0 {
-        return unique_point_segment(definition, item.entity_id).is_some()
-            || unique_decoded_section_segment(definition, item.entity_id).is_some_and(|segment| {
+        return matches!(
+            unique_segment_row(definition, item.entity_id),
+            Some(SegmentRow::Point(_))
+        ) || unique_decoded_section_segment(definition, item.entity_id).is_some_and(
+            |segment| {
                 matches!(
                     segment.kind,
                     crate::feature::definitions::FeatureSegmentKind::Point(_)
                 ) && !section_degenerate_axis_line(definition, segment)
-            });
+            },
+        );
     }
-    let solver_family =
-        section_incidence_curve_family_evidence_without_type35(definition, item.entity_id);
+    let solver_family = incidence.strict(item.entity_id);
     if solver_family.len() == 1
         && ((solver_family.contains(SectionEntityIncidenceFamily::BoundedCurve)
             || solver_family.contains(SectionEntityIncidenceFamily::Line)
@@ -290,21 +535,20 @@ fn section_skamp_has_proven_point_locus(
             )
         );
     }
-    if unique_centered_line_segment(definition, item.entity_id).is_some() {
-        return matches!(item.sense, 2..=4);
-    }
-    if let Some(segment) = unique_reference_line_segment(definition, item.entity_id) {
-        return match item.sense {
-            2 => segment.point_ids[0].is_some(),
-            3 => segment.point_ids[1].is_some(),
-            _ => false,
-        };
-    }
-    if unique_bounded_curve_segment(definition, item.entity_id).is_some() {
-        return matches!(item.sense, 2 | 3);
-    }
-    if unique_circle_segment(definition, item.entity_id).is_some() {
-        return item.sense == 4;
+    if let Some(row) = unique_segment_row(definition, item.entity_id) {
+        match row {
+            SegmentRow::CenteredLine(_) => return matches!(item.sense, 2..=4),
+            SegmentRow::ReferenceLine(segment) => {
+                return match item.sense {
+                    2 => segment.point_ids[0].is_some(),
+                    3 => segment.point_ids[1].is_some(),
+                    _ => false,
+                };
+            }
+            SegmentRow::BoundedCurve(_) => return matches!(item.sense, 2 | 3),
+            SegmentRow::Circle(_) => return item.sense == 4,
+            _ => {}
+        }
     }
     if !saved_section_entity_fallback_allowed(definition, item.entity_id) {
         return false;
@@ -327,166 +571,19 @@ fn section_skamp_has_proven_point_locus(
     )
 }
 
-fn section_incidence_curve_family_evidence(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    entity_id: u32,
-) -> IncidenceEvidence {
-    section_incidence_curve_family_evidence_with_solver_roles(
-        definition,
-        entity_id,
-        SolverRoles::Extended,
-    )
-}
-
-fn section_incidence_curve_family_evidence_without_type35(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    entity_id: u32,
-) -> IncidenceEvidence {
-    section_incidence_curve_family_evidence_with_solver_roles(
-        definition,
-        entity_id,
-        SolverRoles::Strict,
-    )
-}
-
 #[derive(Clone, Copy)]
 enum SolverRoles {
-    Strict,
     WithoutType35Target,
     /// The strict roles, the type-zero point role and the type-35 target
     /// line-or-arc role.
     Extended,
 }
 
-pub(in super::super) fn section_entity_has_conic_owner(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    entity_id: u32,
-) -> bool {
-    definition.segments.as_ref().is_some_and(|segments| {
-        segments
-            .rows
-            .conics()
-            .any(|row| row.external_id == entity_id)
-            || segments
-                .rows
-                .opaque()
-                .any(|row| row.external_id == entity_id && row.kind == 58)
-    })
-}
-
-fn section_incidence_curve_family_evidence_with_solver_roles(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    entity_id: u32,
-    solver_roles: SolverRoles,
-) -> IncidenceEvidence {
-    let mut evidence = IncidenceEvidence::default();
-    if section_entity_has_conic_owner(definition, entity_id) {
-        return evidence;
-    }
-    if complete_section_skamps(definition).any(|skamp| {
-        matches!(
-            (skamp.kind, skamp.items.as_slice()),
-            (1 | 2, [item]) if item.sense == 0 && item.entity_id == entity_id
-        )
-    }) {
-        evidence.insert(SectionEntityIncidenceFamily::Line);
-    }
-    for skamp in definition
-        .relations
-        .iter()
-        .filter(|relations| feature_skamp_table_complete(relations))
-        .flat_map(FeatureRelationTable::skamps)
-    {
-        for item in &skamp.items {
-            if item.entity_id == entity_id && matches!(item.sense, 2 | 3) {
-                evidence.insert(SectionEntityIncidenceFamily::BoundedCurve);
-            }
-            if item.entity_id == entity_id && item.sense == 4 {
-                evidence.insert(SectionEntityIncidenceFamily::Circular);
-            }
-        }
-        if matches!(solver_roles, SolverRoles::Extended) {
-            let type35_target_role =
-                |target: &crate::feature::definitions::FeatureSkampItem,
-                 point: &crate::feature::definitions::FeatureSkampItem| {
-                    if target.sense != 0
-                        || (point.sense == 4
-                            && unique_centered_line_segment(definition, point.entity_id).is_some())
-                        || !section_skamp_has_proven_point_locus(definition, point)
-                    {
-                        return false;
-                    }
-                    unique_opaque_section_entity(definition, target.entity_id)
-                        || solver_only_section_entity_offset(definition, target.entity_id).is_some()
-                };
-            if let (35, [first, second]) = (skamp.kind, skamp.items.as_slice()) {
-                if (first.entity_id == entity_id && type35_target_role(first, second))
-                    || (second.entity_id == entity_id && type35_target_role(second, first))
-                {
-                    evidence.insert(SectionEntityIncidenceFamily::LineOrArc);
-                }
-            }
-        }
-        if matches!(
-            solver_roles,
-            SolverRoles::WithoutType35Target | SolverRoles::Extended
-        ) {
-            let type_zero_point_role =
-                |target: &crate::feature::definitions::FeatureSkampItem,
-                 point: &crate::feature::definitions::FeatureSkampItem| {
-                    target.sense == 0
-                        && section_skamp_has_proven_point_locus(definition, point)
-                        && (unique_opaque_section_entity(definition, target.entity_id)
-                            || solver_only_section_entity_offset(definition, target.entity_id)
-                                .is_some())
-                };
-            if let (0, [first, second]) = (skamp.kind, skamp.items.as_slice()) {
-                if (first.entity_id == entity_id && type_zero_point_role(first, second))
-                    || (second.entity_id == entity_id && type_zero_point_role(second, first))
-                {
-                    evidence.insert(SectionEntityIncidenceFamily::Point);
-                }
-            }
-        }
-        match (skamp.kind, skamp.items.as_slice()) {
-            (5 | 7 | 8, [first, second])
-                if first.sense == 0
-                    && second.sense == 0
-                    && solver_only_section_entity_offset(definition, entity_id).is_some()
-                    && (first.entity_id == entity_id || second.entity_id == entity_id) =>
-            {
-                evidence.insert(SectionEntityIncidenceFamily::Line);
-            }
-            _ => {}
-        }
-        if section_skamp_active(skamp.status)
-            && matches!((skamp.kind, skamp.items.as_slice()), (6, [first, second])
-                if first.sense == 0
-                    && second.sense == 0
-                    && (first.entity_id == entity_id || second.entity_id == entity_id))
-        {
-            evidence.insert(SectionEntityIncidenceFamily::Circular);
-        }
-    }
-    normalize_section_incidence_curve_family_evidence(&mut evidence);
-    evidence
-}
-
-fn unique_opaque_section_entity(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    entity_id: u32,
-) -> bool {
-    definition
-        .segments
-        .as_ref()
-        .is_some_and(|segments| matches!(segments.rows.get(entity_id), Some(SegmentRow::Opaque(_))))
-}
-
 pub(in super::super) fn unique_section_incidence_curve_family(
     definition: &crate::feature::definitions::FeatureDefinition,
     entity_id: u32,
 ) -> Option<SectionEntityIncidenceFamily> {
-    exactly_one(section_incidence_curve_family_evidence(definition, entity_id).iter())
+    DefinitionIncidence::new(definition).unique_family(definition, entity_id)
 }
 
 pub(in super::super) fn unique_section_incidence_curve_family_without_type35_target(
@@ -494,12 +591,9 @@ pub(in super::super) fn unique_section_incidence_curve_family_without_type35_tar
     entity_id: u32,
 ) -> Option<SectionEntityIncidenceFamily> {
     exactly_one(
-        section_incidence_curve_family_evidence_with_solver_roles(
-            definition,
-            entity_id,
-            SolverRoles::WithoutType35Target,
-        )
-        .iter(),
+        DefinitionIncidence::new(definition)
+            .evidence_with_solver_roles(definition, entity_id, SolverRoles::WithoutType35Target)
+            .iter(),
     )
 }
 
@@ -526,62 +620,7 @@ pub(in super::super) fn solver_only_section_entity_family(
     definition: &crate::feature::definitions::FeatureDefinition,
     entity_id: u32,
 ) -> Option<SectionEntityIncidenceFamily> {
-    solver_only_section_entity_offset(definition, entity_id)?;
-    let mut evidence = section_incidence_curve_family_evidence(definition, entity_id);
-    if !evidence.contains(SectionEntityIncidenceFamily::Arc)
-        && complete_section_skamps(definition).any(|skamp| {
-            skamp
-                .items
-                .iter()
-                .any(|item| item.entity_id == entity_id && item.sense == 4)
-        })
-    {
-        evidence.insert(SectionEntityIncidenceFamily::Circular);
-        normalize_section_incidence_curve_family_evidence(&mut evidence);
-    }
-    if !evidence.contains(SectionEntityIncidenceFamily::Point) {
-        let solver_only_point_from_midpoint = complete_section_skamps(definition).any(|skamp| {
-            let (35, [first, second]) = (skamp.kind, skamp.items.as_slice()) else {
-                return false;
-            };
-            [(first, second), (second, first)]
-                .into_iter()
-                .filter(|(point, target)| {
-                    point.sense == 0
-                        && point.entity_id == entity_id
-                        && target.sense == 0
-                        && (unique_decoded_section_segment(definition, target.entity_id)
-                            .is_some_and(|segment| {
-                                matches!(
-                                    segment.kind,
-                                    crate::feature::definitions::FeatureSegmentKind::Line(_)
-                                        | crate::feature::definitions::FeatureSegmentKind::Arc(_)
-                                )
-                            })
-                            || (saved_section_entity_fallback_allowed(
-                                definition,
-                                target.entity_id,
-                            ) && section_saved_entity(definition, target.entity_id)
-                                .is_some_and(|saved| {
-                                    matches!(
-                                        saved,
-                                        crate::feature::definitions::FeatureSavedEntity::Line(_)
-                                            | crate::feature::definitions::FeatureSavedEntity::Arc(
-                                                _
-                                            )
-                                    )
-                                })))
-                })
-                .count()
-                == 1
-        });
-        if solver_only_point_from_midpoint {
-            evidence.insert(SectionEntityIncidenceFamily::Point);
-        }
-    }
-    let mut evidence = evidence.iter();
-    let family = evidence.next()?;
-    evidence.next().is_none().then_some(family)
+    DefinitionIncidence::new(definition).solver_only_family(definition, entity_id)
 }
 
 #[cfg(test)]
@@ -653,6 +692,7 @@ mod tests {
     fn two_segment_profile() -> crate::feature::definitions::FeatureDefinition {
         let mut definition = definition(201, false);
         let segment = |external_id| crate::feature::definitions::FeatureSegment {
+            construction: false,
             kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
             directions: [None; 3],
             center_id: None,
@@ -685,6 +725,58 @@ mod tests {
         );
     }
 
+    #[test]
+    fn arc_profile_uses_reverse_only_against_stored_incidence() {
+        let mut definition = two_segment_profile();
+        definition
+            .segments
+            .as_mut()
+            .expect("segments")
+            .rows
+            .edit_ordinary(|rows| {
+                for segment in rows {
+                    segment.kind = crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]);
+                    segment.arc_orientation = Some(0);
+                }
+            });
+        let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#917");
+        let profiles = resolved_profile_chains(
+            &definition,
+            &sketch,
+            &std::collections::BTreeSet::from([10, 11]),
+        );
+        let [profile] = profiles.as_slice() else {
+            panic!("closed two-arc profile");
+        };
+        assert_eq!(
+            profile
+                .iter()
+                .map(|entity| entity.reversed)
+                .collect::<Vec<_>>(),
+            [false, true]
+        );
+        assert!(resolved_profile_chains(
+            &definition,
+            &sketch,
+            &std::collections::BTreeSet::from([10])
+        )
+        .is_empty());
+        let mut trimmed = single_trim_profile();
+        let mut arc = crate::test_support::feature_segment(
+            crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
+            42,
+            0,
+        );
+        arc.arc_orientation = Some(0);
+        trimmed.segments = Some(crate::test_support::segment_table(vec![arc]));
+        let profiles =
+            resolved_profile_chains(&trimmed, &sketch, &std::collections::BTreeSet::from([42]));
+        let [profile] = profiles.as_slice() else {
+            panic!("trimmed arc use");
+        };
+        assert!(!profile.first().expect("arc use").reversed);
+    }
+
     fn midpoint(target: u32, point: u32) -> crate::feature::definitions::FeatureSkamp {
         crate::feature::definitions::FeatureSkamp {
             id: target,
@@ -712,6 +804,7 @@ mod tests {
         let opaque_rows: Vec<crate::feature::definitions::FeatureOpaqueSegment> =
             opaque_target.then(|| opaque(target)).into_iter().collect();
         let point_rows = vec![crate::feature::definitions::FeaturePointSegment {
+            construction: false,
             point_id: 7,
             external_id: 7,
             offset: 7,
@@ -728,7 +821,6 @@ mod tests {
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: u32::try_from(opaque_rows.len() + point_rows.len())
                     .expect("segment count"),
-                has_elided_prototype: false,
                 entity_ref: None,
                 rows: (point_rows)
                     .into_iter()
@@ -912,6 +1004,7 @@ mod tests {
         definition.segments.as_mut().expect("segments").rows.insert(
             crate::feature::segment_rows::SegmentRow::Circle(
                 crate::feature::definitions::FeatureCircleSegment {
+                    construction: false,
                     center_id: 0,
                     radius_ref: 1,
                     external_id: 22,
@@ -981,13 +1074,13 @@ mod tests {
                     rows[0].kind = 58;
                     rows[0].vertical_horizontal = Some(selector);
                 });
-            assert!(super::section_entity_has_conic_owner(&conic, 101));
+            assert!(super::DefinitionIncidence::new(&conic).has_conic_owner(101));
             assert_eq!(unique_section_incidence_curve_family(&conic, 101), None);
             conic.segments.as_mut().expect("segments").declared_count += 1;
             assert_eq!(unique_section_incidence_curve_family(&conic, 101), None);
         }
         let unknown = with_target_role(101, true, 0, 4);
-        assert!(!super::section_entity_has_conic_owner(&unknown, 101));
+        assert!(!super::DefinitionIncidence::new(&unknown).has_conic_owner(101));
         assert_eq!(
             unique_section_incidence_curve_family(&unknown, 101),
             Some(SectionEntityIncidenceFamily::Arc)

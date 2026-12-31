@@ -5,20 +5,18 @@
 //! measures, and the presentation that depicts it. Every other object is one
 //! presentation.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::num::NonZeroU32;
-use std::ops::ControlFlow;
 
 use cadmpeg_core::decode::{DecodeContext, View};
-use cadmpeg_core::graph::follow;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{DeviationPair, Tolerance};
-use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId};
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::pmi::display::LineDirections;
 use cadmpeg_ir::pmi::{
@@ -28,21 +26,21 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
+use cadmpeg_ir::scalar::FiniteVector;
+use cadmpeg_ir::scalar::{Angle, FiniteReal};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::topology::Unstated;
-use cadmpeg_ir::units::FiniteVector;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::{AnnotationBuilder, Annotations, CadIr};
 
 use super::hosts::{Frame, Host, Hosts, On};
 use super::{dimension_type, number_format, optional_scalar_property, texts, DimensionType};
-use crate::drawing_roles::{LinkTargets, Role};
+use crate::drawing_roles::{Frames, LinkTargets, Role};
 use crate::facts::{
     bool_property, codec_name, link_targets, link_text, optional_vector_property, Facts,
 };
 use crate::loss::FreecadLossCode;
 use crate::native::{
-    model_id, parse_bool, AnnotationRuntimeType, PropertyRecord, SemanticAnnotationRecord,
+    model_id, property_bool_word, AnnotationRuntimeType, PropertyRecord, SemanticAnnotationRecord,
 };
 
 const SETTINGS: &[&str] = &[
@@ -120,7 +118,7 @@ pub(crate) fn transfer(
     let pixel_leaders = pixel_leaders(sources.gui);
     let program = sources
         .program_version
-        .and_then(crate::design::freecad_program_version);
+        .and_then(crate::native::freecad_program_version);
     let since_1_0 = program.is_some_and(|program| program >= (1, 0));
     let em_heights = program.is_some_and(|program| program < (0, 21));
     let mut turned = HashSet::new();
@@ -186,7 +184,7 @@ fn pixel_leaders(gui: &crate::gui::Graph) -> HashSet<&str> {
                 && property
                     .values
                     .first()
-                    .and_then(|value| parse_bool(value.attributes.get("value")?))
+                    .and_then(|value| property_bool_word(value.attributes.get("value")?))
                     == Some(true)
         })
         .map(|property| property.owner.as_str())
@@ -196,78 +194,6 @@ fn pixel_leaders(gui: &crate::gui::Graph) -> HashSet<&str> {
         .filter(|provider| pixels.contains(provider.id.as_str()))
         .filter_map(|provider| provider.object.as_ref().map(NonBlankString::as_str))
         .collect()
-}
-
-struct Frames<'a> {
-    drawings: HashMap<&'a DrawingId, &'a Drawing>,
-    listed: HashMap<&'a DrawingId, (&'a DrawingId, Option<Angle>)>,
-    sheet_scales: HashMap<&'a DrawingId, Option<PositiveReal>>,
-}
-
-impl<'a> Frames<'a> {
-    fn new(drawings: &'a [Drawing]) -> Self {
-        let mut listed = HashMap::new();
-        for drawing in drawings {
-            let items = match &drawing.definition {
-                DrawingDefinition::Sheet(sheet) => &sheet.items,
-                DrawingDefinition::ProjectionGroup(group) => &group.items,
-                DrawingDefinition::Clip(clip) => &clip.items,
-                _ => continue,
-            };
-            for item in items {
-                listed
-                    .entry(&item.drawing)
-                    .or_insert((&drawing.id, item.rotation));
-            }
-        }
-        let by_id = drawings
-            .iter()
-            .map(|drawing| (&drawing.id, drawing))
-            .collect::<HashMap<_, _>>();
-        let mut sheet_scales = HashMap::new();
-        for drawing in drawings {
-            follow(&drawing.id, &mut sheet_scales, |id| {
-                let Some((lister, _)) = listed.get(id) else {
-                    return ControlFlow::Break(None);
-                };
-                match by_id.get(lister).map(|drawing| &drawing.definition) {
-                    Some(DrawingDefinition::Sheet(sheet)) => ControlFlow::Break(sheet.scale),
-                    _ => ControlFlow::Continue(*lister),
-                }
-            });
-        }
-        Self {
-            drawings: by_id,
-            listed,
-            sheet_scales,
-        }
-    }
-
-    fn scale(&self, id: &DrawingId) -> Option<PositiveReal> {
-        let DrawingDefinition::View(view) = &self.drawings.get(id)?.definition else {
-            return None;
-        };
-        let group = self.listed.get(id).and_then(|(lister, _)| {
-            match &self.drawings.get(lister)?.definition {
-                DrawingDefinition::ProjectionGroup(group) => Some(group),
-                _ => None,
-            }
-        });
-        view.scale_in_force(group, self.sheet_scales.get(id).copied().flatten())
-    }
-
-    fn is_upright(&self, id: &DrawingId) -> bool {
-        self.listed
-            .get(id)
-            .is_some_and(|(_, rotation)| rotation.is_none_or(|angle| angle.get() == 0.0))
-    }
-
-    fn rotation(&self, id: &DrawingId) -> Option<f64> {
-        self.listed
-            .get(id)
-            .and_then(|(_, rotation)| *rotation)
-            .map(Angle::get)
-    }
 }
 
 struct Reader<'a, 'ctx> {
@@ -399,7 +325,7 @@ impl Reader<'_, '_> {
             .stored("SavedGeometry")
             .is_some_and(|saved| saved.type_name == "Part::PropertyTopoShapeList")
         {
-            self.facts.consumed.insert("SavedGeometry");
+            self.facts.consumed.mark("SavedGeometry");
         }
         let mut dimension = PmiDimension::new(self.kind(&kind));
         let angular = dimension.dimension.is_angular();
@@ -438,14 +364,14 @@ impl Reader<'_, '_> {
                 .filter(|text| !text.trim().is_empty())
                 .map(str::to_owned);
             if text.is_some() {
-                self.facts.consumed.extend(["Arbitrary", "FormatSpec"]);
+                self.facts.consumed.mark_all(["Arbitrary", "FormatSpec"]);
             }
         } else {
             self.facts
                 .consume_typed(&["Arbitrary"], "App::PropertyBool");
             number = format.and_then(number_format);
             if let Some(number) = &mut number {
-                self.facts.consumed.insert("FormatSpec");
+                self.facts.consumed.mark("FormatSpec");
                 number.unit_shown = self.facts.flag("ShowUnits");
             }
         }
@@ -516,7 +442,7 @@ impl Reader<'_, '_> {
         };
         for (name, value) in std::mem::take(&mut self.options) {
             if let Some(key) = codec_name(name) {
-                self.facts.consumed.insert(name);
+                self.facts.consumed.mark(name);
                 place(name, key, value);
             }
         }
@@ -531,7 +457,7 @@ impl Reader<'_, '_> {
                         .map(NativeOption::Vector)
                 });
                 if let Some(points) = points.collect() {
-                    self.facts.consumed.insert(name);
+                    self.facts.consumed.mark(name);
                     place(name, key, NativeOption::List(points));
                 }
             }
@@ -619,13 +545,13 @@ impl Reader<'_, '_> {
     fn offset(&mut self) -> Option<FiniteVector<2>> {
         let position = self.position();
         if position.is_some() {
-            self.facts.consumed.extend(["X", "Y"]);
+            self.facts.consumed.mark_all(["X", "Y"]);
         }
         position
     }
 
     fn position(&self) -> Option<FiniteVector<2>> {
-        let coordinate = |name| self.facts.peek(name, "Float")?.parse().ok();
+        let coordinate = |name| crate::native::parse_finite(self.facts.peek(name, "Float")?);
         FiniteVector::new([coordinate("X")?, coordinate("Y")?])
     }
 
@@ -664,7 +590,7 @@ impl Reader<'_, '_> {
             FiniteVector::new([x * scale.get(), y * scale.get()])
         });
         if at.is_some() {
-            self.facts.consumed.extend(["X", "Y"]);
+            self.facts.consumed.mark_all(["X", "Y"]);
         }
         at
     }
@@ -678,11 +604,14 @@ impl Reader<'_, '_> {
         }
         let x = self.facts.peek("OriginX", "Float");
         let y = self.facts.peek("OriginY", "Float");
-        let tip = x
-            .zip(y)
-            .and_then(|(x, y)| FiniteVector::new([x.parse().ok()?, y.parse().ok()?]));
+        let tip = x.zip(y).and_then(|(x, y)| {
+            FiniteVector::new([
+                crate::native::parse_finite(x)?,
+                crate::native::parse_finite(y)?,
+            ])
+        });
         if tip.is_some() {
-            self.facts.consumed.extend(["OriginX", "OriginY"]);
+            self.facts.consumed.mark_all(["OriginX", "OriginY"]);
         }
         tip
     }
@@ -716,7 +645,7 @@ impl Reader<'_, '_> {
         }) else {
             return nothing;
         };
-        self.facts.consumed.extend(["X", "Y"]);
+        self.facts.consumed.mark_all(["X", "Y"]);
         let at = FiniteVector::new(attach);
         let pixels = rotates.is_none() || self.pixel_leaders.contains(self.record.object.as_str());
         let Some(points) = self
@@ -749,7 +678,7 @@ impl Reader<'_, '_> {
         let Some(path) = path else {
             return (at, Vec::new());
         };
-        self.facts.consumed.insert("WayPoints");
+        self.facts.consumed.mark("WayPoints");
         self.facts.consume_typed(
             &["Scalable", "RotatesWithParent", "AutoHorizontal"],
             "App::PropertyBool",
@@ -766,12 +695,12 @@ impl Reader<'_, '_> {
         let vector = |name| optional_vector_property(self.facts.owned, name);
         let [x, y, z] = if self.record.kind == AnnotationRuntimeType::Annotation {
             let position = vector("Position")?;
-            self.facts.consumed.insert("Position");
+            self.facts.consumed.mark("Position");
             position.get()
         } else {
             let base = vector("BasePosition").map_or([0.0; 3], FiniteVector::get);
             let text = vector("TextPosition")?;
-            self.facts.consumed.insert("TextPosition");
+            self.facts.consumed.mark("TextPosition");
             let text = text.get();
             [base[0] + text[0], base[1] + text[1], base[2] + text[2]]
         };
@@ -780,7 +709,7 @@ impl Reader<'_, '_> {
 
     fn lines(&mut self, name: &'static str, lines: Option<Vec<String>>) -> Option<String> {
         let text = lines?.join("\n");
-        self.facts.consumed.insert(name);
+        self.facts.consumed.mark(name);
         (!text.is_empty()).then_some(text)
     }
 
@@ -788,7 +717,7 @@ impl Reader<'_, '_> {
         let stored = text?.join("\n");
         let shown = super::text::plain(&stored);
         if shown == stored {
-            self.facts.consumed.insert("AnnoText");
+            self.facts.consumed.mark("AnnoText");
         }
         (!shown.trim().is_empty()).then_some(shown)
     }
@@ -838,10 +767,9 @@ impl Reader<'_, '_> {
             DimensionType::Area => PmiDimensionKind::Area {
                 holes_excluded: self.facts.flag("UseActualArea"),
             },
-            DimensionType::Other(value) => PmiDimensionKind::Native(NativeName {
-                codec: cadmpeg_ir::codec_id!("fcstd"),
-                value: value.clone(),
-            }),
+            DimensionType::Other(value) => {
+                PmiDimensionKind::Native(crate::facts::native_name_from(value.clone()))
+            }
         }
     }
 
@@ -855,7 +783,7 @@ impl Reader<'_, '_> {
             _ => None,
         };
         if measured.is_some() {
-            self.facts.consumed.insert("MeasureType");
+            self.facts.consumed.mark("MeasureType");
         }
         measured
     }
@@ -874,7 +802,7 @@ impl Reader<'_, '_> {
                 Some("1") => MeasuredAlong::SheetY,
                 _ => return None,
             };
-            self.facts.consumed.insert("DirExtent");
+            self.facts.consumed.mark("DirExtent");
             return Some(along);
         }
         let along = match kind {
@@ -882,7 +810,7 @@ impl Reader<'_, '_> {
             DimensionType::DistanceY => MeasuredAlong::SheetY,
             _ => return None,
         };
-        self.facts.consumed.insert("Type");
+        self.facts.consumed.mark("Type");
         Some(along)
     }
 
@@ -891,7 +819,7 @@ impl Reader<'_, '_> {
         let owned = self.facts.owned;
         let texts = bool_property(owned, "ArbitraryTolerances");
         if texts == Some(false) {
-            self.facts.consumed.insert("ArbitraryTolerances");
+            self.facts.consumed.mark("ArbitraryTolerances");
         }
         let texts = texts == Some(true);
         let equal = bool_property(owned, "EqualTolerance") == Some(true);
@@ -927,7 +855,7 @@ impl Reader<'_, '_> {
         ] {
             let Some(value) = stored else { continue };
             if value == 0.0 || stated && limit == Some(value) {
-                self.facts.consumed.insert(name);
+                self.facts.consumed.mark(name);
             } else if let Some(option) = quantity_option(value, quantity) {
                 self.options.insert(name, option);
             }
@@ -943,7 +871,7 @@ impl Reader<'_, '_> {
         match bool_property(self.facts.owned, "AngleOverride") {
             Some(true) if admitted => {}
             Some(false) => {
-                self.facts.consumed.insert("AngleOverride");
+                self.facts.consumed.mark("AngleOverride");
                 return None;
             }
             _ => return None,
@@ -955,7 +883,7 @@ impl Reader<'_, '_> {
         let (dimension_line, extension_lines) = angle("LineAngle").zip(angle("ExtensionAngle"))?;
         self.facts
             .consumed
-            .extend(["AngleOverride", "LineAngle", "ExtensionAngle"]);
+            .mark_all(["AngleOverride", "LineAngle", "ExtensionAngle"]);
         Some(LineDirections {
             dimension_line,
             extension_lines,
@@ -1019,10 +947,9 @@ impl Reader<'_, '_> {
                 }
                 targets.extend(elements.into_iter().map(|name| PmiTarget::ViewElement {
                     view: view.clone(),
-                    element: Some(ViewElementRef::Native(NativeName {
-                        codec: cadmpeg_ir::codec_id!("fcstd"),
-                        value: NativeNameValue::Text(name),
-                    })),
+                    element: Some(ViewElementRef::Native(crate::facts::native_name_from(
+                        cadmpeg_ir::design::names::NativeNameValue::Text(name),
+                    ))),
                 }));
             }
         }

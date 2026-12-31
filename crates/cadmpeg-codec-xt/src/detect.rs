@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Detection and container inspection of standalone transmit files.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -26,7 +27,7 @@ pub(crate) fn confidence(prefix: &[u8]) -> Confidence {
 
 pub(crate) fn preamble_metadata(
     preamble: &TransmitFile<'_>,
-) -> (BTreeMap<String, String>, Vec<LossNote>) {
+) -> Result<(BTreeMap<String, String>, Vec<LossNote>), CodecError> {
     let mut losses = preamble
         .noncanonical_lines
         .iter()
@@ -47,12 +48,14 @@ pub(crate) fn preamble_metadata(
         let mut name = key.clone();
         let mut ordinal = 1_usize;
         while attributes.contains_key(&name) {
-            ordinal += 1;
+            ordinal = ordinal
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("XT preamble duplicate key count overflow"))?;
             name = format!("{key}#{ordinal}");
         }
         insert_text(&mut attributes, &name, entry.value.as_ref(), &mut losses);
     }
-    (attributes, losses)
+    Ok((attributes, losses))
 }
 
 pub(crate) fn insert_text(
@@ -82,7 +85,7 @@ pub(crate) fn inspect(
 ) -> Result<ContainerSummary, CodecError> {
     let opened = open(root)?;
     let preamble = &opened.preamble;
-    let (preamble_attributes, mut losses) = preamble_metadata(preamble);
+    let (preamble_attributes, mut losses) = preamble_metadata(preamble)?;
     let (layers, layer_losses) = opened.layers();
     losses.extend(layer_losses);
     let preamble_entry = ContainerEntry {
@@ -111,7 +114,7 @@ pub(crate) fn inspect(
         ),
         attributes: stream_attributes,
     };
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         layers,
         cadmpeg_ir::ContainerKind::Stream,
         vec![preamble_entry, stream_entry],

@@ -537,7 +537,7 @@ fn keeps_a_tag_separate_when_unparsed_rows_can_repeat_its_label() {
             matches!(&item.definition, PmiDefinition::Datum { identification: Some(identification) } if identification == "A")
         })
         .collect();
-    assert_eq!(datum_a.len(), 2);
+    assert_eq!(datum_a.len(), 3);
     assert!(datum_a.iter().any(|item| {
         item.id.as_str() == "creo:annotation:pmi#datum:A" && item.targets.is_empty()
     }));
@@ -736,4 +736,58 @@ fn an_ownerless_tolerance_type_row_is_given_up_as_a_part_of_its_section() {
         .losses
         .iter()
         .any(|loss| loss.code == crate::loss::CreoLossCode::PmiRecordUnresolved.kind()));
+}
+
+#[test]
+fn equal_annotation_elements_in_both_tables_produce_one_pmi_record() {
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    use std::io::Cursor;
+
+    let mut neutral = b"\xe0\x00attributes\0\xf4\x05\xf8\x03\xf7\x1b\xfb\xe3\xe0\x0aname\0PART_NUMBER\0\xe0\x00value\0\xe2\xe0\x01type\0\x33\xe0\x0avalue(s_val)\0PART\0\xe0\x01ref_id\0\xf1\xf6\xe0\x01ref_type\0\x02\xe0\x0aref_name\0\xe1\xe0\x0aunit\0\xe1\xe0\x01designated\0\x01\xf1\xf7\x1b".to_vec();
+    neutral.extend_from_slice(b"\xe3PTC_GTOL_TYPE\0\xe2\x33\xf7\x1fPOSITION\0\x2a\x03\xe1\xe1\x00");
+    neutral.extend_from_slice(b"\xe3PTC_GTOL_PRIMARY_TOL\0\xe2\x32\xe0\x02value(d_val)\0\x2a\xf8\x00\xf1\xf7\x20\x2a\x03\xe1mm\0\x00");
+    let elements = b"\xe0\x00annot_elems\0\xf2\xf8\x02\xf7\x05\xfb\xe3\xe0\x00AE_Header\0\xe2\xe0\x00AE_Item\0\xe2\xe0\x01AE_Id\0\x01\xe0\x01AE_Type\0\x02\xe0\x01AE_Attr\0\xf1\xf8\x02\x00\xe4\xe0\x00AE_Annot\0\xe2\xe0\x01Annot_Id\0\xf6\xe0\x01Annot_Type\0\xf6\xe0\x00AE_Appl\0\xe2\xe0\x01Appl_Id\0\xf6\xe0\x01Appl_Type\0\xf6\xe0\x00AE_Owner\0\xe2\xe0\x01Owner_Type\0\x03\xe0\x01Owner_Id\0\x01\xe0\x01Owner_Sub_Id\0\x01\xe0\x00AE_GenInfo\0\xe2\xe0\x00AE_trf\0\xe1\xf2\xf7\x05\xe3\xe2\xe2\x2a\x03\x00\xe4\xe2\x11\x20\xe2\xf6\xf6\xe2\x03\x01\x01\xe2\xe1";
+    let source = crate::test_support::build_prt(
+        "dup-elements",
+        &[
+            ("NeuPrtSld", neutral),
+            ("BasFullData", elements.to_vec()),
+            ("FullMData", elements.to_vec()),
+        ],
+    );
+    let result = crate::CreoCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .expect("decode synthetic part");
+    assert_eq!(result.ir().model.pmi.len(), 1);
+}
+
+#[test]
+fn damaged_annot_elems_header_reports_its_cause_in_losses() {
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    use std::io::Cursor;
+
+    let mut neutral = b"\xe0\x00attributes\0\xf4\x05\xf8\x02\xf7\x1b\xfb\xe3\xe0\x0aname\0PART_NUMBER\0\xe0\x00value\0\xe2\xe0\x01type\0\x33\xe0\x0avalue(s_val)\0PART\0\xe0\x01ref_id\0\xf1\xf6\xe0\x01ref_type\0\x02\xe0\x0aref_name\0\xe1\xe0\x0aunit\0\xe1\xe0\x01designated\0\x01\xf1\xf7\x1b".to_vec();
+    neutral.extend_from_slice(b"\xe3PTC_GTOL_TYPE\0\xe2\x33\xf7\x1fPOSITION\0\x2a\x03\xe1\xe1\x00");
+    let bad_elements = b"\xe0\x00annot_elems\0\xf2\xff".to_vec();
+    let source = crate::test_support::build_prt(
+        "bad-elements",
+        &[("NeuPrtSld", neutral), ("BasFullData", bad_elements)],
+    );
+    let result = crate::CreoCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .expect("decode synthetic part");
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("annot_elems")),
+        "expected annot_elems loss, got: {:?}",
+        result
+            .report()
+            .losses
+            .iter()
+            .map(|loss| (&loss.code, &loss.message))
+            .collect::<Vec<_>>()
+    );
 }

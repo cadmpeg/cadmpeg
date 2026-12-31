@@ -265,6 +265,7 @@
       ],
       "occurrences": [],
       "drawings": [],
+      "saved_views": [],
       "tessellations": [],
       "appearances": [
         {
@@ -320,6 +321,11 @@
       "point_clouds": []
     },
     "design": {
+      "cable_routes": [],
+      "configuration_rules": [],
+      "contact_sets": [],
+      "motion_studies": [],
+      "motion_traces": [],
       "scopes": [
         {
           "definition": "f3d:model:product-definition#root",
@@ -1123,7 +1129,8 @@
       "arrangements": [],
       "publications": [],
       "evaluations": [],
-      "names": []
+      "names": [],
+      "welds": []
     },
     "process": {
       "setups": [],
@@ -2311,6 +2318,18 @@
         },
         "severity": "warning",
         "message": "2 parameter(s) have no owner that a scope names; the decoder reads each as a sketch dimension or as a construction input from its source_kind (f3d-open-items.md DR-5171). Records: f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter#3923, f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter#4384."
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "namespace": "f3d",
+            "code": "sketch.container-undecoded",
+            "kind": "reference_graph_not_closed"
+          }
+        },
+        "severity": "warning",
+        "message": "1 sketch container record(s) in FusionAssetName[Active]/Design1/BulkStream.dat have type version 4, whose visibility and name the decoder does not read: 277"
       },
       {
         "code": {

@@ -7,6 +7,7 @@ use crate::design::decode::dimension_frames::DimensionDecodeInputs;
 use crate::design::test_support::parameter_record;
 use crate::test_support::zip_fixture::manifest_archive;
 use crate::test_support::{indexed_header, lp_utf16, typed_local_reference};
+use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame;
 use cadmpeg_f3d_native::records::entity_header::{DesignEntityHeader, DesignEntityRegistration};
 use cadmpeg_f3d_native::records::parameters::{
@@ -15,6 +16,7 @@ use cadmpeg_f3d_native::records::parameters::{
 use cadmpeg_f3d_native::records::references::DesignClassTag;
 use cadmpeg_f3d_native::records::sketch_geometry::{SketchPoint, SketchPointDraft};
 use cadmpeg_ir::math::Point2;
+use std::collections::HashSet;
 
 pub(crate) const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
 pub(crate) const META: &str = "FusionAssetName[Active]/Design1/MetaStream.dat";
@@ -71,6 +73,14 @@ pub(crate) enum Properties {
     Absent,
 }
 
+/// Reads the frames of a document whose dimensions of the given companions have
+/// another record.
+type FrameReader = fn(
+    &DimensionDecodeInputs<'_>,
+    &[DesignEntityHeader],
+    &HashSet<(&str, u32)>,
+) -> Vec<DesignDimensionAnnotationFrame>;
+
 #[derive(Clone)]
 pub(crate) struct Frame {
     pub(crate) kind: Kind,
@@ -88,7 +98,8 @@ pub(crate) struct Frame {
     pub(crate) owner: u32,
     pub(crate) owner_type: &'static str,
     pub(crate) owner_registration: &'static str,
-    pub(crate) holding_companion: u32,
+    /// The companion whose payload holds the frame, if one does.
+    pub(crate) holding_companion: Option<u32>,
     pub(crate) payload_shortfall: u64,
     pub(crate) stored_member_count: Option<u32>,
     pub(crate) returns: Vec<u32>,
@@ -104,6 +115,18 @@ pub(crate) struct Frame {
     pub(crate) flag: u8,
     pub(crate) after_flag: u8,
     pub(crate) sketch_headers: Vec<u32>,
+    /// Whether the record index holds the frame.
+    pub(crate) indexed: bool,
+    /// The record index of the paired part, where a primary row of the record
+    /// index holds that part.
+    pub(crate) paired_record: Option<u32>,
+    /// The record index of a copy of the frame that follows it.
+    pub(crate) copy: Option<u32>,
+    /// The offset of the parameter owner, where it is not the end of the
+    /// stored frame.
+    pub(crate) owner_at: Option<u64>,
+    /// A record without typed references states the dimension.
+    pub(crate) stated: bool,
 }
 
 impl Default for Frame {
@@ -124,7 +147,7 @@ impl Default for Frame {
             owner: OWNER,
             owner_type: OWNER_TYPE,
             owner_registration: OWNER_TYPE,
-            holding_companion: COMPANION,
+            holding_companion: Some(COMPANION),
             payload_shortfall: 0,
             stored_member_count: None,
             returns: vec![SECOND, FIRST],
@@ -140,6 +163,11 @@ impl Default for Frame {
             flag: 0,
             after_flag: 0,
             sketch_headers: vec![SKETCH],
+            indexed: true,
+            paired_record: None,
+            copy: None,
+            owner_at: None,
+            stated: false,
         }
     }
 }
@@ -171,53 +199,90 @@ impl Frame {
         }
     }
 
-    pub(crate) fn stream(&self) -> (Vec<u8>, u64) {
+    /// The bytes, the offset of the parameter owner, and the offset of the
+    /// paired header.
+    pub(crate) fn stream(&self) -> (Vec<u8>, u64, u64) {
         let mut bytes = vec![0; PAYLOAD];
-        indexed_header(&mut bytes, self.primary_class, FRAME);
+        let paired_offset = self.record(&mut bytes, FRAME);
+        if let Some(copy) = self.copy {
+            self.record(&mut bytes, copy);
+        }
+        let owner_offset = self.end_after_paired.map_or_else(
+            || u64::try_from(bytes.len()).unwrap(),
+            |length| paired_offset + length,
+        );
+        bytes.resize(bytes.len() + 64, 0);
+        (bytes, owner_offset, paired_offset)
+    }
+
+    /// The length of one stored frame.
+    pub(crate) fn length(&self) -> u64 {
+        let mut bytes = Vec::new();
+        self.record(&mut bytes, FRAME);
+        u64::try_from(bytes.len()).unwrap()
+    }
+
+    fn record(&self, bytes: &mut Vec<u8>, record_index: u32) -> u64 {
+        indexed_header(bytes, self.primary_class, record_index);
         bytes.extend_from_slice(&[self.head_fill, 0, 0, 0, 0, 0, 0, 0]);
         bytes.push(self.marker);
         let operand_count = u32::try_from(self.members.len() + 1).unwrap();
         bytes.extend_from_slice(&operand_count.to_le_bytes());
-        self.reference(&mut bytes, self.null_target, self.null_type);
+        self.reference(bytes, self.null_target, self.null_type);
         bytes.extend_from_slice(&3u32.to_le_bytes());
         for member in &self.members {
-            self.reference(&mut bytes, *member, self.operand_type);
+            self.reference(bytes, *member, self.operand_type);
             bytes.extend_from_slice(&1u32.to_le_bytes());
         }
         match self.properties {
             Properties::Absent => bytes.push(0),
         }
         bytes.extend_from_slice(&annotation(self.kind));
-        self.reference(&mut bytes, self.owner, self.owner_type);
+        self.reference(bytes, self.owner, self.owner_type);
         let count = self
             .stored_member_count
             .unwrap_or_else(|| u32::try_from(self.returns.len()).unwrap());
         bytes.extend_from_slice(&count.to_le_bytes());
         for member in &self.returns {
-            self.reference(&mut bytes, *member, self.return_type);
+            self.reference(bytes, *member, self.return_type);
         }
         bytes.push(self.end_of_primary);
         let paired_offset = u64::try_from(bytes.len()).unwrap();
-        indexed_header(&mut bytes, self.paired_class, FRAME);
+        indexed_header(
+            bytes,
+            self.paired_class,
+            self.paired_record.unwrap_or(record_index),
+        );
         bytes.extend_from_slice(&[0, 0, 0, self.paired_head_fill, 0, 0, 0, 0]);
-        self.reference(&mut bytes, self.container, self.container_type);
+        self.reference(bytes, self.container, self.container_type);
         bytes.extend_from_slice(&[0; 11]);
         bytes.push(self.paired_fill);
         bytes.extend_from_slice(&self.scale.to_le_bytes());
         bytes.push(self.flag);
         bytes.push(self.after_flag);
-        self.reference(&mut bytes, self.closing_container, self.container_type);
-        let owner_offset = self.end_after_paired.map_or_else(
-            || u64::try_from(bytes.len()).unwrap(),
-            |length| paired_offset + length,
-        );
-        bytes.resize(bytes.len() + 64, 0);
-        (bytes, owner_offset)
+        self.reference(bytes, self.closing_container, self.container_type);
+        paired_offset
     }
 
     pub(crate) fn metastream(&self) -> Vec<u8> {
+        let (_, _, paired_offset) = self.stream();
+        let mut primary = vec![(u64::from(FRAME), u64::try_from(PAYLOAD).unwrap())];
+        let mut secondary = Vec::new();
+        match self.paired_record {
+            Some(paired) => primary.push((u64::from(paired), paired_offset)),
+            None => secondary.push((u64::from(FRAME), paired_offset)),
+        }
+        if let Some(copy) = self.copy {
+            let copy = u64::from(copy);
+            primary.push((copy, u64::try_from(PAYLOAD).unwrap() + self.length()));
+            secondary.push((copy, paired_offset + self.length()));
+        }
+        let paired = self.paired_record.map(u64::from);
         let asset_settings = self.asset_settings.map(u64::from);
-        let frame = [u64::from(FRAME)];
+        let frame = std::iter::once(FRAME)
+            .chain(self.copy)
+            .map(u64::from)
+            .collect::<Vec<_>>();
         let mut owners = vec![u64::from(UNGOVERNED_OWNER)];
         let mut sketches = vec![u64::from(SKETCH), u64::from(HEADERLESS_SKETCH)];
         if self.owner_registration == OWNER_TYPE {
@@ -225,14 +290,14 @@ impl Frame {
         } else if self.owner_registration == SKETCH_TYPE {
             sketches.push(u64::from(OWNER));
         }
-        let registered = |kind: Kind| {
-            if self.kind == kind {
+        let registered = |class: [u8; 3]| {
+            if self.primary_class == class {
                 &frame[..]
             } else {
                 &[][..]
             }
         };
-        crate::test_support::streams_fixture::design_metastream_with_magic(
+        crate::test_support::streams_fixture::design_metastream_with_index(
             &[
                 (
                     ASSET_SETTINGS,
@@ -241,9 +306,9 @@ impl Frame {
                     "CommonData",
                     asset_settings.as_slice(),
                 ),
-                (LINEAR_FRAME, "", 0, "MSketch", registered(Kind::Linear)),
-                (ANGULAR_FRAME, "", 0, "MSketch", registered(Kind::Angular)),
-                (PAIRED, "", 0, "MSketch", &[]),
+                (LINEAR_FRAME, "", 0, "MSketch", registered(LINEAR_CLASS)),
+                (ANGULAR_FRAME, "", 0, "MSketch", registered(ANGULAR_CLASS)),
+                (PAIRED, "", 0, "MSketch", paired.as_slice()),
                 (
                     POINT,
                     "",
@@ -257,10 +322,14 @@ impl Frame {
                 ),
                 (OWNER_TYPE, "", 0, "Design", &owners),
                 (SKETCH_TYPE, "", 0, "MSketch", &sketches),
-                (DIAMETER_FRAME, "", 0, "MSketch", registered(Kind::Diameter)),
-                (RADIAL_FRAME, "", 0, "MSketch", registered(Kind::Radial)),
+                (DIAMETER_FRAME, "", 0, "MSketch", registered(DIAMETER_CLASS)),
+                (RADIAL_FRAME, "", 0, "MSketch", registered(RADIAL_CLASS)),
             ],
-            &[],
+            if self.indexed {
+                (&primary, &secondary)
+            } else {
+                (&[], &[])
+            },
             TYPED_MAGIC,
         )
     }
@@ -269,22 +338,16 @@ impl Frame {
         manifest_archive(&[(STREAM, bulk), (META, &self.metastream())])
     }
 
-    pub(crate) fn decode_with(
-        &self,
-        reader: fn(
-            &DimensionDecodeInputs<'_>,
-            &[DesignEntityHeader],
-        ) -> Vec<DesignDimensionAnnotationFrame>,
-    ) -> Vec<DesignDimensionAnnotationFrame> {
-        let (bytes, owner_offset) = self.stream();
+    pub(crate) fn decode_with(&self, reader: FrameReader) -> Vec<DesignDimensionAnnotationFrame> {
+        let (bytes, owner_offset, _) = self.stream();
         let dimension = parameter(owner_offset, self.kind);
         let owners = [owner(
             OWNER,
-            owner_offset,
+            self.owner_at.unwrap_or(owner_offset),
             dimension.record_index,
             COMPANION,
         )];
-        let companions = [self.holder()];
+        let companions = self.holder();
         let points = [point(FIRST), point(SECOND)];
         let parameters = [dimension];
         let headers = self
@@ -304,18 +367,21 @@ impl Frame {
                 points: &points,
                 curves: &[],
             };
-            reader(&inputs, &headers)
+            let stated = self
+                .stated
+                .then(|| (native_stream(owners[0].id()).unwrap(), COMPANION));
+            reader(&inputs, &headers, &stated.into_iter().collect())
         })
     }
 
     pub(crate) fn decode(&self) -> Vec<DesignDimensionAnnotationFrame> {
-        self.decode_with(|inputs, entities| {
-            decode_typed_dimension_frames(inputs, entities, &mut Vec::new()).unwrap()
+        self.decode_with(|inputs, entities, stated| {
+            decode_typed_dimension_frames(inputs, entities, stated, &mut Vec::new()).unwrap()
         })
     }
 
     pub(crate) fn losses(&self) -> Vec<cadmpeg_ir::report::loss::LossKind> {
-        let (bytes, owner_offset) = self.stream();
+        let (bytes, owner_offset, _) = self.stream();
         let dimension = parameter(owner_offset, self.kind);
         let owners = [owner(
             OWNER,
@@ -323,7 +389,7 @@ impl Frame {
             dimension.record_index,
             COMPANION,
         )];
-        let companions = [self.holder()];
+        let companions = self.holder();
         let points = [point(FIRST), point(SECOND)];
         let parameters = [dimension];
         let headers = [sketch(SKETCH)];
@@ -340,21 +406,21 @@ impl Frame {
                 curves: &[],
             };
             let mut losses = Vec::new();
-            decode_typed_dimension_frames(&inputs, &headers, &mut losses).unwrap();
+            decode_typed_dimension_frames(&inputs, &headers, &HashSet::new(), &mut losses).unwrap();
             losses.into_iter().map(|loss| loss.code).collect()
         })
     }
 
-    fn holder(&self) -> DesignParameterCompanion {
-        let (_, owner_offset) = self.stream();
-        companion(
-            self.holding_companion,
-            owner_offset - self.payload_shortfall,
-        )
+    fn holder(&self) -> Vec<DesignParameterCompanion> {
+        let (_, owner_offset, _) = self.stream();
+        self.holding_companion
+            .map(|holder| companion(holder, owner_offset - self.payload_shortfall))
+            .into_iter()
+            .collect()
     }
 
     pub(crate) fn native(&self) -> cadmpeg_f3d_native::native::F3dNative {
-        let (_, owner_offset) = self.stream();
+        let (_, owner_offset, _) = self.stream();
         let dimension = parameter(owner_offset, self.kind);
         cadmpeg_f3d_native::native::F3dNative {
             design_parameter_owners: vec![owner(
@@ -364,7 +430,7 @@ impl Frame {
                 COMPANION,
             )],
             design_parameters: vec![dimension],
-            design_parameter_companions: vec![self.holder()],
+            design_parameter_companions: self.holder(),
             sketch_points: vec![point(FIRST), point(SECOND)],
             design_entity_headers: vec![sketch(SKETCH)],
             design_dimension_annotation_frames: self.decode(),
@@ -394,7 +460,7 @@ pub(crate) fn owner(
     parameter_record_index: u32,
     companion_record_index: u32,
 ) -> DesignParameterOwner {
-    DesignParameterOwner::from_parts(DesignParameterOwnerWire {
+    DesignParameterOwner::try_from(DesignParameterOwnerWire {
         id: cadmpeg_f3d_native::ids::native_design_parameter_owner_id(STREAM, owner_offset),
         byte_offset: owner_offset,
         frame_length: 104,
@@ -418,7 +484,7 @@ pub(crate) fn unscoped_owner(
     parameter_record_index: u32,
     companion_record_index: u32,
 ) -> DesignParameterOwner {
-    DesignParameterOwner::from_parts(DesignParameterOwnerWire {
+    DesignParameterOwner::try_from(DesignParameterOwnerWire {
         id: cadmpeg_f3d_native::ids::native_design_parameter_owner_id(STREAM, owner_offset),
         byte_offset: owner_offset,
         frame_length: 68,

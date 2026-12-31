@@ -246,22 +246,24 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         slot.get_or_insert_with(Default::default).extrude_prologue =
             Some(DesignExtrudePrologue::ReferenceAware {
                 reference: None,
-                operation: DesignExtrudeOperation::Cut,
-                operation_offset: 1028,
-                direction_face_extend_values: [1, 2],
-                side_extent_discriminators: [1, 0],
-                side_extent_discriminator_offsets: [1077, 1090],
+                common: cadmpeg_f3d_native::records::feature::extrude::ExtrudeShiftedCommon {
+                    operation: DesignExtrudeOperation::Cut,
+                    operation_offset: 1028,
+                    direction_face_extend_values: [1, 2],
+                    side_extent_discriminators: [1, 0],
+                    side_extent_discriminator_offsets: [1077, 1090],
+                    direction_face_extend_offsets: [1032, 1036],
+                    direction_reversed: false,
+                    direction_reversed_offset: 1040,
+                    solid_operation: true,
+                    solid_operation_offset: 1041,
+                    start: DesignExtrudeStart::FromFace,
+                    start_offset: 1042,
+                },
                 first_side_target_ordinal: None,
                 distance_tail: None,
                 opaque_distance_word: None,
                 extent: DesignExtrudeExtent::OneSidedDistance,
-                direction_face_extend_offsets: [1032, 1036],
-                direction_reversed: false,
-                direction_reversed_offset: 1040,
-                solid_operation: true,
-                solid_operation_offset: 1041,
-                start: DesignExtrudeStart::FromFace,
-                start_offset: 1042,
             });
     }
     let mut start_face = parse_construction_operand_group(
@@ -293,22 +295,24 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         slot.get_or_insert_with(Default::default).extrude_prologue =
             Some(DesignExtrudePrologue::ReferenceAware {
                 reference: None,
-                operation: DesignExtrudeOperation::Cut,
-                operation_offset: 1028,
-                direction_face_extend_values: [1, 2],
-                side_extent_discriminators: [2, 0],
-                side_extent_discriminator_offsets: [1077, 1090],
+                common: cadmpeg_f3d_native::records::feature::extrude::ExtrudeShiftedCommon {
+                    operation: DesignExtrudeOperation::Cut,
+                    operation_offset: 1028,
+                    direction_face_extend_values: [1, 2],
+                    side_extent_discriminators: [2, 0],
+                    side_extent_discriminator_offsets: [1077, 1090],
+                    direction_face_extend_offsets: [1032, 1036],
+                    direction_reversed: false,
+                    direction_reversed_offset: 1040,
+                    solid_operation: true,
+                    solid_operation_offset: 1041,
+                    start: DesignExtrudeStart::ProfilePlane,
+                    start_offset: 1042,
+                },
                 first_side_target_ordinal: None,
                 distance_tail: None,
                 opaque_distance_word: None,
                 extent: DesignExtrudeExtent::OneSidedToFace,
-                direction_face_extend_offsets: [1032, 1036],
-                direction_reversed: false,
-                direction_reversed_offset: 1040,
-                solid_operation: true,
-                solid_operation_offset: 1041,
-                start: DesignExtrudeStart::ProfilePlane,
-                start_offset: 1042,
             });
     }
     let mut to_face_bytes = bytes.clone();
@@ -345,22 +349,24 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             slot.get_or_insert_with(Default::default).extrude_prologue =
                 Some(DesignExtrudePrologue::ReferenceAware {
                     reference: None,
-                    operation: DesignExtrudeOperation::Cut,
-                    operation_offset: 1028,
-                    direction_face_extend_values: [1, 2],
-                    side_extent_discriminators: [first_side, 0],
-                    side_extent_discriminator_offsets: [1077, 1090],
+                    common: cadmpeg_f3d_native::records::feature::extrude::ExtrudeShiftedCommon {
+                        operation: DesignExtrudeOperation::Cut,
+                        operation_offset: 1028,
+                        direction_face_extend_values: [1, 2],
+                        side_extent_discriminators: [first_side, 0],
+                        side_extent_discriminator_offsets: [1077, 1090],
+                        direction_face_extend_offsets: [1032, 1036],
+                        direction_reversed: false,
+                        direction_reversed_offset: 1040,
+                        solid_operation: true,
+                        solid_operation_offset: 1041,
+                        start: DesignExtrudeStart::FromFace,
+                        start_offset: 1042,
+                    },
                     first_side_target_ordinal: None,
                     distance_tail: None,
                     opaque_distance_word: None,
                     extent,
-                    direction_face_extend_offsets: [1032, 1036],
-                    direction_reversed: false,
-                    direction_reversed_offset: 1040,
-                    solid_operation: true,
-                    solid_operation_offset: 1041,
-                    start: DesignExtrudeStart::FromFace,
-                    start_offset: 1042,
                 });
         }
         let mut group = parse_construction_operand_group(
@@ -1410,13 +1416,9 @@ fn every_operand_group_accepts_a_separate_tail_marker() {
             *child_tag,
         );
         let parse = |bytes: &[u8]| {
+            let offsets = crate::metastream::IndexedRecordOffsets::build(bytes);
             super::super::construction_groups::parse_construction_operand_group_in_stream(
-                bytes,
-                &scope,
-                0,
-                &header,
-                Some(&std::cell::OnceCell::new()),
-                None,
+                bytes, &scope, 0, &header, &offsets, None,
             )
         };
         let group = parse(&bytes).complete().expect(&label);

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared Design type registration and browser-node identities for generated output.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
@@ -21,7 +23,7 @@ use cadmpeg_f3d_native::records::presentation::{
 use super::attributes::{source_less_body_key, AttributeIndex};
 
 /// Base type of every sketch-curve class (`f3d.md` §3.1).
-const SKETCH_CURVE_BASE_TYPE_GUID: &str = "9FF71F46-205F-484B-A2B5-A245D0D8FE33";
+const SKETCH_CURVE_BASE_TYPE_GUID: &str = crate::metastream::SKETCH_CURVE_BASE_TYPE.0;
 const SKETCH_CURVE_BASE_PARENT_TYPE_GUID: &str = "8E9D588C-28EF-43C4-B9A6-AA5430A68D4B";
 const SKETCH_CURVE_BASE_TYPE_VERSION: u32 = 9;
 const DESIGN_MODULE_GEOMETRY: &str = "Geometry";
@@ -383,11 +385,15 @@ impl GeneratedDesignRegistry {
     }
 
     pub(super) fn sketch_curve_base_version(&self) -> Option<u32> {
-        let mut rows = self.types.iter().filter(|row| {
-            row.module == DESIGN_MODULE_GEOMETRY && row.is_type(SKETCH_CURVE_BASE_TYPE_GUID)
-        });
-        let version = rows.next()?.version;
-        rows.next().is_none().then_some(version)
+        crate::metastream::sole_type_version(
+            self.types
+                .iter()
+                .map(|row| (row.module.as_str(), row.type_guid.as_str(), row.version)),
+            (
+                crate::metastream::SKETCH_CURVE_BASE_TYPE.0,
+                Some(crate::metastream::SKETCH_CURVE_BASE_TYPE.1),
+            ),
+        )
     }
 
     pub(super) fn allocate(&mut self) -> Result<u32, CodecError> {
@@ -491,7 +497,9 @@ fn register_generated_type(
                 module: module.to_owned(),
                 entity_ids: Vec::new(),
             });
-            types.len() - 1
+            types.len().checked_sub(1_usize).ok_or_else(|| {
+                CodecError::malformed("F3D Design type registry is empty after push")
+            })?
         }
         [ordinal] => *ordinal,
         _ => {
@@ -669,7 +677,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let attributes = super::AttributeIndex::new(&target, &native);
+        let attributes = super::AttributeIndex::new(&target, &native).expect("attribute index");
         GeneratedDesignRegistry::new(&target, &native, &attributes, super::BodySelection::Stated)
             .expect("generated Design registry")
             .browser_nodes
@@ -691,7 +699,7 @@ mod tests {
             design_types: vec![browser_node_type(vec![u64::from(u32::MAX)])],
             ..Default::default()
         };
-        let attributes = super::AttributeIndex::new(&target, &native);
+        let attributes = super::AttributeIndex::new(&target, &native).expect("attribute index");
         let registry = GeneratedDesignRegistry::new(
             &target,
             &native,

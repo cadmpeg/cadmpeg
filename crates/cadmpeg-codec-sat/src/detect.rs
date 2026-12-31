@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stream-kind detection and container inspection for bare ASM streams.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
 
 use cadmpeg_asm::acis_header;
@@ -54,7 +56,10 @@ fn looks_like_text_stream(prefix: &[u8]) -> bool {
     if fields.next().is_some() {
         return false;
     }
-    prefix.get(line_end + 1).is_some()
+    line_end
+        .checked_add(1)
+        .and_then(|next| prefix.get(next))
+        .is_some()
 }
 
 pub(crate) fn confidence(prefix: &[u8]) -> Confidence {
@@ -185,7 +190,7 @@ pub(crate) fn inspect(
     if let Some(loss) = crate::dialect::dialect_loss(&kernel) {
         losses.push(loss);
     }
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         cadmpeg_core::dialect::DialectLayers::of(matched).with(kernel)?,
         cadmpeg_ir::ContainerKind::Stream,
         vec![ContainerEntry {

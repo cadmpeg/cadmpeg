@@ -6,20 +6,23 @@
 //! follows it backward. The `52` rows after the surface chain state the kind of
 //! each edge curve.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set::labels;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, ConeSurface, PlaneSurface};
-use cadmpeg_ir::geometry::{derive_reference_direction, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::reference::derive_reference_direction;
 
 use super::analytic::{
     aabb_of, collinear, decode_face, emit, in_aabb, line_form, normal_of, on_surface, parse_tables,
     ClosedSolid, CoedgeUse, CurveForm, FaceCarrier, FaceCycles, SolidFace, Tables, CARRIER_TOL,
 };
 use super::freeform::FreeformFace;
-use super::{area_vector, cross, distance, dot, sub, unit, PointRunModel};
+use super::{area_vector, distance, unit, PointRunModel};
 use crate::closed_shell::Triangle;
 use crate::families::standard::fbb::{self, FbbFaceRun};
 use crate::families::standard::records::{
@@ -27,8 +30,10 @@ use crate::families::standard::records::{
     PointRunPopulations, StandardCurveGeometry, StandardSurfaceRecord,
 };
 use crate::layout::fbb_face_row as fbb_row;
+use crate::mesh_boundary::boundary_cycles;
 use crate::trim_packet::handle_width;
 use crate::visualization_table::{VisualizationTable, VisualizationTables};
+use cadmpeg_ir::math::array::{cross, dot, sub};
 
 const ZERO_COORDINATE: f64 = 1.0e-9;
 
@@ -81,7 +86,7 @@ fn assemble(
 ) -> Option<(Vec<ClosedSolid>, Vec<FreeformFace>, Vec<usize>)> {
     let mut runs = Vec::new();
     for range in crate::container::fbb_run_ranges(main) {
-        let run = FbbFaceRun::try_new(range.start, range.len() / fbb_row::LEN)?;
+        let run = FbbFaceRun::try_new(range.start, range.len().checked_div(fbb_row::LEN)?)?;
         runs.push(parse_tables(main, &run)?);
     }
     if runs.is_empty() {
@@ -92,7 +97,7 @@ fn assemble(
     let mut solids = Vec::with_capacity(runs.len());
     let mut freeform = Vec::new();
     let mut fitted_cones = Vec::new();
-    let mut faces_before = 0;
+    let mut faces_before = 0_usize;
     for (index, tables) in runs.iter().enumerate() {
         let population = population_of(&runs, index, &populations.populations)?;
         let records = populations.records(population);
@@ -119,11 +124,11 @@ fn assemble(
             let frame = trims
                 .as_ref()
                 .and_then(|records| records.get(index)?.frame_vector)
-                .map(cadmpeg_ir::units::FiniteVector::get);
+                .map(cadmpeg_ir::scalar::FiniteVector::get);
             let (face, cone_is_fitted) = face_carrier(surfaces, record, mesh, frame, sag)?;
             faces.push(face);
             if cone_is_fitted {
-                fitted_cones.push(faces_before + index);
+                fitted_cones.push(faces_before.checked_add(index)?);
             }
         }
         solids.push(solid(
@@ -137,14 +142,14 @@ fn assemble(
         for (ordinal, (record, mesh)) in records.iter().zip(meshes).enumerate() {
             if matches!(record, StandardSurfaceRecord::Freeform { .. }) {
                 freeform.push(FreeformFace {
-                    ordinal: faces_before + ordinal,
+                    ordinal: faces_before.checked_add(ordinal)?,
                     record: *record,
                     triangles: mesh.triangles,
                     sag,
                 });
             }
         }
-        faces_before += tables.face_count;
+        faces_before = faces_before.checked_add(tables.face_count)?;
     }
     Some((solids, freeform, fitted_cones))
 }
@@ -242,7 +247,7 @@ fn face_mesh(
             corners.push(ordinals);
         }
     }
-    let cycles = fbb::boundary_cycles(&corners)?;
+    let cycles = boundary_cycles(&corners)?;
     Some(FaceMesh { triangles, cycles })
 }
 
@@ -341,7 +346,13 @@ fn cone_through(mesh: &FaceMesh, on_axis: Point3, axis: Vector3) -> Option<Surfa
     let section = |corner: &[f64; 3]| {
         let offset = Point3::new(corner[0], corner[1], corner[2]).vector_from(on_axis);
         let axial = offset.dot(axis);
-        (axial, (offset - axis.scale(axial)).norm())
+        let axial_part = axis.scale(axial);
+        let radial = Vector3::new(
+            offset.x - axial_part.x,
+            offset.y - axial_part.y,
+            offset.z - axial_part.z,
+        );
+        (axial, radial.norm())
     };
     let low = corners().map(section).min_by(|a, b| a.0.total_cmp(&b.0))?;
     let high = corners().map(section).max_by(|a, b| a.0.total_cmp(&b.0))?;
@@ -449,8 +460,9 @@ fn face_loops(mesh: &FaceMesh, steps: &HashMap<Segment, RunStep>) -> Option<Face
             .collect::<Option<Vec<_>>>()?;
         let mut ring = Vec::new();
         for (place, next) in places.iter().zip(places.iter().cycle().skip(1)) {
-            let continues = next.coedge == place.coedge && next.step == place.step + 1;
-            let ends = place.step + 1 == place.steps && next.step == 0;
+            let next_step = place.step.checked_add(1)?;
+            let continues = next.coedge == place.coedge && next.step == next_step;
+            let ends = next_step == place.steps && next.step == 0;
             if !continues && !ends {
                 return None;
             }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::decode::operation::Operation;
+use crate::decode::operation::{HoleExtent, Operation};
 use crate::decode::tests::service_schema_operation;
 use crate::feature::schema::SchemaClass;
 use crate::test_support::{model_surface, plane_geometry};
@@ -24,8 +24,8 @@ fn datum_feature_rejects_conflicting_local_and_transferred_plane_carriers() {
         .push(crate::surface::OutlinePlane {
             surface_id: 6,
             origin: [0.0, 1.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::Z_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
             offset: 1,
         });
     let mut ir = CadIr::empty();
@@ -57,6 +57,41 @@ fn datum_feature_rejects_conflicting_local_and_transferred_plane_carriers() {
     );
 }
 
+#[test]
+fn stored_chamfer_dimensions_decide_the_distance() {
+    use crate::feature::dimensions::ModelDimension;
+    let mut scan = crate::test_support::empty_container_scan();
+    let row = |dim_type, value| ModelDimension {
+        offset: 0,
+        dim_type,
+        feature_id: Some(5),
+        value,
+    };
+    for (rows, expected) in [
+        (vec![row(9, Some(2.5)), row(9, Some(2.5))], Some(2.5)),
+        (vec![row(9, Some(2.5)), row(9, Some(3.0))], None),
+        (vec![row(21, Some(2.5))], None),
+        (Vec::new(), None),
+    ] {
+        scan.features.dimensions = rows;
+        let Operation::Chamfer(chamfer) = service_schema_operation(
+            &scan,
+            &CadIr::empty(),
+            5,
+            Some(SchemaClass::Chamfer),
+            "Chamfer",
+        ) else {
+            panic!("chamfer");
+        };
+        assert_eq!(
+            chamfer
+                .distance
+                .map(cadmpeg_ir::scalar::PositiveLength::get),
+            expected
+        );
+    }
+}
+
 fn datum_operation(scan: &crate::container::ContainerScan<'_>, feature_id: u32) -> Operation {
     service_schema_operation(
         scan,
@@ -76,7 +111,7 @@ fn skewed_local_system_scan(skew: f64) -> crate::container::ContainerScan<'stati
         kind: FeatureParameterFrameKind::LocalSystem,
         owner: FeatureParameterFrameOwner::Other,
         body: Vec::new(),
-        decoded_values: cadmpeg_ir::units::FiniteVector::new([
+        decoded_values: cadmpeg_ir::scalar::FiniteVector::new([
             1.0, 0.0, skew, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 4.0, 5.0, 6.0,
         ]),
         offset: 0,
@@ -206,4 +241,197 @@ fn a_cap_extrusion_lies_between_its_caps_wherever_the_section_plane_is() {
         );
         assert_eq!([span.lower(), span.upper()], [lower, upper]);
     }
+}
+
+#[test]
+fn thicken_operation_names_present_source_surface_as_generated() {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.surfaces.rows.push(crate::test_support::surface_row(
+        1,
+        crate::surface::SurfaceKind::Plane,
+        10,
+        0,
+    ));
+    scan.surfaces.rows.push(crate::test_support::surface_row(
+        2,
+        crate::surface::SurfaceKind::Plane,
+        20,
+        1,
+    ));
+    for feature_id in [10, 20] {
+        scan.features.rows.push(crate::test_support::feature_row(
+            feature_id,
+            Some(SchemaClass::Surface),
+        ));
+    }
+    scan.features
+        .entity_tables
+        .push(crate::feature::entity::FeatureEntityTable::new(
+            10,
+            29,
+            vec![crate::feature::entity::FeatureEntityTableEntry {
+                entity_id: 1,
+                payload: crate::feature::entity::entry_payload(200, None, None, None),
+                prefixed: false,
+                offset: 0,
+                end_offset: 1,
+            }],
+            &std::collections::BTreeSet::from([1]),
+            0,
+        ));
+    scan.features
+        .entity_tables
+        .push(crate::feature::entity::FeatureEntityTable::new(
+            20,
+            29,
+            vec![
+                crate::feature::entity::FeatureEntityTableEntry {
+                    entity_id: 2,
+                    payload: crate::feature::entity::entry_payload(210, None, Some(99), Some(0)),
+                    prefixed: false,
+                    offset: 0,
+                    end_offset: 1,
+                },
+                crate::feature::entity::FeatureEntityTableEntry {
+                    entity_id: 99,
+                    payload: crate::feature::entity::entry_payload(214, None, Some(1), Some(0)),
+                    prefixed: false,
+                    offset: 1,
+                    end_offset: 2,
+                },
+            ],
+            &std::collections::BTreeSet::from([2]),
+            0,
+        ));
+    let mut ir = CadIr::empty();
+    ir.geometry.faces.push(cadmpeg_ir::topology::Face::new(
+        cadmpeg_ir::ids::FaceId::mint("creo:visibgeom:face#1".to_owned()).expect("face id"),
+        cadmpeg_ir::ids::ShellId::mint("creo:visibgeom:shell#1".to_owned()).expect("shell id"),
+        cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#1".to_owned())
+            .expect("surface id"),
+        cadmpeg_ir::topology::Sense::Forward,
+        cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
+    ));
+    let op = super::thicken_operation(&scan, &ir, 20).expect("thicken");
+    let Operation::Thicken(thicken) = op else {
+        panic!("expected thicken");
+    };
+    assert!(
+        matches!(
+            thicken.faces,
+            crate::decode::operation::Faces::Generated { .. }
+        ),
+        "expected Generated faces, got {:?}",
+        thicken.faces
+    );
+}
+
+#[test]
+fn hole_plane_span_is_reported_only_when_it_supplies_the_depth() {
+    use crate::loss::CreoLossCode;
+    use crate::surface::SurfaceKind;
+    let mut scan = crate::test_support::empty_container_scan();
+    for (id, height) in [(20, 4.0), (21, -8.0)] {
+        scan.surfaces.rows.push(crate::test_support::surface_row(
+            id,
+            SurfaceKind::Plane,
+            7,
+            0,
+        ));
+        scan.planes
+            .outlines
+            .push(crate::test_support::z_outline_plane(id, height, 0));
+    }
+    let read = |scan: &crate::container::ContainerScan<'_>| {
+        let Operation::Hole(hole) =
+            service_schema_operation(scan, &CadIr::empty(), 7, Some(SchemaClass::Hole), "Hole")
+        else {
+            panic!("hole");
+        };
+        hole
+    };
+    let mut hole = read(&scan);
+    assert_eq!(
+        hole.depth.map(cadmpeg_ir::scalar::NonZeroLength::get),
+        Some(12.0)
+    );
+    assert_eq!(
+        hole.depth_loss(),
+        Some(CreoLossCode::FeatureHoleDepthComputed)
+    );
+    hole.extent = HoleExtent::SectionLength;
+    assert_eq!(
+        hole.depth_loss(),
+        Some(CreoLossCode::FeatureHoleLengthInferred)
+    );
+    for extent in [HoleExtent::ThroughAll, HoleExtent::Stored] {
+        hole.extent = extent;
+        assert_eq!(hole.depth_loss(), None);
+    }
+    scan.planes
+        .outlines
+        .push(crate::test_support::z_outline_plane(20, 4.0, 1));
+    let refused = read(&scan);
+    assert_eq!(refused.depth, None);
+    assert_eq!(refused.depth_loss(), None);
+}
+
+#[test]
+fn hole_extent_choices_stay_with_their_owner_and_require_agreement() {
+    let row = |id, choice| {
+        let mut row = crate::test_support::feature_row(id, Some(SchemaClass::Hole));
+        row.body = vec![
+            0x90, 0x01, 0xe3, 0xf6, 0x83, 0x8f, 0xe1, 0x01, 0x00, 0xc1, 0x00, 0x00, 0x00, 0xe4,
+            0x04, 0x00, 0xe5, 0x10, 0x00, 0x00, 0x83, 0xdf, 0xf6, 0xe3, 0x00, choice, 0x10, 0x00,
+            0x00,
+        ]
+        .try_into()
+        .expect("hole row");
+        row
+    };
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.features.ids = vec![7, 8];
+    scan.features.rows = vec![row(7, 0xd0), row(8, 0xc4)];
+    let extent = |scan: &crate::container::ContainerScan<'_>, id| {
+        let Operation::Hole(hole) =
+            service_schema_operation(scan, &CadIr::empty(), id, Some(SchemaClass::Hole), "Hole")
+        else {
+            panic!("hole");
+        };
+        hole.extent
+    };
+    assert_eq!(extent(&scan, 7), HoleExtent::ThroughAll);
+    assert_eq!(extent(&scan, 8), HoleExtent::Stored);
+    scan.features.rows.push(row(7, 0xd0));
+    assert_eq!(extent(&scan, 7), HoleExtent::ThroughAll);
+    scan.features.rows.push(row(7, 0xc4));
+    assert_eq!(extent(&scan, 7), HoleExtent::Stored);
+}
+
+#[test]
+fn preceding_features_establish_body_treats_native_and_stored_as_unknown() {
+    use super::super::super::feature_record::FeatureRecord;
+    use super::preceding_features_establish_body;
+    use cadmpeg_ir::design::ids::FeatureId;
+
+    let record = |id, operation| {
+        FeatureRecord::new(
+            FeatureId::mint(format!("creo:design:feature#{id}")).expect("feature id"),
+            operation,
+        )
+    };
+    assert!(!preceding_features_establish_body(&[record(
+        1,
+        Operation::DatumPlane(None)
+    )]));
+    assert!(preceding_features_establish_body(&[record(
+        2,
+        Operation::Native {
+            kind: "unknown".to_owned()
+        }
+    )]));
+    assert!(preceding_features_establish_body(&[record(
+        3,
+        Operation::StoredGeometry
+    )]));
 }

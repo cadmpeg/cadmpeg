@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::NonNegativeReal;
-use cadmpeg_ir::units::FinitePoint2;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 #[derive(Debug, Clone, PartialEq)]
 struct PerNode<T>(Vec<T>);
@@ -58,12 +60,14 @@ impl TextTriangulation {
         node_count: usize,
     ) -> Result<Vec<[u32; 3]>, String> {
         for triangle in &mut triangles {
-            if triangle.iter().any(|&index| {
-                index == 0 || usize::try_from(index).map_or(true, |index| index > node_count)
-            }) {
-                return Err("triangles node index is out of bounds".to_owned());
+            for index in triangle {
+                let Some(zero_based) = index.checked_sub(1).filter(|&zero_based| {
+                    usize::try_from(zero_based).is_ok_and(|pos| pos < node_count)
+                }) else {
+                    return Err("triangles node index is out of bounds".to_owned());
+                };
+                *index = zero_based;
             }
-            *triangle = triangle.map(|index| index - 1);
         }
         Ok(triangles)
     }

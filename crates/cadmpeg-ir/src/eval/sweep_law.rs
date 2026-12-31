@@ -5,10 +5,10 @@ use super::depth::ModelEvaluationDepthGuard;
 use super::{admission, decode, EvaluationFailure};
 use crate::geometry::laws::LawExpression;
 use crate::math::portable::Portable;
-use crate::math::sum::{ExactSignedSum, ScaledValue};
 use crate::math::Vector3;
+use crate::scalar::sum::{ExactSignedSum, ScaledValue};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::scalar::{FiniteReal, NonZeroReal, PositiveReal};
-use crate::units::{FinitePoint3, FiniteVector3};
 
 #[derive(Clone, Copy)]
 pub(super) struct ScalarSweepDifferential {
@@ -232,7 +232,7 @@ pub(super) fn scalar_sweep_law_differential(
                                 numerator.finish().map_or(Ok(FiniteReal::ZERO), |value| {
                                     sweep_quotient(
                                         value,
-                                        crate::math::sum::ScaledValue::product_of_nonzero([
+                                        crate::scalar::sum::ScaledValue::product_of_nonzero([
                                             divisor, divisor,
                                         ])
                                         .ok_or(EvaluationFailure::NoValue)?,
@@ -255,8 +255,8 @@ pub(super) fn scalar_sweep_law_differential(
 }
 
 fn sweep_quotient(
-    numerator: crate::math::sum::ScaledValue,
-    denominator: crate::math::sum::ScaledValue,
+    numerator: crate::scalar::sum::ScaledValue,
+    denominator: crate::scalar::sum::ScaledValue,
 ) -> Result<FiniteReal, EvaluationFailure<()>> {
     numerator
         .quotient(denominator)
@@ -317,7 +317,7 @@ pub(super) fn scalar_unary_sweep_law_differential(
                 "COT" | "CSC" => {
                     let sine = NonZeroReal::new(x.portable_sin()).ok_or(no_value)?;
                     let denominator =
-                        crate::math::sum::ScaledValue::product_of_nonzero([sine, sine]);
+                        crate::scalar::sum::ScaledValue::product_of_nonzero([sine, sine]);
                     if operator == "COT" {
                         (1.0 / x.portable_tan(), -1.0, denominator.ok_or(no_value))
                     } else {
@@ -331,7 +331,7 @@ pub(super) fn scalar_unary_sweep_law_differential(
                 "TAN" | "SEC" => {
                     let cosine = NonZeroReal::new(x.portable_cos()).ok_or(no_value)?;
                     let denominator =
-                        crate::math::sum::ScaledValue::product_of_nonzero([cosine, cosine]);
+                        crate::scalar::sum::ScaledValue::product_of_nonzero([cosine, cosine]);
                     if operator == "TAN" {
                         (x.portable_tan(), 1.0, denominator.ok_or(no_value))
                     } else {
@@ -352,7 +352,7 @@ pub(super) fn scalar_unary_sweep_law_differential(
                         (1.0 + root.map_or(0.0, PositiveReal::get)).portable_ln() - x.portable_ln(),
                         -1.0,
                         root.and_then(|root| {
-                            crate::math::sum::ScaledValue::product_of_nonzero([
+                            crate::scalar::sum::ScaledValue::product_of_nonzero([
                                 positive.into(),
                                 root.into(),
                             ])
@@ -420,7 +420,7 @@ pub(super) fn scalar_unary_sweep_law_differential(
                 value,
                 operand.derivative.and_then(|derivative| {
                     let denominator = denominator.ok_or(no_value)?;
-                    match crate::math::sum::scaled_finite(derivative.get()) {
+                    match crate::scalar::sum::scaled_finite(derivative.get()) {
                         Some(numerator) => {
                             let quotient = sweep_quotient(numerator, denominator)?;
                             Ok(if sign < 0.0 {
@@ -491,7 +491,7 @@ pub(super) fn scalar_unary_sweep_law_differential(
                     match numerator.finish() {
                         Some(value) => sweep_quotient(
                             value,
-                            crate::math::sum::ScaledValue::of_nonzero(denominator),
+                            crate::scalar::sum::ScaledValue::of_nonzero(denominator),
                         ),
                         None => Ok(FiniteReal::ZERO),
                     }
@@ -540,7 +540,7 @@ pub(super) fn scalar_unary_sweep_law_differential(
                     numerator.finish().map_or(Ok(FiniteReal::ZERO), |value| {
                         sweep_quotient(
                             value,
-                            crate::math::sum::ScaledValue::of_nonzero(beyond.square_complement()),
+                            crate::scalar::sum::ScaledValue::of_nonzero(beyond.square_complement()),
                         )
                     })
                 }),

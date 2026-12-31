@@ -411,7 +411,7 @@ fn type125_flash_forms_project_reference_points_and_retain_shape_parameters() {
             cadmpeg_ir::math::Point3::new(x, y, 0.0)
         );
     }
-    let flashes = &result.ir().native.namespace_any("iges").unwrap().arenas()["flashes"];
+    let flashes = crate::test_support::iges_arena(&result, "flashes");
     assert_eq!(flashes.len(), 5);
     assert_eq!(flashes[0].fields().unwrap()["form"], 0);
     assert_eq!(
@@ -421,14 +421,8 @@ fn type125_flash_forms_project_reference_points_and_retain_shape_parameters() {
     assert_eq!(flashes[2].fields().unwrap()["dimension_1"], 10.0);
     assert_eq!(flashes[2].fields().unwrap()["dimension_2"], 20.0);
     assert_eq!(flashes[2].fields().unwrap()["rotation"], 0.5);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:?}",
-        result.report().losses
-    );
-    let validation =
-        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{validation:#?}");
+    crate::test_support::assert_lossless(&result);
+    crate::test_support::assert_valid_model(result.ir());
 
     let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
     let global_v5 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
@@ -444,10 +438,7 @@ fn type125_flash_forms_project_reference_points_and_retain_shape_parameters() {
             global,
         ));
         assert_eq!(result.ir().geometry.points.len(), 1);
-        assert_eq!(
-            result.ir().native.namespace_any("iges").unwrap().arenas()["flashes"].len(),
-            1
-        );
+        assert_eq!(crate::test_support::iges_arena(&result, "flashes").len(), 1);
         assert_eq!(
             code_count(result.report(), IgesLossCode::EntityOutsideEnvelope),
             0
@@ -516,7 +507,7 @@ fn type125_form0_defining_entity_controls_display_loss() {
             "{name}"
         );
         if !targets.is_empty() {
-            let flashes = &result.ir().native.namespace_any("iges").unwrap().arenas()["flashes"];
+            let flashes = crate::test_support::iges_arena(&result, "flashes");
             assert_eq!(
                 flashes[0].fields().unwrap()["reference_entity"],
                 "iges:entity:directory#3",
@@ -543,16 +534,14 @@ fn decode_preserves_rational_bspline_weights_and_multiplicities() {
         nurbs,
         0.5,
     )
-    .map(cadmpeg_ir::units::FinitePoint3::get)
+    .map(cadmpeg_ir::scalar::FinitePoint3::get)
     .expect("evaluate the rational midpoint");
     assert!(
         point.distance(cadmpeg_ir::math::Point3::new(1.0, 1.0 / 3.0, 0.0)) < 1.0e-12,
         "{point:?}"
     );
-    assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    crate::test_support::assert_lossless(&result);
+    crate::test_support::assert_valid_model(result.ir());
 }
 
 #[test]
@@ -709,7 +698,7 @@ fn decode_projects_a_degree_zero_polynomial_bspline_curve() {
     assert_eq!(
         result.ir().geometry.edges[0]
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, 1.0])
     );
     assert_lossless(&result);
@@ -747,6 +736,30 @@ fn decode_preserves_actual_weights_when_polynomial_claim_disagrees() {
 }
 
 #[test]
+fn decode_recognizes_high_precision_rational_weight_claim_without_d_exponent() {
+    for (weights, expect_loss) in [
+        ("1.00000339027301,0.999998869909", false),
+        ("1.,0.999999963580625", false),
+        ("1.,0.999999999999998", true),
+        ("1.,1.", true),
+    ] {
+        let parameters = format!("126,1,1,1,0,0,0,0,0,1,1,{weights},0,0,0,2,0,0,0,1,0,0,1;");
+        let result = decode(polynomial_nurbs_curve_file(parameters.as_bytes()));
+        assert_eq!(result.ir().geometry.curves.len(), 1, "{weights}");
+        let claimed = result.report().losses.iter().any(|loss| {
+            loss.code == crate::loss::IgesLossCode::SplineClaimRecovered.kind()
+                && loss.message.contains("PROP3")
+        });
+        assert_eq!(
+            claimed,
+            expect_loss,
+            "{weights}: losses={:#?}",
+            result.report().losses
+        );
+    }
+}
+
+#[test]
 fn decode_clamps_bspline_parameter_range_within_declared_real_significance() {
     for (range_start, expected_start, extended) in
         [("0.12345695", 0.123_457, false), ("0.12", 0.12, true)]
@@ -758,7 +771,7 @@ fn decode_clamps_bspline_parameter_range_within_declared_real_significance() {
         assert_eq!(
             result.ir().geometry.edges[0]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([expected_start, 1.0])
         );
         if extended {
@@ -881,15 +894,14 @@ fn decode_preserves_semi_bounded_and_unbounded_line_domains_natively() {
                 .object_id,
             "D1"
         );
-        assert!(result.report().losses.is_empty());
-        let native = result.ir().native.namespace_any("iges").unwrap();
+        crate::test_support::assert_lossless(&result);
         assert_eq!(
-            native.arenas()["entities"][0].fields().unwrap()["form"],
+            crate::test_support::iges_arena(&result, "entities")[0]
+                .fields()
+                .unwrap()["form"],
             form
         );
-        let validation = cadmpeg_check::validate::validate_neutral(result.ir())
-            .expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
+        crate::test_support::assert_valid_model(result.ir());
     }
 }
 
@@ -1144,4 +1156,40 @@ fn a_small_arc_in_parameter_space_keeps_its_sweep() {
         let end = curve_range(&result, 1)[1];
         assert!((end - std::f64::consts::PI).abs() < 1.0e-9, "{name}: {end}");
     }
+}
+
+#[test]
+fn full_circle_free_arc_uses_one_shared_vertex_and_point() {
+    let result = decode(owned_test_file(&[OwnedTestEntity::new(
+        100,
+        0,
+        "CIRCLE",
+        "00000000",
+        "100,0,0,0,10,0,10,0;",
+    )]));
+    let edge = result
+        .ir()
+        .geometry
+        .edges
+        .iter()
+        .find(|edge| edge.id.as_str() == "iges:model:edge#D1")
+        .expect("circle edge");
+    let ends = edge.ends.as_ref().expect("edge ends");
+    assert_eq!(ends.start, ends.end);
+    assert_eq!(result.ir().geometry.points.len(), 1);
+    assert_eq!(result.ir().geometry.vertices.len(), 1);
+}
+
+#[test]
+fn planar_segment_contact_handles_collinear_rounding() {
+    assert!(super::planar_point_on_segment(
+        [0.3, 0.1],
+        [0.0, 0.0],
+        [3.0, 1.0]
+    ));
+    assert!(super::planar_segments_intersect_beyond_endpoint(
+        [[0.0, 0.0], [3.0, 1.0]],
+        [[0.3, 0.1], [0.3, 1.0]],
+        None
+    ));
 }

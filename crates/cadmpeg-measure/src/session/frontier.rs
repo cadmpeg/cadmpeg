@@ -2,6 +2,8 @@
 //! Reserved-work-budget parallel frontier scheduler shared by measurement
 //! passes and ring-order checks.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::sync::{Condvar, Mutex, PoisonError};
@@ -64,7 +66,10 @@ impl<T> State<'_, T> {
                 break;
             }
             let idx = self.next;
-            self.next = idx + 1;
+            let Some(next_idx) = idx.checked_add(1_usize) else {
+                break;
+            };
+            self.next = next_idx;
             self.uncompleted = next_uncompleted;
             self.heap.push((weights[idx], Reverse(idx)));
         }
@@ -88,20 +93,21 @@ impl<T> State<'_, T> {
                 }
                 let avail_slots = spare
                     .checked_sub(self.spent)
-                    .map_or(0, |rem| rem / item_limit);
+                    .and_then(|rem| rem.checked_div(item_limit))?;
                 if avail_slots == 0 {
                     return None;
                 }
-                let remaining = total - self.next;
-                let target_batch = (avail_slots / workers).clamp(1, max_batch);
+                let remaining = total.checked_sub(self.next)?;
+                let target_batch = avail_slots.checked_div(workers)?.clamp(1_usize, max_batch);
                 let batch = target_batch.min(avail_slots).min(remaining);
                 let reserve = batch.checked_mul(item_limit)?;
                 let next_spent = self.spent.checked_add(reserve)?;
                 let start = self.next;
-                let end = start + batch;
+                let end = start.checked_add(batch)?;
+                let next_uncompleted = self.uncompleted.checked_add(batch)?;
                 self.next = end;
                 self.spent = next_spent;
-                self.uncompleted += batch;
+                self.uncompleted = next_uncompleted;
                 Some(NextWork::Batch {
                     start,
                     end,
@@ -173,7 +179,9 @@ pub(super) fn run_frontier<T: Send>(
         return (Vec::new(), 0);
     }
     let worker_count = workers.min(total).max(1);
-    let helpers = worker_count - 1;
+    let Some(helpers) = worker_count.checked_sub(1_usize) else {
+        return (Vec::new(), 0);
+    };
     let frontier = Mutex::new(initial);
     let cvar = Condvar::new();
     let mut rejoins = 0_usize;
@@ -187,11 +195,17 @@ pub(super) fn run_frontier<T: Send>(
                         return;
                     }
                     if let Some(work) = state.take(total, item_limit, spare, worker_count) {
-                        state.active += 1;
-                        state.peak_active = state.peak_active.max(state.active);
+                        if let Some(next_active) = state.active.checked_add(1_usize) {
+                            state.active = next_active;
+                            state.peak_active = state.peak_active.max(state.active);
+                        } else {
+                            state.aborted = true;
+                            cvar.notify_all();
+                            return;
+                        }
                         break work;
                     }
-                    if state.active == 0 {
+                    if state.active == 0 || state.next == total {
                         cvar.notify_all();
                         return;
                     }
@@ -199,7 +213,15 @@ pub(super) fn run_frontier<T: Send>(
                 }
             };
             let (start, end, reserve) = match work {
-                NextWork::Single(idx) => (idx, idx + 1, 0),
+                NextWork::Single(idx) => {
+                    let Some(end) = idx.checked_add(1_usize) else {
+                        let mut state = frontier.lock().unwrap_or_else(PoisonError::into_inner);
+                        state.aborted = true;
+                        cvar.notify_all();
+                        return;
+                    };
+                    (idx, end, 0_usize)
+                }
                 NextWork::Batch {
                     start,
                     end,
@@ -208,10 +230,19 @@ pub(super) fn run_frontier<T: Send>(
             };
             let outcome = worker(start, end);
             let mut state = frontier.lock().unwrap_or_else(PoisonError::into_inner);
-            state.active -= 1;
-            state.uncompleted -= end - start;
+            if let Some(next_active) = state.active.checked_sub(1_usize) {
+                state.active = next_active;
+            }
+            let Some(span_len) = end.checked_sub(start) else {
+                state.aborted = true;
+                cvar.notify_all();
+                continue;
+            };
+            if let Some(next_uncompleted) = state.uncompleted.checked_sub(span_len) {
+                state.uncompleted = next_uncompleted;
+            }
             match outcome {
-                Some(entries) if entries.len() == end - start => {
+                Some(entries) if entries.len() == span_len => {
                     let mut batch_used = 0_usize;
                     let mut overflow = false;
                     for (offset, entry) in entries.into_iter().enumerate() {
@@ -219,7 +250,14 @@ pub(super) fn run_frontier<T: Send>(
                             Some(sum) => batch_used = sum,
                             None => overflow = true,
                         }
-                        state.results[start + offset] = Some(entry);
+                        if let Some(slot) = start
+                            .checked_add(offset)
+                            .and_then(|pos| state.results.get_mut(pos))
+                        {
+                            *slot = Some(entry);
+                        } else {
+                            overflow = true;
+                        }
                     }
                     if overflow {
                         state.aborted = true;
@@ -242,7 +280,7 @@ pub(super) fn run_frontier<T: Send>(
             if !state.aborted
                 && !state.rejoin
                 && rejoins < REJOIN_LIMIT
-                && state.peak_active < helpers + 1
+                && state.peak_active < worker_count
                 && state.has_pending(item_limit, spare)
                 && cadmpeg_core::parallelism::available_helpers() > 0
             {
@@ -261,7 +299,10 @@ pub(super) fn run_frontier<T: Send>(
         }
         state.rejoin = false;
         state.peak_active = 0;
-        rejoins += 1;
+        rejoins = match rejoins.checked_add(1_usize) {
+            Some(next) => next,
+            None => break,
+        };
     }
     let state = frontier
         .into_inner()

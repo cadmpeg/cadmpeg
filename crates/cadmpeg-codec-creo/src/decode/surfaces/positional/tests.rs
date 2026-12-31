@@ -349,7 +349,7 @@ fn positional_0x2a_ruled_srf_arc_z_decodes_and_evaluates_as_ruled_surface() {
         assert_eq!(
             curve
                 .parameter_range
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+                .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
             Some([0.0, std::f64::consts::FRAC_PI_2])
         );
         let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) = &curve.geometry else {
@@ -384,4 +384,109 @@ fn positional_0x2a_ruled_srf_arc_z_decodes_and_evaluates_as_ruled_surface() {
     assert!((p_mid.x - expected_xy).abs() < 1.0e-12);
     assert!((p_mid.y - expected_xy).abs() < 1.0e-12);
     assert!((p_mid.z - 5.0).abs() < 1.0e-12);
+}
+
+#[test]
+fn tabulated_cylinder_dum_array_directrix_decodes_and_rejects_mismatched_records() {
+    use crate::surface::{
+        ExtrusionLabel, SurfaceNamedParameter, SurfaceNamedValue, SurfacePrototypeFamily,
+        SurfacePrototypeRecord,
+    };
+
+    let f64_tok = |value: f64| {
+        let mut out = vec![0xed];
+        out.extend_from_slice(&value.to_be_bytes());
+        out
+    };
+    let build_dum = |controls: [[f64; 3]; 4], first_id: u8, extra_tail: &[u8]| {
+        let mut body = vec![0xf8, 3];
+        for c in controls[0] {
+            body.extend(f64_tok(c));
+        }
+        body.extend([0xf1, 0xf7, first_id]);
+        for point in &controls[1..] {
+            body.push(0xe2);
+            for c in *point {
+                body.extend(f64_tok(c));
+            }
+        }
+        body.extend_from_slice(extra_tail);
+        body
+    };
+    let make_proto = |dum_body: Vec<u8>, local_sys: [f64; 12]| {
+        let param = |name: &str, value: SurfaceNamedValue, body: Vec<u8>| SurfaceNamedParameter {
+            name: name.to_owned(),
+            value,
+            body,
+            offset: 0,
+            value_offset: 0,
+        };
+        let mut lsys =
+            crate::surface::arrays::DimensionedScalars::empty(4, 3).expect("dimensioned local_sys");
+        lsys.fill_values(local_sys.into_iter().map(Some).collect())
+            .expect("fill local_sys");
+        SurfacePrototypeRecord {
+            family: SurfacePrototypeFamily::Extrusion(ExtrusionLabel::TabulatedCylinder),
+            parameters: vec![
+                param(
+                    "local_sys",
+                    SurfaceNamedValue::ScalarArray(lsys),
+                    Vec::new(),
+                ),
+                param("type", SurfaceNamedValue::CompactInt(19), Vec::new()),
+                param("degree", SurfaceNamedValue::CompactInt(3), Vec::new()),
+                param(
+                    "params",
+                    SurfaceNamedValue::Empty,
+                    vec![0xf8, 8, 0x18, 0xe6, 0x0f, 0xe6],
+                ),
+                param(
+                    "c_pnts",
+                    SurfaceNamedValue::ContiguousEntityReferences(vec![12, 13, 14, 15]),
+                    Vec::new(),
+                ),
+                param(
+                    "dum_array",
+                    SurfaceNamedValue::Opaque(dum_body.clone()),
+                    dum_body,
+                ),
+            ],
+            offset: 0,
+        }
+    };
+
+    // Row-major matrix rotating local +Z to world +Y, local +Y to world -Z,
+    // translated by (-10, 2, 0).
+    let local_sys = [
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, -10.0, 2.0, 0.0,
+    ];
+    let local_controls = [
+        [1.0, 3.0, 0.0],
+        [2.0, 4.0, 0.0],
+        [3.0, 2.0, 0.0],
+        [4.0, 1.0, 0.0],
+    ];
+    let valid = make_proto(build_dum(local_controls, 12, &[]), local_sys);
+    let decoded = valid
+        .tabulated_cylinder_dum_array_directrix()
+        .expect("valid dum_array directrix");
+    assert_eq!(decoded.control_point_ids, [12, 13, 14, 15]);
+    assert_eq!(decoded.knots, [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]);
+    assert_eq!(decoded.sweep_axis, [0.0, 1.0, 0.0]);
+    assert_eq!(decoded.world_controls[0], [-9.0, 2.0, -3.0]);
+    assert_eq!(decoded.world_controls[3], [-6.0, 2.0, -1.0]);
+
+    // Mismatched reference id must be refused.
+    let wrong_ref = make_proto(build_dum(local_controls, 13, &[]), local_sys);
+    assert!(wrong_ref.tabulated_cylinder_dum_array_directrix().is_none());
+
+    // Trailing bytes must be refused.
+    let trailing = make_proto(build_dum(local_controls, 12, &[0x18]), local_sys);
+    assert!(trailing.tabulated_cylinder_dum_array_directrix().is_none());
+
+    // Non-orthonormal local_sys must be refused.
+    let mut bad_lsys = local_sys;
+    bad_lsys[0] = 2.0;
+    let bad_frame = make_proto(build_dum(local_controls, 12, &[]), bad_lsys);
+    assert!(bad_frame.tabulated_cylinder_dum_array_directrix().is_none());
 }

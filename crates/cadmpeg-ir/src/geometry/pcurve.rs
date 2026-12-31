@@ -3,16 +3,16 @@
 
 use super::legacy_cache::FitTolerance;
 use super::nurbs::{
-    admit_finite_weight, admit_weight, KnotVector, NurbsCurve, NurbsError, PoleValue,
+    KnotVector, NurbsCurve, NurbsError, NurbsPoles, PoleValue, SplineCurve, WeightedPole,
 };
 use super::{depth_above, edit_atomically, placed_carrier};
 use crate::ids::{PcurveId, SurfaceId};
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3};
+use crate::scalar::ParameterInterval;
+use crate::scalar::{FinitePoint2, FiniteVector, NonzeroPoint2};
 use crate::scalar::{FiniteReal, NonZeroReal, PositiveReal};
-use crate::topology::ParameterInterval;
 use crate::transform::Transform2;
-use crate::units::{FinitePoint2, FiniteVector, NonzeroPoint2};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 #[cfg(feature = "schema")]
@@ -222,42 +222,10 @@ macro_rules! two_radius_conic_pcurve_impl {
 }
 
 /// One rational pole in parameter space: its position and its weight.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
-pub struct WeightedPole2<P = Point2> {
-    /// Pole position in parameter space.
-    pub point: P,
-    /// Rational weight at this pole.
-    pub weight: NonZeroReal,
-}
+pub type WeightedPole2<P = Point2> = WeightedPole<P>;
 
 /// The poles of a parameter-space NURBS curve.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    cadmpeg_derive::DeserializeTagged,
-    cadmpeg_derive::StructuralOrd,
-)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(tag = "kind", rename_all = "snake_case")]
-#[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
-pub enum PcurveNurbsPoles<P = Point2> {
-    /// A polynomial pcurve: its poles carry no weight.
-    Polynomial {
-        /// Poles in parameter order.
-        points: Vec<P>,
-    },
-    /// A rational pcurve: every pole carries its weight.
-    Rational {
-        /// Pole rows in parameter order.
-        points: Vec<WeightedPole2<P>>,
-    },
-}
+pub type PcurveNurbsPoles<P = Point2> = NurbsPoles<P>;
 
 impl PcurveNurbsPoles {
     /// Edit every pole position, keeping the prior positions on a refusal.
@@ -268,172 +236,6 @@ impl PcurveNurbsPoles {
         edit: impl FnMut(&mut Point2) -> Result<(), NurbsError>,
     ) -> Result<(), NurbsError> {
         edit_atomically(self, |poles| poles.points_mut().try_for_each(edit))
-    }
-}
-
-impl<P> PcurveNurbsPoles<P> {
-    /// The pole positions in parameter order.
-    fn points_mut(&mut self) -> impl Iterator<Item = &mut P> {
-        let (points, poles) = match self {
-            Self::Polynomial { points } => (Some(points), None),
-            Self::Rational { points } => (None, Some(points)),
-        };
-        let poles = poles.into_iter().flatten().map(|pole| &mut pole.point);
-        points.into_iter().flatten().chain(poles)
-    }
-}
-
-impl PcurveNurbsPoles<FinitePoint2> {
-    /// The poles with raw positions, for a reader that edits or writes them.
-    #[must_use]
-    pub fn to_raw(&self) -> PcurveNurbsPoles {
-        let Ok(raw) = self
-            .clone()
-            .try_map_points(|point| Ok::<_, std::convert::Infallible>(point.get()));
-        raw
-    }
-
-    /// Raw pole positions in parameter order, for a reader that computes with
-    /// or writes them.
-    #[must_use]
-    pub fn raw_points(&self) -> Vec<Point2> {
-        self.points().into_iter().map(FinitePoint2::get).collect()
-    }
-}
-
-impl<P> PcurveNurbsPoles<P> {
-    /// Pair a source's pole lane with its weight lane. A store admits the
-    /// positions it is handed.
-    ///
-    /// # Errors
-    ///
-    /// Refuses a weight lane that does not cover the poles, naming both counts,
-    /// and a weight that is zero or non-finite, naming its index.
-    pub fn from_lanes(points: Vec<P>, weights: Option<Vec<f64>>) -> Result<Self, NurbsError> {
-        construction::pair_pcurve_lanes(points, weights, |index, weight| {
-            admit_weight("pcurve poles", index, weight)
-        })
-    }
-
-    /// Pair parameter poles with finite weights, checking lane length and nonzero weights.
-    pub fn from_finite_lanes(
-        points: Vec<P>,
-        weights: Option<Vec<FiniteReal>>,
-    ) -> Result<Self, NurbsError> {
-        construction::pair_pcurve_lanes(points, weights, |index, weight| {
-            admit_finite_weight("pcurve poles", index, weight)
-        })
-    }
-
-    /// Pair a pole lane with an admitted weight lane. The weight type states
-    /// the weight contract; a store admits the positions it is handed.
-    ///
-    /// # Errors
-    ///
-    /// Refuses a weight lane that does not cover the poles, naming both
-    /// counts.
-    pub fn from_checked_lanes(
-        points: Vec<P>,
-        weights: Option<Vec<NonZeroReal>>,
-    ) -> Result<Self, NurbsError> {
-        construction::pair_pcurve_lanes(points, weights, |_, weight| Ok(weight))
-    }
-
-    /// Count poles.
-    #[must_use]
-    pub fn count(&self) -> usize {
-        match self {
-            Self::Polynomial { points } => points.len(),
-            Self::Rational { points } => points.len(),
-        }
-    }
-
-    /// Rational weights in pole order, absent on a polynomial pcurve.
-    #[must_use]
-    pub fn weights(&self) -> Option<Vec<f64>> {
-        match self {
-            Self::Polynomial { .. } => None,
-            Self::Rational { points } => {
-                Some(points.iter().map(|pole| pole.weight.get()).collect())
-            }
-        }
-    }
-
-    /// Reverse the pole order.
-    pub fn reverse(&mut self) {
-        match self {
-            Self::Polynomial { points } => points.reverse(),
-            Self::Rational { points } => points.reverse(),
-        }
-    }
-
-    fn try_map_points<Q, E>(
-        self,
-        mut point: impl FnMut(P) -> Result<Q, E>,
-    ) -> Result<PcurveNurbsPoles<Q>, E> {
-        Ok(match self {
-            Self::Polynomial { points } => PcurveNurbsPoles::Polynomial {
-                points: points.into_iter().map(point).collect::<Result<_, E>>()?,
-            },
-            Self::Rational { points } => PcurveNurbsPoles::Rational {
-                points: points
-                    .into_iter()
-                    .map(|pole| {
-                        Ok(WeightedPole2 {
-                            point: point(pole.point)?,
-                            weight: pole.weight,
-                        })
-                    })
-                    .collect::<Result<_, E>>()?,
-            },
-        })
-    }
-}
-
-impl<P: Copy> PcurveNurbsPoles<P> {
-    /// One admitted pole in parameter order.
-    #[must_use]
-    pub fn point_at(&self, index: usize) -> Option<P> {
-        match self {
-            Self::Polynomial { points } => points.get(index).copied(),
-            Self::Rational { points } => points.get(index).map(|pole| pole.point),
-        }
-    }
-
-    /// One rational weight, absent for a polynomial pcurve or invalid index.
-    #[must_use]
-    pub fn weight_at(&self, index: usize) -> Option<f64> {
-        match self {
-            Self::Polynomial { .. } => None,
-            Self::Rational { points } => points.get(index).map(|pole| pole.weight.get()),
-        }
-    }
-
-    /// Pole positions in parameter order.
-    #[must_use]
-    pub fn points(&self) -> Vec<P> {
-        match self {
-            Self::Polynomial { points } => points.clone(),
-            Self::Rational { points } => points.iter().map(|pole| pole.point).collect(),
-        }
-    }
-}
-
-impl PoleValue<FinitePoint2> for Point2 {
-    fn admit(self) -> Option<FinitePoint2> {
-        FinitePoint2::new(self)
-    }
-}
-
-impl PoleValue<FinitePoint2> for FinitePoint2 {
-    fn admit(self) -> Option<FinitePoint2> {
-        Some(self)
-    }
-    fn admit_pcurve_poles<E>(
-        poles: PcurveNurbsPoles<Self>,
-        _convert: impl FnOnce(PcurveNurbsPoles<Self>) -> Result<PcurveNurbsPoles<FinitePoint2>, E>,
-    ) -> Result<PcurveNurbsPoles<FinitePoint2>, E> {
-        Ok(poles)
     }
 }
 
@@ -1478,7 +1280,10 @@ pub struct PolarNurbsPole<P = Point2, S = f64> {
 }
 
 /// Checked polar parameter-space NURBS payload.
-#[derive(Debug, Clone, PartialEq, cadmpeg_derive::StructuralOrd, cadmpeg_derive::OneZero)]
+#[derive(
+    Debug, Clone, PartialEq, Deserialize, cadmpeg_derive::StructuralOrd, cadmpeg_derive::OneZero,
+)]
+#[serde(try_from = "PolarPcurveNurbsWire")]
 pub struct PolarPcurveNurbs {
     degree: u32,
     knots: KnotVector,
@@ -1550,9 +1355,7 @@ impl<P, S> PolarNurbsPoles<P, S> {
         poles: Vec<PolarNurbsPole<P, S>>,
         weights: Option<Vec<f64>>,
     ) -> Result<Self, NurbsError> {
-        construction::pair_polar_lanes(poles, weights, |index, weight| {
-            admit_weight("polar poles", index, weight)
-        })
+        construction::pair_polar_lanes(poles, weights)
     }
 
     /// Pair a pole lane with an admitted weight lane. The weight type states
@@ -1566,7 +1369,7 @@ impl<P, S> PolarNurbsPoles<P, S> {
         poles: Vec<PolarNurbsPole<P, S>>,
         weights: Option<Vec<NonZeroReal>>,
     ) -> Result<Self, NurbsError> {
-        construction::pair_polar_lanes(poles, weights, |_, weight| Ok(weight))
+        construction::pair_polar_lanes(poles, weights)
     }
 
     /// Count poles.
@@ -1687,6 +1490,22 @@ impl PolarPcurveNurbs {
         Some(())
     }
 
+    fn from_weight_lanes<
+        P: PoleValue<FinitePoint2>,
+        S: PoleValue<FiniteReal>,
+        W: super::nurbs::WeightValue,
+        K: super::nurbs::KnotValue,
+    >(
+        degree: u32,
+        knots: K,
+        poles: Vec<PolarNurbsPole<P, S>>,
+        weights: Option<Vec<W>>,
+        periodic: bool,
+    ) -> Result<Self, NurbsError> {
+        let poles = construction::pair_polar_lanes(poles, weights)?;
+        construction::build_polar(degree, knots, poles, periodic)
+    }
+
     /// Build a polar NURBS from a source's pole and weight lanes.
     pub fn from_lanes<
         P: PoleValue<FinitePoint2>,
@@ -1699,10 +1518,7 @@ impl PolarPcurveNurbs {
         weights: Option<Vec<f64>>,
         periodic: bool,
     ) -> Result<Self, NurbsError> {
-        let poles = construction::pair_polar_lanes(poles, weights, |index, weight| {
-            admit_weight("polar poles", index, weight)
-        })?;
-        construction::build_polar(degree, knots, poles, periodic)
+        Self::from_weight_lanes(degree, knots, poles, weights, periodic)
     }
 
     /// Build a polar NURBS from admitted knots, a pole lane and an admitted weight lane.
@@ -1722,8 +1538,7 @@ impl PolarPcurveNurbs {
         weights: Option<Vec<NonZeroReal>>,
         periodic: bool,
     ) -> Result<Self, NurbsError> {
-        let poles = construction::pair_polar_lanes(poles, weights, |_, weight| Ok(weight))?;
-        construction::build_polar(degree, knots, poles, periodic)
+        Self::from_weight_lanes(degree, knots, poles, weights, periodic)
     }
 
     /// Paired radial and axial poles.
@@ -1830,60 +1645,45 @@ impl Serialize for PolarPcurveNurbs {
     }
 }
 
-impl<'de> Deserialize<'de> for PolarPcurveNurbs {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let wire = PolarPcurveNurbsWire::deserialize(deserializer)?;
+impl TryFrom<PolarPcurveNurbsWire> for PolarPcurveNurbs {
+    type Error = NurbsError;
+
+    fn try_from(wire: PolarPcurveNurbsWire) -> Result<Self, Self::Error> {
         construction::build_polar(wire.degree, wire.knots, wire.poles, wire.periodic)
-            .map_err(serde::de::Error::custom)
     }
 }
 
 /// Checked two-dimensional NURBS payload for pcurves and sketch curves.
-#[derive(Clone, cadmpeg_derive::StructuralOrd, cadmpeg_derive::Identities)]
+#[derive(
+    Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd, cadmpeg_derive::Identities,
+)]
+#[serde(transparent)]
 #[identities(none)]
-pub struct PcurveNurbs {
-    inner: Arc<PcurveNurbsInner>,
+pub struct PcurveNurbs(pub(super) SplineCurve<FinitePoint2>);
+
+impl std::ops::Deref for PcurveNurbs {
+    type Target = SplineCurve<FinitePoint2>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
-/// Checked two-dimensional NURBS payload for pcurves and sketch curves.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-struct PcurveNurbsInner {
-    /// Polynomial degree.
-    degree: u32,
-    /// Knots in parameter order, repeated by multiplicity.
-    #[cfg_attr(feature = "schema", schemars(with = "Vec<f64>"))]
-    knots: KnotVector,
-    /// Poles in parameter order.
-    #[cfg_attr(feature = "schema", schemars(with = "PcurveNurbsPoles"))]
-    poles: PcurveNurbsPoles<FinitePoint2>,
-    /// Whether the NURBS parameterization is periodic.
-    periodic: bool,
+impl std::ops::DerefMut for PcurveNurbs {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
 }
 
 impl std::fmt::Debug for PcurveNurbs {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PcurveNurbs")
-            .field("degree", &self.inner.degree)
-            .field("knots", &self.inner.knots)
-            .field("poles", &self.inner.poles)
-            .field("periodic", &self.inner.periodic)
-            .finish()
+        std::fmt::Debug::fmt(&self.0, f)
     }
 }
 
-impl PartialEq for PcurveNurbs {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.inner, &other.inner) || *self.inner == *other.inner
-    }
-}
-
-impl Serialize for PcurveNurbs {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        PcurveNurbsInner::serialize(&self.inner, serializer)
+impl crate::one_zero::OneZero for PcurveNurbs {
+    fn one_zero(&mut self) {
+        crate::one_zero::OneZero::one_zero(&mut self.0);
     }
 }
 
@@ -1898,38 +1698,72 @@ impl JsonSchema for PcurveNurbs {
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        PcurveNurbsInner::json_schema(generator)
+        SplineCurve::<FinitePoint2>::json_schema(generator)
     }
 }
 
-impl PcurveNurbsInner {
-    fn has_negative_zero(&self) -> bool {
-        let is_neg = super::nurbs::is_negative_zero;
-        super::nurbs::knots_have_negative_zero(&self.knots)
-            || match &self.poles {
-                PcurveNurbsPoles::Polynomial { points } => points.iter().any(|point| {
-                    let p = point.get();
-                    is_neg(p.u) || is_neg(p.v)
-                }),
-                PcurveNurbsPoles::Rational { points } => points.iter().any(|pole| {
-                    let p = pole.point.get();
-                    is_neg(p.u) || is_neg(p.v) || is_neg(pole.weight.get())
-                }),
-            }
-    }
-}
-
-impl crate::one_zero::OneZero for PcurveNurbs {
-    fn one_zero(&mut self) {
-        if self.inner.has_negative_zero() {
-            let inner = Arc::make_mut(&mut self.inner);
-            crate::one_zero::OneZero::one_zero(&mut inner.knots);
-            crate::one_zero::OneZero::one_zero(&mut inner.poles);
-        }
+impl<'de> Deserialize<'de> for PcurveNurbs {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = super::nurbs::SplineWire::<Point2>::deserialize(deserializer)?;
+        SplineCurve::new(wire.degree, wire.knots, wire.poles, wire.periodic)
+            .map(Self)
+            .map_err(serde::de::Error::custom)
     }
 }
 
 impl PcurveNurbs {
+    /// Build a parameter-space NURBS with consistent knot, pole, and weight cardinalities.
+    pub fn new<P: PoleValue<FinitePoint2>, K: super::nurbs::KnotValue>(
+        degree: u32,
+        knots: K,
+        poles: NurbsPoles<P>,
+        periodic: bool,
+    ) -> Result<Self, NurbsError> {
+        SplineCurve::new(degree, knots, poles, periodic).map(Self)
+    }
+
+    /// Pair raw pole and weight lanes, then build the curve.
+    pub fn from_lanes<Q: PoleValue<FinitePoint2>, K: super::nurbs::KnotValue>(
+        degree: u32,
+        knots: K,
+        control_points: Vec<Q>,
+        weights: Option<Vec<f64>>,
+        periodic: bool,
+    ) -> Result<Self, NurbsError> {
+        SplineCurve::from_lanes(degree, knots, control_points, weights, periodic).map(Self)
+    }
+
+    /// Build from finite knots, poles, and weights.
+    pub fn from_finite_lanes(
+        degree: u32,
+        knots: Vec<FiniteReal>,
+        control_points: Vec<FinitePoint2>,
+        weights: Option<Vec<FiniteReal>>,
+        periodic: bool,
+    ) -> Result<Self, NurbsError> {
+        SplineCurve::from_finite_lanes(degree, knots, control_points, weights, periodic).map(Self)
+    }
+
+    /// Build from knots, a pole lane, and an admitted weight lane.
+    pub fn from_checked_lanes<Q: PoleValue<FinitePoint2>, K: super::nurbs::KnotValue>(
+        degree: u32,
+        knots: K,
+        control_points: Vec<Q>,
+        weights: Option<Vec<NonZeroReal>>,
+        periodic: bool,
+    ) -> Result<Self, NurbsError> {
+        SplineCurve::from_checked_lanes(degree, knots, control_points, weights, periodic).map(Self)
+    }
+
+    /// The clamped part of this curve over `range`.
+    pub fn restricted(
+        &self,
+        range: [f64; 2],
+        slack: f64,
+    ) -> Result<Self, super::nurbs::homogeneous::RestrictionError> {
+        self.0.restricted(range, slack).map(Self)
+    }
+
     /// Map admitted pole positions in place without allocating storage.
     ///
     /// # Errors
@@ -1939,30 +1773,10 @@ impl PcurveNurbs {
         &mut self,
         mut map: impl FnMut(FinitePoint2) -> Result<FinitePoint2, E>,
     ) -> Result<(), E> {
-        for point in Arc::make_mut(&mut self.inner).poles.points_mut() {
+        for point in Arc::make_mut(&mut self.0.inner).poles.points_mut() {
             *point = map(*point)?;
         }
         Ok(())
-    }
-
-    /// Build a parameter-space NURBS with consistent cardinalities.
-    ///
-    /// Raw pole positions are admitted; admitted positions are kept, so a
-    /// producer that holds them tests only the degree, the cardinalities and
-    /// the knots.
-    ///
-    /// # Errors
-    ///
-    /// Refuses a pole or knot count that does not follow from the degree, a
-    /// zero degree, a non-finite raw pole coordinate and then a non-finite or
-    /// decreasing knot.
-    pub fn new<P: PoleValue<FinitePoint2>, K: super::nurbs::KnotValue>(
-        degree: u32,
-        knots: K,
-        poles: PcurveNurbsPoles<P>,
-        periodic: bool,
-    ) -> Result<Self, NurbsError> {
-        construction::build_pcurve(degree, knots, poles, periodic)
     }
 
     /// Lift each two-dimensional pole into model space, keeping its weight.
@@ -1972,18 +1786,19 @@ impl PcurveNurbs {
     /// Refuses a lifted pole with a non-finite coordinate.
     pub fn lift(&self, mut lift: impl FnMut(Point2) -> Point3) -> Result<NurbsCurve, NurbsError> {
         let points: Vec<Point3> = self
+            .0
             .inner
             .poles
             .points()
             .into_iter()
             .map(|point| lift(point.get()))
             .collect();
-        let poles = super::nurbs::pair_curve_lanes(points, self.weights(), |_, weight| Ok(weight))?;
+        let poles = super::nurbs::pair_curve_lanes(points, self.weights(), "poles")?;
         NurbsCurve::new(
-            self.inner.degree,
-            self.inner.knots.clone(),
+            self.0.inner.degree,
+            self.0.inner.knots.clone(),
             poles,
-            self.inner.periodic,
+            self.0.inner.periodic,
         )
     }
 
@@ -2011,16 +1826,6 @@ impl PcurveNurbs {
         )
     }
 
-    /// Curve degree.
-    pub fn degree(&self) -> u32 {
-        self.inner.degree
-    }
-
-    /// Full knot vector.
-    pub fn knots(&self) -> &KnotVector {
-        &self.inner.knots
-    }
-
     /// The first and the last pole, where the spline is open and starts and
     /// ends there.
     pub fn end_poles(&self) -> Option<[FinitePoint2; 2]> {
@@ -2044,180 +1849,21 @@ impl PcurveNurbs {
         poles.point_at(pole)
     }
 
-    /// Build a parameter-space NURBS from a source's pole and weight lanes.
-    pub fn from_lanes<P: PoleValue<FinitePoint2>, K: super::nurbs::KnotValue>(
-        degree: u32,
-        knots: K,
-        control_points: Vec<P>,
-        weights: Option<Vec<f64>>,
-        periodic: bool,
-    ) -> Result<Self, NurbsError> {
-        let poles = construction::pair_pcurve_lanes(control_points, weights, |index, weight| {
-            admit_weight("pcurve poles", index, weight)
-        })?;
-        construction::build_pcurve(degree, knots, poles, periodic)
-    }
-
-    /// Build from finite knot, pole, and weight lanes. Only relationships and
-    /// the nonzero weight condition are checked.
-    pub fn from_finite_lanes(
-        degree: u32,
-        knots: Vec<FiniteReal>,
-        control_points: Vec<FinitePoint2>,
-        weights: Option<Vec<FiniteReal>>,
-        periodic: bool,
-    ) -> Result<Self, NurbsError> {
-        let poles = construction::pair_pcurve_lanes(control_points, weights, |index, weight| {
-            admit_finite_weight("pcurve poles", index, weight)
-        })?;
-        construction::build_pcurve(degree, knots, poles, periodic)
-    }
-
-    /// Build a parameter-space NURBS from admitted knots, a pole lane and an
-    /// admitted weight lane.
-    ///
-    /// # Errors
-    ///
-    /// Refuses a weight lane that does not cover the poles, invalid
-    /// cardinalities, or a non-finite raw pole coordinate.
-    pub fn from_checked_lanes<P: PoleValue<FinitePoint2>, K: super::nurbs::KnotValue>(
-        degree: u32,
-        knots: K,
-        control_points: Vec<P>,
-        weights: Option<Vec<NonZeroReal>>,
-        periodic: bool,
-    ) -> Result<Self, NurbsError> {
-        let poles =
-            construction::pair_pcurve_lanes(control_points, weights, |_, weight| Ok(weight))?;
-        construction::build_pcurve(degree, knots, poles, periodic)
-    }
-
-    /// Poles in parameter order, with the pcurve's rational form and admitted
-    /// positions.
-    pub fn pole_rows(&self) -> &PcurveNurbsPoles<FinitePoint2> {
-        &self.inner.poles
-    }
-
-    /// Control points in parameter order.
-    #[must_use]
-    pub fn control_points(&self) -> Vec<FinitePoint2> {
-        self.inner.poles.points()
-    }
-
     /// Replace every admitted pole position when the supplied lane has the same cardinality.
     ///
     /// The check precedes mutation. Pole weights and knots stay in place.
     pub fn replace_admitted_control_points(&mut self, positions: &[FinitePoint2]) -> bool {
-        let count = match &self.inner.poles {
-            PcurveNurbsPoles::Polynomial { points } => points.len(),
-            PcurveNurbsPoles::Rational { points } => points.len(),
-        };
-        if positions.len() != count {
+        if positions.len() != self.0.inner.poles.count() {
             return false;
         }
-
-        match &mut Arc::make_mut(&mut self.inner).poles {
-            PcurveNurbsPoles::Polynomial { points } => {
-                for (point, position) in points.iter_mut().zip(positions) {
-                    *point = *position;
-                }
-            }
-            PcurveNurbsPoles::Rational { points } => {
-                for (pole, position) in points.iter_mut().zip(positions) {
-                    pole.point = *position;
-                }
-            }
+        for (point, position) in Arc::make_mut(&mut self.0.inner)
+            .poles
+            .points_mut()
+            .zip(positions)
+        {
+            *point = *position;
         }
         true
-    }
-
-    /// Map pole positions in order after every result passes admission.
-    /// The map must return the same result for the same index and position.
-    /// Pole weights and knots stay in place.
-    pub fn try_map_control_points<E>(
-        &mut self,
-        map: impl Fn(usize, FinitePoint2) -> Result<FinitePoint2, E>,
-    ) -> Result<(), E> {
-        match &self.inner.poles {
-            PcurveNurbsPoles::Polynomial { points } => {
-                for (index, point) in points.iter().copied().enumerate() {
-                    map(index, point)?;
-                }
-            }
-            PcurveNurbsPoles::Rational { points } => {
-                for (index, pole) in points.iter().enumerate() {
-                    map(index, pole.point)?;
-                }
-            }
-        }
-        match &mut Arc::make_mut(&mut self.inner).poles {
-            PcurveNurbsPoles::Polynomial { points } => {
-                for (index, point) in points.iter_mut().enumerate() {
-                    *point = map(index, *point)?;
-                }
-            }
-            PcurveNurbsPoles::Rational { points } => {
-                for (index, pole) in points.iter_mut().enumerate() {
-                    pole.point = map(index, pole.point)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Rational weights in pole order.
-    pub fn weights(&self) -> Option<Vec<NonZeroReal>> {
-        match &self.inner.poles {
-            PcurveNurbsPoles::Polynomial { .. } => None,
-            PcurveNurbsPoles::Rational { points } => {
-                Some(points.iter().map(|pole| pole.weight).collect())
-            }
-        }
-    }
-
-    /// Whether the parameter-space curve is periodic.
-    pub fn periodic(&self) -> bool {
-        self.inner.periodic
-    }
-
-    /// Reverse poles, weights, and the signed knot parameterization together.
-    pub fn reverse_parameterization(&mut self) {
-        let inner = Arc::make_mut(&mut self.inner);
-        inner.knots.reverse_negated();
-        inner.poles.reverse();
-    }
-
-    /// Reverse poles and reflect knots within an admitted parameter range.
-    /// The curve stays unchanged when a reflected knot is not finite.
-    pub fn reverse_parameterization_in_range(
-        &mut self,
-        start: FiniteReal,
-        end: FiniteReal,
-    ) -> Option<()> {
-        let inner = Arc::make_mut(&mut self.inner);
-        inner.knots.reverse_reflected(start, end)?;
-        inner.poles.reverse();
-        Some(())
-    }
-}
-
-impl<'de> Deserialize<'de> for PcurveNurbs {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Wire {
-            degree: u32,
-            knots: Vec<f64>,
-            poles: PcurveNurbsPoles,
-            periodic: bool,
-        }
-
-        let wire = Wire::deserialize(deserializer)?;
-        construction::build_pcurve(wire.degree, wire.knots, wire.poles, wire.periodic)
-            .map_err(serde::de::Error::custom)
     }
 }
 
@@ -2397,23 +2043,23 @@ impl PcurveGeometry {
     pub fn parameter_domain(
         &self,
         ctx: &DecodeContext<'_>,
-    ) -> Result<Option<crate::topology::IncreasingParameterInterval>, ResourceLimit> {
+    ) -> Result<Option<crate::scalar::IncreasingParameterInterval>, ResourceLimit> {
         let _depth = ctx.enter_nested_limit("pcurve parameter domain nesting")?;
 
         Ok(match self {
-            Self::Nurbs { nurbs } => crate::eval::nurbs_pcurve_parameter_domain(
+            Self::Nurbs { nurbs } => crate::geometry::nurbs::nurbs_pcurve_parameter_domain(
                 nurbs.degree(),
                 nurbs.knots(),
                 nurbs.pole_rows().count(),
             ),
-            Self::PolarNurbs { nurbs } => crate::eval::nurbs_pcurve_parameter_domain(
+            Self::PolarNurbs { nurbs } => crate::geometry::nurbs::nurbs_pcurve_parameter_domain(
                 nurbs.degree(),
                 nurbs.knots(),
                 nurbs.pole_rows().count(),
             ),
             Self::Trimmed(trimmed_pcurve) => {
                 let [start, end] = trimmed_pcurve.parameter_range().finite_endpoints();
-                match crate::topology::IncreasingParameterInterval::between(start, end) {
+                match crate::scalar::IncreasingParameterInterval::between(start, end) {
                     Some(domain) => Some(domain),
                     None => trimmed_pcurve.basis().parameter_domain(ctx)?,
                 }
@@ -2499,28 +2145,6 @@ impl Pcurve {
     /// Directed native parameter interval on which this pcurve is evaluated.
     pub fn parameter_range(&self) -> Option<FiniteVector<2>> {
         self.metadata.parameter_range()
-    }
-
-    /// The interval that the document states for `use_`, a use of this pcurve:
-    /// that of the use, which runs in the direction of its coedge, else that of
-    /// the pcurve, which does not depend on the coedge.
-    pub fn stated_range_of(&self, use_: &crate::topology::PcurveUse) -> Option<[f64; 2]> {
-        use_.parameter_range
-            .map(super::procedural_curves::DirectedParameterRange::endpoints)
-            .or_else(|| self.parameter_range().map(FiniteVector::get))
-    }
-
-    /// [`Self::stated_range_of`], else the domain of a spline.
-    pub fn range_of(&self, use_: &crate::topology::PcurveUse) -> Option<[f64; 2]> {
-        self.stated_range_of(use_).or_else(|| match &self.geometry {
-            PcurveGeometry::Nurbs { nurbs } => crate::eval::nurbs_pcurve_parameter_domain(
-                nurbs.degree(),
-                nurbs.knots(),
-                nurbs.pole_rows().count(),
-            )
-            .map(crate::topology::IncreasingParameterInterval::endpoints),
-            _ => None,
-        })
     }
 
     /// Translation in the support native chart.

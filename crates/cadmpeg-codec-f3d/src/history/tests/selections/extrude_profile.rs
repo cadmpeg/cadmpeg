@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::design::scope_members::{Operands, ScopeGroups};
 use crate::history::profile_face_groups::bind_profile_face_group_cardinality;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::AsmDeltaState;
 use cadmpeg_f3d_native::history_records::AsmHistoricalCarrierBinding;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
-use std::collections::HashMap;
 
 #[test]
 fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
@@ -145,7 +145,11 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
         ];
 
     let roots = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::face_resolve::extrude_profile_group_roots(decode_ctx, &scope, &groups)
+        crate::design::face_resolve::extrude_profile_group_roots(
+            decode_ctx,
+            &scope,
+            &ScopeGroups::of(&groups),
+        )
     })
     .unwrap()
     .expect("valid profile hierarchy");
@@ -159,7 +163,10 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
     assert_eq!(
         crate::test_support::with_decode_context(|decode_ctx| {
             crate::design::face_resolve::extrude_profile_group_operand_indices(
-                decode_ctx, roots[0], &groups, &operands,
+                decode_ctx,
+                roots[0],
+                &ScopeGroups::of(&groups),
+                &Operands::of(&operands),
             )
         })
         .unwrap()
@@ -181,7 +188,7 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
         crate::design::face_resolve::extrude_profile_group_roots(
             decode_ctx,
             &scope,
-            &repeated_child,
+            &ScopeGroups::of(&repeated_child),
         )
     })
     .unwrap()
@@ -251,7 +258,8 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
         topology.faces = vec![30, 31, 40].into();
     });
     let histories = vec![history, unrelated_history];
-    let scope_histories = HashMap::from([(scope.id.clone(), bound_history_id)]);
+    let scope_histories =
+        crate::test_support::history::drafted_histories([(scope.id.clone(), bound_history_id)]);
 
     let unbound = operands.clone();
     crate::test_support::with_decode_context(|decode_ctx| {
@@ -270,7 +278,11 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
     assert_eq!(operands[1].resolved_face_slots, [11]);
     let profile = crate::test_support::with_decode_context(|decode_ctx| {
         crate::design::face_resolve::resolved_extrude_profile_face_group(
-            decode_ctx, &scope, roots[0], &groups, &operands,
+            decode_ctx,
+            &scope,
+            roots[0],
+            &ScopeGroups::of(&groups),
+            &Operands::of(&operands),
         )
     })
     .unwrap()
@@ -322,7 +334,10 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
             state(2, Some(current_box), Some(1)),
         ],
     )];
-    let box_scope_histories = HashMap::from([(scope.id.clone(), box_histories[0].id.clone())]);
+    let box_scope_histories = crate::test_support::history::drafted_histories([(
+        scope.id.clone(),
+        box_histories[0].id.clone(),
+    )]);
     let carrier = |member: usize| {
         let mut operands = unbound.clone();
         operands[member].recipe_references = vec![
@@ -505,7 +520,8 @@ fn profile_face_group_cardinality_emits_order_assumed_loss() {
         false,
         vec![previous, current],
     );
-    let scope_histories = HashMap::from([(scope.id.clone(), history.id.clone())]);
+    let scope_histories =
+        crate::test_support::history::drafted_histories([(scope.id.clone(), history.id.clone())]);
     let mut withdrawals = crate::history::fallback_face::Withdrawals::default();
     crate::test_support::with_decode_context(|decode_ctx| {
         bind_profile_face_group_cardinality(

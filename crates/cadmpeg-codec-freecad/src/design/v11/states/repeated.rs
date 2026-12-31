@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::unique_entries;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use serde::Serialize;
 
 use super::key::Key;

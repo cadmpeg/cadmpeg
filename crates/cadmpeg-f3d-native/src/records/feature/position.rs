@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::assembly::DesignAssemblyOperandPath;
 use super::scope::DesignParameterScope;
 use crate::bytes::reference_fields::{read_reference_fields, ReferenceFields};
@@ -30,35 +32,17 @@ cadmpeg_core::named_optional_field!(
 
 /// The version of the Position class in the type table of the segment. It
 /// selects the layout of the record.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u32", into = "u32")]
+#[wire(
+    repr = u32,
+    start = 4,
+    error = "a captured Position has class version 4, 5, or 6"
+)]
 pub enum DesignPositionVersion {
     V4,
     V5,
     V6,
-}
-
-impl TryFrom<u32> for DesignPositionVersion {
-    type Error = &'static str;
-
-    fn try_from(version: u32) -> Result<Self, Self::Error> {
-        match version {
-            4 => Ok(Self::V4),
-            5 => Ok(Self::V5),
-            6 => Ok(Self::V6),
-            _ => Err("a captured Position has class version 4, 5, or 6"),
-        }
-    }
-}
-
-impl From<DesignPositionVersion> for u32 {
-    fn from(version: DesignPositionVersion) -> Self {
-        match version {
-            DesignPositionVersion::V4 => 4,
-            DesignPositionVersion::V5 => 5,
-            DesignPositionVersion::V6 => 6,
-        }
-    }
 }
 
 pub fn suffix_zero_counts(operation_base: Option<u32>) -> &'static [usize] {
@@ -71,12 +55,14 @@ pub fn suffix_zero_counts(operation_base: Option<u32>) -> &'static [usize] {
 }
 
 impl DesignPositionVersion {
-    fn suffix_len(self, zeros: usize) -> usize {
-        let word = match self {
-            Self::V4 => 0,
-            Self::V5 | Self::V6 => suffix::IDENTITY_LENGTH,
+    fn suffix_len(self, zeros: usize) -> Option<usize> {
+        const V4_BASE: usize = suffix::ZERO_TAIL - suffix::IDENTITY_LENGTH;
+        const V5_BASE: usize = suffix::ZERO_TAIL;
+        let base = match self {
+            Self::V4 => V4_BASE,
+            Self::V5 | Self::V6 => V5_BASE,
         };
-        suffix::ZERO_TAIL - suffix::IDENTITY_LENGTH + word + zeros
+        base.checked_add(zeros)
     }
 }
 
@@ -104,12 +90,14 @@ pub struct DesignCapturedFreedom {
 
 impl DesignCapturedJoint {
     fn encoded_len(&self) -> Option<usize> {
-        let mut length = 4 + 4;
+        let mut length = 8_usize;
         for reference in &self.references {
-            length += reference_len(reference)?;
+            length = length.checked_add(reference_len(reference)?)?;
         }
         for freedom in &self.freedoms {
-            length += reference_len(&freedom.reference)? + FREEDOM_FIXED_LEN;
+            length = length
+                .checked_add(reference_len(&freedom.reference)?)?
+                .checked_add(FREEDOM_FIXED_LEN)?;
         }
         Some(length)
     }
@@ -136,14 +124,16 @@ pub struct DesignCapturedPrefix {
 
 impl DesignCapturedPrefix {
     fn encoded_len(&self, version: DesignPositionVersion) -> Option<usize> {
-        let word = prefix::JOINT_COUNT - prefix::ZERO_WORD;
-        let words =
-            usize::from(self.flag) + usize::from(matches!(version, DesignPositionVersion::V6));
-        self.joints
-            .iter()
-            .try_fold(prefix::LEN - word + words * word, |length, joint| {
-                Some(length + joint.encoded_len()?)
-            })
+        const WORD: usize = prefix::JOINT_COUNT - prefix::ZERO_WORD;
+        const BASE: usize = prefix::LEN - WORD;
+        let words = usize::from(self.flag)
+            .checked_add(usize::from(matches!(version, DesignPositionVersion::V6)))?;
+        let init = words
+            .checked_mul(WORD)
+            .and_then(|extra| BASE.checked_add(extra))?;
+        self.joints.iter().try_fold(init, |length, joint| {
+            length.checked_add(joint.encoded_len()?)
+        })
     }
 }
 
@@ -211,7 +201,10 @@ impl DesignCapturedPositions {
             suffix_zero_counts(self.operation_base_version)
                 .iter()
                 .any(|zeros| {
-                    let suffix = u64_from_index(self.class_version.suffix_len(*zeros));
+                    let Some(suffix_len) = self.class_version.suffix_len(*zeros) else {
+                        return false;
+                    };
+                    let suffix = u64_from_index(suffix_len);
                     rows_end.checked_add(suffix) == Some(scope.reference_count_offset())
                 })
         };
@@ -235,7 +228,8 @@ impl DesignCapturedPositions {
     }
 
     fn rows_end(&self, start: u64, reference: usize) -> Option<u64> {
-        let fixed = row::LEN - 11 + reference;
+        const BASE: usize = row::LEN - 11;
+        let fixed = BASE.checked_add(reference)?;
         self.rows.iter().try_fold(start, |at, position| {
             let matrix_at = at.checked_add(u64_from_index(fixed))?;
             (at.checked_add(u64_from_index(row::TARGET)) == Some(position.target.offset)
@@ -251,7 +245,7 @@ impl DesignCapturedPositions {
     }
 
     fn paths_valid(&self, scope: &DesignParameterScope) -> bool {
-        let mut next_path = 0;
+        let mut next_path = 0_usize;
         let mut targets = std::collections::BTreeSet::new();
         for position in &self.rows {
             if position.occurrence.is_some() && position.path_index.is_none() {
@@ -277,7 +271,10 @@ impl DesignCapturedPositions {
                     {
                         return false;
                     }
-                    next_path += 1;
+                    let Some(advanced) = next_path.checked_add(1) else {
+                        return false;
+                    };
+                    next_path = advanced;
                 }
             }
         }

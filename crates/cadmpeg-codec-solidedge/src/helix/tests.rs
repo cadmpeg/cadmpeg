@@ -8,7 +8,7 @@ use cadmpeg_ir::design::ops::swept::{HelicalSection, HelicalSweep, HelixLaw, Hel
 use cadmpeg_ir::design::options::{Boolean, Hand, NativeOption};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
-use crate::sketches::sketch_id;
+use crate::feature_list::sketch_id;
 use crate::test_support::decode;
 use crate::test_support::design_errors;
 use crate::test_support::{helix_document, HelixSpec, Member2d, ProfileFrame, Slot, EXTENT_SET};

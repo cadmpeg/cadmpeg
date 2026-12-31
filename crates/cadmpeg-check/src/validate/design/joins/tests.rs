@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! An `Apply` with `Join` needs a body to join in its stored input state.
 
-use crate::validate::design::fixture::{assert_finding, design_findings, set_base};
-use cadmpeg_ir::design::evaluation::StateBase;
+use crate::validate::design::fixture::{assert_finding, set_base};
+use cadmpeg_ir::design::evaluation::{StateBase, StateDelta};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::Extrude;
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput};
@@ -31,11 +31,14 @@ const JOIN: Boolean = Boolean::Apply {
 };
 
 fn join_findings(ir: &CadIr) -> Vec<String> {
-    design_findings(ir)
-        .into_iter()
-        .filter(|finding| finding.rule.as_str() == "design.join-input-holds-no-target-body")
-        .map(|finding| finding.message)
-        .collect()
+    crate::validate::design::fixture::design_rule_findings(
+        ir,
+        "design.join-input-holds-no-target-body",
+        None,
+    )
+    .into_iter()
+    .map(|finding| finding.message)
+    .collect()
 }
 
 #[test]
@@ -90,15 +93,19 @@ fn a_solid_does_not_join_a_body_with_an_unstated_region() {
 
 #[test]
 fn reverse_chain_body_presence_matches_bottom_up_replay() {
-    use std::collections::{BTreeMap, HashMap, HashSet};
+    use std::collections::{BTreeMap, HashMap};
 
-    use cadmpeg_ir::document::Topology;
+    use cadmpeg_ir::brep::Topology;
     use cadmpeg_ir::identity_hash::FastBuildHasher;
     use cadmpeg_ir::ids::BodyId;
     use cadmpeg_ir::topology::{Body, BodyKind};
 
+    use cadmpeg_ir::queries::states::Arena;
+
+    type Layer<'a> = (&'a Topology, &'a HashMap<&'a str, u16, FastBuildHasher>);
+
     fn naive_bottom_up<'a>(
-        layers: &[(&'a Topology, &HashSet<&'a str, FastBuildHasher>)],
+        layers: &[Layer<'a>],
         arena: &HashMap<&'a str, &'a Body, FastBuildHasher>,
         bottom: &[&'a str],
     ) -> (bool, bool) {
@@ -107,7 +114,7 @@ fn reverse_chain_body_presence_matches_bottom_up_replay() {
             .filter_map(|&id| Some((id, *arena.get(id)?)))
             .collect();
         for (records, removed) in layers.iter().rev() {
-            bodies.retain(|id, _| !removed.contains(id));
+            bodies.retain(|id, _| removed.get(id).is_none_or(|m| m & Arena::Body.bit() == 0));
             bodies.extend(records.bodies.iter().map(|body| (body.id.as_str(), body)));
         }
         let has_any = !bodies.is_empty();
@@ -117,8 +124,11 @@ fn reverse_chain_body_presence_matches_bottom_up_replay() {
         (has_any, has_solid)
     }
 
-    fn rem<'a>(names: &[&'a str]) -> HashSet<&'a str, FastBuildHasher> {
-        names.iter().copied().collect()
+    fn rem<'a>(names: &[&'a str]) -> HashMap<&'a str, u16, FastBuildHasher> {
+        names
+            .iter()
+            .map(|&name| (name, Arena::Body.bit()))
+            .collect()
     }
 
     let template = document().geometry.bodies[0].clone();
@@ -181,7 +191,21 @@ fn reverse_chain_body_presence_matches_bottom_up_replay() {
     ];
 
     for (label, layers) in cases {
-        let got = super::chain_body_presence(&layers, None, &arena);
+        let deltas: Vec<StateDelta> = layers
+            .iter()
+            .map(|&(records, removed)| StateDelta {
+                records: records.clone(),
+                removed: removed
+                    .keys()
+                    .map(|&id| RecordRef::Body(BodyId::mint(id).expect("body id")))
+                    .collect(),
+                ..StateDelta::default()
+            })
+            .collect();
+        let stated: Vec<_> = (deltas.iter())
+            .zip(layers.iter().map(|&(_, removed)| removed))
+            .collect();
+        let got = super::chain_body_presence(&stated, None, &arena);
         let want = naive_bottom_up(&layers, &arena, &[]);
         assert_eq!(got, want, "{label}");
     }

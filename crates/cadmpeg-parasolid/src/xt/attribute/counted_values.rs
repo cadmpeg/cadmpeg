@@ -54,7 +54,7 @@ impl CountedValue for f64 {
 }
 
 impl CountedValue for [f64; 3] {
-    type Checked = cadmpeg_ir::units::FiniteVector<3>;
+    type Checked = cadmpeg_ir::scalar::FiniteVector<3>;
     const WIDTH: usize = 24;
 
     fn read(bytes: &[u8]) -> Option<Self> {
@@ -71,7 +71,7 @@ impl CountedValue for [f64; 3] {
 }
 
 impl CountedValue for [[f64; 3]; 2] {
-    type Checked = [cadmpeg_ir::units::FiniteVector<3>; 2];
+    type Checked = [cadmpeg_ir::scalar::FiniteVector<3>; 2];
     const WIDTH: usize = 48;
 
     fn read(bytes: &[u8]) -> Option<Self> {
@@ -84,13 +84,13 @@ impl CountedValue for [[f64; 3]; 2] {
     fn admit(self) -> Option<Self::Checked> {
         let [first, second] = self;
         Some([
-            cadmpeg_ir::units::FiniteVector::new(first)?,
-            cadmpeg_ir::units::FiniteVector::new(second)?,
+            cadmpeg_ir::scalar::FiniteVector::new(first)?,
+            cadmpeg_ir::scalar::FiniteVector::new(second)?,
         ])
     }
     #[cfg(test)]
     fn raw(value: &Self::Checked) -> Self {
-        value.map(cadmpeg_ir::units::FiniteVector::get)
+        value.map(cadmpeg_ir::scalar::FiniteVector::get)
     }
 }
 
@@ -158,6 +158,10 @@ impl<'a, T: CountedValue> BorrowedValues<'a, T> {
 
 impl<'de, T: CountedValue + Deserialize<'de>> Deserialize<'de> for CountedValues<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::new(Vec::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_validated::<_, Vec<T>, _>(
+            deserializer,
+            |values| Self::new(values).ok(),
+            "values must be nonempty and finite",
+        )
     }
 }

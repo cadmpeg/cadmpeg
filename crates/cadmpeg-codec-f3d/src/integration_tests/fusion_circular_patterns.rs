@@ -44,6 +44,17 @@ fn loss_codes(value: &serde_json::Value, codes: &mut Vec<String>) {
     }
 }
 
+fn payload_compute_options(ir: &serde_json::Value) -> Vec<u64> {
+    ir["native"]["f3d"]["design_parameter_scopes"]
+        .as_array()
+        .expect("scopes")
+        .iter()
+        .filter_map(|scope| {
+            scope["circular_pattern_construction"]["compute_option"]["value"].as_u64()
+        })
+        .collect()
+}
+
 fn payload_symmetry(ir: &serde_json::Value) -> Vec<bool> {
     ir["native"]["f3d"]["design_parameter_scopes"]
         .as_array()
@@ -56,26 +67,30 @@ fn payload_symmetry(ir: &serde_json::Value) -> Vec<bool> {
 
 #[test]
 fn every_compute_option_of_a_circular_pattern_reads_its_payload() {
-    let files: [(&[u8], f64, bool); 3] = [
+    let files: [(&[u8], f64, bool, u64); 3] = [
         (
             include_bytes!("../../../../corpus/f3d/circular_compute_optimized.f3d"),
             std::f64::consts::TAU,
             false,
+            0,
         ),
         (
             include_bytes!("../../../../corpus/f3d/circular_compute_identical.f3d"),
             std::f64::consts::TAU,
             false,
+            1,
         ),
         (
             include_bytes!("../../../../corpus/f3d/circular_symmetric_optimized.f3d"),
             std::f64::consts::FRAC_PI_2,
             true,
+            0,
         ),
     ];
-    for (bytes, angle, symmetric) in files {
+    for (bytes, angle, symmetric, compute_option) in files {
         let (ir, _) = decoded(bytes);
         assert_eq!(payload_symmetry(&ir), [symmetric]);
+        assert_eq!(payload_compute_options(&ir), [compute_option]);
         let (count, span, stated_symmetric) = angular(&ir, circular_pattern(&ir));
         assert_eq!((count, span, stated_symmetric), (4.0, angle, symmetric));
     }

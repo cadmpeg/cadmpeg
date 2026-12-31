@@ -10,7 +10,8 @@ pub mod structural;
 
 /// Canonical neutral arena kind.
 #[repr(usize)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, cadmpeg_derive::WireCode)]
+#[wire(repr = usize, start = 0, method = index)]
 pub enum EntityKind {
     /// Body.
     Body,
@@ -80,6 +81,8 @@ pub enum EntityKind {
     DeclaredMeasure,
     /// Point cloud.
     PointCloud,
+    /// Saved view.
+    SavedView,
     /// Design scope.
     DesignScope,
     /// Design container.
@@ -114,6 +117,18 @@ pub enum EntityKind {
     DesignPublication,
     /// Evaluation.
     DesignEvaluation,
+    /// Weld.
+    DesignWeld,
+    /// Cable route.
+    DesignCableRoute,
+    /// Motion study.
+    DesignMotionStudy,
+    /// Motion trace.
+    DesignMotionTrace,
+    /// Contact set.
+    DesignContactSet,
+    /// Configuration rules.
+    DesignConfigurationRules,
     /// Setup.
     ProcessSetup,
     /// Operation.
@@ -139,71 +154,79 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    #[doc(hidden)]
-    pub const fn index(self) -> usize {
+    /// Singular noun for this entity kind in missing-reference diagnostics.
+    #[must_use]
+    pub const fn noun(self) -> &'static str {
         match self {
-            Self::Body => 0,
-            Self::Region => 1,
-            Self::Shell => 2,
-            Self::Face => 3,
-            Self::Loop => 4,
-            Self::Coedge => 5,
-            Self::Edge => 6,
-            Self::Vertex => 7,
-            Self::Point => 8,
-            Self::Surface => 9,
-            Self::Curve => 10,
-            Self::SubdSurface => 11,
-            Self::Pcurve => 12,
-            Self::ProceduralSurface => 13,
-            Self::ProceduralCurve => 14,
-            Self::Asset => 15,
-            Self::ProductDefinition => 16,
-            Self::Occurrence => 17,
-            Self::Drawing => 18,
-            Self::Tessellation => 19,
-            Self::Appearance => 20,
-            Self::AppearanceBinding => 21,
-            Self::SourceAttribute => 22,
-            Self::PmiAnnotation => 23,
-            Self::PresentationLayer => 24,
-            Self::PhysicalMaterial => 25,
-            Self::MassProperties => 26,
-            Self::RigidBody => 27,
-            Self::Collider => 28,
-            Self::Articulation => 29,
-            Self::PhysicsScene => 30,
-            Self::SolverSettings => 31,
-            Self::DeclaredMeasure => 32,
-            Self::PointCloud => 33,
-            Self::DesignScope => 34,
-            Self::DesignContainer => 35,
-            Self::DesignFeature => 36,
-            Self::DesignSketch => 37,
-            Self::DesignSketchEntity => 38,
-            Self::DesignSketchConstraint => 39,
-            Self::DesignSpatialSketch => 40,
-            Self::DesignSpatialSketchEntity => 41,
-            Self::DesignSpatialSketchConstraint => 42,
-            Self::DesignParameter => 43,
-            Self::DesignSpreadsheet => 44,
-            Self::DesignSheetMetalRule => 45,
-            Self::DesignProgram => 46,
-            Self::DesignConfiguration => 47,
-            Self::DesignArrangement => 48,
-            Self::DesignPublication => 49,
-            Self::DesignEvaluation => 50,
-            Self::ProcessSetup => 51,
-            Self::ProcessOperation => 52,
-            Self::ProcessFeature => 53,
-            Self::ProcessGroup => 54,
-            Self::ProcessTool => 55,
-            Self::ProcessPreset => 56,
-            Self::ProcessMachine => 57,
-            Self::ProcessProgram => 58,
-            Self::ProcessParameter => 59,
-            Self::ProcessToolpath => 60,
-            Self::ProcessState => 61,
+            Self::Body => "body",
+            Self::Region => "region",
+            Self::Shell => "shell",
+            Self::Face => "face",
+            Self::Loop => "loop",
+            Self::Coedge => "coedge",
+            Self::Edge => "edge",
+            Self::Vertex => "vertex",
+            Self::Point => "point",
+            Self::Surface => "surface",
+            Self::Curve => "curve",
+            Self::SubdSurface => "subdivision cage",
+            Self::Pcurve => "pcurve",
+            Self::ProceduralSurface => "procedural surface construction",
+            Self::ProceduralCurve => "procedural curve construction",
+            Self::Asset => "asset",
+            Self::ProductDefinition => "product definition",
+            Self::Occurrence => "occurrence",
+            Self::Drawing => "drawing",
+            Self::Tessellation => "tessellation",
+            Self::Appearance => "appearance",
+            Self::AppearanceBinding => "appearance binding",
+            Self::SourceAttribute => "source attribute",
+            Self::PmiAnnotation => "PMI annotation",
+            Self::PresentationLayer => "presentation layer",
+            Self::PhysicalMaterial => "physical material",
+            Self::MassProperties => "mass properties",
+            Self::RigidBody => "rigid body",
+            Self::Collider => "collider",
+            Self::Articulation => "articulation",
+            Self::PhysicsScene => "physics scene",
+            Self::SolverSettings => "solver settings",
+            Self::DeclaredMeasure => "declared measure",
+            Self::PointCloud => "point cloud",
+            Self::SavedView => "saved view",
+            Self::DesignScope => "design scope",
+            Self::DesignContainer => "design container",
+            Self::DesignFeature => "feature",
+            Self::DesignSketch => "sketch",
+            Self::DesignSketchEntity => "sketch entity",
+            Self::DesignSketchConstraint => "sketch constraint",
+            Self::DesignSpatialSketch => "spatial sketch",
+            Self::DesignSpatialSketchEntity => "spatial sketch entity",
+            Self::DesignSpatialSketchConstraint => "spatial sketch constraint",
+            Self::DesignParameter => "parameter",
+            Self::DesignSpreadsheet => "spreadsheet",
+            Self::DesignSheetMetalRule => "sheet-metal rule",
+            Self::DesignProgram => "parameter program",
+            Self::DesignConfiguration => "configuration",
+            Self::DesignArrangement => "arrangement",
+            Self::DesignPublication => "publication",
+            Self::DesignEvaluation => "evaluation",
+            Self::DesignWeld => "weld",
+            Self::DesignCableRoute => "cable route",
+            Self::DesignMotionStudy => "motion study",
+            Self::DesignMotionTrace => "motion trace",
+            Self::DesignContactSet => "contact set",
+            Self::DesignConfigurationRules => "configuration rules",
+            Self::ProcessSetup => "setup",
+            Self::ProcessOperation => "operation",
+            Self::ProcessFeature => "machining feature",
+            Self::ProcessGroup => "process group",
+            Self::ProcessTool => "tool",
+            Self::ProcessPreset => "preset",
+            Self::ProcessMachine => "machine",
+            Self::ProcessProgram => "program",
+            Self::ProcessParameter => "process parameter",
+            Self::ProcessToolpath => "toolpath",
+            Self::ProcessState => "process state",
         }
     }
 
@@ -243,6 +266,7 @@ impl EntityKind {
         Self::SolverSettings,
         Self::DeclaredMeasure,
         Self::PointCloud,
+        Self::SavedView,
         Self::DesignScope,
         Self::DesignContainer,
         Self::DesignFeature,
@@ -260,6 +284,12 @@ impl EntityKind {
         Self::DesignArrangement,
         Self::DesignPublication,
         Self::DesignEvaluation,
+        Self::DesignWeld,
+        Self::DesignCableRoute,
+        Self::DesignMotionStudy,
+        Self::DesignMotionTrace,
+        Self::DesignContactSet,
+        Self::DesignConfigurationRules,
         Self::ProcessSetup,
         Self::ProcessOperation,
         Self::ProcessFeature,
@@ -316,13 +346,32 @@ pub trait EntitySchema: sealed::Entity + Serialize + rewrite::typed::RewriteIden
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
     ) -> Result<(), cadmpeg_core::CodecError> {
-        rewrite::typed::RewriteIdentities::visit_identity_references(self, ctx, &mut |target| {
+        EntitySchema::visit_typed_references(self, ctx, &mut |target, _| visitor(target))
+    }
+
+    /// Visit borrowed typed references together with the expected target kind.
+    ///
+    /// A reference equal to this record's own identity is skipped only when
+    /// its expected kind matches [`Self::KIND`], so a wrong-kind self reference
+    /// is still visited and reported.
+    fn visit_typed_references(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        visitor: &mut dyn FnMut(
+            &str,
+            rewrite::typed::ReferenceKind,
+        ) -> Result<(), cadmpeg_core::CodecError>,
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        rewrite::typed::RewriteIdentities::visit_typed_references(self, ctx, &mut |target, kind| {
             let identity = self.identity();
 
-            if identity.len() == target.len() && identity == target {
+            if identity.len() == target.len()
+                && identity == target
+                && kind.matches_arena(Self::KIND)
+            {
                 return Ok(());
             }
-            visitor(target)
+            visitor(target, kind)
         })
     }
 }

@@ -142,7 +142,7 @@ pub(crate) fn read(
     }
     for (stream, sketches) in assumed {
         losses.push(crate::loss::F3dLossCode::SketchOriginAssumed.note_records(&sketches, &format!(
-            "planar sketch(es) in {stream} store a 329-byte or older scope placement frame whose translation is neither the foot of the design origin nor the origin of a `WorkPlane` placement with the same normal; each takes the stored translation as the point that its coordinates start from and states no origin kind."
+            "planar sketch(es) in {stream} have no readable frame of their own and store a 329-byte or older scope placement frame whose translation is neither the foot of the design origin nor the origin of a `WorkPlane` placement with the same normal; each takes the stored translation as the point that its coordinates start from and states no origin kind."
         )));
     }
     let mut out = Sketches {
@@ -199,18 +199,14 @@ pub(crate) fn read(
         .push(&curve.id);
     }
     for (stream, [lines, circular]) in unprojected {
-        if !lines.is_empty() {
-            losses.push(crate::loss::F3dLossCode::SketchFixedLineUnprojected.note_records(
+        losses.extend(crate::loss::F3dLossCode::SketchFixedLineUnprojected.note_records_if_any(
                 &lines,
                 &format!("planar sketch line(s) in {stream} store a unit auxiliary normal and the fixed byte `1` but project to no planar sketch entity; the reader emits no Fixed relation for them."),
             ));
-        }
-        if !circular.is_empty() {
-            losses.push(crate::loss::F3dLossCode::SketchFixedLineUnprojected.note_records(
+        losses.extend(crate::loss::F3dLossCode::SketchFixedLineUnprojected.note_records_if_any(
                 &circular,
                 &format!("circular sketch curve(s) in {stream} store the fixed byte `1` but project to no planar sketch entity; the reader emits no Fixed relation for them."),
             ));
-        }
     }
     Ok(out)
 }
@@ -224,6 +220,22 @@ fn charge_typed_frame_conflicts(conflicts: &TypedFrameConflicts, losses: &mut Ve
         }),
         crate::loss::F3dLossCode::DimensionCompanionRelationAssumed,
         "state a relation other than the kept relation of their parameter; the companion relation is kept",
+        losses,
+    );
+    charge_frames(
+        conflicts.other_values.iter().map(|frame| {
+            format!("Typed-reference dimension frame {frame} stores a measured value other than the value that the kept relation of its parameter measures; the companion relation is kept.")
+        }),
+        crate::loss::F3dLossCode::DimensionCompanionRelationAssumed,
+        "store a measured value other than the value that the kept relation of their parameter measures; the companion relation is kept",
+        losses,
+    );
+    charge_frames(
+        conflicts.unused_sectors.iter().map(|frame| {
+            format!("Typed-reference dimension frame {frame} states the sector of an angle whose kept relation has none; the companion relation is kept.")
+        }),
+        crate::loss::F3dLossCode::DimensionCompanionRelationAssumed,
+        "state the sector of an angle whose kept relation has none; the companion relation is kept",
         losses,
     );
     charge_frames(
@@ -296,6 +308,7 @@ fn constraints(
                     sources.curves,
                     sources.surfaces,
                     &out.spatial_entities,
+                    sources.linear_tolerance,
                 )
             });
             let spatial_dim_handle = scope.spawn(|| {
@@ -347,6 +360,7 @@ fn constraints(
                 sources.curves,
                 sources.surfaces,
                 &out.spatial_entities,
+                sources.linear_tolerance,
             ),
             crate::design::dimensions::project_dimension_constraints(
                 &inputs,
@@ -380,7 +394,15 @@ fn constraints(
         )));
     }
     constraints.extend(dimensions);
-    spatial.extend(spatial_dimensions);
+    spatial.extend(spatial_dimensions.constraints);
+    let kept = conflicts
+        .kept
+        .into_iter()
+        .filter(|frame| !spatial_dimensions.stated_frames.contains(frame))
+        .chain(spatial_dimensions.conflicts.kept)
+        .collect::<BTreeSet<_>>();
+    let mut replaced = conflicts.replaced;
+    replaced.extend(spatial_dimensions.conflicts.replaced);
     crate::design::dimensions::bind_offset_dimension_parameters(
         &mut constraints,
         sources.parameters,
@@ -389,7 +411,11 @@ fn constraints(
     spatial.sort_by(|a, b| a.id.cmp(&b.id));
     out.constraints = constraints;
     out.spatial_constraints = spatial;
-    Ok(conflicts)
+    Ok(TypedFrameConflicts {
+        kept: kept.into_iter().collect(),
+        replaced,
+        ..conflicts
+    })
 }
 
 #[cfg(test)]

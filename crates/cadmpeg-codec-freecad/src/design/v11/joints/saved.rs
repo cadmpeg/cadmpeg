@@ -5,6 +5,7 @@
 //! An unread face or edge has every type its name allows. Each type gives the
 //! joint a form ([`classify`]), and the saved frames rule out the forms that
 //! do not hold there. The joint has the form that is left where there is one.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
@@ -14,7 +15,7 @@ use super::distance::{
 };
 use super::CONFUSION;
 
-const RULED_OUT: f64 = 1e-5;
+use crate::native::POSITION_TOLERANCE_MM as RULED_OUT;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Refusal {
@@ -70,7 +71,9 @@ pub(super) fn settle(
             };
             orders[usize::from(exchanged)] = true;
             let miss = Miss::of(form, frames.of(exchanged), distance);
-            aligned += usize::from(miss.turn <= RULED_OUT);
+            aligned = aligned
+                .checked_add(usize::from(miss.turn <= RULED_OUT))
+                .ok_or(Refusal::Open)?;
             if wide != form {
                 if miss.leaves_radius() {
                     radius = Some((exchanged, form, miss));

@@ -4,7 +4,7 @@ use cadmpeg_core::decode::test_support::service_decode_context;
 
 use super::solved;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::surface_point_solved;
+use cadmpeg_ir::eval::decode::surface_point;
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -51,7 +51,7 @@ fn a_swept_spline_whose_edges_state_no_range_has_an_exact_solved_form() {
     let surface = &written.geometry.surfaces[0].geometry;
     assert!(surface.procedural_construction().is_some());
     let form = surface.solved().expect("the sweep has a solved form");
-    let at = surface_point_solved(EvaluationAdmission::Standard, form, 0.25, 0.125)
+    let at = surface_point(EvaluationAdmission::Standard, form, 0.25, 0.125)
         .expect("a point")
         .get();
     assert!(

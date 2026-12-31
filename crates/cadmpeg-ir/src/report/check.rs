@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation checks, findings, and reports.
 
-use cadmpeg_core::decode::{ArenaClass, ContentScope, Omissions};
+use cadmpeg_core::decode::{ArenaClass, Omissions};
 use cadmpeg_core::text::NonBlankString;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,7 +12,7 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::document::CensusKey;
+use crate::report::CensusKey;
 use crate::report::Severity;
 
 /// Which invariant a validation finding concerns.
@@ -382,6 +382,12 @@ pub struct Finding {
     /// Other document entities a finding about `entity` involves, in message
     /// order. Empty when `entity` is absent.
     pub related: Vec<String>,
+    /// The id that `entity` names and that the document does not hold where
+    /// `entity` needs it, so that a later check does not report it again. The
+    /// wire form leaves it out.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub missing: Option<String>,
 }
 
 /// Content outside the scope of a validation run.
@@ -424,23 +430,6 @@ impl Serialize for ValidationCoverage {
 }
 
 impl ValidationCoverage {
-    /// The exclusions stated by the input document. Process data is optional
-    /// at design depth.
-    #[must_use]
-    pub fn for_document(ir: &crate::CadIr) -> Self {
-        let scope = ir.scope();
-        let required = if scope.design {
-            ContentScope::design()
-        } else {
-            ContentScope::full()
-        };
-        Self {
-            excluded_classes: scope.missing_from(required).into_iter().collect(),
-            omitted: ir.omitted().clone(),
-            skipped_native: BTreeSet::new(),
-        }
-    }
-
     /// Whether the check excluded no classes, products or native namespaces.
     #[must_use]
     pub fn is_complete(&self) -> bool {
@@ -528,6 +517,23 @@ mod tests {
         assert_eq!(json::to_value(&partial).unwrap(), wire);
         wire["coverage"] = serde_json::Value::Null;
         assert!(json::from_value::<super::ValidationReport>(wire).is_err());
+    }
+
+    #[test]
+    fn the_wire_form_of_a_finding_leaves_out_the_missing_id() {
+        let finding = Finding {
+            missing: Some("test:model:edge#1".to_owned()),
+            ..Finding::new(
+                super::Check::ReferentialIntegrity,
+                crate::rule_name!("topology.edge-ref"),
+                crate::report::Severity::Error,
+                "no such edge".to_owned(),
+            )
+        };
+        let wire = json::to_value(&finding).unwrap();
+        assert_eq!(wire.get("missing"), None);
+        let read: Finding = json::from_value(wire).unwrap();
+        assert_eq!(read.missing, None);
     }
 
     #[test]

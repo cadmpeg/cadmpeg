@@ -2,7 +2,10 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [
         {
           "kind": "unordered",
@@ -351,6 +354,8 @@
           "native_ref": "fcstd:native:object#Profile"
         }
       ],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [
         [
           {
@@ -1984,7 +1989,8 @@
           "native_ref": "fcstd:native:object#Parameters",
           "row_heights": []
         }
-      ]
+      ],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -9675,6 +9681,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },

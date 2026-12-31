@@ -110,6 +110,17 @@ another number of views than it holds. The default view is the source setting
 `step:default_view`, with `drawing.default-view-unstated`. A view without one
 camera keeps its name, and `drawing.fact-unstated` names what is missing.
 
+The writer writes saved views to AP242 as cameras in separate
+`DRAUGHTING_MODEL` records named by `MODEL_GEOMETRIC_VIEW`. It writes parallel
+and perspective cameras, one section plane, hidden-line removal, view visibility,
+a default view, and supported links to shapes and dimension presentations.
+`presentation.drawing-camera-assumed` reports computed windows, clipping planes,
+and absent origins. `presentation.drawing-reduced` names omitted targets,
+settings, scales, and curves, and unnamed views, whose draughting models have
+made-up names. `presentation.drawing-records-omitted` names views
+without usable axes or extents, views whose computed camera lengths do not define a
+finite valid volume, and views omitted by AP203 or AP214.
+
 ### PMI paths and parameter values
 
 A curve-length dimension retains its edge path. Connected occurrence paths use

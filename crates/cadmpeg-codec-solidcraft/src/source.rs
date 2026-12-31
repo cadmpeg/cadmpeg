@@ -36,7 +36,7 @@ pub(crate) struct Source<'a> {
 
 impl<'a> Source<'a> {
     pub(crate) fn open(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Self, CodecError> {
-        if crate::detect::is_container(root.window()) {
+        if crate::detect::is_container(ctx, root.window())? {
             let package = Package::open(ctx, root)?;
             let (document, document_error) =
                 if *package.marker() != Marker::Drawing && package.contains(DOCUMENT_MEMBER) {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Removed faces of a `Shell` feature, from the faces that its transition walls.
 
+use crate::design::scope_histories::HistoryDraft;
+use crate::design::scope_members::Operands;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::surface_rows::{Carrier, StateRows};
 use cadmpeg_f3d_native::history_records::{
@@ -14,11 +16,11 @@ use cadmpeg_f3d_native::records::topology::construction::{
 };
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
-use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use cadmpeg_ir::topology::parallel;
+use std::collections::{BTreeSet, HashSet};
 
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 const SHELL_WALL_POSITION_TOLERANCE: f64 = 1.0e-6;
 const SHELL_WALL_DIRECTION_TOLERANCE: f64 = 1.0e-9;
@@ -136,11 +138,10 @@ pub(super) struct ShellWallPlan {
 pub(super) fn prepare_shell_wall_selections(
     scopes: &[DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
     histories: &[AsmHistory],
 ) -> (ShellWallPlan, Vec<(usize, usize, ShellWallJob)>) {
     let mut jobs = Vec::new();
-    let mut entry_index = 0usize;
     for scope in scopes {
         let DesignScopePayload::Shell(Some(stored)) = scope.payload() else {
             continue;
@@ -164,7 +165,7 @@ pub(super) fn prepare_shell_wall_selections(
         };
         let Some(found) = super::face_selections::scope_selection_state(
             scope,
-            scope_histories,
+            scope_histories.of(&scope.id),
             histories,
             |_, _| false,
         ) else {
@@ -185,7 +186,7 @@ pub(super) fn prepare_shell_wall_selections(
             found.history,
             found.previous,
             ShellWallJob {
-                entry_index,
+                entry_index: jobs.len(),
                 state_index: found.state,
                 scope_id: scope.id.clone(),
                 group_index,
@@ -194,9 +195,8 @@ pub(super) fn prepare_shell_wall_selections(
                 offset,
             },
         ));
-        entry_index += 1;
     }
-    (ShellWallPlan { count: entry_index }, jobs)
+    (ShellWallPlan { count: jobs.len() }, jobs)
 }
 
 pub(super) fn visit_shell_wall_job(
@@ -245,10 +245,11 @@ pub(super) fn finish_shell_wall_selections(
             *slot = Some(selection);
         }
     }
+    let operands = Operands::of(operands);
     let mut selections = Vec::new();
     for selection in slots.into_iter().flatten() {
         let group = &mut groups[selection.group_index];
-        if group.selected.is_none() && !all_members_have_unique_resolved_face(group, operands) {
+        if group.selected.is_none() && !all_members_have_unique_resolved_face(group, &operands) {
             let filled = match selection.faces.as_slice() {
                 [slot] => Some(*slot),
                 _ => None,
@@ -272,7 +273,7 @@ pub(super) fn finish_shell_wall_selections(
 fn find_shell_wall_selection(
     scope: &DesignParameterScope,
     groups: &[DesignConstructionOperandGroup],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
     histories: &[AsmHistory],
 ) -> Option<ShellWallSelection> {
     let (plan, jobs) = prepare_shell_wall_selections(
@@ -294,26 +295,18 @@ fn find_shell_wall_selection(
 
 fn all_members_have_unique_resolved_face(
     group: &DesignConstructionOperandGroup,
-    operands: &[DesignFaceOperand],
+    operands: &Operands<'_, DesignFaceOperand>,
 ) -> bool {
-    let Some(stream) = native_stream(&group.id) else {
+    if native_stream(&group.id).is_none() {
         return false;
-    };
+    }
     group.members().iter().enumerate().all(|(ordinal, member)| {
         let Ok(ordinal) = u32::try_from(ordinal) else {
             return false;
         };
-        let mut matching = operands.iter().filter(|operand| {
-            native_stream(&operand.id) == Some(stream)
-                && operand.scope_record_index == group.scope_record_index
-                && operand.group_record_index() == Some(group.record_index)
-                && operand.group_member_ordinal() == Some(ordinal)
-                && operand.record_index() == member.value
-        });
-        let (Some(operand), None) = (matching.next(), matching.next()) else {
-            return false;
-        };
-        operand.resolved_face_slots.len() == 1
+        operands
+            .sole_member(group, ordinal, member.value)
+            .is_some_and(|operand| operand.resolved_face_slots.len() == 1)
     })
 }
 
@@ -322,7 +315,7 @@ pub(crate) fn bind_shell_wall_selections(
     scopes: &[DesignParameterScope],
     groups: &mut [DesignConstructionOperandGroup],
     operands: &[DesignFaceOperand],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
     histories: &[AsmHistory],
 ) -> Vec<ShellWallSelection> {
     let (plan, jobs) = prepare_shell_wall_selections(scopes, groups, scope_histories, histories);
@@ -354,13 +347,14 @@ pub(crate) fn losses_from_selections(
     groups: &[DesignConstructionOperandGroup],
     operands: &[DesignFaceOperand],
 ) -> Vec<LossNote> {
+    let operands = Operands::of(operands);
     selections
         .iter()
         .filter_map(|selection| {
             let group = groups.get(selection.group_index)?;
             let recipes = crate::design::face_resolve::historical_face_group_slots(
                 group,
-                operands,
+                &operands,
                 crate::design::face_resolve::FaceGroupMembers::Resolved,
             )?
             .into_iter()
@@ -378,7 +372,7 @@ pub(crate) fn losses(
     scopes: &[DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
     operands: &[DesignFaceOperand],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
     histories: &[AsmHistory],
 ) -> Vec<LossNote> {
     let selections: Vec<_> = scopes

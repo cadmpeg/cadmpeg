@@ -577,7 +577,7 @@ fn an_unknown_cache_leaves_a_carrier_to_its_construction() {
         model_surface_point_by_id(standard, &index, &surface, 0.25, 0.75)
     );
     assert_eq!(
-        by_geometry.map(crate::units::FinitePoint3::get),
+        by_geometry.map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(0.25, 0.75, 2.0))
     );
 }
@@ -590,7 +590,7 @@ fn the_normal_along_a_track_on_an_offset_turns_as_the_support_does() {
     use crate::geometry::variable_blends::VariableBlendSupportKind;
     use crate::geometry::SolvedSurfaceGeometry;
     use crate::math::Point2;
-    use crate::units::FinitePoint3;
+    use crate::scalar::FinitePoint3;
 
     let origin = Point3::new(0.0, 0.0, 0.0);
     let cylinder = CylinderSurface::try_new(

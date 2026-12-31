@@ -7,11 +7,12 @@
 //! entities.
 
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId, UnknownId};
-use crate::math::{Point3, Vector3};
+use crate::math::Point3;
 use crate::provenance::SourceObjectAssociation;
+use crate::scalar::DirectedParameterRange;
 use crate::scalar::FiniteReal;
+use crate::scalar::{FinitePoint3, UnitVector3};
 use crate::transform::Transform;
-use crate::units::{FinitePoint3, UnitVector3};
 use analytic::{
     CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, HyperbolaCurve,
     LineCurve, ParabolaCurve, PlaneSurface, SphereSurface, TorusSurface,
@@ -21,7 +22,7 @@ use intersection_curves::IntcurveSupportContext;
 use legacy_cache::{CacheContractError, FitTolerance, LegacyCache};
 use nurbs::{NurbsCurve, NurbsSurface};
 use pcurve::PcurveGeometry;
-use procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
+use procedural_curves::ProceduralCurveDefinition;
 use procedural_surfaces::ProceduralSurfaceDefinition;
 use revision_forms::RevisionSurfaceForm;
 use sampled::{PolygonalSurface, PolylineCurve};
@@ -49,7 +50,6 @@ pub mod variable_blends;
 pub mod analytic;
 pub mod isoline;
 pub mod nurbs;
-pub mod parallel;
 pub mod pcurve;
 #[doc(hidden)]
 pub mod periods;
@@ -195,7 +195,7 @@ pub enum LegacyExtensionFlags {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum OffsetAsm<R = f64> {
     /// Pre-revision record.
     Legacy {
@@ -309,6 +309,22 @@ impl SolvedSurfaceGeometry {
             | Self::Nurbs(_)
             | Self::Polygonal(_)
             | Self::Unknown { .. } => None,
+        }
+    }
+
+    /// Whether this carrier is a sphere or a torus through every placement.
+    /// A face can cover one whole, so a face on it that states no loop closes.
+    #[must_use]
+    pub fn sphere_or_torus(&self) -> bool {
+        match self {
+            Self::Sphere(_) | Self::Torus(_) => true,
+            Self::Transformed(placed) => placed.basis().sphere_or_torus(),
+            Self::Plane(_)
+            | Self::Cylinder(_)
+            | Self::Cone(_)
+            | Self::Nurbs(_)
+            | Self::Polygonal(_)
+            | Self::Unknown { .. } => false,
         }
     }
 
@@ -554,11 +570,7 @@ pub enum SolvedCurveGeometry {
 
 impl SolvedCurveGeometry {
     pub(crate) fn is_stated(&self) -> bool {
-        let mut geometry = self;
-        while let Self::Transformed(placed) = geometry {
-            geometry = placed.basis();
-        }
-        !matches!(geometry, Self::Unknown { record: None })
+        !matches!(self.unplaced(), Self::Unknown { record: None })
     }
 
     #[must_use]
@@ -585,19 +597,19 @@ impl SolvedCurveGeometry {
     /// only where both ends evaluate to one point, so a closed edge with no
     /// stored range traverses this interval when its vertex lies at both ends.
     #[must_use]
-    pub fn closed_traversal_range(&self) -> Option<crate::topology::IncreasingParameterInterval> {
-        match self {
+    pub fn closed_traversal_range(&self) -> Option<crate::scalar::IncreasingParameterInterval> {
+        match self.unplaced() {
             Self::Circle(_) | Self::Ellipse(_) => {
-                crate::topology::IncreasingParameterInterval::new([0.0, std::f64::consts::TAU])
+                crate::scalar::IncreasingParameterInterval::new([0.0, std::f64::consts::TAU])
             }
-            Self::Nurbs(nurbs) => crate::eval::nurbs_curve_parameter_domain(nurbs),
-            Self::Transformed(placed) => placed.basis().closed_traversal_range(),
+            Self::Nurbs(nurbs) => crate::geometry::nurbs::nurbs_curve_parameter_domain(nurbs),
             Self::Line(_)
             | Self::Parabola(_)
             | Self::Hyperbola(_)
             | Self::Degenerate(_)
             | Self::Composite { .. }
             | Self::Polyline(_)
+            | Self::Transformed(_)
             | Self::Unknown { .. } => None,
         }
     }
@@ -606,11 +618,10 @@ impl SolvedCurveGeometry {
     /// repeats with it: a circle, an ellipse or a periodic NURBS curve, at any
     /// placement.
     #[must_use]
-    pub fn period(&self) -> Option<crate::topology::IncreasingParameterInterval> {
-        match self {
+    pub fn period(&self) -> Option<crate::scalar::IncreasingParameterInterval> {
+        match self.unplaced() {
             Self::Circle(_) | Self::Ellipse(_) => self.closed_traversal_range(),
             Self::Nurbs(nurbs) if nurbs.periodic() => self.closed_traversal_range(),
-            Self::Transformed(placed) => placed.basis().period(),
             _ => None,
         }
     }
@@ -738,7 +749,36 @@ macro_rules! impl_leaf_mut {
 impl_leaf_mut!(SolvedCurveGeometry -> CurveLeafMut { Line, Circle, Ellipse, Parabola, Hyperbola, Nurbs, Polyline });
 impl_leaf_mut!(InlineCurve -> CurveLeafMut { Line, Circle, Ellipse, Parabola, Hyperbola, Nurbs, Polyline });
 
+macro_rules! impl_open_carrier {
+    ($enum:ident) => {
+        impl $enum {
+            /// Whether the carrier under every placement is a line, parabola,
+            /// or hyperbola, which has no finite domain without a stated range.
+            #[must_use]
+            pub fn is_open(&self) -> bool {
+                matches!(
+                    self.unplaced(),
+                    Self::Line(_) | Self::Parabola(_) | Self::Hyperbola(_)
+                )
+            }
+        }
+    };
+}
+
+impl_open_carrier!(SolvedCurveGeometry);
+impl_open_carrier!(InlineCurve);
+
 impl InlineCurve {
+    /// The carrier under every placement of this one.
+    #[must_use]
+    pub fn unplaced(&self) -> &Self {
+        let mut current = self;
+        while let Self::Transformed { basis, .. } = current {
+            current = basis;
+        }
+        current
+    }
+
     /// The inline form of a solved curve. A degenerate, composite or unknown
     /// curve has none.
     #[must_use]
@@ -985,24 +1025,6 @@ pub enum CompositeCurveTransition {
     ContSameGradientSameCurvature,
 }
 
-/// Derive a stable in-plane reference direction from an axis.
-///
-/// The least-aligned global basis axis is projected onto the plane normal to
-/// `axis`, then normalized. Degenerate axes fall back to global x.
-pub fn derive_reference_direction(axis: Vector3) -> Vector3 {
-    let norm = axis.norm();
-    let axis = if norm.is_finite() && norm != 0.0 {
-        Vector3::new(axis.x / norm, axis.y / norm, axis.z / norm)
-    } else if let Some(unit) =
-        crate::units::FiniteVector3::new(axis).and_then(crate::units::FiniteVector3::unit_nonzero)
-    {
-        unit
-    } else {
-        return Vector3::new(1.0, 0.0, 0.0);
-    };
-    crate::units::reference::shared(axis)
-}
-
 /// A 3D curve carrier.
 #[derive(
     Debug,
@@ -1031,7 +1053,7 @@ pub struct Curve {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_carrier_parameter_range"
     )]
-    pub parameter_range: Option<crate::topology::IncreasingParameterInterval>,
+    pub parameter_range: Option<crate::scalar::IncreasingParameterInterval>,
     /// Native source-object identity and effective display metadata.
     #[serde(
         default,
@@ -1077,8 +1099,8 @@ impl RecordBounds {
     /// of an admitted interval is finite, so nothing is checked.
     #[must_use]
     pub const fn from_corners(
-        u: crate::topology::IncreasingParameterInterval,
-        v: crate::topology::IncreasingParameterInterval,
+        u: crate::scalar::IncreasingParameterInterval,
+        v: crate::scalar::IncreasingParameterInterval,
     ) -> Self {
         Self([
             Some(u.lower()),
@@ -1098,6 +1120,11 @@ impl RecordBounds {
             Some(third.get()),
             Some(fourth.get()),
         ])
+    }
+
+    #[must_use]
+    pub(crate) fn finite_values(self) -> [Option<FiniteReal>; 4] {
+        self.0.map(|value| value.and_then(FiniteReal::new))
     }
 
     /// Return the admitted quartet. Every present position is finite.
@@ -1427,7 +1454,7 @@ mod tests;
 
 cadmpeg_core::named_optional_field!(
     deserialize_carrier_parameter_range,
-    crate::topology::IncreasingParameterInterval,
+    crate::scalar::IncreasingParameterInterval,
     "parameter_range"
 );
 cadmpeg_core::named_optional_field!(deserialize_tertiary, bool, "tertiary");
@@ -1471,6 +1498,3 @@ cadmpeg_core::named_optional_field!(
     "record_bounds"
 );
 cadmpeg_core::named_optional_field!(deserialize_self_intersect, bool, "self_intersect");
-
-/// Boundary-based spindle torus sheet selection.
-pub mod torus_sheet;

@@ -430,7 +430,8 @@ fn decode_uses_partner_fin_vertex_for_edge_endpoint() {
         edge.ends.as_ref().unwrap().end
     );
     assert_eq!(
-        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        edge.param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.25, 0.75])
     );
     assert_eq!(result.ir().geometry.coedges.len(), 2);
@@ -443,7 +444,8 @@ fn decode_resolves_forward_trimmed_curve_chain() {
     let edge = result.ir().geometry.edges.first().expect("edge");
     assert_eq!(edge.curve(), Some(&result.ir().geometry.curves[0].id));
     assert_eq!(
-        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        edge.param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.25, 0.75])
     );
     assert_valid_ir(result.ir());

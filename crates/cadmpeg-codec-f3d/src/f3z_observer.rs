@@ -6,6 +6,7 @@
 //! including a repeated decode of the same member, calls
 //! [`F3zMemberObserver::member_started`] before and
 //! [`F3zMemberObserver::member_finished`] after it. Classification emits one duration event per member.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -79,18 +80,30 @@ pub fn observe_f3z_members<R>(observer: Rc<dyn F3zMemberObserver>, work: impl Fn
     work()
 }
 
+fn bracket<T>(
+    start: impl FnOnce(&dyn F3zMemberObserver),
+    finish: impl FnOnce(&dyn F3zMemberObserver, Result<(), &CodecError>),
+    work: impl FnOnce() -> Result<T, CodecError>,
+) -> Result<T, CodecError> {
+    let observer = OBSERVER.with(|slot| slot.borrow().clone());
+    let Some(observer) = observer else {
+        return work();
+    };
+    start(observer.as_ref());
+    let result = work();
+    finish(observer.as_ref(), result.as_ref().map(|_| ()));
+    result
+}
+
 pub(super) fn observed<T>(
     path: &str,
     decode: impl FnOnce() -> Result<T, CodecError>,
 ) -> Result<T, CodecError> {
-    let observer = OBSERVER.with(|slot| slot.borrow().clone());
-    let Some(observer) = observer else {
-        return decode();
-    };
-    observer.member_started(path);
-    let result = decode();
-    observer.member_finished(path, result.as_ref().map(|_| ()));
-    result
+    bracket(
+        |observer| observer.member_started(path),
+        |observer, outcome| observer.member_finished(path, outcome),
+        decode,
+    )
 }
 
 pub(super) fn installed() -> bool {
@@ -108,14 +121,11 @@ pub(crate) fn phase<T>(
     phase: F3zPhase,
     work: impl FnOnce() -> Result<T, CodecError>,
 ) -> Result<T, CodecError> {
-    let observer = OBSERVER.with(|slot| slot.borrow().clone());
-    let Some(observer) = observer else {
-        return work();
-    };
-    observer.phase_started(phase);
-    let result = work();
-    observer.phase_finished(phase, result.as_ref().map(|_| ()));
-    result
+    bracket(
+        |observer| observer.phase_started(phase),
+        |observer, outcome| observer.phase_finished(phase, outcome),
+        work,
+    )
 }
 
 #[cfg(test)]
@@ -131,7 +141,9 @@ pub(super) struct ClassifyTiming {
 pub(super) fn timed<T>(duration: &mut Duration, work: impl FnOnce() -> T) -> T {
     let start = Instant::now();
     let result = work();
-    *duration += start.elapsed();
+    if let Some(total) = duration.checked_add(start.elapsed()) {
+        *duration = total;
+    }
     result
 }
 

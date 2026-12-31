@@ -21,7 +21,10 @@ use crate::F3dCodec;
 
 mod arithmetic;
 mod body_ownership;
+mod chamfer_sets;
+mod class_383_operand_paths;
 mod combine_forms;
+mod combine_tool_entities;
 mod compaction;
 mod component_occurrences;
 mod configurations;
@@ -36,11 +39,13 @@ mod extrude_profile_places;
 mod extrude_prologue_offsets;
 mod face_operand;
 mod full_round;
+mod guide_surface_sweep;
 mod history_transitions;
 mod inline_meshes;
 mod operand_group_carrier;
 mod repro_fragments;
 mod subentity_tags;
+mod timeline;
 mod xref;
 
 #[track_caller]

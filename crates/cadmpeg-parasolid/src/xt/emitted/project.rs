@@ -7,6 +7,7 @@
 //! sub-stages grow the chain here; the host keeps its policy, context, and
 //! accounting.
 
+use cadmpeg_ir::eval::decode;
 use std::borrow::Cow;
 use std::collections::HashMap;
 type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
@@ -25,29 +26,29 @@ use cadmpeg_ir::ids::{
     CoedgeId, CurveId, EdgeId, FaceId, Identity, IdentityKey, IdentityKeyTail, LoopId, PointId,
     SurfaceId, VertexId,
 };
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::topology::{
     Body, Coedge as IrCoedge, Edge, Face, FaceLoops, Loop, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::topology::{Loop as IrLoop, LoopBoundary as IrLoopBoundary, PcurveUse};
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::Exactness;
 
 use crate::xt::carrier::geometry_work::projections::Projections;
 use crate::xt::emitted::carrier::{chart_between, LINEAR_RESOLUTION_MM};
-use crate::xt::emitted::evaluate;
+use crate::xt::emitted::evaluate::{self, finite};
 use crate::xt::emitted::lane_refusal::LaneRefusals;
 use crate::xt::emitted::polar_fit::{fitted_polar_pcurve, polar_fit_departure};
 use crate::xt::emitted::replay_solves::{ReplaySolves, SurfaceDigestScope};
 use crate::xt::identity::{XtIdentityKind, XtScopeRole};
 use crate::xt::policy::{EmittedProjectionHost, IdentityCandidate, XtKeySources, XtProjectionSite};
 use cadmpeg_ir::eval::edge_range::{conic_angle_within, forward_arc, is_full_turn};
-use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::geometry::nurbs::homogeneous::RANGE_ROUNDING;
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::pcurve::{image::CurveImage, PcurveGeometry};
 use cadmpeg_ir::geometry::revolved::RevolvedForm;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 /// The staging a shared projection writes through while it resolves host steps.
 pub struct ProjectedSink<'a> {
@@ -353,7 +354,7 @@ pub(crate) fn nurbs_parameter_at_point(
         key.nurbs_curve(nurbs)?;
         Some(key)
     };
-    super::inverse_cache::curve(key, || {
+    super::inverse_cache::reuse_slot(key, || {
         nurbs_parameter_at_point_with(ctx, nurbs, target, true)
     })
 }
@@ -414,7 +415,7 @@ fn nurbs_minima_near(
     prune: bool,
 ) -> Result<Option<MinimaNear>, cadmpeg_core::CodecError> {
     let Some(domain) = nurbs_curve_parameter_domain(nurbs)
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
     else {
         return Ok(None);
     };
@@ -424,7 +425,7 @@ fn nurbs_minima_near(
         INVERSE_ABSOLUTE_TOLERANCE_MM,
         |parameter| {
             Ok(
-                evaluate::nurbs_curve_point(ctx, nurbs, parameter)?.map(|point| {
+                finite(decode::nurbs_curve_point_at(ctx, nurbs, parameter))?.map(|point| {
                     (point.x - target.x).powi(2)
                         + (point.y - target.y).powi(2)
                         + (point.z - target.z).powi(2)
@@ -527,6 +528,17 @@ pub trait EdgeAdmission {
     ///
     /// Propagates the host's resource refusal.
     fn admit_entity(&mut self) -> Result<(), CodecError>;
+}
+
+/// [`EdgeAdmission`] that charges one entity to a [`DecodeContext`] under a
+/// host-supplied operation label.
+pub struct ContextEdgeAdmission<'a, 'ctx>(pub &'a DecodeContext<'ctx>, pub &'static str);
+
+impl EdgeAdmission for ContextEdgeAdmission<'_, '_> {
+    fn admit_entity(&mut self) -> Result<(), CodecError> {
+        self.0.charge_entities(1, self.1)?;
+        Ok(())
+    }
 }
 
 /// The B-rep arenas that one derived pass reads.
@@ -684,7 +696,7 @@ fn derived_pcurve(
 }
 
 // resource-cap: MAX_DERIVED_PCURVE_WORKERS = N
-const MAX_DERIVED_PCURVE_WORKERS: usize = 12;
+const MAX_DERIVED_PCURVE_WORKERS: usize = 16;
 
 const PARALLEL_CYLINDRICAL_MIN_CANDIDATES: usize = 32;
 
@@ -692,20 +704,22 @@ const PARALLEL_SPHERICAL_MIN_CANDIDATES: usize = 16;
 
 const PARALLEL_NURBS_MIN_CANDIDATES: usize = 4;
 
-fn ordered_derive<I: Sync, T: Send>(
-    ctx: &DecodeContext<'_>,
-    solves: Option<&ReplaySolves>,
-    inputs: &[I],
-    evaluate: impl Fn(&DecodeContext<'_>, &I) -> Result<T, CodecError> + Sync,
-) -> Result<Vec<T>, CodecError> {
-    ordered_on_workers(ctx, solves, MAX_DERIVED_PCURVE_WORKERS, inputs, evaluate)
-}
-
 fn ordered_on_workers<I: Sync, T: Send>(
     ctx: &DecodeContext<'_>,
     solves: Option<&ReplaySolves>,
     max_workers: usize,
     inputs: &[I],
+    evaluate: impl Fn(&DecodeContext<'_>, &I) -> Result<T, CodecError> + Sync,
+) -> Result<Vec<T>, CodecError> {
+    ordered_on_workers_with_serial_warm(ctx, solves, max_workers, inputs, |_, _| {}, evaluate)
+}
+
+fn ordered_on_workers_with_serial_warm<I: Sync, T: Send>(
+    ctx: &DecodeContext<'_>,
+    solves: Option<&ReplaySolves>,
+    max_workers: usize,
+    inputs: &[I],
+    warm_serial: impl FnOnce(&DecodeContext<'_>, &[I]),
     evaluate: impl Fn(&DecodeContext<'_>, &I) -> Result<T, CodecError> + Sync,
 ) -> Result<Vec<T>, CodecError> {
     let workers = cadmpeg_core::parallelism()
@@ -715,7 +729,10 @@ fn ordered_on_workers<I: Sync, T: Send>(
         .filter(|_| workers > 1)
         .map(|shared| shared.fit_workers(workers));
     let workers = permit.as_ref().map_or(workers, WorkerLease::count);
-    let schedule = if inputs.len() >= 8 {
+    if permit.as_ref().is_some_and(|lease| lease.count() == 0) {
+        warm_serial(ctx, inputs);
+    }
+    let schedule = if inputs.len() >= 2 {
         Schedule::at_once(workers)
     } else {
         Schedule {
@@ -769,7 +786,9 @@ pub(crate) fn phase_full_turn_edge_ranges(
         if edge.start() != edge.end() {
             continue;
         }
-        let stated = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
+        let stated = edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get);
         if stated.is_some_and(|[start, end]| !is_full_turn(end - start)) {
             continue;
         }
@@ -974,7 +993,7 @@ pub(crate) fn derive_cylindrical_pcurves_with_lookup(
                     let radial_control_points: Vec<_> = polar
                         .radial_control_points()
                         .into_iter()
-                        .map(cadmpeg_ir::units::FinitePoint2::get)
+                        .map(cadmpeg_ir::scalar::FinitePoint2::get)
                         .collect();
                     if !quadratic_nurbs_has_constant_radius(
                         &radial_control_points,
@@ -1052,7 +1071,13 @@ pub(crate) fn derive_cylindrical_pcurves_with_lookup(
     }
     let outcomes =
         if candidates.len() >= PARALLEL_CYLINDRICAL_MIN_CANDIDATES || nurbs_without_range >= 4 {
-            ordered_derive(ctx, solves, &candidates, evaluate_candidate)?
+            ordered_on_workers(
+                ctx,
+                solves,
+                MAX_DERIVED_PCURVE_WORKERS,
+                &candidates,
+                evaluate_candidate,
+            )?
         } else {
             candidates
                 .iter()
@@ -1077,7 +1102,7 @@ pub(crate) fn derive_cylindrical_pcurves_with_lookup(
             }
             CylindricalOutcome::Skip => continue,
         };
-        let parameter_range = match parameter_range.map(cadmpeg_ir::units::FiniteVector::new) {
+        let parameter_range = match parameter_range.map(cadmpeg_ir::scalar::FiniteVector::new) {
             Some(None) => continue,
             Some(Some(range)) => Some(range),
             None => None,
@@ -1406,7 +1431,8 @@ pub(crate) fn derive_spherical_pcurves_with_lookup(
         };
         let vertex_angles = angle(edge.start()).zip(angle(edge.end()));
         let interval = meridian_interval(
-            edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+            edge.param_range()
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             vertex_angles.map(|(start, end)| [start, end]),
             edge.start().is_some() && edge.start() == edge.end(),
         );
@@ -1434,7 +1460,13 @@ pub(crate) fn derive_spherical_pcurves_with_lookup(
         }
     }
     let evaluated = if candidates.len() >= PARALLEL_SPHERICAL_MIN_CANDIDATES {
-        ordered_derive(ctx, solves, &candidates, evaluate_candidate)?
+        ordered_on_workers(
+            ctx,
+            solves,
+            MAX_DERIVED_PCURVE_WORKERS,
+            &candidates,
+            evaluate_candidate,
+        )?
     } else {
         candidates
             .iter()
@@ -1480,7 +1512,7 @@ pub(crate) fn stage_derived_pcurve_arenas(
     host: &mut dyn EdgeAdmission,
     coedge: usize,
     pcurve: Pcurve,
-    parameter_range: Option<cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange>,
+    parameter_range: Option<cadmpeg_ir::scalar::DirectedParameterRange>,
 ) -> Result<DerivedPcurveUse, CodecError> {
     annotations.exactness(&pcurve.id, Exactness::Derived);
     host.admit_entity()?;
@@ -1741,7 +1773,13 @@ pub(crate) fn derive_nurbs_isoparametric_pcurves_with_lookup(
         });
     }
     let outcomes = if candidates.len() >= PARALLEL_NURBS_MIN_CANDIDATES {
-        ordered_derive(ctx, solves, &candidates, evaluate_candidate)?
+        ordered_on_workers(
+            ctx,
+            solves,
+            MAX_DERIVED_PCURVE_WORKERS,
+            &candidates,
+            evaluate_candidate,
+        )?
     } else {
         candidates
             .iter()
@@ -1788,7 +1826,7 @@ pub(crate) fn derive_nurbs_isoparametric_pcurves_with_lookup(
             isoparametric_key_prefix
         };
         let key = format!("{prefix}{key}");
-        let parameter_range = match parameter_range.map(cadmpeg_ir::units::FiniteVector::new) {
+        let parameter_range = match parameter_range.map(cadmpeg_ir::scalar::FiniteVector::new) {
             Some(None) => continue,
             Some(Some(range)) => Some(range),
             None => None,
@@ -1822,6 +1860,7 @@ pub(crate) fn derive_nurbs_isoparametric_pcurves_with_lookup(
 pub(crate) mod nurbs;
 mod sampled_minima;
 pub mod seams;
+mod section_order;
 pub mod site;
 
 #[cfg(test)]

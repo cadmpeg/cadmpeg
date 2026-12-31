@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The bodies that a paste object takes out of their component.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{u64_from_index, View};
 
@@ -48,7 +49,7 @@ pub(super) fn read(
 fn moved_body(bytes: &[u8], view: &mut View<'_>) -> Option<DesignMovedBody> {
     zeros(view, 4)?;
     locator(bytes, view)?;
-    let offset = u64_from_index(view.position() + 1);
+    let offset = u64_from_index(view.position().checked_add(1)?);
     let source = Located {
         value: local_reference(bytes, view)?,
         offset,
@@ -103,10 +104,14 @@ pub(super) fn read_groups(
         if removed != group.source.value {
             return None;
         }
-        bodies.push(match group.placement {
+        bodies.push(match &group.placement {
             Placement::Kept => DesignMovedBody::placed(group.source, None),
-            Placement::Between { object, equal } if equal && object == u64::from(owner.record) => {
-                DesignMovedBody::placed(group.source, None)
+            Placement::Between { object, placements } if *object == u64::from(owner.record) => {
+                if placements.target.value.agrees_with(placements.source.value) {
+                    DesignMovedBody::placed(group.source, None)
+                } else {
+                    DesignMovedBody::between(group.source, **placements)
+                }
             }
             Placement::Between { .. } | Placement::Unread => {
                 DesignMovedBody::unplaced(group.source)

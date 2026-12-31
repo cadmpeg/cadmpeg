@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Versioned placement operands and their complete source encodings.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
 
-use crate::bytes::take_reference;
-use crate::records::identity::Located;
+use crate::records::identity::{EncodedDesignReference, Located};
 use crate::records::references::DesignClassTag;
 use crate::records::sketch_placement::SketchPlacementMatrix;
 
@@ -36,69 +36,7 @@ pub fn valid_align_up_direction(value: &[FiniteReal; 3]) -> bool {
             <= ALIGN_UP_SQUARED_NORM_TOLERANCE
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "PlacementReferenceWire", into = "PlacementReferenceWire")]
-pub struct PlacementReference {
-    pub offset: u64,
-    encoding: NativeBytes<Vec<u8>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PlacementReferenceWire {
-    offset: u64,
-    encoding: NativeBytes<Vec<u8>>,
-}
-
-impl PlacementReference {
-    pub fn null() -> Self {
-        Self {
-            offset: 0,
-            encoding: vec![0].into(),
-        }
-    }
-
-    pub fn new(offset: u64, encoding: Vec<u8>) -> Result<Self, String> {
-        let mut cursor = 0;
-        if take_reference(&encoding, &mut cursor).is_none() || cursor != encoding.len() {
-            return Err("placement reference requires one complete Design reference".into());
-        }
-        Ok(Self {
-            offset,
-            encoding: encoding.into(),
-        })
-    }
-
-    pub fn is_null(&self) -> bool {
-        self.encoding.as_slice() == [0]
-    }
-
-    pub fn local_target(&self) -> Option<u64> {
-        take_reference(&self.encoding, &mut 0)?
-            .local()
-            .map(|value| value.0)
-    }
-
-    fn end(&self) -> Option<u64> {
-        self.offset.checked_add(u64_from_index(self.encoding.len()))
-    }
-}
-
-impl TryFrom<PlacementReferenceWire> for PlacementReference {
-    type Error = String;
-    fn try_from(value: PlacementReferenceWire) -> Result<Self, String> {
-        Self::new(value.offset, value.encoding.into_inner())
-    }
-}
-
-impl From<PlacementReference> for PlacementReferenceWire {
-    fn from(value: PlacementReference) -> Self {
-        Self {
-            offset: value.offset,
-            encoding: value.encoding,
-        }
-    }
-}
+pub type PlacementReference = EncodedDesignReference;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -141,6 +79,16 @@ pub struct PlacementFields<Ref = PlacementReference, List = PlacementReferenceLi
     pub ref_type: Located<u32>,
     pub resize_type: Option<Located<u8>>,
     pub values: List,
+}
+
+impl PlacementFields {
+    /// Whether the edge-reference list holds a reference. A placement before type
+    /// version `5` stores no such list.
+    pub fn names_edges(&self) -> bool {
+        self.edge_references
+            .as_ref()
+            .is_some_and(|edges| edges.count.value != 0)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

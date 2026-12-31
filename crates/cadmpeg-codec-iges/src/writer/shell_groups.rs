@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::ShellId;
 use cadmpeg_ir::topology::{Body, BodyKind, Face, FaceBoundary, Shell};
 

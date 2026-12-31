@@ -12,7 +12,6 @@ use cadmpeg_ir::geometry::analytic::{
 use cadmpeg_ir::geometry::pcurve::{
     CirclePcurve, LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata,
 };
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
@@ -21,11 +20,12 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
@@ -176,6 +176,8 @@ impl IrBuilder {
     }
 }
 
+/// The NURBS form of `ir` as read back, after a check that the exact form is
+/// valid and has the same measures.
 fn round_trip_and_check(ir: &CadIr) -> CadIr {
     let plan = UsdCodec
         .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("usda-1.0")))
@@ -200,9 +202,19 @@ fn round_trip_and_check(ir: &CadIr) -> CadIr {
         .unwrap()
         .ir()
         .clone();
-    let check = cadmpeg_check::validate::validate_neutral(&read).expect("validate read-back");
-    assert!(check.is_ok(), "findings: {:#?}", check.findings);
-    read
+    let nurbs = crate::test_support::nurbs_round_trip(ir);
+    for form in [&read, &nurbs] {
+        let check = cadmpeg_check::validate::validate_neutral(form).expect("validate read-back");
+        assert!(check.is_ok(), "findings: {:#?}", check.findings);
+    }
+    let (exact, volume) = measure_area_volume(&read);
+    let (area, nurbs_volume) = measure_area_volume(&nurbs);
+    assert_close(exact, area, "area of the exact form");
+    assert_eq!(volume.is_some(), nurbs_volume.is_some());
+    if let Some((volume, nurbs_volume)) = volume.zip(nurbs_volume) {
+        assert_close(volume, nurbs_volume, "volume of the exact form");
+    }
+    nurbs
 }
 
 fn measure_area_volume(ir: &CadIr) -> (f64, Option<f64>) {
@@ -390,7 +402,7 @@ fn seamed_solid(label: &str, side: SolvedSurfaceGeometry, [r0, r1]: [f64; 2], h:
         "seam",
         SolvedCurveGeometry::Line(LineCurve::new(
             FinitePoint3::new(Point3::new(r0, 0.0, 0.0)).unwrap(),
-            cadmpeg_ir::units::UnitVector3::normalized(slant).unwrap(),
+            cadmpeg_ir::scalar::UnitVector3::normalized(slant).unwrap(),
         )),
         [0.0, slant.norm()],
         "bot",
@@ -513,7 +525,7 @@ fn a_body_whose_pcurve_turns_too_often_keeps_its_faces() {
     ] {
         assert_eq!(named(code), count, "{code}: {:?}", report.losses);
     }
-    assert!(text.contains("def BrepArray"), "{text}");
+    assert!(text.contains("def PrelimBrep"), "{text}");
 }
 
 #[test]
@@ -775,7 +787,7 @@ fn partial_turn_cylinder_keeps_margin_and_measures() {
         "right",
         SolvedCurveGeometry::Line(LineCurve::new(
             FinitePoint3::new(Point3::new(-r, 0.0, 0.0)).unwrap(),
-            cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+            cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
         )),
         [0.0, h],
         "p1",
@@ -800,7 +812,7 @@ fn partial_turn_cylinder_keeps_margin_and_measures() {
         "left",
         SolvedCurveGeometry::Line(LineCurve::new(
             FinitePoint3::new(Point3::new(r, 0.0, 0.0)).unwrap(),
-            cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+            cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
         )),
         [0.0, h],
         "p0",

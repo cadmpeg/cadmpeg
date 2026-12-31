@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve extrude profile selections against sketch regions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design::extrusions::Extrusion;
 use crate::design::feature_project::sweep_loft::spatial_sketch_entity_endpoints;
 use crate::design::profiles::PathCurves;
 use crate::design::revolutions::Revolution;
+use crate::design::scope_histories::ScopeHistories;
+use crate::design::scope_members::Operands;
 use crate::design::sketch_curves::{CurveName, SketchCurveIndex};
 use crate::design::sketches::{SketchEntity, SketchGeometry, SpatialSketchGeometry};
 use cadmpeg_core::container::ContainerRole;
@@ -12,8 +16,8 @@ use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfile
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
-use cadmpeg_ir::math::planar::segment::point_chord_distance;
-use cadmpeg_ir::math::planar::{encloses, merged_bounds, point_in_box, same_circle};
+use cadmpeg_ir::numeric::planar::segment::point_chord_distance;
+use cadmpeg_ir::numeric::planar::{encloses, merged_bounds, point_in_box, same_circle};
 
 use crate::container::ContainerScan;
 use crate::design::decode::operands::sketch_profiles::{
@@ -34,9 +38,10 @@ use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::states::{histories_of_scope, unique_history_state};
 use cadmpeg_f3d_native::ids::native_stream;
+
+use crate::design::decode::operands::face_sources::OperandHeaderIndex;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::{
-    decal::DesignRecordHeader,
     entity_header::DesignEntityHeader,
     feature::scope::DesignParameterScope,
     sketch_geometry::SketchCurveIdentity,
@@ -56,8 +61,9 @@ use cadmpeg_f3d_native::records::{
 };
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cap_regions::material::ChangedRegions;
 use picked_loops::{
-    loops_of_curves, loops_using, member_run, only_loop, picked_curve, ProfileLoop,
+    loops_of_curves, loops_using, member_run, only_loop, picked_curve, sole_loop, ProfileLoop,
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -139,10 +145,12 @@ struct ExtrudeFastIndex<'a> {
     face_points: FacePointsCache,
 }
 
+use std::hash::BuildHasherDefault;
+
 impl<'a> ExtrudeFastIndex<'a> {
-    fn build(inputs: &ExtrudeBindInputs<'a>) -> Self {
+    fn build(inputs: &ExtrudeBindInputs<'a>) -> Result<Self, CodecError> {
         let mut groups_by_scope: FastMap<(&'a str, u32), Vec<&'a DesignExtrudeSelectionGroup>> =
-            FastMap::default();
+            FastMap::with_capacity_and_hasher(inputs.groups.len(), BuildHasherDefault::default());
         for group in inputs.groups {
             if let Some(stream) = native_stream(&group.id) {
                 groups_by_scope
@@ -157,7 +165,10 @@ impl<'a> ExtrudeFastIndex<'a> {
         let mut entity_groups_by_key: FastMap<
             (&'a str, u32, &'a str),
             Option<&'a DesignConstructionOperandGroup>,
-        > = FastMap::default();
+        > = FastMap::with_capacity_and_hasher(
+            inputs.curve_resolution.groups.len(),
+            BuildHasherDefault::default(),
+        );
         for group in inputs.curve_resolution.groups {
             if let Some(stream) = native_stream(&group.id) {
                 cadmpeg_core::decode::insert_unique(
@@ -168,7 +179,7 @@ impl<'a> ExtrudeFastIndex<'a> {
             }
         }
         let mut sketches_by_id: FastMap<&'a str, &'a crate::design::sketches::Sketch> =
-            FastMap::default();
+            FastMap::with_capacity_and_hasher(inputs.sketches.len(), BuildHasherDefault::default());
         for sketch in inputs.sketches {
             sketches_by_id.entry(sketch.id.as_str()).or_insert(sketch);
         }
@@ -178,27 +189,36 @@ impl<'a> ExtrudeFastIndex<'a> {
                 &'a cadmpeg_ir::design::ids::SketchEntityId,
             ),
             Option<&'a crate::design::sketches::SketchEntity>,
-        > = FastMap::default();
-        let mut entities_count_by_sketch: FastMap<&'a str, usize> = FastMap::default();
+        > = FastMap::with_capacity_and_hasher(
+            inputs.curve_resolution.paths.sketch_entities.len(),
+            BuildHasherDefault::default(),
+        );
+        let mut entities_count_by_sketch: FastMap<&'a str, usize> =
+            FastMap::with_capacity_and_hasher(inputs.sketches.len(), BuildHasherDefault::default());
         for entity in inputs.curve_resolution.paths.sketch_entities {
             cadmpeg_core::decode::insert_unique(
                 &mut entities_by_sketch_id,
                 (&entity.sketch, entity.id()),
                 entity,
             );
-            *entities_count_by_sketch
+            let count = entities_count_by_sketch
                 .entry(entity.sketch.as_str())
-                .or_default() += 1;
+                .or_default();
+            *count = count
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("sketch entity count overflows usize"))?;
         }
-        Self {
+        Ok(Self {
             groups_by_scope,
             entity_groups_by_key,
             sketches_by_id,
-            curves: SketchCurveIndex::new(inputs.curve_resolution.paths.curve_identities),
+            curves: SketchCurveIndex::with_owners_for_slice(
+                inputs.curve_resolution.paths.curve_identities,
+            ),
             entities_by_sketch_id,
             entities_count_by_sketch,
             face_points: FacePointsCache::default(),
-        }
+        })
     }
 
     fn sketch_weight(&self, extrusion: &Extrusion<'_>) -> usize {
@@ -222,8 +242,10 @@ impl<'a> ExtrudeFastIndex<'a> {
 }
 
 pub(crate) mod absent_curves;
-mod cap_regions;
+pub(crate) mod cap_regions;
 mod compact_members;
+mod crossing_loops;
+pub(crate) mod ellipse_rings;
 pub(crate) mod face_profile_sets;
 mod group_union;
 mod in_plane_regions;
@@ -233,12 +255,17 @@ mod own_rings;
 mod picked_loops;
 mod region_members;
 mod region_outline;
+mod ring_names;
+pub(crate) mod separate_operands;
 mod spatial_regions;
 mod stored_loop_cap;
 mod stored_rings;
+mod sweep_curves;
+mod sweep_spatial;
 mod text_picks;
 mod transition_check;
-use transition_check::Checked;
+mod turned_profile;
+use transition_check::{Checked, ShownBy};
 
 #[derive(Clone, Copy)]
 pub(crate) struct ExtrudeProfileResolution<'a> {
@@ -246,7 +273,7 @@ pub(crate) struct ExtrudeProfileResolution<'a> {
     pub(crate) spatial_sketches: &'a [crate::design::sketches::SpatialSketch],
     pub(crate) spatial_entities: &'a [crate::design::sketches::SpatialSketchEntity],
     pub(crate) histories: &'a [cadmpeg_f3d_native::history_records::AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) linear_tolerance: f64,
     pub(crate) angular_tolerance: f64,
     pub(crate) profile_work: &'a ProfileGeometryWork,
@@ -288,7 +315,7 @@ pub(crate) struct SketchCurveSelectionResolution<'a> {
 
 #[derive(Clone, Copy)]
 pub(crate) struct EntitySelectionPathResolution<'a> {
-    pub(crate) operands: &'a [DesignEntitySelectionOperand],
+    pub(crate) operands: &'a Operands<'a, DesignEntitySelectionOperand>,
     pub(crate) profile_curves: &'a [cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection],
     pub(crate) placements: &'a [DesignSketchPlacement],
     pub(crate) curve_identities: &'a [SketchCurveIdentity],
@@ -302,8 +329,12 @@ pub(crate) fn bind_extrude_profile_selections(
     extrusions: &mut [Extrusion<'_>],
     inputs: &ExtrudeBindInputs<'_>,
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    if extrusions.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut losses = Vec::new();
-    let fast = ExtrudeFastIndex::build(inputs);
+    let fast = ExtrudeFastIndex::build(inputs)?;
+    let _active_curves = fast.curves.install_active();
     inputs.resolution.profile_work.sharing_arrangements(
         inputs.sketches,
         inputs.resolution.entities,
@@ -355,8 +386,8 @@ pub(crate) fn bind_extrude_profile_selections(
                     .iter()
                     .map(|extrusion| {
                         let h = scope_histories
-                            .get(&extrusion.scope.id)
-                            .and_then(|id| history_indices.get(id.as_str()).copied());
+                            .of(&extrusion.scope.id)
+                            .and_then(|id| history_indices.get(id).copied());
                         let r = match (h, extrusion.scope.history_state_id()) {
                             (Some(h_idx), Some(state_id)) => {
                                 history_ranks[h_idx].get(&state_id).copied()
@@ -369,20 +400,23 @@ pub(crate) fn bind_extrude_profile_selections(
             } else {
                 Vec::new()
             };
-            let mut done = 0;
-            let mut ahead: usize = 2;
+            let mut done = 0_usize;
+            let mut ahead: usize = 2_usize;
             let mut limit: Option<usize> = None;
             while done < extrusions.len() {
                 let start = done;
                 let base_workers = cadmpeg_core::parallelism();
-                let workers = base_workers.min(extrusions.len() - done);
+                let remaining = extrusions.len().checked_sub(done).ok_or_else(|| {
+                    CodecError::malformed("extrusion cursor exceeds extrusion count")
+                })?;
+                let workers = base_workers.min(remaining);
                 if workers < 2 {
                     break;
                 }
                 let mut end = done;
                 if let Some(forks) = profile_work.forks(workers) {
                     end = ahead
-                        .min(8)
+                        .min(8_usize)
                         .checked_mul(workers)
                         .map(|window| limit.map_or(window, |limit| window.min(limit)))
                         .and_then(|window| done.checked_add(window))
@@ -400,6 +434,7 @@ pub(crate) fn bind_extrude_profile_selections(
                         (!is_heavy, h_rank_key, std::cmp::Reverse(weight), idx)
                     });
                     let results = ctx.fork_each(workers, &order, |ctx, &idx| {
+                        let _active_curves = fast.curves.install_active();
                         let local = forks.local();
                         let mut extrusion = extrusions[idx].clone();
                         let mut notes = Vec::new();
@@ -427,36 +462,49 @@ pub(crate) fn bind_extrude_profile_selections(
                             &mut notes,
                         )
                         .ok()?;
-                        Some((extrusion, notes, local.completed(&forks)?))
+                        Some(((extrusion, notes), local.completed(&forks)?))
                     });
                     let mut ordered_results: Vec<Option<_>> = (done..end).map(|_| None).collect();
                     for (&idx, result) in order.iter().zip(results) {
-                        ordered_results[idx - done] = Some(result);
+                        let offset = idx.checked_sub(done).ok_or_else(|| {
+                            CodecError::malformed("extrusion index precedes batch start")
+                        })?;
+                        let slot = ordered_results.get_mut(offset).ok_or_else(|| {
+                            CodecError::malformed("extrusion index exceeds batch window")
+                        })?;
+                        *slot = Some(result);
                     }
                     for slot in ordered_results {
-                        let Some(result) = slot else {
+                        let Some((extrusion, notes)) = profile_work.commit_fork(ctx, slot) else {
                             break;
                         };
-                        if !ctx.commit_fork(&result) {
-                            break;
-                        }
-                        let (extrusion, notes, work) = result.value;
-                        profile_work.merge(&work);
                         extrusions[done] = extrusion;
-                        done += 1;
+                        done = done.checked_add(1_usize).ok_or_else(|| {
+                            CodecError::malformed("extrusion cursor overflows usize")
+                        })?;
                         losses.extend(notes);
                     }
                 }
                 if done > start && done == end {
-                    ahead = (ahead * 2).min(extrusions.len());
-                    limit = limit.and_then(|limit| limit.checked_mul(2));
+                    ahead = ahead
+                        .checked_mul(2_usize)
+                        .map_or(extrusions.len(), |doubled| doubled.min(extrusions.len()));
+                    limit = limit.and_then(|limit| limit.checked_mul(2_usize));
                     continue;
                 }
                 if end > start {
-                    limit = Some((done - start + 1).max(2));
+                    let progressed = done
+                        .checked_sub(start)
+                        .and_then(|count| count.checked_add(1_usize))
+                        .ok_or_else(|| {
+                            CodecError::malformed("extrusion batch progress overflows usize")
+                        })?;
+                    limit = Some(progressed.max(2_usize));
                 }
-                ahead = 2;
-                let end = extrusions.len().min(done + 1);
+                ahead = 2_usize;
+                let end = done
+                    .checked_add(1_usize)
+                    .map_or(extrusions.len(), |next| extrusions.len().min(next));
                 for extrusion in &mut extrusions[done..end] {
                     bind_one_extrude_profile_selection_indexed(
                         extrusion,
@@ -478,7 +526,7 @@ pub(crate) fn bind_extrude_profile_selections(
             Ok::<(), CodecError>(())
         },
     )?;
-    in_plane_regions::bind(extrusions, inputs, &mut losses)?;
+    in_plane_regions::bind(extrusions, inputs, &fast.curves, &mut losses)?;
     Ok(losses)
 }
 
@@ -495,23 +543,33 @@ fn divide_loop_regions(
     sketches: &[crate::design::sketches::Sketch],
     resolution: &ExtrudeProfileResolution<'_>,
     fast: Option<&ExtrudeFastIndex<'_>>,
+    feature_id: &str,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<crate::design::profiles::PlanarProfileRef> {
+    use crate::design::geometry::loop_nesting::{atomic_loop_regions, LoopDivision};
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
     let ProfileRef::Planar(PlanarProfileRef::SketchRegions { sketch, regions }) = profile else {
         return None;
     };
-    let source = match fast {
-        Some(fast) => fast.sketches_by_id.get(sketch.as_str()).copied(),
-        None => sketches.iter().find(|source| source.id == *sketch),
-    };
-    let source = source?;
-    let atomic = crate::design::geometry::loop_nesting::atomic_loop_regions(
+    let source = sketch_by_id(sketches, fast, sketch.as_str())?;
+    let atomic = match atomic_loop_regions(
         source,
         resolution.entities,
         regions,
         resolution.linear_tolerance,
         resolution.profile_work,
-    )?;
+    ) {
+        LoopDivision::Divided(atomic) => atomic,
+        LoopDivision::Unchanged => return None,
+        LoopDivision::Refused => {
+            losses.push(
+                crate::loss::F3dLossCode::FeatureProfileRegionDivisionSkipped.note(format!(
+                    "Feature {feature_id} keeps its whole-loop region undivided because a loop meets itself or an unlooped sketch curve enters its interior."
+                )),
+            );
+            return None;
+        }
+    };
     let atomic = atomic.try_into().ok()?;
     let regions = std::mem::replace(regions, atomic);
     Some(PlanarProfileRef::SketchRegions {
@@ -526,16 +584,20 @@ fn own_ring_profile(
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: &ExtrudeProfileResolution<'_>,
     coincident: own_rings::Coincident,
+    curves: &SketchCurveIndex<'_>,
 ) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
     let work = resolution.profile_work.with_isolated_flags();
-    let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let histories = histories_of_scope(
+        resolution.scope_histories.of(&scope.id),
+        resolution.histories,
+    );
     let scoped = ExtrudeProfileResolution {
         profile_work: &work,
         ..*resolution
     }
     .scoped(histories);
     let own = if outlines {
-        absent_curves::from_outlines(scope, selection, scoped, coincident)?
+        absent_curves::from_outlines(scope, selection, scoped, coincident, curves)?
     } else {
         own_rings::of_extrude(scope, selection, scoped, coincident)?
     };
@@ -553,7 +615,7 @@ fn own_ring_profile(
 
 /// The regions over which a stored step changes material.
 struct ChangedMaterial {
-    profile: crate::design::profiles::PlanarProfileRef,
+    shown: ChangedRegions,
     contradicts_rings: bool,
 }
 
@@ -566,8 +628,12 @@ fn changed_material_profile(
     travel: &crate::design::extrude_travel::ExtrudeTravel,
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: &ExtrudeProfileResolution<'_>,
+    curves: &SketchCurveIndex<'_>,
 ) -> Result<Option<ChangedMaterial>, CodecError> {
-    let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let histories = histories_of_scope(
+        resolution.scope_histories.of(&scope.id),
+        resolution.histories,
+    );
     let states = scope.history_state_id().zip(
         cadmpeg_f3d_native::history_records::states::effective_scope_previous_history_state_id(
             scope, histories,
@@ -577,26 +643,64 @@ fn changed_material_profile(
         return Ok(None);
     };
     let scoped = resolution.scoped(histories);
-    if let Some(shown) = cap_regions::material::changed_regions(sketch, scoped, states, travel)? {
+    let names = ring_names::RingNames::of_extrude(scope, sketch, selection, scoped, curves);
+    let shown =
+        cap_regions::material::changed_regions(sketch, scoped, states, travel, names.as_ref())?;
+    if let Some(mut shown) = shown {
         let operand = scope
             .extrude_profile()
             .filter(|operand| operand.planar_region_selection().is_some());
-        let checked =
-            transition_check::of_extrude(&shown, operand, scope, sketch, selection, scoped)?;
+        let shown_by = if shown.uses_names() {
+            ShownBy::Faces
+        } else {
+            ShownBy::Material
+        };
+        let checked = transition_check::of_extrude(
+            &shown.profile,
+            operand,
+            scope,
+            sketch,
+            (selection, shown_by),
+            scoped,
+        )?;
         let contradicts_rings = match checked {
             Checked::Agrees => false,
-            Checked::Assumed(assumed) if assumed == shown => false,
-            Checked::Refused if travel.operation == DesignExtrudeOperation::NewBody => true,
-            Checked::Assumed(_) | Checked::Stored(_) | Checked::Refused | Checked::Unread => {
-                return Ok(None)
+            Checked::Assumed(assumed) if assumed == shown.profile => false,
+            Checked::Edited(assumed, edits) if assumed == shown.profile => {
+                shown.edits = edits;
+                false
             }
+            Checked::Refused
+                if travel.operation == DesignExtrudeOperation::NewBody && !shown.uses_names() =>
+            {
+                true
+            }
+            Checked::Assumed(_)
+            | Checked::Edited(..)
+            | Checked::Stored(_)
+            | Checked::Refused
+            | Checked::Unread => return Ok(None),
         };
+        if shown.is_claimed && !shown.edits.left {
+            return Ok(None);
+        }
         return Ok(Some(ChangedMaterial {
-            profile: shown,
+            shown,
             contradicts_rings,
         }));
     }
     Ok(None)
+}
+
+/// What the loss of a profile that the changed material shows says about its
+/// stored rings.
+fn outline_edits_text(edits: transition_check::OutlineEdits) -> &'static str {
+    match (edits.rejoined, edits.left) {
+        (false, false) => "no stored ring contradicts them",
+        (true, false) => "the outline runs along curves that no stored ring names only between curves of one ring that no longer meet",
+        (false, true) => "each curve of a stored exterior ring that is off the outline is assumed to have left its ring in a later edit of the Sketch",
+        (true, true) => "the outline runs along curves that no stored ring names only between curves of one ring that no longer meet, and each curve of a stored exterior ring that is off the outline is assumed to have left its ring in a later edit of the Sketch",
+    }
 }
 
 /// The losses of a profile that is read from its stored rings with the
@@ -613,17 +717,17 @@ fn own_ring_losses(
     ) {
         losses.push(crate::loss::F3dLossCode::FeatureProfileLengthenedLineAssumed.note(
             format!("Feature {feature_id} takes its profile from its stored rings, of which a line has more pieces now than the rings count; each further piece is taken as a later extension of the line past a corner of its ring (DR-4294).{contradiction}")
-        ));
+        ).with_entity(feature_id.as_str()));
     }
     if coincident.lines_against_flags() {
         losses.push(crate::loss::F3dLossCode::FeatureProfileLineDirectionAssumed.note(
             format!("Feature {feature_id} takes its profile from its stored rings; the traversal flags of some lines run against the loops that the rings close and are not used (DR-124).{contradiction}")
-        ));
+        ).with_entity(feature_id.as_str()));
     }
     if coincident.changed_curves() {
         losses.push(crate::loss::F3dLossCode::FeatureProfileChangedCurveAssumed.note(
             format!("Feature {feature_id} takes its profile from its stored rings, of which some curves have another number of pieces now than the rings count; the profile is the only area that the rings close when each of these curves bounds it with pieces of today or not at all, and none of these curves divides it (DR-4294).{contradiction}")
-        ));
+        ).with_entity(feature_id.as_str()));
     }
     losses
 }
@@ -643,7 +747,7 @@ fn native_profile_reason(
     };
     match planar {
         PlanarProfileRef::SketchSelection { sketch, .. } => {
-            let held = sketches.iter().find(|held| held.id == *sketch)?;
+            let held = sketch_by_id(sketches, None, sketch.as_str())?;
             let operand = scope
                 .extrude_profile()
                 .filter(|operand| operand.planar_region_selection().is_some());
@@ -657,7 +761,7 @@ fn native_profile_reason(
             })
         }
         PlanarProfileRef::SketchProfiles { sketch, profiles } => {
-            let held = sketches.iter().find(|held| held.id == *sketch)?;
+            let held = sketch_by_id(sketches, None, sketch.as_str())?;
             (held.profiles.len() != 1 || profiles.as_ref() != [0]).then(|| {
                 format!(
                     "it names the profile loops {:?} of Sketch {sketch} by index with no exterior flags, so no loop is stated as a hole",
@@ -718,31 +822,82 @@ fn curve_group_reason(
     })
 }
 
+/// Whether a stored curve selection belongs to an operand group.
+pub(super) fn selection_in_group(
+    selection: &cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection,
+    group: &DesignConstructionOperandGroup,
+) -> bool {
+    native_stream(&selection.id) == native_stream(&group.id)
+        && selection.scope_record_index == group.scope_record_index
+        && selection.group_record_index == group.record_index
+}
+
+/// Whether all curve selections of a group name one Sketch.
+fn selections_name_one_sketch<'a>(
+    selections: &[&'a cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection],
+    require_valid_layout: bool,
+) -> Option<(u32, &'a str)> {
+    let first = selections.first()?;
+    let sketch_scope = first.sketch_scope_record_index;
+    let owner_text = first.owner_text.as_str();
+    selections
+        .iter()
+        .all(|selection| {
+            (!require_valid_layout || selection.valid_layout())
+                && selection.sketch_scope_record_index == sketch_scope
+                && selection.owner_text == owner_text
+        })
+        .then_some((sketch_scope, owner_text))
+}
+
+trait HasSketchId {
+    fn sketch_id(&self) -> &str;
+}
+
+impl HasSketchId for crate::design::sketches::Sketch {
+    fn sketch_id(&self) -> &str {
+        self.id.as_str()
+    }
+}
+
+impl HasSketchId for crate::design::sketches::SpatialSketch {
+    fn sketch_id(&self) -> &str {
+        self.id.as_str()
+    }
+}
+
+fn find_by_sketch_id<'a, T: HasSketchId>(items: &'a [T], id: &str) -> Option<&'a T> {
+    items.iter().find(|item| item.sketch_id() == id)
+}
+
+fn sketch_by_id<'a>(
+    sketches: &'a [crate::design::sketches::Sketch],
+    fast: Option<&ExtrudeFastIndex<'a>>,
+    id: &str,
+) -> Option<&'a crate::design::sketches::Sketch> {
+    match fast {
+        Some(fast) => fast.sketches_by_id.get(id).copied(),
+        None => find_by_sketch_id(sketches, id),
+    }
+}
+
 fn unjoined_group_reason(
     group: &DesignConstructionOperandGroup,
     stream: &str,
     resolution: &SketchCurveSelectionResolution<'_>,
 ) -> &'static str {
-    let selected = stored_rings::member_selections(group, resolution.paths.profile_curves)
-        .collect::<Option<Vec<_>>>();
+    let selected = stored_rings::member_selections(group, resolution.paths.profile_curves);
     let Some(selected) = selected else {
         return "a member of its profile group selects no Sketch curves, and the group is read only as a whole";
     };
-    let Some(first) = selected.first() else {
+    if selected.is_empty() {
         return "its profile group has no member";
-    };
-    if selected.iter().any(|selection| {
-        selection.owner_text != first.owner_text
-            || selection.sketch_scope_record_index != first.sketch_scope_record_index
-    }) {
-        return "its curve selections name different Sketches";
     }
-    let placements = selection_placements(
-        resolution.paths.placements,
-        stream,
-        first.sketch_scope_record_index,
-        &selected,
-    );
+    let Some((sketch_scope, _)) = selections_name_one_sketch(&selected, false) else {
+        return "its curve selections name different Sketches";
+    };
+    let placements =
+        selection_placements(resolution.paths.placements, stream, sketch_scope, &selected);
     let planar = placements.len() == 1
         && placements.iter().any(|placement| {
             let sketch = crate::record_ids::neutral_sketch_id(placement);
@@ -802,33 +957,23 @@ fn spatial_curve_group<'a>(
         return None;
     }
     let stream = native_stream(&group.id)?;
-    let selections = loft_curve_selections(group, stream, resolution.paths.profile_curves)?;
-    let first = *selections.first()?;
-    if selections.iter().any(|selection| {
-        selection.owner_text != first.owner_text
-            || selection.sketch_scope_record_index != first.sketch_scope_record_index
-    }) {
-        return None;
-    }
+    let selections = loft_curve_selections(group, resolution.paths.profile_curves)?;
+    let (sketch_scope, owner_text) = selections_name_one_sketch(&selections, false)?;
     let placement = sole(
         selection_placements(
             resolution.paths.placements,
             stream,
-            first.sketch_scope_record_index,
+            sketch_scope,
             &selections,
         )
         .into_iter(),
     )?;
     let owner = u32::try_from(placement.entity_id.suffix()).ok()?;
-    if first.owner_text != owner.to_string() {
+    if owner_text != owner.to_string() {
         return None;
     }
     let id = crate::record_ids::neutral_spatial_sketch_id(placement);
-    let sketch = resolution
-        .paths
-        .spatial_sketches
-        .iter()
-        .find(|sketch| sketch.id == id)?;
+    let sketch = find_by_sketch_id(resolution.paths.spatial_sketches, id.as_str())?;
     Some(SpatialCurveGroup {
         sketch,
         placement,
@@ -876,7 +1021,10 @@ fn placed_profile(
         selection.paths.curve_identities,
         selection.paths.sketch_entities,
     )?;
-    let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let histories = histories_of_scope(
+        resolution.scope_histories.of(&scope.id),
+        resolution.histories,
+    );
     let states = states_of_scope(scope, histories)?;
     let work = resolution.profile_work.with_isolated_flags();
     let scoped = ExtrudeProfileResolution {
@@ -920,7 +1068,10 @@ fn section_profile(
     else {
         return Ok(None);
     };
-    let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let histories = histories_of_scope(
+        resolution.scope_histories.of(&scope.id),
+        resolution.histories,
+    );
     let named = region_members::exterior_curves(
         stream,
         operand,
@@ -933,6 +1084,53 @@ fn section_profile(
     };
     let scoped = resolution.scoped(histories);
     cap_regions::new_body::section_regions(sketch, scoped, states, travel, &named)
+}
+
+/// The profile that the caps on one plane of the travel show together for the
+/// stored loops of a region selection.
+fn stored_loop_profile(
+    scope: &DesignParameterScope,
+    sketch: Option<&crate::design::sketches::Sketch>,
+    travel: &crate::design::extrude_travel::ExtrudeTravel,
+    selection: &SketchCurveSelectionResolution<'_>,
+    resolution: &ExtrudeProfileResolution<'_>,
+) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
+    let operand = scope
+        .extrude_profile()
+        .filter(|operand| own_rings::operand_is_whole(scope, operand, selection));
+    let (Some(operand), Some(sketch), Some(stream), Some(state), Some(offsets)) = (
+        operand,
+        sketch,
+        native_stream(&scope.id),
+        scope.history_state_id(),
+        cap_regions::after_state_cap_offsets(travel),
+    ) else {
+        return Ok(None);
+    };
+    let Some(stored) = region_members::stored_loops(
+        stream,
+        operand,
+        sketch,
+        selection.paths.curve_identities,
+        selection.paths.sketch_entities,
+    ) else {
+        return Ok(None);
+    };
+    let histories = histories_of_scope(
+        resolution.scope_histories.of(&scope.id),
+        resolution.histories,
+    );
+    let selected = cap_regions::stored_loop_selection(
+        sketch,
+        resolution.scoped(histories),
+        state,
+        (&offsets, travel.operation),
+        &stored,
+    )?;
+    let Some(ResolvedProfileSelection::Regions(regions)) = selected else {
+        return Ok(None);
+    };
+    Ok(crate::design::profiles::PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
 }
 
 fn parallel_to_sketch_plane(
@@ -948,8 +1146,16 @@ fn parallel_to_sketch_plane(
             .ok()
             .and_then(|index| sketch.profiles.get(index))
             .is_some_and(|profile| {
-                let across = cadmpeg_ir::math::Vector3::from(profile.normal).dot(*normal.as_raw());
-                (across.abs() - 1.0).abs() <= cap_regions::PARALLEL_CAP
+                cadmpeg_ir::scalar::UnitVector3::normalized(profile.normal.into()).is_some_and(
+                    |other| {
+                        cadmpeg_ir::topology::parallel::directions(
+                            other,
+                            normal,
+                            cap_regions::PARALLEL_CAP_SINE,
+                        )
+                        .is_some()
+                    },
+                )
             })
     })
 }
@@ -968,7 +1174,7 @@ fn spatial_profile_reason(
             ))
         }
         ProfileRef::SpatialSketchSelection { sketch, .. } => {
-            let held = spatial_sketches.iter().find(|held| held.id == *sketch)?;
+            let held = find_by_sketch_id(spatial_sketches, sketch.as_str())?;
             Some(if turned {
                 format!("its profile is not parallel to the plane of spatial Sketch {sketch}")
             } else if held.profiles.is_empty() {
@@ -1005,7 +1211,16 @@ fn bind_one_extrude_profile_selection_indexed(
         profile_places,
         properties,
     } = extrusion;
+    let fallback_curves = std::cell::OnceCell::new();
+    let curves = || match fast {
+        Some(fast) => &fast.curves,
+        None => fallback_curves.get_or_init(|| {
+            SketchCurveIndex::with_owners_for_slice(curve_resolution.paths.curve_identities)
+        }),
+    };
     let assumptions = resolution.profile_work.assumptions();
+    let assumed_before_feature = resolution.profile_work.assumed();
+    let inferred_before_feature = resolution.profile_work.inferred_counts();
     let counts = resolution.profile_work.counts();
     let coincident = resolution.profile_work.coincident_selections();
     let scope = *scope;
@@ -1022,6 +1237,7 @@ fn bind_one_extrude_profile_selection_indexed(
         let mut historical_face_sketch_info: Option<(String, String)> = None;
         let mut historical_face_offset_info: Option<f64> = None;
         let mut curved_face_note: Option<cadmpeg_ir::report::loss::LossNote> = None;
+        let mut untyped_local_id_note: Option<cadmpeg_ir::report::loss::LossNote> = None;
         let mut absent_curves_read = false;
         let mut planar_source = None;
         let mut turned_profile = false;
@@ -1035,8 +1251,10 @@ fn bind_one_extrude_profile_selection_indexed(
                 let unresolved_profile_group = scope
                     .extrude_native_profiles()
                     .is_some_and(composable_sketch_profiles);
-                let scoped_histories =
-                    histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+                let scoped_histories = histories_of_scope(
+                    resolution.scope_histories.of(&scope.id),
+                    resolution.histories,
+                );
                 let scoped_resolution = resolution.scoped(scoped_histories);
                 let effective_previous_history_state_id =
                     cadmpeg_f3d_native::history_records::states::effective_scope_previous_history_state_id(
@@ -1090,7 +1308,7 @@ fn bind_one_extrude_profile_selection_indexed(
                         losses.push(
                                 crate::loss::F3dLossCode::FeatureProfileMemberReferenceLost.note(format!(
                                     "Feature {feature_id} profile member record {record_index}: its status record references a lost profile-reference record, and the member contributes a region only when the complete group resolves."
-)),
+)).with_entity(feature_id.as_str()).with_fields([record_index.to_string()]),
                             );
                     }
                     let full_resolution = curve_resolution.paths;
@@ -1112,9 +1330,11 @@ fn bind_one_extrude_profile_selection_indexed(
                         )
                         .collect();
                     for &(group, path_resolution) in &candidates {
-                        if let Some(selection) =
-                            resolve_entity_selection_profile(group, path_resolution)
-                        {
+                        if let Some(selection) = resolve_entity_selection_profile_indexed(
+                            group,
+                            path_resolution,
+                            curves(),
+                        ) {
                             *profile = selection;
                             if is_to_termination {
                                 if let (
@@ -1131,28 +1351,24 @@ fn bind_one_extrude_profile_selection_indexed(
                                     effective_previous_history_state_id,
                                     &*profile,
                                 ) {
-                                    let sk_opt = match fast {
-                                        Some(fast) => {
-                                            fast.sketches_by_id.get(sk_id.as_str()).copied()
-                                        }
-                                        None => sketches.iter().find(|s| s.id == *sk_id),
-                                    };
-                                    if let Some(sk) = sk_opt {
+                                    if let Some(sk) = sketch_by_id(sketches, fast, sk_id.as_str()) {
                                         to_distance_info = historical_extrude_to_distance(
                                             sk,
                                             0.0,
                                             scoped_histories,
                                             state_id,
                                             prev_state_id,
+                                            resolution.angular_tolerance,
                                         );
                                     }
                                 }
                             }
                             break 'feature_edit;
                         }
-                        if let Some(selection) = resolve_profile_curve_arrangement_regions(
+                        if let Some(selection) = resolve_profile_curve_arrangement_regions_indexed(
                             group,
                             path_resolution,
+                            curves(),
                             scoped_resolution,
                             ArrangementReading {
                                 allow_assumptions: true,
@@ -1165,7 +1381,7 @@ fn bind_one_extrude_profile_selection_indexed(
                     }
                     let sketch_selected = typed_group.is_some_and(|group| {
                         selects_sketch_curves(group, curve_resolution.paths.profile_curves)
-                    });
+                    }) || names_absent_sketch(scope);
                     let faces = if sketch_selected {
                         None
                     } else {
@@ -1175,7 +1391,8 @@ fn bind_one_extrude_profile_selection_indexed(
                             effective_previous_history_state_id,
                             scoped_histories,
                             &mut curved_face_note,
-                        )?
+                            &mut untyped_local_id_note,
+                        )
                     };
                     if let Some(selection) = faces {
                         *profile = ProfileRef::Planar(selection);
@@ -1199,7 +1416,10 @@ fn bind_one_extrude_profile_selection_indexed(
                                     } else {
                                         "stored profile entries use their participating intervals on the certified cap boundary"
                                     };
-                                    losses.push(code.note(format!("{feature_id}: {reading}")));
+                                    losses.push(
+                                        code.note(format!("{feature_id}: {reading}"))
+                                            .with_entity(feature_id.as_str()),
+                                    );
                                 }
                                 break 'feature_edit;
                             }
@@ -1217,7 +1437,7 @@ fn bind_one_extrude_profile_selection_indexed(
                                 for code in selection_losses {
                                     losses.push(code.note(format!(
                                             "Feature {feature_id} uses the closed boundary of its surviving typed profile members, certified by its stored transition, with stale curve identities retained in the native selection."
-)));
+)).with_entity(feature_id.as_str()));
                                 }
                                 break 'feature_edit;
                             }
@@ -1230,6 +1450,7 @@ fn bind_one_extrude_profile_selection_indexed(
                             absent_curves,
                             curve_resolution,
                             scoped_resolution,
+                            curves(),
                         )? {
                             *profile = ProfileRef::Planar(current.selected);
                             *inferred |= current.assumed.is_some();
@@ -1240,15 +1461,18 @@ fn bind_one_extrude_profile_selection_indexed(
                     }
                     if matches!(&*profile, ProfileRef::Planar(PlanarProfileRef::Native(_))) {
                         for &(group, path_resolution) in &candidates {
-                            if let Some(selection) = resolve_profile_curve_arrangement_regions(
-                                group,
-                                path_resolution,
-                                scoped_resolution,
-                                ArrangementReading {
-                                    allow_assumptions: true,
-                                    unions: true,
-                                },
-                            )? {
+                            if let Some(selection) =
+                                resolve_profile_curve_arrangement_regions_indexed(
+                                    group,
+                                    path_resolution,
+                                    curves(),
+                                    scoped_resolution,
+                                    ArrangementReading {
+                                        allow_assumptions: true,
+                                        unions: true,
+                                    },
+                                )?
+                            {
                                 *profile = selection;
                                 break 'feature_edit;
                             }
@@ -1299,10 +1523,8 @@ fn bind_one_extrude_profile_selection_indexed(
                 let spatial_sketch = match (&spatial_group, &*profile) {
                     (Some(group), _) => Some(group.sketch),
                     (None, ProfileRef::SpatialSketchSelection { sketch, .. }) => {
-                        let Some(held) = resolution
-                            .spatial_sketches
-                            .iter()
-                            .find(|candidate| candidate.id == *sketch)
+                        let Some(held) =
+                            find_by_sketch_id(resolution.spatial_sketches, sketch.as_str())
                         else {
                             break 'feature_edit;
                         };
@@ -1411,7 +1633,7 @@ fn bind_one_extrude_profile_selection_indexed(
                             *inferred = true;
                             losses.push(crate::loss::F3dLossCode::FeatureSpatialProfileTransitionAssumed.note(format!(
                                 "Feature {feature_id} selects {selected} of a spatial Sketch that its stored selection names, or the one profile of the Sketch; its stored transition does not certify the profile (DR-780)."
-                            )));
+                            )).with_entity(feature_id.as_str()));
                         }
                     }
                     break 'feature_edit;
@@ -1441,7 +1663,7 @@ fn bind_one_extrude_profile_selection_indexed(
                     _ => break 'feature_edit,
                 };
                 let sketch_id = &sketch_id_owned;
-                let Some(sketch) = sketches.iter().find(|sketch| sketch.id == *sketch_id) else {
+                let Some(sketch) = sketch_by_id(sketches, fast, sketch_id.as_str()) else {
                     if native_group_id.is_some() {
                         break 'feature_edit;
                     }
@@ -1485,6 +1707,7 @@ fn bind_one_extrude_profile_selection_indexed(
                             scoped_histories,
                             state_id,
                             prev_state_id,
+                            resolution.angular_tolerance,
                         );
                     }
                 }
@@ -1514,9 +1737,13 @@ fn bind_one_extrude_profile_selection_indexed(
                         break 'feature_edit;
                     }
                 }
-                if let Some(selected) =
-                    compact_profile_arrangement(scope, sketch, curve_resolution, scoped_resolution)?
-                {
+                if let Some(selected) = compact_profile_arrangement(
+                    scope,
+                    sketch,
+                    curve_resolution,
+                    curves(),
+                    scoped_resolution,
+                )? {
                     *profile = selected;
                     break 'feature_edit;
                 }
@@ -1536,6 +1763,16 @@ fn bind_one_extrude_profile_selection_indexed(
                             false,
                             fast,
                         )
+                        .or_else(|| {
+                            ellipse_rings::whole_curve_regions(
+                                stream,
+                                profile_operand,
+                                sketch,
+                                curve_resolution.paths.curve_identities,
+                                curve_resolution.paths.sketch_entities,
+                                scoped_resolution.linear_tolerance,
+                            )
+                        })
                     });
                 let mut unresolved_region_operand = None;
                 if explicit_profiles.is_none() {
@@ -1560,7 +1797,7 @@ fn bind_one_extrude_profile_selection_indexed(
                                 *profile = ProfileRef::Planar(selected);
                                 *inferred = true;
                                 losses.extend(codes.into_iter().map(|code| {
-                                    code.note(format!("Feature {feature_id} uses the regions certified by its stored transition, because its region selection contains stale curve identities."))
+                                    code.note(format!("Feature {feature_id} uses the regions certified by its stored transition, because its region selection contains stale curve identities.")).with_entity(feature_id.as_str())
                                 }));
                                 break 'feature_edit;
                             }
@@ -1593,7 +1830,7 @@ fn bind_one_extrude_profile_selection_indexed(
                                 *profile = ProfileRef::Planar(selected);
                                 *inferred |= !codes.is_empty();
                                 losses.extend(codes.into_iter().map(|code| {
-                                    code.note(format!("{feature_id}: stored profile entries use their participating intervals on the certified cap boundary"))
+                                    code.note(format!("{feature_id}: stored profile entries use their participating intervals on the certified cap boundary")).with_entity(feature_id.as_str())
                                 }));
                                 break 'feature_edit;
                             }
@@ -1602,25 +1839,13 @@ fn bind_one_extrude_profile_selection_indexed(
                             .history_state_id()
                             .zip(effective_previous_history_state_id)
                         {
-                            let named = operand
-                                .planar_region_selection()
-                                .and_then(DesignSketchProfileRegionSelection::resolution_regions)
-                                .into_iter()
-                                .flatten()
-                                .flat_map(|region| region.members.iter())
-                                .filter_map(|member| {
-                                    sketch_profile_member_entity_indexed(
-                                        stream,
-                                        u32::try_from(operand.entity_id.suffix()).ok()?,
-                                        member,
-                                        sketch,
-                                        curve_resolution.paths.curve_identities,
-                                        curve_resolution.paths.sketch_entities,
-                                        fast,
-                                    )
-                                    .cloned()
-                                })
-                                .collect::<HashSet<_>>();
+                            let named = named_region_curves(
+                                stream,
+                                operand,
+                                sketch,
+                                &curve_resolution.paths,
+                                fast,
+                            );
                             if let Some(selected) = cap_regions::compact::intersect_candidate(
                                 sketch,
                                 scoped_resolution,
@@ -1674,7 +1899,7 @@ fn bind_one_extrude_profile_selection_indexed(
                 let cap_loss = || {
                     crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(format!(
                         "Feature {feature_id} takes its profile from the regions that the caps of its stored transition show; its stored rings have members of kind 0 and state no region."
-                    ))
+                    )).with_entity(feature_id.as_str())
                 };
                 if unresolved_region_operand.is_some() {
                     if let Some(current) = absent_curves::current_profile(
@@ -1683,6 +1908,7 @@ fn bind_one_extrude_profile_selection_indexed(
                         absent_curves,
                         curve_resolution,
                         scoped_resolution,
+                        curves(),
                     )? {
                         *profile = ProfileRef::Planar(current.selected);
                         *inferred |= current.assumed.is_some();
@@ -1738,7 +1964,7 @@ fn bind_one_extrude_profile_selection_indexed(
                                         unresolved_region_operand,
                                         scope,
                                         sketch,
-                                        curve_resolution,
+                                        (curve_resolution, ShownBy::Faces),
                                         scoped_resolution,
                                     )?
                                 } else {
@@ -1760,14 +1986,14 @@ fn bind_one_extrude_profile_selection_indexed(
                                 *inferred = true;
                                 transition_loss = Some(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(format!(
                                     "Feature {feature_id} takes its profile from the regions that its stored transition shows; no stored ring contradicts them, and not every stored ring closes with its stored pieces.{lost}"
-                                )));
+                                )).with_entity(feature_id.as_str()));
                                 Some(ProfileRef::Planar(assumed))
                             }
                             Checked::Unread => {
                                 *inferred = true;
                                 transition_loss = Some(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(format!(
                                     "Feature {feature_id} takes its profile from the regions that its stored transition shows; the reading of its stored rings reached a work cap, so they are not compared.{lost}"
-                                )));
+                                )).with_entity(feature_id.as_str()));
                                 Some(merged)
                             }
                             Checked::Stored(stored) => {
@@ -1778,7 +2004,7 @@ fn bind_one_extrude_profile_selection_indexed(
                                 *profile = ProfileRef::Planar(stored);
                                 break 'feature_edit;
                             }
-                            Checked::Refused => {
+                            Checked::Refused | Checked::Edited(..) => {
                                 transition_refused = use_merged;
                                 if let (true, ProfileRef::Planar(shown)) = (use_merged, merged) {
                                     refused_regions = Some(shown);
@@ -1788,10 +2014,21 @@ fn bind_one_extrude_profile_selection_indexed(
                         };
                         if let Some(shown) = shown {
                             let after = scoped_resolution.profile_work.inferred_counts();
-                            scoped_resolution.profile_work.set_inferred_counts((
-                                inferred_before.0 + usize::from(after.0 > inferred_before.0),
-                                inferred_before.1 + usize::from(after.1 > inferred_before.1),
-                            ));
+                            let holes = inferred_before
+                                .0
+                                .checked_add(usize::from(after.0 > inferred_before.0))
+                                .ok_or_else(|| {
+                                    CodecError::malformed("inferred hole count overflows usize")
+                                })?;
+                            let regions = inferred_before
+                                .1
+                                .checked_add(usize::from(after.1 > inferred_before.1))
+                                .ok_or_else(|| {
+                                    CodecError::malformed("inferred region count overflows usize")
+                                })?;
+                            scoped_resolution
+                                .profile_work
+                                .set_inferred_counts((holes, regions));
                             *profile = shown;
                             break 'feature_edit;
                         }
@@ -1832,6 +2069,7 @@ fn bind_one_extrude_profile_selection_indexed(
                         curve_resolution,
                         &resolution,
                         own_rings::Coincident::Assumed,
+                        curves(),
                     )? {
                         *profile = ProfileRef::Planar(own);
                         break 'feature_edit;
@@ -1864,7 +2102,7 @@ fn bind_one_extrude_profile_selection_indexed(
                         .zip(effective_previous_history_state_id)
                     {
                         if let Some(selected) =
-                            compact_profile_loops(scope, sketch, curve_resolution)
+                            compact_profile_loops_indexed(scope, sketch, curve_resolution, curves())
                         {
                             if cap_regions::compact::selection_agrees(
                                 sketch,
@@ -1883,18 +2121,9 @@ fn bind_one_extrude_profile_selection_indexed(
                     .history_state_id()
                     .zip(effective_previous_history_state_id)
                 {
-                    let mut compact_groups = curve_resolution.groups.iter().filter(|group| {
-                            native_stream(&group.id) == native_stream(&scope.id)
-                                && group.scope_record_index == scope.record_index
-                                && group.role() == DesignOperandRole::PROFILE
-                                && scope.extrude_profile().is_some_and(|operand| {
-                                    matches!(group.members(), [member] if member.value == operand.record_index)
-                                })
-                        });
-                    if let Some(group) = compact_groups
-                        .next()
-                        .filter(|_| compact_groups.next().is_none())
-                    {
+                    if let Some(group) = scope.extrude_profile().and_then(|operand| {
+                        sole_profile_group(scope, operand, curve_resolution.groups)
+                    }) {
                         if let Some(selected) = compact_members::resolve(
                             group,
                             &curve_resolution.paths,
@@ -1962,12 +2191,8 @@ fn bind_one_extrude_profile_selection_indexed(
             ) => Some(sketch),
             _ => None,
         };
-        planar_source = planar_source.or_else(|| {
-            final_sketch.and_then(|id| match fast {
-                Some(fast) => fast.sketches_by_id.get(id.as_str()).copied(),
-                None => sketches.iter().find(|sketch| sketch.id == *id),
-            })
-        });
+        planar_source = planar_source
+            .or_else(|| final_sketch.and_then(|id| sketch_by_id(sketches, fast, id.as_str())));
         if planar_source.is_none() {
             if let Some((operand, stream)) = scope.extrude_profile().zip(native_stream(&scope.id)) {
                 if let Some(placement) = DesignSketchPlacement::sole_of_sketch(
@@ -1976,10 +2201,7 @@ fn bind_one_extrude_profile_selection_indexed(
                     &operand.entity_id,
                 ) {
                     let id = crate::record_ids::neutral_sketch_id(placement);
-                    planar_source = match fast {
-                        Some(fast) => fast.sketches_by_id.get(id.as_str()).copied(),
-                        None => sketches.iter().find(|sketch| sketch.id == id),
-                    };
+                    planar_source = sketch_by_id(sketches, fast, id.as_str());
                 }
             }
         }
@@ -1996,6 +2218,7 @@ fn bind_one_extrude_profile_selection_indexed(
                 curve_resolution,
                 &resolution,
                 own_rings::Coincident::Assumed,
+                curves(),
             )? {
                 *profile = ProfileRef::Planar(selected);
             }
@@ -2043,16 +2266,20 @@ fn bind_one_extrude_profile_selection_indexed(
             let (shown, assumptions) = resolution.profile_work.reading(|| {
                 changed_material_profile(
                     scope,
-                    planar_source.or_else(|| absent_curves::stored_sketch(scope, curve_resolution)),
+                    planar_source.or_else(|| {
+                        absent_curves::stored_sketch(scope, curve_resolution, curves())
+                    }),
                     travel,
                     curve_resolution,
                     &resolution,
+                    curves(),
                 )
             });
             Ok::<_, CodecError>(shown?.map(|shown| (shown, assumptions)))
         };
         // The faces that a Cut leaves beside the picked area can name the same
         // curves, so a cap of the state after it does not outrank the material.
+        // Material that decides with the names of the rings bars no cap.
         let cut_away = if cut && stays_native(profile) {
             material()?
         } else {
@@ -2064,32 +2291,20 @@ fn bind_one_extrude_profile_selection_indexed(
                 scope.history_state_id(),
                 cap_regions::after_state_cap_offsets(travel),
             ) {
-                let histories =
-                    histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+                let histories = histories_of_scope(
+                    resolution.scope_histories.of(&scope.id),
+                    resolution.histories,
+                );
                 let required = scope
                     .extrude_profile()
                     .and_then(|operand| {
-                        let stream = native_stream(&scope.id)?;
-                        let suffix = u32::try_from(operand.entity_id.suffix()).ok()?;
-                        let regions = operand.planar_region_selection()?.resolution_regions()?;
-                        Some(
-                            regions
-                                .iter()
-                                .flat_map(|region| &region.members)
-                                .filter_map(|member| {
-                                    sketch_profile_member_entity_indexed(
-                                        stream,
-                                        suffix,
-                                        member,
-                                        sketch,
-                                        curve_resolution.paths.curve_identities,
-                                        curve_resolution.paths.sketch_entities,
-                                        fast,
-                                    )
-                                    .cloned()
-                                })
-                                .collect::<HashSet<_>>(),
-                        )
+                        Some(named_region_curves(
+                            native_stream(&scope.id)?,
+                            operand,
+                            sketch,
+                            &curve_resolution.paths,
+                            fast,
+                        ))
                     })
                     .unwrap_or_default();
                 let (proven, assumptions) = resolution.profile_work.reading(|| {
@@ -2098,6 +2313,7 @@ fn bind_one_extrude_profile_selection_indexed(
                         resolution.scoped(histories),
                         state,
                         &offsets,
+                        Some(travel.operation),
                         &required,
                         true,
                     )
@@ -2107,11 +2323,15 @@ fn bind_one_extrude_profile_selection_indexed(
                         PlanarProfileRef::sketch_regions(sketch.id.clone(), regions)
                             .ok()
                             .filter(|selected| {
-                                cut_away
-                                    .as_ref()
-                                    .is_none_or(|(shown, _)| shown.profile == *selected)
+                                cut_away.as_ref().is_none_or(|(changed, _)| {
+                                    changed.shown.uses_names() || changed.shown.profile == *selected
+                                })
                             })
                     {
+                        resolution
+                            .profile_work
+                            .set_inferred_counts(inferred_before_feature);
+                        resolution.profile_work.set_assumed(assumed_before_feature);
                         resolution.profile_work.assume(assumptions);
                         *profile = ProfileRef::Planar(selected);
                         *inferred = true;
@@ -2120,10 +2340,10 @@ fn bind_one_extrude_profile_selection_indexed(
                         if !has_unstated {
                             losses.push(crate::loss::F3dLossCode::FeatureProfileArrangementRegionAssumed.note(
                                 format!("Feature {feature_id} interprets its unresolved profile as bounded faces of the non-construction curve arrangement.")
-                            ));
+                            ).with_entity(feature_id.as_str()));
                             losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
                                 format!("Feature {feature_id} selects the unique arrangement region set whose boundary equals its after-state travel cap.")
-                            ));
+                            ).with_entity(feature_id.as_str()));
                         }
                     }
                 }
@@ -2142,13 +2362,14 @@ fn bind_one_extrude_profile_selection_indexed(
                 curve_resolution,
                 &resolution,
                 own_rings::Coincident::Assumed,
+                curves(),
             )? {
                 *profile = ProfileRef::Planar(selected);
                 *inferred = true;
                 has_unstated = unstated(profile);
                 losses.push(crate::loss::F3dLossCode::FeatureProfilePartsOutlineAssumed.note(
-                    format!("Feature {feature_id} takes its profile from the stored outline of its picked parts; the stored rings of a part state no area in the Sketch, and each curve that the outline does not name lies between parts (DR-4294).")
-                ));
+                    format!("Feature {feature_id} takes its profile from the stored outline of its picked parts; the stored rings of a part state no area in the Sketch, and each curve that the outline does not name lies between parts or along a cut into one (DR-4294).")
+                ).with_entity(feature_id.as_str()));
             }
         }
 
@@ -2166,9 +2387,14 @@ fn bind_one_extrude_profile_selection_indexed(
             ) {
                 break;
             }
-            if let Some(selected) =
-                own_ring_profile(scope, false, curve_resolution, &resolution, coincident)?
-            {
+            if let Some(selected) = own_ring_profile(
+                scope,
+                false,
+                curve_resolution,
+                &resolution,
+                coincident,
+                curves(),
+            )? {
                 *profile = ProfileRef::Planar(selected);
                 *inferred = true;
                 losses.extend(own_ring_losses(feature_id, coincident, contradiction));
@@ -2177,24 +2403,38 @@ fn bind_one_extrude_profile_selection_indexed(
         if stays_native(profile) {
             let shown = if cut { cut_away } else { material()? };
             let shown = shown
-                .filter(|(shown, _)| !shown.contradicts_rings || profile_places.is_none())
-                .map(|(shown, assumptions)| {
-                    let rings = if shown.contradicts_rings {
+                .filter(|(changed, _)| !changed.contradicts_rings || profile_places.is_none())
+                .map(|(changed, assumptions)| {
+                    let rings = if changed.contradicts_rings {
                         "the stored rings contradict them or cannot be compared with them, and a new body shows its whole profile"
                     } else {
-                        "no stored ring contradicts them"
+                        outline_edits_text(changed.shown.edits)
                     };
-                    (ProfileRef::Planar(shown.profile), assumptions, rings)
+                    let ChangedRegions {
+                        profile,
+                        ruled_out,
+                        taken,
+                        ..
+                    } = changed.shown;
+                    let profile = ProfileRef::Planar(profile);
+                    (profile, (taken, ruled_out), assumptions, rings)
                 });
-            if let Some((selected, assumptions, rings)) =
+            if let Some((selected, (taken, ruled_out), assumptions, rings)) =
                 shown.filter(|(shown, ..)| !unstated(shown))
             {
                 resolution.profile_work.assume(assumptions);
                 *profile = selected;
                 *inferred = true;
+                let others = if taken > 0 {
+                    format!("{taken} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be a part of it, because its stored rings run around more than half of each, and {ruled_out} are not")
+                } else if ruled_out == 0 {
+                    "over every other region of its Sketch the step leaves material or air in its reach".to_owned()
+                } else {
+                    format!("{ruled_out} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be no part of it, because its stored rings name no curve on a side of each that is older than a named curve")
+                };
                 losses.push(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(
-                    format!("Feature {feature_id} takes its profile from the regions over which its stored step changes material; over every other region of its Sketch the step leaves material or air in its reach; {rings} (DR-4294).")
-                ));
+                    format!("Feature {feature_id} takes its profile from the regions over which its stored step changes material; {others}; {rings} (DR-4294).")
+                ).with_entity(feature_id.as_str()));
             }
         }
 
@@ -2220,7 +2460,7 @@ fn bind_one_extrude_profile_selection_indexed(
                 *inferred = true;
                 losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
                     format!("Feature {feature_id} takes its profile from the start section of its new body: with the stored placement of the component that holds its Sketch, curves of the Sketch run along each edge of that section.{contradiction}")
-                ));
+                ).with_entity(feature_id.as_str()));
             }
         }
 
@@ -2241,25 +2481,30 @@ fn bind_one_extrude_profile_selection_indexed(
                 *inferred = true;
                 losses.push(crate::loss::F3dLossCode::FeatureProfileArrangementRegionAssumed.note(
                     format!("Feature {feature_id} interprets its unresolved profile as bounded faces of the non-construction curve arrangement.")
-                ));
+                ).with_entity(feature_id.as_str()));
                 losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
                     format!("Feature {feature_id} selects the arrangement regions whose boundary equals both end sections of its new body and holds each curve that its outer rings name and its Sketch holds.")
-                ));
+                ).with_entity(feature_id.as_str()));
             }
         }
 
         if stays_native(profile) {
-            let histories =
-                histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
-            let (selected, assumptions) = resolution.profile_work.reading(|| {
-                absent_curves::beside_held_pieces(
+            let histories = histories_of_scope(
+                resolution.scope_histories.of(&scope.id),
+                resolution.histories,
+            );
+            let (stale, assumptions) = resolution.profile_work.reading(|| {
+                absent_curves::from_rings(
                     scope,
                     curve_resolution,
                     resolution.scoped(histories),
+                    curves(),
                 )
             });
-            let mut selected = selected?;
-            if let (Some((area, _)), true) = (&selected, transition_refused) {
+            let mut stale = stale?;
+            if let (Some(absent_curves::StaleProfile { selected: area, .. }), true) =
+                (&stale, transition_refused)
+            {
                 let shown = match (&refused_regions, planar_source) {
                     (Some(shown), Some(sketch)) => transition_check::shows_part_of(
                         shown,
@@ -2269,32 +2514,109 @@ fn bind_one_extrude_profile_selection_indexed(
                     )?,
                     _ => false,
                 };
-                selected = selected.filter(|_| shown);
+                stale = stale.filter(|_| shown);
             }
-            let selected = selected.map(|(area, absent)| (ProfileRef::Planar(area), absent));
-            if let Some((selected, absent)) = selected.filter(|(selected, _)| !unstated(selected)) {
+            if let Some(absent_curves::StaleProfile { selected, reading }) =
+                stale.filter(|stale| !unstated(&ProfileRef::Planar(stale.selected.clone())))
+            {
                 resolution.profile_work.assume(assumptions);
-                *profile = selected;
+                *profile = ProfileRef::Planar(selected);
                 *inferred = true;
                 losses.push(crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(
-                    format!("Feature {feature_id} takes its profile from its stored rings without the curves {absent:?}, which its Sketch does not hold; the listed pieces of the other curves close each ring, and each of these curves is assumed to have run along them (DR-4294).{contradiction}")
+                    format!("Feature {feature_id} takes its profile from its stored rings {reading}.{contradiction}")
                 ));
             }
         }
 
-        if let Some(whole) = divide_loop_regions(profile, sketches, &resolution, fast) {
+        if stays_native(profile) {
+            let histories = histories_of_scope(
+                resolution.scope_histories.of(&scope.id),
+                resolution.histories,
+            );
+            let (current, assumptions) = resolution.profile_work.reading(|| {
+                absent_curves::construction_curves::profile(
+                    scope,
+                    profile_places.as_ref(),
+                    travel,
+                    curve_resolution,
+                    resolution.scoped(histories),
+                    curves(),
+                )
+            });
+            let current = current?.map(ProfileRef::Planar);
+            if let Some(selected) = current.filter(|selected| !unstated(selected)) {
+                resolution.profile_work.assume(assumptions);
+                *profile = selected;
+                *inferred = true;
+                losses.push(crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(
+                    format!("Feature {feature_id} takes its profile from the regions of its Sketch within its stored rings, which close with curves that are construction geometry now; its stored step changes material over these regions alone (DR-4294).{contradiction}")
+                ));
+            }
+        }
+
+        if stays_native(profile) && !transition_refused && profile_places.is_none() {
+            let (selected, assumptions) = resolution.profile_work.reading(|| {
+                stored_loop_profile(scope, planar_source, travel, curve_resolution, &resolution)
+            });
+            let selected = selected?.map(ProfileRef::Planar);
+            if let Some(selected) = selected.filter(|selected| !unstated(selected)) {
+                resolution.profile_work.assume(assumptions);
+                *profile = selected;
+                *inferred = true;
+                losses.push(crate::loss::F3dLossCode::FeatureProfileArrangementRegionAssumed.note(
+                    format!("Feature {feature_id} interprets its unresolved profile as bounded faces of the non-construction curve arrangement.")
+                ));
+                losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
+                    format!("Feature {feature_id} selects the arrangement regions whose boundaries equal the caps of one plane of its travel.")
+                ));
+                losses.push(crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(
+                    format!("Feature {feature_id} takes the regions under its stored caps, because the loops of its region selection no longer bound a region of its Sketch.")
+                ));
+            }
+        }
+
+        if let ProfileRef::Planar(whole) = &*profile {
+            let histories = histories_of_scope(
+                resolution.scope_histories.of(&scope.id),
+                resolution.histories,
+            );
+            let (selected, assumptions) = resolution.profile_work.reading(|| match planar_source {
+                Some(sketch) => {
+                    crossing_loops::trimmed(whole, sketch, resolution.scoped(histories))
+                }
+                None => Ok(None),
+            });
+            let selected = selected?.map(ProfileRef::Planar);
+            if let Some(selected) = selected.filter(|selected| !unstated(selected)) {
+                resolution.profile_work.assume(assumptions);
+                *profile = selected;
+                *inferred = true;
+                losses.push(crate::loss::F3dLossCode::FeatureProfileChangedCurveAssumed.note(
+                    format!("Feature {feature_id} selects a whole Sketch loop whose curves run past their crossings; the profile is the only area that every curve of the loop bounds, and the parts of the curves beyond the crossings are assumed to bound nothing (DR-4294).")
+                ).with_entity(feature_id.as_str()));
+            }
+        }
+        if let Some(whole) = divide_loop_regions(
+            profile,
+            sketches,
+            &resolution,
+            fast,
+            feature_id.as_str(),
+            losses,
+        ) {
             let own = own_ring_profile(
                 scope,
                 false,
                 curve_resolution,
                 &resolution,
                 own_rings::Coincident::Refused,
+                curves(),
             )?;
-            if !own.is_some_and(|own| own_rings::states_loops(&own, &whole, sketches)) {
+            if own.is_none_or(|own| !own_rings::states_loops(&own, &whole, sketches)) {
                 losses.push(
                     crate::loss::F3dLossCode::FeatureProfileRegionDivisionAssumed.note(format!(
                         "Feature {feature_id} selects the atomic regions of a whole-loop region that holds sketch loops its hole list does not name; its stored rings do not state the whole loops with their pieces (DR-4294)."
-                    )),
+                    )).with_entity(feature_id.as_str()),
                 );
             }
         }
@@ -2373,9 +2695,11 @@ fn bind_one_extrude_profile_selection_indexed(
         });
         if let Some(reason) = reason {
             losses.push(
-                crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
-                    "Feature {feature_id} keeps its profile as {reason}."
-                )),
+                crate::loss::F3dLossCode::FeatureProfileRegionUnresolved
+                    .note(format!(
+                        "Feature {feature_id} keeps its profile as {reason}."
+                    ))
+                    .with_entity(feature_id.as_str()),
             );
         }
         if let Some(sketch) = undivided {
@@ -2394,6 +2718,7 @@ fn bind_one_extrude_profile_selection_indexed(
                 .or_insert(prof_indices);
         }
         losses.extend(curved_face_note);
+        losses.extend(untyped_local_id_note);
         if let Some(face_off) = historical_face_offset_info {
             if face_off.abs() > 1.0e-4 {
                 properties
@@ -2402,8 +2727,10 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
         if to_distance_info.is_none() && is_to_termination {
-            let scoped_histories =
-                histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+            let scoped_histories = histories_of_scope(
+                resolution.scope_histories.of(&scope.id),
+                resolution.histories,
+            );
             let previous =
                 cadmpeg_f3d_native::history_records::states::effective_scope_previous_history_state_id(
                     scope,
@@ -2415,14 +2742,20 @@ fn bind_one_extrude_profile_selection_indexed(
                     | PlanarProfileRef::SketchProfiles { sketch: id, .. }
                     | PlanarProfileRef::SketchRegions { sketch: id, .. }
                     | PlanarProfileRef::SketchSelection { sketch: id, .. },
-                ) => sketches.iter().find(|sketch| sketch.id == *id),
+                ) => sketch_by_id(sketches, fast, id.as_str()),
                 _ => None,
             };
             if let (Some(state), Some(previous), Some(sketch)) =
                 (scope.history_state_id(), previous, sketch)
             {
-                to_distance_info =
-                    historical_extrude_to_distance(sketch, 0.0, scoped_histories, state, previous);
+                to_distance_info = historical_extrude_to_distance(
+                    sketch,
+                    0.0,
+                    scoped_histories,
+                    state,
+                    previous,
+                    resolution.angular_tolerance,
+                );
             }
         }
         if let Some(dist) = to_distance_info {
@@ -2508,6 +2841,7 @@ pub(crate) fn unprofiled_region_losses(
     sketches: &[crate::design::sketches::Sketch],
     entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
+    caller_work: &crate::design::geometry::ProfileGeometryWork,
 ) -> Result<
     Vec<(
         cadmpeg_ir::design::ids::SketchEntityId,
@@ -2526,37 +2860,28 @@ pub(crate) fn unprofiled_region_losses(
         .iter()
         .filter_map(|(id, _)| sketch_of.get(id).copied())
         .collect();
-    let work = crate::design::geometry::ProfileGeometryWork::new();
+    let work = caller_work.with_isolated_flags();
     let target_sketches: Vec<_> = sketches
         .iter()
         .filter(|sketch| candidates.contains(&sketch.id))
         .collect();
     let mut boundaries = FastSet::default();
-    let workers = cadmpeg_core::parallelism().min(target_sketches.len());
-    let mut done = 0usize;
-    if workers > 1 {
-        if let Some(forks) = work.forks(workers) {
-            let results = ctx.fork_prefix(workers, &target_sketches, |local_ctx, &sketch| {
-                let local = forks.local();
-                let regions = crate::design::geometry::atomic_sketch_regions(
-                    sketch, entities, tolerance, &local, local_ctx,
-                )
-                .ok()?;
-                let mut sketch_boundaries = Vec::new();
-                if let Some(regions) = regions {
-                    for region in regions.iter() {
-                        sketch_boundaries
-                            .extend(region.boundary.iter().map(|use_| use_.entity.clone()));
-                    }
-                }
-                Some((sketch_boundaries, local.completed(&forks)?))
-            });
-            done = results.len();
-            for (sketch_boundaries, used) in results {
-                work.merge(&used);
-                boundaries.extend(sketch_boundaries);
+    let results = work.fork_prefix(ctx, &target_sketches, |local_ctx, local, &sketch| {
+        let regions = crate::design::geometry::atomic_sketch_regions(
+            sketch, entities, tolerance, local, local_ctx,
+        )
+        .ok()?;
+        let mut sketch_boundaries = Vec::new();
+        if let Some(regions) = regions {
+            for region in regions.iter() {
+                sketch_boundaries.extend(region.boundary.iter().map(|use_| use_.entity.clone()));
             }
         }
+        Some(sketch_boundaries)
+    });
+    let done = results.len();
+    for sketch_boundaries in results {
+        boundaries.extend(sketch_boundaries);
     }
     for &sketch in &target_sketches[done..] {
         if let Some(regions) =
@@ -2567,6 +2892,8 @@ pub(crate) fn unprofiled_region_losses(
             }
         }
     }
+    caller_work.note_skips_of(&work);
+    caller_work.finish_selection();
     for (id, note) in &mut unprofiled {
         if boundaries.contains(id) {
             *note = crate::loss::F3dLossCode::SketchCurveRegionBoundary.note(format!(
@@ -2632,12 +2959,10 @@ fn live_profile_members(
     group: &DesignConstructionOperandGroup,
     profile_curves: &[cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection],
 ) -> Option<LiveProfileMembers> {
-    let stream = native_stream(&group.id)?;
+    native_stream(&group.id)?;
     let in_group =
         |selection: &cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection| {
-            native_stream(&selection.id) == Some(stream)
-                && selection.scope_record_index == group.scope_record_index
-                && selection.group_record_index == group.record_index
+            selection_in_group(selection, group)
         };
     let mut live = Vec::new();
     let mut lost_members = Vec::new();
@@ -2664,10 +2989,8 @@ fn live_profile_members(
     live_group.try_set_members(live).ok()?;
     let profile_curves = profile_curves
         .iter()
+        .filter(|selection| in_group(selection))
         .filter_map(|selection| {
-            if !in_group(selection) {
-                return Some(selection.clone());
-            }
             let ordinal = *ordinals.get(&selection.group_member_ordinal)?;
             let mut selection = selection.clone();
             selection.group_member_ordinal = ordinal;
@@ -2681,37 +3004,43 @@ fn live_profile_members(
     })
 }
 
+#[cfg(test)]
 fn resolve_entity_selection_profile(
     group: &DesignConstructionOperandGroup,
     resolution: &EntitySelectionPathResolution<'_>,
+) -> Option<crate::design::profiles::ProfileRef> {
+    let index = SketchCurveIndex::for_slice(resolution.curve_identities);
+    resolve_entity_selection_profile_indexed(group, resolution, &index)
+}
+
+fn resolve_entity_selection_profile_indexed(
+    group: &DesignConstructionOperandGroup,
+    resolution: &EntitySelectionPathResolution<'_>,
+    index: &SketchCurveIndex<'_>,
 ) -> Option<crate::design::profiles::ProfileRef> {
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 
     if group.role() != DesignOperandRole::PROFILE {
         return None;
     }
-    let stream = native_stream(&group.id);
     let mut has_selection = false;
-    for selection in resolution.profile_curves.iter().filter(|selection| {
-        native_stream(&selection.id) == stream
-            && selection.group_record_index == group.record_index
-            && selection.scope_record_index == group.scope_record_index
-    }) {
+    for selection in resolution
+        .profile_curves
+        .iter()
+        .filter(|selection| selection_in_group(selection, group))
+    {
         if selection.compact_references() {
             return None;
         }
         has_selection = true;
     }
     if has_selection {
-        return resolve_profile_curve_regions(group, resolution);
+        return resolve_profile_curve_regions_indexed(group, resolution, index);
     }
-    let path = resolve_entity_selection_path(group, resolution)?;
+    let path = resolve_entity_selection_path_indexed(group, resolution, index)?;
     match path {
         PathCurves::Sketch { sketch, curves } => {
-            let source = resolution
-                .sketches
-                .iter()
-                .find(|source| source.id == sketch)?;
+            let source = find_by_sketch_id(resolution.sketches, sketch.as_str())?;
             if let Some(profiles) = loops_of_curves(&source.profiles, &curves, only_loop) {
                 return PlanarProfileRef::sketch_profiles(sketch, profiles)
                     .ok()
@@ -2728,10 +3057,7 @@ fn resolve_entity_selection_profile(
             ))
         }
         PathCurves::Spatial { sketch, curves } => {
-            let source = resolution
-                .spatial_sketches
-                .iter()
-                .find(|source| source.id == sketch)?;
+            let source = find_by_sketch_id(resolution.spatial_sketches, sketch.as_str())?;
             let profiles = loops_of_curves(&source.profiles, &curves, only_loop)?;
             ProfileRef::spatial_sketch_profiles(sketch, profiles).ok()
         }
@@ -2742,12 +3068,17 @@ fn selects_sketch_curves(
     group: &DesignConstructionOperandGroup,
     profile_curves: &[cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection],
 ) -> bool {
-    let stream = native_stream(&group.id);
-    profile_curves.iter().any(|selection| {
-        selection.scope_record_index == group.scope_record_index
-            && selection.group_record_index == group.record_index
-            && native_stream(&selection.id) == stream
-    })
+    profile_curves
+        .iter()
+        .any(|selection| selection_in_group(selection, group))
+}
+
+/// Whether a profile operand of `scope` selects curves of a Sketch that the
+/// design does not hold.
+fn names_absent_sketch(scope: &DesignParameterScope) -> bool {
+    scope
+        .extrude_native_profiles()
+        .is_some_and(|profiles| profiles.iter().any(|profile| profile.sketch_absent))
 }
 
 fn historical_face_profile_selection(
@@ -2756,96 +3087,12 @@ fn historical_face_profile_selection(
     previous_state_id: Option<i64>,
     scoped_histories: &[cadmpeg_f3d_native::history_records::AsmHistory],
     curved_face_note: &mut Option<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
+    untyped_local_id_note: &mut Option<cadmpeg_ir::report::loss::LossNote>,
+) -> Option<crate::design::profiles::PlanarProfileRef> {
     use crate::design::profiles::PlanarProfileRef;
-
-    let Some(previous_state_id) = previous_state_id else {
-        return Ok(None);
-    };
-    let Some((history, state)) = unique_history_state(scoped_histories, previous_state_id) else {
-        return Ok(None);
-    };
-    let Some(topology) = history.topology(state) else {
-        return Ok(None);
-    };
-    let Some(stream) = groups.first().and_then(|group| native_stream(&group.id)) else {
-        return Ok(None);
-    };
-    let carriers = face_profile_sets::FacePlanes::of(&topology);
-    let mut selected_faces = Vec::new();
-    for group in groups {
-        if native_stream(&group.id) != Some(stream) {
-            return Ok(None);
-        }
-        let Some(group_members) = member_run(group, members) else {
-            return Ok(None);
-        };
-        let mut candidates = None::<FastSet<i64>>;
-        for member in group_members {
-            let (kind, entity_ref) = match &member.historical {
-                Some(binding) => {
-                    if !binding.state_ids.is_empty()
-                        && !binding.state_ids.contains(&previous_state_id)
-                    {
-                        return Ok(None);
-                    }
-                    (Some(binding.kind), binding.entity_ref)
-                }
-                None => {
-                    let Ok(entity_ref) = i64::try_from(member.local_id) else {
-                        return Ok(None);
-                    };
-                    (None, entity_ref)
-                }
-            };
-            let member_faces = historical_profile_face_candidates(kind, entity_ref, &topology)?;
-            if member_faces.is_empty() {
-                return Ok(None);
-            }
-            candidates = Some(match candidates {
-                None => member_faces,
-                Some(mut candidates) => {
-                    candidates.retain(|face| member_faces.contains(face));
-                    candidates
-                }
-            });
-        }
-        let Some(candidates) = candidates else {
-            return Ok(None);
-        };
-        let mut candidates = candidates.into_iter();
-        let Some(face) = candidates.next() else {
-            return Ok(None);
-        };
-        if candidates.next().is_some() {
-            return Ok(None);
-        }
-        if carriers.is_curved(face) {
-            *curved_face_note = Some(crate::loss::F3dLossCode::FeatureExtrudeProfileFaceCurved.note(format!(
-                "Extrude profile group {}: its selection reads face {face} of the preceding state, which is on a curved carrier; the profile stays native.",
-                group.id,
-            )));
-            return Ok(None);
-        }
-        if !selected_faces.contains(&face) {
-            selected_faces.push(face);
-        }
-    }
-    if selected_faces.is_empty() {
-        return Ok(None);
-    }
-    let group_ids: Vec<_> = groups.iter().map(|group| group.id.clone()).collect();
-    Ok(PlanarProfileRef::historical_faces(previous_state_id, selected_faces, group_ids).ok())
-}
-
-fn historical_profile_face_candidates(
-    kind: Option<cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind>,
-    entity_ref: i64,
-    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
-) -> Result<FastSet<i64>, CodecError> {
     use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
-    let all_kinds = [
+    const ALL_KINDS: [AsmHistoricalEntityKind; 9] = [
         AsmHistoricalEntityKind::Face,
         AsmHistoricalEntityKind::Loop,
         AsmHistoricalEntityKind::Coedge,
@@ -2856,134 +3103,84 @@ fn historical_profile_face_candidates(
         AsmHistoricalEntityKind::Point,
         AsmHistoricalEntityKind::Surface,
     ];
-    let kinds = kind
-        .iter()
-        .chain(all_kinds.iter().filter(|_| kind.is_none()));
-    let loop_faces = |loop_ref| {
-        let mut faces = FastSet::default();
-        for relation in topology
-            .face_loops
-            .iter()
-            .filter(|relation| relation.member_refs.contains(&loop_ref))
-        {
-            faces.insert(relation.owner_ref);
+
+    let previous_state_id = previous_state_id?;
+    let (history, state) = unique_history_state(scoped_histories, previous_state_id)?;
+    let topology = history.topology(state)?;
+    let stream = groups.first().and_then(|group| native_stream(&group.id))?;
+    let carriers = face_profile_sets::FacePlanes::of(&topology);
+    let mut selected_faces = Vec::new();
+    let mut untyped_members = 0usize;
+    for group in groups {
+        if native_stream(&group.id) != Some(stream) {
+            return None;
         }
-        faces
-    };
-    let coedge_faces = |coedge_ref| {
-        let mut faces = FastSet::default();
-        for coedge in topology
-            .coedge_topology
-            .iter()
-            .filter(|coedge| coedge.coedge == coedge_ref)
-        {
-            for face in loop_faces(coedge.owner_loop) {
-                faces.insert(face);
+        let group_members = member_run(group, members)?;
+        let mut candidates = None::<FastSet<i64>>;
+        for member in group_members {
+            let member_faces = match &member.historical {
+                Some(binding) => {
+                    if !binding.state_ids.is_empty()
+                        && !binding.state_ids.contains(&previous_state_id)
+                    {
+                        return None;
+                    }
+                    topology.entity_faces(binding.kind, binding.entity_ref, true, true)
+                }
+                None => {
+                    let entity_ref = i64::try_from(member.local_id).ok()?;
+                    let mut matched_faces = None::<FastSet<i64>>;
+                    for kind in ALL_KINDS {
+                        let found = topology.entity_faces(kind, entity_ref, true, true);
+                        if !found.is_empty() && matched_faces.replace(found).is_some() {
+                            return None;
+                        }
+                    }
+                    untyped_members = untyped_members.checked_add(1_usize)?;
+                    matched_faces?
+                }
+            };
+            if member_faces.is_empty() {
+                return None;
             }
+            candidates = Some(match candidates {
+                None => member_faces,
+                Some(mut candidates) => {
+                    candidates.retain(|face| member_faces.contains(face));
+                    candidates
+                }
+            });
         }
-        Ok::<_, CodecError>(faces)
-    };
-    let edge_faces = |edge_ref| {
-        let mut faces = FastSet::default();
-        for coedge in topology
-            .coedge_topology
-            .iter()
-            .filter(|coedge| coedge.edge == edge_ref)
-        {
-            for face in loop_faces(coedge.owner_loop) {
-                faces.insert(face);
-            }
+        let mut candidates = candidates?.into_iter();
+        let face = candidates.next()?;
+        if candidates.next().is_some() {
+            return None;
         }
-        Ok::<_, CodecError>(faces)
-    };
-    let mut faces = FastSet::default();
-    for kind in kinds {
-        match kind {
-            AsmHistoricalEntityKind::Face => {
-                if topology.faces.contains(&entity_ref) {
-                    faces.insert(entity_ref);
-                }
-            }
-            AsmHistoricalEntityKind::Loop => {
-                for face in loop_faces(entity_ref) {
-                    faces.insert(face);
-                }
-            }
-            AsmHistoricalEntityKind::Coedge => {
-                for face in coedge_faces(entity_ref)? {
-                    faces.insert(face);
-                }
-            }
-            AsmHistoricalEntityKind::Edge => {
-                for face in edge_faces(entity_ref)? {
-                    faces.insert(face);
-                }
-            }
-            AsmHistoricalEntityKind::Pcurve => {
-                for binding in topology
-                    .coedge_pcurves
-                    .iter()
-                    .filter(|binding| binding.carrier == Some(entity_ref))
-                {
-                    for face in coedge_faces(binding.entity)? {
-                        faces.insert(face);
-                    }
-                }
-            }
-            AsmHistoricalEntityKind::Curve => {
-                for binding in topology
-                    .edge_curves
-                    .iter()
-                    .filter(|binding| binding.carrier == Some(entity_ref))
-                {
-                    for face in edge_faces(binding.entity)? {
-                        faces.insert(face);
-                    }
-                }
-            }
-            AsmHistoricalEntityKind::Vertex => {
-                for edge in topology
-                    .edge_vertices
-                    .iter()
-                    .filter(|edge| edge.start_vertex == entity_ref || edge.end_vertex == entity_ref)
-                {
-                    for face in edge_faces(edge.edge)? {
-                        faces.insert(face);
-                    }
-                }
-            }
-            AsmHistoricalEntityKind::Point => {
-                let mut vertices = FastSet::default();
-                for binding in topology
-                    .vertex_points
-                    .iter()
-                    .filter(|binding| binding.carrier == entity_ref)
-                {
-                    vertices.insert(binding.entity);
-                }
-                for edge in topology.edge_vertices.iter().filter(|edge| {
-                    vertices.contains(&edge.start_vertex) || vertices.contains(&edge.end_vertex)
-                }) {
-                    for face in edge_faces(edge.edge)? {
-                        faces.insert(face);
-                    }
-                }
-            }
-            AsmHistoricalEntityKind::Surface => {
-                for binding in topology
-                    .face_surfaces
-                    .iter()
-                    .filter(|binding| binding.carrier == entity_ref)
-                {
-                    faces.insert(binding.entity);
-                }
-            }
-            AsmHistoricalEntityKind::Body
-            | AsmHistoricalEntityKind::Region
-            | AsmHistoricalEntityKind::Shell => {}
+        if carriers.is_curved(face) {
+            *curved_face_note = Some(crate::loss::F3dLossCode::FeatureExtrudeProfileFaceCurved.note(format!(
+                "Extrude profile group {}: its selection reads face {face} of the preceding state, which is on a curved carrier; the profile stays native.",
+                group.id,
+            )).about(&group.id));
+            return None;
+        }
+        if !selected_faces.contains(&face) {
+            selected_faces.push(face);
         }
     }
-    Ok(faces)
+    if selected_faces.is_empty() {
+        return None;
+    }
+    let group_ids: Vec<_> = groups.iter().map(|group| group.id.clone()).collect();
+    let selected =
+        PlanarProfileRef::historical_faces(previous_state_id, selected_faces, group_ids).ok()?;
+    if untyped_members > 0 {
+        *untyped_local_id_note = Some(
+            crate::loss::F3dLossCode::FeatureProfileUntypedLocalIdAssumed.note(format!(
+                "{untyped_members} Extrude selection member(s) had no historical entity kind and resolved uniquely by local_id across ASM entity kinds."
+            )),
+        );
+    }
+    Some(selected)
 }
 
 fn compose_same_sketch_profile_group(
@@ -3145,6 +3342,7 @@ pub(super) fn resolved_extrude_profile_selection(
         )?;
     }
     let inferred_before_transition = resolution.profile_work.inferred_counts();
+    let assumed_before_transition = resolution.profile_work.assumed();
     if resolved_profiles.is_none() {
         if let (Some(state_id), Some(previous_state_id)) =
             (history_state_id, previous_history_state_id)
@@ -3155,41 +3353,45 @@ pub(super) fn resolved_extrude_profile_selection(
     }
     if let (Some(state_id), Some(previous_state_id)) = (history_state_id, previous_history_state_id)
     {
-        if let Some(proven) = cap_regions::cap_profile_selection(
-            sketch,
-            resolution,
-            (state_id, previous_state_id),
-            resolved_profiles.as_ref(),
-            cap_regions::CapPlane::Farthest { reach },
-        )? {
-            resolution
-                .profile_work
-                .set_inferred_counts(inferred_before_transition);
-            resolved_profiles = Some(proven);
-        } else if let Some(proven) = cap_regions::removed_regions(
-            sketch,
-            resolution,
-            (state_id, previous_state_id),
-            resolved_profiles.as_ref(),
-            cap_regions::RemovedScope::StoredProfile,
-        )? {
-            resolution
-                .profile_work
-                .set_inferred_counts(inferred_before_transition);
-            resolved_profiles = Some(proven);
-        } else if cut {
+        let (proven, cap_assumptions) = resolution.profile_work.reading(|| {
+            if let Some(proven) = cap_regions::cap_profile_selection(
+                sketch,
+                resolution,
+                (state_id, previous_state_id),
+                resolved_profiles.as_ref(),
+                cap_regions::CapPlane::Farthest { reach },
+            )? {
+                return Ok::<_, CodecError>(Some(proven));
+            }
             if let Some(proven) = cap_regions::removed_regions(
                 sketch,
                 resolution,
                 (state_id, previous_state_id),
                 resolved_profiles.as_ref(),
-                cap_regions::RemovedScope::BeyondProfile,
+                cap_regions::RemovedScope::StoredProfile,
             )? {
-                resolution
-                    .profile_work
-                    .set_inferred_counts(inferred_before_transition);
-                resolved_profiles = Some(proven);
+                return Ok(Some(proven));
             }
+            if cut {
+                return cap_regions::removed_regions(
+                    sketch,
+                    resolution,
+                    (state_id, previous_state_id),
+                    resolved_profiles.as_ref(),
+                    cap_regions::RemovedScope::BeyondProfile,
+                );
+            }
+            Ok(None)
+        });
+        if let Some(proven) = proven? {
+            resolution
+                .profile_work
+                .set_inferred_counts(inferred_before_transition);
+            resolution
+                .profile_work
+                .set_assumed(assumed_before_transition);
+            resolution.profile_work.assume(cap_assumptions);
+            resolved_profiles = Some(proven);
         }
     }
     if let (None, Some(curves)) = (&resolved_profiles, &picked_curves) {
@@ -3205,7 +3407,12 @@ pub(super) fn resolved_extrude_profile_selection(
             resolution.profile_work.note(ProfileNotes::SHORTEST_LOOP);
         }
     }
-    if resolved_profiles.is_none() && sketch.profiles.len() == 1 {
+    let has_text = resolution.entities.iter().any(|entity| {
+        entity.sketch == sketch.id
+            && !entity.construction
+            && matches!(entity.geometry, SketchGeometry::Text(_))
+    });
+    if resolved_profiles.is_none() && sketch.profiles.len() == 1 && !has_text {
         resolved_profiles = Some(ResolvedProfileSelection::Loops(vec![0]));
     }
     let profile = match resolved_profiles {
@@ -3303,9 +3510,27 @@ fn resolve_historical_faces_to_sketch(
     let edge_curves = KeyedRows::new(&prev_topology.edge_curves);
     let curve_axes = KeyedRows::new(&prev_topology.curve_axes);
     let edge_of = |coedge: i64| boundaries.coedges.sole(coedge).map(|row| row.edge);
+    let edge_points = prev_face_points_cell.get_or_init(|| FacePoints::new(&prev_topology));
     let axis_of = |edge: i64| {
         let axis = curve_axes.sole(edge_curves.sole(edge)?.carrier?)?;
-        Some((axis.origin, axis.direction))
+        let radius = edge_points
+            .edge_vertices(edge)
+            .ok()
+            .flatten()
+            .and_then(|v| {
+                let point = edge_points.sole_vertex_position(v.start_vertex)?;
+                let norm = axis.direction.norm();
+                if norm <= 0.0 {
+                    return None;
+                }
+                let unit = Vector3::new(
+                    axis.direction.x / norm,
+                    axis.direction.y / norm,
+                    axis.direction.z / norm,
+                );
+                Some(point.vector_from(axis.origin).cross(unit).norm())
+            });
+        Some((axis.origin, axis.direction, radius))
     };
     let mut face_edges = FastSet::default();
     let mut circle_axes = Vec::new();
@@ -3345,7 +3570,7 @@ fn resolve_historical_faces_to_sketch(
     }
 
     let mut best_match: Option<BestSketchMatch<'_>> = None;
-    let mut best_match_inferred_delta = (0, 0);
+    let mut best_match_inferred_delta = (0_usize, 0_usize);
     for candidate_sketch in sketches.iter().rev() {
         let crate::design::sketches::SketchFrame {
             origin: sk_origin,
@@ -3353,15 +3578,11 @@ fn resolve_historical_faces_to_sketch(
             ..
         } = candidate_sketch.frame;
         if let Some(fp) = &face_plane {
-            let align =
-                fp.normal.x * sk_normal.x + fp.normal.y * sk_normal.y + fp.normal.z * sk_normal.z;
-            if align.abs() < 0.98 {
+            if !axes_parallel(fp.normal, *sk_normal.as_raw(), resolution.angular_tolerance) {
                 continue;
             }
-        } else if let Some((_, axis_dir)) = circle_axes.first() {
-            let align =
-                axis_dir.x * sk_normal.x + axis_dir.y * sk_normal.y + axis_dir.z * sk_normal.z;
-            if align.abs() < 0.98 {
+        } else if let Some((_, axis_dir, _)) = circle_axes.first() {
+            if !axes_parallel(*axis_dir, *sk_normal.as_raw(), resolution.angular_tolerance) {
                 continue;
             }
         } else if let Some(first_pt) = face_verts.first() {
@@ -3375,7 +3596,7 @@ fn resolve_historical_faces_to_sketch(
         }
         let signed_plane_offset = face_verts
             .first()
-            .or_else(|| circle_axes.first().map(|(c, _)| c))
+            .or_else(|| circle_axes.first().map(|(c, _, _)| c))
             .or_else(|| face_plane.as_ref().map(|fp| &fp.origin))
             .map(|pt| pt.vector_from(*sk_origin).dot(*sk_normal.as_raw()));
         let Some(dist) = historical_extrude_to_distance(
@@ -3384,6 +3605,7 @@ fn resolve_historical_faces_to_sketch(
             histories,
             state_id,
             previous_state_id,
+            resolution.angular_tolerance,
         ) else {
             continue;
         };
@@ -3392,30 +3614,34 @@ fn resolve_historical_faces_to_sketch(
         }
         let mut matched_loops = Vec::new();
         if !circle_axes.is_empty() {
-            for &(c_origin, _) in &circle_axes {
+            for &(c_origin, _, edge_radius) in &circle_axes {
                 let p2 = candidate_sketch.frame.project(c_origin);
                 for (idx, prof) in candidate_sketch.profiles.iter().enumerate() {
-                    if prof.len() != circle_axes.len() {
+                    if prof.len() != 1 {
                         continue;
                     }
                     let Ok(idx_u32) = u32::try_from(idx) else {
                         continue;
                     };
-                    let on_circle_center = prof.iter().any(|use_| {
+                    let matches_circle = prof.iter().any(|use_| {
                         resolution
                             .profile_work
                             .find_entity(resolution.entities, &use_.entity)
                             .filter(|e| e.sketch == candidate_sketch.id)
                             .is_some_and(|e| match &e.geometry {
-                                SketchGeometry::Curve(PlanarCurve::Circle { center, .. }) => {
+                                SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) => {
                                     let du = p2.u - center.u;
                                     let dv = p2.v - center.v;
                                     du.hypot(dv) <= resolution.linear_tolerance * 10.0
+                                        && edge_radius.is_none_or(|r| {
+                                            (r - radius.get()).abs()
+                                                <= resolution.linear_tolerance * 10.0
+                                        })
                                 }
                                 _ => false,
                             })
                     });
-                    if on_circle_center && !matched_loops.contains(&idx_u32) {
+                    if matches_circle && !matched_loops.contains(&idx_u32) {
                         matched_loops.push(idx_u32);
                     }
                 }
@@ -3492,20 +3718,26 @@ fn resolve_historical_faces_to_sketch(
                 }
             }
         }
-        let mut candidate_inferred_delta = (0, 0);
+        let mut candidate_inferred_delta = (0_usize, 0_usize);
         if matched_loops.is_empty() {
             let before = resolution.profile_work.inferred_counts();
-            if let Ok(Some(ResolvedProfileSelection::Loops(loops))) = transition_profile_selection(
-                candidate_sketch,
-                resolution,
-                state_id,
-                previous_state_id,
-            ) {
+            let delta = if let Ok(Some(ResolvedProfileSelection::Loops(loops))) =
+                transition_profile_selection(
+                    candidate_sketch,
+                    resolution,
+                    state_id,
+                    previous_state_id,
+                ) {
                 matched_loops = loops;
                 let after = resolution.profile_work.inferred_counts();
-                candidate_inferred_delta = (after.0 - before.0, after.1 - before.1);
-            }
+                Some((after.0.checked_sub(before.0), after.1.checked_sub(before.1)))
+            } else {
+                None
+            };
             resolution.profile_work.set_inferred_counts(before);
+            if let Some((hole_delta, region_delta)) = delta {
+                candidate_inferred_delta = (hole_delta?, region_delta?);
+            }
         }
         if !matched_loops.is_empty() {
             matched_loops.sort_unstable();
@@ -3535,8 +3767,8 @@ fn resolve_historical_faces_to_sketch(
     {
         let cur = resolution.profile_work.inferred_counts();
         resolution.profile_work.set_inferred_counts((
-            cur.0 + best_match_inferred_delta.0,
-            cur.1 + best_match_inferred_delta.1,
+            cur.0.checked_add(best_match_inferred_delta.0)?,
+            cur.1.checked_add(best_match_inferred_delta.1)?,
         ));
         let prof_str = matched_loops
             .iter()
@@ -3569,12 +3801,88 @@ struct DistanceStepIndexes<'a> {
     surface_planes: KeyedRows<'a, cadmpeg_f3d_native::history_records::AsmHistoricalPlane>,
 }
 
+fn axis_alignment(direction: Vector3, normal: Vector3) -> f64 {
+    let norm = direction.norm();
+    if norm > 0.0 {
+        (direction.x * normal.x + direction.y * normal.y + direction.z * normal.z).abs() / norm
+    } else {
+        0.0
+    }
+}
+
+fn axes_parallel(direction: Vector3, normal: Vector3, angular_tolerance: f64) -> bool {
+    let Some(dir) = cadmpeg_ir::scalar::UnitVector3::normalized(direction) else {
+        return false;
+    };
+    let Some(norm) = cadmpeg_ir::scalar::UnitVector3::normalized(normal) else {
+        return false;
+    };
+    cadmpeg_ir::topology::parallel::directions(dir, norm, angular_tolerance.sin()).is_some()
+}
+
+#[derive(Clone, Copy)]
+enum ChainLimit {
+    MaxSteps(usize),
+    MaxChangedOrEmpty(usize),
+    EmptyOnly,
+}
+
+fn is_empty_transition(
+    transition: &cadmpeg_f3d_native::history_records::AsmHistoricalTransition,
+) -> bool {
+    transition.rows == cadmpeg_f3d_native::history_records::AsmHistoricalRowsDelta::default()
+        && topology_delta_keeps_entities(&transition.topology)
+}
+
+/// Walk parent states from `end_state` back to `previous_state_id` under
+/// `limit`. Returns `None` when the chain stops, violates `limit`, or fails to
+/// reach `previous_state_id`.
+fn state_chain_back<'a>(
+    history: &'a cadmpeg_f3d_native::history_records::AsmHistory,
+    end_state: &'a cadmpeg_f3d_native::history_records::AsmDeltaState,
+    previous_state_id: i64,
+    limit: ChainLimit,
+) -> Option<Vec<(&'a cadmpeg_f3d_native::history_records::AsmDeltaState, i64)>> {
+    let max_total = match limit {
+        ChainLimit::MaxSteps(n) => n,
+        ChainLimit::MaxChangedOrEmpty(_) | ChainLimit::EmptyOnly => history.states().len(),
+    };
+    let mut chain = Vec::new();
+    let mut changed = 0usize;
+    let mut cur = end_state;
+    while cur.state_id != previous_state_id && chain.len() < max_total {
+        let transition = cur.transition.as_ref()?;
+        let prev_id = transition.previous_state_id?;
+        if !chain.is_empty() {
+            let empty = is_empty_transition(transition);
+            match limit {
+                ChainLimit::MaxSteps(_) => {}
+                ChainLimit::EmptyOnly if !empty => return None,
+                ChainLimit::MaxChangedOrEmpty(max_changed) if !empty => {
+                    changed = changed.checked_add(1_usize)?;
+                    if changed >= max_changed {
+                        return None;
+                    }
+                }
+                ChainLimit::MaxChangedOrEmpty(_) | ChainLimit::EmptyOnly => {}
+            }
+        }
+        chain.push((cur, prev_id));
+        if prev_id == previous_state_id {
+            break;
+        }
+        cur = history.states().iter().find(|s| s.state_id == prev_id)?;
+    }
+    (chain.last().map(|(_, p)| *p) == Some(previous_state_id)).then_some(chain)
+}
+
 pub(crate) fn historical_extrude_to_distance(
     sketch: &crate::design::sketches::Sketch,
     start_offset: f64,
     histories: &[cadmpeg_f3d_native::history_records::AsmHistory],
     state_id: i64,
     previous_state_id: i64,
+    angular_tolerance: f64,
 ) -> Option<f64> {
     let crate::design::sketches::SketchFrame {
         origin: sketch_origin,
@@ -3587,16 +3895,12 @@ pub(crate) fn historical_extrude_to_distance(
     let end_curves = cadmpeg_f3d_native::history_records::FamilySlots::new(&end_topology.curves);
     let end_surfaces =
         cadmpeg_f3d_native::history_records::FamilySlots::new(&end_topology.surfaces);
-    let mut chain = Vec::new();
-    let mut cur = end_state;
-    while cur.state_id != previous_state_id && chain.len() < 8 {
-        let prev_id = cur.transition.as_ref()?.previous_state_id?;
-        chain.push(cur);
-        if prev_id == previous_state_id {
-            break;
-        }
-        cur = history.states().iter().find(|s| s.state_id == prev_id)?;
-    }
+    let chain = state_chain_back(
+        history,
+        end_state,
+        previous_state_id,
+        ChainLimit::MaxSteps(8),
+    )?;
     let signed_dist = |p: Point3| -> f64 {
         ((p.x - sketch_origin.x) * sketch_normal.x
             + (p.y - sketch_origin.y) * sketch_normal.y
@@ -3613,7 +3917,7 @@ pub(crate) fn historical_extrude_to_distance(
         cadmpeg_f3d_native::history_records::HeldTopologies::new(std::slice::from_ref(history));
     let step_indexes: Vec<DistanceStepIndexes<'_>> = chain
         .iter()
-        .filter_map(|&step_state| {
+        .filter_map(|&(step_state, _)| {
             let transition = step_state.transition.as_ref()?;
             let topology = held.topology(history, step_state)?;
             Some(DistanceStepIndexes {
@@ -3625,6 +3929,7 @@ pub(crate) fn historical_extrude_to_distance(
             })
         })
         .collect();
+    let axis_align = |direction: Vector3| axis_alignment(direction, *sketch_normal.as_raw());
     for step in &step_indexes {
         for &pt_id in &step.transition.topology.points.inserted {
             if !end_points.contains(pt_id) {
@@ -3639,10 +3944,7 @@ pub(crate) fn historical_extrude_to_distance(
                 continue;
             }
             if let Some(ca) = step.curve_axes.first(curve_id) {
-                let align = ca.direction.x * sketch_normal.x
-                    + ca.direction.y * sketch_normal.y
-                    + ca.direction.z * sketch_normal.z;
-                if align.abs() > 0.98 {
+                if axes_parallel(ca.direction, *sketch_normal.as_raw(), angular_tolerance) {
                     update_best(&mut best, signed_dist(ca.origin));
                 }
             }
@@ -3652,10 +3954,7 @@ pub(crate) fn historical_extrude_to_distance(
                 continue;
             }
             if let Some(sp) = step.surface_planes.first(surf_id) {
-                let align = sp.normal.x * sketch_normal.x
-                    + sp.normal.y * sketch_normal.y
-                    + sp.normal.z * sketch_normal.z;
-                if align.abs() > 0.98 {
+                if axes_parallel(sp.normal, *sketch_normal.as_raw(), angular_tolerance) {
                     update_best(&mut best, signed_dist(sp.origin));
                 }
             }
@@ -3677,29 +3976,14 @@ pub(crate) fn historical_extrude_to_distance(
                     continue;
                 }
                 if let Some(ca) = step.curve_axes.first(curve_id) {
-                    let align = ca.direction.x * sketch_normal.x
-                        + ca.direction.y * sketch_normal.y
-                        + ca.direction.z * sketch_normal.z;
-                    if align.abs() > 0.35 {
+                    let align = axis_align(ca.direction);
+                    if align > 0.35 {
                         let d = signed_dist(ca.origin);
                         if d.abs() > 0.1 {
-                            let tan_theta = (1.0 - align * align).max(0.0).sqrt() / align.abs();
+                            let tan_theta = (1.0 - align * align).max(0.0).sqrt() / align;
                             let d_adj = d + d.signum() * max_cyl_r * tan_theta;
                             update_best(&mut best, d_adj);
                         }
-                    }
-                }
-            }
-            for &surf_id in &step.transition.topology.surfaces.inserted {
-                if !end_surfaces.contains(surf_id) {
-                    continue;
-                }
-                if let Some(sp) = step.surface_planes.first(surf_id) {
-                    let align = sp.normal.x * sketch_normal.x
-                        + sp.normal.y * sketch_normal.y
-                        + sp.normal.z * sketch_normal.z;
-                    if align.abs() > 0.35 {
-                        update_best(&mut best, signed_dist(sp.origin));
                     }
                 }
             }
@@ -3720,24 +4004,14 @@ pub(in crate::design) fn transition_profile_selection(
     let Some((history, end_state)) = unique_history_state(resolution.histories, state_id) else {
         return Ok(None);
     };
-    let mut chain = Vec::new();
-    let mut cur = end_state;
-    while cur.state_id != previous_state_id && chain.len() < 8 {
-        let Some(prev_id) = cur.transition.as_ref().and_then(|t| t.previous_state_id) else {
-            return Ok(None);
-        };
-        chain.push((cur, prev_id));
-        if prev_id == previous_state_id {
-            break;
-        }
-        let Some(prev_state) = history.states().iter().find(|s| s.state_id == prev_id) else {
-            return Ok(None);
-        };
-        cur = prev_state;
-    }
-    if chain.last().map(|(_, p)| *p) != Some(previous_state_id) {
+    let Some(chain) = state_chain_back(
+        history,
+        end_state,
+        previous_state_id,
+        ChainLimit::MaxChangedOrEmpty(8),
+    ) else {
         return Ok(None);
-    }
+    };
     let inferred_before = resolution.profile_work.inferred_counts();
     let step_selections = chain
         .iter()
@@ -3758,8 +4032,15 @@ pub(in crate::design) fn transition_profile_selection(
                 },
             )?;
             let after_step = resolution.profile_work.inferred_counts();
-            let step_delta = (after_step.0 - before_step.0, after_step.1 - before_step.1);
             resolution.profile_work.set_inferred_counts(before_step);
+            let step_delta = (
+                after_step.0.checked_sub(before_step.0).ok_or_else(|| {
+                    CodecError::malformed("inferred hole count decreased during transition check")
+                })?,
+                after_step.1.checked_sub(before_step.1).ok_or_else(|| {
+                    CodecError::malformed("inferred region count decreased during transition check")
+                })?,
+            );
             Ok((sel, step_delta))
         })
         .collect::<Result<Vec<_>, CodecError>>()?;
@@ -3777,10 +4058,7 @@ pub(in crate::design) fn transition_profile_selection(
                     if j == i || other_sel.as_ref() == Some(sel) {
                         true
                     } else if let Some(t) = s.transition.as_ref() {
-                        t.rows
-                            == cadmpeg_f3d_native::history_records::AsmHistoricalRowsDelta::default(
-                            )
-                            && topology_delta_keeps_entities(&t.topology)
+                        is_empty_transition(t)
                     } else {
                         false
                     }
@@ -3797,9 +4075,17 @@ pub(in crate::design) fn transition_profile_selection(
                     .any(|(other_sel, d)| other_sel.as_ref() == Some(sel) && d.1 > 0),
             );
             let cur = resolution.profile_work.inferred_counts();
+            let holes = cur
+                .0
+                .checked_add(hole_inferred)
+                .ok_or_else(|| CodecError::malformed("inferred hole count overflows usize"))?;
+            let regions = cur
+                .1
+                .checked_add(region_inferred)
+                .ok_or_else(|| CodecError::malformed("inferred region count overflows usize"))?;
             resolution
                 .profile_work
-                .set_inferred_counts((cur.0 + hole_inferred, cur.1 + region_inferred));
+                .set_inferred_counts((holes, regions));
             return Ok(Some(sel.clone()));
         }
     }
@@ -3850,7 +4136,10 @@ fn transition_profile_selection_step(
         );
         if let Some(ResolvedProfileSelection::Loops(ref loops)) = selection {
             for &l in loops {
-                *cyl_counts.entry(l).or_insert(0) += 1;
+                let count = cyl_counts.entry(l).or_insert(0_usize);
+                *count = count.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::malformed("cylindrical profile count overflows usize")
+                })?;
             }
         }
         cylindrical_selections.push(selection);
@@ -3872,7 +4161,12 @@ fn transition_profile_selection_step(
                     )
                 {
                     for l in loops {
-                        *prev_cyl_counts.entry(l).or_insert(0) += 1;
+                        let count = prev_cyl_counts.entry(l).or_insert(0_usize);
+                        *count = count.checked_add(1_usize).ok_or_else(|| {
+                            CodecError::malformed(
+                                "previous cylindrical profile count overflows usize",
+                            )
+                        })?;
                     }
                 }
             }
@@ -3966,15 +4260,8 @@ fn transition_profile_selection_step(
         }
         inserted_selections.push(selection);
     }
-    let inserted = transition_inserted_profile_selection(
-        sketch,
-        entities,
-        tolerance,
-        inserted_selections,
-        profile_work,
-    );
-    if let Some(sel) = inserted {
-        if let ResolvedProfileSelection::Loops(ref loops) = sel {
+    let with_cyl_holes = |selection: ResolvedProfileSelection| {
+        if let ResolvedProfileSelection::Loops(ref loops) = selection {
             if loops.len() == 1
                 && !cyl_loops.is_empty()
                 && !cyl_loops.contains(&loops[0])
@@ -3983,35 +4270,34 @@ fn transition_profile_selection_step(
                     .and_then(|idx| sketch.profiles.get(idx))
                     .is_some_and(|p| p.len() > 1)
             {
-                if let Ok(region) =
-                    crate::design::profiles::SketchProfileRegion::loops(loops[0], cyl_loops.clone())
+                if let Some(region) =
+                    crate::design::geometry::loop_nesting::region_with_cylinder_loops(
+                        sketch,
+                        entities,
+                        loops[0],
+                        &cyl_loops,
+                        tolerance,
+                        profile_work,
+                    )
                 {
-                    return Ok(Some(ResolvedProfileSelection::Regions(vec![region])));
+                    return ResolvedProfileSelection::Regions(vec![region]);
                 }
             }
         }
-        return Ok(Some(sel));
+        selection
+    };
+    if let Some(sel) = transition_inserted_profile_selection(
+        sketch,
+        entities,
+        tolerance,
+        inserted_selections,
+        profile_work,
+    ) {
+        return Ok(Some(with_cyl_holes(sel)));
     }
     if !cap_selections.is_empty() && cap_selections.iter().all(Option::is_some) {
         if let Some(selection) = unique_resolved_selection(cap_selections) {
-            if let ResolvedProfileSelection::Loops(ref loops) = selection {
-                if loops.len() == 1
-                    && !cyl_loops.is_empty()
-                    && !cyl_loops.contains(&loops[0])
-                    && usize::try_from(loops[0])
-                        .ok()
-                        .and_then(|idx| sketch.profiles.get(idx))
-                        .is_some_and(|p| p.len() > 1)
-                {
-                    if let Ok(region) = crate::design::profiles::SketchProfileRegion::loops(
-                        loops[0],
-                        cyl_loops.clone(),
-                    ) {
-                        return Ok(Some(ResolvedProfileSelection::Regions(vec![region])));
-                    }
-                }
-            }
-            return Ok(Some(selection));
+            return Ok(Some(with_cyl_holes(selection)));
         }
     }
     if let Some(selection) = unique_resolved_selection(cylindrical_selections) {
@@ -4130,7 +4416,18 @@ fn circles_bounding(
     tolerance: f64,
     work: &ProfileGeometryWork,
 ) -> Option<Vec<u32>> {
-    let mut on_circles = vec![false; corners.len()];
+    let mut projected: Vec<(Point2, bool)> = Vec::new();
+    for corner in corners {
+        let point = sketch.frame.project(corner.position);
+        match projected
+            .iter_mut()
+            .find(|(existing, _)| (existing.u - point.u).hypot(existing.v - point.v) <= tolerance)
+        {
+            Some((_, closes)) => *closes |= corner.closes,
+            None => projected.push((point, corner.closes)),
+        }
+    }
+    let mut on_circles = vec![false; projected.len()];
     let mut circles = Vec::new();
     for (index, profile) in (0..).zip(&sketch.profiles) {
         let [use_] = profile.as_slice() else {
@@ -4144,13 +4441,12 @@ fn circles_bounding(
         }) else {
             continue;
         };
-        let touching = |corner: &FaceCorner| {
-            let point = sketch.frame.project(corner.position);
-            point_on_sketch_curve(point, &circle.geometry, tolerance)
-        };
-        let on: Vec<bool> = corners.iter().map(touching).collect();
-        let held = || corners.iter().zip(&on).filter(|(_, on)| **on);
-        if held().count() >= 2 || held().any(|(corner, _)| corner.closes) {
+        let on: Vec<bool> = projected
+            .iter()
+            .map(|(point, _)| point_on_sketch_curve(*point, &circle.geometry, tolerance))
+            .collect();
+        let held = || projected.iter().zip(&on).filter(|(_, on)| **on);
+        if held().count() >= 2 || held().any(|((_, closes), _)| *closes) {
             circles.push(index);
             on_circles
                 .iter_mut()
@@ -4171,24 +4467,12 @@ fn linked_transition_state(
     &cadmpeg_f3d_native::history_records::AsmDeltaState,
 )> {
     let found = unique_history_state(histories, state_id)?;
-    let state_count: usize = histories.iter().map(|history| history.states().len()).sum();
-    let mut linked = found.1.transition.as_ref()?.previous_state_id?;
-    for _ in 0..state_count {
-        if linked == previous_state_id {
-            return Some(found);
-        }
-        let transition = unique_history_state(histories, linked)?
-            .1
-            .transition
-            .as_ref()?;
-        if transition.rows != cadmpeg_f3d_native::history_records::AsmHistoricalRowsDelta::default()
-            || !topology_delta_keeps_entities(&transition.topology)
-        {
-            return None;
-        }
-        linked = transition.previous_state_id?;
-    }
-    None
+    let chain = state_chain_back(found.0, found.1, previous_state_id, ChainLimit::EmptyOnly)?;
+    chain
+        .iter()
+        .skip(1)
+        .all(|(state, _)| unique_history_state(histories, state.state_id).is_some())
+        .then_some(found)
 }
 
 fn topology_delta_keeps_entities(
@@ -4227,10 +4511,11 @@ fn points_share_sketch_offset(
     offsets.all(|offset| (offset - first).abs() <= tolerance)
 }
 
-pub(super) fn circle_indices_outside_body(
+fn concentric_circles_between(
     circles: &[(u32, f64)],
     inner: f64,
     outer: f64,
+    min_count: usize,
     tolerance: f64,
 ) -> Option<Vec<u32>> {
     let mut chosen: Vec<(u32, f64)> = circles
@@ -4238,7 +4523,7 @@ pub(super) fn circle_indices_outside_body(
         .copied()
         .filter(|(_, radius)| *radius > inner + tolerance && *radius <= outer + tolerance)
         .collect();
-    if chosen.len() < 2
+    if chosen.len() < min_count
         || !chosen
             .iter()
             .any(|(_, radius)| (radius - outer).abs() <= tolerance)
@@ -4247,6 +4532,15 @@ pub(super) fn circle_indices_outside_body(
     }
     chosen.sort_by(|left, right| left.1.total_cmp(&right.1).then(left.0.cmp(&right.0)));
     Some(chosen.into_iter().map(|(index, _)| index).collect())
+}
+
+pub(super) fn circle_indices_outside_body(
+    circles: &[(u32, f64)],
+    inner: f64,
+    outer: f64,
+    tolerance: f64,
+) -> Option<Vec<u32>> {
+    concentric_circles_between(circles, inner, outer, 2, tolerance)
 }
 
 pub(super) fn circle_indices_inward_shoulder(
@@ -4269,20 +4563,7 @@ pub(super) fn circle_indices_inward_shoulder(
     if outer_radius > wall + tolerance {
         return None;
     }
-    let mut chosen: Vec<(u32, f64)> = circles
-        .iter()
-        .copied()
-        .filter(|(_, radius)| *radius > inner + tolerance && *radius <= outer_radius + tolerance)
-        .collect();
-    if chosen.is_empty()
-        || !chosen
-            .iter()
-            .any(|(_, radius)| (radius - outer_radius).abs() <= tolerance)
-    {
-        return None;
-    }
-    chosen.sort_by(|left, right| left.1.total_cmp(&right.1).then(left.0.cmp(&right.0)));
-    Some(chosen.into_iter().map(|(index, _)| index).collect())
+    concentric_circles_between(circles, inner, outer_radius, 1, tolerance)
 }
 
 pub(super) struct ConcentricCircle<'a> {
@@ -4371,9 +4652,7 @@ fn agreed_face_radii(
         if planes.next().is_some() {
             return None;
         }
-        let align =
-            plane.normal.x * normal.x + plane.normal.y * normal.y + plane.normal.z * normal.z;
-        if align.abs() < angular_tolerance.cos() {
+        if !axes_parallel(plane.normal, normal, angular_tolerance) {
             continue;
         }
         let mut projected = Vec::new();
@@ -4425,6 +4704,24 @@ fn agreed_face_radii(
     agreed
 }
 
+fn cylinder_centered_at(
+    sketch: &crate::design::sketches::Sketch,
+    center: Point2,
+    cylinder: &cadmpeg_f3d_native::history_records::AsmHistoricalCylinder,
+    tolerance: f64,
+    angular_tolerance: f64,
+) -> bool {
+    axes_parallel(
+        cylinder.axis,
+        *sketch.frame.normal.as_raw(),
+        angular_tolerance,
+    ) && cylinder.radius.is_finite()
+        && {
+            let point = sketch.frame.project(cylinder.origin);
+            (point.u - center.u).hypot(point.v - center.v) <= tolerance
+        }
+}
+
 fn rings_from_body_to_sketch_circle(
     rings: BodyCircleRings<'_>,
 ) -> Option<Vec<crate::design::profiles::SketchProfileRegion>> {
@@ -4437,11 +4734,6 @@ fn rings_from_body_to_sketch_circle(
         ..
     } = rings;
     let previous = previous?;
-    let crate::design::sketches::SketchFrame {
-        normal: sketch_normal,
-        ..
-    } = sketch.frame;
-    let normal = *sketch_normal.as_raw();
     let circles = sketch_circle_profiles(sketch, entities);
     let (inner, outer, outer_profile) = agreed_face_radii(rings, &circles, |circle, _, outer| {
         (outer - circle.radius).abs() <= tolerance
@@ -4454,9 +4746,13 @@ fn rings_from_body_to_sketch_circle(
             <= tolerance
     };
     let body = previous.surface_cylinders.iter().any(|cylinder| {
-        let align =
-            cylinder.axis.x * normal.x + cylinder.axis.y * normal.y + cylinder.axis.z * normal.z;
-        (cylinder.radius - inner).abs() <= tolerance && align.abs() >= angular_tolerance.cos()
+        cylinder_centered_at(
+            sketch,
+            outer_circle.center,
+            cylinder,
+            tolerance,
+            angular_tolerance,
+        ) && (cylinder.radius - inner).abs() <= tolerance
     });
     if !body {
         return None;
@@ -4485,11 +4781,6 @@ fn rings_from_sketch_circle_in_to_body(
         ..
     } = rings;
     let previous = previous?;
-    let crate::design::sketches::SketchFrame {
-        normal: sketch_normal,
-        ..
-    } = sketch.frame;
-    let normal = *sketch_normal.as_raw();
     let circles = sketch_circle_profiles(sketch, entities);
     let (inner, body, inner_profile) =
         agreed_face_radii(rings, &circles, |circle, inner, outer| {
@@ -4503,12 +4794,13 @@ fn rings_from_sketch_circle_in_to_body(
             <= tolerance
     };
     let centered = |cylinder: &cadmpeg_f3d_native::history_records::AsmHistoricalCylinder| {
-        let align =
-            cylinder.axis.x * normal.x + cylinder.axis.y * normal.y + cylinder.axis.z * normal.z;
-        align.abs() >= angular_tolerance.cos() && cylinder.radius.is_finite() && {
-            let point = sketch.frame.project(cylinder.origin);
-            (point.u - inner_circle.center.u).hypot(point.v - inner_circle.center.v) <= tolerance
-        }
+        cylinder_centered_at(
+            sketch,
+            inner_circle.center,
+            cylinder,
+            tolerance,
+            angular_tolerance,
+        )
     };
     if !previous
         .surface_cylinders
@@ -4543,7 +4835,7 @@ pub(super) fn concentric_ring_regions(
     innermost_hole: Option<&ConcentricCircle<'_>>,
 ) -> Option<Vec<crate::design::profiles::SketchProfileRegion>> {
     use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
-    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
 
     let circle_use = |circle: &ConcentricCircle<'_>, reversed: bool| {
         Some(SketchProfileBoundaryUse {
@@ -4591,7 +4883,8 @@ fn inserted_cylindrical_profile_selection(
     let alignment = cylinder.axis.x * sketch_normal.x
         + cylinder.axis.y * sketch_normal.y
         + cylinder.axis.z * sketch_normal.z;
-    if alignment.abs() < angular_tolerance.cos() {
+    if !axes_parallel(cylinder.axis, *sketch_normal.as_raw(), angular_tolerance) || alignment == 0.0
+    {
         return None;
     }
     let offset = (sketch_origin.x - cylinder.origin.x) * sketch_normal.x
@@ -4690,11 +4983,9 @@ fn resolved_spatial_extrude_profile_selection(
         .into_iter()
         .map(|member| {
             let (primary, secondary) = picked_curve(member)?;
-            let curve = cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
-                &sketch.id, primary, secondary,
-            );
-            let mut using = loops_using(&sketch.profiles, &curve);
-            using.next().filter(|_| using.next().is_none())
+            let curve =
+                cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch.id, primary, secondary);
+            sole_loop(loops_using(&sketch.profiles, &curve))
         })
         .collect();
     if let Some(profile) = named.iter().copied().flatten().next() {
@@ -4809,7 +5100,10 @@ fn outside_elliptical_profile(
     let axes = [u_axis, Vector3::from(profile.normal).cross(u_axis)];
     let project =
         |point: Point3| axes.map(|axis| point.vector_from(profile.origin.get()).dot(axis));
-    let mut boxes = Vec::with_capacity(2 * profile.boundary.len());
+    let mut boxes = Vec::new();
+    if let Some(capacity) = profile.boundary.len().checked_mul(2_usize) {
+        boxes.reserve(capacity);
+    }
     let mut elliptical = false;
     for use_ in &profile.boundary {
         let Some(entity) = entities
@@ -4903,10 +5197,12 @@ fn spatial_polyline_profile_containing_points(
             && points.iter().all(|point| {
                 let point = project(*point);
                 encloses(polygon.iter().copied(), point)
-                    || polygon.iter().enumerate().any(|(index, start)| {
-                        let end = polygon[(index + 1) % polygon.len()];
-                        point_chord_distance(point, (*start, end)) <= tolerance
-                    })
+                    || polygon
+                        .iter()
+                        .zip(polygon.iter().cycle().skip(1))
+                        .any(|(start, end)| {
+                            point_chord_distance(point, (*start, *end)) <= tolerance
+                        })
             })
         {
             let Ok(index) = u32::try_from(index) else {
@@ -5265,14 +5561,18 @@ fn historical_selection_regions(
             };
         selections.push(selection);
     }
-    if let Some(joined) = ordered_unique_profile_selections(&selections) {
-        return Ok(Some(joined));
+    Ok(combine_member_selections(members, sketch, &selections))
+}
+
+fn combine_member_selections(
+    members: &[&DesignExtrudeSelectionMember],
+    sketch: &crate::design::sketches::Sketch,
+    selections: &[Option<ResolvedProfileSelection>],
+) -> Option<ResolvedProfileSelection> {
+    if let Some(joined) = ordered_unique_profile_selections(selections) {
+        return Some(joined);
     }
-    Ok(region_with_boundary_selection_members(
-        members,
-        sketch,
-        &selections,
-    ))
+    region_with_boundary_selection_members(members, sketch, selections)
 }
 
 fn same_member_point_bits(left: &[Vec<Point3>], right: &[Vec<Point3>]) -> bool {
@@ -5311,14 +5611,7 @@ fn selection_for_member_points(
             selection_containing_points(sketch, entities, points, tolerance, profile_work, ctx)?;
         selections.push(selection);
     }
-    if let Some(joined) = ordered_unique_profile_selections(&selections) {
-        return Ok(Some(joined));
-    }
-    Ok(region_with_boundary_selection_members(
-        members,
-        sketch,
-        &selections,
-    ))
+    Ok(combine_member_selections(members, sketch, &selections))
 }
 
 fn region_with_boundary_selection_members(
@@ -5332,7 +5625,7 @@ fn region_with_boundary_selection_members(
         Some(ResolvedProfileSelection::Regions(regions)) => Some(regions.as_slice()),
         _ => None,
     });
-    let Some([region]) = regions.next() else {
+    let [region] = regions.next()? else {
         return None;
     };
     let SketchProfileRegion::Loops { loops } = region else {
@@ -5466,6 +5759,7 @@ pub(in crate::design) fn selection_containing_points(
         }
     }
     let mut boundaries = Vec::new();
+    let mut half_line_boundaries = Vec::new();
     let mut had_partial_boundary_match = false;
     for (index, profile) in sketch.profiles.iter().enumerate() {
         let profile_entities = profile
@@ -5486,6 +5780,7 @@ pub(in crate::design) fn selection_containing_points(
                 break;
             }
         }
+        let mut used_half_line_span = false;
         if matches && points.len() >= 2 && unique_projected.len() == 1 {
             let p0 = unique_projected[0];
             let on_curve = profile_entities.iter().flatten().any(|entity| {
@@ -5515,7 +5810,9 @@ pub(in crate::design) fn selection_containing_points(
                     SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
                         let seg_len = (p0.u - p1.u).hypot(p0.v - p1.v);
                         let line_len = (start.u - end.u).hypot(start.v - end.v);
-                        seg_len >= 0.5 * line_len
+                        let accepted = seg_len >= 0.5 * line_len;
+                        used_half_line_span |= accepted;
+                        accepted
                     }
                     _ => true,
                 }
@@ -5549,6 +5846,9 @@ pub(in crate::design) fn selection_containing_points(
                 return Ok(None);
             };
             boundaries.push(index);
+            if used_half_line_span {
+                half_line_boundaries.push(index);
+            }
         }
     }
     if boundaries.len() > 1 && unique_projected.len() == 2 {
@@ -5579,6 +5879,9 @@ pub(in crate::design) fn selection_containing_points(
         }
     }
     if let [profile] = boundaries.as_slice() {
+        if half_line_boundaries.contains(profile) {
+            profile_work.note(ProfileNotes::HALF_LINE_SPAN);
+        }
         let loops = vec![*profile];
         return Ok(Some(ResolvedProfileSelection::Loops(loops)));
     }
@@ -5619,41 +5922,28 @@ pub(in crate::design) fn selection_containing_points(
 pub(crate) struct SketchProfileResolution<'a> {
     pub(crate) entities: &'a [DesignEntityHeader],
     pub(crate) histories: &'a [cadmpeg_f3d_native::history_records::AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) linear_tolerance: f64,
     pub(crate) angular_tolerance: f64,
     pub(crate) paths: EntitySelectionPathResolution<'a>,
 }
 
-fn resolve_profile_curve_regions(
+fn resolve_profile_curve_regions_indexed(
     group: &DesignConstructionOperandGroup,
     resolution: &EntitySelectionPathResolution<'_>,
+    index: &SketchCurveIndex<'_>,
 ) -> Option<crate::design::profiles::ProfileRef> {
     use crate::design::profiles::{
         PlanarProfileRef, ProfileRef, SketchProfileLoops, SketchProfileRegion,
     };
     let stream = native_stream(&group.id)?;
     let (sketch, curves) =
-        profile_curve_selection_candidates(group, stream, resolution, false, false)?;
-    let source = resolution
-        .sketches
-        .iter()
-        .find(|source| source.id == sketch)?;
+        profile_curve_selection_candidates_indexed(group, stream, resolution, index, false, false)?;
+    let source = find_by_sketch_id(resolution.sketches, sketch.as_str())?;
     let mut regions = Vec::new();
     let mut unions = Vec::new();
     let mut curve_cursor = 0usize;
-    let mut by_member = HashMap::new();
-    for selection in resolution.profile_curves.iter().filter(|selection| {
-        native_stream(&selection.id) == Some(stream)
-            && selection.scope_record_index == group.scope_record_index
-            && selection.group_record_index == group.record_index
-    }) {
-        by_member
-            .entry((selection.group_member_ordinal, selection.record_index))
-            .or_insert(selection);
-    }
-    for (ordinal, record_index) in group.members().iter().enumerate() {
-        let selection = *by_member.get(&(u32::try_from(ordinal).ok()?, record_index.value))?;
+    for selection in stored_rings::member_selections(group, resolution.profile_curves)? {
         if !selection.valid_layout() {
             return None;
         }
@@ -5672,15 +5962,10 @@ fn resolve_profile_curve_regions(
                     {
                         return None;
                     }
-                    let mut matches =
-                        source.profiles.iter().enumerate().filter(|(_, profile)| {
-                            profile_matches_entry_candidates(profile, selected)
-                        });
-                    let (index, _) = matches.next()?;
-                    if matches.next().is_some() {
-                        return None;
-                    }
-                    Some((u32::try_from(index).ok()?, !loop_.outer))
+                    let index = unique_matching_profile(source, |profile| {
+                        profile_matches_entry_candidates(profile, selected)
+                    })?;
+                    Some((index, !loop_.outer))
                 }))?;
                 group_regions.push(SketchProfileRegion::Loops { loops });
             }
@@ -5692,9 +5977,7 @@ fn resolve_profile_curve_regions(
                 group_regions.as_slice()
             };
             for region in selected {
-                if !regions.contains(region) {
-                    regions.push(region.clone());
-                }
+                record_region(region.clone(), 0, &mut Vec::new(), &mut regions);
             }
         }
     }
@@ -5707,10 +5990,25 @@ fn resolve_profile_curve_regions(
         .map(ProfileRef::Planar)
 }
 
+fn sole_profile_group<'a>(
+    scope: &DesignParameterScope,
+    operand: &DesignSketchProfileOperand,
+    groups: &'a [DesignConstructionOperandGroup],
+) -> Option<&'a DesignConstructionOperandGroup> {
+    let stream = native_stream(&scope.id);
+    sole(groups.iter().filter(|group| {
+        native_stream(&group.id) == stream
+            && group.scope_record_index == scope.record_index
+            && group.role() == DesignOperandRole::PROFILE
+            && matches!(group.members(), [member] if member.value == operand.record_index)
+    }))
+}
+
 fn compact_profile_arrangement(
     scope: &DesignParameterScope,
     sketch: &crate::design::sketches::Sketch,
     resolution: &SketchCurveSelectionResolution<'_>,
+    index: &SketchCurveIndex<'_>,
     scoped: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<crate::design::profiles::ProfileRef>, CodecError> {
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
@@ -5718,26 +6016,21 @@ fn compact_profile_arrangement(
     let Some(operand) = scope.extrude_profile() else {
         return Ok(None);
     };
-    let mut groups = resolution.groups.iter().filter(|group| {
-        native_stream(&group.id) == native_stream(&scope.id)
-            && group.scope_record_index == scope.record_index
-            && group.role() == DesignOperandRole::PROFILE
-            && matches!(group.members(), [member] if member.value == operand.record_index)
-    });
-    let Some(group) = groups.next().filter(|_| groups.next().is_none()) else {
+    let Some(group) = sole_profile_group(scope, operand, resolution.groups) else {
         return Ok(None);
     };
-    if !resolution.paths.profile_curves.iter().any(|selection| {
-        native_stream(&selection.id) == native_stream(&group.id)
-            && selection.scope_record_index == group.scope_record_index
-            && selection.group_record_index == group.record_index
-            && selection.compact_references()
-    }) {
+    if !resolution
+        .paths
+        .profile_curves
+        .iter()
+        .any(|selection| selection_in_group(selection, group) && selection.compact_references())
+    {
         return Ok(None);
     }
-    let selected = resolve_profile_curve_arrangement_regions(
+    let selected = resolve_profile_curve_arrangement_regions_indexed(
         group,
         &resolution.paths,
+        index,
         scoped,
         ArrangementReading {
             allow_assumptions: false,
@@ -5751,40 +6044,48 @@ fn compact_profile_arrangement(
     }))
 }
 
+#[cfg(test)]
 fn compact_profile_loops(
     scope: &DesignParameterScope,
     sketch: &crate::design::sketches::Sketch,
     resolution: &SketchCurveSelectionResolution<'_>,
 ) -> Option<crate::design::profiles::ProfileRef> {
+    let index = SketchCurveIndex::for_slice(resolution.paths.curve_identities);
+    compact_profile_loops_indexed(scope, sketch, resolution, &index)
+}
+
+fn compact_profile_loops_indexed(
+    scope: &DesignParameterScope,
+    sketch: &crate::design::sketches::Sketch,
+    resolution: &SketchCurveSelectionResolution<'_>,
+    index: &SketchCurveIndex<'_>,
+) -> Option<crate::design::profiles::ProfileRef> {
     if sketch.profiles.is_empty() {
         return None;
     }
     let operand = scope.extrude_profile()?;
-    let mut groups = resolution.groups.iter().filter(|group| {
-        native_stream(&group.id) == native_stream(&scope.id)
-            && group.scope_record_index == scope.record_index
-            && group.role() == DesignOperandRole::PROFILE
-            && matches!(group.members(), [member] if member.value == operand.record_index)
-    });
-    let group = groups.next()?;
-    if groups.next().is_some() {
-        return None;
-    }
-    compact_profile_loop_selection(group, &resolution.paths)
+    let group = sole_profile_group(scope, operand, resolution.groups)?;
+    compact_profile_loop_selection_indexed(group, &resolution.paths, index)
 }
 
+#[cfg(test)]
 fn compact_profile_loop_selection(
     group: &DesignConstructionOperandGroup,
     resolution: &EntitySelectionPathResolution<'_>,
 ) -> Option<crate::design::profiles::ProfileRef> {
+    let index = SketchCurveIndex::for_slice(resolution.curve_identities);
+    compact_profile_loop_selection_indexed(group, resolution, &index)
+}
+
+fn compact_profile_loop_selection_indexed(
+    group: &DesignConstructionOperandGroup,
+    resolution: &EntitySelectionPathResolution<'_>,
+    index: &SketchCurveIndex<'_>,
+) -> Option<crate::design::profiles::ProfileRef> {
     let mut selections = resolution
         .profile_curves
         .iter()
-        .filter(|selection| {
-            native_stream(&selection.id) == native_stream(&group.id)
-                && selection.scope_record_index == group.scope_record_index
-                && selection.group_record_index == group.record_index
-        })
+        .filter(|selection| selection_in_group(selection, group))
         .peekable();
     if selections.peek().is_none()
         || selections
@@ -5792,7 +6093,7 @@ fn compact_profile_loop_selection(
     {
         return None;
     }
-    resolve_profile_curve_regions(group, resolution)
+    resolve_profile_curve_regions_indexed(group, resolution, index)
 }
 
 /// Which readings of stored curve rings an arrangement search admits.
@@ -5803,9 +6104,21 @@ struct ArrangementReading {
     unions: bool,
 }
 
+#[cfg(test)]
 fn resolve_profile_curve_arrangement_regions(
     group: &DesignConstructionOperandGroup,
     resolution: &EntitySelectionPathResolution<'_>,
+    scoped: ScopedExtrudeProfileResolution<'_>,
+    reading: ArrangementReading,
+) -> Result<Option<crate::design::profiles::ProfileRef>, CodecError> {
+    let index = SketchCurveIndex::for_slice(resolution.curve_identities);
+    resolve_profile_curve_arrangement_regions_indexed(group, resolution, &index, scoped, reading)
+}
+
+fn resolve_profile_curve_arrangement_regions_indexed(
+    group: &DesignConstructionOperandGroup,
+    resolution: &EntitySelectionPathResolution<'_>,
+    index: &SketchCurveIndex<'_>,
     scoped: ScopedExtrudeProfileResolution<'_>,
     reading: ArrangementReading,
 ) -> Result<Option<crate::design::profiles::ProfileRef>, CodecError> {
@@ -5820,11 +6133,7 @@ fn resolve_profile_curve_arrangement_regions(
     let selections = resolution
         .profile_curves
         .iter()
-        .filter(|selection| {
-            native_stream(&selection.id) == Some(stream)
-                && selection.scope_record_index == group.scope_record_index
-                && selection.group_record_index == group.record_index
-        })
+        .filter(|selection| selection_in_group(selection, group))
         .collect::<Vec<_>>();
     let compact = selections
         .iter()
@@ -5847,27 +6156,25 @@ fn resolve_profile_curve_arrangement_regions(
     {
         return Ok(None);
     }
-    let Some((sketch, curves)) = profile_curve_selection_curves(group, stream, resolution, compact)
+    let Some((sketch, curves)) =
+        profile_curve_selection_curves_indexed(group, stream, resolution, index, compact)
     else {
         return Ok(None);
     };
-    let Some(source) = resolution
-        .sketches
-        .iter()
-        .find(|source| source.id == sketch)
-    else {
+    let Some(source) = find_by_sketch_id(resolution.sketches, sketch.as_str()) else {
         return Ok(None);
     };
     let mut regions = Vec::new();
     let mut assumed = false;
     let mut flags_read = false;
     let mut ring_assumptions = ProfileNotes::NONE;
+    let mut coincident_direction = ProfileNotes::NONE;
     let mut unions = Vec::new();
     let mut cursor = 0usize;
-    for selection in stored_rings::member_selections(group, resolution.profile_curves) {
-        let Some(selection) = selection else {
-            return Ok(None);
-        };
+    let Some(selections) = stored_rings::member_selections(group, resolution.profile_curves) else {
+        return Ok(None);
+    };
+    for selection in selections {
         if !selection.valid_layout() {
             return Ok(None);
         }
@@ -5924,12 +6231,12 @@ fn resolve_profile_curve_arrangement_regions(
                                 if let [region] = selected.regions.as_slice() {
                                     flags_read |= allow_assumptions || !selected.identity_unique;
                                     ring_assumptions |= selected.assumed(allow_assumptions);
-                                    if position > 0 {
-                                        further_found.push(region.clone());
-                                    }
-                                    if !regions.contains(region) {
-                                        regions.push(region.clone());
-                                    }
+                                    record_region(
+                                        region.clone(),
+                                        position,
+                                        &mut further_found,
+                                        &mut regions,
+                                    );
                                     continue;
                                 }
                             }
@@ -5975,18 +6282,24 @@ fn resolve_profile_curve_arrangement_regions(
                             (None, false)
                         };
                         if let Some(selected) = matched {
-                            if selected.identity_unique
-                                && ProfileNotes::PIECE_PARTITION.holds(selected.assumptions)
+                            let assumptions = if resolve_unions {
+                                selected.deciding(false)
+                            } else {
+                                selected.assumptions
+                            };
+                            if (resolve_unions || selected.identity_unique)
+                                && ProfileNotes::PIECE_PARTITION.holds(assumptions)
                             {
                                 if let [region] = selected.regions.as_slice() {
-                                    ring_assumptions |= selected.assumptions;
+                                    ring_assumptions |= assumptions;
+                                    coincident_direction |= selected.assumed(false);
                                     subset_further |= from_subset;
-                                    if position > 0 {
-                                        further_found.push(region.clone());
-                                    }
-                                    if !regions.contains(region) {
-                                        regions.push(region.clone());
-                                    }
+                                    record_region(
+                                        region.clone(),
+                                        position,
+                                        &mut further_found,
+                                        &mut regions,
+                                    );
                                     continue;
                                 }
                             }
@@ -5997,18 +6310,10 @@ fn resolve_profile_curve_arrangement_regions(
                     if !single_exterior {
                         if union_candidate && loops.iter().filter(|loop_| loop_.outer).count() == 1
                         {
-                            unresolved_first = Some(
-                                program
-                                    .iter()
-                                    .zip(loops.iter().flat_map(|loop_| &loop_.entries))
-                                    .map(|(curve, entry)| {
-                                        (
-                                            curve.clone(),
-                                            [entry.entry_fields[1], entry.entry_fields[2]],
-                                        )
-                                    })
-                                    .collect::<Vec<_>>(),
-                            );
+                            unresolved_first = Some(program_with_pieces(
+                                program,
+                                loops.iter().flat_map(|loop_| &loop_.entries),
+                            ));
                             continue;
                         }
                         return Ok(None);
@@ -6016,16 +6321,7 @@ fn resolve_profile_curve_arrangement_regions(
                     if !allow_assumptions {
                         if let Some(rings) = stored_loop_rings(loops, program) {
                             if let [members] = rings.as_slice() {
-                                let program = members
-                                    .iter()
-                                    .zip(&loops[0].entries)
-                                    .map(|(member, entry)| {
-                                        (
-                                            member.clone(),
-                                            [entry.entry_fields[1], entry.entry_fields[2]],
-                                        )
-                                    })
-                                    .collect::<Vec<_>>();
+                                let program = program_with_pieces(members, &loops[0].entries);
                                 if let Some(selected) =
                                     crate::design::geometry::member_loop_union::resolve(
                                         source,
@@ -6037,12 +6333,12 @@ fn resolve_profile_curve_arrangement_regions(
                                     )?
                                 {
                                     for region in selected {
-                                        if position > 0 {
-                                            further_found.push(region.clone());
-                                        }
-                                        if !regions.contains(&region) {
-                                            regions.push(region);
-                                        }
+                                        record_region(
+                                            region,
+                                            position,
+                                            &mut further_found,
+                                            &mut regions,
+                                        );
                                     }
                                     continue;
                                 }
@@ -6060,18 +6356,8 @@ fn resolve_profile_curve_arrangement_regions(
                         )?
                     else {
                         if union_candidate {
-                            unresolved_first = Some(
-                                program
-                                    .iter()
-                                    .zip(&loops[0].entries)
-                                    .map(|(curve, entry)| {
-                                        (
-                                            curve.clone(),
-                                            [entry.entry_fields[1], entry.entry_fields[2]],
-                                        )
-                                    })
-                                    .collect::<Vec<_>>(),
-                            );
+                            unresolved_first =
+                                Some(program_with_pieces(program, &loops[0].entries));
                             continue;
                         }
                         return Ok(None);
@@ -6080,22 +6366,12 @@ fn resolve_profile_curve_arrangement_regions(
                     ring_assumptions |=
                         ProfileNotes::ISLAND_ABSENCE.when(split.island_absence_assumed);
                     for region in split.regions {
-                        if position > 0 {
-                            further_found.push(region.clone());
-                        }
-                        if !regions.contains(&region) {
-                            regions.push(region);
-                        }
+                        record_region(region, position, &mut further_found, &mut regions);
                     }
                     continue;
                 };
                 ring_assumptions |= ProfileNotes::ISLAND_ABSENCE.when(found.island_absence_assumed);
-                if position > 0 {
-                    further_found.push(found.region.clone());
-                }
-                if !regions.contains(&found.region) {
-                    regions.push(found.region);
-                }
+                record_region(found.region, position, &mut further_found, &mut regions);
             }
             if let Some(first) = unresolved_first {
                 if !group_union::further_regions_compose_first(
@@ -6111,7 +6387,12 @@ fn resolve_profile_curve_arrangement_regions(
                 continue;
             }
             if let Some(union) = first_end.and_then(|first_end| {
-                group_union::remove_union_first_region(&mut regions, group_start, first_end)
+                group_union::remove_union_first_region(
+                    &mut regions,
+                    group_start,
+                    first_end,
+                    resolution.sketch_entities,
+                )
             }) {
                 unions.push(union);
             } else if subset_further {
@@ -6138,7 +6419,9 @@ fn resolve_profile_curve_arrangement_regions(
         if flags_read {
             scoped.profile_work.note(ProfileNotes::LOOP_FLAGS);
         }
-        scoped.profile_work.note(ring_assumptions);
+        scoped
+            .profile_work
+            .note(ring_assumptions | coincident_direction);
     }
     Ok(profile)
 }
@@ -6178,19 +6461,26 @@ fn stored_rings<T>(
         .collect()
 }
 
+#[cfg(test)]
 fn resolve_profile_curve_path(
     group: &DesignConstructionOperandGroup,
     stream: &str,
     resolution: &EntitySelectionPathResolution<'_>,
 ) -> Option<PathCurves> {
+    let index = SketchCurveIndex::for_slice(resolution.curve_identities);
+    resolve_profile_curve_path_indexed(group, stream, resolution, &index)
+}
+
+fn resolve_profile_curve_path_indexed(
+    group: &DesignConstructionOperandGroup,
+    stream: &str,
+    resolution: &EntitySelectionPathResolution<'_>,
+    index: &SketchCurveIndex<'_>,
+) -> Option<PathCurves> {
     if resolution
         .profile_curves
         .iter()
-        .filter(|selection| {
-            native_stream(&selection.id) == Some(stream)
-                && selection.scope_record_index == group.scope_record_index
-                && selection.group_record_index == group.record_index
-        })
+        .filter(|selection| selection_in_group(selection, group))
         .any(|selection| {
             selection.compact_references()
                 || selection
@@ -6200,7 +6490,8 @@ fn resolve_profile_curve_path(
     {
         return None;
     }
-    let (sketch, curves) = profile_curve_selection_curves(group, stream, resolution, false)?;
+    let (sketch, curves) =
+        profile_curve_selection_curves_indexed(group, stream, resolution, index, false)?;
     let mut seen = HashSet::new();
     if curves.iter().any(|curve| !seen.insert(curve)) {
         return None;
@@ -6264,10 +6555,33 @@ fn profile_curve_selection_candidates(
     cadmpeg_ir::design::ids::SketchId,
     Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>,
 )> {
-    let (sketch, curves) = profile_curve_selection_names(
+    let index = SketchCurveIndex::for_slice(resolution.curve_identities);
+    profile_curve_selection_candidates_indexed(
         group,
         stream,
         resolution,
+        &index,
+        allow_compact_fragments,
+        allow_missing,
+    )
+}
+
+fn profile_curve_selection_candidates_indexed(
+    group: &DesignConstructionOperandGroup,
+    stream: &str,
+    resolution: &EntitySelectionPathResolution<'_>,
+    index: &SketchCurveIndex<'_>,
+    allow_compact_fragments: bool,
+    allow_missing: bool,
+) -> Option<(
+    cadmpeg_ir::design::ids::SketchId,
+    Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>,
+)> {
+    let (sketch, curves) = profile_curve_selection_names_indexed(
+        group,
+        stream,
+        resolution,
+        index,
         allow_compact_fragments,
         allow_missing,
     )?;
@@ -6293,10 +6607,11 @@ fn profile_curve_selection_candidates(
     Some((sketch, curves))
 }
 
-fn profile_curve_selection_names(
+fn profile_curve_selection_names_indexed(
     group: &DesignConstructionOperandGroup,
     stream: &str,
     resolution: &EntitySelectionPathResolution<'_>,
+    held: &SketchCurveIndex<'_>,
     allow_compact_fragments: bool,
     allow_missing: bool,
 ) -> Option<(
@@ -6311,43 +6626,21 @@ fn profile_curve_selection_names(
             }
         };
     }
-    let mut sketch_scope = None;
-    let mut owner_text = None;
     let mut selections = Vec::new();
-    let mut by_member = HashMap::new();
-    for selection in resolution.profile_curves.iter().filter(|selection| {
-        native_stream(&selection.id) == Some(stream)
-            && selection.scope_record_index == group.scope_record_index
-            && selection.group_record_index == group.record_index
-    }) {
-        cadmpeg_core::decode::insert_unique(
-            &mut by_member,
-            (selection.group_member_ordinal, selection.record_index),
-            selection,
-        );
-    }
-    for (ordinal, record_index) in group
-        .members()
-        .iter()
-        .map(|member| member.value)
-        .enumerate()
-    {
-        let ordinal = available!(u32::try_from(ordinal).ok());
-        let selection = by_member.get(&(ordinal, record_index)).copied().flatten()?;
-        if !selection.valid_layout()
-            || selection.compact_references()
-                && !allow_compact_fragments
-                && !selection.complete_loop_groups()
-            || sketch_scope.is_some_and(|scope| scope != selection.sketch_scope_record_index)
-            || owner_text.is_some_and(|text: &str| text != selection.owner_text)
+    for selection in available!(stored_rings::member_selections(
+        group,
+        resolution.profile_curves
+    )) {
+        if selection.compact_references()
+            && !allow_compact_fragments
+            && !selection.complete_loop_groups()
         {
             return None;
         }
-        sketch_scope = Some(selection.sketch_scope_record_index);
-        owner_text = Some(selection.owner_text.as_str());
         selections.push(selection);
     }
-    let sketch_scope = available!(sketch_scope);
+    let (sketch_scope, owner_text) = available!(selections_name_one_sketch(&selections, true));
+    let owner_text = Some(owner_text);
     let mut matching_placements =
         selection_placements(resolution.placements, stream, sketch_scope, &selections).into_iter();
     let placement = available!(matching_placements.next());
@@ -6365,12 +6658,6 @@ fn profile_curve_selection_names(
     {
         return None;
     }
-    let held = SketchCurveIndex::new(
-        resolution
-            .curve_identities
-            .iter()
-            .filter(|curve| curve.owner_reference == Some(owner_reference)),
-    );
     let mut curves = Vec::new();
     for loop_ in selections
         .iter()
@@ -6407,10 +6694,31 @@ fn profile_curve_selection_curves(
     cadmpeg_ir::design::ids::SketchId,
     Vec<cadmpeg_ir::design::ids::SketchEntityId>,
 )> {
-    let (sketch, entries) = profile_curve_selection_candidates(
+    let index = SketchCurveIndex::for_slice(resolution.curve_identities);
+    profile_curve_selection_curves_indexed(
         group,
         stream,
         resolution,
+        &index,
+        allow_compact_fragments,
+    )
+}
+
+fn profile_curve_selection_curves_indexed(
+    group: &DesignConstructionOperandGroup,
+    stream: &str,
+    resolution: &EntitySelectionPathResolution<'_>,
+    index: &SketchCurveIndex<'_>,
+    allow_compact_fragments: bool,
+) -> Option<(
+    cadmpeg_ir::design::ids::SketchId,
+    Vec<cadmpeg_ir::design::ids::SketchEntityId>,
+)> {
+    let (sketch, entries) = profile_curve_selection_candidates_indexed(
+        group,
+        stream,
+        resolution,
+        index,
         allow_compact_fragments,
         false,
     )?;
@@ -6421,9 +6729,19 @@ fn profile_curve_selection_curves(
     Some((sketch, curves))
 }
 
+#[cfg(test)]
 fn resolve_entity_selection_path(
     group: &DesignConstructionOperandGroup,
     resolution: &EntitySelectionPathResolution<'_>,
+) -> Option<PathCurves> {
+    let index = SketchCurveIndex::for_slice(resolution.curve_identities);
+    resolve_entity_selection_path_indexed(group, resolution, &index)
+}
+
+fn resolve_entity_selection_path_indexed(
+    group: &DesignConstructionOperandGroup,
+    resolution: &EntitySelectionPathResolution<'_>,
+    index: &SketchCurveIndex<'_>,
 ) -> Option<PathCurves> {
     macro_rules! available {
         ($value:expr) => {
@@ -6437,12 +6755,12 @@ fn resolve_entity_selection_path(
         return None;
     }
     let stream = available!(native_stream(&group.id));
-    if resolution.profile_curves.iter().any(|selection| {
-        native_stream(&selection.id) == Some(stream)
-            && selection.scope_record_index == group.scope_record_index
-            && selection.group_record_index == group.record_index
-    }) {
-        return resolve_profile_curve_path(group, stream, resolution);
+    if resolution
+        .profile_curves
+        .iter()
+        .any(|selection| selection_in_group(selection, group))
+    {
+        return resolve_profile_curve_path_indexed(group, stream, resolution, index);
     }
     let mut names = Vec::new();
     let mut member_records = HashSet::new();
@@ -6459,17 +6777,9 @@ fn resolve_entity_selection_path(
         if !member_records.insert(record_index) {
             return None;
         }
-        let mut matches = resolution.operands.iter().filter(|operand| {
-            native_stream(&operand.id) == Some(stream)
-                && operand.scope_record_index == group.scope_record_index
-                && operand.group_record_index == group.record_index
-                && operand.group_member_ordinal == ordinal
-                && operand.record_index() == record_index
-        });
-        let operand = available!(matches.next());
-        if matches.next().is_some() {
-            return None;
-        }
+        let operand = resolution
+            .operands
+            .sole_member(group, ordinal, record_index)?;
         let name = CurveName::of_selection(stream, operand)?;
         if let Some(expected) = primary_identity {
             if expected != operand.primary_identity {
@@ -6500,15 +6810,15 @@ fn resolve_entity_selection_path(
         available!(primary_identity),
     )?;
 
-    let mut curve_ids = Vec::new();
     let mut selected_curve_identities = HashSet::new();
+    let mut curve_identities = Vec::new();
     for name in names {
-        let curve = name.sole_of(resolution.curve_identities)?;
+        let curve = index.sole(name)?;
         let identity = (curve.primary_id.get(), curve.secondary_id);
         if !selected_curve_identities.insert(identity) {
             return None;
         }
-        curve_ids.push(identity);
+        curve_identities.push(curve);
     }
 
     let spatial_sketch = crate::record_ids::neutral_spatial_sketch_id(placement);
@@ -6517,22 +6827,20 @@ fn resolve_entity_selection_path(
         .iter()
         .any(|sketch| sketch.id == spatial_sketch)
     {
-        let curves = curve_ids
+        let curves = curve_identities
             .into_iter()
-            .map(|(primary, secondary)| {
-                cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
-                    &spatial_sketch,
-                    primary,
-                    secondary,
-                )
-            })
+            .map(|curve| index.spatial_entity_id(&spatial_sketch, curve))
             .collect::<Vec<_>>();
-        if curves.iter().any(|curve| {
-            !resolution
-                .spatial_sketch_entities
-                .iter()
-                .any(|entity| entity.sketch == spatial_sketch && entity.id() == curve)
-        }) {
+        let mut missing: FastSet<_> = curves.iter().collect();
+        for entity in resolution.spatial_sketch_entities {
+            if entity.sketch == spatial_sketch {
+                missing.remove(entity.id());
+                if missing.is_empty() {
+                    break;
+                }
+            }
+        }
+        if !missing.is_empty() {
             return None;
         }
         return PathCurves::spatial(spatial_sketch, curves).ok();
@@ -6546,21 +6854,25 @@ fn resolve_entity_selection_path(
     {
         return None;
     }
-    let mut curves = Vec::new();
-    for (primary, secondary) in curve_ids {
-        let id = cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch, primary, secondary);
-        curves.push(id);
+    let curves = curve_identities
+        .into_iter()
+        .map(|curve| index.entity_id(&sketch, curve))
+        .collect::<Vec<_>>();
+    let mut missing: FastSet<_> = curves.iter().collect();
+    for entity in resolution.sketch_entities {
+        if entity.sketch == sketch
+            && !matches!(
+                entity.geometry,
+                SketchGeometry::Curve(PlanarCurve::Point(_))
+            )
+        {
+            missing.remove(entity.id());
+            if missing.is_empty() {
+                break;
+            }
+        }
     }
-    if curves.iter().any(|curve| {
-        !resolution.sketch_entities.iter().any(|entity| {
-            entity.sketch == sketch
-                && entity.id() == curve
-                && !matches!(
-                    entity.geometry,
-                    SketchGeometry::Curve(PlanarCurve::Point(_))
-                )
-        })
-    }) {
+    if !missing.is_empty() {
         return None;
     }
     PathCurves::sketch(sketch, curves).ok()
@@ -6571,17 +6883,21 @@ trait CurveSpace {
     type Entity;
     type EntityId;
 
-    fn curve_id(&self, curve: &SketchCurveIdentity) -> Self::EntityId;
-
     fn holds(&self, entity: &Self::Entity, id: &Self::EntityId) -> bool;
 
-    /// The only entity of `curve`.
-    fn sole_entity<'a>(
+    fn curve_id_in(
         &self,
+        index: &SketchCurveIndex<'_>,
+        curve: &SketchCurveIdentity,
+    ) -> Self::EntityId;
+
+    fn sole_entity_in<'a>(
+        &self,
+        index: &SketchCurveIndex<'_>,
         curve: &SketchCurveIdentity,
         entities: &'a [Self::Entity],
     ) -> Option<&'a Self::Entity> {
-        let id = self.curve_id(curve);
+        let id = self.curve_id_in(index, curve);
         sole(entities.iter().filter(|entity| self.holds(entity, &id)))
     }
 }
@@ -6590,12 +6906,12 @@ impl CurveSpace for crate::design::sketches::Sketch {
     type Entity = SketchEntity;
     type EntityId = cadmpeg_ir::design::ids::SketchEntityId;
 
-    fn curve_id(&self, curve: &SketchCurveIdentity) -> Self::EntityId {
-        cadmpeg_f3d_native::ids::neutral_sketch_curve_id(
-            &self.id,
-            curve.primary_id.get(),
-            curve.secondary_id,
-        )
+    fn curve_id_in(
+        &self,
+        index: &SketchCurveIndex<'_>,
+        curve: &SketchCurveIdentity,
+    ) -> Self::EntityId {
+        index.entity_id(&self.id, curve)
     }
 
     fn holds(&self, entity: &SketchEntity, id: &Self::EntityId) -> bool {
@@ -6607,12 +6923,12 @@ impl CurveSpace for crate::design::sketches::SpatialSketch {
     type Entity = crate::design::sketches::SpatialSketchEntity;
     type EntityId = cadmpeg_ir::design::ids::SpatialSketchEntityId;
 
-    fn curve_id(&self, curve: &SketchCurveIdentity) -> Self::EntityId {
-        cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
-            &self.id,
-            curve.primary_id.get(),
-            curve.secondary_id,
-        )
+    fn curve_id_in(
+        &self,
+        index: &SketchCurveIndex<'_>,
+        curve: &SketchCurveIdentity,
+    ) -> Self::EntityId {
+        index.spatial_entity_id(&self.id, curve)
     }
 
     fn holds(&self, entity: &Self::Entity, id: &Self::EntityId) -> bool {
@@ -6627,7 +6943,17 @@ fn sole_named_curve<'a, S: CurveSpace>(
     curve_identities: &[SketchCurveIdentity],
     entities: &'a [S::Entity],
 ) -> Option<&'a S::Entity> {
-    sketch.sole_entity(name.sole_of(curve_identities)?, entities)
+    let index = SketchCurveIndex::for_slice(curve_identities);
+    sole_named_curve_indexed(name, sketch, &index, entities)
+}
+
+fn sole_named_curve_indexed<'a, S: CurveSpace>(
+    name: CurveName<'_>,
+    sketch: &S,
+    index: &SketchCurveIndex<'_>,
+    entities: &'a [S::Entity],
+) -> Option<&'a S::Entity> {
+    sketch.sole_entity_in(index, index.sole(name)?, entities)
 }
 
 /// The entity of the only curve of `sketch` that `member` names.
@@ -6641,6 +6967,18 @@ fn sole_member_curve<'a, S: CurveSpace>(
 ) -> Option<&'a S::Entity> {
     let name = CurveName::of_member(stream, owner_reference, member);
     sole_named_curve(name, sketch, curve_identities, entities)
+}
+
+fn sole_member_curve_indexed<'a, S: CurveSpace>(
+    stream: &str,
+    owner_reference: u32,
+    member: &DesignSketchProfileRegionMember,
+    sketch: &S,
+    index: &SketchCurveIndex<'_>,
+    entities: &'a [S::Entity],
+) -> Option<&'a S::Entity> {
+    let name = CurveName::of_member(stream, owner_reference, member);
+    sole_named_curve_indexed(name, sketch, index, entities)
 }
 
 fn sketch_profile_member_entity_indexed<'a>(
@@ -6658,7 +6996,7 @@ fn sketch_profile_member_entity_indexed<'a>(
             .map(SketchEntity::id);
     };
     let curve = fast.curves.sole(name)?;
-    let entity_id = sketch.curve_id(curve);
+    let entity_id = sketch.curve_id_in(&fast.curves, curve);
     let entity = fast.entities_by_sketch_id.get(&(&sketch.id, &entity_id))?;
     Some((*entity)?.id())
 }
@@ -6676,16 +7014,14 @@ pub(super) fn sketch_profile_member_split_carrier(
         secondary: None,
         ..CurveName::of_member(stream, owner_reference, member)
     };
-    let curves: Vec<_> = curve_identities
-        .iter()
-        .filter(|curve| name.names(curve))
-        .collect();
+    let index = SketchCurveIndex::for_slice(curve_identities);
+    let curves: Vec<_> = index.named(name).collect();
     if curves.len() < 2 {
         return None;
     }
     let matched: Vec<_> = curves
         .into_iter()
-        .map(|curve| sketch.sole_entity(curve, sketch_entities))
+        .map(|curve| sketch.sole_entity_in(&index, curve, sketch_entities))
         .collect::<Option<_>>()?;
     crate::design::geometry::entities_share_carrier(&matched, linear_tolerance).then(|| {
         matched
@@ -6789,10 +7125,86 @@ fn loop_holding(
     members: &[&cadmpeg_ir::design::ids::SketchEntityId],
     sketch: &crate::design::sketches::Sketch,
 ) -> Option<u32> {
-    let mut using = loops_using(&sketch.profiles, *members.first()?);
-    let index = using.next()?;
+    let index = sole_loop(loops_using(&sketch.profiles, *members.first()?))?;
     let profile = &sketch.profiles[index_from_u32(index)];
-    (using.next().is_none() && members.iter().all(|member| profile.uses(member))).then_some(index)
+    members
+        .iter()
+        .all(|member| profile.uses(member))
+        .then_some(index)
+}
+
+fn named_region_curves(
+    stream: &str,
+    operand: &DesignSketchProfileOperand,
+    sketch: &crate::design::sketches::Sketch,
+    paths: &EntitySelectionPathResolution<'_>,
+    fast: Option<&ExtrudeFastIndex<'_>>,
+) -> HashSet<cadmpeg_ir::design::ids::SketchEntityId> {
+    let Some(suffix) = u32::try_from(operand.entity_id.suffix()).ok() else {
+        return HashSet::new();
+    };
+    operand
+        .planar_region_selection()
+        .and_then(DesignSketchProfileRegionSelection::resolution_regions)
+        .into_iter()
+        .flatten()
+        .flat_map(|region| region.members.iter())
+        .filter_map(|member| {
+            sketch_profile_member_entity_indexed(
+                stream,
+                suffix,
+                member,
+                sketch,
+                paths.curve_identities,
+                paths.sketch_entities,
+                fast,
+            )
+            .cloned()
+        })
+        .collect()
+}
+
+fn record_region(
+    region: crate::design::profiles::SketchProfileRegion,
+    position: usize,
+    further_found: &mut Vec<crate::design::profiles::SketchProfileRegion>,
+    regions: &mut Vec<crate::design::profiles::SketchProfileRegion>,
+) {
+    if position > 0 {
+        further_found.push(region.clone());
+    }
+    if !regions.contains(&region) {
+        regions.push(region);
+    }
+}
+
+fn program_with_pieces<'a, T: Clone>(
+    items: &[T],
+    entries: impl IntoIterator<
+        Item = &'a cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveEntry,
+    >,
+) -> Vec<(T, [u32; 2])> {
+    items
+        .iter()
+        .zip(entries)
+        .map(|(item, entry)| (item.clone(), [entry.entry_fields[1], entry.entry_fields[2]]))
+        .collect()
+}
+
+fn unique_matching_profile(
+    sketch: &crate::design::sketches::Sketch,
+    matches: impl Fn(&[crate::design::sketches::SketchEntityUse]) -> bool,
+) -> Option<u32> {
+    let mut matching = sketch
+        .profiles
+        .iter()
+        .enumerate()
+        .filter(|(_, profile)| matches(profile));
+    let (index, _) = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
+    u32::try_from(index).ok()
 }
 
 fn explicit_region_matching_loop_index(
@@ -6804,19 +7216,14 @@ fn explicit_region_matching_loop_index(
     }
     let mut expected = exp_members.to_vec();
     expected.sort_unstable();
-    let mut matching = sketch.profiles.iter().enumerate().filter(|(_, loop_uses)| {
+    unique_matching_profile(sketch, |loop_uses| {
         if loop_uses.len() != expected.len() {
             return false;
         }
         let mut actual: Vec<_> = loop_uses.iter().map(|usage| &usage.entity).collect();
         actual.sort_unstable();
         actual == expected
-    });
-    let (index, _) = matching.next()?;
-    if matching.next().is_some() {
-        return None;
-    }
-    u32::try_from(index).ok()
+    })
 }
 
 fn coincident_spatial_profile_geometry(
@@ -6865,11 +7272,29 @@ fn coincident_spatial_profile_geometry(
         && normal_angle <= angular_tolerance
 }
 
+#[cfg(test)]
 fn resolved_spatial_sketch_profile_regions(
     stream: &str,
     profile: &DesignSketchProfileOperand,
     spatial_sketch: &crate::design::sketches::SpatialSketch,
     resolution: &SketchProfileResolution<'_>,
+) -> Option<Vec<u32>> {
+    let index = SketchCurveIndex::for_slice(resolution.paths.curve_identities);
+    resolved_spatial_sketch_profile_regions_indexed(
+        stream,
+        profile,
+        spatial_sketch,
+        resolution,
+        &index,
+    )
+}
+
+fn resolved_spatial_sketch_profile_regions_indexed(
+    stream: &str,
+    profile: &DesignSketchProfileOperand,
+    spatial_sketch: &crate::design::sketches::SpatialSketch,
+    resolution: &SketchProfileResolution<'_>,
+    index: &SketchCurveIndex<'_>,
 ) -> Option<Vec<u32>> {
     let frame = spatial_regions::SpatialFrame {
         stream,
@@ -6899,43 +7324,28 @@ fn resolved_spatial_sketch_profile_regions(
     let mut resolved = Vec::new();
     for region in selection.resolution_regions()? {
         let first_member = region.members.first()?;
-        let first = sole_member_curve(
+        let first = sole_member_curve_indexed(
             stream,
             owner_reference,
             first_member,
             spatial_sketch,
-            resolution.paths.curve_identities,
+            index,
             resolution.paths.spatial_sketch_entities,
         )?;
-        let mut matching_profiles =
-            spatial_sketch
-                .profiles
-                .iter()
-                .enumerate()
-                .filter(|(_, candidate)| {
-                    candidate
-                        .boundary
-                        .iter()
-                        .any(|use_| &use_.entity == first.id())
-                });
-        let (profile_index, selected_profile) = matching_profiles.next()?;
-        if matching_profiles.next().is_some() {
-            return None;
-        }
+        let profile_index = sole_loop(loops_using(&spatial_sketch.profiles, first.id()))?;
+        let selected_profile = spatial_sketch
+            .profiles
+            .get(usize::try_from(profile_index).ok()?)?;
         for member in &region.members[1..] {
-            let entity = sole_member_curve(
+            let entity = sole_member_curve_indexed(
                 stream,
                 owner_reference,
                 member,
                 spatial_sketch,
-                resolution.paths.curve_identities,
+                index,
                 resolution.paths.spatial_sketch_entities,
             )?;
-            if selected_profile
-                .boundary
-                .iter()
-                .any(|use_| &use_.entity == entity.id())
-            {
+            if selected_profile.uses(entity.id()) {
                 continue;
             }
             let coincident = selected_profile.boundary.iter().any(|use_| {
@@ -6959,9 +7369,6 @@ fn resolved_spatial_sketch_profile_regions(
                 return None;
             }
         }
-        let Ok(profile_index) = u32::try_from(profile_index) else {
-            return None;
-        };
         if resolved.contains(&profile_index) {
             return None;
         }
@@ -6974,30 +7381,21 @@ fn spatial_profile_containing_entity(
     sketch: &crate::design::sketches::SpatialSketch,
     entity: &cadmpeg_ir::design::ids::SpatialSketchEntityId,
 ) -> Option<u32> {
-    let mut profiles = sketch
-        .profiles
-        .iter()
-        .enumerate()
-        .filter(|(_, profile)| profile.boundary.iter().any(|use_| use_.entity == *entity));
-    let (index, _) = profiles.next()?;
-    if profiles.next().is_some() {
-        return None;
-    }
-    u32::try_from(index).ok()
+    sole_loop(loops_using(&sketch.profiles, entity))
 }
 
-fn native_revolve_profile(
+fn native_group_profile(
     group: &DesignConstructionOperandGroup,
     profile: Option<&DesignSketchProfileOperand>,
     resolution: &SketchProfileResolution<'_>,
 ) -> crate::design::profiles::PlanarProfileRef {
     use crate::design::profiles::PlanarProfileRef;
     let native = || PlanarProfileRef::Native(group.id.clone());
-    let curve_selection = resolution.paths.profile_curves.iter().find(|selection| {
-        native_stream(&selection.id) == native_stream(&group.id)
-            && selection.scope_record_index == group.scope_record_index
-            && selection.group_record_index == group.record_index
-    });
+    let curve_selection = resolution
+        .paths
+        .profile_curves
+        .iter()
+        .find(|selection| selection_in_group(selection, group));
     let placement = native_stream(&group.id).and_then(|stream| match (profile, curve_selection) {
         (Some(profile), _) => DesignSketchPlacement::sole_of_sketch(
             resolution.paths.placements,
@@ -7035,9 +7433,9 @@ fn native_revolve_profile(
     PlanarProfileRef::sketch_selection(sketch, vec![group.id.clone()]).unwrap_or_else(|_| native())
 }
 
-/// The profile of a Revolve that its stored rings state by themselves, and the
+/// The profile that the stored rings of `group` state by themselves, and the
 /// losses of this reading.
-fn own_ring_revolve_profile(
+fn own_ring_group_profile(
     group: &DesignConstructionOperandGroup,
     operand: Option<&DesignSketchProfileOperand>,
     feature_id: &cadmpeg_ir::design::ids::FeatureId,
@@ -7074,7 +7472,47 @@ fn own_ring_revolve_profile(
     Ok(None)
 }
 
-fn unresolved_revolve_reason(
+/// The profile that the stored rings of `group` state without the curves that
+/// their Sketch lost, and the losses of this reading.
+fn stale_ring_group_profile(
+    group: &DesignConstructionOperandGroup,
+    operand: Option<&DesignSketchProfileOperand>,
+    feature_id: &cadmpeg_ir::design::ids::FeatureId,
+    path: &EntitySelectionPathResolution<'_>,
+    scoped: ScopedExtrudeProfileResolution<'_>,
+    curves: &SketchCurveIndex<'_>,
+) -> Result<
+    Option<(
+        crate::design::profiles::PlanarProfileRef,
+        Vec<cadmpeg_ir::report::loss::LossNote>,
+    )>,
+    CodecError,
+> {
+    let work = scoped.profile_work.with_isolated_flags();
+    let isolated = ScopedExtrudeProfileResolution {
+        profile_work: &work,
+        ..scoped
+    };
+    let stale = absent_curves::from_revolve_rings(group, operand, path, isolated, curves)?;
+    if work.skipped() {
+        scoped.profile_work.note_skips_of(&work);
+        scoped.profile_work.finish_selection();
+    }
+    let Some(absent_curves::StaleProfile { selected, reading }) = stale else {
+        return Ok(None);
+    };
+    let before = work.coincident_selections();
+    work.finish_selection();
+    let mut losses = work.coincident_losses(before, &format!("Feature {feature_id}"));
+    losses.push(
+        crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(format!(
+            "Feature {feature_id} takes its profile from its stored rings {reading}."
+        )),
+    );
+    Ok(Some((selected, losses)))
+}
+
+fn unresolved_group_reason(
     scope: &DesignParameterScope,
     profile: &crate::design::profiles::ProfileRef,
     operand: Option<&DesignSketchProfileOperand>,
@@ -7093,11 +7531,7 @@ fn unresolved_revolve_reason(
         }
         _ => return None,
     };
-    let held = resolution
-        .paths
-        .sketches
-        .iter()
-        .find(|held| held.id == *sketch)?;
+    let held = find_by_sketch_id(resolution.paths.sketches, sketch.as_str())?;
     let stream = native_stream(&scope.id)?;
     if let Some(operand) = operand.filter(|operand| operand.planar_region_selection().is_some()) {
         return Some(format!(
@@ -7147,6 +7581,8 @@ fn picked_text(
 pub(crate) struct BoundSketchSelections {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) profiles: HashMap<(String, u32), crate::design::profiles::PlanarProfileRef>,
+    /// The profile of each Loft section and of each Sweep with curve
+    /// selections or a spatial Sketch, by stream, scope record and group record.
     pub(crate) loft_sections: HashMap<(String, u32, u32), crate::design::profiles::ProfileRef>,
 }
 
@@ -7155,7 +7591,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
     profile_work: &ProfileGeometryWork,
     scan: &ContainerScan,
     groups: &mut [DesignConstructionOperandGroup],
-    headers: &[DesignRecordHeader],
+    header_index: &OperandHeaderIndex,
     resolution: &SketchProfileResolution<'_>,
     (scopes, revolutions): (&[DesignParameterScope], &mut [Revolution<'_>]),
 ) -> Result<BoundSketchSelections, CodecError> {
@@ -7171,13 +7607,8 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         ctx,
     };
     let mut losses = Vec::new();
-    let mut header_index = FastMap::default();
-    for header in headers {
-        let Some(stream) = native_stream(&header.id) else {
-            continue;
-        };
-        header_index.insert((stream, header.record_index), header);
-    }
+    let curve_index = SketchCurveIndex::for_slice(resolution.paths.curve_identities);
+    let _active_curves = curve_index.install_active();
     let requested_revolve_profiles: FastSet<_> = revolutions
         .iter()
         .map(|revolution| revolution.group.as_str())
@@ -7215,19 +7646,25 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             header,
             resolution.entities,
         );
-        if resolution.paths.profile_curves.iter().any(|selection| {
-            native_stream(&selection.id) == Some(stream)
-                && selection.scope_record_index == group.scope_record_index
-                && selection.group_record_index == group.record_index
-        }) {
+        if resolution
+            .paths
+            .profile_curves
+            .iter()
+            .any(|selection| selection_in_group(selection, group))
+        {
             let path_resolution = resolution.paths;
-            let selected = match resolve_profile_curve_regions(group, &path_resolution) {
+            let selected = match resolve_profile_curve_regions_indexed(
+                group,
+                &path_resolution,
+                &curve_index,
+            ) {
                 Some(selected) => Some(selected),
                 None => {
                     let (selected, assumed) = profile_work.assuming(|| {
-                        resolve_profile_curve_arrangement_regions(
+                        resolve_profile_curve_arrangement_regions_indexed(
                             group,
                             &path_resolution,
+                            &curve_index,
                             scoped,
                             ArrangementReading {
                                 allow_assumptions: false,
@@ -7249,11 +7686,8 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                         &profile.entity_id,
                     ) {
                         let id = crate::record_ids::neutral_sketch_id(placement);
-                        if let Some(sketch) = resolution
-                            .paths
-                            .sketches
-                            .iter()
-                            .find(|sketch| sketch.id == id)
+                        if let Some(sketch) =
+                            find_by_sketch_id(resolution.paths.sketches, id.as_str())
                         {
                             region_members::resolve(
                                 stream,
@@ -7283,7 +7717,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 resolved_revolve_profiles.insert(
                     group.id.clone(),
                     (
-                        ProfileRef::Planar(native_revolve_profile(
+                        ProfileRef::Planar(native_group_profile(
                             group,
                             profile.as_ref(),
                             resolution,
@@ -7295,7 +7729,9 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             continue;
         }
         let Some(profile) = profile else {
-            if let Some(selected) = resolve_entity_selection_profile(group, &resolution.paths) {
+            if let Some(selected) =
+                resolve_entity_selection_profile_indexed(group, &resolution.paths, &curve_index)
+            {
                 resolved_revolve_profiles.insert(group.id.clone(), (selected, None));
             }
             continue;
@@ -7308,18 +7744,17 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             continue;
         };
         let spatial_sketch_id = crate::record_ids::neutral_spatial_sketch_id(placement);
-        let resolved = if let Some(spatial_sketch) = resolution
-            .paths
-            .spatial_sketches
-            .iter()
-            .find(|sketch| sketch.id == spatial_sketch_id)
-        {
+        let resolved = if let Some(spatial_sketch) = find_by_sketch_id(
+            resolution.paths.spatial_sketches,
+            spatial_sketch_id.as_str(),
+        ) {
             let id = spatial_sketch_id.clone();
-            if let Some(profiles) = resolved_spatial_sketch_profile_regions(
+            if let Some(profiles) = resolved_spatial_sketch_profile_regions_indexed(
                 stream,
                 &profile,
                 spatial_sketch,
                 resolution,
+                &curve_index,
             ) {
                 match ProfileRef::spatial_sketch_profiles(id, profiles) {
                     Ok(profile) => profile,
@@ -7342,11 +7777,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             {
                 continue;
             }
-            let source = resolution
-                .paths
-                .sketches
-                .iter()
-                .find(|source| source.id == sketch);
+            let source = find_by_sketch_id(resolution.paths.sketches, sketch.as_str());
             if profile.planar_region_selection().is_some() {
                 let selected = if let Some(source) = source {
                     let (resolved, assumed) = profile_work.assuming(|| {
@@ -7383,7 +7814,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     resolved_revolve_profiles.insert(
                         group.id.clone(),
                         (
-                            ProfileRef::Planar(native_revolve_profile(
+                            ProfileRef::Planar(native_group_profile(
                                 group,
                                 Some(&profile),
                                 resolution,
@@ -7396,9 +7827,8 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 ProfileRef::Planar(selected)
             } else if let Some(record) = profile.text_record_index {
                 ProfileRef::Planar(
-                    picked_text(record, sketch, resolution.paths.sketch_entities).unwrap_or_else(
-                        || native_revolve_profile(group, Some(&profile), resolution),
-                    ),
+                    picked_text(record, sketch, resolution.paths.sketch_entities)
+                        .unwrap_or_else(|| native_group_profile(group, Some(&profile), resolution)),
                 )
             } else {
                 ProfileRef::Planar(PlanarProfileRef::Sketch(sketch))
@@ -7448,8 +7878,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 )
             })
             .flatten();
-        let curve_selections =
-            loft_curve_selections(group, stream, resolution.paths.profile_curves);
+        let curve_selections = loft_curve_selections(group, resolution.paths.profile_curves);
         if profile.is_none() && curve_selections.is_none() {
             continue;
         }
@@ -7474,18 +7903,10 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 placement
             }
             (None, Some(selections)) => {
-                let Some(first) = selections.first() else {
+                let Some((sketch_scope, owner_text)) = selections_name_one_sketch(selections, true)
+                else {
                     continue;
                 };
-                let sketch_scope = first.sketch_scope_record_index;
-                let owner_text = first.owner_text.as_str();
-                if selections.iter().any(|selection| {
-                    !selection.valid_layout()
-                        || selection.sketch_scope_record_index != sketch_scope
-                        || selection.owner_text != owner_text
-                }) {
-                    continue;
-                }
                 let mut matches = selection_placements(
                     resolution.paths.placements,
                     stream,
@@ -7506,12 +7927,10 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             (None, None) => continue,
         };
         let spatial_sketch_id = crate::record_ids::neutral_spatial_sketch_id(placement);
-        let resolved = if let Some(spatial_sketch) = resolution
-            .paths
-            .spatial_sketches
-            .iter()
-            .find(|sketch| sketch.id == spatial_sketch_id)
-        {
+        let resolved = if let Some(spatial_sketch) = find_by_sketch_id(
+            resolution.paths.spatial_sketches,
+            spatial_sketch_id.as_str(),
+        ) {
             let id = spatial_sketch_id.clone();
             let section = match loft_spatial_section(
                 stream,
@@ -7520,7 +7939,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 profile.as_ref(),
                 curve_selections.as_deref(),
                 spatial_sketch,
-                resolution,
+                (resolution, &curve_index),
             ) {
                 Ok(section) => forms_one_chain(section, resolution, ctx)?,
                 Err(reason) => Err(reason),
@@ -7528,11 +7947,10 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             match section {
                 Ok(resolved) => resolved,
                 Err(reason) => {
-                    losses.push(unresolved_spatial_section(
-                        &section_owner(scopes, stream, group),
-                        &id,
-                        &reason,
-                    ));
+                    losses.push(
+                        section_owner(scopes, stream, group)
+                            .unresolved(&format!("spatial Sketch {id}"), &reason),
+                    );
                     ProfileRef::spatial_sketch_selection(id, vec![group.id.clone()]).unwrap_or_else(
                         |_| ProfileRef::Planar(PlanarProfileRef::Native(group.id.clone())),
                     )
@@ -7540,11 +7958,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             }
         } else {
             let sketch_id = crate::record_ids::neutral_sketch_id(placement);
-            let Some(sketch) = resolution
-                .paths
-                .sketches
-                .iter()
-                .find(|sketch| sketch.id == sketch_id)
+            let Some(sketch) = find_by_sketch_id(resolution.paths.sketches, sketch_id.as_str())
             else {
                 continue;
             };
@@ -7553,11 +7967,13 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 let compact = selections
                     .iter()
                     .any(|selection| selection.compact_references());
-                let mut selected = resolve_profile_curve_regions(group, &path_resolution);
+                let mut selected =
+                    resolve_profile_curve_regions_indexed(group, &path_resolution, &curve_index);
                 if selected.is_none() {
-                    selected = resolve_profile_curve_arrangement_regions(
+                    selected = resolve_profile_curve_arrangement_regions_indexed(
                         group,
                         &path_resolution,
+                        &curve_index,
                         scoped,
                         ArrangementReading {
                             allow_assumptions: false,
@@ -7566,9 +7982,10 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     )?;
                 }
                 if selected.is_none() && !compact {
-                    selected = resolve_profile_curve_arrangement_regions(
+                    selected = resolve_profile_curve_arrangement_regions_indexed(
                         group,
                         &path_resolution,
+                        &curve_index,
                         scoped,
                         ArrangementReading {
                             allow_assumptions: true,
@@ -7582,7 +7999,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                         stream,
                         selections,
                         sketch,
-                        &path_resolution,
+                        (&path_resolution, &curve_index),
                         resolution.linear_tolerance,
                         scoped.ctx,
                     )?
@@ -7607,8 +8024,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                         resolved_profiles.insert(group.id.clone(), (selected, profile));
                     }
                     None => {
-                        losses.push(unresolved_section(
-                            &section_owner(scopes, stream, group),
+                        losses.push(section_owner(scopes, stream, group).unresolved("its Sketch",
                             &format!(
                                 "its curve selections bound no unique region of the curve arrangement of Sketch {sketch_id}"
                             ),
@@ -7644,8 +8060,8 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     });
                 }
                 let Some(selected) = selected else {
-                    losses.push(unresolved_section(
-                        &section_owner(scopes, stream, group),
+                    losses.push(section_owner(scopes, stream, group).unresolved(
+                        "its Sketch",
                         &unresolved_region_reason(
                             stream,
                             profile,
@@ -7668,8 +8084,8 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             } else if let Some(record) = profile.text_record_index {
                 let text = picked_text(record, sketch_id.clone(), resolution.paths.sketch_entities);
                 if text.is_none() {
-                    losses.push(unresolved_section(
-                        &section_owner(scopes, stream, group),
+                    losses.push(section_owner(scopes, stream, group).unresolved(
+                        "its Sketch",
                         &format!("Sketch {sketch_id} does not hold its text {record}"),
                     ));
                 }
@@ -7696,19 +8112,14 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         let Some(stream) = native_stream(&group.id) else {
             continue;
         };
-        let mut operands = resolution.paths.operands.iter().filter(|operand| {
-            native_stream(&operand.id) == Some(stream)
-                && operand.scope_record_index == group.scope_record_index
-                && operand.group_record_index == group.record_index
-                && operand.group_member_ordinal == 0
-                && operand.record_index() == group.members()[0].value
-        });
-        let Some(operand) = operands.next() else {
+        let Some(operand) =
+            resolution
+                .paths
+                .operands
+                .sole_member(group, 0, group.members()[0].value)
+        else {
             continue;
         };
-        if operands.next().is_some() {
-            continue;
-        }
         let Some(placement) = DesignSketchPlacement::sole_of_suffix(
             resolution.paths.placements,
             stream,
@@ -7717,24 +8128,18 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             continue;
         };
         let spatial_sketch_id = crate::record_ids::neutral_spatial_sketch_id(placement);
-        let Some(spatial_sketch) = resolution
-            .paths
-            .spatial_sketches
-            .iter()
-            .find(|sketch| sketch.id == spatial_sketch_id)
+        let Some(spatial_sketch) = find_by_sketch_id(
+            resolution.paths.spatial_sketches,
+            spatial_sketch_id.as_str(),
+        ) else {
+            continue;
+        };
+        let Some(curve) =
+            CurveName::of_selection(stream, operand).and_then(|name| curve_index.sole(name))
         else {
             continue;
         };
-        let Some(curve) = CurveName::of_selection(stream, operand)
-            .and_then(|name| name.sole_of(resolution.paths.curve_identities))
-        else {
-            continue;
-        };
-        let entity = cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
-            &spatial_sketch_id,
-            curve.primary_id.get(),
-            curve.secondary_id,
-        );
+        let entity = curve_index.spatial_entity_id(&spatial_sketch_id, curve);
         let profile = spatial_profile_containing_entity(spatial_sketch, &entity);
         let id = spatial_sketch_id.clone();
         let resolved = if let Some(profile) = profile {
@@ -7768,7 +8173,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 Some(group),
             ) = (&*profile, group)
             {
-                if let Some((own, assumed)) = own_ring_revolve_profile(
+                if let Some((own, assumed)) = own_ring_group_profile(
                     group,
                     operand.as_ref(),
                     &crate::record_ids::neutral_feature_id(revolution.scope),
@@ -7782,14 +8187,43 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     losses.extend(assumed);
                 }
             }
-            if let Some(reason) =
-                unresolved_revolve_reason(revolution.scope, profile, operand.as_ref(), resolution)
+            if let Some((shown, loss)) =
+                turned_profile::read(revolution, profile, resolution, scoped)?
             {
+                *profile = ProfileRef::Planar(shown);
+                inferred.insert(revolution.group.clone());
+                losses.push(loss);
+            }
+            if let (
+                ProfileRef::Planar(
+                    PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. },
+                ),
+                Some(group),
+            ) = (&*profile, group)
+            {
+                if let Some((selected, assumed)) = stale_ring_group_profile(
+                    group,
+                    operand.as_ref(),
+                    &crate::record_ids::neutral_feature_id(revolution.scope),
+                    &resolution.paths,
+                    scoped,
+                    &curve_index,
+                )? {
+                    *profile = ProfileRef::Planar(selected);
+                    inferred.insert(revolution.group.clone());
+                    losses.extend(assumed);
+                }
+            }
+            if let Some(reason) =
+                unresolved_group_reason(revolution.scope, profile, operand.as_ref(), resolution)
+            {
+                let feature_id = crate::record_ids::neutral_feature_id(revolution.scope);
                 losses.push(
-                    crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
-                        "Feature {} keeps its profile as {reason}.",
-                        crate::record_ids::neutral_feature_id(revolution.scope)
-                    )),
+                    crate::loss::F3dLossCode::FeatureProfileRegionUnresolved
+                        .note(format!(
+                            "Feature {feature_id} keeps its profile as {reason}."
+                        ))
+                        .with_entity(feature_id.as_str()),
                 );
             }
             revolution.profile = Some(profile.clone());
@@ -7852,7 +8286,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
 
 fn loft_curve_selections<'a>(
     group: &DesignConstructionOperandGroup,
-    stream: &str,
     profile_curves: &'a [cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection],
 ) -> Option<
     Vec<&'a cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection>,
@@ -7860,28 +8293,7 @@ fn loft_curve_selections<'a>(
     if group.members().is_empty() {
         return None;
     }
-    let mut selections = Vec::with_capacity(group.members().len());
-    for (ordinal, record_index) in group
-        .members()
-        .iter()
-        .map(|member| member.value)
-        .enumerate()
-    {
-        let ordinal = u32::try_from(ordinal).ok()?;
-        let mut matches = profile_curves.iter().filter(|selection| {
-            native_stream(&selection.id) == Some(stream)
-                && selection.scope_record_index == group.scope_record_index
-                && selection.group_record_index == group.record_index
-                && selection.group_member_ordinal == ordinal
-                && selection.record_index == record_index
-        });
-        let selection = matches.next()?;
-        if matches.next().is_some() {
-            return None;
-        }
-        selections.push(selection);
-    }
-    Some(selections)
+    stored_rings::member_selections(group, profile_curves)
 }
 
 fn loft_spatial_section(
@@ -7893,15 +8305,19 @@ fn loft_spatial_section(
         &[&cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection],
     >,
     spatial_sketch: &crate::design::sketches::SpatialSketch,
-    resolution: &SketchProfileResolution<'_>,
+    (resolution, index): (&SketchProfileResolution<'_>, &SketchCurveIndex<'_>),
 ) -> Result<crate::design::profiles::ProfileRef, String> {
     use crate::design::profiles::ProfileRef;
 
     let id = spatial_sketch.id.clone();
     if let Some(profile) = profile {
-        if let Some(profiles) =
-            resolved_spatial_sketch_profile_regions(stream, profile, spatial_sketch, resolution)
-        {
+        if let Some(profiles) = resolved_spatial_sketch_profile_regions_indexed(
+            stream,
+            profile,
+            spatial_sketch,
+            resolution,
+            index,
+        ) {
             if profiles.len() == 1 {
                 return ProfileRef::spatial_sketch_profiles(id, profiles).map_err(str::to_owned);
             }
@@ -7922,12 +8338,12 @@ fn loft_spatial_section(
                     .map_err(|_| "its sketch owner suffix overflows".to_owned())?;
                 let mut entities = Vec::with_capacity(selection.regions[0].members.len());
                 for member in &selection.regions[0].members {
-                    let Some(entity) = sole_member_curve(
+                    let Some(entity) = sole_member_curve_indexed(
                         stream,
                         owner_reference,
                         member,
                         spatial_sketch,
-                        resolution.paths.curve_identities,
+                        index,
                         resolution.paths.spatial_sketch_entities,
                     ) else {
                         return Err(
@@ -7975,40 +8391,18 @@ fn loft_spatial_section(
                     entry.primary_id,
                     entry.secondary_id,
                 );
-                let mut matches = resolution
-                    .paths
-                    .curve_identities
-                    .iter()
-                    .filter(|curve| name.names(curve));
-                let Some(curve) = matches.next() else {
+                let Some(entity) = sole_named_curve_indexed(
+                    name,
+                    spatial_sketch,
+                    index,
+                    resolution.paths.spatial_sketch_entities,
+                ) else {
                     return Err(format!(
-                        "its curve selection names absent spatial curve identity {}",
-                        entry.primary_id
+                        "its curve selection names no unique solved entity for spatial curve identity {} in spatial Sketch {}",
+                        entry.primary_id, spatial_sketch.id
                     ));
                 };
-                if matches.next().is_some() {
-                    return Err(format!(
-                        "its curve selection ambiguously matches spatial curve identity {}",
-                        entry.primary_id
-                    ));
-                }
-                let entity_id = cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
-                    &spatial_sketch.id,
-                    curve.primary_id.get(),
-                    curve.secondary_id,
-                );
-                if !resolution
-                    .paths
-                    .spatial_sketch_entities
-                    .iter()
-                    .any(|entity| entity.sketch == spatial_sketch.id && entity.id() == &entity_id)
-                {
-                    return Err(format!(
-                        "its curve selection names no solved entity {entity_id} in spatial Sketch {}",
-                        spatial_sketch.id
-                    ));
-                }
-                entities.push(entity_id);
+                entities.push(entity.id().clone());
             }
         }
     }
@@ -8068,7 +8462,7 @@ fn loft_open_sketch_curve_entities(
     stream: &str,
     selections: &[&cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection],
     sketch: &crate::design::sketches::Sketch,
-    resolution: &EntitySelectionPathResolution<'_>,
+    (resolution, index): (&EntitySelectionPathResolution<'_>, &SketchCurveIndex<'_>),
     linear_tolerance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
@@ -8081,18 +8475,11 @@ fn loft_open_sketch_curve_entities(
         return Ok(None);
     }
     let Some((sketch_id, curves)) =
-        profile_curve_selection_curves(group, stream, resolution, false)
+        profile_curve_selection_curves_indexed(group, stream, resolution, index, false)
     else {
         return Ok(None);
     };
     if sketch_id != sketch.id || curves.is_empty() {
-        return Ok(None);
-    }
-    if sketch.profiles.iter().any(|loop_uses| {
-        curves
-            .iter()
-            .all(|curve| loop_uses.iter().any(|use_| &use_.entity == curve))
-    }) {
         return Ok(None);
     }
     let mut ends = Vec::with_capacity(curves.len());
@@ -8141,32 +8528,36 @@ fn section_owner(
     scopes: &[DesignParameterScope],
     stream: &str,
     group: &DesignConstructionOperandGroup,
-) -> String {
+) -> SectionOwner {
     let feature = scope_of_record(scopes, stream, group.scope_record_index)
         .map(crate::record_ids::neutral_feature_id);
-    match feature {
+    let text = match &feature {
         Some(feature) => format!(
             "Feature {feature} keeps the profile of its section group {}",
             group.record_index
         ),
         None => format!("Loft section group {} keeps its profile", group.id),
+    };
+    SectionOwner { feature, text }
+}
+
+/// The owner of a loft section whose profile stays native.
+struct SectionOwner {
+    feature: Option<cadmpeg_ir::design::ids::FeatureId>,
+    text: String,
+}
+
+impl SectionOwner {
+    fn unresolved(&self, place: &str, reason: &str) -> cadmpeg_ir::report::loss::LossNote {
+        let note = crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
+            "{} as a native pick within {place}: {reason}.",
+            self.text
+        ));
+        match &self.feature {
+            Some(feature) => note.with_entity(feature.as_str()),
+            None => note,
+        }
     }
-}
-
-fn unresolved_spatial_section(
-    owner: &str,
-    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
-    reason: &str,
-) -> cadmpeg_ir::report::loss::LossNote {
-    crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
-        "{owner} as a native pick within spatial Sketch {sketch}: {reason}."
-    ))
-}
-
-fn unresolved_section(owner: &str, reason: &str) -> cadmpeg_ir::report::loss::LossNote {
-    crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
-        "{owner} as a native pick within its Sketch: {reason}."
-    ))
 }
 
 fn planar_selection_regions(
@@ -8176,7 +8567,7 @@ fn planar_selection_regions(
     resolution: &SketchProfileResolution<'_>,
     scoped: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
-    let flagged = resolved_sketch_profile_regions(
+    let flagged = ellipse_rings::stated_regions(
         stream,
         profile,
         sketch,
@@ -8281,12 +8672,7 @@ fn bind_planar_selection_operand(
         return Ok(());
     };
     let sketch_id = crate::record_ids::neutral_sketch_id(placement);
-    let Some(sketch) = resolution
-        .paths
-        .sketches
-        .iter()
-        .find(|sketch| sketch.id == sketch_id)
-    else {
+    let Some(sketch) = find_by_sketch_id(resolution.paths.sketches, sketch_id.as_str()) else {
         return Ok(());
     };
     let coincident = RefCell::new(Vec::new());
@@ -8330,37 +8716,29 @@ fn bind_planar_selection_operands(
         profiles: HashMap::new(),
         loft_sections: HashMap::new(),
     };
-    let workers = cadmpeg_core::parallelism().min(items.len());
-    let mut done = 0usize;
-    if workers > 1 {
-        if let Some(forks) = profile_work.forks(workers) {
-            let results = ctx.fork_prefix(workers, items, |local_ctx, item| {
-                let local = forks.local();
-                let scoped = ScopedExtrudeProfileResolution {
-                    entities: resolution.paths.sketch_entities,
-                    spatial_entities: resolution.paths.spatial_sketch_entities,
-                    histories: &[],
-                    linear_tolerance: resolution.linear_tolerance,
-                    angular_tolerance: resolution.angular_tolerance,
-                    profile_work: &local,
-                    ctx: local_ctx,
-                };
-                let mut item_bound = BoundSketchSelections {
-                    losses: Vec::new(),
-                    profiles: HashMap::new(),
-                    loft_sections: HashMap::new(),
-                };
-                bind_planar_selection_operand(item, resolution, scoped, &mut item_bound).ok()?;
-                Some((item_bound, local.completed(&forks)?))
-            });
-            done = results.len();
-            for (item_bound, used) in results {
-                profile_work.merge(&used);
-                bound.losses.extend(item_bound.losses);
-                bound.profiles.extend(item_bound.profiles);
-                bound.loft_sections.extend(item_bound.loft_sections);
-            }
-        }
+    let results = profile_work.fork_prefix(ctx, items, |local_ctx, local, item| {
+        let scoped = ScopedExtrudeProfileResolution {
+            entities: resolution.paths.sketch_entities,
+            spatial_entities: resolution.paths.spatial_sketch_entities,
+            histories: &[],
+            linear_tolerance: resolution.linear_tolerance,
+            angular_tolerance: resolution.angular_tolerance,
+            profile_work: local,
+            ctx: local_ctx,
+        };
+        let mut item_bound = BoundSketchSelections {
+            losses: Vec::new(),
+            profiles: HashMap::new(),
+            loft_sections: HashMap::new(),
+        };
+        bind_planar_selection_operand(item, resolution, scoped, &mut item_bound).ok()?;
+        Some(item_bound)
+    });
+    let done = results.len();
+    for item_bound in results {
+        bound.losses.extend(item_bound.losses);
+        bound.profiles.extend(item_bound.profiles);
+        bound.loft_sections.extend(item_bound.loft_sections);
     }
     let scoped = ScopedExtrudeProfileResolution {
         entities: resolution.paths.sketch_entities,
@@ -8482,7 +8860,21 @@ pub(crate) fn bind_scope_sketch_profiles(
             ));
         }
     }
-    bind_planar_selection_operands(ctx, profile_work, &items, resolution)
+    let mut bound = bind_planar_selection_operands(ctx, profile_work, &items, resolution)?;
+    if matches!(features, ScopeProfile::Sweep) {
+        let scoped = ScopedExtrudeProfileResolution {
+            entities: resolution.paths.sketch_entities,
+            spatial_entities: resolution.paths.spatial_sketch_entities,
+            histories: &[],
+            linear_tolerance: resolution.linear_tolerance,
+            angular_tolerance: resolution.angular_tolerance,
+            profile_work,
+            ctx,
+        };
+        sweep_curves::bind(scopes, groups, resolution, scoped, &mut bound)?;
+        sweep_spatial::bind(ctx, scopes, groups, resolution, &mut bound)?;
+    }
+    Ok(bound)
 }
 
 pub(crate) fn bind_sketch_selections_parallel(
@@ -8491,7 +8883,7 @@ pub(crate) fn bind_sketch_selections_parallel(
     scan: &ContainerScan,
     (groups, headers, face_sources): (
         &mut [DesignConstructionOperandGroup],
-        &[DesignRecordHeader],
+        &OperandHeaderIndex,
         &[cadmpeg_f3d_native::records::topology::face::DesignFaceSourceGroup],
     ),
     resolution: &SketchProfileResolution<'_>,
@@ -8514,7 +8906,8 @@ pub(crate) fn bind_sketch_selections_parallel(
         resolution.paths.sketch_entities,
         || -> Result<_, CodecError> {
             // Pair 1: [0] loft/revolve (mutable) alongside [1] face sources (read-only).
-            let (b0, b1) = if workers > 1 && !face_sources.is_empty() {
+            let (mut b0, mut b1) = (None, None);
+            if workers > 1 && !face_sources.is_empty() {
                 if let Some(forks) = profile_work.forks(2) {
                     let (mut face_forks, beside_fork) = ctx.fork_each_beside(
                         2,
@@ -8547,86 +8940,14 @@ pub(crate) fn bind_sketch_selections_parallel(
                         }),
                     );
                     if let Some(beside) = beside_fork {
-                        let b0 = if ctx.commit_fork(&beside) {
-                            let (bound, used) = beside.value;
-                            profile_work.merge(&used);
-                            bound
-                        } else {
-                            // `beside` is position 0; only exhaustion/refusal rejects it.
-                            bind_loft_and_revolve_sketch_selections(
-                                ctx,
-                                profile_work,
-                                scan,
-                                groups,
-                                headers,
-                                resolution,
-                                (scopes, revolutions),
-                            )?
-                        };
-                        let b1 = if let Some(face_fork) = face_forks.pop() {
-                            if ctx.commit_fork(&face_fork) {
-                                let (bound, used) = face_fork.value;
-                                profile_work.merge(&used);
-                                bound
-                            } else {
-                                bind_face_source_profiles(
-                                    ctx,
-                                    profile_work,
-                                    face_sources,
-                                    scopes,
-                                    resolution,
-                                )?
-                            }
-                        } else {
-                            bind_face_source_profiles(
-                                ctx,
-                                profile_work,
-                                face_sources,
-                                scopes,
-                                resolution,
-                            )?
-                        };
-                        (b0, b1)
-                    } else {
-                        let b0 = bind_loft_and_revolve_sketch_selections(
-                            ctx,
-                            profile_work,
-                            scan,
-                            groups,
-                            headers,
-                            resolution,
-                            (scopes, revolutions),
-                        )?;
-                        let b1 = bind_face_source_profiles(
-                            ctx,
-                            profile_work,
-                            face_sources,
-                            scopes,
-                            resolution,
-                        )?;
-                        (b0, b1)
+                        b0 = profile_work.commit_fork(ctx, Some(beside));
+                        b1 = profile_work.commit_fork(ctx, face_forks.pop());
                     }
-                } else {
-                    let b0 = bind_loft_and_revolve_sketch_selections(
-                        ctx,
-                        profile_work,
-                        scan,
-                        groups,
-                        headers,
-                        resolution,
-                        (scopes, revolutions),
-                    )?;
-                    let b1 = bind_face_source_profiles(
-                        ctx,
-                        profile_work,
-                        face_sources,
-                        scopes,
-                        resolution,
-                    )?;
-                    (b0, b1)
                 }
-            } else {
-                let b0 = bind_loft_and_revolve_sketch_selections(
+            }
+            let b0 = match b0 {
+                Some(b0) => b0,
+                None => bind_loft_and_revolve_sketch_selections(
                     ctx,
                     profile_work,
                     scan,
@@ -8634,10 +8955,13 @@ pub(crate) fn bind_sketch_selections_parallel(
                     headers,
                     resolution,
                     (scopes, revolutions),
-                )?;
-                let b1 =
-                    bind_face_source_profiles(ctx, profile_work, face_sources, scopes, resolution)?;
-                (b0, b1)
+                )?,
+            };
+            let b1 = match b1 {
+                Some(b1) => b1,
+                None => {
+                    bind_face_source_profiles(ctx, profile_work, face_sources, scopes, resolution)?
+                }
             };
 
             // Pair 2: [2] sheet metal (read-only) alongside [3] sweep (read-only).
@@ -8650,21 +8974,18 @@ pub(crate) fn bind_sketch_selections_parallel(
             } else {
                 None
             };
-            let results = forks.map_or_else(Vec::new, |forks| {
-                ctx.fork_each(2, &kinds, |local_ctx, &features| {
-                    let local = forks.local();
-                    let bound = bind(local_ctx, &local, features).ok()?;
-                    Some((bound, local.completed(&forks)?))
+            let mut results = forks
+                .map_or_else(Vec::new, |forks| {
+                    ctx.fork_each(2, &kinds, |local_ctx, &features| {
+                        let local = forks.local();
+                        let bound = bind(local_ctx, &local, features).ok()?;
+                        Some((bound, local.completed(&forks)?))
+                    })
                 })
-            });
-            let mut results = results.into_iter();
-            let mut settled = |features| match results.next() {
-                Some(fork) if ctx.commit_fork(&fork) => {
-                    let (bound, used) = fork.value;
-                    profile_work.merge(&used);
-                    Ok(bound)
-                }
-                _ => bind(ctx, profile_work, features),
+                .into_iter();
+            let mut settled = |features| match profile_work.commit_fork(ctx, results.next()) {
+                Some(bound) => Ok(bound),
+                None => bind(ctx, profile_work, features),
             };
             let b2 = settled(ScopeProfile::SheetMetal)?;
             let b3 = settled(ScopeProfile::Sweep)?;
@@ -8688,6 +9009,7 @@ mod numerical_range_tests;
 #[cfg(test)]
 mod prh16b_tests {
     use super::*;
+    use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 
     #[test]
     fn parallel_profile_select_passes_match_serial_order_and_work_budget() {
@@ -8697,6 +9019,8 @@ mod prh16b_tests {
         let mut revs_par = Vec::<Revolution<'_>>::new();
         let mut revs_ser = Vec::<Revolution<'_>>::new();
         let headers = Vec::<DesignRecordHeader>::new();
+        let header_index =
+            crate::design::decode::operands::face_sources::indexed_operand_headers(&headers);
         let face_sources =
             Vec::<cadmpeg_f3d_native::records::topology::face::DesignFaceSourceGroup>::new();
         let scopes = Vec::<DesignParameterScope>::new();
@@ -8712,12 +9036,12 @@ mod prh16b_tests {
         let resolution = SketchProfileResolution {
             entities: &entities,
             histories: &[],
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             linear_tolerance: 1.0e-6,
             angular_tolerance: 1.0e-6,
             paths: EntitySelectionPathResolution {
                 profile_curves: &profile_curves,
-                operands: &entity_selection_operands,
+                operands: &Operands::of(&entity_selection_operands),
                 placements: &placements,
                 curve_identities: &curve_identities,
                 sketches: &sketches,
@@ -8734,7 +9058,7 @@ mod prh16b_tests {
                         ctx,
                         &work,
                         scan,
-                        (&mut groups_par, &headers, &face_sources),
+                        (&mut groups_par, &header_index, &face_sources),
                         &resolution,
                         (&scopes, &mut revs_par),
                     )
@@ -8752,7 +9076,7 @@ mod prh16b_tests {
                             &work,
                             scan,
                             &mut groups_ser,
-                            &headers,
+                            &header_index,
                             &resolution,
                             (&scopes, &mut revs_ser),
                         )

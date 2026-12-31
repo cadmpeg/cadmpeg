@@ -68,7 +68,28 @@ use super::{
     MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES, MAX_BLEND_CONTACT_SEEDS,
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
-use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+
+#[test]
+fn cone_generator_foot_refuses_a_point_past_the_apex() {
+    let cone = cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+        1.0,
+        std::f64::consts::FRAC_PI_4,
+    )
+    .expect("right circular cone");
+    assert_eq!(
+        super::cone_generator_foot_parameters(&cone, Point3::new(0.1, 0.0, -5.0)),
+        None,
+        "a query past the apex has no generator foot"
+    );
+    let kept = super::cone_generator_foot_parameters(&cone, Point3::new(2.0, 0.0, 0.0))
+        .expect("a point beside the base circle keeps a generator foot");
+    assert!(kept.v > 0.0, "the kept foot runs along the positive nappe");
+}
 
 #[test]
 fn blend_boundary_point_cache_evicts_old_entries_at_its_bound() {
@@ -185,6 +206,26 @@ fn nurbs_closest_parameter_skips_at_local_geometry_work_limit() {
         assert!(budget.exhausted());
         assert!(ctx.resource_refusal().is_none());
     });
+}
+
+#[test]
+fn is_ball_contact_applies_angle_floor_for_large_radius() {
+    use cadmpeg_ir::math::{Point3, Vector3};
+    let radius = 2000.0;
+    let tolerance = 1.0e-5;
+    let center = Point3::new(0.0, 0.0, 0.0);
+    let tangent = Vector3::new(1.0, 0.0, 0.0);
+    // Offset angle is 8e-9: above tol / r (5e-9), below the 1e-8 floor.
+    let angle: f64 = 8.0e-9;
+    let point = Point3::new(radius * angle.sin(), radius * angle.cos(), 0.0);
+    assert!(super::is_ball_contact(
+        center, point, tangent, radius, tolerance
+    ));
+    let far_angle: f64 = 2.0e-8;
+    let far_point = Point3::new(radius * far_angle.sin(), radius * far_angle.cos(), 0.0);
+    assert!(!super::is_ball_contact(
+        center, far_point, tangent, radius, tolerance
+    ));
 }
 
 mod closest_parameters;

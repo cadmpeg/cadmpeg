@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Carrier equation types and vector/quadric/conic algebra.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface};
-use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::section::{
     plane_cone, plane_cylinder, CylinderSection, CylinderSectionLimits,
 };
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::planar::line_circle_intersections;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::line_circle_intersections;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 
 use crate::decode::quadratic::{cancellation_bound, real_roots, Coefficient, QuadraticRoots};
 use crate::plane::PlaneEquation;
@@ -51,7 +53,57 @@ impl From<&CylinderSurface> for CylinderEquation {
     }
 }
 
+impl From<&crate::surface::PositionalCylinderFrame> for CylinderEquation {
+    fn from(frame: &crate::surface::PositionalCylinderFrame) -> Self {
+        Self {
+            origin: frame.frame().origin(),
+            axis: frame.frame().axis(),
+            ref_direction: frame.frame().ref_direction(),
+            radius: frame.radius().get(),
+        }
+    }
+}
+
 impl CylinderEquation {
+    /// Whether two stored cylinders have the same oriented frame, radius, and
+    /// axis line within `tolerance` (relative to coordinate and radius scale).
+    pub(in crate::decode) fn same_oriented_frame(&self, other: &Self, tolerance: f64) -> bool {
+        let close = |a: [f64; 3], b: [f64; 3]| {
+            a.into_iter()
+                .zip(b)
+                .all(|(l, r)| (l - r).abs() <= tolerance * l.abs().max(r.abs()).max(1.0))
+        };
+        let (Some(axis), Some(other_axis)) =
+            (unit_direction(self.axis), unit_direction(other.axis))
+        else {
+            return false;
+        };
+        let (Some(ref_dir), Some(other_ref)) = (
+            unit_direction(self.ref_direction),
+            unit_direction(other.ref_direction),
+        ) else {
+            return false;
+        };
+        let scale = self
+            .origin
+            .into_iter()
+            .chain(other.origin)
+            .map(f64::abs)
+            .fold(1.0, f64::max);
+        let radius_scale = self.radius.abs().max(other.radius.abs()).max(1.0);
+        close((*axis.as_raw()).into(), (*other_axis.as_raw()).into())
+            && close((*ref_dir.as_raw()).into(), (*other_ref.as_raw()).into())
+            && (self.radius - other.radius).abs() <= tolerance * radius_scale
+            && parallel::lines(
+                (Point3::from(self.origin), axis),
+                (Point3::from(other.origin), other_axis),
+                tolerance,
+            )
+            .is_some_and(|(sense, distance)| {
+                sense == cadmpeg_ir::topology::Sense::Forward && distance <= tolerance * scale
+            })
+    }
+
     /// Whether two stored cylinders are one: their radii agree and their axes
     /// are one line.
     pub(in crate::decode) fn is_same(&self, other: &Self) -> bool {
@@ -237,8 +289,8 @@ impl CarrierEquation {
                 circular(torus.major_radius, torus.minor_radius),
             ),
         };
-        let reference = axis.perpendicular_part(reference.into());
-        let x = unit_direction(reference.into()).unwrap_or_else(|| axis.derived_reference());
+        let x = (axis.perpendicular_direction(reference.into()))
+            .unwrap_or_else(|| axis.derived_reference());
         let (x, z) = (*x.as_raw(), *axis.as_raw());
         Some(RevolvedForm {
             origin: origin.into(),
@@ -263,12 +315,17 @@ impl CarrierEquation {
         let radius = match form.profile {
             RevolvedProfile::Ruled { radius, slope, .. } => {
                 let height = point.vector_from(form.origin).dot(form.z);
-                let radius = form.radius_at(height).abs().max(radius);
+                let computed = form.radius_at(height).abs().max(radius);
                 if slope == 0.0 {
-                    radius
+                    computed
                 } else {
                     let extent = point.x.abs().max(point.y.abs()).max(point.z.abs());
-                    radius.max(CONE_APEX_RADIUS_SHARE * extent)
+                    let extent = if radius == 0.0 {
+                        extent.max(1.0)
+                    } else {
+                        extent
+                    };
+                    computed.max(CONE_APEX_RADIUS_SHARE * extent)
                 }
             }
             RevolvedProfile::Circular { offset, radius } => radius.max(offset),
@@ -345,10 +402,7 @@ fn carrier_quadric(carrier: CarrierEquation) -> Option<QuadricEquation> {
             if dot(axis, x_axis).abs() > EPS_ORTHO {
                 return None;
             }
-            let y_axis = <[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(axis)
-                    .cross(cadmpeg_ir::math::Vector3::from(x_axis)),
-            );
+            let y_axis = crate::vecmath::cross(axis, x_axis);
             let slope = cone.half_angle.tan();
             let x_projection = outer_product(x_axis, x_axis);
             let y_projection = outer_product(y_axis, y_axis);
@@ -418,15 +472,18 @@ fn restrict_quadric_to_plane(
 
 pub(in crate::decode) fn solve_planes(planes: &[PlaneEquation]) -> Option<[f64; 3]> {
     for first in 0..planes.len() {
-        for second in first + 1..planes.len() {
-            for third in second + 1..planes.len() {
+        let Some(second_start) = first.checked_add(1_usize) else {
+            continue;
+        };
+        for second in second_start..planes.len() {
+            let Some(third_start) = second.checked_add(1_usize) else {
+                continue;
+            };
+            for third in third_start..planes.len() {
                 let a = planes[first];
                 let b = planes[second];
                 let c = planes[third];
-                let b_cross_c = <[f64; 3]>::from(
-                    cadmpeg_ir::math::Vector3::from(b.normal)
-                        .cross(cadmpeg_ir::math::Vector3::from(c.normal)),
-                );
+                let b_cross_c = crate::vecmath::cross(b.normal, c.normal);
                 let determinant = dot(a.normal, b_cross_c);
                 if determinant.abs() <= EPS_AGREE {
                     continue;
@@ -436,14 +493,8 @@ pub(in crate::decode) fn solve_planes(planes: &[PlaneEquation]) -> Option<[f64; 
                     dot(b.normal, b.origin),
                     dot(c.normal, c.origin),
                 ];
-                let c_cross_a = <[f64; 3]>::from(
-                    cadmpeg_ir::math::Vector3::from(c.normal)
-                        .cross(cadmpeg_ir::math::Vector3::from(a.normal)),
-                );
-                let a_cross_b = <[f64; 3]>::from(
-                    cadmpeg_ir::math::Vector3::from(a.normal)
-                        .cross(cadmpeg_ir::math::Vector3::from(b.normal)),
-                );
+                let c_cross_a = crate::vecmath::cross(c.normal, a.normal);
+                let a_cross_b = crate::vecmath::cross(a.normal, b.normal);
                 let point = [0, 1, 2].map(|axis| {
                     (distances[0] * b_cross_c[axis]
                         + distances[1] * c_cross_a[axis]
@@ -452,8 +503,13 @@ pub(in crate::decode) fn solve_planes(planes: &[PlaneEquation]) -> Option<[f64; 
                 });
                 if point.iter().all(|value| value.is_finite())
                     && planes.iter().all(|plane| {
+                        let scale = point
+                            .into_iter()
+                            .chain(plane.origin)
+                            .map(f64::abs)
+                            .fold(1.0, f64::max);
                         (dot(plane.normal, point) - dot(plane.normal, plane.origin)).abs()
-                            <= EPS_PLANE_RESIDUAL
+                            <= EPS_PLANE_RESIDUAL.max(EPS_NEAR_ZERO * scale)
                     })
                 {
                     return Some(point);
@@ -719,7 +775,9 @@ fn real_polynomial_roots(
     {
         scaled.pop();
     }
-    let degree = scaled.len() - 1;
+    let Some(degree) = scaled.len().checked_sub(1_usize) else {
+        return Ok(Vec::new());
+    };
     if degree == 0 {
         return Ok(Vec::new());
     }
@@ -893,7 +951,13 @@ fn polynomial_product(
     let mut product = ctx.alloc_filled(count, 0.0, "creo polynomial product")?;
     for (first_power, first_coefficient) in first.iter().enumerate() {
         for (second_power, second_coefficient) in second.iter().enumerate() {
-            product[first_power + second_power] += first_coefficient * second_coefficient;
+            let slot = first_power
+                .checked_add(second_power)
+                .ok_or_else(|| CodecError::malformed("Creo polynomial product degree overflow"))?;
+            let entry = product.get_mut(slot).ok_or_else(|| {
+                CodecError::malformed("Creo polynomial product index out of bounds")
+            })?;
+            *entry += first_coefficient * second_coefficient;
         }
     }
     Ok(product)
@@ -1344,14 +1408,10 @@ pub(in crate::decode) fn intersect_plane_with_two_quadrics(
         2
     };
     let reference = reference_axes[index];
-    let Some(u_axis) = normalize(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(reference)),
-    )) else {
+    let Some(u_axis) = normalize(crate::vecmath::cross(normal, reference)) else {
         return Ok(Vec::new());
     };
-    let v_axis = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(u_axis)),
-    );
+    let v_axis = crate::vecmath::cross(normal, u_axis);
     let Some(first_quadric) = carrier_quadric(first) else {
         return Ok(Vec::new());
     };
@@ -1419,9 +1479,17 @@ pub(in crate::decode) fn intersect_two_planes_with_torus(
     let mut polynomial_terms = [0.0; 5];
     for (left_power, left) in shifted_distance.into_iter().enumerate() {
         for (right_power, right) in shifted_distance.into_iter().enumerate() {
-            polynomial[left_power + right_power] += left * right;
-            polynomial_terms[left_power + right_power] +=
-                shifted_distance_terms[left_power] * shifted_distance_terms[right_power];
+            let slot = left_power
+                .checked_add(right_power)
+                .ok_or_else(|| CodecError::malformed("Creo torus polynomial degree overflow"))?;
+            let entry = polynomial.get_mut(slot).ok_or_else(|| {
+                CodecError::malformed("Creo torus polynomial index out of bounds")
+            })?;
+            *entry += left * right;
+            let term_entry = polynomial_terms.get_mut(slot).ok_or_else(|| {
+                CodecError::malformed("Creo torus polynomial term index out of bounds")
+            })?;
+            *term_entry += shifted_distance_terms[left_power] * shifted_distance_terms[right_power];
         }
     }
     let radial_scale = 4.0 * torus.major_radius * torus.major_radius;
@@ -1464,20 +1532,14 @@ pub(in crate::decode) fn intersect_plane_with_circle(
     else {
         return Vec::new();
     };
-    let direction = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(plane_normal)
-            .cross(cadmpeg_ir::math::Vector3::from(circle_normal)),
-    );
+    let direction = crate::vecmath::cross(plane_normal, circle_normal);
     let sine = direction[0].hypot(direction[1]).hypot(direction[2]);
     if sine <= EPS_PLANE_CIRCLE_PARALLEL {
         return Vec::new();
     }
     let radius = radius.get();
     let direction = direction.map(|value| value / sine);
-    let radial_direction = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(circle_normal)
-            .cross(cadmpeg_ir::math::Vector3::from(direction)),
-    );
+    let radial_direction = crate::vecmath::cross(circle_normal, direction);
     let relative = std::array::from_fn(|index| plane.origin[index] - center[index]);
     let distance = dot(plane_normal, relative) / sine;
     let Some(parameters) = line_circle_intersections(
@@ -1521,8 +1583,8 @@ pub(in crate::decode) fn circle_parameters(
 #[cfg(test)]
 mod tests {
     use super::{
-        BoundedCoefficient, CarrierEquation, ConeEquation, PlaneConicEquation, SphereEquation,
-        TorusEquation,
+        BoundedCoefficient, CarrierEquation, ConeEquation, CylinderEquation, PlaneConicEquation,
+        SphereEquation, TorusEquation,
     };
     use crate::decode::quadratic::Coefficient;
     use crate::plane::PlaneEquation;
@@ -1554,6 +1616,21 @@ mod tests {
             v,
             constant,
         }
+    }
+
+    #[test]
+    fn a_revolved_form_is_perpendicular_for_the_near_parallel_pair() {
+        let s = 1.0 / 3.0_f64.sqrt();
+        let form = CarrierEquation::Cylinder(CylinderEquation {
+            origin: ORIGIN,
+            axis: [s, s, s],
+            ref_direction: [s + 2.0e-9, s, s],
+            radius: 1.0,
+        })
+        .revolved_form()
+        .expect("a cylinder has a revolved form");
+        let dot = form.z.dot(form.x).abs();
+        assert!(dot <= 1.0e-15, "|dot| = {dot}");
     }
 
     #[test]
@@ -1842,5 +1919,57 @@ mod tests {
         );
         assert_eq!(cut(TANGENT_CIRCLE_RADIUS - 16.0 * last_bit).len(), 2);
         assert!(cut(TANGENT_CIRCLE_RADIUS + 16.0 * last_bit).is_empty());
+    }
+
+    #[test]
+    fn solve_planes_scales_residual_to_coordinate_magnitude() {
+        let target = [1.0e12_f64, 1.3e12, -0.7e12];
+        let normals = [[1.0_f64, 0.3, -0.2], [-0.4, 1.0, 0.5], [0.2, -0.7, 1.0]]
+            .map(|normal| crate::vecmath::normalize(normal).expect("unit normal"));
+        let planes: [PlaneEquation; 3] = std::array::from_fn(|i| {
+            let n = normals[i];
+            let tangent = [n[1], -n[0], 0.0];
+            let shift = [1.0e6, 2.0e6, 3.0e6][i];
+            PlaneEquation {
+                origin: std::array::from_fn(|k| target[k] + tangent[k] * shift),
+                normal: n,
+            }
+        });
+        let solved = super::solve_planes(&planes).expect("large-coordinate plane intersection");
+        for (actual, expected) in solved.into_iter().zip(target) {
+            assert!((actual - expected).abs() <= 1.0e-9 * expected.abs());
+        }
+        let mut inconsistent = planes.to_vec();
+        inconsistent.push(PlaneEquation {
+            origin: [target[0], target[1], target[2] + 1.0e-3 * 1.0e12],
+            normal: [0.0, 0.0, 1.0],
+        });
+        assert!(
+            super::solve_planes(&inconsistent).is_none(),
+            "plane off by 1e-3 * scale must be rejected"
+        );
+        let scale = 1.0e6_f64;
+        let small_offset = [
+            PlaneEquation {
+                origin: [scale, 0.0, 0.0],
+                normal: [1.0, 0.0, 0.0],
+            },
+            PlaneEquation {
+                origin: [0.0, scale, 0.0],
+                normal: [0.0, 1.0, 0.0],
+            },
+            PlaneEquation {
+                origin: [0.0, 0.0, scale],
+                normal: [0.0, 0.0, 1.0],
+            },
+            PlaneEquation {
+                origin: [scale, scale, scale + 1.0e-4],
+                normal: [0.0, 0.0, 1.0],
+            },
+        ];
+        assert!(
+            super::solve_planes(&small_offset).is_none(),
+            "plane off by 1e-4 mm at 1e6 mm scale must be rejected"
+        );
     }
 }

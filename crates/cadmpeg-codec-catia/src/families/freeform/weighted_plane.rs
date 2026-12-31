@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact model-space lifts of plane-supported parameter curves.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::geometry::{
     analytic::PlaneSurface,
@@ -26,7 +27,7 @@ pub(super) fn lift_plane_pcurve(
 
 const PLANE_CURVE_TOLERANCE_MM: f64 = 1.0e-3;
 
-pub(super) fn project_curve(
+pub(in crate::families::freeform) fn project_curve(
     curve: &NurbsCurve,
     plane: &PlaneSurface,
     refusal: &mut LaneRefusals,
@@ -34,10 +35,21 @@ pub(super) fn project_curve(
     PcurveGeometry,
     cadmpeg_ir::geometry::legacy_cache::FitTolerance,
 )> {
-    if curve
-        .weights()
-        .is_some_and(|weights| weights.into_iter().any(|weight| weight.get() <= 0.0))
-    {
+    if let Some((index, weight)) = curve.weights().and_then(|weights| {
+        weights
+            .into_iter()
+            .enumerate()
+            .find(|(_, w)| w.get() <= 0.0)
+    }) {
+        crate::nurbs::note_refusal::<()>(
+            Err(cadmpeg_ir::geometry::nurbs::NurbsError::UnusableWeight {
+                field: "plane projection curve weights".to_owned(),
+                index,
+                weight: weight.get(),
+            }),
+            refusal,
+            "weighted boundary curve projected onto its plane",
+        );
         return None;
     }
     let mut gap_mm = 0.0_f64;

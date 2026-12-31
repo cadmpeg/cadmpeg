@@ -8,19 +8,18 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::{annotations::AnnotationStorage, AnnotationBuilder};
 
-use super::face_carriers::{bind_owned_carriers, CarrierOwner};
+use super::face_carriers::{bind_owned_carriers, CarrierOwner, StatedBounds};
 use super::{has_unknown_surface, StandardConsolidatedSource};
 use crate::families::b2::counted_owner_tail::CountedOwnerBounds;
-use crate::families::standard::records::StandardFaceBounds;
 
-const CHART_PARAMETER_TOLERANCE: f64 = 1.0e-9;
+pub(super) const CHART_PARAMETER_TOLERANCE: f64 = 1.0e-9;
 
 pub(super) fn bind_counted_owner_surfaces(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl AnnotationStorage>,
     source: StandardConsolidatedSource<'_>,
-    face_bounds: &[Option<StandardFaceBounds>],
+    face_bounds: &StatedBounds<'_>,
     budget: &WorkBudget,
     carriers: &[crate::families::a5a8::records::FreeformSurface],
 ) -> Result<usize, CodecError> {
@@ -100,4 +99,105 @@ fn chart_matches_owner(chart: [[f64; 2]; 2], owner: CountedOwnerBounds) -> bool 
         .into_iter()
         .all(|(a, b)| (a - b).abs() <= CHART_PARAMETER_TOLERANCE * a.abs().max(b.abs()).max(1.0))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bind_counted_owner_surfaces, StatedBounds};
+    use crate::face_family::FaceFamilies;
+    use crate::families::standard::decode::StandardConsolidatedSource;
+    use crate::wire::records::consolidated_records;
+    use cadmpeg_core::decode::WorkBudget;
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use cadmpeg_ir::ids::SurfaceId;
+    use cadmpeg_ir::AnnotationBuilder;
+
+    fn chart_side(increment: u8, operand: u8, control: u8, scalars: &[f64]) -> Vec<u8> {
+        let mut payload = vec![operand * 4 + 1, control];
+        for value in scalars {
+            payload.extend_from_slice(&value.to_le_bytes());
+        }
+        let mut frame = vec![
+            0xb2,
+            3,
+            0x18,
+            u8::try_from(payload.len()).expect("short side"),
+            increment * 4 + 1,
+        ];
+        frame.extend(payload);
+        frame
+    }
+
+    #[test]
+    fn bind_counted_owner_surfaces_marks_budget_exhausted_at_charge_limit() {
+        let mut bytes = crate::test_support::test_a5a8::a5_surface_stream();
+        bytes.extend(chart_side(2, 2, 0x15, &[1.0]));
+        bytes.extend(chart_side(7, 9, 0x05, &[1.0, 1.0]));
+        bytes.extend(chart_side(2, 11, 0x80, &[-0.5, 0.0, 0.5, 0.0]));
+        bytes.extend(chart_side(7, 18, 0x00, &[-0.5, 0.5, 0.5, 1.0, -1.0, 0.0]));
+
+        // Append a valid adjacent-face B2 counted owner with a 62-byte numeric tail.
+        bytes.extend_from_slice(&[0xb2, 0x03, 0x5f, 0x04, 0x05, 0x82, 0x07, 0x0b, 0x03]);
+        bytes.extend_from_slice(&[0xb2, 0x03, 0x30, 0x02, 0x05, 0x80, 0x01]);
+        bytes.extend_from_slice(&[0xb2, 0x03, 0x37, 0x02, 0x05, 0x81, 0x05]);
+        let mut tail = vec![0x86, 0x41, 1, 2, 0x0d];
+        for value in [0.0_f64, -1.0, 2.0, 3.0] {
+            tail.extend_from_slice(&value.to_le_bytes());
+        }
+        tail.push(1);
+        for value in [-2.0_f32, 2.0, -3.0, 3.0, -4.0, 4.0] {
+            tail.extend_from_slice(&value.to_le_bytes());
+        }
+        let mut payload = vec![
+            0x8d, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x05,
+        ];
+        payload.extend_from_slice(&tail);
+        bytes.extend_from_slice(&[
+            0xb2,
+            0x03,
+            0x62,
+            u8::try_from(payload.len()).expect("len"),
+            0x05,
+        ]);
+        bytes.extend_from_slice(&payload);
+
+        let records = consolidated_records(&bytes);
+        let mut ir = CadIr::empty();
+        ir.geometry.surfaces.push(Surface::new(
+            SurfaceId::mint("catia:test:unknown#0").expect("surf"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        ));
+        let mut annotations = AnnotationBuilder::new();
+        let budget = WorkBudget::new(0);
+        let bound = crate::test_support::with_service_context(|ctx| {
+            let mut refusal = crate::nurbs::LaneRefusals::new();
+            let carriers = crate::families::a5a8::records::a5_surfaces_from_records(
+                ctx,
+                &bytes,
+                &records,
+                crate::families::a5a8::records::A5SurfaceScope::Standard,
+                &mut refusal,
+            )
+            .expect("a5 carriers");
+            bind_counted_owner_surfaces(
+                ctx,
+                &mut ir,
+                &mut annotations,
+                StandardConsolidatedSource {
+                    data: &bytes,
+                    records: &records,
+                },
+                &StatedBounds {
+                    families: &FaceFamilies::default(),
+                    of_rows: &[],
+                },
+                &budget,
+                &carriers,
+            )
+            .expect("bind succeeds")
+        });
+        assert_eq!(bound, 0);
+        assert!(budget.exhausted());
+    }
 }

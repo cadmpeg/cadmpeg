@@ -8,6 +8,7 @@ mod fixtures;
 mod identity_rewrite;
 mod root;
 pub(crate) mod root_fixtures;
+mod scope_records;
 mod state_chains;
 pub(in crate::design) mod unit_variants;
 mod wire_forms;

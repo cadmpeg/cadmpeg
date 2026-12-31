@@ -198,3 +198,158 @@ fn an_incomplete_incidence_table_leaves_the_activity_unspecified() {
     let (constraint, _) = joined_distance(7.0, 0, 1);
     assert_eq!(constraint.active, None);
 }
+
+#[test]
+fn unindexed_zero_sign_orientation_relation_ignores_unrelated_dim_zero() {
+    use crate::decode::sketch_transfer::constraints::section_dimension_constraints_with_losses;
+    use crate::feature::definitions::{
+        DimensionValue, FeatureRelationTriple, FeatureSectionPoint, FeatureSkampItem,
+        FeatureSolverTableHeader, SolverSubtable,
+    };
+
+    let mut definition = super::fixtures::distance_definition(&base_definition());
+    crate::feature::definitions::test_support::replace_points(
+        definition.variables.as_mut().expect("variables"),
+        [(1, 0.0), (2, 7.0)]
+            .map(|(point_id, u)| FeatureSectionPoint {
+                point_id,
+                u: Some(u),
+                v: Some(3.0),
+            })
+            .to_vec(),
+    );
+    definition
+        .segments
+        .as_mut()
+        .expect("segments")
+        .rows
+        .edit_ordinary(|rows| rows[0].vertical_horizontal = Some(1));
+    // dimtab_ptr[0] is an unrelated nonzero length dimension.
+    definition.dimensions.as_mut().expect("dimensions").rows[0].value =
+        DimensionValue::Resolved(-12.5);
+    let relations = definition.relations.as_mut().expect("relations");
+    relations.rows[0].sign = 0;
+    relations.rows[0].dimension_id = Some(0);
+    let skamps = relations.skamps.as_mut().expect("incidences");
+    let incidence = skamps
+        .rows_mut()
+        .iter_mut()
+        .find(|row| row.id == 8)
+        .expect("incidence");
+    incidence.kind = 1; // horizontal (fixes V)
+    incidence.status = 1; // active
+    incidence.items = vec![FeatureSkampItem {
+        entity_id: 12,
+        sense: 0,
+    }];
+    relations.triples = Some(SolverSubtable::Declared {
+        header: FeatureSolverTableHeader {
+            declared_count: 1,
+            entity_ref: 1,
+            offset: 90,
+        },
+        rows: vec![FeatureRelationTriple {
+            relation_id: Some(8),
+            equation_id: None,
+            skamp_id: Some(8),
+            offset: 91,
+        }],
+        rows_end: None,
+    });
+    let mut losses = Vec::new();
+    let constraints = with_service_context(|ctx| {
+        section_dimension_constraints_with_losses(
+            ctx,
+            &definition,
+            &mint::<SketchId>("creo:model:sketch#917"),
+            &mut losses,
+        )
+    })
+    .expect("constraints");
+    let [(constraint, ..)] = <[_; 1]>::try_from(constraints).expect("one relation");
+    assert!(matches!(
+        constraint.kind,
+        SectionRelationKind::Horizontal { .. }
+    ));
+    assert!(losses.is_empty());
+}
+
+#[test]
+fn unindexed_zero_sign_non_orientation_relation_falls_through_to_distance() {
+    use crate::decode::sketch_transfer::constraints::section_dimension_constraints_with_losses;
+    use crate::feature::definitions::{
+        DimensionValue, FeatureRelationTriple, FeatureSectionPoint, FeatureSkampItem,
+        FeatureSolverTableHeader, SolverSubtable,
+    };
+
+    let mut definition = super::fixtures::distance_definition(&base_definition());
+    crate::feature::definitions::test_support::replace_points(
+        definition.variables.as_mut().expect("variables"),
+        [(1, 0.0), (2, 7.0)]
+            .map(|(point_id, u)| FeatureSectionPoint {
+                point_id,
+                u: Some(u),
+                v: Some(3.0),
+            })
+            .to_vec(),
+    );
+    definition
+        .segments
+        .as_mut()
+        .expect("segments")
+        .rows
+        .edit_ordinary(|rows| rows[0].vertical_horizontal = None);
+    definition.dimensions.as_mut().expect("dimensions").rows[0].value =
+        DimensionValue::Resolved(7.0);
+    let relations = definition.relations.as_mut().expect("relations");
+    relations.rows[0].sign = 0;
+    relations.rows[0].dimension_id = Some(0);
+    let skamps = relations.skamps.as_mut().expect("incidences");
+    let incidence = skamps
+        .rows_mut()
+        .iter_mut()
+        .find(|row| row.id == 8)
+        .expect("incidence");
+    incidence.kind = 1; // horizontal
+    incidence.status = 1; // active
+    incidence.items = vec![FeatureSkampItem {
+        entity_id: 12,
+        sense: 0,
+    }];
+    relations.triples = Some(SolverSubtable::Declared {
+        header: FeatureSolverTableHeader {
+            declared_count: 1,
+            entity_ref: 1,
+            offset: 90,
+        },
+        rows: vec![FeatureRelationTriple {
+            relation_id: Some(8),
+            equation_id: None,
+            skamp_id: Some(8),
+            offset: 91,
+        }],
+        rows_end: None,
+    });
+    // Without an agreeing `vertical_horizontal` selector on the line, the row
+    // must not be dropped out of the distance fallback.
+    let mut losses = Vec::new();
+    let constraints = with_service_context(|ctx| {
+        section_dimension_constraints_with_losses(
+            ctx,
+            &definition,
+            &mint::<SketchId>("creo:model:sketch#917"),
+            &mut losses,
+        )
+    })
+    .expect("constraints");
+    let [(constraint, ..)] = <[_; 1]>::try_from(constraints).expect("one relation");
+    assert!(
+        matches!(
+            constraint.kind,
+            SectionRelationKind::HorizontalDistance { .. }
+        ),
+        "expected distance fallback, got {:?}",
+        constraint.kind
+    );
+    assert!(losses.is_empty());
+}

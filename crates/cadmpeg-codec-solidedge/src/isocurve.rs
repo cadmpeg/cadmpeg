@@ -12,7 +12,8 @@ const EPS_ISOLINE_PLANE_MM: f64 = 1.0e-9;
 const EPS_ISOLINE_WITNESS_MM: f64 = 1.0e-7;
 
 fn reverse_in_domain(curve: &mut NurbsCurve) -> Option<()> {
-    let [lower, upper] = cadmpeg_ir::eval::nurbs_curve_parameter_domain(curve)?.endpoints();
+    let [lower, upper] =
+        cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(curve)?.endpoints();
     curve.reverse_parameterization_in_range(
         cadmpeg_ir::scalar::FiniteReal::new(lower)?,
         cadmpeg_ir::scalar::FiniteReal::new(upper)?,
@@ -31,6 +32,7 @@ pub(crate) fn interior(
         witnesses[0],
         None,
         EPS_ISOLINE_WITNESS_MM,
+        None,
     )?
     else {
         return Ok(None);

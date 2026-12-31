@@ -144,15 +144,15 @@ fn owned_pcurve_scaling_preserves_analytic_conversion_and_refusal_order() {
 
 #[test]
 fn polar_pcurve_scaling_scales_axial_coordinates_and_preserves_surface_points() {
-    use crate::eval::decode::{pcurve_uv, surface_point_solved};
+    use crate::eval::decode::{pcurve_uv, surface_point};
     use crate::geometry::analytic::{ConeSurface, CylinderSurface};
     use crate::geometry::pcurve::{
         PolarHarmonicPcurve, PolarNurbsPole, PolarPcurveNurbs, SphericalGreatCirclePcurve,
     };
     use crate::geometry::SolvedSurfaceGeometry;
     use crate::math::{Point3, Vector3};
+    use crate::scalar::FinitePoint3;
     use crate::scalar::PositiveReal;
-    use crate::units::FinitePoint3;
 
     let scale = 10.0;
     let cyl = SolvedSurfaceGeometry::Cylinder(
@@ -261,12 +261,8 @@ fn polar_pcurve_scaling_scales_axial_coordinates_and_preserves_surface_points() 
                 assert!((uv1.u - uv0.u).abs() <= 1.0e-12, "{name} t={t} u");
                 assert!((uv1.v - uv0.v * scale).abs() <= 1.0e-11, "{name} t={t} v");
                 for (surf0, surf1) in [(&cyl, &cyl_scaled), (&cone, &cone_scaled)] {
-                    let p0 = surface_point_solved(ctx, surf0, uv0.u, uv0.v)
-                        .expect("p0")
-                        .get();
-                    let p1 = surface_point_solved(ctx, surf1, uv1.u, uv1.v)
-                        .expect("p1")
-                        .get();
+                    let p0 = surface_point(ctx, surf0, uv0.u, uv0.v).expect("p0").get();
+                    let p1 = surface_point(ctx, surf1, uv1.u, uv1.v).expect("p1").get();
                     let expected =
                         FinitePoint3::new(Point3::new(p0.x * scale, p0.y * scale, p0.z * scale))
                             .unwrap()

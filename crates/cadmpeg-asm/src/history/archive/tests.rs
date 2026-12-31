@@ -512,8 +512,11 @@ fn t2_open_boundary_and_delta_state_boundary_framing() {
         RawSabArchive::build_from_boundary(ctx, ArchiveKey::new(21), &fake_marker, width, 0)
             .unwrap()
     });
-    assert!(matches!(at_zero, ArchiveOutcome::Rejected { .. }));
+    let ArchiveOutcome::Built(at_zero) = at_zero else {
+        panic!("boundary 0 skips the delta_state marker inside the string token");
+    };
     let at_boundary = build_archive(&fake_marker, width, 22);
+    assert_eq!(at_zero.active_count(), 2);
     assert_eq!(at_boundary.active_count(), 2);
 }
 
@@ -1075,7 +1078,7 @@ fn t4_integer_tags_negative_refs_attributes_raw_token8_and_dual_subtypes() {
     // Sanity check dense_record_archive accepts the same stream.
     let views = lease.state_views();
     let spans = with_ctx(&bytes, |ctx| {
-        let offsets = crate::history::delta_state_offsets(&bytes);
+        let offsets = crate::history::delta_state_offsets(&bytes, width);
         let (_, end) = crate::history::read_delta_state(&bytes, offsets[0], width, |_| {})
             .unwrap()
             .unwrap();
@@ -1602,4 +1605,32 @@ fn chunk0_non_summary_heads_and_batch_materialization_match_single_record() {
             }
         }
     }
+}
+
+#[test]
+fn acis_binary_history_archive_reads_header_version_and_boundary() {
+    let width = RefWidth::Four;
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"ACIS BinaryFile");
+    bytes.extend_from_slice(&700_u32.to_le_bytes());
+    bytes.resize(crate::layout::acisheader_binaryfile4::LEN, 0);
+    bytes[crate::layout::acisheader_binaryfile4::FLAGS] |= 1;
+    for _ in 0..3 {
+        bytes.extend_from_slice(&[0x07, 0]);
+    }
+    for _ in 0..3 {
+        put_double(&mut bytes, 1.0);
+    }
+    put_plain(&mut bytes, width, "asmheader", &[]);
+    put_plain(&mut bytes, width, "point", &[(REF, -1)]);
+    put_name(&mut bytes, "Begin-of-ACIS-History-Data");
+    bytes.push(0x11);
+    put_state(&mut bytes, width, (2, -1, -1, 0), &[(2, 1)]);
+    put_plain(&mut bytes, width, "point", &[(REF, -1)]);
+    put_name(&mut bytes, KernelFamily::Acis.end_record());
+    bytes.push(0x11);
+    let archive = build_archive(&bytes, width, 77);
+    assert_eq!(archive.save_format_version(), Some(700));
+    assert_eq!(archive.state_count(), 1);
+    assert_eq!(archive.active_count(), 2);
 }

@@ -7,20 +7,139 @@ use serde_json::Value;
 use std::io::{Cursor, Read, Write};
 
 #[test]
-fn occurrence_counts_ignore_long_tokens_and_span_writes() {
-    let text = br#"["id:1","id:10","longer id:1","id:1"]"#;
-    for width in 1..=text.len() {
-        let key = b"id:1".as_slice();
-        let mut counter = super::OccurrenceCounts {
-            counts: [(key, 0)].into(),
-            longest: key.len(),
-            token: Vec::new(),
-            skipped: false,
+fn part_studio_flattening_keeps_occurrences_referenced_in_design() {
+    use cadmpeg_ir::design::configuration::{Arrangement, ArrangementAppearance, Overrides};
+    use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+    use cadmpeg_ir::design::evaluation::{
+        CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    };
+    use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
+    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::ids::{
+        ArrangementId, ContainerId, EvaluationId, FeatureId, ParameterId,
+    };
+    use cadmpeg_ir::design::names::CodecName;
+    use cadmpeg_ir::design::ops::assembly::RigidGroup;
+    use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+    use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
+    use cadmpeg_ir::design::refs::{Evaluated, Position};
+    use cadmpeg_ir::design::scope::DesignScope;
+    use cadmpeg_ir::design::selection::{
+        Anchor, DefinitionRef, OccurrencePath, PickContext, PickTarget, Picked, Selection,
+    };
+    use cadmpeg_ir::transform::Transform;
+
+    let cases = [
+        "scopes.current.poses",
+        "evaluations.content.delta.poses",
+        "arrangements.appearances.path",
+        "pick_context.in_context.own",
+        "pick_context.in_context.target",
+        "parameter_ref.through",
+        "assembly.rigid_group.members",
+    ];
+    for case in cases {
+        let mut model = rooted_two_part_studio();
+        let root_id = model.ir.model.product_definitions[2].id.clone();
+        let child = model.ir.model.occurrences[0].id.clone();
+        let path: OccurrencePath = [child].into_iter().collect();
+        let container_id = ContainerId::mint("synthetic:test:container#0").unwrap();
+        let feature_id = FeatureId::mint("synthetic:test:feature#0").unwrap();
+        let param_id = ParameterId::mint("synthetic:test:parameter#0").unwrap();
+        let def_ref = DefinitionRef::new(root_id.clone());
+        let make_feature = |operation| Feature {
+            component: Some(root_id.clone()),
+            ..Feature::new(feature_id.clone(), FeatureDefinition::new(operation))
         };
-        for chunk in text.chunks(width) {
-            counter.write_all(chunk).unwrap();
+        match case {
+            "scopes.current.poses" => {
+                let mut scope = DesignScope::new(root_id.clone());
+                let mut current =
+                    CurrentState::new(Position::Start(container_id), EvaluationStatus::Current);
+                current.poses.insert(path, Transform::identity());
+                scope.current.push(current);
+                model.ir.design.scopes.push(scope);
+            }
+            "evaluations.content.delta.poses" => {
+                let mut delta = StateDelta::default();
+                delta.poses.insert(path, Some(Transform::identity()));
+                let mut evaluation = Evaluation::new(
+                    EvaluationId::mint("synthetic:test:evaluation#0").unwrap(),
+                    root_id.clone(),
+                    Evaluated::State(Position::Start(container_id)),
+                    EvaluationStatus::Current,
+                );
+                evaluation.content = Some(StateContent {
+                    base: StateBase::Empty,
+                    delta,
+                });
+                model.ir.design.evaluations.push(evaluation);
+            }
+            "arrangements.appearances.path" => {
+                model.ir.design.arrangements.push(Arrangement {
+                    appearances: vec![ArrangementAppearance::new(path)],
+                    ..Arrangement::new(
+                        ArrangementId::mint("synthetic:test:arrangement#0").unwrap(),
+                        root_id.clone(),
+                        Overrides::default(),
+                    )
+                });
+            }
+            "pick_context.in_context.own" | "pick_context.in_context.target" => {
+                let (own, target) = if case == "pick_context.in_context.own" {
+                    (Some(path), None)
+                } else {
+                    (None, Some(path))
+                };
+                let mut pick = Picked::new(PickTarget::Feature(feature_id.clone()));
+                pick.context = Some(PickContext::InContext {
+                    assembly: def_ref,
+                    own,
+                    target,
+                });
+                let codec = cadmpeg_ir::codec_id!("test");
+                let mut opts = NativeOptions::new();
+                opts.insert(
+                    CodecName::new(&codec, "pick").unwrap(),
+                    NativeOption::Selection(Selection::one(Anchor::Current, pick)),
+                );
+                let op = FeatureOperation::Native {
+                    kind: CodecName::new(&codec, "native").unwrap(),
+                    marker: None,
+                    geometry: None,
+                    native_options: opts,
+                    source_settings: NativeOptions::new(),
+                };
+                let feature = make_feature(op);
+                model.ir.design.features.push(feature);
+            }
+            "parameter_ref.through" => {
+                let mut pref = ParameterRef::new(RefTarget::Parameter(param_id.clone()));
+                pref.through = Some(path);
+                let mut param = DesignParameter::driven(
+                    param_id,
+                    root_id.clone(),
+                    feature_id,
+                    cadmpeg_ir::design::units::Quantity::LENGTH,
+                    None,
+                );
+                param.definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(
+                    Node::Reference(pref),
+                )));
+                model.ir.design.parameters.push(param);
+            }
+            "assembly.rigid_group.members" => {
+                let mut group = RigidGroup::new();
+                group.members.insert(path);
+                let op = FeatureOperation::RigidGroup(Box::new(group));
+                let feature = make_feature(op);
+                model.ir.design.features.push(feature);
+            }
+            other => panic!("unexpected case: {other}"),
         }
-        assert_eq!(counter.counts[key], 2);
+        let before = model.ir.clone();
+        part_studio_bodies(&mut model);
+        assert_eq!(model.ir, before, "{case}");
     }
 }
 
@@ -236,7 +355,7 @@ fn part_studio_flattening_keeps_insertion_state_and_nested_ownership() {
                     .find(|d| d.id.as_str() == child)
                     .unwrap();
                 definition.storage = cadmpeg_ir::products::Storage::External(
-                    cadmpeg_ir::products::ExternalDocument::default(),
+                    cadmpeg_ir::ExternalDocument::default(),
                 );
             }
             _ => panic!("unknown synthetic insertion state"),
@@ -364,4 +483,88 @@ fn a_body_whose_composite_state_is_not_readable_gives_up_its_snapshot() {
         );
         assert_eq!(inputs.solid_parts(1).is_ok(), parts == Some(1), "{stated}");
     }
+}
+
+#[test]
+fn thin_extrude_replay_refuses_missing_reversal_key() {
+    use super::sketch::{SketchFrame, SolvedEntity, SolvedGeometry, SolvedSketch};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::math::Point2;
+
+    let bytes = with_parts(&[]);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, view) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &bytes,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .unwrap();
+    let bundle = archive::Bundle::open(&ctx, view).unwrap();
+    let mut report = super::Report::default();
+    let inputs = topology::Inputs::new(
+        &bundle,
+        "partstudios/studio",
+        "synthetic-microversion",
+        &[],
+        &mut report,
+    );
+    inputs.sketches.borrow_mut().push(SolvedSketch {
+        id: SketchId::mint(id("sketch", "sk")).unwrap(),
+        owner: id("feature", "sk"),
+        name: None,
+        frame: SketchFrame {
+            origin: [0.0; 3],
+            normal: [0.0, 0.0, 1.0],
+            u_axis: [1.0, 0.0, 0.0],
+        },
+        entities: vec![SolvedEntity {
+            id: SketchEntityId::mint(id("entity", "sk/edge")).unwrap(),
+            construction: false,
+            endpoint_refs: Vec::new(),
+            conic: None,
+            geometry: SolvedGeometry::Line {
+                start: Point2 { u: 0.0, v: 0.0 },
+                end: Point2 { u: 1.0, v: 0.0 },
+            },
+        }],
+        carriers: Vec::new(),
+        relations: Vec::new(),
+        unread: false,
+    });
+    let compact = "%B5$QueryM5Sa$entityTypeBa$EntityTypeS4$EDGESb$historyTypeS8$CREATIONSb$operationIdB2$IdA1S9$sk.wireOpS9$queryTypeB9$QueryTypeSd$SKETCH_ENTITYSe$sketchEntityIdS4$edge";
+    let wall_query = json!({
+        "queryString": format!(
+            "query=qCompressed(1.0,{},id);",
+            json::to_string(&compact).unwrap()
+        )
+    });
+    let feature = json!({
+        "featureId": "thin",
+        "featureType": "extrude",
+        "name": "Thin",
+        "parameters": [
+            {"parameterId": "bodyType", "value": "THIN"},
+            {"parameterId": "operationType", "value": "NEW"},
+            {"parameterId": "endBound", "value": "BLIND"},
+            {"parameterId": "depth", "expression": "2 mm"},
+            {"parameterId": "wallShape", "queries": [wall_query]}
+        ]
+    });
+    let mut map_report = super::Report::default();
+    let mut staged = super::history::Staged::default();
+    let usage = super::parameter_usage::ParameterUsage::new(&feature);
+    let result = super::features::map(
+        &feature,
+        1,
+        &inputs,
+        &super::history::History::default(),
+        &mut staged,
+        &mut map_report,
+        &usage,
+    );
+    let err = result.expect_err("thin extrude missing oppositeDirection must refuse in replay");
+    assert!(
+        err.reason.contains("oppositeDirection"),
+        "unexpected refusal: {err:?}"
+    );
 }

@@ -4,8 +4,8 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::DecodeBody;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::{Annotations, CadIr};
 
 use crate::families::scan::FamilyScan;
@@ -93,18 +93,125 @@ pub(crate) const ROUTES: &[Route] = &[
     },
 ];
 
-pub(crate) fn try_decode_wire_fallback(
-    ctx: &DecodeContext<'_>,
-    scan: &FamilyScan,
+pub(crate) use freeform::try_decode_freeform_surfaces as try_decode_wire_fallback;
+pub(crate) use standard::decode::try_decode_standard;
+
+/// Distance at which a lifted curve endpoint counts as matching a stored vertex.
+pub(crate) const ENDPOINT_MATCH_TOLERANCE_MM: f64 = 2.0e-3;
+
+pub(in crate::families) fn pass_or_limit<T>(
+    result: Result<T, CodecError>,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<Option<FamilyOutput>, CodecError> {
-    freeform::try_decode_freeform_surfaces(ctx, scan, refusal)
+    stage: &'static str,
+) -> Option<Result<T, CodecError>> {
+    match result {
+        Ok(value) => Some(Ok(value)),
+        Err(error @ CodecError::ResourceLimit(_)) => Some(Err(error)),
+        Err(error) => {
+            refusal.push_note(
+                crate::loss::CatiaLossCode::SourceRouteFellThrough,
+                format!("{stage} failed ({error}); the route fell through"),
+            );
+            None
+        }
+    }
 }
 
-pub(crate) fn try_decode_standard(
-    ctx: &DecodeContext<'_>,
-    scan: &FamilyScan,
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<Option<FamilyOutput>, CodecError> {
-    standard::decode::try_decode_standard(ctx, scan, refusal)
+pub(in crate::families) fn attach_unbound_point_owner(
+    ir: &mut cadmpeg_ir::document::CadIr,
+    annotations: &mut cadmpeg_ir::AnnotationBuilder<
+        impl cadmpeg_ir::annotations::AnnotationStorage,
+    >,
+    admission: &mut crate::admission::FamilyEntityAdmission<'_, '_>,
+    scope: &'static str,
+    source: &'static str,
+) -> Result<(), CodecError> {
+    if ir.geometry.vertices.is_empty() {
+        return Ok(());
+    }
+    let body_id = crate::ids::scoped_id(
+        scope,
+        "body",
+        "unbound-points",
+        cadmpeg_ir::ids::BodyId::mint,
+    )?;
+    let region_id = crate::ids::scoped_id(
+        scope,
+        "region",
+        "unbound-points",
+        cadmpeg_ir::ids::RegionId::mint,
+    )?;
+    let shell_id = crate::ids::scoped_id(
+        scope,
+        "shell",
+        "unbound-points",
+        cadmpeg_ir::ids::ShellId::mint,
+    )?;
+    for key in [
+        cadmpeg_ir::annotations::AnnotationKey::from(&body_id),
+        cadmpeg_ir::annotations::AnnotationKey::from(&region_id),
+        cadmpeg_ir::annotations::AnnotationKey::from(&shell_id),
+    ] {
+        crate::assemble::annotate(
+            annotations,
+            &key,
+            source,
+            None,
+            "unbound_point_owner",
+            cadmpeg_ir::Exactness::Inferred,
+        )?;
+    }
+    let free_vertices = ir
+        .geometry
+        .vertices
+        .iter()
+        .map(|vertex| vertex.id.clone())
+        .collect();
+    for _ in 0..3 {
+        admission.charge()?;
+    }
+    ir.geometry.push_wire_body(
+        cadmpeg_ir::brep::wire_body::WireBodyIds {
+            body: body_id,
+            region: region_id,
+            shell: shell_id,
+        },
+        Vec::new(),
+        free_vertices,
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pass_or_limit;
+    use cadmpeg_core::CodecError;
+
+    #[test]
+    fn pass_or_limit_reports_non_limit_errors_and_propagates_limits() {
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        assert!(pass_or_limit::<()>(
+            Err(CodecError::malformed("attach failed")),
+            &mut refusal,
+            "standard attach",
+        )
+        .is_none());
+        let notes = refusal.take_notes();
+        let [note] = notes.as_slice() else {
+            panic!("expected one route-fell-through note, got {notes:?}");
+        };
+        assert_eq!(
+            note.code,
+            crate::loss::CatiaLossCode::SourceRouteFellThrough.kind()
+        );
+        assert!(note.message.contains("standard attach"));
+
+        let limit = crate::test_support::with_retained_limit(7, |ctx| {
+            ctx.retain_bytes(10, "catia_test_limit")
+        });
+        assert!(matches!(
+            pass_or_limit(limit, &mut refusal, "standard attach"),
+            Some(Err(CodecError::ResourceLimit(_)))
+        ));
+    }
 }

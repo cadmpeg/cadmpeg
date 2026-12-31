@@ -13,10 +13,10 @@ fn named(key: u32, name: &str) -> Body {
     }
 }
 
-fn bodies(records: Vec<Body>) -> crate::document::Topology {
-    crate::document::Topology {
+fn bodies(records: Vec<Body>) -> crate::brep::Topology {
+    crate::brep::Topology {
         bodies: records,
-        ..crate::document::Topology::default()
+        ..crate::brep::Topology::default()
     }
 }
 
@@ -82,9 +82,9 @@ fn a_delta_holds_the_carrier_of_each_procedural_record_it_holds() {
             CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
         )
     };
-    let mut base = crate::document::Topology {
+    let mut base = crate::brep::Topology {
         curves: vec![carrier(1), carrier(2)],
-        ..crate::document::Topology::default()
+        ..crate::brep::Topology::default()
     };
     let mut state = base.clone();
     let construction = ProceduralCurve::new(
@@ -92,7 +92,7 @@ fn a_delta_holds_the_carrier_of_each_procedural_record_it_holds() {
         ProceduralCurveDefinition::Exact { cache: None },
     );
     state
-        .add_procedural_curves(vec![(carrier(1).id, construction)])
+        .add_procedural_batch(vec![(carrier(1).id, construction)])
         .expect("resource")
         .expect("owner");
     base.curves.clone_from(&state.curves);

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The model's general tolerance record (`tol_default_ptr`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::parameter::Deviations;
@@ -10,9 +12,12 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::attributes::{self, Value};
-use crate::legacy::{NumericPayload, ObjectPayload, ObjectRecord, Persistence, RealRecord};
+use crate::legacy::{
+    NumericPayload, ObjectPayload, ObjectRecord, ObjectTree, Persistence, RealRecord,
+};
 use crate::loss::CreoLossCode;
 use crate::psb::{expect, framing};
+use cadmpeg_core::decode::exactly_one;
 
 const RECORD: &str = "tol_default_ptr";
 const OWNERS: [&str; 2] = ["Solid", "Sld_BasicData"];
@@ -88,29 +93,32 @@ pub(crate) fn from_text(persistence: &Persistence) -> Option<Result<Record, &'st
 
 fn text_record(persistence: &Persistence, record: &ObjectRecord) -> Option<Record> {
     let at = record.offset;
+    let tree = ObjectTree::new(&persistence.objects);
     (persistence.unique_integer_scalar(at, "type")? == RECORD_TYPE).then_some(())?;
-    let array = numbers::<ENTRIES>(only(reals(persistence, at, "value"))?)?;
-    let angular = numbers::<ENTRIES>(only(reals(persistence, at, "ang_value"))?)?;
+    let array = numbers::<ENTRIES>(unique_real(persistence, at, "value")?)?;
+    let angular = numbers::<ENTRIES>(unique_real(persistence, at, "ang_value")?)?;
     let older = ["standard", "iso_tol_tbls_ptr"]
         .iter()
         .all(|field| persistence.lacks_field(record, field));
     let linear = if older {
         Ok(Linear::ByDecimals(array))
     } else {
-        text_linear(persistence, at, array)
+        text_linear(persistence, &tree, at, array)
     };
     Some(Record { linear, angular })
 }
 
 fn text_linear(
     persistence: &Persistence,
+    tree: &ObjectTree<'_>,
     record: usize,
     array: [f64; ENTRIES],
 ) -> Result<Linear, &'static str> {
     match persistence.unique_integer_scalar(record, "standard") {
         Some(0) => Ok(Linear::ByDecimals(array)),
         Some(1) => {
-            let tables = only(objects(persistence, record, "iso_tol_tbls_ptr"))
+            let tables = tree
+                .child(Some(record), "iso_tol_tbls_ptr")
                 .and_then(|tables| {
                     let class = persistence.unique_integer_scalar(tables.offset, "class")?;
                     Some((tables.offset, class))
@@ -118,7 +126,7 @@ fn text_linear(
                 .ok_or("its class does not read")?;
             match tables {
                 (_, -1) => Ok(Linear::ByDecimals(array)),
-                (tables, class) => text_class(persistence, tables, class)
+                (tables, class) => text_class(persistence, tree, tables, class)
                     .map(Linear::Iso2768)
                     .ok_or("the stored class table is not ISO 2768-1 table 1"),
             }
@@ -129,20 +137,25 @@ fn text_linear(
 
 /// The class `class` of the ISO tables at `tables`, where the stored ranges
 /// and the class's cells equal ISO 2768-1 table 1.
-fn text_class(persistence: &Persistence, tables: usize, class: i32) -> Option<LinearGeneralClass> {
+fn text_class(
+    persistence: &Persistence,
+    tree: &ObjectTree<'_>,
+    tables: usize,
+    class: i32,
+) -> Option<LinearGeneralClass> {
     let index = usize::try_from(class).ok()?;
     let (class, deviations) = CLASSES.get(index)?;
-    let general = only(objects(persistence, tables, "p_general"))?.offset;
+    let general = tree.child(Some(tables), "p_general")?.offset;
     for unit in ["unit", "range_unit"] {
         (persistence.unique_integer_scalar(general, unit)? == MILLIMETRES).then_some(())?;
     }
-    let rows = elements(persistence, general, "class")?;
+    let rows = tree.array_elements(Some(general), "class")?;
     let [ranges, ..] = rows.as_slice() else {
         return None;
     };
-    (rows.len() == CLASSES.len() + 1).then_some(())?;
-    let stored = cells(persistence, rows.get(index + 1)?.offset)?;
-    (equal(cells(persistence, ranges.offset)?, RANGES)
+    (CLASSES.len().checked_add(1) == Some(rows.len())).then_some(())?;
+    let stored = cells(persistence, tree, rows.get(index.checked_add(1)?)?.offset)?;
+    (equal(cells(persistence, tree, ranges.offset)?, RANGES)
         && equal(stored, deviations.map(|deviation| [deviation, -deviation])))
     .then_some(*class)
 }
@@ -155,55 +168,32 @@ fn equal(stored: [[f64; 2]; ISO_RANGES], standard: [[f64; 2]; ISO_RANGES]) -> bo
         .all(|(stored, standard)| (stored - standard).abs() <= CELL_ROUNDING_MM)
 }
 
-fn cells(persistence: &Persistence, row: usize) -> Option<[[f64; 2]; ISO_RANGES]> {
-    let cells = elements(persistence, row, "class_array")?;
+fn cells(
+    persistence: &Persistence,
+    tree: &ObjectTree<'_>,
+    row: usize,
+) -> Option<[[f64; 2]; ISO_RANGES]> {
+    let cells = tree.array_elements(Some(row), "class_array")?;
     (cells.len() == ISO_RANGES).then_some(())?;
     let mut values = [[0.0; 2]; ISO_RANGES];
     for (value, cell) in values.iter_mut().zip(cells) {
-        *value = numbers(only(reals(persistence, cell.offset, "tbl_entr"))?)?;
+        *value = numbers(unique_real(persistence, cell.offset, "tbl_entr")?)?;
     }
     Some(values)
 }
 
-fn only<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
-    let item = items.next()?;
-    items.next().is_none().then_some(item)
-}
-
-fn objects<'a>(
+fn unique_real<'a>(
     persistence: &'a Persistence,
     parent: usize,
     name: &'static str,
-) -> impl Iterator<Item = &'a ObjectRecord> {
-    persistence
-        .objects
-        .iter()
-        .filter(move |object| object.parent == Some(parent) && object.name == name)
-}
-
-fn reals<'a>(
-    persistence: &'a Persistence,
-    parent: usize,
-    name: &'static str,
-) -> impl Iterator<Item = &'a RealRecord> {
-    persistence
-        .real_values
-        .rows
-        .iter()
-        .filter(move |record| record.parent == Some(parent) && record.name == name)
-}
-
-fn elements<'a>(
-    persistence: &'a Persistence,
-    parent: usize,
-    name: &'static str,
-) -> Option<Vec<&'a ObjectRecord>> {
-    let array = only(objects(persistence, parent, name))?;
-    let ObjectPayload::Array { dimensions, .. } = &array.payload else {
-        return None;
-    };
-    (dimensions.len() == 1 && array.payload.is_complete()).then_some(())?;
-    Some(objects(persistence, array.offset, name).collect())
+) -> Option<&'a RealRecord> {
+    exactly_one(
+        persistence
+            .real_values
+            .rows
+            .iter()
+            .filter(move |record| record.parent == Some(parent) && record.name == name),
+    )
 }
 
 fn numbers<const N: usize>(record: &RealRecord) -> Option<[f64; N]> {
@@ -226,7 +216,8 @@ pub(crate) fn from_binary<'a>(
 ) -> Option<Result<Record, &'static str>> {
     const FIELD: &[u8] = b"\xe0\x00tol_default_ptr\x00";
     let mut records = sections.into_iter().flat_map(|section| {
-        find_iter(section, FIELD).map(move |offset| (section, offset + FIELD.len()))
+        find_iter(section, FIELD)
+            .filter_map(move |offset| offset.checked_add(FIELD.len()).map(|at| (section, at)))
     });
     let (section, offset) = records.next()?;
     if records.next().is_some() {
@@ -279,23 +270,24 @@ fn array<T: Copy + Default>(
     let mut filled = 0;
     while filled < ENTRIES {
         let repeats = match *view.unread().first()? {
-            head @ 0xe4..=0xe6 => {
-                view.skip(1)?;
-                usize::from(head - 0xe3)
-            }
-            0xe7 => {
-                view.skip(1)?;
-                usize::from(view.u8()?)
+            0xe4..=0xe7 => {
+                let at = view.read_len();
+                let (count, end) = crate::psb::repeat_run(view.window(), at, |data, offset| {
+                    let count = usize::from(*data.get(offset)?);
+                    Some((count, offset.checked_add(1)?))
+                })?;
+                view.seek(view.start().checked_add(end)?)?;
+                count
             }
             _ => {
                 *values.get_mut(filled)? = element(view)?;
-                filled += 1;
+                filled = filled.checked_add(1)?;
                 continue;
             }
         };
         let previous = *values.get(filled.checked_sub(1)?)?;
         (repeats > 0).then_some(())?;
-        let end = filled + repeats;
+        let end = filled.checked_add(repeats)?;
         values.get_mut(filled..end)?.fill(previous);
         filled = end;
     }
@@ -312,9 +304,8 @@ fn real(view: &mut View<'_>) -> Option<f64> {
 fn digits(view: &mut View<'_>) -> Option<()> {
     let length = match view.unread().first()? {
         0xf6 => 1,
-        _ => crate::psb::compact_int(view.unread(), 0).1,
+        _ => crate::psb::compact_int(view.unread(), 0)?.1,
     };
-    (length > 0).then_some(())?;
     view.skip(length)
 }
 

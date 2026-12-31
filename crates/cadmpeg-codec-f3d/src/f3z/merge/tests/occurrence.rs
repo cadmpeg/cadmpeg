@@ -3,7 +3,9 @@
 mod repeated_owners;
 
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::document::{EntityRewrite, Model, Topology};
+use cadmpeg_ir::arenas::home::EntityRewrite;
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::Model;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::ids::RegionId;
@@ -15,7 +17,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::Native;
 
 use super::member_source;
-use crate::f3z::merge::{extend_native, occurrence_key, OccurrenceScope};
+use crate::f3z::merge::{extend_native, occurrence_key, rescope, MemberRewrite};
 use crate::test_support::unplaced_xref_reference;
 use crate::tree::operand_keys::KeyedChildren;
 use cadmpeg_f3d_native::records::feature::scope_joint::{Operand, OperandContainer, ScopeJoint};
@@ -34,10 +36,11 @@ fn merged_member_in(
     occurrence: &str,
 ) -> cadmpeg_ir::CadIr {
     let mut ir = cadmpeg_ir::CadIr::empty();
-    let mut scope = OccurrenceScope {
+    let map = |id: &str| rescope(id, occurrence);
+    let mut scope = MemberRewrite {
         native_text: &TextReplacements::default(),
         ctx,
-        occurrence,
+        map: &map,
     };
     ir.geometry
         .extend_rewritten(member.geometry, &mut scope)
@@ -137,6 +140,28 @@ fn saved_edge_loss_counts_final_archive_ownership_once() {
 }
 
 #[test]
+fn a_loss_of_a_member_names_its_feature_by_the_id_of_the_merged_document() {
+    use crate::loss::F3dLossCode;
+
+    let feature = "f3d:model:feature#1";
+    let mut losses = [F3dLossCode::FeatureDirectionFrameAssumed
+        .note(format!("feature {feature}: the frame is assumed."))
+        .with_entity(feature)
+        .about("f3d:design:scope#2")];
+    crate::f3z::merge::rescope_losses(
+        &mut losses,
+        |_| None,
+        |_| None,
+        |id| crate::f3z::merge::rescope_text(id, "member"),
+    )
+    .unwrap();
+    let merged = rescope(feature, "member").unwrap();
+    assert_eq!(losses[0].entity.as_deref(), Some(merged.as_str()));
+    assert!(losses[0].is_about(&merged));
+    assert!(losses[0].is_about("f3d:member@design:scope#2"));
+}
+
+#[test]
 fn repeated_occurrence_merge_remaps_typed_graphs_disjointly() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut merged = Topology::default();
@@ -154,10 +179,11 @@ fn repeated_occurrence_merge_remaps_typed_graphs_disjointly() {
     };
     for ordinal in 0..2 {
         let occurrence = format!("role/occurrence-{ordinal}");
-        let mut scope = OccurrenceScope {
+        let map = |id: &str| rescope(id, &occurrence);
+        let mut scope = MemberRewrite {
             native_text: &TextReplacements::default(),
             ctx: &ctx,
-            occurrence: &occurrence,
+            map: &map,
         };
         merged
             .extend_rewritten(component.clone(), &mut scope)
@@ -180,10 +206,11 @@ fn occurrence_merge_preserves_a_body_name_that_spells_its_identity() {
         name: Some(source_id.into()),
         ..Body::new(BodyId::mint(source_id).unwrap(), BodyKind::Solid)
     };
-    let scoped = OccurrenceScope {
+    let map = |id: &str| rescope(id, "component-0");
+    let scoped = MemberRewrite {
         native_text: &TextReplacements::default(),
         ctx: &ctx,
-        occurrence: "component-0",
+        map: &map,
     }
     .rewrite(body)
     .unwrap();
@@ -427,7 +454,7 @@ fn a_joint_one_placement_of_a_repeated_member_binds_names_the_others() {
             ProductDefinition::new(
                 definition.clone(),
                 Storage::File {
-                    document: cadmpeg_ir::products::ExternalDocument::path("first.f3d"),
+                    document: cadmpeg_ir::ExternalDocument::path("first.f3d"),
                     source: Some(member_source()),
                 },
             ),
@@ -469,8 +496,9 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
         DesignComponentOccurrencePlacement,
     };
     use cadmpeg_ir::ids::OccurrenceId;
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence};
+    use cadmpeg_ir::products::Occurrence;
     use cadmpeg_ir::report::decode::DecodeTransfer;
+    use cadmpeg_ir::ExternalDocument;
 
     const FIRST: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
     const SECOND: &str = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -643,10 +671,10 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
             definition: ir.model.product_definitions[0].id.clone(),
             scope: member_scope.clone(),
             occurrences: std::mem::take(&mut ir.model.occurrences),
-            joints: vec![OccurrenceScope {
+            joints: vec![MemberRewrite {
                 native_text: &TextReplacements::default(),
                 ctx: &ctx,
-                occurrence: &member_scope,
+                map: &|id: &str| rescope(id, &member_scope),
             }
             .rewrite(member_joint)
             .unwrap()],
@@ -758,7 +786,7 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
     }
 }
 
-fn standalone_joint_model(
+pub(super) fn standalone_joint_model(
     keys: Vec<String>,
 ) -> (Model, Vec<ScopeJoint>, cadmpeg_ir::ids::OccurrenceId) {
     use cadmpeg_ir::ids::OccurrenceId;
@@ -782,7 +810,7 @@ fn standalone_joint_model(
         cadmpeg_ir::ids::ProductDefinitionId::mint(format!("{insertion}/unresolved")).unwrap();
     model.product_definitions = vec![ProductDefinition::new(
         unresolved.clone(),
-        Storage::External(cadmpeg_ir::products::ExternalDocument::default()),
+        Storage::External(cadmpeg_ir::ExternalDocument::default()),
     )];
     model.occurrences = vec![Occurrence::new(
         insertion.clone(),
@@ -803,6 +831,9 @@ fn standalone_joint_inside_an_unmerged_document_keeps_a_nested_occurrence_path()
     crate::decode::joint_descent::rebind_joints(
         &mut crate::decode::joint_descent::JointRows {
             occurrences: &model.occurrences,
+            groups: &std::collections::BTreeSet::new(),
+            inserted: &std::collections::BTreeSet::new(),
+            yielded: &std::collections::BTreeSet::new(),
             joints: &mut joints,
         },
         &children,
@@ -825,6 +856,111 @@ fn standalone_joint_inside_an_unmerged_document_keeps_a_nested_occurrence_path()
         }
     );
     assert!(operand.subelements.is_empty());
+}
+
+#[test]
+fn an_archive_joint_whose_path_stops_inside_an_insert_is_kept() {
+    const NESTED: &str = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
+    for (merged, keyed_by_insert, kept) in [
+        (
+            false,
+            true,
+            Some(crate::loss::F3dLossCode::AssemblyOperandNestedPathRetained),
+        ),
+        (
+            true,
+            true,
+            Some(crate::loss::F3dLossCode::AssemblyJointSourceBindingAssumed),
+        ),
+        (true, false, None),
+    ] {
+        let (model, mut joints, insertion) = standalone_joint_model(vec![NESTED.into()]);
+        let decoded = joints.clone();
+        let other =
+            cadmpeg_ir::ids::OccurrenceId::mint("f3d:model:occurrence#insertion:other").unwrap();
+        let mut children = KeyedChildren::new();
+        if merged {
+            children.insert(insertion.clone(), "another-key", &other);
+        }
+        let inserted = keyed_by_insert.then_some(&insertion).into_iter().collect();
+        let mut losses = Vec::new();
+        crate::decode::joint_descent::rebind_joints(
+            &mut crate::decode::joint_descent::JointRows {
+                occurrences: &model.occurrences,
+                groups: &std::collections::BTreeSet::new(),
+                inserted: &inserted,
+                yielded: &std::collections::BTreeSet::new(),
+                joints: &mut joints,
+            },
+            &children,
+            &children,
+            &complete,
+            crate::decode::joint_descent::JointRebind::All,
+            &mut losses,
+        );
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            kept.unwrap_or(crate::loss::F3dLossCode::AssemblyOperandDescentUnresolved)
+                .kind()
+        );
+        assert_eq!(joints.len(), usize::from(kept.is_some()));
+        if merged && kept.is_some() {
+            assert_eq!(joints, decoded);
+        }
+    }
+}
+
+#[test]
+fn an_archive_joint_that_names_an_insert_stays_beside_an_unread_path() {
+    use crate::decode::joint_descent::{rebind_joints, JointRebind, JointRows};
+    let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
+    for (keyed_by_insert, in_group) in [(true, false), (false, false), (true, true)] {
+        let groups = in_group.then(|| "f3d:scope#standalone".to_owned());
+        let groups = groups.into_iter().collect();
+        let (mut model, mut joints, insertion) = standalone_joint_model(Vec::new());
+        let id = |name: &str| {
+            cadmpeg_ir::ids::OccurrenceId::mint(format!("f3d:model:occurrence#{name}")).unwrap()
+        };
+        let (local, child) = (id("local"), id("local:child"));
+        let mut placed = model.occurrences[0].clone();
+        placed.id = local.clone();
+        model.occurrences.push(placed);
+        joints[0].connectors[1].operand = Operand::occurrence(
+            local.clone(),
+            "local-key".to_owned(),
+            vec!["unread-key".to_owned()],
+        );
+        let decoded = joints.clone();
+        let mut children = KeyedChildren::new();
+        children.insert(local, "another-key", &child);
+        let inserted = keyed_by_insert.then_some(&insertion).into_iter().collect();
+        let mut losses = Vec::new();
+        rebind_joints(
+            &mut JointRows {
+                occurrences: &model.occurrences,
+                groups: &groups,
+                inserted: &inserted,
+                yielded: &std::collections::BTreeSet::new(),
+                joints: &mut joints,
+            },
+            &children,
+            &children,
+            &complete,
+            JointRebind::All,
+            &mut losses,
+        );
+        let code = if keyed_by_insert && !in_group {
+            assert_eq!(joints, decoded);
+            crate::loss::F3dLossCode::AssemblyJointSourceBindingAssumed
+        } else {
+            assert!(joints.is_empty());
+            crate::loss::F3dLossCode::AssemblyOperandDescentUnresolved
+        };
+        assert_eq!(losses.len(), 1);
+        assert_eq!(losses[0].code, code.kind());
+    }
 }
 
 #[test]
@@ -865,6 +1001,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
             &mut joint,
             &children,
             &instances,
+            (&std::collections::BTreeSet::new(), false),
             crate::decode::joint_descent::JointRebind::All,
             &mut losses
         ));
@@ -889,6 +1026,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
             &mut external,
             &children,
             &instances,
+            (&std::collections::BTreeSet::new(), false),
             crate::decode::joint_descent::JointRebind::All,
             &mut losses
         ));
@@ -913,6 +1051,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
             &mut absent,
             &children,
             &instances,
+            (&std::collections::BTreeSet::new(), false),
             crate::decode::joint_descent::JointRebind::All,
             &mut losses
         ));
@@ -934,6 +1073,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
                 &mut invalid,
                 &missing,
                 &instances,
+                (&std::collections::BTreeSet::new(), false),
                 crate::decode::joint_descent::JointRebind::All,
                 &mut losses
             ));
@@ -971,6 +1111,9 @@ fn qualified_external_joint_binds_without_changing_source_operands() {
         crate::decode::joint_descent::rebind_joints(
             &mut crate::decode::joint_descent::JointRows {
                 occurrences: &model.occurrences,
+                groups: &std::collections::BTreeSet::new(),
+                inserted: &std::collections::BTreeSet::new(),
+                yielded: &std::collections::BTreeSet::new(),
                 joints: &mut joints,
             },
             &children,

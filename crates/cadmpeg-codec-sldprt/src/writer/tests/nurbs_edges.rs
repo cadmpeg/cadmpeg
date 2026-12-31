@@ -28,13 +28,9 @@ fn round_trip(ir: &CadIr) -> CadIr {
         coedge.pcurves.clear();
     }
     let ir = &ir;
-    let stream = cadmpeg_parasolid::xt::encode::write_transmit_stream(
-        ir,
-        &crate::writer::emitter_profile(
-            cadmpeg_parasolid::xt::encode::SchemaDiscriminant::SchSw33103,
-        ),
-    )
-    .unwrap();
+    let stream =
+        cadmpeg_parasolid::xt::encode::write_transmit_stream(ir, &crate::writer::emitter_profile())
+            .unwrap();
     let mut native = crate::test_support::container::outer_header();
     native.extend(crate::test_support::container::make_block(
         0x20,
@@ -98,7 +94,7 @@ fn reversed_nurbs_edge(gap: f64) -> CadIr {
         if moved.contains(&point.id) {
             let p = point.position().get();
             let off = cadmpeg_ir::math::Point3::new(p.x + 0.6 * gap, p.y, p.z + 0.8 * gap);
-            point.set_position(cadmpeg_ir::units::FinitePoint3::new(off).unwrap());
+            point.set_position(cadmpeg_ir::scalar::FinitePoint3::new(off).unwrap());
         }
     }
     ir

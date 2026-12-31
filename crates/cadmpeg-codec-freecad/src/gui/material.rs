@@ -13,7 +13,6 @@ use cadmpeg_ir::SourceProvenance;
 use super::color::{convert_packed_alpha, decode_color};
 use super::push_gui_appearance_loss;
 use crate::loss::FreecadLossCode;
-use crate::native::ValueRecord;
 
 pub(super) struct MaterialElement<'a> {
     attributes: BTreeMap<&'a str, &'a str>,
@@ -21,25 +20,22 @@ pub(super) struct MaterialElement<'a> {
 }
 
 impl<'a> MaterialElement<'a> {
-    pub(super) fn new(node: roxmltree::Node<'a, '_>, requires_alpha_conversion: bool) -> Self {
+    pub(super) fn from_attributes(
+        attributes: impl IntoIterator<Item = (&'a str, &'a str)>,
+        requires_alpha_conversion: bool,
+    ) -> Self {
         Self {
-            attributes: node
-                .attributes()
-                .map(|attribute| (attribute.name(), attribute.value()))
-                .collect(),
+            attributes: attributes.into_iter().collect(),
             requires_alpha_conversion,
         }
     }
 
-    pub(super) fn of_record(value: &'a ValueRecord, requires_alpha_conversion: bool) -> Self {
-        Self {
-            attributes: value
-                .attributes
-                .iter()
-                .map(|(name, value)| (name.as_str(), value.as_str()))
-                .collect(),
+    pub(super) fn new(node: roxmltree::Node<'a, '_>, requires_alpha_conversion: bool) -> Self {
+        Self::from_attributes(
+            node.attributes()
+                .map(|attribute| (attribute.name(), attribute.value())),
             requires_alpha_conversion,
-        }
+        )
     }
 
     fn attribute(&self, name: &str) -> Option<&'a str> {
@@ -70,6 +66,29 @@ impl<'a> MaterialElement<'a> {
         decode_color(packed, Some(transparency)).map(Some)
     }
 
+    pub(super) fn base_color_or_opaque(
+        &self,
+        provider_name: &str,
+        property_name: &str,
+        losses: &mut Vec<LossNote>,
+        provenance: SourceProvenance,
+    ) -> Result<Option<Color>, CodecError> {
+        self.base_color().or_else(|_| {
+            push_gui_appearance_loss(
+                losses,
+                FreecadLossCode::AppearanceStateNotTransferred,
+                format_args!(
+                    "FCStd provider {provider_name} {property_name} stores the transparency {:?}, which is outside [0, 1]; its color is taken as opaque",
+                    self.attribute("transparency").unwrap_or_default()
+                ),
+                provenance,
+            );
+            self.diffuse()
+                .map(|packed| decode_color(packed, Some(0.0)))
+                .transpose()
+        })
+    }
+
     pub(super) fn properties(&self) -> BTreeMap<NonBlankString, FiniteReal> {
         let scalars = [
             ("shininess", cadmpeg_core::nonblank_literal!("shininess")),
@@ -80,7 +99,7 @@ impl<'a> MaterialElement<'a> {
         ]
         .into_iter()
         .filter_map(|(source, target)| {
-            let value = self.attribute(source)?.parse::<f64>().ok()?;
+            let value = crate::native::parse_finite(self.attribute(source)?)?;
             Some((target, FiniteReal::new(value)?))
         });
         let colors = [
@@ -137,21 +156,7 @@ pub(super) fn primitive_color(
         return Ok(None);
     };
     let element = MaterialElement::new(*node, requires_alpha_conversion);
-    element.base_color().or_else(|_| {
-        push_gui_appearance_loss(
-            losses,
-            FreecadLossCode::AppearanceStateNotTransferred,
-            format_args!(
-                "FCStd provider {provider_name} {material} stores the transparency {:?}, which is outside [0, 1]; its color is taken as opaque",
-                element.attribute("transparency").unwrap_or_default()
-            ),
-            provenance,
-        );
-        element
-            .diffuse()
-            .map(|packed| decode_color(packed, Some(0.0)))
-            .transpose()
-    })
+    element.base_color_or_opaque(provider_name, material, losses, provenance)
 }
 
 pub(super) fn charge_images(

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact parameter spelling with its parsed index and qualifier boundary.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ParameterName<S, I = Option<u32>> {
     spelling: S,
@@ -67,7 +69,7 @@ fn canonical_parts(name: &str) -> Option<(u32, Option<usize>)> {
                         .bytes()
                         .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
             })?;
-            Some((index, Some(name.len() - qualifier.len())))
+            Some((index, Some(name.len().checked_sub(qualifier.len())?)))
         }
     }
 }

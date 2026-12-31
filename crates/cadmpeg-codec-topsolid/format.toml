@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "topsolid"
+name = "TopSolid"
+scopes = ["topsolid"]
+codec = "TopSolidCodec"
+extensions = ["topprt", "topasm", "top"]

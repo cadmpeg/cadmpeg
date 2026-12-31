@@ -7,15 +7,18 @@ use crate::design_v11::body::tests::{
 use crate::loss::F3dLossCode;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::feature::patterns::{
-    DesignRectangularPatternConstruction, DesignRectangularPatternConstructionWire,
-    DesignRectangularPatternDirection,
+    DesignPatternAxisEntity, DesignRectangularPatternConstruction,
+    DesignRectangularPatternConstructionWire, DesignRectangularPatternDirection,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ops::body::PatternInstances;
+use cadmpeg_ir::design::ops::body::{InstanceChange, PatternInstances};
+use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::Vector3;
+
+mod named_direction;
 
 fn scope(
     counts: [u32; 2],
@@ -51,7 +54,7 @@ fn scope_with(
                 [0.0, 1.0, 0.0]
             }),
             displacement_offset: 49,
-            selection_identity: None,
+            selection_entity: None,
         })
         .enumerate()
         .map(|(axis, mut direction)| {
@@ -399,7 +402,11 @@ fn direction_targets(
     use cadmpeg_f3d_native::records::identity::Located;
     let scope = scope_with([3, 2], [1.5, -1.0], 8, false, |axis, direction| {
         direction.selection_kind = kind;
-        direction.selection_identity = identities[axis].map(|value| Located { value, offset: 0 });
+        direction.selection_entity = identities[axis].map(|value| DesignPatternAxisEntity {
+            identity: Located { value, offset: 0 },
+            curve: None,
+            curve_secondary: None,
+        });
     });
     let mut document = document(scope).entities(entities);
     document.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
@@ -445,10 +452,9 @@ fn a_direction_selection_that_names_an_origin_axis_picks_that_axis() {
         targets([Some(43), Some(39)], 8),
         ([native(), native()], true, false)
     );
-    // What selection kind 16 selects is open (DR-95).
     assert_eq!(
         targets([Some(40), Some(41)], 16),
-        ([native(), native()], true, false)
+        targets([Some(40), Some(41)], 8)
     );
     let named = |identities| {
         direction_targets(
@@ -509,6 +515,7 @@ fn an_unread_distribution_keeps_the_known_run_under_the_mark() {
     let stated = document(scope).stated();
     assert!(stated.noted(F3dLossCode::FeatureRectangularPatternDistanceFormAssumed));
     assert!(stated.marked && stated.lost("the sides of the runs"));
+    assert!(stated.lost("the Compute option"));
     let FeatureOperation::Pattern(pattern) = &stated.operation else {
         panic!("typed pattern");
     };
@@ -652,10 +659,11 @@ fn the_frames_of_a_component_pattern_show_the_sides_of_its_run() {
             cadmpeg_f3d_native::records::feature::assembly_features::DesignPlacedOccurrences {
                 occurrences: ["seed", "a", "b"].map(occurrence).to_vec(),
                 unjoined: Vec::new(),
+                mirror_seed: None,
             },
         );
         let stated = document(scope).occurrences(&["seed", "a", "b"]).stated();
-        let FeatureOperation::ComponentPattern(pattern) = stated.operation else {
+        let FeatureOperation::ComponentPattern(ref pattern) = stated.operation else {
             panic!("component pattern");
         };
         assert_eq!(
@@ -674,7 +682,40 @@ fn the_frames_of_a_component_pattern_show_the_sides_of_its_run() {
             layout.first.direction.resolved,
             UnitVector3::new(Vector3::new(1.0, 0.0, 0.0))
         );
+        assert!(
+            !stated.lost("the sides of the runs"),
+            "unexpected unread sides loss when generated instances settled sides: {:?}",
+            stated.losses
+        );
+        assert!(stated.marked && stated.lost("the Compute option"));
+        assert!(pattern.native_options.is_empty());
     }
+}
+
+#[test]
+fn the_frames_of_a_body_pattern_show_its_sides_and_not_its_compute_option() {
+    let mut scope = scope([3, 1], [1.0, 0.0], 8, false);
+    let construction = stored(&mut scope);
+    construction.set_distribution(None);
+    let frames = component_instances([0.0, 0.5, 1.0])
+        .frames()
+        .copied()
+        .collect();
+    construction
+        .try_set_instances(Some(DesignRectangularPatternInstances::Bodies(frames)))
+        .unwrap();
+    let stated = document(scope).stated();
+    let FeatureOperation::Pattern(pattern) = &stated.operation else {
+        panic!("typed pattern");
+    };
+    let PatternLayout::Linear(layout) = &pattern.layout else {
+        panic!("linear layout");
+    };
+    assert_eq!(layout.first.run.sides, Some(RunSides::One));
+    assert!(!stated.lost("the sides of the runs"));
+    assert!(stated.marked && stated.lost("the Compute option"));
+    assert!(pattern.native_options.is_empty());
+    assert!(pattern.source_settings.is_empty());
 }
 
 #[test]
@@ -690,13 +731,14 @@ fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
             cadmpeg_f3d_native::records::feature::assembly_features::DesignPlacedOccurrences {
                 occurrences: ["seed", "a", "b"].map(occurrence).to_vec(),
                 unjoined: Vec::new(),
+                mirror_seed: None,
             },
         );
         let stated = document(scope.clone())
             .occurrences(&["seed", "a", "b"])
             .stated();
         assert!(!stated.marked && !stated.lost("a direction"));
-        let FeatureOperation::ComponentPattern(pattern) = stated.operation else {
+        let FeatureOperation::ComponentPattern(ref pattern) = stated.operation else {
             panic!("component pattern");
         };
         let [seed] = picks(&pattern.seeds) else {
@@ -840,6 +882,31 @@ fn a_circular_component_pattern_counts_its_copies_from_the_seed() {
 }
 
 #[test]
+fn circular_component_pattern_reports_unkeyed_suppressed_and_dr925_assumption() {
+    use super::super::body::tests::circular_with;
+    let held = ["seed", "a", "b"];
+    let mut unkeyed = circular_with(3, std::f64::consts::TAU, Some((true, vec![99])), false);
+    list_components(&mut unkeyed, 1, &[2, 3], &held);
+    let stated = Document::new([unkeyed]).occurrences(&held).stated();
+    assert!(
+        stated.lost("a suppressed instance"),
+        "unkeyed suppressed key must report 'a suppressed instance'"
+    );
+
+    let mut keyed = circular_with(4, std::f64::consts::FRAC_PI_2, Some((true, vec![3])), false);
+    list_components(&mut keyed, 1, &[2, 4], &held);
+    let stated = Document::new([keyed]).occurrences(&held).stated();
+    assert!(
+        stated.losses.iter().any(|loss| {
+            loss.code == F3dLossCode::FeatureCircularPatternControlsAssumed.kind()
+                && loss.message.contains("suppressed instances are assumed to alternate")
+        }),
+        "symmetric circular component pattern with keyed suppressed instance must emit DR-925 assumption: {:?}",
+        stated.losses
+    );
+}
+
+#[test]
 fn the_assumed_sense_of_travel_is_charged_where_it_exchanges_the_copies() {
     use super::super::body::tests::{circular_with, noted_with};
     use cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternAxis;
@@ -881,6 +948,32 @@ fn the_assumed_sense_of_travel_is_charged_where_it_exchanges_the_copies() {
         assert_eq!(alternate, symmetric && charged, "{label}");
     }
     assert!(!stated(4, 360.0, false, &[2, 3, 4], false).noted(code));
+}
+
+#[test]
+fn a_rectangular_body_group_that_names_a_scope_seeds_the_feature_unless_its_kind_is_bodies() {
+    for (kind, features) in [(0, true), (1, true), (2, false)] {
+        let mut pattern = scope([3, 1], [1.0, 0.0], 8, false);
+        let construction = stored(&mut pattern);
+        let mut distribution = construction.distribution().unwrap().clone();
+        distribution.seed_kind.value = kind;
+        construction.set_distribution(Some(distribution));
+        let mut seed = scope_at(DesignFeatureKind::Extrude, 40);
+        seed.try_edit(|draft| draft.history_state_id = Some(3))
+            .unwrap();
+        let stated = Document::new([pattern, seed])
+            .groups([group(0, 100, &[101], DesignOperandRole::BODIES_B)])
+            .entities([entity(101, 40, None)])
+            .stated();
+        let FeatureOperation::Pattern(pattern) = stated.operation else {
+            panic!("typed pattern");
+        };
+        assert_eq!(
+            matches!(pattern.seeds, PatternSeeds::Features { .. }),
+            features,
+            "{kind}"
+        );
+    }
 }
 
 #[test]
@@ -973,4 +1066,64 @@ fn the_optimized_compute_option_of_feature_seeds_is_read_as_adjust() {
     };
     assert_eq!(*method, Some(PatternMethod::Adjust { against: None }));
     assert!(pattern.native_options.is_empty());
+}
+
+#[test]
+fn dimensioned_pattern_count_is_not_retyped_to_integer() {
+    use cadmpeg_ir::scalar::FiniteReal;
+    use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+    let scope = scope([3, 1], [1.5, 0.0], 8, false);
+    let feature = crate::record_ids::neutral_feature_id(&scope);
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id).unwrap();
+    let mut parameter =
+        super::super::tests::parameter("count", Some(feature.as_str()), "3 mm", "mm", 0.3);
+    parameter.record = format!("{stream}:design-parameter#count");
+    let places = HashMap::from([(
+        parameter.record.clone(),
+        OwnerPlace {
+            list: (stream.to_owned(), scope.record_index),
+            ordinal: 0,
+            owner_index: 11,
+            evaluated: FiniteReal::new(3.0).unwrap(),
+        },
+    )]);
+    let mut parameters = super::super::parameters::project(
+        &[parameter],
+        &places,
+        &BTreeMap::from([(String::new(), crate::tree::file_root_id())]),
+        &BTreeSet::new(),
+        &BTreeSet::from([feature.as_str()]),
+        &mut Vec::new(),
+    );
+    assert_eq!(
+        parameters[0].kind,
+        Some(ValueKind::Quantity(Quantity::LENGTH))
+    );
+    type_counts(
+        &[pattern_feature(feature)],
+        &[scope],
+        &mut parameters,
+        &places,
+    );
+    assert_ne!(
+        parameters[0].kind,
+        Some(ValueKind::Integer),
+        "dimensioned count parameter must not be re-typed to Integer: {:?}",
+        parameters[0]
+    );
+}
+
+#[test]
+fn two_axis_pattern_without_distribution_leaves_instance_index_unknown() {
+    let mut scope = scope([2, 2], [1.0, 1.0], 8, false);
+    let construction = stored(&mut scope);
+    construction.set_distribution(None);
+    assert_eq!(symmetric(construction, 0), None);
+    assert_eq!(symmetric(construction, 1), None);
+    assert_eq!(
+        instance(construction, [1, 1]),
+        None,
+        "unknown symmetry must not default to one-sided positive indices"
+    );
 }

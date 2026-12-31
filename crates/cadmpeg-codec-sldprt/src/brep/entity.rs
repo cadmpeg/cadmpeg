@@ -2,6 +2,8 @@
 //! The `SolidWorks` facts that the attribute records of one stream state:
 //! face colours, face and body identities, body modifiers, and face keys.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::sole::unanimous_by;
 use std::collections::{HashMap, HashSet};
 
@@ -37,7 +39,7 @@ pub(crate) struct Facts {
     pub(super) face_payloads: Vec<(u32, Vec<u32>)>,
     pub(super) body_payloads: Vec<(u32, Vec<u32>)>,
     pub(super) face_keys: Vec<(u32, Vec<u32>)>,
-    pub(super) body_modifiers: Vec<super::attrib::BodyModifier>,
+    pub(super) body_modifiers: Vec<(u32, Option<super::feature_source::FeatureSourceId>)>,
 }
 
 /// The `00 53` record of three unit-interval components at `offset`: its
@@ -51,8 +53,8 @@ fn color_record(bytes: &[u8], offset: usize) -> Option<(u32, Color, usize)> {
     Some((u32::from(xmt), Color::new(red, green, blue, 1.0)?, end))
 }
 
-fn record_end(record: &Entity51Record) -> usize {
-    record.offset + record.byte_len
+fn record_end(record: &Entity51Record) -> Option<usize> {
+    record.offset.checked_add(record.byte_len)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -68,7 +70,9 @@ fn linked_colors(
 ) -> HashMap<(u32, u32), Vec<LinkedColor>> {
     let mut colors = HashMap::<(u32, u32), Vec<LinkedColor>>::new();
     for parent in records {
-        let mut at = record_end(parent);
+        let Some(mut at) = record_end(parent) else {
+            continue;
+        };
         let Some(mut next) = color_record(bytes, at) else {
             continue;
         };
@@ -120,7 +124,7 @@ pub(crate) fn metadata(
     let linked_colors = linked_colors(bytes, records);
     let mut face_colors = Vec::new();
     let mut face_color_versions = Vec::new();
-    let mut unresolved_face_colors = 0;
+    let mut unresolved_face_colors: usize = 0;
     for face in records {
         let face_attr = u32::from(face.xmt);
         let linked_attr = face
@@ -134,7 +138,7 @@ pub(crate) fn metadata(
             None => {
                 linked_attr
                     .is_some_and(|color_attr| linked_colors.contains_key(&(face_attr, color_attr)))
-                    || color_record(bytes, record_end(face)).is_some()
+                    || record_end(face).is_some_and(|at| color_record(bytes, at).is_some())
             }
         };
         if !colors_face {
@@ -151,12 +155,18 @@ pub(crate) fn metadata(
                 continue;
             };
             let Some(linked) = current_linked_color(candidates) else {
-                unresolved_face_colors += 1;
+                if let Some(next) = unresolved_face_colors.checked_add(1_usize) {
+                    unresolved_face_colors = next;
+                } else {
+                    debug_assert!(false, "unresolved face colors overflow");
+                }
                 continue;
             };
             Some((color_attr, linked.color, linked.offset))
         } else {
-            let offset = record_end(face);
+            let Some(offset) = record_end(face) else {
+                continue;
+            };
             color_record(bytes, offset).map(|(color_attr, color, _)| (color_attr, color, offset))
         };
         let Some((color_attr, color, offset)) = stated else {

@@ -7,9 +7,11 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use cadmpeg_core::graph::{dependency_order, Descent};
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{Absence, Occurrence, Presence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{first_listing, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::queries::presence::{Absence, Presence};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
@@ -24,6 +26,7 @@ pub(super) struct ProductGraph<'a> {
     pub(super) suppressed: Vec<OccurrenceId>,
     pub(super) rolled_back: Vec<OccurrenceId>,
     pub(super) suppressed_definitions: HashSet<ProductDefinitionId>,
+    pub(super) cyclic_occurrences: Vec<OccurrenceId>,
     pub(super) metadata: Vec<String>,
 }
 
@@ -60,6 +63,7 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
         suppressed: Vec::new(),
         rolled_back: Vec::new(),
         suppressed_definitions: HashSet::new(),
+        cyclic_occurrences: Vec::new(),
         metadata: Vec::new(),
     };
     let mut lowering = Lowering {
@@ -75,7 +79,9 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
         graph,
     };
     let document = Document::new(ir);
-    for definition in placement_order(ir) {
+    let (ordered, cyclic_occurrences) = placement_order(ir);
+    lowering.graph.cyclic_occurrences = cyclic_occurrences;
+    for definition in ordered {
         let mut root = Instance::default();
         for instance in &definition.instance_bodies {
             match document.resolve(&definition.id, &instance.occurrence) {
@@ -133,13 +139,6 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
         .map(|(occurrence, origin)| (occurrence.id.clone(), origin.clone()))
         .collect();
     let mut graph = lowering.graph;
-    let mut without_suppression = graph.clone();
-    prune(ir, &mut without_suppression);
-    let kept_without_suppression: HashSet<_> = without_suppression
-        .definitions
-        .iter()
-        .map(|definition| definition.id.clone())
-        .collect();
     let presence = Presence::new(ir);
     let origin = |id: &OccurrenceId| origins.get(id).cloned().unwrap_or_else(|| id.clone());
     let absent: HashMap<_, _> = graph
@@ -155,6 +154,7 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
             Some((occurrence.id.clone(), absence))
         })
         .collect();
+    let dropped_without_suppression = (!absent.is_empty()).then(|| dropped_definitions(ir, &graph));
     let removed = graph
         .definitions
         .iter()
@@ -165,15 +165,17 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
             })
         })
         .collect::<Vec<_>>();
-    for definition in &mut graph.definitions {
-        definition
-            .to_mut()
+    if !absent.is_empty() {
+        for definition in &mut graph.definitions {
+            definition
+                .to_mut()
+                .occurrences
+                .retain(|id| !absent.contains_key(id));
+        }
+        graph
             .occurrences
-            .retain(|id| !absent.contains_key(id));
+            .retain(|occurrence| !absent.contains_key(&occurrence.id));
     }
-    graph
-        .occurrences
-        .retain(|occurrence| !absent.contains_key(&occurrence.id));
     prune(ir, &mut graph);
     let kept: HashSet<_> = graph
         .definitions
@@ -191,15 +193,17 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
             }
         }
     }
-    graph.suppressed_definitions = graph
-        .omitted
-        .iter()
-        .filter_map(|(id, _)| kept_without_suppression.contains(id).then_some(id.clone()))
-        .collect();
+    if let Some(dropped) = dropped_without_suppression {
+        graph.suppressed_definitions = graph
+            .omitted
+            .iter()
+            .filter_map(|(id, _)| (!dropped.contains(id)).then_some(id.clone()))
+            .collect();
+    }
     graph
 }
 
-fn prune(ir: &CadIr, graph: &mut ProductGraph<'_>) {
+fn dropped_definitions(ir: &CadIr, graph: &ProductGraph<'_>) -> HashSet<ProductDefinitionId> {
     let mut placed = ir
         .model
         .occurrences
@@ -207,19 +211,15 @@ fn prune(ir: &CadIr, graph: &mut ProductGraph<'_>) {
         .map(|occurrence| &occurrence.prototype)
         .collect::<HashSet<_>>();
     placed.extend(graph.shared_products.keys());
-    let mut owners = HashMap::<&OccurrenceId, &ProductDefinitionId>::new();
-    for definition in &graph.definitions {
-        for occurrence in &definition.occurrences {
-            owners.entry(occurrence).or_insert(&definition.id);
-        }
-    }
+    let definitions = graph.definitions.iter().map(AsRef::as_ref);
+    let owners: HashMap<_, _> = first_listing(definitions, |definition| &definition.occurrences);
     let mut incoming = HashMap::new();
     let mut children = HashMap::<_, Vec<_>>::new();
     for occurrence in &graph.occurrences {
         *incoming.entry(&occurrence.prototype).or_insert(0usize) += 1;
-        if let Some(&owner) = owners.get(&occurrence.id) {
+        if let Some(owner) = owners.get(&occurrence.id) {
             children
-                .entry(owner)
+                .entry(&owner.id)
                 .or_default()
                 .push(&occurrence.prototype);
         }
@@ -245,6 +245,11 @@ fn prune(ir: &CadIr, graph: &mut ProductGraph<'_>) {
             }
         }
     }
+    dropped
+}
+
+fn prune(ir: &CadIr, graph: &mut ProductGraph<'_>) {
+    let dropped = dropped_definitions(ir, graph);
     if dropped.is_empty() {
         return;
     }
@@ -443,12 +448,13 @@ where
         .collect()
 }
 
-fn placement_order(ir: &CadIr) -> Vec<&ProductDefinition> {
+fn placement_order(ir: &CadIr) -> (Vec<&ProductDefinition>, Vec<OccurrenceId>) {
     let definitions = ir
         .model
         .product_definitions
         .iter()
-        .map(|definition| (&definition.id, definition))
+        .enumerate()
+        .map(|(index, definition)| (&definition.id, index))
         .collect::<HashMap<_, _>>();
     let prototypes = ir
         .model
@@ -456,30 +462,48 @@ fn placement_order(ir: &CadIr) -> Vec<&ProductDefinition> {
         .iter()
         .map(|occurrence| (&occurrence.id, &occurrence.prototype))
         .collect::<HashMap<_, _>>();
-    let mut order = Vec::with_capacity(definitions.len());
-    let mut visited = HashSet::new();
-    for definition in &ir.model.product_definitions {
-        let mut stack = vec![(definition, false)];
-        while let Some((definition, placed)) = stack.pop() {
-            if placed {
-                order.push(definition);
-                continue;
-            }
-            if !visited.insert(&definition.id) {
-                continue;
-            }
-            stack.push((definition, true));
-            for occurrence in &definition.occurrences {
-                if let Some(child) = prototypes
-                    .get(occurrence)
-                    .and_then(|prototype| definitions.get(prototype))
-                {
-                    stack.push((child, false));
-                }
+    let placed: Vec<Vec<(&OccurrenceId, usize)>> = ir
+        .model
+        .product_definitions
+        .iter()
+        .map(|definition| {
+            definition
+                .occurrences
+                .iter()
+                .filter_map(|id| {
+                    let child = *definitions.get(prototypes.get(id)?)?;
+                    Some((id, child))
+                })
+                .collect()
+        })
+        .collect();
+    let mut cyclic_occs = HashSet::new();
+    let mut walk = Descent::new(u64::MAX);
+    for start in 0..placed.len() {
+        walk.start(start);
+        while let Some((at, edge)) = walk.next_edge(|at: usize| placed[at].len()) {
+            let (occ_id, proto) = placed[at][edge];
+            if walk.enter(proto).is_err() {
+                cyclic_occs.insert(occ_id);
             }
         }
     }
-    order
+    let order = dependency_order(
+        placed.len(),
+        |at| {
+            placed[at]
+                .iter()
+                .filter(|(occ_id, _)| !cyclic_occs.contains(occ_id))
+                .map(|(_, proto)| *proto)
+        },
+        |at| at,
+    )
+    .into_iter()
+    .map(|at| &ir.model.product_definitions[at])
+    .collect();
+    let mut cyclic: Vec<OccurrenceId> = cyclic_occs.into_iter().cloned().collect();
+    cyclic.sort();
+    (order, cyclic)
 }
 
 struct Document<'a> {

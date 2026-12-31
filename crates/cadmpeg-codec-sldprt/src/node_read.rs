@@ -20,7 +20,7 @@ use crate::resolved_features::terminations::sweep_reference_paths;
 use crate::sole::sole;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::units::OrthogonalPlaneFrame;
+use cadmpeg_ir::scalar::OrthogonalPlaneFrame;
 use std::collections::HashMap;
 
 pub(crate) fn read(
@@ -222,15 +222,7 @@ impl Lookup<'_> {
         if let Some(source) = feature.properties.get("Profile") {
             return self.record(source);
         }
-        match sole(
-            feature
-                .properties
-                .get("DissectableChildren")
-                .into_iter()
-                .flat_map(|children| children.split(','))
-                .map(str::trim)
-                .filter(|source| !source.is_empty()),
-        ) {
+        match sole(feature.dissectable_children().into_iter().flatten()) {
             Some(source) => self.record(source),
             _ => Profile::Unread,
         }

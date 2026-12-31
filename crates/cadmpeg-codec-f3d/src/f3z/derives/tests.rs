@@ -9,7 +9,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{PickContext, Picks};
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
-use cadmpeg_ir::products::ExternalDocument;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_test_support::design::bare_feature;
 
 const SCOPE: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#10";
@@ -158,8 +158,10 @@ fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
     let ctx = service_decode_context();
     let mut ir = derived_document(&ctx, None);
     let followed = followed(vec![275, 276]);
-    let mut losses = vec![F3dLossCode::FeatureDesignOperandOmitted
-        .note("feature f3d:model:feature#0: the design operation does not state the source of the derived bodies.")];
+    let mut losses = vec![crate::design_v11::omitted_operands_loss(
+        &FeatureId::mint("f3d:model:feature#0").unwrap(),
+        ["the source of the derived bodies"],
+    )];
     let mut notes = Vec::new();
     apply(
         &ctx,
@@ -276,9 +278,87 @@ fn a_derive_note_states_the_file_name_of_a_stored_path() {
 
     assert_eq!(notes.len(), 1);
     assert!(
-        notes[0].contains("of Host.f3d follows member Source.f3d ("),
+        notes[0].contains("of \"Host.f3d\" follows member \"Source.f3d\" ("),
         "{}",
         notes[0]
     );
     assert!(!notes[0].contains("invented-account"), "{}", notes[0]);
+}
+
+#[test]
+fn apply_removes_derived_source_when_another_operand_remains() {
+    let ctx = service_decode_context();
+    for (initial, expected) in [
+        (
+            ["the source of the derived bodies", "the bodies of the other components"],
+            "feature f3d:model:feature#0: the design operation does not state the bodies of the other components.",
+        ),
+        (
+            ["the source and the frame of the derived bodies", "the bodies of the other components"],
+            "feature f3d:model:feature#0: the design operation does not state the frame of the derived bodies, the bodies of the other components.",
+        ),
+    ] {
+        let mut ir = derived_document(&ctx, None);
+        let followed = followed(vec![275, 276]);
+        let mut losses = vec![crate::design_v11::omitted_operands_loss(
+            &FeatureId::mint("f3d:model:feature#0").unwrap(),
+            initial,
+        )];
+        apply(
+            &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &mut ir,
+            &followed,
+            &mut losses,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let [loss] = losses.as_slice() else {
+            panic!("expected one remaining loss, got {losses:?}");
+        };
+        assert_eq!(loss.message, expected);
+    }
+}
+
+#[test]
+fn apply_prunes_unlinked_external_definitions() {
+    let ctx = service_decode_context();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let held_id = ProductDefinitionId::mint("f3d:model:product-definition#held").unwrap();
+    ir.model
+        .product_definitions
+        .push(cadmpeg_ir::products::ProductDefinition::new(
+            held_id.clone(),
+            cadmpeg_ir::products::Storage::External(ExternalDocument::default()),
+        ));
+    let mut followed = followed(vec![275, 276]);
+    followed
+        .identities
+        .insert("Unlinked.f3d".into(), ExternalDocument::default());
+    let mut losses = Vec::new();
+    apply(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &mut ir,
+        &followed,
+        &mut losses,
+        &mut Vec::new(),
+    )
+    .unwrap();
+    let ids: Vec<&str> = ir
+        .model
+        .product_definitions
+        .iter()
+        .map(|d| d.id.as_str())
+        .collect();
+    assert_eq!(ids, vec![held_id.as_str()]);
+}
+
+#[test]
+fn unique_path_rejects_two_distinct_paths_and_accepts_duplicates() {
+    use super::unique_path;
+    assert_eq!(unique_path(["b.f3d"]), Some("b.f3d"));
+    assert_eq!(unique_path(["b.f3d", "b.f3d"]), Some("b.f3d"));
+    assert_eq!(unique_path(["a.f3d", "b.f3d"]), None);
+    assert_eq!(unique_path(std::iter::empty()), None);
 }

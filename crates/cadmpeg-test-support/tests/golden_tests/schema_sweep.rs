@@ -381,7 +381,7 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
                                     null,
                                 ],
                             ],
-                            "records": cadmpeg_ir::document::Topology::default(),
+                            "records": cadmpeg_ir::brep::Topology::default(),
                             "removed": [],
                         },
                     },

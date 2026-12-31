@@ -6,6 +6,8 @@
 //! lines, and the frame record. Neither stores a curve. The points and lines
 //! that they name are ordinary sketch entity records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::View;
@@ -34,34 +36,25 @@ const REFERENCE_SIZE: usize = 4;
 const GROUP_REFERENCES: usize =
     (group_body_layout::LEN - group_body_layout::REFERENCES) / REFERENCE_SIZE;
 
-struct Part {
-    remaining: usize,
-    name: &'static str,
-}
-
-impl Part {
-    fn begin(cursor: &Cursor<'_>, name: &'static str) -> Self {
-        Self {
-            remaining: cursor.remaining(),
-            name,
-        }
-    }
-
-    fn at(&self, cursor: &Cursor<'_>, offset: usize) -> Result<(), CodecError> {
-        if self.remaining.checked_sub(cursor.remaining()) == Some(offset) {
-            Ok(())
-        } else {
-            Err(CodecError::malformed(format_args!(
-                "Inventor PmDc {} field is not at layout offset {offset}",
-                self.name
-            )))
-        }
-    }
-
-    fn end(&self, cursor: &Cursor<'_>, len: usize) -> Result<(), CodecError> {
-        self.at(cursor, len)
-    }
-}
+const _: () = {
+    assert!(frame_fixed::SKETCH_REFERENCE == 0);
+    assert!(frame_fixed::WIDTH == frame_fixed::SKETCH_REFERENCE + 4);
+    assert!(frame_fixed::HEIGHT == frame_fixed::WIDTH + 8);
+    assert!(frame_fixed::CORNER_X == frame_fixed::HEIGHT + 8);
+    assert!(frame_fixed::CORNER_Y == frame_fixed::CORNER_X + 8);
+    assert!(frame_fixed::VALUE == frame_fixed::CORNER_Y + 8);
+    assert!(frame_fixed::VALUE_MASK == frame_fixed::VALUE + 4);
+    assert!(frame_fixed::ZERO_MASK == frame_fixed::VALUE_MASK + 2);
+    assert!(frame_fixed::LEN == frame_fixed::ZERO_MASK + 2);
+    assert!(frame_tail::TAIL_VALUE == 0);
+    assert!(frame_tail::TAIL_FLAGS == frame_tail::TAIL_VALUE + 4);
+    assert!(frame_tail::TAIL_SCALE == frame_tail::TAIL_FLAGS + 2);
+    assert!(frame_tail::TAIL_STATE == frame_tail::TAIL_SCALE + 8);
+    assert!(frame_tail::LEN == frame_tail::TAIL_STATE + 1);
+    assert!(group_body_layout::VALUE == 0);
+    assert!(group_body_layout::REFERENCES == group_body_layout::VALUE + 4);
+    assert!(group_body_layout::LEN == group_body_layout::REFERENCES + GROUP_REFERENCES * 4);
+};
 
 const BOX_LINE_FLAG: u32 = 0x8_0000;
 
@@ -128,60 +121,40 @@ pub(super) fn admit(
 }
 
 fn frame_body(cursor: &mut Cursor<'_>) -> Result<BoxMember, CodecError> {
-    let fixed = Part::begin(cursor, "box frame");
-    fixed.at(cursor, frame_fixed::SKETCH_REFERENCE)?;
     let sketch = cursor.reference("box frame sketch reference")?;
     if sketch.index() == 0 {
         return Err(CodecError::malformed(
             "Inventor PmDc box frame has a null sketch reference",
         ));
     }
-    fixed.at(cursor, frame_fixed::WIDTH)?;
     let width = cursor.f64("box frame width")?.get();
-    fixed.at(cursor, frame_fixed::HEIGHT)?;
     let height = cursor.f64("box frame height")?.get();
     if width <= 0.0 || height <= 0.0 {
         return Err(CodecError::malformed(
             "Inventor PmDc box frame size is not positive",
         ));
     }
-    fixed.at(cursor, frame_fixed::CORNER_X)?;
     cursor.f64("box frame corner x")?;
-    fixed.at(cursor, frame_fixed::CORNER_Y)?;
     cursor.f64("box frame corner y")?;
-    fixed.at(cursor, frame_fixed::VALUE)?;
     cursor.u32("box frame value")?;
-    fixed.at(cursor, frame_fixed::VALUE_MASK)?;
     let value_mask = cursor.u16("box frame placement value mask")?;
-    fixed.at(cursor, frame_fixed::ZERO_MASK)?;
     let zero_mask = cursor.u16("box frame placement zero mask")?;
-    fixed.end(cursor, frame_fixed::LEN)?;
     CompactMatrix::try_new(value_mask, zero_mask, |_| {
         cursor.f64("box frame placement value")
     })?;
-    let tail = Part::begin(cursor, "box frame tail");
-    tail.at(cursor, frame_tail::TAIL_VALUE)?;
     cursor.u32("box frame tail value")?;
-    tail.at(cursor, frame_tail::TAIL_FLAGS)?;
     cursor.u16("box frame tail flags")?;
-    tail.at(cursor, frame_tail::TAIL_SCALE)?;
     cursor.f64("box frame tail scale")?;
-    tail.at(cursor, frame_tail::TAIL_STATE)?;
     cursor.u8("box frame tail state")?;
-    tail.end(cursor, frame_tail::LEN)?;
     Ok(BoxMember::Frame { sketch })
 }
 
 fn group_body(cursor: &mut Cursor<'_>) -> Result<BoxMember, CodecError> {
-    let body = Part::begin(cursor, "box group");
-    body.at(cursor, group_body_layout::VALUE)?;
     cursor.u32("box group value")?;
-    body.at(cursor, group_body_layout::REFERENCES)?;
     let mut references = Vec::with_capacity(GROUP_REFERENCES);
     for _ in 0..GROUP_REFERENCES {
         references.push(cursor.reference("box group reference")?);
     }
-    body.end(cursor, group_body_layout::LEN)?;
     let references = references
         .try_into()
         .map_err(|_| CodecError::malformed("Inventor PmDc box group reference count"))?;
@@ -232,7 +205,7 @@ pub(super) fn check_roles(inventory: &mut SketchInventory) {
                         let corner = at(&references[0]);
                         let sketch = listed_by
                             .first()
-                            .map(|lister| lister + 1)
+                            .and_then(|lister| lister.checked_add(1))
                             .or_else(|| corner.map(|entity| entity.sketch.index()))
                             .or_else(|| at(&references[1]).map(|entity| entity.sketch.index()));
                         let same_sketch =
@@ -277,7 +250,10 @@ pub(super) fn check_roles(inventory: &mut SketchInventory) {
 pub(crate) fn role_losses(members: &[TextMember]) -> Vec<LossNote> {
     let mut counts = BTreeMap::new();
     for role in members.iter().flat_map(|member| &member.role_failures) {
-        *counts.entry(*role).or_insert(0usize) += 1;
+        let count = counts.entry(*role).or_insert(0_usize);
+        if let Some(next) = count.checked_add(1) {
+            *count = next;
+        }
     }
     counts
         .into_iter()

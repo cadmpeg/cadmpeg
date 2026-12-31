@@ -10,7 +10,7 @@ fn carrier_interval_round_trips_and_rejects_invalid_endpoints() {
         .geometry
         .curves
         .remove(0);
-    curve.parameter_range = crate::topology::IncreasingParameterInterval::new([2.0, 5.0]);
+    curve.parameter_range = crate::scalar::IncreasingParameterInterval::new([2.0, 5.0]);
     let mut value = json::to_value(&curve).unwrap();
     let recovered: crate::geometry::Curve = json::from_value(value.clone()).unwrap();
     assert_eq!(recovered, curve);
@@ -33,7 +33,7 @@ fn carrier_interval_round_trips_and_rejects_invalid_endpoints() {
 #[test]
 fn carrier_interval_survives_complete_document_serialization() {
     let mut document = crate::examples::unit_cube().unwrap();
-    let interval = crate::topology::IncreasingParameterInterval::new([2.0, 5.0]);
+    let interval = crate::scalar::IncreasingParameterInterval::new([2.0, 5.0]);
     document.geometry.curves[0].parameter_range = interval;
     let value = json::to_value(&document).unwrap();
     assert_eq!(

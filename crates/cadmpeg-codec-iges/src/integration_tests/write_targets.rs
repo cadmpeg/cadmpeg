@@ -15,8 +15,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{BodyKind, FaceBoundary, FaceLoops, LoopBoundary, Point};
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::test_support::round_trip::measures_agree;
 use cadmpeg_test_support::golden::Harness;
@@ -30,7 +30,7 @@ use crate::test_support::test_solids_and_structure::{
 };
 use crate::test_support::test_surface_fixtures::{bounded_plane_file, trimmed_plane_file};
 use crate::test_support::{
-    assert_valid_model, beside, decode, first_nurbs_surface, nurbs_surface_at, plan_at,
+    assert_valid_model, beside, decode, first_nurbs_surface, nurbs_surface_at, write_at,
 };
 use crate::IgesVersion;
 
@@ -43,11 +43,7 @@ const LEGACY: [IgesVersion; 2] = [IgesVersion::V4_0, IgesVersion::V5_0];
 /// The file written from `ir` at `version`, read back, and the write losses.
 #[track_caller]
 fn written_and_read(ir: &CadIr, version: IgesVersion) -> (Vec<LossNote>, DecodeResult) {
-    let plan = plan_at(version, ir, None).unwrap_or_else(|error| panic!("{version:?}: {error}"));
-    let mut bytes = Vec::new();
-    let report = plan
-        .write_to(&mut bytes)
-        .unwrap_or_else(|error| panic!("{version:?}: {error}"));
+    let (report, bytes) = write_at(ir, version);
     (report.losses, decode(bytes))
 }
 

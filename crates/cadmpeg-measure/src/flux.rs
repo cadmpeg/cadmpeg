@@ -1054,7 +1054,7 @@ impl FluxFrame<'_, '_> {
     fn inner_components<const N: usize>(
         &self,
         eval: &Eval<'_, '_>,
-        (u, interval): (f64, [f64; 2]),
+        (along_u, coord, interval): (bool, f64, [f64; 2]),
         span_bases: Option<&[Option<SpanBasis>]>,
         orientation_only: bool,
         (integrand, extra_exact): (
@@ -1063,55 +1063,46 @@ impl FluxFrame<'_, '_> {
         ),
         isoline: impl FnOnce(&Column<'_, '_>, (&[f64], f64)) -> Measure<([f64; N], [f64; N])>,
     ) -> Measure<([f64; N], [f64; N])> {
-        if let Some(exact) =
-            analytic_inner_polynomial(self.chart, u, interval, orientation_only, integrand)
-        {
-            eval.charge(1)?;
-            return Ok(exact);
-        }
-        if let Some(exact) = extra_exact() {
-            eval.charge(1)?;
-            return Ok(exact);
+        if !along_u {
+            if let Some(exact) =
+                analytic_inner_polynomial(self.chart, coord, interval, orientation_only, integrand)
+            {
+                eval.charge(1)?;
+                return Ok(exact);
+            }
+            if let Some(exact) = extra_exact() {
+                eval.charge(1)?;
+                return Ok(exact);
+            }
         }
         let column =
-            Column::new_with_bases_in_range(eval, self.chart, u, span_bases, Some(interval))?;
-        isoline(&column, self.chart.isoline_breaks(0))
+            Column::with_axis(eval, self.chart, along_u, coord, span_bases, Some(interval))?;
+        isoline(&column, self.chart.isoline_breaks(usize::from(along_u)))
     }
 
     fn inner_orientation(
         &self,
         eval: &Eval<'_, '_>,
-        u: f64,
+        along_u: bool,
+        coord: f64,
         interval: [f64; 2],
         span_bases: Option<&[Option<SpanBasis>]>,
     ) -> Measure<([f64; ORIENTATION_FLUX], [f64; ORIENTATION_FLUX])> {
         self.inner_components(
             eval,
-            (u, interval),
+            (along_u, coord, interval),
             span_bases,
             true,
             (
                 |partials| orientation_density(partials, self.origin),
                 || {
                     self.exact_orientation
-                        .then(|| revolution_orientation(self.chart, u, interval, self.origin))
+                        .then(|| revolution_orientation(self.chart, coord, interval, self.origin))
                         .flatten()
                 },
             ),
             |column, breaks| self.isoline_orientation(eval, column, interval, breaks),
         )
-    }
-
-    fn inner_orientation_across(
-        &self,
-        eval: &Eval<'_, '_>,
-        v: f64,
-        [from, to]: [f64; 2],
-        span_bases: Option<&[Option<SpanBasis>]>,
-    ) -> Measure<([f64; ORIENTATION_FLUX], [f64; ORIENTATION_FLUX])> {
-        let row =
-            Column::across_with_bases_in_range(eval, self.chart, v, span_bases, Some([from, to]))?;
-        self.isoline_orientation(eval, &row, [from, to], self.chart.isoline_breaks(1))
     }
 
     fn isoline_flux(
@@ -1154,30 +1145,19 @@ impl FluxFrame<'_, '_> {
     fn inner(
         &self,
         eval: &Eval<'_, '_>,
-        u: f64,
+        along_u: bool,
+        coord: f64,
         interval: [f64; 2],
         span_bases: Option<&[Option<SpanBasis>]>,
     ) -> Measure<([f64; FLUX], [f64; FLUX])> {
         self.inner_components(
             eval,
-            (u, interval),
+            (along_u, coord, interval),
             span_bases,
             false,
             (|partials| density(partials, self.origin), || None),
             |column, breaks| self.isoline_flux(eval, column, interval, breaks),
         )
-    }
-
-    fn inner_across(
-        &self,
-        eval: &Eval<'_, '_>,
-        v: f64,
-        [from, to]: [f64; 2],
-        span_bases: Option<&[Option<SpanBasis>]>,
-    ) -> Measure<([f64; FLUX], [f64; FLUX])> {
-        let row =
-            Column::across_with_bases_in_range(eval, self.chart, v, span_bases, Some([from, to]))?;
-        self.isoline_flux(eval, &row, [from, to], self.chart.isoline_breaks(1))
     }
 
     fn along_u(&self) -> Option<f64> {
@@ -1214,8 +1194,8 @@ impl FluxFrame<'_, '_> {
                     Target::outer(scales).with_active(active)
                 },
                 (
-                    |eval, v, u, bases| self.inner_orientation_across(eval, v, u, bases),
-                    |eval, u, v, bases| self.inner_orientation(eval, u, v, bases),
+                    |eval, v, u, bases| self.inner_orientation(eval, true, v, u, bases),
+                    |eval, u, v, bases| self.inner_orientation(eval, false, u, v, bases),
                 ),
                 |value, error, boundary_err, swept| {
                     let mut flux = orientation_from_tracked(
@@ -1264,8 +1244,8 @@ impl FluxFrame<'_, '_> {
             (base, cut),
             Target::outer(full_scales).with_active(active),
             (
-                |eval, v, u, bases| self.inner_across(eval, v, u, bases),
-                |eval, u, v, bases| self.inner(eval, u, v, bases),
+                |eval, v, u, bases| self.inner(eval, true, v, u, bases),
+                |eval, u, v, bases| self.inner(eval, false, u, v, bases),
             ),
             |value, error, boundary_err, swept| Flux {
                 value: std::array::from_fn(|k| value[k]),
@@ -1401,7 +1381,7 @@ impl FluxFrame<'_, '_> {
         if self.is_orientation_only() {
             let mut charge = |units| eval.charge(units);
             let mut integrand = |u: f64| -> Measure<[f64; ORIENTATION_TRACKED]> {
-                let (value, error) = self.inner_orientation(eval, u, v, bases)?;
+                let (value, error) = self.inner_orientation(eval, false, u, v, bases)?;
                 Ok(std::array::from_fn(|k| {
                     if k < ORIENTATION_FLUX {
                         value[k]
@@ -1426,7 +1406,7 @@ impl FluxFrame<'_, '_> {
         }
         let mut charge = |units| eval.charge(units);
         let mut integrand = |u: f64| -> Measure<[f64; TRACKED]> {
-            let (value, error) = self.inner(eval, u, v, bases)?;
+            let (value, error) = self.inner(eval, false, u, v, bases)?;
             Ok(std::array::from_fn(|k| {
                 if k < FLUX {
                     value[k]

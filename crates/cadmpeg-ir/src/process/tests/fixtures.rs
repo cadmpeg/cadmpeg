@@ -56,10 +56,10 @@ use crate::process::tool::{
 };
 use crate::process::toolpath::{Heater, Motion, MotionClass, MotionValue, MovementClass};
 use crate::process::{Choice, ProcessConstruction, ProcessDimension, WorkpieceSelection};
+use crate::scalar::FinitePoint3;
+use crate::scalar::UnitVector3;
 use crate::scalar::{Angle, FiniteReal, Fraction, Length};
 use crate::transform::Transform;
-use crate::units::FinitePoint3;
-use crate::units::UnitVector3;
 
 pub(super) fn id<T>(kind: &str, key: u32) -> T
 where
@@ -228,14 +228,7 @@ pub(super) fn workpiece_selections() -> Vec<WorkpieceSelection> {
 }
 
 pub(super) fn construction<K: ConstructionKind>(resolved: Option<K::Value>) -> Construction<K> {
-    Construction {
-        inputs: Vec::new(),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved,
-        resolved_in: BTreeMap::new(),
-    }
+    Construction::new(Vec::new(), resolved)
 }
 
 pub(super) fn process_constructions<K: ConstructionKind>(

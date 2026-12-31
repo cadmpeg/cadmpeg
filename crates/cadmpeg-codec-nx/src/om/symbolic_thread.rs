@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Checked duplicate coordinate witness adjoining a symbolic-thread mode frame.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
 use super::reference_index::PayloadIndexToken;
@@ -77,14 +79,21 @@ impl SymbolicThreadWitness {
     }
 
     pub(crate) fn byte_len(&self) -> usize {
-        2 * self.coordinates.iter().map(|c| c.byte_len()).sum::<usize>()
-            + 2
-            + self
-                .tail_references
-                .iter()
-                .map(|t| t.raw().len())
-                .sum::<usize>()
-            + usize::from(self.tail_sentinel)
+        let coords = self.coordinates.iter().map(|c| c.byte_len()).sum::<usize>();
+        let tails = self
+            .tail_references
+            .iter()
+            .map(|t| t.raw().len())
+            .sum::<usize>();
+        [
+            coords,
+            coords,
+            2_usize,
+            tails,
+            usize::from(self.tail_sentinel),
+        ]
+        .into_iter()
+        .sum()
     }
 
     pub(crate) fn read(
@@ -113,63 +122,61 @@ impl SymbolicThreadWitness {
         ) {
             return Ok(None);
         }
-        let mut found = None;
         let Some(first_tail) = cut.checked_sub(12) else {
             return Ok(None);
         };
-        for tail in first_tail..cut {
+        let found = super::unique_candidate((first_tail..cut).flat_map(|tail| {
             let mut r = Reader { bytes, at: tail };
-            if r.fixed(&[1, 3]).is_none() {
-                continue;
-            }
-            let [Some(first), Some(second), Some(third)] =
-                std::array::from_fn::<_, 3, _>(|_| r.payload())
-            else {
-                continue;
-            };
-            let tail_sentinel = r.bytes.get(r.at) == Some(&255);
-            if tail_sentinel {
-                r.at += 1;
-            }
-            if r.at != cut {
-                continue;
-            }
-            for width in 3..=24 {
-                let Some(start) = tail.checked_sub(2 * width).filter(|start| *start > 0) else {
-                    continue;
-                };
-                let middle = start + width;
-                if bytes[start..middle] != bytes[middle..tail] {
-                    continue;
-                }
-                let mut at = middle;
-                let mut read_coordinate = || {
-                    let coordinate = ThreadCoordinate::read(bytes.get(at..tail)?)?;
-                    at += coordinate.byte_len();
-                    Some(coordinate)
-                };
-                let [Some(x), Some(y), Some(z)] =
-                    std::array::from_fn::<_, 3, _>(|_| read_coordinate())
+            let header = (|| {
+                r.fixed(&[1, 3])?;
+                let [Some(first), Some(second), Some(third)] =
+                    std::array::from_fn::<_, 3, _>(|_| r.payload())
                 else {
-                    continue;
+                    return None;
                 };
-                if at != tail {
-                    continue;
+                let tail_sentinel = r.bytes.get(r.at) == Some(&255);
+                if tail_sentinel {
+                    r.at = r.at.checked_add(1)?;
                 }
-                if found.is_some() {
-                    return Ok(None);
-                }
-                found = Some((
-                    Self {
-                        parameter_class_index,
-                        coordinates: [x, y, z],
-                        tail_references: [first, second, third],
-                        tail_sentinel,
-                    },
-                    record.payload_offset() + start,
-                ));
-            }
-        }
+                (r.at == cut).then_some((first, second, third, tail_sentinel))
+            })();
+            header
+                .into_iter()
+                .flat_map(move |(first, second, third, tail_sentinel)| {
+                    (3..=24_usize).filter_map(move |width| {
+                        let start = width
+                            .checked_mul(2)
+                            .and_then(|span| tail.checked_sub(span))
+                            .filter(|start| *start > 0)?;
+                        let middle = start.checked_add(width)?;
+                        if bytes.get(start..middle) != bytes.get(middle..tail) {
+                            return None;
+                        }
+                        let mut at = middle;
+                        let [x, y, z] = super::read_fixed_array(
+                            bytes.get(..tail)?,
+                            &mut at,
+                            |slice, offset| {
+                                let coordinate = ThreadCoordinate::read(slice.get(offset..)?)?;
+                                let width = coordinate.byte_len();
+                                Some((coordinate, width))
+                            },
+                        )?;
+                        if at != tail {
+                            return None;
+                        }
+                        Some((
+                            Self {
+                                parameter_class_index,
+                                coordinates: [x, y, z],
+                                tail_references: [first, second, third],
+                                tail_sentinel,
+                            },
+                            record.payload_offset().checked_add(start)?,
+                        ))
+                    })
+                })
+        }));
         Ok(found)
     }
 }

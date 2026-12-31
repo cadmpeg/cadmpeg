@@ -4,6 +4,7 @@
 //! An extrusion has an exact NURBS form. A rolling-ball jet and an offset have
 //! a fit, which states its measured distance from the construction. A cache
 //! keeps the parameters of its construction.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -27,14 +28,15 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::owners::loops_from_faces;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::AnnotationBuilder;
 
 use super::owned_patch::surface_fit;
 use super::standard_carriers::rolling_ball_form;
 use crate::families::a5a8::records::EPS_OWNED_ROLLING_BALL;
 use crate::loss::CatiaLossCode;
+use crate::math::value_bits;
 use crate::support::Support;
 
 const EDGE_STEPS: u32 = 8;
@@ -273,12 +275,12 @@ fn boundary_points(
             let [low, high] = range.get();
             for step in 1..EDGE_STEPS {
                 let fraction = f64::from(step) / f64::from(EDGE_STEPS);
-                let point = cadmpeg_ir::eval::decode::curve_point_solved(
+                let point = cadmpeg_ir::eval::decode::curve_point(
                     ctx,
                     curve,
                     low + (high - low) * fraction,
                 );
-                along.extend(finite_or_refusal(point)?.map(cadmpeg_ir::units::FinitePoint3::get));
+                along.extend(finite_or_refusal(point)?.map(cadmpeg_ir::scalar::FinitePoint3::get));
             }
         }
         for surface in surfaces {
@@ -308,7 +310,7 @@ fn boundary_points(
         let set = seen.entry(surface.clone()).or_default();
         let mut kept = Vec::with_capacity(list.len());
         for &pt in list.iter() {
-            if set.insert([pt.x.to_bits(), pt.y.to_bits(), pt.z.to_bits()]) {
+            if set.insert(value_bits(pt)) {
                 kept.push(pt);
             }
         }
@@ -340,7 +342,7 @@ fn boundary_points(
             if !budget.charge() {
                 break;
             }
-            if set.insert([pt.x.to_bits(), pt.y.to_bits(), pt.z.to_bits()]) {
+            if set.insert(value_bits(pt)) {
                 target.push(pt);
                 forwarded.push(pt);
             }

@@ -21,8 +21,10 @@ fn retained_f3d_round_trips_user_knot_edits_and_extension_removal() {
         .cage
         .edit_vertices(|vertices| {
             vertices[0].set_point(
-                cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(17.0, 0.0, 0.0))
-                    .expect("finite control point"),
+                cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                    17.0, 0.0, 0.0,
+                ))
+                .expect("finite control point"),
             );
             Ok(())
         })

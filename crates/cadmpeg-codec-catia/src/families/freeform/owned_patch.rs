@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded patches from source-owned faces and their boundaries.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod curve_gauge;
 mod edge_alignment;
 mod extrusion;
@@ -17,7 +19,7 @@ mod wire_body;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{View, WorkBudget};
+use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationStorage;
 use cadmpeg_ir::document::CadIr;
@@ -28,7 +30,7 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 
 use crate::admission::FamilyEntityAdmission;
@@ -42,13 +44,12 @@ use crate::wire::records::{
 };
 
 use super::interval_parameter;
+use super::standard_carriers::{bridge_radius, near, CHART_TOLERANCE};
 use roster::{Member, RecordKey};
 
-const CHART_TOLERANCE: f64 = 1.0e-9;
 const GAP_MM: f64 = 0.001;
 // resource-cap: MAX_FIT_CANDIDATES_FLOOR = 4
 const MAX_FIT_CANDIDATES_FLOOR: usize = 512;
-const RECORDS_PER_FIT_CANDIDATE: usize = 8;
 
 struct Side {
     edge: usize,
@@ -157,61 +158,6 @@ fn resolve(
     .then_some(target)
 }
 
-fn bridge_radius(bytes: &[u8], sheet: bool) -> Option<(AllocationReference, f64)> {
-    if bytes.first()? != &0x85 {
-        return None;
-    }
-    let mut at = 1;
-    let carrier = allocation_reference(bytes, &mut at)?;
-    for _ in 0..4 {
-        allocation_reference(bytes, &mut at)?;
-    }
-    let mut tail = View::over_retained(bytes.get(at..)?);
-    if tail.remaining() == 28 {
-        if tail.u16_le()? != 4 || tail.u16_le()? != 1 {
-            return None;
-        }
-        let radius = tail.f64_le()?;
-        let s1 = tail.i16_le()?;
-        let s2 = tail.i16_le()?;
-        let zero = tail.take(8)?;
-        let order = tail.u16_le()?;
-        let closure = tail.u16_le()?;
-        if !matches!(s1, -1 | 1)
-            || !matches!(s2, -1 | 1)
-            || zero != [0; 8]
-            || !matches!(order, 0 | 1)
-            || closure != 1
-            || !tail.is_empty()
-            || !radius.is_finite()
-            || radius <= 0.0
-        {
-            return None;
-        }
-        return Some((carrier, radius));
-    }
-    if tail.take(2)? != [0x11, 0x05] {
-        return None;
-    }
-    let radius = tail.f64_le()?;
-    let controls = tail.take(2)?;
-    let zero = tail.take(8)?;
-    let terminal = tail.take(2)?;
-    let valid_terminal =
-        terminal == [0x01, 0x05] || sheet && controls == [0x01, 0x03] && terminal == [0x01, 0x09];
-    if (!sheet && controls != [0x03, 0x05])
-        || (sheet && !matches!(controls, [0x01 | 0x03 | 0x05, 0x03 | 0x05]))
-        || zero != [0; 8]
-        || !valid_terminal
-        || tail.remaining() != 0
-        || !radius.is_finite()
-        || radius <= 0.0
-    {
-        return None;
-    }
-    Some((carrier, radius))
-}
-
 fn boundary(
     data: &[u8],
     records: &[ConsolidatedRecord],
@@ -316,14 +262,12 @@ fn boundary(
             radius,
         });
     }
-    if tail.len() != 62 || tail[..5] != [0x84, 0x41, 0xbb, 0x05, 0x0d] || tail[37] != 1 {
+    if tail.len() != 62 || tail[..5] != [0x84, 0x41, 0xbb, 0x05, 0x0d] {
         return None;
     }
-    let mut limits = View::over_retained(tail.get(5..37)?);
-    let u_min = limits.f64_le()?;
-    let v_min = limits.f64_le()?;
-    let u_max = limits.f64_le()?;
-    let v_max = limits.f64_le()?;
+    let parsed = crate::families::b2::counted_owner_tail::read_owner_numeric_bounds(tail, 5)?;
+    let [u_min, v_min] = parsed.lower;
+    let [u_max, v_max] = parsed.upper;
     if !u_min.is_finite()
         || !u_max.is_finite()
         || u_min >= u_max
@@ -338,10 +282,6 @@ fn boundary(
         u: [u_min, u_max],
         radius,
     })
-}
-
-fn near(a: f64, b: f64) -> bool {
-    (a - b).abs() <= CHART_TOLERANCE
 }
 
 #[derive(Clone, Copy)]
@@ -384,18 +324,19 @@ fn rectangle(boundary: &Boundary) -> Option<([SideSpec; 4], bool)> {
         increasing: false,
     }; 4];
     let mut sides = BTreeSet::new();
-    for i in 0..4 {
-        let j = (i + 1) % 4;
+    for i in 0..4_usize {
+        let j = i.checked_add(1)?.checked_rem(4)?;
         let a = corner_order[i];
         let b = corner_order[j];
         if !(a.abs_diff(b) == 1 || a.abs_diff(b) == 3) {
             return None;
         }
-        let side = if (a + 1) % 4 == b { a } else { b };
+        let forward_step = a.checked_add(1)?.checked_rem(4)? == b;
+        let side = if forward_step { a } else { b };
         if !sides.insert(side) {
             return None;
         }
-        let increasing = ((a + 1) % 4 == b) == (side < 2);
+        let increasing = forward_step == (side < 2);
         let (start, end) = if increasing { (i, j) } else { (j, i) };
         specs[i] = SideSpec {
             curve: side,
@@ -403,7 +344,10 @@ fn rectangle(boundary: &Boundary) -> Option<([SideSpec; 4], bool)> {
             increasing,
         };
     }
-    Some((specs, (corner_order[0] + 1) % 4 == corner_order[1]))
+    Some((
+        specs,
+        corner_order[0].checked_add(1)?.checked_rem(4)? == corner_order[1],
+    ))
 }
 
 fn walk_corners(sides: [[usize; 2]; 4]) -> Option<[usize; 4]> {
@@ -477,11 +421,18 @@ fn fit(
 /// The middle of the two points that lie farthest apart, when every point is
 /// within the edge gap of it.
 fn midpoint_of_ends(points: &[Point3]) -> Option<Point3> {
-    let (a, b) = points
-        .iter()
-        .enumerate()
-        .flat_map(|(i, a)| points[i + 1..].iter().map(move |b| (a, b)))
-        .max_by(|(a, b), (c, d)| a.distance(**b).total_cmp(&c.distance(**d)))?;
+    let mut best: Option<(&Point3, &Point3, f64)> = None;
+    let mut rest = points;
+    while let Some((a, tail)) = rest.split_first() {
+        for b in tail {
+            let distance = a.distance(*b);
+            if best.is_none_or(|(_, _, max_distance)| distance.total_cmp(&max_distance).is_ge()) {
+                best = Some((a, b, distance));
+            }
+        }
+        rest = tail;
+    }
+    let (a, b, _) = best?;
     let middle = Point3::new(a.x.midpoint(b.x), a.y.midpoint(b.y), a.z.midpoint(b.z));
     points
         .iter()
@@ -592,7 +543,7 @@ pub(super) fn append(
         .map(|patch| (patch.body, patch.face))
         .collect();
     let members = roster::members(admission.context(), data, sources, records, refusal)?;
-    let fit_limit = MAX_FIT_CANDIDATES_FLOOR.max(records.len().div_ceil(RECORDS_PER_FIT_CANDIDATE));
+    let fit_limit = MAX_FIT_CANDIDATES_FLOOR.max(records.len().div_ceil(8));
     let fit_budget = WorkBudget::new(fit_limit);
     for (index, frame) in records.iter().enumerate() {
         let key = (frame.source_index(), frame.source_range().start);

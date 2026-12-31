@@ -2,10 +2,8 @@
 //! STEP payloads for generated import features.
 
 use cadmpeg_core::{json, CodecError};
-#[cfg(test)]
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::document::CadIr;
-#[cfg(test)]
 use cadmpeg_ir::report::{
     loss::{LossCategory, LossTaxonomy},
     Severity,
@@ -16,7 +14,7 @@ use super::builder::Encoding;
 
 pub(super) fn boundary_ir(
     source: &CadIr,
-    topology: &cadmpeg_ir::document::Topology,
+    topology: &cadmpeg_ir::brep::Topology,
     scope: &cadmpeg_ir::ids::ProductDefinitionId,
 ) -> CadIr {
     let mut ir = CadIr::empty();
@@ -24,16 +22,17 @@ pub(super) fn boundary_ir(
     ir.geometry = topology.clone();
     let mut root = cadmpeg_ir::products::ProductDefinition::root(
         scope.clone(),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     );
     root.bodies = topology.bodies.iter().map(|body| body.id.clone()).collect();
     ir.model.product_definitions.push(root);
     ir
 }
 
-#[cfg(test)]
-pub(crate) fn test_step_exporter(ir: &CadIr) -> Result<Vec<u8>, CodecError> {
-    let plan = cadmpeg_codec_step::StepCodec::default()
+/// Exports `ir` through `encoder` as a STEP payload, refusing any error or
+/// geometry/topology warning loss.
+pub fn export_step_with(encoder: &dyn Encoder, ir: &CadIr) -> Result<Vec<u8>, CodecError> {
+    let plan = encoder
         .plan(EncodeInput::new(ir, None))
         .map_err(|error| CodecError::NotImplemented(format!("STEP export failed: {error}")))?;
     for loss in &plan.report().losses {
@@ -63,6 +62,11 @@ pub(crate) fn test_step_exporter(ir: &CadIr) -> Result<Vec<u8>, CodecError> {
     plan.write_to(&mut bytes)
         .map_err(|error| CodecError::NotImplemented(format!("STEP export failed: {error}")))?;
     Ok(bytes)
+}
+
+#[cfg(test)]
+pub(crate) fn test_step_exporter(ir: &CadIr) -> Result<Vec<u8>, CodecError> {
+    export_step_with(&cadmpeg_codec_step::StepCodec::default(), ir)
 }
 
 pub(super) type Blob = (String, Vec<u8>);
@@ -109,7 +113,8 @@ mod tests {
 
     #[test]
     fn construction_carriers_allow_step_import_only_at_info_severity() {
-        use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval};
+        use cadmpeg_ir::scalar::ParameterInterval;
+        use cadmpeg_ir::topology::CoedgeUseCurve;
 
         let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
         let mut local = ir.geometry.curves[0].clone();

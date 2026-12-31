@@ -85,8 +85,7 @@ fn parameter_scope_native_writer_refuses_retained_limit_before_outer_clone() {
         1,
     )
     .unwrap();
-    let expected = json::to_value(super::DesignParameterScopeSerde::from(scope.clone()))
-        .expect("owned scope wire");
+    let expected = json::to_value(&scope).expect("owned scope wire");
     cadmpeg_test_support::native_serialization::assert_native_limit(&scope, expected);
 }
 
@@ -141,15 +140,11 @@ fn parameter_scope_nested_vertex_recipe_streams_without_cloning() {
             reference_type_offset: 0,
         });
     }
-    let owned = super::DesignParameterScopeSerde::from(scope.clone());
-    assert_eq!(
-        json::to_vec(&scope).expect("borrowed scope wire"),
-        json::to_vec(&owned).expect("owned scope wire")
-    );
-    cadmpeg_test_support::native_serialization::assert_native_limit(
-        &scope,
-        json::to_value(owned).expect("owned scope value"),
-    );
+    let stored = json::to_value(&scope).expect("scope wire");
+    let restored: super::DesignParameterScope =
+        json::from_value(stored.clone()).expect("stored scope");
+    assert_eq!(restored, scope);
+    cadmpeg_test_support::native_serialization::assert_native_limit(&scope, stored);
 }
 
 #[test]
@@ -246,8 +241,6 @@ fn emboss_scope() -> super::DesignParameterScope {
 fn emboss_scope_wire_retains_native_controls_and_matches_the_borrowed_writer() {
     let scope = emboss_scope();
     assert!(scope.payload().is_uninterpreted());
-    let owned = super::DesignParameterScopeSerde::from(scope.clone());
-    assert_eq!(json::to_vec(&scope).unwrap(), json::to_vec(&owned).unwrap());
     let json = json::to_value(&scope).unwrap();
     let restored: super::DesignParameterScope = json::from_value(json).unwrap();
     assert_eq!(restored, scope);
@@ -284,9 +277,7 @@ fn extrude_scope_wire_retains_the_wall_block() {
         40,
     )
     .unwrap();
-    let owned = super::DesignParameterScopeSerde::from(scope.clone());
     let stored = json::to_value(&scope).unwrap();
-    assert_eq!(stored, json::to_value(&owned).unwrap());
     let restored: super::DesignParameterScope = json::from_value(stored).unwrap();
     assert_eq!(
         restored.extrude().and_then(|extrude| extrude.extrude_walls),

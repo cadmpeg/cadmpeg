@@ -2,11 +2,11 @@
 //! Right-handed frames and rigid motions for CSG primitives.
 
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::reference::ReferenceRule;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Frame {
     pub(super) origin: Point3,
     pub(super) x: Vector3,
@@ -57,17 +57,4 @@ impl Frame {
 
 pub(super) fn unit(vector: Vector3) -> Option<Vector3> {
     vector.unit().filter(Vector3::is_finite)
-}
-
-/// `point` turned by `angle` radians about the line through `center` along
-/// the unit vector `axis`, counterclockwise about `axis`.
-pub(super) fn rotate_about(point: Point3, center: Point3, axis: Vector3, angle: f64) -> Point3 {
-    center.translated(turn(point.vector_from(center), axis, angle), 1.0)
-}
-
-/// `vector` turned by `angle` radians counterclockwise about the unit vector
-/// `axis` (Rodrigues' rotation formula).
-pub(super) fn turn(vector: Vector3, axis: Vector3, angle: f64) -> Vector3 {
-    let (sin, cos) = angle.sin_cos();
-    vector.scale(cos) + axis.cross(vector).scale(sin) + axis.scale(axis.dot(vector) * (1.0 - cos))
 }

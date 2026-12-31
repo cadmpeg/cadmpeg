@@ -119,6 +119,18 @@ class AbsentKeyCensusTests(unittest.TestCase):
         self.assertEqual(len(findings), 1, findings)
         self.assertIn("Wire.key", findings[0])
 
+    def test_forward_to_deserialize_any_macro_is_ignored(self) -> None:
+        source = (
+            "impl<'de> Deserializer<'de> for Missing {\n"
+            "    serde::forward_to_deserialize_any! {\n"
+            "        bool map struct enum identifier ignored_any\n"
+            "    }\n"
+            "}\n"
+        )
+        findings = self.run_absent_key_census({"wire.rs": source + self.OMITTED % ""})
+        self.assertEqual(len(findings), 1, findings)
+        self.assertIn("Wire.key", findings[0])
+
     OMITTED = (
         '#[derive(serde::Deserialize)]\n'
         '#[serde(deny_unknown_fields)]\n'

@@ -2,16 +2,18 @@
 //! Closed shells of patches: their volume, and which one of a container lies
 //! inside which.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
+use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point as solved_surface_point};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::shell_volume::{mean_chart_point, ShellVolume};
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::super::{curve_point, interval_parameter, Patch, Use, GAP_MM};
 use crate::closed_shell::{ClosedShell, Triangle};
@@ -35,7 +37,7 @@ pub(super) fn shells_around(shells: &[&[&Patch]]) -> Result<Vec<Vec<usize>>, Cod
         .iter()
         .map(|mesh| {
             mesh.as_ref()
-                .map_or_else(Vec::new, |mesh| mesh.shells_around(known()))
+                .map_or_else(Vec::new, |mesh| mesh.shells_around(known()).collect())
         })
         .collect())
 }
@@ -72,24 +74,24 @@ fn side_sample(side: &Use, step: u32, steps: u32) -> Option<(f64, Point3)> {
     } else {
         1.0 - fraction
     };
-    let at = interval_parameter(side.curve.full_knot_endpoints().endpoints(), fraction);
+    let at = interval_parameter(side.curve.full_knot_endpoints(), fraction);
     Some((at, curve_point(&side.curve, at)?))
 }
 
 fn chart_point(side: &Use, at: f64) -> Result<Option<Point2>, CodecError> {
     let uv = pcurve_uv(EvaluationAdmission::Standard, &side.pcurve, at);
-    Ok(finite_or_refusal(uv)?.map(cadmpeg_ir::units::FinitePoint2::get))
+    Ok(finite_or_refusal(uv)?.map(cadmpeg_ir::scalar::FinitePoint2::get))
 }
 
 fn surface_point(patch: &Patch, uv: Point2) -> Result<Option<Point3>, CodecError> {
-    let point = surface_point_solved(EvaluationAdmission::Standard, &patch.surface, uv.u, uv.v);
+    let point = solved_surface_point(EvaluationAdmission::Standard, &patch.surface, uv.u, uv.v);
     Ok(finite_or_refusal(point)?.map(FinitePoint3::get))
 }
 
 fn chart_middle(patch: &Patch) -> Result<Option<Point2>, CodecError> {
     let mut middles = Vec::new();
     for side in &patch.sides {
-        let range = side.curve.full_knot_endpoints().endpoints();
+        let range = side.curve.full_knot_endpoints();
         let Some(uv) = chart_point(side, interval_parameter(range, 0.5))? else {
             return Ok(None);
         };
@@ -171,7 +173,13 @@ fn face_mesh(patch: &Patch) -> Result<Option<Vec<Triangle>>, CodecError> {
             columns.push(column.into_iter().map(<[f64; 3]>::from).collect::<Vec<_>>());
         }
         for (index, left) in columns.iter().enumerate() {
-            let right = &columns[(index + 1) % columns.len()];
+            let Some(next) = index
+                .checked_add(1)
+                .and_then(|next| next.checked_rem(columns.len()))
+            else {
+                return Ok(None);
+            };
+            let right = &columns[next];
             for (left, right) in left.windows(2).zip(right.windows(2)) {
                 triangles.push([left[0], left[1], right[1]]);
                 triangles.push([left[0], right[1], right[0]]);
@@ -186,7 +194,13 @@ fn face_mesh(patch: &Patch) -> Result<Option<Vec<Triangle>>, CodecError> {
 fn rings_close_in_chart(patch: &Patch, rings: &[Vec<RingSample>]) -> Result<bool, CodecError> {
     for ring in rings {
         for (index, sample) in ring.iter().enumerate() {
-            let next = &ring[(index + 1) % ring.len()];
+            let Some(next) = index
+                .checked_add(1)
+                .and_then(|next| next.checked_rem(ring.len()))
+            else {
+                return Ok(false);
+            };
+            let next = &ring[next];
             let (Some(from), Some(to)) = (sample.uv, next.uv) else {
                 return Ok(false);
             };

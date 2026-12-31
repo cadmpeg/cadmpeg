@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::construction_groups::RecordFrame;
-use crate::metastream::indexed_record_header_at;
-use crate::metastream::MetaStream;
+use crate::metastream::{indexed_record_header_at, sole_row, MetaStream};
 use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
 
 pub(super) fn registered_companion(
@@ -47,15 +46,6 @@ fn registered_type<'a>(
         return None;
     }
     let (ordinal, row) = metadata.tagged_type(header.class_tag.as_str())?;
-    let mut registrations = metadata
-        .types
-        .iter()
-        .enumerate()
-        .flat_map(|(ordinal, row)| {
-            row.entities
-                .values()
-                .filter(move |value| **value == entity)
-                .map(move |_| ordinal)
-        });
-    (registrations.next() == Some(ordinal) && registrations.next().is_none()).then_some(row)
+    let (sole, _) = sole_row(metadata.types.iter().enumerate(), entity)?;
+    (sole == ordinal).then_some(row)
 }

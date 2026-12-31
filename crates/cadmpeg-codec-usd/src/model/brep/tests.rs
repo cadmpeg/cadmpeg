@@ -7,7 +7,7 @@ use crate::brep::primitive::{plane, sphere};
 use crate::brep::{AnalyticPcurve, Brep, Catalog, PcurveKind};
 use crate::schema::intrinsic::Axis;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::math::{Point2, Vector3};
 
 #[test]
 fn a_face_whose_loops_are_all_dropped_is_partial() {
@@ -48,10 +48,42 @@ fn a_sphere_whose_pole_loop_is_dropped_is_whole() {
 #[test]
 fn a_direction_of_any_finite_length_is_a_direction() {
     for length in [1e200, 1e-200, 1.0] {
-        assert_eq!(unit([length, 0.0, 0.0]), Some([1.0, 0.0, 0.0]));
+        assert_eq!(
+            unit([length, 0.0, 0.0]).map(|unit| *unit.as_raw()),
+            Some(Vector3::new(1.0, 0.0, 0.0))
+        );
     }
     assert_eq!(unit([0.0; 3]), None);
     assert_eq!(unit([f64::NAN, 0.0, 1.0]), None);
+}
+
+#[test]
+fn issues_of_a_probed_only_brep_array_are_flushed() {
+    let text =
+        b"#usda 1.0\ndef BrepArray \"B\"\n{\n    double[] brep:intersectTol3d = \"bad\"\n}\n";
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(text, &arena, &policy)
+        .expect("context");
+    let layer = crate::test_support::parse_layer(&ctx, text).expect("layer");
+    let layers = crate::layers::Layers::single(layer);
+    let stage = crate::stage::compose(&ctx, &layers).expect("stage");
+    let prim = stage.find("/B").expect("prim");
+    let mut cache = std::collections::BTreeMap::new();
+    assert!(!super::has_breps(&mut cache, prim));
+    let mut issues = crate::schema::Issues::default();
+    for entry in cache.into_values() {
+        super::merge_issues(&mut issues, entry.issues);
+    }
+    assert!(
+        issues
+            .malformed
+            .iter()
+            .any(|(path, _)| path == "/B.brep:intersectTol3d"),
+        "{:?}",
+        issues.malformed
+    );
+    ctx.finish_session().expect("session");
 }
 
 #[test]
@@ -79,4 +111,16 @@ fn a_pcurve_direction_of_any_finite_length_is_a_direction() {
     for length in [0.0, f64::NAN] {
         assert!(circle(length).is_err_and(|error| error.contains("reference direction")));
     }
+}
+
+#[test]
+fn a_reference_direction_close_to_the_axis_gives_a_perpendicular_frame() {
+    let frame = crate::brep::Frame {
+        position: [0.0; 3],
+        axis: [1.0; 3],
+        ref_direction: [1.0 + 1.0e-12, 1.0, 1.0],
+    };
+    let (_, axis, reference) = super::orthonormal(&frame, 1.0).expect("the directions differ");
+    assert!(axis.dot(reference).abs() < 1.0e-12);
+    assert!((reference.norm() - 1.0).abs() < 1.0e-12);
 }

@@ -7,23 +7,25 @@ use std::f64::consts::FRAC_PI_2;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::drawings::{
-    Drawing, DrawingCurveGeometry, DrawingDefinition, DrawingId, Placed, Sheet, View,
-    ViewDerivation,
+    Drawing, DrawingCurveGeometry, DrawingDefinition, Placed, Sheet, View, ViewDerivation,
 };
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::analytic::{HyperbolaCurve, SphereSurface};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::pmi::{Placement, PmiDefinition, Presentation};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::topology::{EdgeCarrier, FaceLoops, ParameterInterval};
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::{EdgeCarrier, FaceLoops};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 use serde_json::Value;
 
 use crate::export::write_step;
@@ -32,6 +34,8 @@ use crate::test_support::assert_valid;
 use crate::test_support::exchange::decode_source;
 use crate::test_support::two_cubes::append_second_cube;
 use crate::{StepSchema, StepWriteOptions};
+
+mod saved;
 
 const TOLERANCE: f64 = 1.0e-9;
 
@@ -744,4 +748,16 @@ fn a_body_with_a_hyperbolic_edge_has_a_camera() {
     let (text, report) = write_loose(&ir);
     assert!(!is_charged(&report, "the extent of what it shows"));
     assert_eq!(text.matches("CAMERA_IMAGE_3D_WITH_SCALE()").count(), 2);
+}
+
+#[test]
+fn a_camera_image_that_overflows_after_scaling_is_charged() {
+    let mut ir = document();
+    edit_views(&mut ir, |view| {
+        view.scale = cadmpeg_ir::scalar::PositiveReal::new(1.0e308);
+        view.curves.clear();
+    });
+    let (text, report) = write_loose(&ir);
+    assert!(!text.contains("CAMERA_IMAGE_3D_WITH_SCALE"));
+    assert!(!charged(&report, StepLossCode::DrawingReduced).is_empty());
 }

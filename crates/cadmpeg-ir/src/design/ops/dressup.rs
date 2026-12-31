@@ -40,7 +40,7 @@ mod tests;
 #[serde(
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -76,7 +76,7 @@ pub struct Stations<Q> {
 #[serde(
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -91,6 +91,39 @@ pub struct ValueStation<Q> {
         deserialize_with = "deserialize_value"
     )]
     pub value: Option<Dimension<Q>>,
+}
+
+impl<Q> ValueStation<Q> {
+    /// The value at `fraction` of `along`.
+    #[must_use]
+    pub fn at_fraction(
+        along: Along,
+        fraction: Dimension<Fraction>,
+        value: Option<Dimension<Q>>,
+    ) -> Self {
+        Self {
+            value,
+            ..Self::new(StationAt::Parameter {
+                along,
+                fraction: Some(fraction),
+            })
+        }
+    }
+}
+
+impl<Q> Stations<Q> {
+    /// The stations at the two ends of `along`, with no law and no chain
+    /// start.
+    #[must_use]
+    pub fn between(along: Along, [start, end]: [Option<Dimension<Q>>; 2]) -> Self {
+        Self {
+            points: vec![
+                ValueStation::at_fraction(along.clone(), Dimension::Literal(Fraction::ZERO), start),
+                ValueStation::at_fraction(along, Dimension::Literal(Fraction::ONE), end),
+            ],
+            ..Self::new()
+        }
+    }
 }
 
 /// Where a station lies on the chain.
@@ -155,6 +188,17 @@ pub struct Fillet {
     /// Source options with no design meaning.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     pub source_settings: NativeOptions,
+}
+
+impl Fillet {
+    /// A fillet of the one set `set`, with default controls.
+    #[must_use]
+    pub fn single_set(set: FilletSet) -> Self {
+        Self {
+            sets: vec![set],
+            ..Self::new(BlendControls::default())
+        }
+    }
 }
 
 /// One set of a fillet.
@@ -1660,6 +1704,15 @@ pub enum HoleBottom {
     Native(NonBlankString),
 }
 
+impl HoleBottom {
+    /// Whether a drill point of the included angle `radians` is flat: within
+    /// `tolerance` of a half turn.
+    #[must_use]
+    pub fn is_flat_tip_angle(radians: f64, tolerance: f64) -> bool {
+        (radians - std::f64::consts::PI).abs() <= tolerance
+    }
+}
+
 /// Where a hole's depth runs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -1703,6 +1756,17 @@ pub struct StandardSize {
         deserialize_with = "deserialize_class"
     )]
     pub class: Option<NonBlankString>,
+}
+
+impl StandardSize {
+    /// The size `size` of `standard`, with no fastener kind and no class.
+    #[must_use]
+    pub fn sized(standard: NonBlankString, size: Option<NonBlankString>) -> Self {
+        Self {
+            size: size.map(Dimension::Literal),
+            ..Self::new(standard)
+        }
+    }
 }
 
 /// Threads a cylindrical face that no hole owns: a shaft, a boss, or a bore

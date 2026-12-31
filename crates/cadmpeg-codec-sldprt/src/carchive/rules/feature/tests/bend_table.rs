@@ -1,5 +1,6 @@
 use crate::carchive::reader::Reader;
-use crate::carchive::rules::feature::bend_table_axes;
+use crate::carchive::rules::feature::{bend_table_axes, bend_table_head, DISPLAY_LEAD_MARKS};
+use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 
@@ -41,4 +42,18 @@ fn an_axis_count_that_runs_past_the_stream_is_refused() {
     let mut second = axes_part([2, 3, 4], 0);
     second[35 + 12..35 + 16].copy_from_slice(&u32::MAX.to_le_bytes());
     assert_eq!(with_reader(&second, |r| bend_table_axes(r, 0)), None);
+}
+
+#[test]
+fn the_reader_keeps_the_file_of_a_bend_table() {
+    let mut bytes = axes_part([2, 3, 4], 5);
+    let end = bytes.len();
+    bytes.extend(declaration("moDisplayRadialDim_c"));
+    bytes.extend([0; 16]);
+    bytes.extend(DISPLAY_LEAD_MARKS);
+    with_reader(&bytes, |reader| {
+        assert_eq!(bend_table_head(reader), Ok(Some(24)));
+        assert_eq!(reader.p, end);
+        assert_eq!(reader.bend_tables, ["\u{4141}".repeat(5)]);
+    });
 }

@@ -11,6 +11,7 @@ use cadmpeg_core::json;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
@@ -20,7 +21,7 @@ use cadmpeg_ir::design::names::{
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{PickDomain, PickTarget, Picked, SketchRegion, Witness};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 
@@ -787,6 +788,52 @@ fn a_group_member_attached_to_an_unbuilt_stateless_feature_orders_it_before_its_
 }
 
 #[test]
+fn a_coupling_in_a_group_orders_the_joints_it_couples_before_its_picks() {
+    use cadmpeg_ir::design::ops::shared::{
+        Coupling, Joint, JointConnector, JointKind, JointMotion, JointOffset,
+    };
+    use cadmpeg_ir::design::selection::Anchor;
+
+    // A joint has no state of its own that an order could place (§5.3).
+    let mut ir = grouped_beside_a_current_state();
+    let joint = |kind| {
+        let connector = || {
+            JointConnector::on_component(
+                None,
+                Anchor::Current,
+                cadmpeg_ir::transform::Transform::identity(),
+            )
+        };
+        FeatureOperation::Joint(Box::new(Joint::new([connector(), connector()], kind)))
+    };
+    let motion = JointKind::Motion {
+        motion: JointMotion::Rigid,
+        axes: None,
+        offset: JointOffset::new(),
+        limits: Vec::new(),
+        drives: Vec::new(),
+    };
+    let picks = ["a", "b"]
+        .map(|name| json!({"target": {"kind": "feature", "value": key("feature", name)}}));
+    let coupling = JointKind::Coupling {
+        coupling: Coupling::Screw { pitch: None },
+        joints: Some(from(named(json!({"kind": "current"}), picks.into()))),
+    };
+    ir.design.features[0].definition.operation = joint(motion.clone());
+    ir.design.features[1].definition.operation = joint(motion);
+    let mut last = feature("d", json!({"kind": "material_removal"}));
+    last.definition.operation = joint(coupling);
+    ir.design.features.push(last);
+    let Container::Unordered { members, .. } = &mut ir.design.containers[0] else {
+        panic!("unexpected branch")
+    };
+    members.insert(from(
+        json!({"kind": "feature", "value": key("feature", "d")}),
+    ));
+    assert_clean(&ir);
+}
+
+#[test]
 fn a_group_member_attached_to_a_suppressed_member_orders_it_before_its_picks() {
     // A suppressed extrude is stateless (§5.4), so it has no state that the
     // current geometry could hold.
@@ -1072,6 +1119,25 @@ fn a_limit_of_a_publication_target_is_a_pick_of_the_design() {
 }
 
 #[test]
+fn two_picks_of_one_empty_region_are_one_finding() {
+    let region = || PickTarget::SketchRegion {
+        sketch: id("sketch", "profile"),
+        region: SketchRegion::new(),
+    };
+    let mut target = current_pick(PickTarget::Entity(generated("face", "a")));
+    target.domain = Some(PickDomain::Limits {
+        start: Some(Box::new(current_pick(region()))),
+        end: Some(Box::new(current_pick(region()))),
+    });
+    let ir = publishing(Some(target));
+    let found: Vec<_> = findings(&ir)
+        .into_iter()
+        .filter(|finding| finding.rule.as_str() == "design.sketchregion-outer-boundary-empty")
+        .collect();
+    assert_eq!(found.len(), 1, "{found:#?}");
+}
+
+#[test]
 fn a_publication_without_a_target_omits_the_member() {
     let ir = publishing(None);
     let mut wire = json::to_value(&ir.design.publications[0]).unwrap();
@@ -1277,7 +1343,7 @@ fn spanning_component(ir: &mut CadIr) -> cadmpeg_ir::ids::ProductDefinitionId {
     for definition in &mut ir.model.product_definitions {
         if definition.id == scope {
             definition.storage = cadmpeg_ir::products::Storage::File {
-                document: cadmpeg_ir::products::ExternalDocument::default(),
+                document: cadmpeg_ir::ExternalDocument::default(),
                 source: None,
             };
         }

@@ -3,6 +3,8 @@
 //! visibility, and name of a curve, surface, or point that no topology uses,
 //! and the layer of every object.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -110,7 +112,9 @@ pub(super) fn state(
         }
         let Some(color) = display.color else {
             if display.visible == Some(false) {
-                hidden_without_color += 1;
+                hidden_without_color = hidden_without_color
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("Rhino hidden carrier count overflow"))?;
             }
             continue;
         };
@@ -151,7 +155,6 @@ fn presentation_layers(
     layers: &[LayerRecord],
     mut on_layer: BTreeMap<i32, Vec<PresentationItem>>,
 ) -> Result<Vec<PresentationLayer>, CodecError> {
-    let unique_indexes = cadmpeg_core::decode::unique_keys(layers.iter().map(|layer| layer.index));
     let keys = crate::presentation::layer_keys(layers);
     let layer_id = |key: &LayerKey| {
         LayerId::from(cadmpeg_ir::ids::Identity::compose(
@@ -166,11 +169,7 @@ fn presentation_layers(
     let mut stated = Vec::new();
     for (layer, key) in layers.iter().zip(&keys) {
         ctx.charge_entities(1, "rhino_object_presentation")?;
-        let items = if unique_indexes.contains(&layer.index) {
-            on_layer.remove(&layer.index).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let items = on_layer.remove(&layer.index).unwrap_or_default();
         stated.push(PresentationLayer {
             parent: layer
                 .hierarchy

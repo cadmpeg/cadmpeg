@@ -327,3 +327,56 @@ fn the_families_that_name_nodes_and_hold_no_value_report_no_fact() {
     ]);
     assert!(sequence_family_facts(&bytes).is_empty());
 }
+
+#[test]
+fn primary_facts_report_eof_stop_and_nonzero_user_fields() {
+    let schema = owned_schema("SCH_999_999_13006");
+    let (mut eof_cut, _) =
+        crate::test_support::sequence::sequence_of(&[(10, 2, assembly_fields())]);
+    eof_cut.truncate(eof_cut.len() - 4);
+    let streams = vec![stream_with(XtKind::Partition, &eof_cut, &schema)];
+    let parsed = ParsedStreams::parse(&streams, &FixtureLayout).expect("parses");
+    assert!(
+        parsed.primary_facts().iter().any(|fact| matches!(
+            fact,
+            XtLoss::PrimaryFramingStopped { stream: 0, offset } if *offset == eof_cut.len()
+        )),
+        "facts: {:?}",
+        parsed.primary_facts()
+    );
+
+    // Build a minimal neutral-binary stream with user_fields = 1 and a nonzero trailer word.
+    let mut with_uf = crate::test_support::transmit::transmit_header_of(
+        b": TRANSMIT FILE (partition) uf",
+        b"SCH_999_13006",
+        None,
+    );
+    // Replace trailing 0_u32 user_fields word in header with 1_u32.
+    let hlen = with_uf.len();
+    with_uf[hlen - 4..hlen].copy_from_slice(&1_u32.to_be_bytes());
+    // Type 29 POINT node + 4-byte nonzero user field + terminator.
+    with_uf.extend_from_slice(&29_u16.to_be_bytes());
+    with_uf.extend_from_slice(&[0, 2]);
+    with_uf.extend_from_slice(&7_u32.to_be_bytes());
+    for _ in 0..4 {
+        with_uf.extend_from_slice(&[0, 1]);
+    }
+    for value in [1.0_f64, 2.0, 3.0] {
+        with_uf.extend_from_slice(&value.to_be_bytes());
+    }
+    with_uf.extend_from_slice(&[0, 0, 0, 9]);
+    with_uf.extend_from_slice(&[0, 1, 0, 1]);
+    let uf_streams = vec![stream_with(XtKind::Partition, &with_uf, &schema)];
+    let uf_parsed = ParsedStreams::parse(&uf_streams, &FixtureLayout).expect("parses");
+    assert!(
+        uf_parsed.primary_facts().iter().any(|fact| matches!(
+            fact,
+            XtLoss::PrimaryUserFieldsUnread {
+                stream: 0,
+                words: 1
+            }
+        )),
+        "uf facts: {:?}",
+        uf_parsed.primary_facts()
+    );
+}

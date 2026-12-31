@@ -9,6 +9,7 @@ use cadmpeg_ir::topology::BodyKind;
 use super::measure_edge;
 use crate::budget::{PassAllowance, WorkProfile};
 use crate::cached_values::Placement;
+use crate::canonical::curve::CurveChart;
 use crate::context::{Eval, Work};
 use crate::owners::Owners;
 use crate::reason::UnavailableReason;
@@ -179,7 +180,7 @@ fn an_edge_with_no_vertex_on_a_circle_admits_its_stated_range_only_where_it_clos
         );
         let mut ir = without_vertices(builder.finish(BodyKind::Wire));
         ir.geometry.curves[0].parameter_range =
-            range.and_then(cadmpeg_ir::topology::IncreasingParameterInterval::new);
+            range.and_then(cadmpeg_ir::scalar::IncreasingParameterInterval::new);
         let [(interval, length)] = edges(&ir).try_into().ok().unwrap();
         if closed {
             assert_eq!(interval.unwrap(), [0.0, 2.0 * PI]);
@@ -358,5 +359,170 @@ fn placed_endpoints_are_closed_form_and_name_the_body_transform() {
     for (_, row) in cuboid_rows(&Err(unresolved)) {
         let start = row.start().unavailable().expect("an unavailable start");
         assert_eq!(start.reason(), UnavailableReason::PlacementNonSimilarity);
+    }
+}
+
+#[test]
+fn curve_cache_fit_tolerance_admits_edge_range_inversion() {
+    use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::{CurveGeometry, ProceduralCurve};
+    use cadmpeg_ir::ids::ProceduralCurveId;
+
+    let mut builder = Builder::new();
+    let start = builder.vertex([0.0, 0.025, 0.0]);
+    let end = builder.vertex([1.0, 0.025, 0.0]);
+    let line = builder.line(&start, &end);
+    let mut ir = builder.finish(BodyKind::Wire);
+    let curve_id = ir
+        .geometry
+        .edges
+        .iter()
+        .find(|edge| edge.id == line)
+        .and_then(|edge| edge.carrier.curve().cloned())
+        .unwrap();
+    let proc_id = ProceduralCurveId::mint("test:model:procedural_curve#p0").unwrap();
+    let cache = NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+        None,
+        false,
+    )
+    .unwrap();
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        proc_id.clone(),
+        ProceduralCurveDefinition::Exact {
+            cache: Some(LegacyCache::try_new(0.05).unwrap()),
+        },
+    ));
+    let curve = ir
+        .geometry
+        .curves
+        .iter_mut()
+        .find(|curve| curve.id == curve_id)
+        .unwrap();
+    curve.geometry = CurveGeometry::Procedural {
+        construction: proc_id,
+        cache: Some(SolvedCurveGeometry::Nurbs(cache)),
+    };
+    let edge = ir
+        .geometry
+        .edges
+        .iter_mut()
+        .find(|edge| edge.id == line)
+        .unwrap();
+    edge.carrier = cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id));
+    let [(interval, _)] = edges(&ir).try_into().ok().unwrap();
+    let [t0, t1] = interval.expect("cache_fit_tolerance 0.05 admits 0.025 offset");
+    assert!(t0.abs() < 1.0e-9, "{t0}");
+    assert!((t1 - 1.0).abs() < 1.0e-9, "{t1}");
+}
+
+/// Two coincident planes, and a parameterized tolerant intersection along +X
+/// on them that stores `cache` as its solved curve.
+fn charted_intersection_with_a_cache(
+    cache: SolvedCurveGeometry,
+) -> (cadmpeg_ir::CadIr, cadmpeg_ir::geometry::Curve) {
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::intersection_curves::{
+        TolerantIntersectionConstruction, TolerantIntersectionParameterization,
+    };
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, Surface};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, SurfaceId};
+    use cadmpeg_ir::math::Point2;
+
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let supports = ["first", "second"].map(|name| {
+        let id = SurfaceId::mint(format!("test:model:surface#{name}")).unwrap();
+        let plane = PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap();
+        ir.geometry.surfaces.push(Surface::new(
+            id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+        ));
+        id
+    });
+    let curve = CurveId::mint("test:model:curve#charted").unwrap();
+    ir.geometry
+        .curves
+        .push(Curve::new(curve.clone(), CurveGeometry::Solved(cache)));
+    let ends = [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)];
+    let along = PcurveGeometry::Line(
+        LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
+    );
+    let definition = ProceduralCurveDefinition::TolerantIntersection {
+        construction: TolerantIntersectionConstruction::try_new(supports, ends, 1.0e-6).unwrap(),
+        parameterization: Some(
+            TolerantIntersectionParameterization::try_new([along.clone(), along], [0.0, 1.0])
+                .unwrap(),
+        ),
+        cache: None,
+    };
+    let id = ProceduralCurveId::mint("test:model:procedural#charted").unwrap();
+    ir.geometry
+        .add_procedural_curve(&curve, ProceduralCurve::new(id, definition))
+        .unwrap();
+    let record = ir.geometry.curves[0].clone();
+    assert!(record.geometry.solved_cache().is_some());
+    (ir, record)
+}
+
+#[test]
+fn a_parameterized_tolerant_intersection_is_read_on_its_supports_before_its_cache() {
+    let above = cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+        Point3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    );
+    let (ir, curve) = charted_intersection_with_a_cache(SolvedCurveGeometry::Line(above.unwrap()));
+    let ctx = service_context();
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let pass = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).unwrap());
+    let slice = pass.edge_slice();
+    let eval = Eval {
+        ctx: &ctx,
+        index: &index,
+        work: &slice,
+    };
+    let chart = CurveChart::new(&index, &curve, Placement::identity()).unwrap();
+    assert_eq!(chart.point(&eval, 0.5).unwrap(), Point3::new(0.5, 0.0, 0.0));
+}
+
+#[test]
+fn a_cache_that_is_not_read_states_no_domain_breaks_or_period() {
+    let nurbs = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+        1,
+        vec![2.0, 2.0, 3.0, 3.0],
+        vec![Point3::new(0.0, 0.0, 1.0), Point3::new(1.0, 0.0, 1.0)],
+        None,
+        false,
+    )
+    .unwrap();
+    let circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+        Point3::new(0.0, 0.0, 1.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    )
+    .unwrap();
+    for cache in [
+        SolvedCurveGeometry::Nurbs(nurbs),
+        SolvedCurveGeometry::Circle(circle),
+    ] {
+        let (ir, curve) = charted_intersection_with_a_cache(cache);
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let chart = CurveChart::new(&index, &curve, Placement::identity()).unwrap();
+        assert_eq!(chart.domain(), None);
+        assert_eq!(chart.breaks(), Vec::<f64>::new());
+        assert_eq!(chart.period(), None);
+        assert_eq!(chart.cubic_box_magnitude(), None);
     }
 }

@@ -38,7 +38,12 @@ pub(super) fn parse(text: &str) -> Parsed {
         return Parsed::Malformed;
     };
     let (expression, comment) = match comment_start(rest) {
-        Some(at) => (&rest[..at], Some(rest[at + 1..].trim())),
+        Some(at) => {
+            let Some((expr, rest_after)) = rest.split_at_checked(at) else {
+                return Parsed::Malformed;
+            };
+            (expr, rest_after.strip_prefix('\'').map(str::trim))
+        }
         None => (rest, None),
     };
     let expression = expression.trim();

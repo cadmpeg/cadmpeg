@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete operation-state tagged integer tokens.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -46,10 +47,10 @@ impl StateTaggedValue {
     pub(crate) fn value(self) -> u32 {
         match self.0 {
             TokenBytes::Short([marker, a, b]) => {
-                (u32::from(marker - 0xa0) << 16) | (u32::from(a) << 8) | u32::from(b)
+                (u32::from(marker & 0x1f) << 16) | (u32::from(a) << 8) | u32::from(b)
             }
             TokenBytes::Medium([marker, a, b, c]) => {
-                (u32::from(marker - 0xc0) << 24)
+                (u32::from(marker & 0x1f) << 24)
                     | (u32::from(a) << 16)
                     | (u32::from(b) << 8)
                     | u32::from(c)
@@ -80,14 +81,13 @@ impl<'de> Deserialize<'de> for StateTaggedValue {
             raw_value: NativeBytes<Vec<u8>>,
         }
         let wire = Wire::deserialize(deserializer)?;
-        let value = Self::read_at(&wire.raw_value, 0)
-            .filter(|value| value.raw().len() == wire.raw_value.len())
-            .ok_or_else(|| serde::de::Error::custom("raw_value: invalid tagged integer token"))?;
-        if value.marker() != wire.value_marker {
-            return Err(serde::de::Error::custom(
-                "value_marker: disagrees with raw_value",
-            ));
-        }
+        let value = super::check_wire(
+            Self::read_at(&wire.raw_value, 0).filter(|v| v.raw().len() == wire.raw_value.len()),
+            |v| v.marker() == wire.value_marker,
+            "raw_value: invalid tagged integer token",
+            "value_marker: disagrees with raw_value",
+        )
+        .map_err(serde::de::Error::custom)?;
         if value.value() != wire.value {
             return Err(serde::de::Error::custom("value: disagrees with raw_value"));
         }

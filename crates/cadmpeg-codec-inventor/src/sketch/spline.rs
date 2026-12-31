@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stored planar spline arrays and exact polynomial curve forms.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::eval::decode::pcurve_uv;
-use cadmpeg_ir::eval::{finite_or_refusal, nurbs_pcurve_parameter_domain};
+use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -24,9 +27,9 @@ use crate::pmdc::{
 };
 use crate::reader::Cursor;
 
-const OPEN_ARRAY_TOLERANCE: f64 = 1.0e-9;
+const OPEN_ARRAY_TOLERANCE: f64 = crate::units::EPS_EXACT;
 const OPEN_POLE_TOLERANCE: f64 = 1.0e-12;
-pub(super) const EPS_SPLINE_END_ON_POLE_CM: f64 = 1.0e-6;
+pub(super) const EPS_SPLINE_END_ON_POLE_CM: f64 = crate::units::EPS_POINT_CM;
 /// The first word of a type-2 list, read as one little-endian u32.
 const LIST_MARKER_WORD: u32 = 0x3000_0002;
 
@@ -187,7 +190,7 @@ impl SplineRecord {
         {
             return None;
         }
-        curve.clamped_curve(false)
+        curve.domain_curve().ok()
     }
 
     pub(super) fn closed_curve(&self) -> Option<PcurveNurbs> {
@@ -217,7 +220,7 @@ impl SplineRecord {
         {
             return None;
         }
-        curve.clamped_curve(true)
+        curve.domain_curve().ok()
     }
 
     pub(crate) fn ordered_end_references(&self) -> Vec<PmDcReference> {
@@ -256,9 +259,10 @@ impl SplineRecord {
         {
             return Err(CurveRefusal::EndpointJoin);
         }
-        let first = usize::try_from(order[0]).map_err(|_| CurveRefusal::EndpointJoin)?;
-        let last =
-            usize::try_from(order[order.len() - 1]).map_err(|_| CurveRefusal::EndpointJoin)?;
+        let first = usize::try_from(*order.first().ok_or(CurveRefusal::EndpointJoin)?)
+            .map_err(|_| CurveRefusal::EndpointJoin)?;
+        let last = usize::try_from(*order.last().ok_or(CurveRefusal::EndpointJoin)?)
+            .map_err(|_| CurveRefusal::EndpointJoin)?;
         if references[first] == references[last] && !curve.periodic() {
             return Err(CurveRefusal::EndpointJoin);
         }
@@ -290,13 +294,12 @@ pub(super) fn verify_endpoint_points(
         return Err(CurveRefusal::EndpointJoin);
     }
     for (reference, pole) in ends.into_iter().zip(poles) {
-        let ordinal = reference
-            .record_ordinal()
-            .ok_or(CurveRefusal::EndpointJoin)?;
-        let endpoint = entities
-            .get(&(entity.identity.segment_token.as_str(), ordinal))
-            .and_then(Option::as_ref)
-            .ok_or(CurveRefusal::EndpointJoin)?;
+        let (endpoint, position) = super::point_record(
+            entity.identity.segment_token.as_str(),
+            reference.index(),
+            entities,
+        )
+        .ok_or(CurveRefusal::EndpointJoin)?;
         if endpoint.identity.type_id
             != crate::record_identity::RecordTypeId::from_bytes(super::POINT_TYPE)
             || endpoint.sketch.index() != entity.sketch.index()
@@ -304,9 +307,6 @@ pub(super) fn verify_endpoint_points(
         {
             return Err(CurveRefusal::EndpointJoin);
         }
-        let PmDcSketchEntityKind::Point { position, .. } = &endpoint.kind else {
-            return Err(CurveRefusal::EndpointJoin);
-        };
         if !position
             .iter()
             .zip(pole.iter())
@@ -326,13 +326,6 @@ impl SplineCurve {
         }
         self.polynomial(self.poles.first() == self.poles.last())
             .ok_or(CurveRefusal::Controls)
-    }
-
-    fn clamped_curve(&self, periodic: bool) -> Option<PcurveNurbs> {
-        if self.clamped_domain()? != self.interval {
-            return None;
-        }
-        self.polynomial(periodic)
     }
 
     fn polynomial(&self, periodic: bool) -> Option<PcurveNurbs> {
@@ -397,31 +390,13 @@ fn checked_curve(
         }
         let curve = data.open_curve().ok_or(CurveRefusal::Controls)?;
         let poles = [
-            data.primary.poles.first().ok_or(CurveRefusal::Controls)?,
-            data.primary.poles.last().ok_or(CurveRefusal::Controls)?,
+            *data.primary.poles.first().ok_or(CurveRefusal::Controls)?,
+            *data.primary.poles.last().ok_or(CurveRefusal::Controls)?,
         ];
-        for (reference, pole) in data.points.references().iter().zip(poles) {
-            let ordinal = reference
-                .record_ordinal()
-                .ok_or(CurveRefusal::EndpointJoin)?;
-            let endpoint = entities
-                .get(&(entity.identity.segment_token.as_str(), ordinal))
-                .and_then(Option::as_ref)
-                .ok_or(CurveRefusal::EndpointJoin)?;
-            if endpoint.identity.type_id
-                != crate::record_identity::RecordTypeId::from_bytes(super::POINT_TYPE)
-                || endpoint.sketch.index() != entity.sketch.index()
-                || endpoint.save_version_major != entity.save_version_major
-            {
-                return Err(CurveRefusal::EndpointJoin);
-            }
-            let PmDcSketchEntityKind::Point { position, .. } = &endpoint.kind else {
-                return Err(CurveRefusal::EndpointJoin);
-            };
-            if position != pole {
-                return Err(CurveRefusal::EndpointPosition);
-            }
-        }
+        let [start, end] = data.points.references() else {
+            return Err(CurveRefusal::EndpointJoin);
+        };
+        verify_endpoint_points(entity, [*start, *end], poles, false, 0.0, entities)?;
         return Ok(curve);
     }
     data.stored_curve(entity, entities)
@@ -443,7 +418,7 @@ pub(super) fn native_reason(
         .map(CurveRefusal::message)
 }
 
-pub(super) const EPS_SPLINE_POINT_ON_CURVE_MM: f64 = 1.0e-5;
+pub(super) const EPS_SPLINE_POINT_ON_CURVE_MM: f64 = crate::units::EPS_POINT_MM;
 
 pub(super) fn point_matches_polynomial_at(
     ctx: &DecodeContext<'_>,

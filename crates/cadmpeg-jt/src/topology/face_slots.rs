@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Ordered vertex slot table for one dual face during topology reconstruction.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -21,8 +22,9 @@ impl FaceSlots {
     pub(super) fn fill(&mut self, slot: usize, value: usize) -> Option<()> {
         match self.vertices.get_mut(slot)? {
             target @ None => {
+                let next_empty = self.empty.checked_sub(1)?;
                 *target = Some(value);
-                self.empty -= 1;
+                self.empty = next_empty;
             }
             Some(existing) if *existing == value => {}
             Some(_) => return None,

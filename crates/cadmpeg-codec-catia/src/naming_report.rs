@@ -2,6 +2,8 @@
 //! The naming report of a geometric container (`catia.md` §7.7): the result of
 //! each feature, and the member that names each face, edge, and vertex.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -31,6 +33,67 @@ pub(crate) struct ReportResult {
     pub(crate) sources: Vec<u32>,
     /// The names of the kernel body groups of the result (§7.7).
     pub(crate) tags: Vec<u32>,
+}
+
+pub(crate) enum WalkEvent<T> {
+    Open {
+        value: T,
+        parent: Option<usize>,
+        index: usize,
+    },
+    Close {
+        index: usize,
+    },
+}
+
+/// Depth-first walk of a location tree with node and depth limits.
+/// Updates `room` for each opened node and queued child even when the walk aborts.
+pub(crate) fn walk_location<T, C>(
+    root: u32,
+    room: &mut usize,
+    max_depth: usize,
+    mut read: impl FnMut(u32) -> Option<(T, C)>,
+    mut visit: impl FnMut(WalkEvent<T>) -> Option<()>,
+) -> Option<()>
+where
+    C: IntoIterator<Item = Option<u32>>,
+    C::IntoIter: DoubleEndedIterator + ExactSizeIterator,
+{
+    enum Step {
+        Open(u32, Option<usize>),
+        Close(usize),
+    }
+    *room = room.checked_sub(1)?;
+    let mut count = 0usize;
+    let mut depth = 0usize;
+    let mut steps = vec![Step::Open(root, None)];
+    while let Some(step) = steps.pop() {
+        match step {
+            Step::Open(id, parent) => {
+                let (value, children) = read(id)?;
+                let children = children.into_iter();
+                *room = room.checked_sub(children.len())?;
+                depth = depth.checked_add(1)?;
+                (depth <= max_depth).then_some(())?;
+                let index = count;
+                count = count.checked_add(1)?;
+                visit(WalkEvent::Open {
+                    value,
+                    parent,
+                    index,
+                })?;
+                steps.push(Step::Close(index));
+                for child in children.rev() {
+                    steps.push(Step::Open(child?, Some(index)));
+                }
+            }
+            Step::Close(index) => {
+                depth = depth.checked_sub(1)?;
+                visit(WalkEvent::Close { index })?;
+            }
+        }
+    }
+    Some(())
 }
 
 #[derive(Debug, PartialEq)]
@@ -91,7 +154,11 @@ pub(crate) fn read(data: &[u8], segments: &[FinjplSegment]) -> NamingReports {
         };
         match report(View::over_retained(stored)) {
             Some(report) => reports.read.push(report),
-            None if opens(View::over_retained(stored)) => reports.unread += 1,
+            None if opens(View::over_retained(stored)) => {
+                if let Some(next) = reports.unread.checked_add(1) {
+                    reports.unread = next;
+                }
+            }
             None => {}
         }
     }

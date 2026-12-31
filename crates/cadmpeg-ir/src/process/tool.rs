@@ -13,7 +13,6 @@ use cadmpeg_core::text::{guid_bytes, guid_text, NonBlankString};
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
-use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::setup::JobKind;
@@ -227,10 +226,11 @@ impl Serialize for Uuid {
 
 impl<'de> Deserialize<'de> for Uuid {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = String::deserialize(deserializer)?;
-        Self::parse(&text).ok_or_else(|| {
-            D::Error::custom("a Uuid is xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx in lower case")
-        })
+        cadmpeg_core::absent_key::deserialize_validated::<_, String, _>(
+            deserializer,
+            |text| Self::parse(&text),
+            "a Uuid is xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx in lower case",
+        )
     }
 }
 

@@ -78,7 +78,8 @@ current levels require those matrices and representative fixtures.
   `h`. Triangle groups keep trim-record order.
   Edge-table handle sequences are feature edges. The run keys its faces to one
   transferred body when exactly one standard face-ordinal group has the run's
-  face count. A point-run solid emits the same tessellation from its
+  face count. A point-run spine whose solid did not transfer stays unbound.
+  A point-run solid emits the same tessellation from its
   width-1 trim chain. That run keys trim record `i` to face `i` when every
   nonempty record lies on the carrier of its face. Otherwise it keys a trim
   face to the unique transferred plane that holds every triangle vertex
@@ -90,6 +91,10 @@ current levels require those matrices and representative fixtures.
   attribute prefix with either coordinate mode is the same header. A face
   with a handle outside the
   admitted rows is omitted and reported as `geometry.display-mesh-face-unmapped`.
+  A face run whose edge walk closes, but whose trim chain or vertex table
+  does not, is omitted the same way and the count is the run's face count.
+  Edge rows whose width is not the width of a trim chain that does close are
+  not that loss.
   Several complete tables that store different points pair to a face run
   by vertex-table containment, then by the nearest preceding table.
   Table starts and the vertex-table position are offsets in the
@@ -819,9 +824,18 @@ current levels require those matrices and representative fixtures.
   to its complete consolidated binary64 frame when quantization selects exactly
   one same-family record. One exact carrier may refine repeated face carriers;
   missing and multiply matching records leave the standard carrier unchanged.
-  A layout-`0x62` cylinder retains the exact redundant origin of its partial
-  circumferential interval and rejects a tail that disagrees with the interval
-  midpoint and radius.
+  The comparison takes both signs of zero as one value and rebuilds the third
+  axis component as the standard record does.
+- An edge whose edge block resolves on one carrier only, and whose faces take no
+  pcurve from the block, still takes its curve from its consolidated pcurves.
+- An edge that takes its curve from a consolidated pcurve on a plane, cylinder,
+  cone, sphere, or torus record keeps that pcurve on each face that has the frame of
+  the record. A face with another frame gets no pcurve from the record.
+  When the edge names no face for its pcurves, the one face with that frame
+  takes the pcurve.
+- A cylinder takes its frame from the zero mask of its two radial directions.
+  A cylinder whose range origin disagrees with the midpoint of its
+  circumferential interval and its radius is rejected.
   Object-stream planes retain both active chart intervals and require their
   complete unit frame and fixed chart scalars. Object-stream cylinders retain
   independent geometric radius and angular gauge, active circumferential and

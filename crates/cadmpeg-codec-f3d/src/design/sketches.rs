@@ -3,6 +3,7 @@
 //!
 //! A planar sketch holds its curves in sketch millimetres and a spatial sketch
 //! in model millimetres.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::ParameterId;
@@ -15,13 +16,13 @@ use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
 use cadmpeg_ir::design::stated_relation::{SketchLocus, StoredOperand};
 use cadmpeg_ir::geometry::analytic::OrderedMajorRadius;
 use cadmpeg_ir::geometry::nurbs::{BsplineSurface, NurbsCurve};
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroAngle, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
@@ -49,11 +50,29 @@ impl SketchFrame {
             normal: FiniteVector3::new(normal)?,
             u_axis: FiniteVector3::new(u_axis)?,
         };
-        let [normal, u_axis] = [frame.normal.unit_nonzero()?, frame.u_axis.unit_nonzero()?];
-        (normal.dot(u_axis).abs() <= EPS_FRAME_ORTHOGONALITY).then_some(frame)
+        let unit = frame.unit()?;
+        (unit.normal.get().dot(unit.u_axis.get()).abs() <= EPS_FRAME_ORTHOGONALITY).then_some(frame)
     }
 
-    fn v_axis(&self) -> Vector3 {
+    /// This frame after the rigid motion `by`.
+    pub(crate) fn moved(&self, by: Transform) -> Option<Self> {
+        Self::new(
+            by.apply_point(self.origin.get())?.get(),
+            by.apply_vector(self.normal.get())?.get(),
+            by.apply_vector(self.u_axis.get())?.get(),
+        )
+    }
+
+    pub(crate) fn unit(&self) -> Option<Self> {
+        let [normal, u_axis] = [self.normal.unit_nonzero()?, self.u_axis.unit_nonzero()?];
+        Some(Self {
+            origin: self.origin,
+            normal: FiniteVector3::new(normal)?,
+            u_axis: FiniteVector3::new(u_axis)?,
+        })
+    }
+
+    pub(crate) fn v_axis(&self) -> Vector3 {
         self.normal.cross(self.u_axis.get())
     }
 
@@ -250,6 +269,8 @@ impl<'a> From<&'a SketchEntity> for ArrangedEntity<'a> {
             id: &entity.id,
             sketch: &entity.sketch,
             construction: entity.construction,
+            point: false,
+            non_curve: false,
             curve: entity.geometry.curve().map(neutral_curve),
         }
     }
@@ -629,6 +650,27 @@ pub(crate) enum SketchConstraintDefinition {
     },
 }
 
+/// The sides of the control polygon of a spline group with the two poles that
+/// each joins: the NURBS, which has `count` poles, is the last member, and
+/// member `i` joins the poles `i` and `i + 1`. `None` where the members do not
+/// count the poles.
+pub(crate) fn polygon_sides<'m, M, P: Copy + 'm>(
+    members: &'m [M],
+    count: usize,
+    mut poles: impl Iterator<Item = P> + 'm,
+) -> Option<impl Iterator<Item = (&'m M, [P; 2])> + 'm> {
+    if members.len() != count {
+        return None;
+    }
+    let (_, sides) = members.split_last()?;
+    let mut first = poles.next()?;
+    Some(sides.iter().zip(poles).map(move |(side, second)| {
+        let joined = [first, second];
+        first = second;
+        (side, joined)
+    }))
+}
+
 fn distinct<'a, T: Eq + std::hash::Hash + 'a>(
     entities: impl IntoIterator<Item = &'a T>,
     least: usize,
@@ -677,24 +719,31 @@ impl SketchConstraintDefinition {
             Self::Native {
                 entities, operands, ..
             } => !entities.is_empty() || !operands.is_empty(),
-            Self::Midpoint { .. }
-            | Self::Concentric { .. }
-            | Self::Coradial { .. }
-            | Self::Collinear { .. }
-            | Self::Symmetric { .. }
-            | Self::Horizontal { .. }
+            Self::Midpoint { point, entity } => point.entity() != entity,
+            Self::Symmetric {
+                first,
+                second,
+                axis,
+            } => first != second && first.entity() != axis && second.entity() != axis,
+            Self::LinearDiameter {
+                entities: [first, second],
+                ..
+            }
+            | Self::Concentric { first, second }
+            | Self::Coradial { first, second }
+            | Self::Collinear { first, second }
+            | Self::Parallel { first, second }
+            | Self::Perpendicular { first, second }
+            | Self::Tangent { first, second }
+            | Self::Curvature { first, second }
+            | Self::Equal { first, second }
+            | Self::Angle { first, second, .. } => first != second,
+            Self::Horizontal { .. }
             | Self::Vertical { .. }
             | Self::Fixed { .. }
-            | Self::Parallel { .. }
-            | Self::Perpendicular { .. }
-            | Self::Tangent { .. }
-            | Self::Curvature { .. }
-            | Self::Equal { .. }
-            | Self::LinearDiameter { .. }
             | Self::DistanceLoci { .. }
             | Self::HorizontalDistance { .. }
             | Self::VerticalDistance { .. }
-            | Self::Angle { .. }
             | Self::AngleToAxis { .. }
             | Self::Radius { .. }
             | Self::Diameter { .. }
@@ -803,6 +852,44 @@ fn ascending(across: Vector3, [start, end]: [Angle; 2]) -> Option<(Vector3, [Ang
 }
 
 impl SpatialSketchGeometry {
+    pub(in crate::design) fn conic_point(&self, at: f64) -> Option<Point3> {
+        match self {
+            Self::Arc {
+                center,
+                normal,
+                reference_direction,
+                radius,
+                ..
+            } => {
+                let reference_direction = reference_direction.as_raw();
+                let transverse = normal.as_raw().cross(*reference_direction);
+                let first = reference_direction.scale(at.cos());
+                let second = transverse.scale(at.sin());
+                Some(center.translated(
+                    Vector3::new(first.x + second.x, first.y + second.y, first.z + second.z),
+                    radius.get(),
+                ))
+            }
+            Self::Ellipse {
+                center,
+                normal,
+                reference_direction,
+                radii,
+                ..
+            } => {
+                let major = *reference_direction.as_raw();
+                let minor = normal.as_raw().cross(major);
+                let first = major.scale(radii.major().get() * at.cos());
+                let second = minor.scale(radii.minor().get() * at.sin());
+                Some(center.translated(
+                    Vector3::new(first.x + second.x, first.y + second.y, first.z + second.z),
+                    1.0,
+                ))
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn straight(&self) -> Option<Straight> {
         match self.point_or_line()? {
             Shape::Line(line) => Some(line),
@@ -1143,8 +1230,8 @@ mod tests {
     use super::{SketchFrame, SketchGeometry};
     use cadmpeg_ir::design::ops::sketch::PlanarCurve;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::scalar::FinitePoint2;
     use cadmpeg_ir::scalar::{Angle, PositiveLength};
-    use cadmpeg_ir::units::FinitePoint2;
     use std::f64::consts::PI;
 
     #[test]
@@ -1175,5 +1262,18 @@ mod tests {
         assert_eq!(placed, Point3::new(-4.0, 6.0, 3.0));
         let above = placed.translated(Vector3::new(0.0, 0.0, 1.0), 7.0);
         assert_eq!(frame.project(above), Point2::new(4.0, 5.0));
+    }
+
+    #[test]
+    fn planar_pair_relation_rejects_duplicate_entity() {
+        let entity = cadmpeg_ir::design::ids::SketchEntityId::mint("f3d:test:entity#1").unwrap();
+        let parameter = cadmpeg_ir::design::ids::ParameterId::mint("f3d:test:param#1").unwrap();
+        let angle = super::SketchConstraintDefinition::Angle {
+            first: entity.clone(),
+            second: entity,
+            sweep: None,
+            parameter,
+        };
+        assert!(angle.consistent().is_none());
     }
 }

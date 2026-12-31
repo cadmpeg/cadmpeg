@@ -7,6 +7,8 @@
 //! body of the feature. Every other shape keeps its place, its name, and its
 //! family, and its kernel record stays retained.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_asm::brep::identity_rewrite::Qualifier;
@@ -14,6 +16,8 @@ use cadmpeg_asm::brep::transfer::transfer_typed;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::codec_id;
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue};
 use cadmpeg_ir::design::container::{Container, OrderedKind};
@@ -36,18 +40,17 @@ use cadmpeg_ir::design::ops::swept::{
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, LoopNesting, NativeOption, NativeOptions, ProfileRef, SolidOutput,
 };
-use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position, StateRef};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, IdentityKey, ProductDefinitionId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 
 use crate::container::BREP_DATA;
 use crate::feature_objects::{FeatureObject, RecordKey, Shape, SpecialSweep};
@@ -182,18 +185,18 @@ pub(crate) fn project(
                 };
                 verified.push(entry);
             }
-            let swept: HashMap<u32, (usize, usize)> = part
+            let linkable: HashMap<u32, (usize, usize)> = part
                 .shapes
                 .iter()
                 .zip(&verified)
                 .enumerate()
-                .filter(|(_, (shape, _))| self::swept(shape).is_some())
+                .filter(|(_, (shape, _))| can_link(shape))
                 .filter_map(|(at, (shape, verified))| {
                     Some((shape.id, (at, *verified.as_ref()?.records.first()?)))
                 })
                 .collect();
             for (at, shape) in part.shapes.iter().enumerate() {
-                let source = shape.source.and_then(|source| swept.get(&source));
+                let source = shape.source.and_then(|source| linkable.get(&source));
                 if let Some(&(source, record)) = source {
                     verified[at] = verify(ctx, part, [at, source], (record, records), &result)?;
                 }
@@ -265,6 +268,10 @@ fn confirm_whole_part(
         *first = None;
     }
     Ok(())
+}
+
+fn can_link(shape: &FeatureObject) -> bool {
+    swept(shape).is_some() || matches!(shape.shape, Shape::Loft { removes: Some(_) })
 }
 
 fn swept(shape: &FeatureObject) -> Option<&Swept> {
@@ -453,7 +460,7 @@ fn tool(
         FeatureKernel::AcisText => {
             let decoded =
                 acis::decode_text(ctx, record.bytes, &stream).map_err(|failure| failure.error)?;
-            decoded.unread.is_none().then_some(decoded.brep)
+            (decoded.unread.is_none() && decoded.extensions.is_none()).then_some(decoded.brep)
         }
     };
     let Some(brep) = brep.filter(|brep| brep.withheld.is_empty()) else {
@@ -504,10 +511,11 @@ fn state(
     if part.shapes.is_empty() {
         return Ok(());
     }
-    ctx.charge_entities(
-        u64_from_index(2 * part.shapes.len() + 1),
-        "IronCAD part features",
-    )?;
+    let feature_entities = u64_from_index(part.shapes.len())
+        .checked_mul(2)
+        .and_then(|n| n.checked_add(1))
+        .ok_or_else(|| CodecError::Malformed("IronCAD feature entity count overflows".into()))?;
+    ctx.charge_entities(feature_entities, "IronCAD part features")?;
     let whole = part.shapes.len() == 1;
     let mut members = Vec::new();
     for (at, (shape, verified)) in part.shapes.iter().zip(verified).enumerate() {
@@ -550,7 +558,7 @@ fn state(
                         native_options: NativeOptions::new(),
                         source_settings: NativeOptions::new(),
                     },
-                    None => native_operation(&shape.shape)?,
+                    None => native_operation(&part.shapes[verified.source].shape)?,
                 };
                 let first_record = &records[verified.records[0]];
                 let repeats = verified.source != at;
@@ -734,6 +742,7 @@ fn native_operation(shape: &Shape) -> Result<FeatureOperation, CodecError> {
                 None => FeatureOperation::Native {
                     kind: name("edge_treatment")?,
                     marker: None,
+                    geometry: None,
                     native_options,
                     source_settings: NativeOptions::new(),
                 },

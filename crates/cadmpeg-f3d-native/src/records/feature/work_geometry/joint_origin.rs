@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
@@ -31,8 +33,9 @@ pub struct DesignJointOriginCarrierEvidence {
 
 impl DesignJointOriginCarrierEvidence {
     pub fn stores_identity_marker(&self) -> bool {
+        const MARKER_OFFSET: usize = identity::IDENTITY_MARKER - short::ZERO_PREFIX;
         self.prefix
-            .get(identity::IDENTITY_MARKER - short::ZERO_PREFIX)
+            .get(MARKER_OFFSET)
             .is_some_and(|marker| *marker == 1)
     }
 }
@@ -42,6 +45,7 @@ pub struct DirectJointOriginCarrier {
     pub start: u64,
     pub length: usize,
     pub matrix: usize,
+    prefix_end: usize,
     pub scope_backlink: usize,
     pub construction_reference: usize,
     pub reference_suffix: &'static [u8],
@@ -98,6 +102,7 @@ impl DirectJointOriginCarrier {
             start,
             length: short::LEN,
             matrix: short::MATRIX,
+            prefix_end: short::MATRIX,
             scope_backlink: short::SCOPE_BACKLINK,
             construction_reference: short::CONSTRUCTION_REFERENCE,
             reference_suffix: &short::ZERO_AFTER_REFERENCE_VALUE,
@@ -112,6 +117,7 @@ impl DirectJointOriginCarrier {
         let long = Self {
             length: long::LEN,
             matrix: long::MATRIX,
+            prefix_end: long::MATRIX,
             scope_backlink: long::SCOPE_BACKLINK,
             ..short
         };
@@ -120,6 +126,7 @@ impl DirectJointOriginCarrier {
             start,
             length: extended::LEN,
             matrix: extended::MATRIX,
+            prefix_end: extended::MATRIX,
             scope_backlink: extended::SCOPE_BACKLINK,
             construction_reference: extended::CONSTRUCTION_REFERENCE,
             reference_suffix: &extended::REFERENCE_SUFFIX_VALUE,
@@ -137,10 +144,10 @@ impl DirectJointOriginCarrier {
     fn counted(scope: &DesignParameterScope, length: usize) -> Option<Self> {
         let (record_index, start) = Self::location(scope)?;
         let extra = length.checked_sub(counted::LEN)?;
-        if extra % INPUT_REFERENCE_LEN != 0 {
+        if !extra.is_multiple_of(INPUT_REFERENCE_LEN) {
             return None;
         }
-        let inputs = u32::try_from(extra / INPUT_REFERENCE_LEN + 1).ok()?;
+        let inputs = u32::try_from(extra.checked_div(INPUT_REFERENCE_LEN)?.checked_add(1)?).ok()?;
         if !INPUT_COUNTS.contains(&inputs) {
             return None;
         }
@@ -149,6 +156,7 @@ impl DirectJointOriginCarrier {
             start,
             length,
             matrix: counted::MATRIX,
+            prefix_end: counted::MATRIX,
             scope_backlink: length.checked_sub(INPUT_REFERENCE_LEN)?,
             construction_reference: counted::CONSTRUCTION_REFERENCE,
             reference_suffix: &counted::REFERENCE_SUFFIX_VALUE,
@@ -162,50 +170,69 @@ impl DirectJointOriginCarrier {
         })
     }
 
-    fn identity(scope: &DesignParameterScope, length: usize) -> Option<Self> {
-        let omitted = counted::INPUT_COUNT - identity::INPUT_COUNT;
-        let carrier = Self::counted(scope, length.checked_add(omitted)?)?;
+    fn shifted_counted(
+        scope: &DesignParameterScope,
+        length: usize,
+        counted_length: usize,
+        input_count: usize,
+    ) -> Option<Self> {
+        let carrier = Self::counted(scope, counted_length)?;
         let extra = carrier.length.checked_sub(counted::LEN)?;
         Some(Self {
             length,
-            matrix: identity::IDENTITY_MARKER,
             scope_backlink: length.checked_sub(INPUT_REFERENCE_LEN)?,
-            is_identity: true,
-            inputs: u32::try_from(extra / INPUT_REFERENCE_LEN + 1).ok(),
-            input_count: identity::INPUT_COUNT,
+            inputs: u32::try_from(extra.checked_div(INPUT_REFERENCE_LEN)?.checked_add(1)?).ok(),
+            input_count,
             ..carrier
+        })
+    }
+
+    fn identity(scope: &DesignParameterScope, length: usize) -> Option<Self> {
+        const OMITTED: usize = counted::INPUT_COUNT - identity::INPUT_COUNT;
+        const IDENTITY_PREFIX_END: usize = identity::IDENTITY_MARKER + 1;
+        Some(Self {
+            matrix: identity::IDENTITY_MARKER,
+            prefix_end: IDENTITY_PREFIX_END,
+            is_identity: true,
+            ..Self::shifted_counted(
+                scope,
+                length,
+                length.checked_add(OMITTED)?,
+                identity::INPUT_COUNT,
+            )?
         })
     }
 
     pub fn prefix_end(&self) -> usize {
-        self.matrix + usize::from(self.is_identity)
+        self.prefix_end
     }
 
     fn coordinate_system(scope: &DesignParameterScope, length: usize) -> Option<Self> {
-        let shift = coordinate_system::INPUT_COUNT - counted::INPUT_COUNT;
-        let carrier = Self::counted(scope, length.checked_sub(shift)?)?;
-        let extra = carrier.length.checked_sub(counted::LEN)?;
+        const SHIFT: usize = coordinate_system::INPUT_COUNT - counted::INPUT_COUNT;
         Some(Self {
-            length,
-            scope_backlink: length.checked_sub(INPUT_REFERENCE_LEN)?,
             reference_suffix: &coordinate_system::REFERENCE_SUFFIX_VALUE,
             stores_flip: false,
-            inputs: u32::try_from(extra / INPUT_REFERENCE_LEN + 1).ok(),
-            input_count: coordinate_system::INPUT_COUNT,
             scope_type: COORDINATE_SYSTEM_TYPE,
-            ..carrier
+            ..Self::shifted_counted(
+                scope,
+                length,
+                length.checked_sub(SHIFT)?,
+                coordinate_system::INPUT_COUNT,
+            )?
         })
     }
 
     fn coordinate_system_identity(scope: &DesignParameterScope, length: usize) -> Option<Self> {
-        let omitted = counted::INPUT_COUNT - identity::INPUT_COUNT;
-        let carrier = Self::coordinate_system(scope, length.checked_add(omitted)?)?;
+        const OMITTED: usize = counted::INPUT_COUNT - identity::INPUT_COUNT;
+        const IDENTITY_PREFIX_END: usize = identity::IDENTITY_MARKER + 1;
+        let carrier = Self::coordinate_system(scope, length.checked_add(OMITTED)?)?;
         Some(Self {
             length,
             matrix: identity::IDENTITY_MARKER,
+            prefix_end: IDENTITY_PREFIX_END,
             scope_backlink: length.checked_sub(INPUT_REFERENCE_LEN)?,
             is_identity: true,
-            input_count: carrier.input_count - omitted,
+            input_count: carrier.input_count.checked_sub(OMITTED)?,
             ..carrier
         })
     }
@@ -278,9 +305,14 @@ impl DirectJointOriginCarrier {
         scope_backlink: &[u8; 11],
         scope_record_index: u32,
     ) -> Option<u32> {
-        let reference_offset = self.construction_reference - short::ZERO_PREFIX;
-        let suffix_offset = reference_offset + scope_backlink.len();
-        let marker = self.prefix_marker.map(|at| at - short::ZERO_PREFIX);
+        let reference_offset = self
+            .construction_reference
+            .checked_sub(short::ZERO_PREFIX)?;
+        let suffix_offset = reference_offset.checked_add(scope_backlink.len())?;
+        let marker = match self.prefix_marker {
+            Some(at) => Some(at.checked_sub(short::ZERO_PREFIX)?),
+            None => None,
+        };
         if prefix
             .get(..reference_offset)?
             .iter()
@@ -300,8 +332,9 @@ impl DirectJointOriginCarrier {
             && frame.reference.as_ref().is_some_and(|reference| {
                 reference.joint_origin_reference != 0
                     && self
-                        .start
-                        .checked_add(u64_from_index(self.construction_reference + 1))
+                        .construction_reference
+                        .checked_add(1)
+                        .and_then(|off| self.start.checked_add(u64_from_index(off)))
                         == Some(reference.joint_origin_reference_offset)
             })
     }

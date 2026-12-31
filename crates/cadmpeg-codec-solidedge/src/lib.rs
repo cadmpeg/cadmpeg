@@ -17,6 +17,7 @@ mod brep;
 mod carrier;
 mod chart;
 mod collection;
+mod combine;
 mod construction_features;
 mod container;
 mod coord_system;
@@ -27,6 +28,7 @@ mod display;
 mod draft_move;
 mod drawing;
 mod dressup;
+mod dynamic_attrs;
 mod embedded;
 mod extent_proofs;
 mod extents;
@@ -68,7 +70,8 @@ mod variables;
 
 use cadmpeg_core::decode::{utf16le, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
@@ -107,6 +110,18 @@ impl CodecBackend for SolidEdgeCodec {
 
 mod scale;
 
+/// The rows from `start` for `count` items of `stride` bytes, and the offset
+/// after them.
+pub(crate) fn rows_at(
+    bytes: &[u8],
+    start: usize,
+    count: usize,
+    stride: usize,
+) -> Option<(&[u8], usize)> {
+    let end = start.checked_add(count.checked_mul(stride)?)?;
+    Some((bytes.get(start..end)?, end))
+}
+
 /// The rows from `start` that the `u32` at `count_at` counts, each `stride`
 /// bytes long, and the offset after them.
 pub(crate) fn counted_rows(
@@ -116,8 +131,7 @@ pub(crate) fn counted_rows(
     stride: usize,
 ) -> Option<(&[u8], usize)> {
     let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
-    let end = start.checked_add(count.checked_mul(stride)?)?;
-    Some((bytes.get(start..end)?, end))
+    rows_at(bytes, start, count, stride)
 }
 
 /// The [`counted_rows`] that follow their count at `at`.
@@ -137,7 +151,19 @@ pub(crate) fn counted_words<C: FromIterator<u32>>(bytes: &[u8], at: usize) -> Op
 
 /// The UTF-16LE text at `at`, counted in code units, and the offset after it.
 pub(crate) fn counted_utf16(bytes: &[u8], at: usize) -> Option<(String, usize)> {
-    let (raw, end) = counted_span(bytes, at, 2)?;
+    let mut view = View::over_retained(bytes.get(at..)?);
+    let text = cadmpeg_core::decode::utf16le_counted(&mut view).ok()?;
+    Some((text, at.checked_add(view.position())?))
+}
+
+/// The UTF-16LE text from `start`, counted in bytes by the `u32` at `count_at`,
+/// and the offset after it.
+pub(crate) fn counted_utf16_bytes(
+    bytes: &[u8],
+    count_at: usize,
+    start: usize,
+) -> Option<(String, usize)> {
+    let (raw, end) = counted_rows(bytes, count_at, start, 1)?;
     Some((utf16le(raw)?, end))
 }
 

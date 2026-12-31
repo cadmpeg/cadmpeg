@@ -2,6 +2,8 @@
 //! SMBH body encoders and edge/vertex/point normalization for source-less
 //! generation.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_asm::brep::records::{EndpointSlot, EvaluatedToleranceSlot};
 use std::borrow::Cow;
 use std::collections::hash_map::Entry;
@@ -33,9 +35,10 @@ use super::{
     native_geometry::{
         native_analytic_surface, native_nurbs_curve, native_nurbs_surface, native_pcurve,
         native_procedural_curve, native_procedural_surface, native_ref_pcurve_companion,
-        native_smbh_header, Carriers, NativePcurveForm,
+        native_smbh_header, Carriers, NativePcurveForm, MAX_GENERATED_CONIC_SPANS,
     },
     ownership::{first_positions, partial_owner, source_less_wire_count, OwnerLinks},
+    pcurve_domains::{PcurveDomain, PcurveDomains},
     pcurve_supports::PcurveSupports,
     preconditions::validate_source_less_body_kinds,
     records::{native_tolerant_coedge_extension, tolerant_coedge_range},
@@ -76,6 +79,7 @@ struct PlannedPcurve<'a> {
     geometry: &'a PcurveGeometry,
     support: &'a SurfaceGeometry,
     form: NativePcurveForm<'a>,
+    domain: PcurveDomain,
 }
 
 #[derive(Debug)]
@@ -100,11 +104,18 @@ struct NativeRecordPlan<'a> {
 }
 
 impl<'a> NativeRecordPlan<'a> {
-    fn for_model(geometry: &'a cadmpeg_ir::document::Topology) -> Result<Self, CodecError> {
+    fn for_model(
+        geometry: &'a cadmpeg_ir::brep::Topology,
+        native: &F3dNative,
+    ) -> Result<Self, CodecError> {
         let body_start = 1;
         let region_start = native_record_index(body_start, geometry.bodies.len())?;
         let shell_start = native_record_index(region_start, geometry.regions.len())?;
-        let wire_count = geometry.shells.iter().map(source_less_wire_count).sum();
+        let wire_count = geometry.shells.iter().try_fold(0_usize, |total, shell| {
+            total
+                .checked_add(source_less_wire_count(shell)?)
+                .ok_or_else(|| CodecError::NotImplemented("wire count overflows usize".into()))
+        })?;
         let wire_start = native_record_index(shell_start, geometry.shells.len())?;
         let face_start = native_record_index(wire_start, wire_count)?;
         let loop_start = native_record_index(face_start, geometry.faces.len())?;
@@ -115,18 +126,21 @@ impl<'a> NativeRecordPlan<'a> {
         let mut ref_pcurve_count = 0usize;
         let mut pcurves = Vec::new();
         let supports = PcurveSupports::new(geometry);
-        let descending = descending_uses(geometry);
+        let domains = PcurveDomains::new(geometry, &supports, &native.tolerant_coedge_parameters)?;
         for pcurve in &geometry.pcurves {
-            let reversed = descending.get(&pcurve.id).copied();
-            let form = native_pcurve_form(pcurve, reversed, || {
+            let domain = domains.of(&pcurve.id)?;
+            let form = native_pcurve_form(pcurve, domain.descending(), || {
                 let companion_ref = native_record_index(ref_pcurve_start, ref_pcurve_count)?;
-                ref_pcurve_count += 1;
+                ref_pcurve_count = ref_pcurve_count.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::NotImplemented("reference pcurve count overflows usize".into())
+                })?;
                 Ok(companion_ref)
             })?;
             pcurves.push(PlannedPcurve {
                 geometry: &pcurve.geometry,
                 support: supports.geometry(&pcurve.id)?,
                 form,
+                domain,
             });
         }
         let pcurve_record_count = geometry
@@ -175,19 +189,6 @@ impl<'a> NativeRecordPlan<'a> {
     }
 }
 
-fn descending_uses(
-    geometry: &cadmpeg_ir::document::Topology,
-) -> HashMap<&cadmpeg_ir::ids::PcurveId, bool> {
-    let mut descending = HashMap::new();
-    for use_ in geometry.coedges.iter().flat_map(|coedge| &coedge.pcurves) {
-        if let Some(interval) = use_.parameter_range {
-            let [first, last] = interval.endpoints();
-            descending.entry(&use_.pcurve).or_insert(last < first);
-        }
-    }
-    descending
-}
-
 fn native_pcurve_form(
     pcurve: &cadmpeg_ir::geometry::pcurve::Pcurve,
     reversed: Option<bool>,
@@ -209,7 +210,7 @@ fn native_pcurve_form(
                     reversed.or(form.wrapper_reversed).unwrap_or(false),
                     [false; 4],
                     form.uv_offset
-                        .unwrap_or(cadmpeg_ir::units::FinitePoint2::ZERO.into()),
+                        .unwrap_or(cadmpeg_ir::scalar::FinitePoint2::ZERO.into()),
                     form.fit_tolerance()
                         .unwrap_or(cadmpeg_ir::geometry::legacy_cache::FitTolerance::ZERO),
                 ),
@@ -219,15 +220,39 @@ fn native_pcurve_form(
             reversed: reversed.unwrap_or(false),
             uv_offset: form
                 .uv_offset
-                .map_or([0.0, 0.0], cadmpeg_ir::units::FiniteVector::get),
+                .map_or([0.0, 0.0], cadmpeg_ir::scalar::FiniteVector::get),
             companion_ref: companion_ref()?,
         },
     })
 }
 
+/// The pcurves that one record cannot write for all their uses.
+pub(super) fn pcurves_with_different_uses(
+    geometry: &cadmpeg_ir::brep::Topology,
+    native: Option<&F3dNative>,
+) -> Result<HashSet<cadmpeg_ir::ids::PcurveId>, CodecError> {
+    let supports = PcurveSupports::new(geometry);
+    let domains = PcurveDomains::new(geometry, &supports, tolerant_coedges(native))?;
+    Ok(geometry
+        .pcurves
+        .iter()
+        .filter(|pcurve| domains.uses_differ(&pcurve.id))
+        .map(|pcurve| pcurve.id.clone())
+        .collect())
+}
+
+fn tolerant_coedges(
+    native: Option<&F3dNative>,
+) -> impl Iterator<Item = &cadmpeg_asm::brep::records::TolerantCoedgeParameters> {
+    native
+        .into_iter()
+        .flat_map(|native| &native.tolerant_coedge_parameters)
+}
+
 pub(super) fn unwritable_pcurves(
-    geometry: &cadmpeg_ir::document::Topology,
-) -> Vec<(cadmpeg_ir::ids::PcurveId, CodecError)> {
+    geometry: &cadmpeg_ir::brep::Topology,
+    native: Option<&F3dNative>,
+) -> Result<Vec<(cadmpeg_ir::ids::PcurveId, CodecError)>, CodecError> {
     let mut unwritable = Vec::new();
     for coedge in &geometry.coedges {
         if coedge.pcurves.len() > 1 {
@@ -244,13 +269,21 @@ pub(super) fn unwritable_pcurves(
     }
     let mut scratch = Vec::new();
     let supports = PcurveSupports::new(geometry);
+    let domains = PcurveDomains::new(geometry, &supports, tolerant_coedges(native))?;
     for pcurve in &geometry.pcurves {
         scratch.clear();
-        let written = native_pcurve_form(pcurve, None, || Ok(0)).and_then(|form| {
+        let written = domains.of(&pcurve.id).and_then(|domain| {
+            let form = native_pcurve_form(pcurve, domain.descending(), || Ok(0))?;
             let support = supports.geometry(&pcurve.id)?;
-            native_pcurve(&mut scratch, &pcurve.geometry, &form, support)?;
+            native_pcurve(&mut scratch, &pcurve.geometry, &form, support, &domain)?;
             if let NativePcurveForm::Reference { uv_offset, .. } = form {
-                native_ref_pcurve_companion(&mut scratch, &pcurve.geometry, uv_offset, support)?;
+                native_ref_pcurve_companion(
+                    &mut scratch,
+                    &pcurve.geometry,
+                    uv_offset,
+                    support,
+                    &domain,
+                )?;
             }
             Ok(())
         });
@@ -258,18 +291,20 @@ pub(super) fn unwritable_pcurves(
             unwritable.push((pcurve.id.clone(), error));
         }
     }
-    unwritable
+    Ok(unwritable)
 }
 
-fn wire_offsets(geometry: &cadmpeg_ir::document::Topology) -> Vec<usize> {
-    let mut total = 0;
+fn wire_offsets(geometry: &cadmpeg_ir::brep::Topology) -> Result<Vec<usize>, CodecError> {
+    let mut total = 0_usize;
     geometry
         .shells
         .iter()
         .map(|shell| {
             let offset = total;
-            total += source_less_wire_count(shell);
-            offset
+            total = total
+                .checked_add(source_less_wire_count(shell)?)
+                .ok_or_else(|| CodecError::NotImplemented("wire offset overflows usize".into()))?;
+            Ok(offset)
         })
         .collect()
 }
@@ -294,7 +329,7 @@ fn encode_source_less_wires(
     let mut edge_base = 0usize;
     let mut wire_ordinal = 0usize;
     for (shell_ordinal, shell) in geometry.shells.iter().enumerate() {
-        let shell_wire_count = source_less_wire_count(shell);
+        let shell_wire_count = source_less_wire_count(shell)?;
         if shell.wire_edges().next().is_some() {
             native_ident(records, "wire")?;
             native_ref(records, -1);
@@ -303,7 +338,10 @@ fn encode_source_less_wires(
             native_ref(
                 records,
                 if shell_wire_count > 1 {
-                    native_record_index(wire_start, wire_ordinal + 1)?
+                    let next_wire = wire_ordinal.checked_add(1_usize).ok_or_else(|| {
+                        CodecError::NotImplemented("wire ordinal overflows usize".into())
+                    })?;
+                    native_record_index(wire_start, next_wire)?
                 } else {
                     -1
                 },
@@ -318,8 +356,14 @@ fn encode_source_less_wires(
                 None,
             )?);
             records.push(0x11);
-            wire_ordinal += 1;
-            edge_base += shell.wire_edges().count();
+            wire_ordinal = wire_ordinal
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::NotImplemented("wire ordinal overflows usize".into()))?;
+            edge_base = edge_base
+                .checked_add(shell.wire_edges().count())
+                .ok_or_else(|| {
+                    CodecError::NotImplemented("wire edge base overflows usize".into())
+                })?;
         }
         for (free_ordinal, vertex_id) in shell.free_vertices().enumerate() {
             let vertex_ordinal = vertex_ordinals.get(vertex_id).copied().ok_or_else(|| {
@@ -343,10 +387,16 @@ fn encode_source_less_wires(
             native_ref(records, -1);
             native_i64(records, -1);
             native_ref(records, -1);
+            let next_free = free_ordinal.checked_add(1_usize).ok_or_else(|| {
+                CodecError::NotImplemented("free vertex ordinal overflows usize".into())
+            })?;
             native_ref(
                 records,
-                if free_ordinal + 1 < shell.free_vertices().count() {
-                    native_record_index(wire_start, wire_ordinal + 1)?
+                if next_free < shell.free_vertices().count() {
+                    let next_wire = wire_ordinal.checked_add(1_usize).ok_or_else(|| {
+                        CodecError::NotImplemented("wire ordinal overflows usize".into())
+                    })?;
+                    native_record_index(wire_start, next_wire)?
                 } else {
                     -1
                 },
@@ -356,7 +406,9 @@ fn encode_source_less_wires(
             native_ref(records, native_record_index(vertex_start, vertex_ordinal)?);
             records.push(native_wire_side(topology, &shell.id, &[], Some(vertex_id))?);
             records.push(0x11);
-            wire_ordinal += 1;
+            wire_ordinal = wire_ordinal
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::NotImplemented("wire ordinal overflows usize".into()))?;
         }
     }
     if edge_vertex_ids
@@ -375,7 +427,7 @@ fn encode_source_less_wires(
 
 fn encode_owner_records(
     records: &mut Vec<u8>,
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     attributes: &AttributeIndex<'_>,
     starts: &NativeRecordPlan<'_>,
     wire_offsets: &[usize],
@@ -385,10 +437,12 @@ fn encode_owner_records(
     let index = |start: i64, position: Option<usize>| {
         position.map_or(Ok(-1), |position| native_record_index(start, position))
     };
-    let mut next_transform = 0;
+    let mut next_transform = 0_usize;
     for ((ordinal, body), link) in geometry.bodies.iter().enumerate().zip(&links.bodies) {
         let transform = body.transform.is_some().then_some(next_transform);
-        next_transform += usize::from(body.transform.is_some());
+        next_transform = next_transform
+            .checked_add(usize::from(body.transform.is_some()))
+            .ok_or_else(|| CodecError::NotImplemented("transform count overflows usize".into()))?;
         native_ident(records, "body")?;
         native_ref(
             records,
@@ -426,7 +480,7 @@ fn encode_owner_records(
         records.push(0x11);
     }
     for ((shell, link), wire) in geometry.shells.iter().zip(&links.shells).zip(wire_offsets) {
-        let first_wire = (source_less_wire_count(shell) != 0).then_some(*wire);
+        let first_wire = (source_less_wire_count(shell)? != 0).then_some(*wire);
         native_ident(records, "shell")?;
         native_ref(records, -1);
         native_i64(records, -1);
@@ -447,7 +501,7 @@ fn encode_owner_records(
 
 fn encode_wire_coedges(
     records: &mut Vec<u8>,
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     edge_positions: &HashMap<&EdgeId, usize>,
     wire_offsets: &[usize],
     wire_start: i64,
@@ -462,7 +516,12 @@ fn encode_wire_coedges(
             let edge = edge_positions.get(edge_id).copied().ok_or_else(|| {
                 CodecError::malformed(format_args!("wire references missing edge {edge_id}"))
             })?;
-            let coedge = |ordinal: usize| native_record_index(wire_coedge_start, base + ordinal);
+            let coedge = |ordinal: usize| -> Result<i64, CodecError> {
+                let index = base.checked_add(ordinal).ok_or_else(|| {
+                    CodecError::NotImplemented("wire coedge index overflows usize".into())
+                })?;
+                native_record_index(wire_coedge_start, index)
+            };
             if owners.insert(edge_id.clone(), coedge(ordinal)?).is_some() {
                 return Err(CodecError::malformed(format_args!(
                     "wire edge {edge_id} belongs to more than one shell"
@@ -471,10 +530,24 @@ fn encode_wire_coedges(
             native_ident(records, "coedge")?;
             native_ref(records, -1);
             native_i64(records, -1);
+            let next_ordinal = ordinal
+                .checked_add(1_usize)
+                .and_then(|next| next.checked_rem(count))
+                .ok_or_else(|| {
+                    CodecError::NotImplemented("wire coedge next ordinal overflows usize".into())
+                })?;
+            let prev_ordinal = if ordinal == 0 {
+                count.checked_sub(1_usize)
+            } else {
+                ordinal.checked_sub(1_usize)
+            }
+            .ok_or_else(|| {
+                CodecError::NotImplemented("wire coedge previous ordinal underflows usize".into())
+            })?;
             for reference in [
                 -1,
-                coedge((ordinal + 1) % count)?,
-                coedge((ordinal + count - 1) % count)?,
+                coedge(next_ordinal)?,
+                coedge(prev_ordinal)?,
                 -1,
                 native_record_index(edge_start, edge)?,
             ] {
@@ -486,7 +559,9 @@ fn encode_wire_coedges(
             native_ref(records, -1);
             records.push(0x11);
         }
-        base += count;
+        base = base
+            .checked_add(count)
+            .ok_or_else(|| CodecError::NotImplemented("wire coedge base overflows usize".into()))?;
     }
     Ok(owners)
 }
@@ -499,20 +574,9 @@ fn reversed_curves<'a>(
     target: &'a CadIr,
     topology: &NativeGenerationIndex<'_>,
 ) -> HashSet<&'a CurveId> {
-    let mut reversed = HashSet::new();
-    let mut forward = HashSet::new();
-    for edge in &target.geometry.edges {
-        let Some(curve) = edge.curve() else {
-            continue;
-        };
-        if retained_sense(topology, edge) == Sense::Reversed {
-            reversed.insert(curve);
-        } else {
-            forward.insert(curve);
-        }
-    }
-    reversed.retain(|curve| !forward.contains(curve));
-    reversed
+    crate::writer::primitives::reversed_curve_ids(&target.geometry.edges, |edge| {
+        retained_sense(topology, edge)
+    })
 }
 
 fn retained_sense(
@@ -549,9 +613,33 @@ pub(super) fn surface_has_no_form(
     }
 }
 
+pub(super) fn edge_curve_ranges(
+    geometry: &cadmpeg_ir::brep::Topology,
+) -> HashMap<&CurveId, [f64; 2]> {
+    let mut ranges = HashMap::<&CurveId, [f64; 2]>::new();
+    for edge in &geometry.edges {
+        let (Some(curve), Some(range)) = (edge.curve(), edge.param_range()) else {
+            continue;
+        };
+        let [a, b] = range.get();
+        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+        if lo < hi && lo.is_finite() && hi.is_finite() {
+            ranges
+                .entry(curve)
+                .and_modify(|existing| {
+                    existing[0] = existing[0].min(lo);
+                    existing[1] = existing[1].max(hi);
+                })
+                .or_insert([lo, hi]);
+        }
+    }
+    ranges
+}
+
 pub(super) fn curve_has_no_form(
     model: &Carriers<'_>,
     curve: &cadmpeg_ir::geometry::Curve,
+    range: Option<[f64; 2]>,
 ) -> Result<bool, CodecError> {
     match curve.geometry.solved() {
         Some(
@@ -562,10 +650,12 @@ pub(super) fn curve_has_no_form(
             | SolvedCurveGeometry::Degenerate(_),
         ) => Ok(false),
         Some(
-            SolvedCurveGeometry::Parabola(_)
+            solved @ (SolvedCurveGeometry::Parabola(_)
             | SolvedCurveGeometry::Hyperbola(_)
-            | SolvedCurveGeometry::Composite { .. }
-            | SolvedCurveGeometry::Polyline(_)
+            | SolvedCurveGeometry::Polyline(_)),
+        ) => Ok(range.is_none_or(|span| solved.to_nurbs(span, MAX_GENERATED_CONIC_SPANS).is_err())),
+        Some(
+            SolvedCurveGeometry::Composite { .. }
             | SolvedCurveGeometry::Transformed(_)
             | SolvedCurveGeometry::Unknown { .. },
         ) => Ok(true),
@@ -583,6 +673,7 @@ fn encode_source_less_curves(
 ) -> Result<(), CodecError> {
     let geometry = &target.geometry;
     let reversed = reversed_curves(target, topology);
+    let ranges = edge_curve_ranges(geometry);
     for carrier in &geometry.curves {
         let reverse = reversed.contains(&carrier.id);
         match carrier.geometry.solved() {
@@ -648,6 +739,23 @@ fn encode_source_less_curves(
                     native_nurbs_curve(records, curve)?;
                 }
             }
+            Some(
+                solved @ (SolvedCurveGeometry::Parabola(_)
+                | SolvedCurveGeometry::Hyperbola(_)
+                | SolvedCurveGeometry::Polyline(_)),
+            ) => {
+                let range = ranges.get(&carrier.id).copied().ok_or_else(|| {
+                    CodecError::NotImplemented(format!(
+                        "source-less F3D cannot serialize unbounded conic or polyline curve {}",
+                        carrier.id
+                    ))
+                })?;
+                let nurbs = solved
+                    .to_nurbs(range, MAX_GENERATED_CONIC_SPANS)
+                    .map_err(|error| CodecError::NotImplemented(error.to_string()))?;
+                native_intcurve_base(records, reverse)?;
+                native_nurbs_curve(records, &nurbs)?;
+            }
             None => {
                 if !native_procedural_curve(records, model, carrier, reverse)? {
                     return Err(CodecError::NotImplemented(format!(
@@ -683,15 +791,18 @@ fn encode_body_records(
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
     let geometry = &target.geometry;
+    let mut any_wires = false;
+    for shell in &geometry.shells {
+        if source_less_wire_count(shell)? != 0 {
+            any_wires = true;
+            break;
+        }
+    }
     if geometry.bodies.is_empty()
         || geometry.regions.is_empty()
         || geometry.shells.is_empty()
         || geometry.loops.len() < geometry.faces.len()
-        || geometry.faces.is_empty()
-            && geometry
-                .shells
-                .iter()
-                .all(|shell| source_less_wire_count(shell) == 0)
+        || geometry.faces.is_empty() && !any_wires
     {
         return Err(CodecError::NotImplemented(
             "source-less F3D generation requires owned face topology".into(),
@@ -701,7 +812,7 @@ fn encode_body_records(
         (topology.face_sidedness.get(face.as_str())).is_some_and(|side| side.containment.is_some())
     })?;
 
-    let plan = NativeRecordPlan::for_model(geometry)?;
+    let plan = NativeRecordPlan::for_model(geometry, native)?;
     let NativeRecordPlan {
         body: body_start,
         shell: shell_start,
@@ -718,7 +829,7 @@ fn encode_body_records(
         ref pcurves,
         ..
     } = plan;
-    let offsets = wire_offsets(geometry);
+    let offsets = wire_offsets(geometry)?;
     let shell_positions = first_positions(geometry.shells.iter().map(|shell| &shell.id));
     let face_positions = first_positions(geometry.faces.iter().map(|face| &face.id));
     let loop_positions = first_positions(geometry.loops.iter().map(|loop_| &loop_.id));
@@ -807,9 +918,12 @@ fn encode_body_records(
         );
         native_i64(&mut records, -1);
         native_ref(&mut records, -1);
+        let next_ordinal = ordinal.checked_add(1_usize).ok_or_else(|| {
+            CodecError::NotImplemented("face sibling ordinal overflows usize".into())
+        })?;
         native_ref(
             &mut records,
-            match siblings.get(ordinal + 1) {
+            match siblings.get(next_ordinal) {
                 None => -1,
                 Some(position) => native_record_index(face_start, *position)?,
             },
@@ -835,6 +949,16 @@ fn encode_body_records(
         records.push(0x11);
     }
 
+    let mut next_loops =
+        HashMap::<&cadmpeg_ir::ids::LoopId, Option<&cadmpeg_ir::ids::LoopId>>::new();
+    for face in &geometry.faces {
+        if let Some(face_loops) = face.loops.boundary() {
+            let mut iter = face_loops.iter().peekable();
+            while let Some(loop_id) = iter.next() {
+                next_loops.insert(loop_id, iter.peek().copied());
+            }
+        }
+    }
     for loop_ in &geometry.loops {
         let face_position = face_positions.get(&loop_.face).copied().ok_or_else(|| {
             CodecError::malformed(format_args!("loop references missing face {}", loop_.face))
@@ -850,20 +974,17 @@ fn encode_body_records(
         native_i64(&mut records, -1);
         native_ref(&mut records, -1);
         let face = &geometry.faces[face_position];
-        let face_loops = face
-            .loops
-            .boundary()
-            .ok_or_else(|| partial_owner(face.id.as_str()))?;
-        let ordinal = face_loops
-            .iter()
-            .position(|id| *id == loop_.id)
-            .ok_or_else(|| {
+        let next_id = next_loops.get(&loop_.id).copied().ok_or_else(|| {
+            if face.loops.boundary().is_none() {
+                partial_owner(face.id.as_str())
+            } else {
                 CodecError::malformed(format_args!(
                     "face {} does not own loop {}",
                     face.id, loop_.id
                 ))
-            })?;
-        let next_loop = if let Some(next_id) = face_loops.iter().nth(ordinal + 1) {
+            }
+        })?;
+        let next_loop = if let Some(next_id) = next_id {
             let position = loop_positions.get(next_id).copied().ok_or_else(|| {
                 CodecError::malformed(format_args!("face references missing loop {next_id}"))
             })?;
@@ -921,12 +1042,24 @@ fn encode_body_records(
     encode_source_less_curves(&mut records, target, topology, model)?;
 
     for pcurve in pcurves {
-        native_pcurve(&mut records, pcurve.geometry, &pcurve.form, pcurve.support)?;
+        native_pcurve(
+            &mut records,
+            pcurve.geometry,
+            &pcurve.form,
+            pcurve.support,
+            &pcurve.domain,
+        )?;
         records.push(0x11);
     }
     for pcurve in pcurves {
         if let NativePcurveForm::Reference { uv_offset, .. } = pcurve.form {
-            native_ref_pcurve_companion(&mut records, pcurve.geometry, uv_offset, pcurve.support)?;
+            native_ref_pcurve_companion(
+                &mut records,
+                pcurve.geometry,
+                uv_offset,
+                pcurve.support,
+                &pcurve.domain,
+            )?;
             records.push(0x11);
         }
     }
@@ -941,7 +1074,6 @@ fn encode_body_records(
         let Some((next_id, previous_id)) = loop_positions
             .get(&coedge.owner_loop)
             .and_then(|position| geometry.loops[*position].ring_neighbors_of(coedge))
-            .or_else(|| cadmpeg_ir::topology::coedge_ring_neighbors(&geometry.loops, coedge))
         else {
             return Err(CodecError::malformed(format_args!(
                 "coedge {} is absent from its owning loop ring",
@@ -1252,7 +1384,7 @@ fn encode_source_less_edges_vertices_points(
 }
 
 fn vertex_ownership(
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     topology: &NativeGenerationIndex<'_>,
     vertex: &cadmpeg_ir::topology::Vertex,
     edge_positions: &HashMap<&cadmpeg_ir::ids::EdgeId, usize>,
@@ -1572,6 +1704,94 @@ mod tests {
             .expect("the written file decodes");
         assert_eq!(written.ir().geometry.faces.len(), 1);
         assert_eq!(written.ir().geometry.faces[0].sense, sense);
+    }
+
+    #[test]
+    fn two_attribute_id_groups_on_face_and_edge_survive_round_trip() {
+        use crate::test_support::native_fixture::f3d_native_mut;
+        use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
+        use cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag;
+        use cadmpeg_ir::attributes::AttributeTarget;
+
+        let decoded = crate::test_support::native_fixture::decode_full(&f3d_with_smbh(
+            &synthetic_geometry_smbh(),
+        ));
+        let (mut target, _, _) = decoded.into_parts();
+        target.source = None;
+        let face = target.geometry.faces[0].id.clone();
+        let edge = target.geometry.edges[0].id.clone();
+        {
+            let mut native = f3d_native_mut(&mut target);
+            native.persistent_subentity_tags.extend([
+                PersistentSubentityTag {
+                    id: "f3d:brep:persistent-subentity-tag#900:0".into(),
+                    target: AttributeTarget::Face(face.clone()),
+                    selector: 0,
+                    token: cadmpeg_core::nonblank_literal!("100"),
+                    token_integer: 100,
+                    discriminator: 0,
+                    design_references: vec![1],
+                    ordinal: 0,
+                },
+                PersistentSubentityTag {
+                    id: "f3d:brep:persistent-subentity-tag#901:0".into(),
+                    target: AttributeTarget::Face(face.clone()),
+                    selector: 0,
+                    token: cadmpeg_core::nonblank_literal!("101"),
+                    token_integer: 101,
+                    discriminator: 0,
+                    design_references: vec![2],
+                    ordinal: 0,
+                },
+                PersistentSubentityTag {
+                    id: "f3d:brep:persistent-subentity-tag#902:0".into(),
+                    target: AttributeTarget::Edge(edge.clone()),
+                    selector: 0,
+                    token: cadmpeg_core::nonblank_literal!("200"),
+                    token_integer: 200,
+                    discriminator: 0,
+                    design_references: vec![3],
+                    ordinal: 0,
+                },
+                PersistentSubentityTag {
+                    id: "f3d:brep:persistent-subentity-tag#903:0".into(),
+                    target: AttributeTarget::Edge(edge.clone()),
+                    selector: 0,
+                    token: cadmpeg_core::nonblank_literal!("201"),
+                    token_integer: 201,
+                    discriminator: 0,
+                    design_references: vec![4],
+                    ordinal: 0,
+                },
+            ]);
+        }
+        let mut output = Vec::new();
+        write_new(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &target,
+            MissingStateForm::GeometryTrue,
+            &mut output,
+        )
+        .expect("two tag attribute groups per face and edge write");
+        let written = crate::F3dCodec
+            .decode(&mut Cursor::new(&output), &DecodeOptions::default())
+            .expect("written file decodes");
+        let native = crate::test_support::native_fixture::f3d_native(written.ir());
+        let face_groups: std::collections::BTreeSet<&str> = native
+            .persistent_subentity_tags
+            .iter()
+            .filter(|tag| matches!(&tag.target, AttributeTarget::Face(_)))
+            .map(PersistentSubentityTag::attribute_id)
+            .collect();
+        let edge_groups: std::collections::BTreeSet<&str> = native
+            .persistent_subentity_tags
+            .iter()
+            .filter(|tag| matches!(&tag.target, AttributeTarget::Edge(_)))
+            .map(PersistentSubentityTag::attribute_id)
+            .collect();
+        assert_eq!(face_groups.len(), 2, "{face_groups:#?}");
+        assert_eq!(edge_groups.len(), 2, "{edge_groups:#?}");
     }
 
     fn decoded_wire(bytes: &[u8]) -> cadmpeg_ir::CadIr {

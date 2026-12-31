@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Text, leader, and text-dot objects as PMI presentations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
@@ -10,8 +12,8 @@ use cadmpeg_ir::pmi::{
     HorizontalAnchor, Placement, PmiAnnotation, PmiDefinition, Presentation, PresentationForm,
     TextAnchor, TextStyle, VerticalAnchor,
 };
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 
 use super::{AnnotationArrowRecord, AnnotationKind, AnnotationRecord, TextDotRecord};
 use crate::history::v11::options::Options;

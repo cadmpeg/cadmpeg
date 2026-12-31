@@ -18,6 +18,9 @@ use super::{RecordExt, ValueExt};
 
 mod documents;
 
+pub(crate) const EXTERNAL_DOCUMENT_NOTE_PREFIX: &str = "external document ";
+pub(crate) const EXTERNAL_SOURCE_NOTE_PREFIX: &str = "external source ";
+
 /// Reads the documents and external sources that the exchange refers to, and
 /// attaches each document link to the product definition it applies to.
 pub(super) fn decode(
@@ -64,7 +67,7 @@ pub(super) fn decode(
                 "EXTERNALLY_DEFINED_ITEM #{id} names item '{item}' of external source '{source}', \
                  which no model record carries"
             )));
-        notes.insert(["external source ", source, " item ", &item].concat());
+        notes.insert([EXTERNAL_SOURCE_NOTE_PREFIX, source, " item ", &item].concat());
     }
     outcome.notes.extend(notes);
     Ok(outcome)

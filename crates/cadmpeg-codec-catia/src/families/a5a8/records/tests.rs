@@ -44,9 +44,13 @@ fn selected_nested_a8_surface_frame_decodes_without_a_flat_rescan() {
     bytes.extend_from_slice(&inner);
     let inner_end = bytes.len();
 
-    assert!(crate::test_support::with_service_context(|_ctx| {
-        crate::families::a5a8::records::a8_surfaces(&bytes, &mut crate::nurbs::LaneRefusals::new())
-            .expect("service decode")
+    assert!(crate::test_support::with_service_context(|ctx| {
+        crate::families::a5a8::records::a8_surfaces(
+            ctx,
+            &bytes,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+        .expect("service decode")
     })
     .is_empty());
     let inner_frame = ObjectFrame::at(&bytes, inner_start).expect("the nested frame");
@@ -64,9 +68,14 @@ fn selected_nested_a8_surface_frame_decodes_without_a_flat_rescan() {
         ),
         (3, 3)
     );
-    let surface = crate::test_support::with_service_context(|_ctx| {
-        super::a8_surface(&bytes, &inner_frame, &mut crate::nurbs::LaneRefusals::new())
-            .expect("service decode")
+    let surface = crate::test_support::with_service_context(|ctx| {
+        super::a8_surface(
+            ctx,
+            &bytes,
+            &inner_frame,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+        .expect("service decode")
     })
     .expect("selected nested surface");
     let surface = surface.geometry;
@@ -87,24 +96,33 @@ fn a8_logical_source_reconstruction_retains_physical_offsets() {
         SourceExtent::within(&bytes, header_start, bytes.len()).unwrap(),
         SourceExtent::within(&bytes, 0, header_start).unwrap(),
     ]];
-    let decoded =
-        super::a8_surfaces_in_sources(&bytes, &sources, &mut crate::nurbs::LaneRefusals::new())
-            .expect("decode the reordered logical source");
+    let (decoded, expected, independent_empty) = crate::test_support::with_service_context(|ctx| {
+        let decoded = super::a8_surfaces_in_sources(
+            ctx,
+            &bytes,
+            &sources,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+        .expect("decode the reordered logical source");
+        let expected = super::a8_surfaces(ctx, &logical, &mut crate::nurbs::LaneRefusals::new())
+            .expect("decode the contiguous surface");
+        let independent_sources = [vec![sources[0][0].clone()], vec![sources[0][1].clone()]];
+        let independent_empty = super::a8_surfaces_in_sources(
+            ctx,
+            &bytes,
+            &independent_sources,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+        .expect("decode the split sources independently")
+        .is_empty();
+        (decoded, expected, independent_empty)
+    });
     let [surface] = decoded.as_slice() else {
         panic!("one reconstructed surface")
     };
     assert_eq!(surface.pos, header_start);
-    let expected = super::a8_surfaces(&logical, &mut crate::nurbs::LaneRefusals::new())
-        .expect("decode the contiguous surface");
     assert_eq!(surface.geometry, expected[0].geometry);
-    let independent_sources = [vec![sources[0][0].clone()], vec![sources[0][1].clone()]];
-    assert!(super::a8_surfaces_in_sources(
-        &bytes,
-        &independent_sources,
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("decode the split sources independently")
-    .is_empty());
+    assert!(independent_empty);
 }
 
 #[test]
@@ -126,13 +144,15 @@ fn a8_pool_refusal_gives_up_the_frame_at_its_image_offset() {
         SourceExtent::within(&bytes, 0, header_start).unwrap(),
     ]];
     let mut refusal = crate::nurbs::LaneRefusals::new();
-    assert!(
-        super::a8_surfaces_in_sources(&bytes, &sources, &mut refusal)
-            .expect("decode the reordered logical source")
-            .is_empty()
-    );
-    let parts = crate::test_support::with_service_context(|ctx| refusal.take_given_up(ctx, None))
-        .expect("give up the refused frame");
+    let parts = crate::test_support::with_service_context(|ctx| {
+        assert!(
+            super::a8_surfaces_in_sources(ctx, &bytes, &sources, &mut refusal)
+                .expect("decode the reordered logical source")
+                .is_empty()
+        );
+        refusal.take_given_up(ctx, None)
+    })
+    .expect("give up the refused frame");
     let [part] = parts.as_slice() else {
         panic!("one given-up frame: {parts:?}");
     };
@@ -152,10 +172,13 @@ fn a8_pool_refusal_gives_up_the_frame_at_its_image_offset() {
 fn a8_surface_header_survives_an_opaque_pole_representation() {
     let mut bytes = a8_surface_stream();
     bytes[59..67].copy_from_slice(&f64::NAN.to_le_bytes());
-    assert!(crate::families::a5a8::records::a8_surfaces(
-        &bytes,
-        &mut crate::nurbs::LaneRefusals::new()
-    )
+    assert!(crate::test_support::with_service_context(|ctx| {
+        crate::families::a5a8::records::a8_surfaces(
+            ctx,
+            &bytes,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
     .expect("decode the A8 surfaces")
     .is_empty());
     let headers =
@@ -187,9 +210,11 @@ fn an_a8_object_the_graph_keeps_states_its_refusal_as_a_note() {
     bytes[pole_start..pole_start + 8].copy_from_slice(&le_f64(f64::NAN));
     let frame = ObjectFrame::at(&bytes, 0).expect("one class-34 frame");
     let mut refusal = crate::nurbs::LaneRefusals::new();
-    assert!(super::a8_surface(&bytes, &frame, &mut refusal)
-        .expect("service decode")
-        .is_none());
+    assert!(crate::test_support::with_service_context(|ctx| {
+        super::a8_surface(ctx, &bytes, &frame, &mut refusal)
+    })
+    .expect("service decode")
+    .is_none());
     let codes = refusal
         .take_notes()
         .into_iter()
@@ -210,8 +235,8 @@ fn a8_surface_rejects_a_pole_grid_outside_its_declared_frame() {
     let pcurve_start = 11 + payload_len;
     let pcurve_end = pcurve_start + 8 + usize::from(bytes[pcurve_start + 3]);
     bytes.splice(pcurve_end..pcurve_end, poles);
-    assert!(crate::test_support::with_service_context(|_ctx| {
-        super::a8_surfaces(&bytes, &mut crate::nurbs::LaneRefusals::new())
+    assert!(crate::test_support::with_service_context(|ctx| {
+        super::a8_surfaces(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
     })
     .expect("bounded malformed surface")
     .is_empty());
@@ -256,12 +281,15 @@ fn a5_surface_from_record_in_sources_decodes_padded_and_spanning_records() {
                 .len()
     );
     let mut refusal = crate::nurbs::LaneRefusals::new();
-    let surface = super::a5_surface_from_record_in_sources(
-        &data,
-        std::slice::from_ref(&extents),
-        record,
-        &mut refusal,
-    )
+    let surface = crate::test_support::with_service_context(|ctx| {
+        super::a5_surface_from_record_in_sources(
+            ctx,
+            &data,
+            std::slice::from_ref(&extents),
+            record,
+            &mut refusal,
+        )
+    })
     .expect("decode succeeds")
     .expect("padded spanning A_34 decodes");
     assert_eq!(surface.pos, record_offset);
@@ -300,7 +328,10 @@ fn a5_surface_limits_select_patches_after_the_leading_knots() {
         let payload_len = u32::try_from(bytes.len() - 8).expect("short record");
         bytes[3..7].copy_from_slice(&payload_len.to_le_bytes());
         let mut refusal = crate::nurbs::LaneRefusals::new();
-        let surfaces = super::a5_surfaces(&bytes, &mut refusal).expect("decode");
+        let surfaces = crate::test_support::with_service_context(|ctx| {
+            super::a5_surfaces(ctx, &bytes, &mut refusal)
+        })
+        .expect("decode");
         assert_eq!(surfaces.len(), 1);
         refusal.take_notes().iter().any(|note| {
             note.code == crate::loss::CatiaLossCode::GeometrySurfaceParametersNotTransferred.kind()
@@ -313,4 +344,78 @@ fn a5_surface_limits_select_patches_after_the_leading_knots() {
     assert!(charged([1, 3, 1, 3], [0.0, 5.0], 1.0));
     assert!(charged([1, 5, 1, 5], [0.0, 1.0], 1.0));
     assert!(charged([1, 1, 1, 1], [0.0, 1.0], 2.0));
+}
+
+#[test]
+fn a5_surface_refuses_a_non_finite_pole_with_a_give_up() {
+    let mut bytes = a5_surface_stream();
+    bytes[47..55].copy_from_slice(&f64::NAN.to_le_bytes());
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let parts = crate::test_support::with_service_context(|ctx| {
+        assert!(super::a5_surfaces(ctx, &bytes, &mut refusal)
+            .expect("decode")
+            .is_empty());
+        refusal.take_given_up(ctx, None)
+    })
+    .expect("given up");
+    assert_eq!(parts.len(), 1);
+    assert_eq!(refusal.note_count(), 1);
+}
+
+#[test]
+fn a8_surface_parameters_not_transferred_reports_physical_offset() {
+    let bytes = a8_inline_tail_surface_stream();
+    let frame = ObjectFrame::at(&bytes, 0).expect("one class-34 frame");
+    let mut parsed = super::parse_a8_surface_header(&bytes, &frame).expect("parsed header");
+    let mut shifted = bytes.clone();
+    let tail_start = parsed.pole_start + 9 * 24;
+    let tail_end =
+        super::a8_surface_suffix_start(&shifted, tail_start, parsed.end).expect("tail end");
+    assert!(tail_end > tail_start);
+    let patch_at = tail_start;
+    if shifted[patch_at] == 0x05 {
+        shifted[patch_at] = 0x09;
+        shifted[patch_at + 1] = 0x09;
+    }
+    parsed.end = bytes.len();
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let shift = |p: usize| p + 1000;
+    let _ = crate::test_support::with_service_context(|ctx| {
+        super::a8_surface_from_parsed(
+            ctx,
+            &shifted,
+            parsed,
+            &mut refusal,
+            super::A8Refusal::GiveUp(&shift),
+        )
+    })
+    .expect("decode");
+    let notes = refusal.take_notes();
+    let param_code = crate::loss::CatiaLossCode::GeometrySurfaceParametersNotTransferred.kind();
+    let note = notes
+        .iter()
+        .find(|note| note.code == param_code)
+        .expect("expected surface-parameters-not-transferred note");
+    assert!(
+        note.message.contains("1000"),
+        "expected shifted physical offset 1000 in note: {}",
+        note.message
+    );
+}
+
+#[test]
+fn a5_and_a8_surfaces_decode_under_service_context() {
+    let a5 = a5_surface_stream();
+    let a5_decoded = crate::test_support::with_service_context(|ctx| {
+        super::a5_surfaces(ctx, &a5, &mut crate::nurbs::LaneRefusals::new())
+    })
+    .expect("a5 surface decode");
+    assert_eq!(a5_decoded.len(), 1);
+
+    let a8 = a8_inline_tail_surface_stream();
+    let a8_decoded = crate::test_support::with_service_context(|ctx| {
+        super::a8_surfaces(ctx, &a8, &mut crate::nurbs::LaneRefusals::new())
+    })
+    .expect("a8 surface decode");
+    assert_eq!(a8_decoded.len(), 1);
 }

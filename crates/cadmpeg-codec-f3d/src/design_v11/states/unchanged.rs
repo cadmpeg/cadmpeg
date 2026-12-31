@@ -2,6 +2,8 @@
 //! The proof from the stored state ids that a timeline item changes no history
 //! (f3d.md §3.1, "**States of a document.**").
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::{scope_history, Entry, History, Kind, StateOf, Tails};

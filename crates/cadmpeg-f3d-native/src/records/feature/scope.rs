@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The parameter scope every feature record carries: its feature kind, its payload, and the frames and bindings the payload states.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, u64_from_index};
 
 use super::align::DesignAlignEnvelope;
 use super::assembly::DesignAssemblyAlignment;
-#[cfg(test)]
-use crate::records::identity::serialize_absent_u64_offset;
-
 use super::assembly_features::{
     DesignComponentInsertConstruction, DesignComponentInsertPlacement, DesignComponentInsertScope,
     DesignCopyPasteComponentOperation, DesignDerivedInstanceConstruction,
@@ -26,6 +25,7 @@ use super::direct_face::{
     DesignOffsetFacesOperation, DesignShellOperation, DesignThickenOperation,
 };
 use super::emboss::DesignEmbossConstruction;
+use super::extrude::cap_profile::DesignExtrudeCapProfile;
 use super::extrude::limit_face::{DesignExtrudeLimitFace, DesignExtrudeLimitVertex};
 use super::extrude::opposed_normal::DesignExtrudeOpposedNormal;
 use super::extrude::profile_places::DesignProfilePlaces;
@@ -368,6 +368,11 @@ cadmpeg_core::named_optional_field!(
     deserialize_extrude_target_words,
     DesignExtrudeTargetWords,
     "extrude_target_words"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_extrude_cap_profile,
+    DesignExtrudeCapProfile,
+    "extrude_cap_profile"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_extrude_opposed_normal,
@@ -828,12 +833,19 @@ pub struct DesignNamedScopeReferences {
 }
 
 impl DesignNamedScopeReferences {
+    fn reference_bytes(&self, include_closing: bool) -> Option<usize> {
+        use super::scope_layout::NAMED_TAIL_REFERENCE_WIDTH as WIDTH;
+        const OPTIONAL_WIDTH: usize = WIDTH - 1;
+        let optional = usize::from(self.middle.is_some())
+            .checked_add(usize::from(include_closing && self.closing.is_some()))?;
+        self.associated
+            .len()
+            .checked_mul(WIDTH)?
+            .checked_add(OPTIONAL_WIDTH.checked_mul(optional)?)
+    }
+
     pub fn extra_bytes(&self) -> Option<usize> {
-        let width = named_scope_tail::MIDDLE_REFERENCE - named_scope_tail::FIRST_REFERENCE;
-        self.associated.len().checked_mul(width)?.checked_add(
-            (width - 1)
-                * (usize::from(self.middle.is_some()) + usize::from(self.closing.is_some())),
-        )
+        self.reference_bytes(true)
     }
 
     fn only_middle(&self) -> bool {
@@ -841,14 +853,14 @@ impl DesignNamedScopeReferences {
     }
 
     fn bytes_before_previous_history_state_id(&self) -> Option<usize> {
-        let width = named_scope_tail::MIDDLE_REFERENCE - named_scope_tail::FIRST_REFERENCE;
-        self.associated
-            .len()
-            .checked_mul(width)?
-            .checked_add((width - 1) * usize::from(self.middle.is_some()))
+        self.reference_bytes(false)
     }
 
     fn offsets_valid(&self, label_end: u64, paired_at: u64) -> bool {
+        const MIDDLE_GAP: usize =
+            named_scope_tail::MIDDLE_REFERENCE - named_scope_tail::ASSOCIATED_COUNT - 5;
+        const CLOSING_GAP: usize =
+            named_scope_tail::CLOSING_REFERENCE - named_scope_tail::PREVIOUS_HISTORY_STATE_ID;
         (|| {
             if self.associated.is_empty() && self.middle.is_none() && self.closing.is_none() {
                 return None;
@@ -860,17 +872,9 @@ impl DesignNamedScopeReferences {
                 }
                 cursor = cursor.checked_add(11)?;
             }
-            cursor = cursor.checked_add(u64_from_index(
-                named_scope_tail::MIDDLE_REFERENCE - named_scope_tail::ASSOCIATED_COUNT - 5,
-            ))?;
+            cursor = cursor.checked_add(u64_from_index(MIDDLE_GAP))?;
             for (reference, following) in [
-                (
-                    &self.middle,
-                    u64_from_index(
-                        named_scope_tail::CLOSING_REFERENCE
-                            - named_scope_tail::PREVIOUS_HISTORY_STATE_ID,
-                    ),
-                ),
+                (&self.middle, u64_from_index(CLOSING_GAP)),
                 (&self.closing, 1),
             ] {
                 if let Some(reference) = reference {
@@ -934,6 +938,24 @@ cadmpeg_core::named_optional_field!(
     DesignSurfacePatchSelection,
     "surface_patch_selection"
 );
+
+macro_rules! scope_payload_accessors {
+    ($get:ident, $get_mut:ident, $ty:ty, $($variant:ident)|+) => {
+        pub fn $get(&self) -> Option<&$ty> {
+            match &self.payload {
+                $(DesignScopePayload::$variant(value))|+ => value.as_ref(),
+                _ => None,
+            }
+        }
+
+        pub fn $get_mut(&mut self) -> Option<&mut $ty> {
+            match &mut self.payload {
+                $(DesignScopePayload::$variant(value))|+ => value.as_mut(),
+                _ => None,
+            }
+        }
+    };
+}
 
 macro_rules! design_feature_kinds {
     (data { $($variant:ident => $lit:literal : $payload:ty),+ $(,)? }
@@ -1260,8 +1282,8 @@ pub struct DesignParameterScope {
     /// What the scope reads of the history states before its feature.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub input_states: Vec<super::input_state::DesignInputState>,
-    /// What the input records of a datum, or the point limits of an Extrude,
-    /// select.
+    /// What the input records of a datum, the point limits of an Extrude, or the
+    /// targets of a Decal select.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub datum_inputs: Vec<super::datum_input::DesignDatumInput>,
     /// The bodies that the feature makes or changes.
@@ -1309,6 +1331,10 @@ pub struct DesignParameterScope {
     /// on a scope that sweeps a profile and is no Extrude.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub operand_places: Vec<DesignProfilePlaces>,
+    /// The tools of a `Combine` whose selections store the entities of their
+    /// bodies.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub combine_tool_entities: Vec<super::combine::DesignCombineToolEntity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub captured_positions: Option<Box<super::position::DesignCapturedPositions>>,
     /// Family-specific construction records.
@@ -1368,7 +1394,6 @@ pub struct DesignParameterScopeDraft {
 
 /// Wire form of [`DesignParameterScope`] with the historical flat field set.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
 struct DesignParameterScopeSerde {
     #[serde(
         default,
@@ -1478,6 +1503,8 @@ struct DesignParameterScopeSerde {
     group_profiles: Vec<super::swept_selection::DesignGroupProfile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     operand_places: Vec<DesignProfilePlaces>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    combine_tool_entities: Vec<super::combine::DesignCombineToolEntity>,
     /// Globally unique deterministic identifier for this native record.
     id: String,
     /// Byte offset of the primary indexed record header.
@@ -1573,11 +1600,7 @@ struct DesignParameterScopeSerde {
     )]
     previous_history_state_id: Option<i64>,
     /// Byte offset of the encoded preceding-state identity, when present.
-    #[serde(
-        default,
-        serialize_with = "serialize_absent_u64_offset",
-        deserialize_with = "deserialize_absent_u64_offset"
-    )]
+    #[serde(default, deserialize_with = "deserialize_absent_u64_offset")]
     previous_history_state_id_offset: Option<u64>,
     /// Byte offset of the ordered reference-table count.
     reference_count_offset: u64,
@@ -2098,6 +2121,28 @@ struct WorkPlaneFrameWire {
     entity: Option<u32>,
 }
 
+fn frame_from_wire<R, T, E: serde::de::Error>(
+    prefix: &str,
+    (transform, transform_offset): (Option<SketchPlacementMatrix>, Option<u64>),
+    (reference, reference_offset): (Option<u32>, Option<u64>),
+    extras_absent: bool,
+    make_ref: impl FnOnce(Located<u32>) -> R,
+    build: impl FnOnce(SketchPlacementMatrix, u64, Option<R>) -> T,
+) -> Result<Option<T>, E> {
+    let reference = Located::from_wire(reference, reference_offset, &format!("{prefix}_reference"))
+        .map_err(E::custom)?
+        .map(make_ref);
+    match (transform, transform_offset) {
+        (None, None) if reference.is_none() && extras_absent => Ok(None),
+        (Some(transform), Some(transform_offset)) => {
+            Ok(Some(build(transform, transform_offset, reference)))
+        }
+        _ => Err(E::custom(format!(
+            "{prefix}_transform and {prefix}_transform_offset are required for {prefix} frame data"
+        ))),
+    }
+}
+
 fn deserialize_work_plane_frame<'de, D>(
     deserializer: D,
 ) -> Result<Option<DesignWorkPlaneTransform>, D::Error>
@@ -2105,39 +2150,26 @@ where
     D: serde::Deserializer<'de>,
 {
     let wire = WorkPlaneFrameWire::deserialize(deserializer)?;
-    let reference = Located::from_wire(
-        wire.reference,
-        wire.reference_offset,
-        "work_plane_reference",
+    let extras_absent =
+        wire.construction.is_none() && wire.input_selections.is_none() && wire.entity.is_none();
+    frame_from_wire(
+        "work_plane",
+        (wire.transform, wire.transform_offset),
+        (wire.reference, wire.reference_offset),
+        extras_absent,
+        |located| DesignWorkPlaneReference {
+            work_plane_reference: located.value,
+            work_plane_reference_offset: located.offset,
+        },
+        |work_plane_transform, work_plane_transform_offset, reference| DesignWorkPlaneTransform {
+            work_plane_transform,
+            work_plane_transform_offset,
+            reference,
+            work_plane_construction: wire.construction,
+            input_selections: wire.input_selections,
+            work_plane_entity: wire.entity,
+        },
     )
-    .map_err(serde::de::Error::custom)?
-    .map(|located| DesignWorkPlaneReference {
-        work_plane_reference: located.value,
-        work_plane_reference_offset: located.offset,
-    });
-    match (wire.transform, wire.transform_offset) {
-        (None, None)
-            if reference.is_none()
-                && wire.construction.is_none()
-                && wire.input_selections.is_none()
-                && wire.entity.is_none() =>
-        {
-            Ok(None)
-        }
-        (Some(work_plane_transform), Some(work_plane_transform_offset)) => {
-            Ok(Some(DesignWorkPlaneTransform {
-                work_plane_transform,
-                work_plane_transform_offset,
-                reference,
-                work_plane_construction: wire.construction,
-                input_selections: wire.input_selections,
-                work_plane_entity: wire.entity,
-            }))
-        }
-        _ => Err(serde::de::Error::custom(
-            "work_plane_transform and work_plane_transform_offset are required for work_plane frame data",
-        )),
-    }
 }
 
 impl<'de> Deserialize<'de> for DesignWorkPlaneTransform {
@@ -2179,30 +2211,25 @@ where
     D: serde::Deserializer<'de>,
 {
     let wire = JointOriginFrameWire::deserialize(deserializer)?;
-    let reference = Located::from_wire(
-        wire.reference,
-        wire.reference_offset,
-        "joint_origin_reference",
-    )
-    .map_err(serde::de::Error::custom)?
-    .map(|located| DesignJointOriginReference {
-        joint_origin_reference: located.value,
-        joint_origin_reference_offset: located.offset,
-    });
-    match (wire.transform, wire.transform_offset) {
-        (None, None) if reference.is_none() && wire.carrier.is_none() => Ok(None),
-        (Some(joint_origin_transform), Some(joint_origin_transform_offset)) => {
-            Ok(Some(DesignJointOriginTransform {
+    let extras_absent = wire.carrier.is_none();
+    frame_from_wire(
+        "joint_origin",
+        (wire.transform, wire.transform_offset),
+        (wire.reference, wire.reference_offset),
+        extras_absent,
+        |located| DesignJointOriginReference {
+            joint_origin_reference: located.value,
+            joint_origin_reference_offset: located.offset,
+        },
+        |joint_origin_transform, joint_origin_transform_offset, reference| {
+            DesignJointOriginTransform {
                 joint_origin_transform,
                 joint_origin_transform_offset,
                 reference,
                 carrier: wire.carrier,
-            }))
-        }
-        _ => Err(serde::de::Error::custom(
-            "joint_origin_transform and joint_origin_transform_offset are required for joint_origin frame data",
-        )),
-    }
+            }
+        },
+    )
 }
 
 impl<'de> Deserialize<'de> for DesignJointOriginTransform {
@@ -2290,6 +2317,7 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
                 && extrude.extrude_opposed_normal.is_none()
                 && extrude.extrude_profile_places.is_empty()
                 && extrude.extrude_profile_faces.is_empty()
+                && extrude.extrude_cap_profile.is_none()
         }
     }
 }
@@ -2402,6 +2430,14 @@ pub struct DesignExtrudeScope {
     /// group select, in member order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extrude_profile_faces: Vec<DesignExtrudeLimitFace>,
+    /// The profile that the end faces of the Extrude show, where its selection
+    /// names a Sketch that the design does not hold.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_extrude_cap_profile"
+    )]
+    pub extrude_cap_profile: Option<DesignExtrudeCapProfile>,
 }
 
 /// Sweep construction and its independently decoded profile operand.
@@ -2454,31 +2490,27 @@ pub struct DesignSketchEntityBinding {
     pub entity_reference_offset: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignSketchEntityBindingWire {
-    /// Full Design entity id of a sketch scope.
-    #[serde(rename = "entity_id")]
-    id: String,
-    /// Numeric suffix of `entity_id`.
-    #[serde(rename = "entity_suffix")]
-    suffix: u64,
-    /// Byte offset of the sketch entity suffix.
-    #[serde(rename = "entity_reference_offset")]
-    reference_offset: u64,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignSketchEntityBindingWire;
+    #[derive(Serialize)]
+    struct DesignSketchEntityBindingWireRef<'a>;
+    {
+        /// Full Design entity id of a sketch scope.
+        #[serde(rename = "entity_id")]
+        id: String => &'a str,
+        /// Numeric suffix of `entity_id`.
+        #[serde(rename = "entity_suffix")]
+        suffix: u64,
+        /// Byte offset of the sketch entity suffix.
+        #[serde(rename = "entity_reference_offset")]
+        reference_offset: u64,
+    }
 }
 
 impl Serialize for DesignSketchEntityBinding {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            #[serde(rename = "entity_id")]
-            id: &'a str,
-            #[serde(rename = "entity_suffix")]
-            suffix: u64,
-            #[serde(rename = "entity_reference_offset")]
-            reference_offset: u64,
-        }
-        WireRef {
+        DesignSketchEntityBindingWireRef {
             id: self.entity_id.as_str(),
             suffix: self.entity_id.suffix(),
             reference_offset: self.entity_reference_offset,
@@ -2499,18 +2531,6 @@ impl TryFrom<DesignSketchEntityBindingWire> for DesignSketchEntityBinding {
             entity_id,
             entity_reference_offset: wire.reference_offset,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignSketchEntityBinding> for DesignSketchEntityBindingWire {
-    fn from(value: DesignSketchEntityBinding) -> Self {
-        let entity_suffix = value.entity_id.suffix();
-        Self {
-            id: value.entity_id.into_string(),
-            suffix: entity_suffix,
-            reference_offset: value.entity_reference_offset,
-        }
     }
 }
 
@@ -3246,6 +3266,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let profile_regions = std::mem::take(&mut wire.profile_regions);
         let group_profiles = std::mem::take(&mut wire.group_profiles);
         let operand_places = std::mem::take(&mut wire.operand_places);
+        let combine_tool_entities = std::mem::take(&mut wire.combine_tool_entities);
         let mut admitted = Self::try_new(DesignParameterScopeDraft {
             id: wire.id,
             byte_offset: wire.byte_offset,
@@ -3336,11 +3357,8 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             ));
         }
         if let Some(name) = wire.display_name.as_deref() {
-            let units = name.encode_utf16().count();
             if wire.kind != DesignFeatureKind::WorkPlane
-                || name.trim().is_empty()
-                || !(1..=256).contains(&units)
-                || name.chars().any(char::is_control)
+                || !crate::records::identity::validate_display_name(name)
                 || admitted
                     .label
                     .as_ref()
@@ -3380,10 +3398,12 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
                     if admitted.paired_byte_offset.checked_sub(tail)
                         == Some(u64_from_index(companion::LEN))
                     {
-                        [0, marked_flags::SUPPRESSION_FLAG]
+                        [0_usize, marked_flags::SUPPRESSION_FLAG]
                             .into_iter()
                             .any(|marker| {
-                                tail.checked_add(u64_from_index(companion::FLAGS + marker))
+                                companion::FLAGS
+                                    .checked_add(marker)
+                                    .and_then(|off| tail.checked_add(u64_from_index(off)))
                                     == Some(flag.offset)
                             })
                     } else {
@@ -3405,6 +3425,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.companion_suppressed = wire.companion_suppressed;
         if wire.flange_side.is_some_and(|side| {
             use crate::layout::sheet_metal_scope_flange_side as flange_side;
+            const MIN_FLANGE_FRAME: usize = flange_side::CENTERED + 1;
             !matches!(
                 admitted.kind(),
                 DesignFeatureKind::Face | DesignFeatureKind::BaseFlange
@@ -3412,7 +3433,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
                 .byte_offset
                 .checked_add(u64_from_index(flange_side::SECOND_SIDE))
                 != Some(side.offset)
-                || admitted.frame_length < u64_from_index(flange_side::CENTERED + 1)
+                || admitted.frame_length < u64_from_index(MIN_FLANGE_FRAME)
         }) {
             return Err(DesignParameterScopePayloadError(
                 "flange_side outside a Face or BaseFlange frame".into(),
@@ -3495,6 +3516,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.profile_regions = profile_regions;
         admitted.group_profiles = group_profiles;
         admitted.operand_places = operand_places;
+        admitted.combine_tool_entities = combine_tool_entities;
         if wire.derived_base_owner.is_some_and(|owner| {
             !super::derived_base::is_derived_base(&admitted)
                 || !owner.frame_holds(admitted.byte_offset(), admitted.paired_byte_offset())
@@ -3541,335 +3563,6 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
     }
 }
 
-#[cfg(test)]
-impl From<DesignParameterScope> for DesignParameterScopeSerde {
-    fn from(scope: DesignParameterScope) -> Self {
-        let kind = scope.kind();
-        let history_state_id_offset = scope.history_state_id_offset();
-        let (reference_members, reference_member_offsets) = scope.reference_members.into_wire();
-        let mut wire = DesignParameterScopeSerde {
-            captured_positions: scope.captured_positions,
-            occurrence_transfer: scope.occurrence_transfer,
-            occurrence_transfer_intent: scope.occurrence_transfer_intent,
-            placed_occurrences: scope.placed_occurrences,
-            component_pattern: scope.component_pattern,
-            swept_selection: scope.swept_selection,
-            mesh_sources: scope.mesh_sources,
-            mesh_tessellation: scope.mesh_tessellation,
-            mesh_operation: scope.mesh_operation,
-            decal_prefix: scope.decal_prefix,
-            form_evidence: scope.form_evidence,
-            form_cages: scope.form_cages,
-            input_states: scope.input_states,
-            datum_inputs: scope.datum_inputs,
-            output_bodies: scope.output_bodies,
-            unbound_outputs: scope.unbound_outputs,
-            history_inferred: scope.history_inferred,
-            inserted_body_kind: scope.inserted_body_kind,
-            product_owner: scope.product_owner,
-            configured_suppression: scope.configured_suppression,
-            linked_scopes: scope.linked_scopes,
-            result_sketches: scope.result_sketches,
-            identity_history: scope.identity_history,
-            profile_regions: scope.profile_regions,
-            group_profiles: scope.group_profiles,
-            operand_places: scope.operand_places,
-            id: scope.id,
-            byte_offset: scope.byte_offset,
-            class_tag: scope.class_tag.into(),
-            record_index: scope.record_index,
-            frame_length: scope.frame_length,
-            kind,
-            source_kind: scope.source_kind,
-            kind_offset: scope.kind_offset,
-            extrude: None,
-            coil: None,
-            feature_ordinal: scope.feature_ordinal.get(),
-            feature_ordinal_offset: scope.feature_ordinal_offset,
-            label: scope.label,
-            display_name: scope.display_name,
-            item_name: scope.item_name,
-            tail_flags: scope.tail_flags,
-            companion_suppressed: scope.companion_suppressed,
-            flange_side: scope.flange_side,
-            history_state_id: scope.history_state_id,
-            history_state_id_offset,
-            previous_history_state_id: scope.previous_history_state_id,
-            previous_history_state_id_offset: scope.previous_history_state_id_offset,
-            reference_count_offset: scope.reference_count_offset,
-            reference_members,
-            reference_member_offsets,
-            solid_primitive: None,
-            direct_face_operation: None,
-            align_envelope: None,
-            move_operation: None,
-            modify_operation: None,
-            scale_operation: None,
-            linked_motions: None,
-            geometric_relationship: None,
-            silhouette_split_operation: None,
-            rib_operation: None,
-            reverse_normal_operation: None,
-            path_pattern_settings: None,
-            contour_flange_operation: None,
-            bend_operation: None,
-            convert_operation: None,
-            rip_operation: None,
-            corner_closure_operation: None,
-            unfold_operation: None,
-            refold_operation: None,
-            mesh_face_groups: None,
-            unstitch_operation: None,
-            split_tool_extension: None,
-            surface_stitch_operation: None,
-            surface_extend_operation: None,
-            surface_untrim_operation: None,
-            replace_face_operation: None,
-            surface_offset_operation: None,
-            ruled_surface_operation: None,
-            base_flange: None,
-            surface_patch_boundaries: Vec::new(),
-            surface_patch_normal: None,
-            surface_patch_selection: None,
-            edge_flange_operation: None,
-            edge_flange_construction: None,
-            hem_operation: None,
-            fixed_fillet_parameters: None,
-            fillet_sets: None,
-            fillet_full_rounds: None,
-            fixed_chamfer_parameters: None,
-            chamfer_sets: None,
-            chamfer_specification: None,
-            path_feature: None,
-            combine_operation: None,
-            combine_named_tail: None,
-            split_face_operation: None,
-            boundary_fill: None,
-            boundary_fill_named_tail: None,
-            thread_construction: None,
-            emboss_construction: None,
-            draft_operation: None,
-            circular_pattern_construction: None,
-            rectangular_pattern_construction: None,
-            assembly_alignment: None,
-            component_insert_construction: None,
-            component_insert_placement: None,
-            derived_instance_construction: None,
-            copy_paste_component_operation: None,
-            copy_paste_bodies_operation: None,
-            mirror_construction: None,
-            base_feature_construction: None,
-            work_plane_frame: None,
-            work_axis_construction: None,
-            joint_origin_frame: None,
-            work_point_construction: None,
-            unclosed_construction_operand_groups: scope.unclosed_construction_operand_groups,
-            deleted_members: scope.deleted_members,
-            derived_base_owner: scope.derived_base_owner,
-            derived_base_source: scope.derived_base_source,
-            derived_base_run: scope.derived_base_run,
-            component_item: scope.component_item,
-            component_unread: scope.component_unread,
-            hole_construction: None,
-            hole_extent: None,
-            sketch_entity: None,
-            paired_class_tag: scope.paired_class_tag.into(),
-            paired_byte_offset: scope.paired_byte_offset,
-        };
-        match scope.payload {
-            DesignScopePayload::Extrude(value) => wire.extrude = value,
-            DesignScopePayload::SpirePrimitive(value)
-            | DesignScopePayload::CoilPrimitive(value) => wire.coil = value,
-            DesignScopePayload::BaseFlange(value) => wire.base_flange = value,
-            DesignScopePayload::Revolve(value) => {
-                wire.path_feature = value.map(|value| DesignPathFeatureWire {
-                    path_feature_construction: Some(DesignPathFeatureConstruction::Revolve(value)),
-                    sweep_profile: None,
-                });
-            }
-            DesignScopePayload::Loft(value) => {
-                wire.path_feature = value.map(|value| DesignPathFeatureWire {
-                    path_feature_construction: Some(DesignPathFeatureConstruction::Loft(value)),
-                    sweep_profile: None,
-                });
-            }
-            DesignScopePayload::Sweep(value) => {
-                wire.path_feature = value.map(|sweep| DesignPathFeatureWire {
-                    path_feature_construction: sweep
-                        .construction
-                        .map(DesignPathFeatureConstruction::Sweep),
-                    sweep_profile: sweep.sweep_profile,
-                });
-            }
-            DesignScopePayload::Pipe(value) => {
-                wire.path_feature = value.map(|value| DesignPathFeatureWire {
-                    path_feature_construction: Some(DesignPathFeatureConstruction::Pipe(value)),
-                    sweep_profile: None,
-                });
-            }
-            DesignScopePayload::WorkPlane(value) => {
-                wire.work_plane_frame = value;
-            }
-            DesignScopePayload::JointOrigin(value)
-            | DesignScopePayload::CoordinateSystem(value) => {
-                wire.joint_origin_frame = value;
-            }
-            DesignScopePayload::Sketch(value) => wire.sketch_entity = value,
-            DesignScopePayload::SpherePrimitive(value) => {
-                wire.solid_primitive = value.map(DesignSolidPrimitive::Sphere);
-            }
-            DesignScopePayload::TorusPrimitive(value) => {
-                wire.solid_primitive = value.map(DesignSolidPrimitive::Torus);
-            }
-            DesignScopePayload::BoxPrimitive(value) => {
-                wire.solid_primitive = value.map(DesignSolidPrimitive::Box);
-            }
-            DesignScopePayload::CylinderPrimitive(value) => {
-                wire.solid_primitive = value.map(DesignSolidPrimitive::Cylinder);
-            }
-            DesignScopePayload::ReplaceFace(value) => wire.replace_face_operation = value,
-            DesignScopePayload::OffsetFaces(value) => {
-                wire.direct_face_operation = value.map(DesignDirectFaceOperation::OffsetFaces);
-            }
-            DesignScopePayload::Shell(value) => {
-                wire.direct_face_operation = value.map(DesignDirectFaceOperation::Shell);
-            }
-            DesignScopePayload::Thicken(value) => {
-                wire.direct_face_operation = value.map(DesignDirectFaceOperation::Thicken);
-            }
-            DesignScopePayload::Align(value) => wire.align_envelope = value,
-            DesignScopePayload::Move(value) | DesignScopePayload::MoveFace(value) => {
-                wire.move_operation = value;
-            }
-            DesignScopePayload::Modify(value) => wire.modify_operation = value,
-            DesignScopePayload::Scale(value) => {
-                wire.scale_operation = value;
-            }
-            DesignScopePayload::MotionLink(value) => wire.linked_motions = value,
-            DesignScopePayload::GeometricRelationship(value) => {
-                wire.geometric_relationship = value;
-            }
-            DesignScopePayload::SilhouetteSplit(value) => {
-                wire.silhouette_split_operation = value;
-            }
-            DesignScopePayload::Rib(value) | DesignScopePayload::Web(value) => {
-                wire.rib_operation = value;
-            }
-            DesignScopePayload::ReverseNormal(value) => {
-                wire.reverse_normal_operation = value;
-            }
-            DesignScopePayload::PathPattern(value) => wire.path_pattern_settings = value,
-            DesignScopePayload::GenerateFaceGroups(value)
-            | DesignScopePayload::CombineFaceGroups(value) => wire.mesh_face_groups = value,
-            DesignScopePayload::UnStitch(value) => wire.unstitch_operation = value,
-            DesignScopePayload::SurfaceStitch(value) => wire.surface_stitch_operation = value,
-            DesignScopePayload::SurfaceExtend(value) => wire.surface_extend_operation = value,
-            DesignScopePayload::SurfaceUntrim(value) => wire.surface_untrim_operation = value,
-            DesignScopePayload::SurfaceOffset(value) => wire.surface_offset_operation = value,
-            DesignScopePayload::SurfaceRuled(value) => wire.ruled_surface_operation = value,
-            DesignScopePayload::SurfacePatch(value) => {
-                wire.surface_patch_boundaries = value.boundaries;
-                wire.surface_patch_normal = value.normal;
-                wire.surface_patch_selection = value.selection;
-            }
-            DesignScopePayload::EdgeFlange(value) => match value {
-                DesignEdgeFlangeScope::Legacy(operation) => {
-                    wire.edge_flange_operation = Some(operation);
-                }
-                DesignEdgeFlangeScope::ReferenceFramed(construction) => {
-                    wire.edge_flange_construction = Some(construction);
-                }
-                DesignEdgeFlangeScope::Unresolved => {}
-            },
-            DesignScopePayload::Hem(value) => wire.hem_operation = value,
-            DesignScopePayload::ContourFlange(value) => wire.contour_flange_operation = value,
-            DesignScopePayload::Bend(value) => wire.bend_operation = value,
-            DesignScopePayload::ConvertToSheetMetal(value) => wire.convert_operation = value,
-            DesignScopePayload::Rip(value) => wire.rip_operation = value,
-            DesignScopePayload::CornerClosure(value) => wire.corner_closure_operation = value,
-            DesignScopePayload::Unfold(value) => wire.unfold_operation = value,
-            DesignScopePayload::Refold(value) => wire.refold_operation = value,
-            DesignScopePayload::Fillet(value) => {
-                wire.fixed_fillet_parameters = value.fixed;
-                wire.fillet_sets = value.sets;
-                wire.fillet_full_rounds = value.full_rounds;
-            }
-            DesignScopePayload::Chamfer(value) => {
-                wire.fixed_chamfer_parameters = value.fixed;
-                wire.chamfer_sets = value.sets;
-                wire.chamfer_specification = value.specification;
-            }
-            DesignScopePayload::Combine(value) => {
-                wire.combine_operation = value.operation;
-                wire.combine_named_tail = value.named_tail;
-            }
-            DesignScopePayload::SplitFace(value) => {
-                wire.split_face_operation = value;
-            }
-            DesignScopePayload::BoundaryFill(value) => {
-                wire.boundary_fill = value.prefix;
-                wire.boundary_fill_named_tail = value.named_tail;
-            }
-            DesignScopePayload::Thread(value) => wire.thread_construction = value,
-            DesignScopePayload::Emboss(value) => wire.emboss_construction = value,
-            DesignScopePayload::Draft(value) => wire.draft_operation = value,
-            DesignScopePayload::CPattern(value) | DesignScopePayload::CircularPattern(value) => {
-                wire.circular_pattern_construction = value;
-            }
-            DesignScopePayload::RPattern(value) | DesignScopePayload::RectangularPattern(value) => {
-                wire.rectangular_pattern_construction = value;
-            }
-            DesignScopePayload::Assemble(value) | DesignScopePayload::AsBuilt(value) => {
-                wire.assembly_alignment = value;
-            }
-            DesignScopePayload::ComponentInsert(value) => {
-                wire.component_insert_construction = value.construction;
-                wire.component_insert_placement = value.unresolved_placement;
-            }
-            DesignScopePayload::DerivedInstance(value) => {
-                wire.derived_instance_construction = value;
-            }
-            DesignScopePayload::CopyPaste(value) => wire.copy_paste_component_operation = value,
-            DesignScopePayload::CopyPasteBodies(value) => wire.copy_paste_bodies_operation = value,
-            DesignScopePayload::Mirror(value) => {
-                wire.mirror_construction = value;
-            }
-            DesignScopePayload::BaseFeature(value) => wire.base_feature_construction = value,
-            DesignScopePayload::WorkAxis(value) => wire.work_axis_construction = value,
-            DesignScopePayload::WorkPoint(value) => wire.work_point_construction = value,
-            DesignScopePayload::Hole(value) => {
-                wire.hole_construction = value.point;
-                wire.hole_extent = value.extent;
-            }
-            DesignScopePayload::Split(value) => wire.split_tool_extension = value.extend_tool,
-            DesignScopePayload::SurfaceTrim
-            | DesignScopePayload::Canvas
-            | DesignScopePayload::Decal
-            | DesignScopePayload::BaseMeshFeature
-            | DesignScopePayload::CustomFeature
-            | DesignScopePayload::Form
-            | DesignScopePayload::DeleteFace
-            | DesignScopePayload::SurfaceDeleteFace
-            | DesignScopePayload::RemoveBody
-            | DesignScopePayload::Face
-            | DesignScopePayload::Native(_) => {}
-        }
-        if base_flange_scope_is_absent(wire.base_flange.as_ref()) {
-            wire.base_flange = None;
-        }
-        if coil_scope_is_absent(wire.coil.as_ref()) {
-            wire.coil = None;
-        }
-        if extrude_scope_is_absent(wire.extrude.as_ref()) {
-            wire.extrude = None;
-        }
-        if path_feature_scope_is_absent(wire.path_feature.as_ref()) {
-            wire.path_feature = None;
-        }
-        wire
-    }
-}
-
 fn reference_table_stride(draft: &DesignParameterScopeDraft) -> Option<usize> {
     let last = draft.reference_members.offsets().next_back()?;
     let count = u64_from_index(draft.reference_members.len());
@@ -3877,7 +3570,7 @@ fn reference_table_stride(draft: &DesignParameterScopeDraft) -> Option<usize> {
         .into_iter()
         .find(|stride| {
             let stride = u64_from_index(*stride);
-            last.checked_add(stride + 7) == Some(draft.kind_offset)
+            stride.checked_add(7).and_then(|end| last.checked_add(end)) == Some(draft.kind_offset)
                 && draft
                     .reference_count_offset
                     .checked_add(5)
@@ -3913,14 +3606,15 @@ impl DesignParameterScope {
             extend_tool: Some(extension),
         }) = &draft.payload
         {
-            let without_properties =
+            const WITHOUT_PROPERTIES: u64 =
                 u64_from_index(crate::layout::split_body_scope_prefix::LEN + 1);
-            let with_empty_properties = without_properties + u64_from_index(size_of::<u32>());
+            const WITH_EMPTY_PROPERTIES: u64 =
+                WITHOUT_PROPERTIES + u64_from_index(size_of::<u32>());
             let relative = extension.offset.checked_sub(draft.byte_offset);
             let reference = extension
                 .offset
                 .checked_add(u64_from_index(crate::layout::split_body_extension::LEN));
-            if (relative != Some(without_properties) && relative != Some(with_empty_properties))
+            if (relative != Some(WITHOUT_PROPERTIES) && relative != Some(WITH_EMPTY_PROPERTIES))
                 || reference.is_none_or(|at| at >= draft.reference_count_offset)
             {
                 return Err(fail("split_tool_extension"));
@@ -3989,7 +3683,14 @@ impl DesignParameterScope {
                 let label = draft
                     .label
                     .as_ref()
-                    .map_or(0, |label| 2 * label.value.encode_utf16().count());
+                    .and_then(|label| label.value.encode_utf16().count().checked_mul(2));
+                let Some(label) = (if draft.label.is_some() {
+                    label
+                } else {
+                    Some(0)
+                }) else {
+                    return false;
+                };
                 named_tail.is_none()
                     && tail.checked_sub(label).is_some_and(|unlabeled| {
                         crate::records::feature::scope_layout::typed_scope_previous_history_offset(
@@ -4006,7 +3707,7 @@ impl DesignParameterScope {
         let mut labeled_previous_history = None;
         if let Some(label) = &draft.label {
             let units = label.value.encode_utf16().count();
-            let label_bytes = units * 2;
+            let label_bytes = units.checked_mul(2).ok_or_else(|| fail("label"))?;
             if kind == "Hole" {
                 named_hole_history = crate::records::feature::scope_layout::named_reciprocal_hole_previous_history_offset(
                     tail, units,
@@ -4064,7 +3765,7 @@ impl DesignParameterScope {
                 || named_tail.is_some_and(|references| {
                     label
                         .offset
-                        .checked_add(u64_from_index(units * 2))
+                        .checked_add(u64_from_index(label_bytes))
                         .is_none_or(|end| !references.offsets_valid(end, draft.paired_byte_offset))
                 })
             {
@@ -4201,7 +3902,9 @@ impl DesignParameterScope {
                 .ok_or_else(|| fail("reference_member_offsets"))?;
         }
         let table_end = match draft.reference_members.offsets().next_back() {
-            Some(offset) => offset.checked_add(u64_from_index(stride) + 7),
+            Some(offset) => u64_from_index(stride)
+                .checked_add(7)
+                .and_then(|end| offset.checked_add(end)),
             None => draft.reference_count_offset.checked_add(12),
         };
         if draft.reference_members.offsets().count() != draft.reference_members.len()
@@ -4269,6 +3972,7 @@ impl DesignParameterScope {
             profile_regions: Vec::new(),
             group_profiles: Vec::new(),
             operand_places: Vec::new(),
+            combine_tool_entities: Vec::new(),
             payload: draft.payload,
             unclosed_construction_operand_groups: draft.unclosed_construction_operand_groups,
             deleted_members: draft.deleted_members,
@@ -4347,9 +4051,10 @@ impl DesignParameterScope {
         if self.kind() != DesignFeatureKind::Hole {
             return None;
         }
-        let label_bytes = self.label.as_ref().map_or(0, |label| {
-            u64_from_index(label.value.encode_utf16().count() * 2)
-        });
+        let label_bytes = match &self.label {
+            Some(label) => u64_from_index(label.value.encode_utf16().count().checked_mul(2)?),
+            None => 0,
+        };
         let start = self.feature_ordinal_offset.checked_add(label_bytes)?;
         let (member_count, marker) = match (
             self.label.is_some(),
@@ -4372,19 +4077,24 @@ impl DesignParameterScope {
     }
     pub fn reciprocal_hole_thread_reference_offset(&self) -> Option<u64> {
         use crate::layout::reciprocal_hole_tail as tail;
+        const THREAD_REF_OFFSET: usize = tail::SELF_REFERENCE + 11;
         let (start, member_count, _) = self.reciprocal_hole_tail_start()?;
         (member_count == 2)
-            .then(|| start.checked_add(u64_from_index(tail::SELF_REFERENCE + 11)))
+            .then(|| start.checked_add(u64_from_index(THREAD_REF_OFFSET)))
             .flatten()
     }
     pub fn reciprocal_hole_suppression_offsets(&self) -> Option<[u64; 2]> {
         use crate::layout::reciprocal_hole_tail as tail;
         let (start, member_count, marker) = self.reciprocal_hole_tail_start()?;
-        let first =
-            start.checked_add(u64_from_index(tail::SELF_REFERENCE + 11 * member_count + 1))?;
+        let first_rel = member_count
+            .checked_mul(11)?
+            .checked_add(tail::SELF_REFERENCE)?
+            .checked_add(1)?;
+        let first = start.checked_add(u64_from_index(first_rel))?;
+        let second_rel = 31_u64.checked_add(marker)?;
         let second = self
             .previous_history_state_id_offset?
-            .checked_add(20 + 11 + marker)?;
+            .checked_add(second_rel)?;
         Some([first, second])
     }
     pub fn reciprocal_hole_own_suppression_offsets(&self) -> Option<Vec<u64>> {
@@ -4857,71 +4567,49 @@ impl DesignParameterScope {
         }
     }
 
-    pub fn circular_pattern_construction(&self) -> Option<&DesignCircularPatternConstruction> {
-        match &self.payload {
-            DesignScopePayload::CPattern(value) | DesignScopePayload::CircularPattern(value) => {
-                value.as_ref()
-            }
-            _ => None,
-        }
-    }
+    scope_payload_accessors!(
+        circular_pattern_construction,
+        circular_pattern_construction_mut,
+        DesignCircularPatternConstruction,
+        CPattern | CircularPattern
+    );
 
-    pub fn circular_pattern_construction_mut(
-        &mut self,
-    ) -> Option<&mut DesignCircularPatternConstruction> {
-        match &mut self.payload {
-            DesignScopePayload::CPattern(value) | DesignScopePayload::CircularPattern(value) => {
-                value.as_mut()
-            }
-            _ => None,
-        }
-    }
+    scope_payload_accessors!(
+        rectangular_pattern_construction,
+        rectangular_pattern_construction_mut,
+        DesignRectangularPatternConstruction,
+        RPattern | RectangularPattern
+    );
 
-    pub fn rectangular_pattern_construction(
-        &self,
-    ) -> Option<&DesignRectangularPatternConstruction> {
-        match &self.payload {
-            DesignScopePayload::RPattern(value) | DesignScopePayload::RectangularPattern(value) => {
-                value.as_ref()
-            }
-            _ => None,
-        }
-    }
-
-    pub fn rectangular_pattern_construction_mut(
-        &mut self,
-    ) -> Option<&mut DesignRectangularPatternConstruction> {
-        match &mut self.payload {
-            DesignScopePayload::RPattern(value) | DesignScopePayload::RectangularPattern(value) => {
-                value.as_mut()
-            }
-            _ => None,
-        }
-    }
-
-    pub fn assembly_alignment(&self) -> Option<&DesignAssemblyAlignment> {
-        match &self.payload {
-            DesignScopePayload::Assemble(value) | DesignScopePayload::AsBuilt(value) => {
-                value.as_ref()
-            }
-            _ => None,
-        }
-    }
-
-    pub fn assembly_alignment_mut(&mut self) -> Option<&mut DesignAssemblyAlignment> {
-        match &mut self.payload {
-            DesignScopePayload::Assemble(value) | DesignScopePayload::AsBuilt(value) => {
-                value.as_mut()
-            }
-            _ => None,
-        }
-    }
+    scope_payload_accessors!(
+        assembly_alignment,
+        assembly_alignment_mut,
+        DesignAssemblyAlignment,
+        Assemble | AsBuilt
+    );
 
     pub fn component_insert_construction(&self) -> Option<&DesignComponentInsertConstruction> {
         match &self.payload {
             DesignScopePayload::ComponentInsert(value) => value.construction.as_ref(),
             _ => None,
         }
+    }
+
+    /// The occurrence key that the carrier of a `Component Insert` stores.
+    pub fn component_insert_occurrence_key(&self) -> Option<&str> {
+        self.component_insert_construction()
+            .map_or_else(
+                || self.component_insert_placement()?.occurrence_key.as_ref(),
+                |construction| construction.occurrence_key.as_ref(),
+            )
+            .map(|key| key.value.as_str())
+    }
+
+    /// Whether the occurrence key of a `Component Insert` yields to an equal key
+    /// of another record.
+    pub fn component_insert_key_yields(&self) -> bool {
+        self.component_insert_construction()
+            .is_none_or(|construction| construction.key_yields)
     }
 
     pub fn component_insert_placement(&self) -> Option<&DesignComponentInsertPlacement> {
@@ -5041,11 +4729,12 @@ impl DesignParameterScope {
     }
 
     pub fn has_typed_references(&self) -> bool {
+        const TYPED_TAIL_STEP: u64 = u64_from_index(crate::bytes::TYPED_LOCAL_REFERENCE_LEN) + 7;
         self.reference_members()
             .offsets()
             .last()
             .and_then(|last| self.kind_offset().checked_sub(*last))
-            == Some(u64_from_index(crate::bytes::TYPED_LOCAL_REFERENCE_LEN) + 7)
+            == Some(TYPED_TAIL_STEP)
     }
 
     pub fn extrude_side_controls(&self) -> Option<DesignExtrudeSideControls> {
@@ -5071,6 +4760,11 @@ impl DesignParameterScope {
     pub fn extrude_opposed_normal(&self) -> Option<DesignExtrudeOpposedNormal> {
         self.extrude()
             .and_then(|extrude| extrude.extrude_opposed_normal)
+    }
+
+    pub fn extrude_cap_profile(&self) -> Option<&DesignExtrudeCapProfile> {
+        self.extrude()
+            .and_then(|extrude| extrude.extrude_cap_profile.as_ref())
     }
 
     pub fn extrude_profile_places(&self) -> &[DesignProfilePlaces] {
@@ -5211,6 +4905,22 @@ impl DesignParameterScope {
         self.frame_length()
             == u64_from_index(crate::layout::coil_short_ten_reference_compact_scope::LEN)
             && self.coil_has_ten_reference_compact_prologue()
+    }
+
+    /// Frame length that this Coil scope has with the prefix word of its
+    /// prologue, which the unprefixed prologue omits.
+    pub fn coil_prefixed_frame_length(&self) -> Option<u64> {
+        use crate::layout::{
+            coil_long_scope_fixed_prologue as unprefixed,
+            coil_ten_reference_compact_prologue as prefixed,
+        };
+        const OMITTED: u64 = u64_from_index(prefixed::OPERATION - unprefixed::OPERATION);
+        let omitted = if self.coil_operation_at(unprefixed::OPERATION) {
+            OMITTED
+        } else {
+            0
+        };
+        self.frame_length().checked_add(omitted)
     }
 
     fn coil_has_ten_reference_compact_prologue(&self) -> bool {
@@ -5385,32 +5095,51 @@ impl DesignParameterScopeDraft {
     }
 
     pub fn layout_fixture_in_frame(&mut self) {
-        self.paired_byte_offset = self.byte_offset + self.frame_length;
+        let paired = self.byte_offset.checked_add(self.frame_length);
+        assert!(paired.is_some(), "fixture paired_byte_offset overflow");
+        if let Some(paired) = paired {
+            self.paired_byte_offset = paired;
+        }
         self.layout_fixture_references();
         self.layout_fixture_tail();
     }
 
     pub fn layout_fixture_frame(&mut self) {
         self.layout_fixture_references();
-        self.paired_byte_offset = self.paired_byte_offset.max(self.kind_offset + 96);
-        self.frame_length = self.paired_byte_offset - self.byte_offset;
+        let min_paired = self.kind_offset.checked_add(96);
+        assert!(min_paired.is_some(), "fixture paired_byte_offset overflow");
+        if let Some(min_paired) = min_paired {
+            self.paired_byte_offset = self.paired_byte_offset.max(min_paired);
+        }
+        let frame_length = self.paired_byte_offset.checked_sub(self.byte_offset);
+        assert!(frame_length.is_some(), "fixture frame_length underflow");
+        if let Some(frame_length) = frame_length {
+            self.frame_length = frame_length;
+        }
         self.layout_fixture_tail();
     }
 
     pub fn layout_fixture_references(&mut self) {
-        self.reference_members = ReferenceRun::located(
-            self.reference_members
-                .values()
-                .copied()
-                .enumerate()
-                .map(|(ordinal, value)| crate::records::identity::Located {
-                    value,
-                    offset: self.reference_count_offset + 5 + 11 * u64_from_index(ordinal),
-                })
-                .collect(),
-        );
-        self.kind_offset =
-            self.reference_count_offset + 12 + 11 * u64_from_index(self.reference_members.len());
+        let mut members = Vec::new();
+        for (ordinal, value) in self.reference_members.values().copied().enumerate() {
+            let offset = u64_from_index(ordinal)
+                .checked_mul(11)
+                .and_then(|step| step.checked_add(5))
+                .and_then(|off| self.reference_count_offset.checked_add(off));
+            assert!(offset.is_some(), "fixture reference offset overflow");
+            if let Some(offset) = offset {
+                members.push(crate::records::identity::Located { value, offset });
+            }
+        }
+        self.reference_members = ReferenceRun::located(members);
+        let kind_offset = u64_from_index(self.reference_members.len())
+            .checked_mul(11)
+            .and_then(|step| step.checked_add(12))
+            .and_then(|off| self.reference_count_offset.checked_add(off));
+        assert!(kind_offset.is_some(), "fixture kind_offset overflow");
+        if let Some(kind_offset) = kind_offset {
+            self.kind_offset = kind_offset;
+        }
     }
 
     pub fn layout_fixture_tail(&mut self) {
@@ -5421,11 +5150,29 @@ impl DesignParameterScopeDraft {
                 (DesignFeatureKind::CopyPasteBodies, None) => (78, 0),
                 _ => (72, 30),
             };
-        self.feature_ordinal_offset = self.paired_byte_offset - tail_length;
-        self.previous_history_state_id_offset = self.previous_history_state_id.map(|previous| {
-            self.history_state_id.get_or_insert(previous + 1);
-            self.feature_ordinal_offset + previous_delta
-        });
+        let feature_ordinal_offset = self.paired_byte_offset.checked_sub(tail_length);
+        assert!(
+            feature_ordinal_offset.is_some(),
+            "fixture feature_ordinal_offset underflow"
+        );
+        if let Some(feature_ordinal_offset) = feature_ordinal_offset {
+            self.feature_ordinal_offset = feature_ordinal_offset;
+        }
+        if let Some(previous) = self.previous_history_state_id {
+            let next_history = previous.checked_add(1);
+            assert!(next_history.is_some(), "fixture history_state_id overflow");
+            if let Some(next_history) = next_history {
+                self.history_state_id.get_or_insert(next_history);
+            }
+            let prev_offset = self.feature_ordinal_offset.checked_add(previous_delta);
+            assert!(
+                prev_offset.is_some(),
+                "fixture previous_history_state_id_offset overflow"
+            );
+            self.previous_history_state_id_offset = prev_offset;
+        } else {
+            self.previous_history_state_id_offset = None;
+        }
     }
 }
 

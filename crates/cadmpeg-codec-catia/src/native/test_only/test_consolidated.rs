@@ -1,24 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::require_ordered_records;
+use crate::checked::UnitFrame3;
 use crate::families::b2::records::{B2PlaneCarrierLayout, B2PlaneCarrierPayload};
 use crate::native::chamfer::{CatiaConsolidatedChamfer, CatiaObjectChamfer};
 use crate::native::class5b5c::CatiaConsolidatedClass5b5cRecord;
 use crate::native::{
     CatiaConsolidatedCircle, CatiaConsolidatedCone, CatiaConsolidatedCylinder,
-    CatiaConsolidatedCylinderPayload, CatiaConsolidatedLineProfile,
-    CatiaConsolidatedParameterPoint, CatiaConsolidatedPcurve, CatiaConsolidatedPlaneCarrier,
-    CatiaConsolidatedReferenceList, CatiaConsolidatedRevolution, CatiaConsolidatedSphere,
-    CatiaConsolidatedTorus,
+    CatiaConsolidatedLineProfile, CatiaConsolidatedParameterPoint, CatiaConsolidatedPcurve,
+    CatiaConsolidatedPlaneCarrier, CatiaConsolidatedReferenceList, CatiaConsolidatedRevolution,
+    CatiaConsolidatedSphere, CatiaConsolidatedTorus,
 };
 use cadmpeg_ir::geometry::nurbs::knots_strictly_increasing;
 use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::HashMap;
 use std::mem::size_of;
-
-fn dot(first: [f64; 3], second: [f64; 3]) -> f64 {
-    first[0] * second[0] + first[1] * second[1] + first[2] * second[2]
-}
 
 fn cross_departs(first: [f64; 3], second: [f64; 3], axis: [f64; 3], tolerance: f64) -> bool {
     let cross = [
@@ -30,13 +26,6 @@ fn cross_departs(first: [f64; 3], second: [f64; 3], axis: [f64; 3], tolerance: f
         .iter()
         .zip(axis)
         .any(|(cross, axis)| (cross - axis).abs() > tolerance)
-}
-
-fn is_orthonormal_right_handed(x: [f64; 3], y: [f64; 3], axis: [f64; 3]) -> bool {
-    !(dot(x, y).abs() > 1.0e-12
-        || dot(x, axis).abs() > 1.0e-12
-        || dot(y, axis).abs() > 1.0e-12
-        || cross_departs(x, y, axis, 1.0e-12))
 }
 
 pub(super) fn validate_consolidated_class5b5c_records(
@@ -166,25 +155,7 @@ pub(super) fn validate_consolidated_cones(
         cones,
         "consolidated:cone",
         |cone| (&cone.id, cone.byte_offset),
-        |cone| {
-            let direction_x = cone.direction_x.get();
-            let direction_y = cone.direction_y.get();
-            let axis = cone.axis.get();
-            (cross_departs(direction_x, direction_y, axis, 1.0e-9)
-                && cross_departs(direction_y, direction_x, axis, 1.0e-9))
-                || cone.radial_angle.get() <= 0.0
-                || cone.radial_angle.get() >= std::f64::consts::FRAC_PI_2
-                || !crate::analytic::angular_range_is_in_turn(
-                    cone.angular_range.endpoints(),
-                    cone.angular_domain.endpoints(),
-                )
-                || crate::analytic::cone_radius_at(
-                    cone.reference_radius.get(),
-                    cone.radial_angle,
-                    cone.slant_range.lower(),
-                )
-                .is_none()
-        },
+        |cone| !cone.is_valid(),
         |id| format!("consolidated cone `{id}` is structurally invalid"),
     )
 }
@@ -196,61 +167,7 @@ pub(super) fn validate_consolidated_cylinders(
         cylinders,
         "consolidated:cylinder",
         |cylinder| (&cylinder.id, cylinder.byte_offset),
-        |cylinder| {
-            let payload_valid = match &cylinder.payload {
-                CatiaConsolidatedCylinderPayload::Layout52 {
-                    frame_token,
-                    axis,
-                    reference_direction,
-                } => {
-                    *frame_token == 0x1d
-                        && axis.get() == [1.0, 0.0, 0.0]
-                        && reference_direction.get() == [0.0, 1.0, 0.0]
-                        && dot(axis.get(), reference_direction.get()).abs() <= 1.0e-9
-                        && crate::families::b2::records::circle_range_is_full_turn(
-                            cylinder.radius.get(),
-                            cylinder.u_range.endpoints(),
-                        )
-                }
-                CatiaConsolidatedCylinderPayload::Layout5a {
-                    frame_token,
-                    axis,
-                    reference_direction,
-                } => {
-                    matches!(*frame_token, 0x19 | 0x1c)
-                        && axis.get()[2] == 0.0
-                        && reference_direction.get() == [-axis.get()[1], axis.get()[0], 0.0]
-                        && dot(axis.get(), reference_direction.get()).abs() <= 1.0e-9
-                        && crate::families::b2::records::circle_range_is_full_turn(
-                            cylinder.radius.get(),
-                            cylinder.u_range.endpoints(),
-                        )
-                }
-                CatiaConsolidatedCylinderPayload::RangeOrigin {
-                    stored_vector,
-                    axis,
-                    reference_direction,
-                    range_origin,
-                } => {
-                    cylinder.payload.layout() == 0x62
-                        && range_origin.is_finite()
-                        && axis.get() == [0.0, 1.0, 0.0]
-                        && reference_direction.get()
-                            == [stored_vector.get()[0], 0.0, stored_vector.get()[1]]
-                        && crate::families::b2::records::circle_range_is_within_full_turn(
-                            cylinder.radius.get(),
-                            cylinder.u_range.endpoints(),
-                        )
-                        && range_origin.to_bits()
-                            == crate::families::b2::records::cylinder_range_origin(
-                                cylinder.radius.get(),
-                                cylinder.u_range.endpoints(),
-                            )
-                            .to_bits()
-                }
-            };
-            !payload_valid
-        },
+        |_| false,
         |id| format!("consolidated cylinder `{id}` is structurally invalid"),
     )
 }
@@ -374,10 +291,7 @@ pub(super) fn validate_consolidated_spheres(
         "consolidated:sphere",
         |sphere| (&sphere.id, sphere.byte_offset),
         |sphere| {
-            let direction_x = sphere.direction_x.get();
-            let direction_y = sphere.direction_y.get();
-            let axis = sphere.axis.get();
-            !is_orthonormal_right_handed(direction_x, direction_y, axis)
+            UnitFrame3::right_handed(sphere.axis, sphere.direction_x, sphere.direction_y).is_none()
                 || !crate::analytic::sphere_angular_ranges_are_valid(
                     sphere.azimuth_range.endpoints(),
                     sphere.latitude_range.endpoints(),
@@ -395,19 +309,62 @@ pub(super) fn validate_consolidated_tori(
         "consolidated:torus",
         |torus| (&torus.id, torus.byte_offset),
         |torus| {
-            let direction_x = torus.direction_x.get();
-            let direction_y = torus.direction_y.get();
-            let axis = torus.axis.get();
-            !is_orthonormal_right_handed(direction_x, direction_y, axis)
+            UnitFrame3::either_handed(torus.axis, torus.direction_x, torus.direction_y).is_none()
                 || !crate::analytic::periodic_angular_range_is_valid(
                     torus.major_angular_range.endpoints(),
                     torus.major_angular_domain.endpoints(),
                 )
-                || !crate::analytic::periodic_angular_range_is_valid(
+                || !crate::analytic::torus_tube_range_is_valid(
+                    [torus.major_radius.get(), torus.minor_radius.get()],
                     torus.minor_angular_range.endpoints(),
                     torus.minor_angular_domain.endpoints(),
                 )
         },
         |id| format!("consolidated torus `{id}` is structurally invalid"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_consolidated_tori;
+    use crate::checked::ExactUnitVector3;
+    use crate::native::CatiaConsolidatedTorus;
+    use cadmpeg_ir::scalar::{
+        FinitePoint3, FiniteReal, IncreasingParameterInterval, PositiveLength, PositiveReal,
+    };
+
+    #[test]
+    fn validate_consolidated_tori_accepts_left_handed_frame() {
+        let torus = CatiaConsolidatedTorus {
+            id: "catia:consolidated:torus#0".to_owned(),
+            byte_offset: 0,
+            center: FinitePoint3::from_coordinates(
+                FiniteReal::ZERO,
+                FiniteReal::ZERO,
+                FiniteReal::ZERO,
+            )
+            .coordinates()
+            .into(),
+            direction_x: ExactUnitVector3::new([1.0, 0.0, 0.0]).expect("dx"),
+            direction_y: ExactUnitVector3::new([0.0, -1.0, 0.0]).expect("dy"),
+            axis: ExactUnitVector3::new([0.0, 0.0, 1.0]).expect("axis"),
+            major_radius: PositiveLength::new(10.0).expect("major"),
+            minor_radius: PositiveLength::new(2.0).expect("minor"),
+            major_angular_range: IncreasingParameterInterval::new([0.0, 1.0]).expect("range"),
+            major_angular_domain: IncreasingParameterInterval::new([
+                0.5 - std::f64::consts::PI,
+                0.5 + std::f64::consts::PI,
+            ])
+            .expect("domain"),
+            minor_angular_range: IncreasingParameterInterval::new([0.0, 1.0]).expect("range"),
+            minor_angular_domain: IncreasingParameterInterval::new([
+                0.5 - std::f64::consts::PI,
+                0.5 + std::f64::consts::PI,
+            ])
+            .expect("domain"),
+            major_scale: PositiveReal::new(10.0).expect("scale"),
+            minor_scale: PositiveReal::new(2.0).expect("scale"),
+        };
+        assert!(validate_consolidated_tori(&[torus]).is_ok());
+    }
 }

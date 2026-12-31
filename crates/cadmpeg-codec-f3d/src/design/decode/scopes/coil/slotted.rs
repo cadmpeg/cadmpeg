@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Coil scopes whose driving dimensions occupy nullable reference slots.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::shared_frames::extrude_operation_at;
 use super::CoilDiscriminators;
@@ -10,9 +11,7 @@ use crate::layout::coil_ten_reference_compact_prologue as references;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::{local_reference_target, typed_local_reference_target};
-use cadmpeg_f3d_native::records::feature::coil::{
-    DesignCoilExtent, DesignCoilSection, DesignCoilSectionPlacement, DesignCoilTransform,
-};
+use cadmpeg_f3d_native::records::feature::coil::{DesignCoilExtent, DesignCoilTransform};
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::identity::{Located, MaybeRecordedValue, RecordedValue};
@@ -70,11 +69,13 @@ pub(super) fn read(
         return None;
     }
     let bytes = bytes.get(..paired_at)?;
-    let at = |offset: usize| start.checked_add(offset);
-    let left_hand_at = at(prologue::LEFT_HAND)?;
-    if empty_prologue_end(bytes, start)? != left_hand_at {
-        return None;
-    }
+    let left_hand_at = empty_prologue_end(bytes, start)?;
+    let omitted = start
+        .checked_add(prologue::LEFT_HAND)?
+        .checked_sub(left_hand_at)?;
+    // Each field lies before its prefixed offset by the length of the prefix
+    // word that the prologue omits.
+    let at = |offset: usize| start.checked_add(offset)?.checked_sub(omitted);
     let clockwise = match bytes.get(left_hand_at)? {
         0 => true,
         1 => false,
@@ -137,21 +138,10 @@ pub(super) fn read(
     };
     slots.dimension(revolutions)?;
     let position = slots.word()?;
-    let section_placement = match position.value {
-        1 => DesignCoilSectionPlacement::Inside,
-        2 => DesignCoilSectionPlacement::Center,
-        3 => DesignCoilSectionPlacement::Outside,
-        _ => return None,
-    };
+    let section_placement = super::coil_section_placement(position.value)?;
     slots.member()?;
     let shape = slots.word()?;
-    let section = match shape.value {
-        1 => DesignCoilSection::Circular,
-        2 => DesignCoilSection::Square,
-        3 => DesignCoilSection::ExternalTriangle,
-        4 => DesignCoilSection::InternalTriangle,
-        _ => return None,
-    };
+    let section = super::coil_section_shape(shape.value)?;
     slots.member()?;
     Some(SlottedCoil {
         discriminators: CoilDiscriminators {

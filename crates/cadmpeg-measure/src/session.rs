@@ -226,6 +226,18 @@ impl<'ir> Measurer<'ir> {
         self.0.measure_reading(ctx, selection, None)
     }
 
+    /// Measure the selection using solid-only flux components for shell-role
+    /// classification (signed volume, closure, area bound, and bounding box,
+    /// skipping area-moment and inertia quadrature).
+    pub fn measure_shell_roles(
+        &self,
+        ctx: &DecodeContext<'_>,
+        selection: &Selection,
+    ) -> Result<MeasureReport, MeasureError> {
+        self.0
+            .measure_reading_with_work(ctx, selection, None, Work::Body)
+    }
+
     #[cfg(test)]
     pub(crate) fn measure_reading(
         &self,
@@ -275,11 +287,40 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         selection: &Selection,
         reads: Option<&BTreeMap<&str, BodyReads>>,
     ) -> Result<MeasureReport, MeasureError> {
+        self.measure_reading_with_work(ctx, selection, reads, Work::Row)
+    }
+
+    pub(crate) fn measure_reading_with_work(
+        &self,
+        ctx: &DecodeContext<'_>,
+        selection: &Selection,
+        reads: Option<&BTreeMap<&str, BodyReads>>,
+        work: Work,
+    ) -> Result<MeasureReport, MeasureError> {
         let rows = self.resolve_rows(selection)?;
+        let carriers = self.procedural_carriers(&rows, selection)?;
+        let sampled = self.sample_procedural(ctx, carriers)?;
+        if sampled.is_empty() {
+            return self.measure_rows(ctx, selection, rows, reads, work);
+        }
+        let owners = self.owners.with_samples(&sampled);
+        let prepared = MeasureSession {
+            input: self.input,
+            options: self.options.clone(),
+            owners,
+        };
+        prepared.measure_rows(ctx, selection, rows, reads, work)
+    }
+
+    pub(super) fn sample_procedural(
+        &self,
+        ctx: &DecodeContext<'_>,
+        surfaces: BTreeSet<&'ir str>,
+    ) -> Result<std::collections::BTreeMap<String, CheckedFit>, ResourceLimit> {
         let mut sampled = std::collections::BTreeMap::new();
         let mut approximator =
             cadmpeg_ir::eval::approximation::Approximator::new(self.input.ir, ctx);
-        for id in self.procedural_carriers(&rows, selection)? {
+        for id in surfaces {
             let Some(surface) = self.owners.surface(id) else {
                 continue;
             };
@@ -299,18 +340,9 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
             sampled.insert(id.to_owned(), fit);
         }
         if let Some(limit) = approximator.resource_limit() {
-            return Err(limit.into());
+            return Err(limit);
         }
-        if sampled.is_empty() {
-            return self.measure_rows(ctx, selection, rows, reads);
-        }
-        let owners = self.owners.with_samples(&sampled);
-        let prepared = MeasureSession {
-            input: self.input,
-            options: self.options.clone(),
-            owners,
-        };
-        prepared.measure_rows(ctx, selection, rows, reads)
+        Ok(sampled)
     }
 
     fn procedural_carriers(
@@ -321,19 +353,34 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         if matches!(&rows.instances, Some(Err(_))) {
             return Ok(BTreeSet::new());
         }
-        let mut surface_ids: BTreeSet<&str> = rows
-            .needed_faces
+        self.procedural_surfaces(
+            &rows.needed_faces,
+            &rows.needed_edges,
+            selection
+                .surfaces
+                .iter()
+                .map(cadmpeg_ir::ids::SurfaceId::as_str),
+        )
+        .map_err(Into::into)
+    }
+
+    pub(super) fn procedural_surfaces<'s>(
+        &self,
+        needed_faces: &BTreeSet<&'ir str>,
+        needed_edges: &BTreeSet<&'ir str>,
+        extra_surfaces: impl IntoIterator<Item = &'s str>,
+    ) -> Result<BTreeSet<&'ir str>, ResourceLimit> {
+        let mut surface_ids: BTreeSet<&'ir str> = needed_faces
             .iter()
             .filter_map(|id| self.owners.face(id))
             .map(|face| face.surface.as_str())
             .collect();
         surface_ids.extend(
-            selection
-                .surfaces
-                .iter()
-                .map(cadmpeg_ir::ids::SurfaceId::as_str),
+            extra_surfaces
+                .into_iter()
+                .filter_map(|id| self.owners.surface(id).map(|surface| surface.id.as_str())),
         );
-        for id in &rows.needed_edges {
+        for id in needed_edges {
             let Some(edge) = self.owners.edge(id) else {
                 continue;
             };
@@ -526,6 +573,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         selection: &Selection,
         rows: ResolvedRows<'ir>,
         reads: Option<&BTreeMap<&str, BodyReads>>,
+        work: Work,
     ) -> Result<MeasureReport, MeasureError> {
         let ResolvedRows {
             space,
@@ -579,6 +627,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                 placements: &placements,
                 edge_body_override: None,
                 reads,
+                work,
             },
         )?;
         let SubsetMeasures {
@@ -834,6 +883,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                     placements: &placements,
                     edge_body_override: Some(*body_id),
                     reads: None,
+                    work: Work::Row,
                 },
             )?;
             templates.push(subset);
@@ -845,6 +895,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         let mut surface_out = Vec::new();
         let mut emitted_surfaces: BTreeSet<&'ir str> = BTreeSet::new();
         let mut orientation_sets = OrientationSets::default();
+        let display = cadmpeg_ir::queries::DisplayQueries::of(self.input.ir);
 
         for instance in &enumerated {
             let body_id = instance.body.as_str();
@@ -865,7 +916,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                 row.placement = placement.clone();
                 if row.visible != Some(false) {
                     row.visible = crate::visibility::body_instance(
-                        self.input.ir,
+                        &display,
                         instance.body,
                         &instance.chain,
                         ctx,
@@ -949,6 +1000,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
             placements,
             edge_body_override,
             reads,
+            work,
         } = input;
         let placement_of = |body: Option<&str>| placement_in(placements, body);
 
@@ -973,6 +1025,11 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
             .into_iter()
             .filter_map(|edge_id| owners.edge(edge_id).map(|edge| (edge_id, edge)))
             .collect();
+        let edge_work = if work == Work::Orientation {
+            Work::Orientation
+        } else {
+            Work::Row
+        };
         let measured_edges = MeasureRun {
             ctx,
             pass,
@@ -986,7 +1043,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                 work: slice,
             };
             let placement = placement_of(edge_body_override.or_else(|| owners.edge_body(edge_id)));
-            measure_edge(&eval, owners, edge, &placement, Work::Row)
+            measure_edge(&eval, owners, edge, &placement, edge_work)
         })?;
         let mut edges: FastMap<&'ir str, EdgeGeometry<'ir>> =
             crate::fast_map_with_capacity(needed_edges.len());
@@ -1016,7 +1073,9 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                 work: slice,
             };
             let input = FaceInput {
-                work: if face_rows.contains(face_id) {
+                work: if work == Work::Orientation {
+                    Work::Orientation
+                } else if face_rows.contains(face_id) {
                     Work::Row
                 } else {
                     Work::Body
@@ -1030,7 +1089,12 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                     .filter(|_| need_flux)
                     .and_then(|body| flux_origins.get(body).copied()),
             };
-            input.measure(&eval, face, FaceNeeds::Report)
+            let needs = match work {
+                Work::Orientation => FaceNeeds::ClosureFlux,
+                Work::Body => FaceNeeds::Solid,
+                Work::Row | Work::Box => FaceNeeds::Report,
+            };
+            input.measure(&eval, face, needs)
         };
         let workers = cadmpeg_core::parallelism();
         let mut faces: FastMap<&'ir str, FaceResult<'ir>> =
@@ -1159,7 +1223,17 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
             placements,
             density: self.options.density,
         };
-        let body_out: Vec<BodyMeasures> = body_rows.iter().map(|body| bodies.row(body)).collect();
+        let body_out: Vec<BodyMeasures> = body_rows
+            .iter()
+            .map(|body| {
+                let mut row = bodies.row(body);
+                if work == Work::Body {
+                    // `FaceNeeds::Solid` skips `AREA_MOMENTS`, so never expose an area centroid.
+                    row.area_centroid = None;
+                }
+                row
+            })
+            .collect();
         Ok(SubsetMeasures {
             body_out,
             face_out,
@@ -1535,6 +1609,7 @@ struct SubsetInput<'a, 'ir> {
     placements: &'a FastMap<&'ir str, Outcome<Placement>>,
     edge_body_override: Option<&'ir str>,
     reads: Option<&'a BTreeMap<&'a str, BodyReads>>,
+    work: Work,
 }
 
 struct SubsetMeasures<'ir> {

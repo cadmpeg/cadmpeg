@@ -52,8 +52,8 @@ fn display_jt_segment_entity_refuses_before_identity_and_record_allocation() {
     set_fields(&mut data[..], "@165 02*16 u32:1 u32:24");
 
     crate::test_support::with_decode_context(|index_ctx| {
-        let indices = super::display_jt_indices(index_ctx, &container).unwrap();
         let mut unread = super::DisplayJtUnreadReasons::default();
+        let indices = super::display_jt_indices(index_ctx, &container, &mut unread).unwrap();
         let documents =
             super::display_jt_documents(index_ctx, &container, &indices, &mut unread).unwrap();
 
@@ -134,14 +134,20 @@ fn display_jt_shape_element_entity_refuses_before_identity_and_record_allocation
                 ctx,
                 &container,
                 std::slice::from_ref(&segment),
+                &mut super::DisplayJtUnreadReasons::default(),
             )
             .unwrap_err();
             assert!(matches!(error, CodecError::ResourceLimit(limit)
         if limit.dimension == ResourceDimension::Entities
             && limit.operation == "store DisplayJT shape element"));
             crate::test_support::with_decode_context(|service| {
-                let elements =
-                    super::display_jt_shape_lod_elements(service, &container, &[segment]).unwrap();
+                let elements = super::display_jt_shape_lod_elements(
+                    service,
+                    &container,
+                    &[segment],
+                    &mut super::DisplayJtUnreadReasons::default(),
+                )
+                .unwrap();
                 assert_eq!(elements.len(), 1);
             });
         },
@@ -175,8 +181,8 @@ fn legacy_display_jt_expands_the_logical_container_member() {
                 container.data.view().location().space,
                 View::over_retained(&file).location().space
             );
-            let indices = super::display_jt_indices(ctx, &container).unwrap();
             let mut unread = super::DisplayJtUnreadReasons::default();
+            let indices = super::display_jt_indices(ctx, &container, &mut unread).unwrap();
             let documents =
                 super::display_jt_documents(ctx, &container, &indices, &mut unread).unwrap();
             assert_eq!(documents.len(), 1);
@@ -191,7 +197,11 @@ fn legacy_display_jt_expands_the_logical_container_member() {
             assert_eq!(cache.len(), 1);
             assert_eq!(segments.len(), 1);
             let (elements, sequences) = super::display_jt_compressed_element_sequences(
-                &mut cache, ctx, &container, &segments,
+                &mut cache,
+                ctx,
+                &container,
+                &segments,
+                &mut unread,
             )
             .unwrap();
             assert_eq!(cache.len(), 1);

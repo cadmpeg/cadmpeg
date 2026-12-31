@@ -2,6 +2,8 @@
 //! ZW3D and legacy VX preamble detection, bounded marker/preview scanning,
 //! and container summary construction.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
@@ -19,8 +21,12 @@ use crate::loss::Zw3dLossCode;
 pub(crate) const PREAMBLE_LEN: usize = 0x300;
 /// Length of lines 1 through 4 in the 768-byte preamble (`0x80` bytes).
 pub(crate) const LINE_LEN: usize = 0x80;
+/// Offset of the newline terminating line 1 in the 768-byte preamble.
+const LINE1_NL: usize = LINE_LEN - 1;
 /// Fixed 2-byte prefix on line 2 of the 768-byte preamble.
 pub(crate) const LINE2_TAG: &[u8; 2] = b"@,";
+/// Exclusive end offset of the fixed 2-byte tag on line 2.
+const LINE2_TAG_END: usize = LINE_LEN + 2;
 /// Minimum prefix shared by variant `Z3` part containers.
 pub(crate) const Z3_VARIANT_MAGIC: &[u8; 8] = b"Z3******";
 /// Minimum contiguous `*` count after `Z3` to accept a variant header without
@@ -41,7 +47,8 @@ pub(crate) const LINE5_NL: usize = 0x2FF;
 /// Known internal ASCII marker tokens scanned in ZW3D bodies.
 pub(crate) const KNOWN_MARKERS: &[&str] = &["CGAT", "DMAT", "PMIDMAT", "WINDOWSNT", "ZWSOFT"];
 
-const PNG_SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+use cadmpeg_ir::assets::PNG_MAGIC as PNG_SIG;
+const PNG_MIN_LEN: usize = PNG_SIG.len() + 25;
 const BMP_MIN_FILE_LEN: usize = 54;
 
 /// Maximum prefix bytes inspected for marker confirmation during `detect()`.
@@ -108,7 +115,7 @@ pub(crate) fn detect(prefix: View<'_>) -> Confidence {
     }
 
     if is_full_768_line1(bytes, *b"Z3") {
-        if bytes.len() >= LINE_LEN + 2 && bytes[LINE_LEN..LINE_LEN + 2] == *LINE2_TAG {
+        if bytes.get(LINE_LEN..LINE2_TAG_END) == Some(LINE2_TAG.as_slice()) {
             return Confidence::High;
         }
         return Confidence::Medium;
@@ -123,11 +130,14 @@ pub(crate) fn detect(prefix: View<'_>) -> Confidence {
         if has_known_marker(&bytes[..scan_end]) {
             return Confidence::High;
         }
-        let star_run = bytes[2..].iter().take_while(|&&b| b == b'*').count();
+        let star_run = bytes
+            .get(2..)
+            .map_or(0, |tail| tail.iter().take_while(|&&b| b == b'*').count());
         if star_run >= MIN_VARIANT_STARS_NO_MARKER {
-            let after_stars = 2 + star_run;
-            if after_stars < bytes.len() && bytes[after_stars] == b'\n' {
-                return Confidence::Medium;
+            if let Some(after_stars) = 2_usize.checked_add(star_run) {
+                if bytes.get(after_stars) == Some(&b'\n') {
+                    return Confidence::Medium;
+                }
             }
             if star_run >= 32 {
                 return Confidence::Medium;
@@ -303,7 +313,7 @@ pub(crate) fn summary(
     }
 
     let declared = declared_entries(&opened.header);
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         dialect::layers(opened.header.family, declared),
         ContainerKind::Binary,
         entries,
@@ -348,14 +358,14 @@ fn parse_header(bytes: &[u8]) -> Option<ParsedHeader> {
     if bytes.starts_with(Z3_VARIANT_MAGIC) {
         let scan_end = bytes.len().min(MAX_DETECT_SCAN_BYTES);
         let has_marker = has_known_marker(&bytes[..scan_end]);
-        let star_run = bytes[2..].iter().take_while(|&&b| b == b'*').count();
-        let after_stars = 2 + star_run;
-        let line_nl = after_stars < bytes.len()
-            && after_stars <= MAX_VARIANT_LINE_LEN
-            && bytes[after_stars] == b'\n';
+        let star_run = bytes
+            .get(2..)
+            .map_or(0, |tail| tail.iter().take_while(|&&b| b == b'*').count());
+        let after_stars = 2_usize.checked_add(star_run)?;
+        let line_nl = after_stars <= MAX_VARIANT_LINE_LEN && bytes.get(after_stars) == Some(&b'\n');
         if has_marker || (star_run >= MIN_VARIANT_STARS_NO_MARKER && (line_nl || star_run >= 32)) {
             let preamble_len = if line_nl {
-                after_stars + 1
+                after_stars.checked_add(1)?
             } else {
                 after_stars.min(MAX_VARIANT_LINE_LEN).min(bytes.len())
             };
@@ -383,7 +393,7 @@ fn parse_768_lines(
             bytes.len()
         ));
     } else {
-        if bytes[LINE_LEN..LINE_LEN + 2] != *LINE2_TAG {
+        if bytes.get(LINE_LEN..LINE2_TAG_END) != Some(LINE2_TAG.as_slice()) {
             reasons.push("line 2 of 768-byte preamble does not start with '@,'".to_owned());
         }
         if !all_stars(&bytes[LINE2_VAR_END..LINE2_NL]) || bytes[LINE2_NL] != b'\n' {
@@ -400,21 +410,15 @@ fn parse_768_lines(
         }
     }
 
-    let line2_field = if bytes.len() >= LINE2_VAR_END {
-        extract_header_field(&bytes[LINE_LEN + 2..LINE2_VAR_END])
-    } else {
-        None
-    };
-    let line3_field = if bytes.len() >= LINE3_VAR_END {
-        extract_header_field(&bytes[LINE3_START..LINE3_VAR_END])
-    } else {
-        None
-    };
-    let line4_field = if bytes.len() >= LINE4_VAR_END {
-        extract_header_field(&bytes[LINE4_START..LINE4_VAR_END])
-    } else {
-        None
-    };
+    let line2_field = bytes
+        .get(LINE2_TAG_END..LINE2_VAR_END)
+        .and_then(extract_header_field);
+    let line3_field = bytes
+        .get(LINE3_START..LINE3_VAR_END)
+        .and_then(extract_header_field);
+    let line4_field = bytes
+        .get(LINE4_START..LINE4_VAR_END)
+        .and_then(extract_header_field);
 
     let preamble_len = bytes.len().min(PREAMBLE_LEN);
     (line2_field, line3_field, line4_field, preamble_len)
@@ -422,15 +426,15 @@ fn parse_768_lines(
 
 fn is_full_768_line1(bytes: &[u8], magic: [u8; 2]) -> bool {
     bytes.len() >= LINE_LEN
-        && bytes[..2] == magic
-        && all_stars(&bytes[2..LINE_LEN - 1])
-        && bytes[LINE_LEN - 1] == b'\n'
+        && bytes.get(..2) == Some(magic.as_slice())
+        && bytes.get(2..LINE1_NL).is_some_and(all_stars)
+        && bytes.get(LINE1_NL) == Some(&b'\n')
 }
 
 fn is_full_768_header(bytes: &[u8], magic: [u8; 2]) -> bool {
     bytes.len() >= PREAMBLE_LEN
         && is_full_768_line1(bytes, magic)
-        && bytes[LINE_LEN..LINE_LEN + 2] == *LINE2_TAG
+        && bytes.get(LINE_LEN..LINE2_TAG_END) == Some(LINE2_TAG.as_slice())
         && all_stars(&bytes[LINE2_VAR_END..LINE2_NL])
         && bytes[LINE2_NL] == b'\n'
         && all_stars(&bytes[LINE3_VAR_END..LINE3_NL])
@@ -446,11 +450,14 @@ fn all_stars(slice: &[u8]) -> bool {
 }
 
 fn extract_header_field(slice: &[u8]) -> Option<String> {
-    let mut end = slice.len();
-    while end > 0 && matches!(slice[end - 1], b'*' | b'\0' | b' ' | b'\t' | b'\r' | b'\n') {
-        end -= 1;
+    let mut trimmed = slice;
+    while let Some((&last, rest)) = trimmed.split_last() {
+        if matches!(last, b'*' | b'\0' | b' ' | b'\t' | b'\r' | b'\n') {
+            trimmed = rest;
+        } else {
+            break;
+        }
     }
-    let trimmed = &slice[..end];
     if trimmed.is_empty() || trimmed.len() > MAX_FIELD_LEN {
         return None;
     }
@@ -474,61 +481,81 @@ fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
 }
 
 fn count_subslice(haystack: &[u8], needle: &[u8]) -> u64 {
-    if needle.is_empty() || haystack.len() < needle.len() {
+    if needle.is_empty() {
         return 0;
     }
     let mut count = 0_u64;
-    let mut pos = 0;
-    while pos + needle.len() <= haystack.len() {
-        if let Some(rel) = haystack[pos..]
-            .windows(needle.len())
-            .position(|w| w == needle)
-        {
-            count += 1;
-            pos += rel + needle.len();
-        } else {
+    let mut rest = haystack;
+    while let Some(rel) = rest.windows(needle.len()).position(|w| w == needle) {
+        let Some(next_count) = count.checked_add(1) else {
             break;
-        }
+        };
+        count = next_count;
+        let Some(next) = rel
+            .checked_add(needle.len())
+            .and_then(|skip| rest.get(skip..))
+        else {
+            break;
+        };
+        rest = next;
     }
     count
 }
 
 fn find_embedded_previews(body: &[u8], body_base_offset: u64) -> Vec<EmbeddedPreview> {
     let mut previews = Vec::new();
-    let mut pos = 0;
-    while pos + 2 <= body.len() && previews.len() < MAX_PREVIEW_ENTRIES {
-        if body[pos..].starts_with(PNG_SIG) {
-            if let Some((len, width, height)) = parse_png(&body[pos..]) {
+    let mut pos = 0_usize;
+    while let Some(tail) = body.get(pos..) {
+        if tail.len() < 2 || previews.len() >= MAX_PREVIEW_ENTRIES {
+            break;
+        }
+        if tail.starts_with(&PNG_SIG) {
+            if let Some((len, width, height)) = parse_png(tail) {
+                let Some(offset) = body_base_offset.checked_add(u64_from_index(pos)) else {
+                    break;
+                };
                 previews.push(EmbeddedPreview {
                     format: "png",
-                    offset: body_base_offset + u64_from_index(pos),
+                    offset,
                     len: u64_from_index(len),
                     width,
                     height,
                 });
-                pos += len;
+                let Some(next) = pos.checked_add(len) else {
+                    break;
+                };
+                pos = next;
                 continue;
             }
-        } else if body[pos..].starts_with(b"BM") {
-            if let Some((len, width, height)) = parse_bmp(&body[pos..]) {
+        } else if tail.starts_with(b"BM") {
+            if let Some((len, width, height)) = parse_bmp(tail) {
+                let Some(offset) = body_base_offset.checked_add(u64_from_index(pos)) else {
+                    break;
+                };
                 previews.push(EmbeddedPreview {
                     format: "bmp",
-                    offset: body_base_offset + u64_from_index(pos),
+                    offset,
                     len: u64_from_index(len),
                     width,
                     height,
                 });
-                pos += len;
+                let Some(next) = pos.checked_add(len) else {
+                    break;
+                };
+                pos = next;
                 continue;
             }
         }
-        pos += 1;
+        let Some(next) = pos.checked_add(1) else {
+            break;
+        };
+        pos = next;
     }
     previews
 }
 
 fn parse_png(bytes: &[u8]) -> Option<(usize, u32, u32)> {
-    if bytes.len() < PNG_SIG.len() + 25 || !bytes.starts_with(PNG_SIG) {
+    if bytes.len() < PNG_MIN_LEN || !bytes.starts_with(&PNG_SIG) {
         return None;
     }
     let mut pos = PNG_SIG.len();
@@ -537,12 +564,15 @@ fn parse_png(bytes: &[u8]) -> Option<(usize, u32, u32)> {
     let mut saw_ihdr = false;
 
     for _ in 0..MAX_PNG_CHUNKS {
-        if pos + 12 > bytes.len() {
+        let type_start = pos.checked_add(4)?;
+        let type_end = pos.checked_add(8)?;
+        let height_off = pos.checked_add(12)?;
+        if height_off > bytes.len() {
             return None;
         }
         let chunk_len = usize::try_from(View::u32_be_at(bytes, pos)?).ok()?;
-        let chunk_type = &bytes[pos + 4..pos + 8];
-        let chunk_end = pos.checked_add(12)?.checked_add(chunk_len)?;
+        let chunk_type = bytes.get(type_start..type_end)?;
+        let chunk_end = height_off.checked_add(chunk_len)?;
         if chunk_end > bytes.len() {
             return None;
         }
@@ -550,8 +580,8 @@ fn parse_png(bytes: &[u8]) -> Option<(usize, u32, u32)> {
             if chunk_type != b"IHDR" || chunk_len != 13 {
                 return None;
             }
-            width = View::u32_be_at(bytes, pos + 8)?;
-            height = View::u32_be_at(bytes, pos + 12)?;
+            width = View::u32_be_at(bytes, type_end)?;
+            height = View::u32_be_at(bytes, height_off)?;
             if width == 0 || height == 0 {
                 return None;
             }
@@ -572,11 +602,12 @@ fn parse_bmp(bytes: &[u8]) -> Option<(usize, u32, u32)> {
     let reserved = View::u32_le_at(bytes, 6)?;
     let data_offset = usize::try_from(View::u32_le_at(bytes, 10)?).ok()?;
     let dib_size = View::u32_le_at(bytes, 14)?;
+    let min_data_offset = 14_usize.checked_add(usize::try_from(dib_size).ok()?)?;
 
     if reserved != 0
         || file_size < BMP_MIN_FILE_LEN
         || file_size > bytes.len()
-        || data_offset < 14 + usize::try_from(dib_size).ok()?
+        || data_offset < min_data_offset
         || data_offset >= file_size
     {
         return None;
@@ -613,7 +644,7 @@ fn parse_bmp(bytes: &[u8]) -> Option<(usize, u32, u32)> {
 mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
 
-    use super::open;
+    use super::{find_embedded_previews, open, parse_bmp, parse_png, PNG_SIG};
     use crate::loss::Zw3dLossCode;
     use crate::test_support::build_768_container;
 
@@ -631,5 +662,38 @@ mod tests {
             .losses
             .iter()
             .any(|l| Zw3dLossCode::BodyScanCapped.matches(l)));
+    }
+
+    #[test]
+    fn parse_bmp_rejects_overflowing_dib_size() {
+        let mut bmp = vec![0_u8; 60];
+        bmp[0..2].copy_from_slice(b"BM");
+        bmp[2..6].copy_from_slice(&60_u32.to_le_bytes());
+        bmp[10..14].copy_from_slice(&54_u32.to_le_bytes());
+        bmp[14..18].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(parse_bmp(&bmp), None);
+    }
+
+    #[test]
+    fn parse_png_rejects_overflowing_chunk_length() {
+        let mut png = Vec::from(PNG_SIG);
+        png.extend_from_slice(&u32::MAX.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.resize(40, 0);
+        assert_eq!(parse_png(&png), None);
+    }
+
+    #[test]
+    fn find_embedded_previews_handles_base_offset_overflow() {
+        let mut body = vec![0_u8; 61];
+        body[1..3].copy_from_slice(b"BM");
+        body[3..7].copy_from_slice(&60_u32.to_le_bytes());
+        body[11..15].copy_from_slice(&54_u32.to_le_bytes());
+        body[15..19].copy_from_slice(&40_u32.to_le_bytes());
+        body[19..23].copy_from_slice(&1_i32.to_le_bytes());
+        body[23..27].copy_from_slice(&1_i32.to_le_bytes());
+        body[27..29].copy_from_slice(&1_u16.to_le_bytes());
+        body[29..31].copy_from_slice(&24_u16.to_le_bytes());
+        assert!(find_embedded_previews(&body, u64::MAX).is_empty());
     }
 }

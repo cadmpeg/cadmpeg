@@ -4,6 +4,7 @@
 //! A Body can store one material while its visible Tip stores one for each
 //! face. The Tip's face index applies to the Body only where both stored shapes
 //! list the same faces in the same order, so the two shapes are compared.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -21,7 +22,7 @@ use super::shape_index::GuiLookups;
 use super::subelements::{Spread, Subelement, Subelements};
 use super::{property_record_provenance, push_gui_appearance_loss, Graph, GuiSources};
 use crate::loss::FreecadLossCode;
-use crate::native::{parse_bool, GuiPropertyRecord, ObjectRecord, PropertyRecord};
+use crate::native::{property_bool_word, GuiPropertyRecord, ObjectRecord, PropertyRecord};
 use cadmpeg_brep::location_identity::{LocationIdentity, LocationIdentityError};
 use cadmpeg_brep::{Tables, TextShapeKind, TextTShapeGeometry};
 
@@ -51,7 +52,7 @@ impl<'g> Provider<'g> {
 
     fn visible(&self) -> bool {
         self.value("Visibility", "App::PropertyBool")
-            .and_then(parse_bool)
+            .and_then(property_bool_word)
             == Some(true)
     }
 
@@ -208,9 +209,11 @@ pub(super) fn bind(
                 &appearance,
                 tip,
                 |plan, _| {
+                    let offset = plan.bindings.len().checked_sub(start).ok_or_else(|| {
+                        CodecError::Malformed("GUI tip material binding offset underflows".into())
+                    })?;
                     binding_id(format_args!(
-                        "fcstd:appearance:binding#tip-material:{body_key}:{}",
-                        plan.bindings.len() - start
+                        "fcstd:appearance:binding#tip-material:{body_key}:{offset}"
                     ))
                 },
             )?;
@@ -250,16 +253,15 @@ fn providers_by_object(graph: &Graph) -> HashMap<&str, Provider<'_>> {
 }
 
 fn application_properties(properties: &[PropertyRecord]) -> HashMap<(&str, &str), &PropertyRecord> {
-    let mut named = HashMap::new();
-    for property in properties
-        .iter()
-        .filter(|property| matches!(property.name.as_str(), "Tip" | "Shape"))
-    {
-        named
-            .entry((property.owner.as_str(), property.name.as_str()))
-            .or_insert(property);
+    let mut found = HashMap::new();
+    for property in properties {
+        if matches!(property.name.as_str(), "Tip" | "Shape") {
+            found
+                .entry((property.owner.as_str(), property.name.as_str()))
+                .or_insert(property);
+        }
     }
-    named
+    found
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

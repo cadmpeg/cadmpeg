@@ -294,3 +294,27 @@ fn radial_distance_prefixed_ftype_reads_only_the_exact_identity() {
         assert_eq!(read(&wrong), None);
     }
 }
+
+#[test]
+fn concentric_and_tangent_admit_ellipses_and_curve_pairs() {
+    let id = entity();
+    let [circle, ellipse_a, ellipse_b] =
+        [Shape::Circle, Shape::Ellipse(false), Shape::Ellipse(true)]
+            .map(|shape| Member::Curve(&id, shape));
+    for pair in [[&ellipse_a, &circle], [&ellipse_a, &ellipse_b]] {
+        assert!(matches!(
+            relation(35, &pair, None, None),
+            Some(SketchRelation::Concentric { .. })
+        ));
+    }
+    for pair in [
+        [&ellipse_a, &circle],
+        [&circle, &ellipse_a],
+        [&ellipse_a, &ellipse_b],
+    ] {
+        assert!(matches!(
+            relation(36, &pair, None, None),
+            Some(SketchRelation::Tangent { contact: None, .. })
+        ));
+    }
+}

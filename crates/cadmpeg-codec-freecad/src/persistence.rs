@@ -7,8 +7,8 @@ use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::CodecError;
 
 use crate::native::{
-    DynamicPropertyMeta, ExtensionRecord, LinkTarget, LinkTargetWire, ObjectRecord, PropertyFamily,
-    PropertyRecord, ValueRecord,
+    unique_child_element, DynamicPropertyMeta, ExtensionRecord, LinkTarget, LinkTargetWire,
+    ObjectRecord, PropertyFamily, PropertyRecord, ValueRecord,
 };
 use crate::property_type::{is_xlink_type, link_form, property_family, LinkForm};
 
@@ -49,10 +49,20 @@ struct DependencyInfo {
 }
 
 pub(crate) struct Graph {
+    pub(crate) schema: Vocabulary,
     pub(crate) objects: Vec<ObjectRecord>,
     pub(crate) extensions: Vec<ExtensionRecord>,
     pub(crate) properties: Vec<PropertyRecord>,
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    pub(crate) dropped: DroppedGeometry,
+}
+
+/// The objects that lost a geometry property to an archive member that does
+/// not open, by object id.
+#[derive(Default)]
+pub(crate) struct DroppedGeometry {
+    pub(crate) shape_owners: HashSet<String>,
+    pub(crate) other_owners: HashSet<String>,
 }
 
 #[derive(Debug, Default)]
@@ -104,6 +114,12 @@ pub(crate) fn drop_unreadable(
                 .records
                 .push(property.id.clone());
             dropped.insert(property.id.clone());
+            let owners = if property.type_name == EXACT_SHAPE_TYPE {
+                &mut graph.dropped.shape_owners
+            } else {
+                &mut graph.dropped.other_owners
+            };
+            owners.insert(property.owner.clone());
         }
     }
     graph
@@ -134,12 +150,6 @@ pub(crate) fn resolve_side_entries(
             continue;
         };
         for name in side_entries.iter().filter(|name| !has_entry(name)) {
-            if required_files.contains(name) && property.type_name != EXACT_SHAPE_TYPE {
-                return Err(CodecError::malformed(format_args!(
-                    "property {} references missing side entry {name}",
-                    property.id
-                )));
-            }
             if given_up.contains(name) {
                 continue;
             }
@@ -164,6 +174,58 @@ pub(crate) fn resolve_side_entries(
         side_entries.retain(|name| has_entry(name));
     }
     Ok(())
+}
+
+pub(crate) struct PropertyValuesOverflow;
+
+pub(crate) fn extract_property_values(
+    xml: &XmlDocument<'_>,
+    node: roxmltree::Node<'_, '_>,
+    type_name: Option<&str>,
+    include_root_side_entries: bool,
+) -> Result<(Vec<ValueRecord>, Vec<String>), PropertyValuesOverflow> {
+    let descendants = node
+        .descendants()
+        .filter(|value| value.is_element() && *value != node);
+    let value_xml_bytes = descendants.clone().try_fold(0_usize, |total, value| {
+        total.checked_add(xml.source_range(value.range()).len())
+    });
+    if value_xml_bytes.is_none_or(|bytes| bytes > MAX_PROPERTY_VALUE_XML_BYTES) {
+        return Err(PropertyValuesOverflow);
+    }
+    let mut values = Vec::new();
+    for (value_order, value) in descendants.enumerate() {
+        values.push(ValueRecord {
+            tag: value.tag_name().name().to_owned(),
+            order: value_order,
+            attributes: value
+                .attributes()
+                .map(|attribute| (attribute.name().to_owned(), attribute.value().to_owned()))
+                .collect(),
+            text: value.text().map(str::to_owned),
+            raw_xml: source_xml(xml, value).to_owned(),
+        });
+    }
+    let matches_side_entry = |name: &str| match type_name {
+        Some(type_name) => names_side_entry(type_name, name),
+        None => matches!(name, "file" | "File"),
+    };
+    let mut side_entries = Vec::new();
+    if include_root_side_entries {
+        for attribute in node.attributes() {
+            if matches_side_entry(attribute.name()) && !attribute.value().is_empty() {
+                side_entries.push(attribute.value().to_owned());
+            }
+        }
+    }
+    for value in &values {
+        for (name, entry_name) in &value.attributes {
+            if matches_side_entry(name) && !entry_name.is_empty() {
+                side_entries.push(entry_name.to_owned());
+            }
+        }
+    }
+    Ok((values, side_entries))
 }
 
 pub(crate) fn names_side_entry(type_name: &str, attribute: &str) -> bool {
@@ -340,57 +402,39 @@ pub(crate) fn parse_document(
 
     let mut properties = Vec::new();
     let mut extensions = Vec::new();
-    let document_property_nodes = root
-        .children()
-        .filter(|node| node.has_tag_name("Properties"))
-        .collect::<Vec<_>>();
-    match document_property_nodes.as_slice() {
-        [] => {}
-        [document_properties] => {
-            parse_properties(
-                xml,
-                *document_properties,
-                &crate::native::native_id("document", "0"),
-                &mut properties,
-                &mut losses,
-            )?;
-        }
-        _ => {
-            return Err(CodecError::Malformed(
-                "Document.xml has multiple root Properties containers".into(),
-            ));
-        }
+    if let Some(document_properties) = unique_child_element(
+        root,
+        "Properties",
+        "Document.xml has multiple root Properties containers",
+    )? {
+        parse_properties(
+            xml,
+            document_properties,
+            &crate::native::native_id("document", "0"),
+            &mut properties,
+            &mut losses,
+        )?;
     }
     for object in &objects {
         let data = data_by_name.get(object.name()).ok_or_else(|| {
             CodecError::malformed(format_args!("missing ObjectData for {}", object.name()))
         })?;
-        let child_nodes = data
-            .children()
-            .filter(roxmltree::Node::is_element)
-            .collect::<Vec<_>>();
-        let mut extension_containers = child_nodes
-            .iter()
-            .filter(|node| node.has_tag_name("Extensions"))
-            .copied();
-        let extension_container = extension_containers.next();
-        if extension_containers.next().is_some() {
-            return Err(CodecError::malformed(format_args!(
+        let extension_container = unique_child_element(
+            *data,
+            "Extensions",
+            format_args!(
                 "object {} has multiple direct Extensions containers",
                 object.id()
-            )));
-        }
-        let mut property_containers = child_nodes
-            .iter()
-            .filter(|node| node.has_tag_name("Properties"))
-            .copied();
-        let property_container = property_containers.next();
-        if property_containers.next().is_some() {
-            return Err(CodecError::malformed(format_args!(
+            ),
+        )?;
+        let property_container = unique_child_element(
+            *data,
+            "Properties",
+            format_args!(
                 "object {} has multiple direct Properties containers",
                 object.id()
-            )));
-        }
+            ),
+        )?;
         if let (Some(extensions), Some(properties)) = (extension_container, property_container) {
             if extensions.range().start > properties.range().start {
                 return Err(CodecError::malformed(format_args!(
@@ -487,10 +531,12 @@ pub(crate) fn parse_document(
     }
 
     Ok(Graph {
+        schema,
         objects,
         extensions,
         properties,
         losses,
+        dropped: DroppedGeometry::default(),
     })
 }
 
@@ -617,48 +663,25 @@ fn parse_properties(
                 Err(error) => return Err(error),
             }
         };
-        let value_xml_bytes = node
-            .descendants()
-            .filter(|value| payload_error.is_none() && value.is_element() && *value != node)
-            .try_fold(0_usize, |total, value| {
-                total.checked_add(xml.source_range(value.range()).len())
-            });
-        if value_xml_bytes.is_none_or(|bytes| bytes > MAX_PROPERTY_VALUE_XML_BYTES) {
-            let detail = format!(
-                "value XML copies exceed the {MAX_PROPERTY_VALUE_XML_BYTES}-byte value copy bound"
-            );
-            losses.push(
-                crate::loss::FreecadLossCode::PersistencePayloadUnresolved.note(format!(
-                    "property {owner}/{name} is unreadable: {detail}; exact XML retained"
-                )),
-            );
-            payload_error = Some(detail);
-        }
-        let mut values = Vec::new();
-        for (value_order, value) in node
-            .descendants()
-            .filter(|value| payload_error.is_none() && value.is_element() && *value != node)
-            .enumerate()
-        {
-            values.push(ValueRecord {
-                tag: value.tag_name().name().to_owned(),
-                order: value_order,
-                attributes: value
-                    .attributes()
-                    .map(|attribute| (attribute.name().to_owned(), attribute.value().to_owned()))
-                    .collect(),
-                text: value.text().map(str::to_owned),
-                raw_xml: source_xml(xml, value).to_owned(),
-            });
-        }
-        let mut side_entries = Vec::new();
-        for value in &values {
-            for (name, entry_name) in &value.attributes {
-                if names_side_entry(&type_name, name) && !entry_name.is_empty() {
-                    side_entries.push(entry_name.to_owned());
+        let (values, side_entries) = if payload_error.is_none() {
+            match extract_property_values(xml, node, Some(&type_name), false) {
+                Ok(extracted) => extracted,
+                Err(PropertyValuesOverflow) => {
+                    let detail = format!(
+                        "value XML copies exceed the {MAX_PROPERTY_VALUE_XML_BYTES}-byte value copy bound"
+                    );
+                    losses.push(
+                        crate::loss::FreecadLossCode::PersistencePayloadUnresolved.note(format!(
+                            "property {owner}/{name} is unreadable: {detail}; exact XML retained"
+                        )),
+                    );
+                    payload_error = Some(detail);
+                    (Vec::new(), Vec::new())
                 }
             }
-        }
+        } else {
+            (Vec::new(), Vec::new())
+        };
         output.push(PropertyRecord {
             id: crate::native::native_child_id("property", owner, &name),
             owner: owner.to_owned(),
@@ -679,8 +702,10 @@ fn parse_properties(
                         group: group.to_owned(),
                         documentation: node.attribute("doc").map(str::to_owned),
                         attributes: node.attribute("attr").and_then(|value| value.parse().ok()),
-                        read_only: bool_attr(node.attribute("ro")),
-                        hidden: bool_attr(node.attribute("hide")),
+                        read_only: node.attribute("ro").and_then(crate::native::parse_int_flag),
+                        hidden: node
+                            .attribute("hide")
+                            .and_then(crate::native::parse_int_flag),
                     }),
                 }
             },
@@ -714,7 +739,7 @@ pub(crate) fn parse_link_targets(
     let Some(grammar) = link_form(type_name) else {
         return Ok(Vec::new());
     };
-    let root = single_value_element(property, grammar.root(), type_name)?;
+    let root = sole_tagged_element(property, grammar.root(), type_name)?;
     match grammar {
         LinkForm::Link => {
             reject_nested_link_value(root)?;
@@ -776,16 +801,20 @@ pub(crate) fn sole_element<'a, 'input>(
     elements.next().filter(|_| elements.next().is_none())
 }
 
-fn single_value_element<'a, 'input>(
-    property: roxmltree::Node<'a, 'input>,
+pub(crate) fn sole_tagged_element<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>,
     tag: &str,
-    type_name: &str,
+    subject: impl std::fmt::Display,
 ) -> Result<roxmltree::Node<'a, 'input>, CodecError> {
-    sole_element(property)
-        .filter(|value| value.has_tag_name(tag))
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!("{type_name} requires exactly one {tag} value"))
-        })
+    let root = sole_element(node).ok_or_else(|| {
+        CodecError::malformed(format_args!("{subject} requires exactly one {tag} value"))
+    })?;
+    if !root.has_tag_name(tag) {
+        return Err(CodecError::malformed(format_args!(
+            "{subject} requires a leading {tag} value"
+        )));
+    }
+    Ok(root)
 }
 
 fn counted_children<'a, 'input>(
@@ -924,8 +953,12 @@ fn required_section<'a, 'input>(
     root: roxmltree::Node<'a, 'input>,
     tag: &str,
 ) -> Result<roxmltree::Node<'a, 'input>, CodecError> {
-    unique_section(root, tag)?
-        .ok_or_else(|| CodecError::malformed(format_args!("Document.xml has no {tag} section")))
+    unique_child_element(
+        root,
+        tag,
+        format_args!("Document.xml has duplicate {tag} sections"),
+    )?
+    .ok_or_else(|| CodecError::malformed(format_args!("Document.xml has no {tag} section")))
 }
 
 fn extension_id(owner: &str, name: &str, order: usize) -> String {
@@ -943,25 +976,6 @@ fn required_attr<'a>(node: roxmltree::Node<'a, '_>, name: &str) -> Result<&'a st
             node.tag_name().name()
         ))
     })
-}
-
-fn bool_attr(value: Option<&str>) -> Option<bool> {
-    value.map(|value| matches!(value, "1" | "true" | "True" | "TRUE"))
-}
-
-pub(crate) fn unique_section<'a, 'input>(
-    root: roxmltree::Node<'a, 'input>,
-    tag: &str,
-) -> Result<Option<roxmltree::Node<'a, 'input>>, CodecError> {
-    let mut sections = root.children().filter(|node| node.has_tag_name(tag));
-    let first = sections.next();
-    if sections.next().is_some() {
-        Err(CodecError::malformed(format_args!(
-            "Document.xml has duplicate {tag} sections"
-        )))
-    } else {
-        Ok(first)
-    }
 }
 
 #[cfg(test)]

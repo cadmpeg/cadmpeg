@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::refs::Evaluated;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::topology::{Body, BodyKind};
 
@@ -16,12 +16,11 @@ use crate::test_support::stored_states::{base, body, document, id, STREAM};
 fn losses() -> Vec<LossNote> {
     let feature = id("base");
     vec![
-        F3dLossCode::FeatureDesignOperandNative.note(format!(
-            "feature {feature}: the design operation states all or part of f3d:body_entity_suffixes in the terms of the source alone."
-        )),
-        F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-            "feature {feature}: the design operation does not state {UNREAD_BODIES}."
-        )),
+        crate::design_v11::state_picks::native_operand_loss(
+            &feature,
+            &BTreeSet::from(["f3d:body_entity_suffixes".to_owned()]),
+        ),
+        omitted_operands_loss(&feature, [UNREAD_BODIES]),
     ]
 }
 
@@ -36,7 +35,8 @@ fn run(ir: &mut CadIr, scope: &Scope, pairs: &[(u64, &str)]) -> (Restated, Vec<L
         });
     }
     let mut found = Vec::new();
-    let restated = restate(&ctx, ir, scope, &held, &mut found).unwrap();
+    let not_current = (&held, &BTreeMap::new(), &BTreeSet::new());
+    let restated = restate(&ctx, ir, scope, not_current, &mut found).unwrap();
     let mut losses = losses();
     restated.note(&mut losses, &mut BTreeSet::new(), &mut BTreeSet::new());
     losses.extend(found);
@@ -73,16 +73,11 @@ fn a_base_feature_states_the_consumed_bodies_that_the_state_after_it_adds() {
 fn a_base_feature_that_states_its_bodies_still_omits_their_placement() {
     let (mut ir, scope) = document(base(&[7]), &[("before", &["x"]), ("base", &["x", "a"])]);
     let (restated, _) = run(&mut ir, &scope, &[(7, "a")]);
-    let omitted = |operands: &str| {
-        F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-            "feature {}: the design operation does not state {operands}.",
-            id("base")
-        ))
-    };
-    let mut losses = vec![omitted(&format!("{UNREAD_BODIES}, the placement"))];
+    let omitted = |operands: &[&str]| omitted_operands_loss(&id("base"), operands.iter().copied());
+    let mut losses = vec![omitted(&[UNREAD_BODIES, "the placement"])];
     let mut incomplete = BTreeSet::from([id("base")]);
     restated.note(&mut losses, &mut incomplete, &mut BTreeSet::new());
-    assert_eq!(losses, [omitted("the placement")]);
+    assert_eq!(losses, [omitted(&["the placement"])]);
     assert_eq!(incomplete, BTreeSet::from([id("base")]));
 }
 
@@ -126,7 +121,7 @@ fn a_base_feature_stays_native_where_the_states_do_not_prove_its_bodies() {
         let before = ir.design.features[1].clone();
         let (restated, found) = run(&mut ir, &scope, pairs);
         assert_eq!(ir.design.features[1], before);
-        assert!(restated.0.is_empty());
+        assert!(restated.base.is_empty());
         assert_eq!(found, losses());
     }
 }
@@ -137,7 +132,7 @@ fn a_listed_body_that_the_state_after_the_feature_lacks_keeps_the_whole_list_nat
     let before = ir.design.features[1].clone();
     let (restated, found) = run(&mut ir, &scope, &[(7, "a"), (8, "b")]);
     assert_eq!(ir.design.features[1], before);
-    assert!(restated.0.is_empty());
+    assert!(restated.base.is_empty());
     assert_eq!(found, losses());
 }
 
@@ -218,8 +213,130 @@ fn suffixes_that_no_pair_names_stay_native_where_the_state_adds_another_count() 
         let before = ir.design.features[1].clone();
         let (restated, found) = run(&mut ir, &scope, pairs);
         assert_eq!(ir.design.features[1], before);
-        assert!(restated.0.is_empty());
+        assert!(restated.base.is_empty());
         assert_eq!(found, losses());
+    }
+}
+
+const UNSTATED: &str = "the design operation states neither the controls of its scope nor the 1 records that the scope lists.";
+
+/// The operation of `base` once the states of `ir` give its bodies, and the
+/// losses. The bodies `consumed` are those that its states insert and that are
+/// not current.
+fn run_derived(
+    operation: FeatureOperation,
+    states: &[(&str, &[&str])],
+    consumed: &[&str],
+    inferred: &[&str],
+) -> (FeatureOperation, Vec<LossNote>) {
+    let (mut ir, scope) = document(operation, states);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let consumed = consumed.iter().map(|key| body(key)).collect::<Vec<_>>();
+    let derived = Unbound::Derived {
+        changed: consumed.clone(),
+        inserted: consumed,
+    };
+    let reported = Reported {
+        id: id("base"),
+        unbound: derived,
+    };
+    let unbound = [(id("base"), vec![reported])].into();
+    let inferred = inferred.iter().map(|key| id(key)).collect();
+    let mut losses = ["before", "base"].map(|key| native_loss(&id(key))).to_vec();
+    let not_current = (&PairBodies::new(), &unbound, &inferred);
+    let restated = restate(&ctx, &mut ir, &scope, not_current, &mut losses).unwrap();
+    let mut incomplete = BTreeSet::from([id("base")]);
+    let mut cleared = BTreeSet::new();
+    restated.note(&mut losses, &mut incomplete, &mut cleared);
+    assert_eq!(incomplete, BTreeSet::from([id("base")]));
+    assert!(cleared.is_empty());
+    let operation = ir.design.features[1].definition.operation.clone();
+    (operation, losses)
+}
+
+fn native_loss(feature: &FeatureId) -> LossNote {
+    F3dLossCode::FeatureNativeValueOmitted
+        .note(format!("feature {feature}: {UNSTATED}"))
+        .about(feature)
+}
+
+fn derived_base() -> FeatureOperation {
+    FeatureOperation::Native {
+        kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "Derived Base Feature").unwrap(),
+        marker: None,
+        geometry: None,
+        native_options: cadmpeg_ir::design::options::NativeOptions::new(),
+        source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
+    }
+}
+
+fn stored(keys: &[&str]) -> FeatureOperation {
+    super::super::bodies(keys.iter().map(|key| body(key)).collect())
+}
+
+#[test]
+fn a_derived_base_states_the_consumed_bodies_that_the_state_after_it_adds() {
+    let omitted = omitted_operands_loss(
+        &id("base"),
+        ["the source and the frame of the derived bodies"],
+    );
+    for (states, consumed, expected) in [
+        (&[("base", &["a"][..])][..], &["a"][..], &["a"][..]),
+        (
+            &[("before", &["x"][..]), ("base", &["x", "a", "b"][..])][..],
+            &["a", "b"][..],
+            &["a", "b"][..],
+        ),
+        // The state before the feature holds one of the bodies.
+        (
+            &[("before", &["x"][..]), ("base", &["x", "a"][..])][..],
+            &["x", "a"][..],
+            &["a"][..],
+        ),
+    ] {
+        let (operation, losses) = run_derived(derived_base(), states, consumed, &[]);
+        assert_eq!(operation, stored(expected));
+        assert_eq!(losses, [native_loss(&id("before")), omitted.clone()]);
+    }
+}
+
+#[test]
+fn a_derived_base_that_states_its_current_bodies_gains_the_consumed_ones() {
+    let kept = ["before", "base"].map(|key| native_loss(&id(key)));
+    let states = [("before", &["x"][..]), ("base", &["x", "a", "b", "c"][..])];
+    let (operation, losses) = run_derived(stored(&["b"]), &states, &["a", "c"], &[]);
+    assert_eq!(operation, stored(&["b", "a", "c"]));
+    assert_eq!(losses, kept);
+    // The state does not add the body that the feature states.
+    for current in ["x", "d"] {
+        let consumed = ["a", "b", "c"];
+        let (operation, losses) = run_derived(stored(&[current]), &states, &consumed, &[]);
+        assert_eq!(operation, stored(&[current]));
+        assert_eq!(losses, kept);
+    }
+}
+
+#[test]
+fn a_derived_base_stays_native_where_the_states_do_not_prove_its_bodies() {
+    let kept = ["before", "base"].map(|key| native_loss(&id(key)));
+    for (states, consumed, inferred) in [
+        // No state after the feature, and one that adds no body.
+        (&[("before", &["x"][..])][..], &["a"][..], &[][..]),
+        (
+            &[("before", &["a"][..]), ("base", &["a"][..])][..],
+            &["a"][..],
+            &[][..],
+        ),
+        // The state adds a body that the scope does not insert.
+        (&[("base", &["a", "b"][..])][..], &["a"][..], &[][..]),
+        // The history of the feature is an inference.
+        (&[("base", &["a"][..])][..], &["a"][..], &["base"][..]),
+    ] {
+        let (operation, losses) = run_derived(derived_base(), states, consumed, inferred);
+        assert_eq!(operation, derived_base());
+        assert_eq!(losses, kept);
     }
 }
 

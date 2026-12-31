@@ -1097,6 +1097,13 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
         Anchor::Pinned(Position::After(Member::Container(tool.id().clone())))
     );
     assert_eq!(body_results(&combine.tools.picks), [9]);
+    crate::test_support::with_service_context(|ctx| {
+        let dependencies = ir.design_dependencies().expect("dependencies");
+        let pinned = super::names::pinned_positions(ctx, ir).expect("pinned states");
+        let after = Position::After(Member::Feature(feature.id.clone()));
+        let held = super::names::held(&dependencies, &pinned, [&after]);
+        assert!(held.iter().any(|id| entity(id.as_str()) == 10));
+    });
     assert!(!has_loss(&result, CatiaLossCode::DesignSetsUnlisted, ""));
     assert_eq!(design_findings(&result), Vec::<String>::new());
     assert_design_survives_cadir(ir);
@@ -1650,14 +1657,14 @@ fn a_compact_sketch_transfers_point_and_line_curves_in_sketch_coordinates() {
     assert_eq!(curves.len(), 2);
     assert!(
         curves.contains(&cadmpeg_ir::design::ops::sketch::PlanarCurve::Point(
-            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 2.0)).unwrap()
+            cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 2.0)).unwrap()
         ))
     );
     assert!(
         curves.contains(&cadmpeg_ir::design::ops::sketch::PlanarCurve::Line {
-            start: cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.0, 0.0))
+            start: cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.0, 0.0))
                 .unwrap(),
-            end: cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 0.0))
+            end: cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 0.0))
                 .unwrap(),
         })
     );
@@ -1809,13 +1816,32 @@ fn a_geometry_decode_states_no_design_record() {
     let ir = result.ir();
     assert!(ir.design.scopes.is_empty());
     assert!(ir.design.parameters.is_empty());
+    let namespace = ir.native.namespace_any("catia").expect("catia records");
+    let arenas: Vec<String> = namespace.arenas().keys().map(ToString::to_string).collect();
+    assert_eq!(arenas, ["unknowns"]);
     assert_root_owns_every_body(ir);
+}
+
+#[test]
+fn an_entity_table_without_one_reading_is_charged() {
+    let mut records = part();
+    records[0].1 = vec![0x11, 0xea, 1, 0, 0, 0];
+    let result = decode(
+        outer_container_catpart(&stream(&records)).0,
+        &DecodeOptions::default(),
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("entity table")));
 }
 
 mod constraint_tests;
 mod ownership_tests;
 mod profile_tests;
 mod roster_curve_tests;
+mod set_tests;
 mod stale;
 
 fn nested_sets(count: u32) -> Vec<u8> {

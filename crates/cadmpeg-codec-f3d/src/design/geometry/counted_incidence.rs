@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Check counted member pieces against the partition of a member ring.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(in crate::design) mod named_pieces;
 
 use super::curve_pieces::CurvePieces;
@@ -15,11 +17,11 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
-use cadmpeg_ir::math::planar::segment::{spans_cover, PlanarSegment};
-use cadmpeg_ir::math::planar::{
+use cadmpeg_ir::numeric::planar::segment::{spans_cover, PlanarSegment};
+use cadmpeg_ir::numeric::planar::{
     circle_touch, line_circle_touch, line_projection_parameter, same_circle,
 };
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 use std::collections::HashSet;
 use std::f64::consts::TAU;
 
@@ -31,6 +33,12 @@ const MIN_OVERLAP_FRACTION_TOLERANCE: f64 = 1.0e-6;
 
 pub(super) const COVERAGE_GAP_TOLERANCE: f64 = 1.0e-4;
 
+#[derive(Clone, Copy)]
+pub(super) enum CircleSeams {
+    Include,
+    Omit,
+}
+
 pub(super) fn ring_holds(
     ring: &ArrangementRing,
     members: &[(SketchEntityUse, [u32; 2])],
@@ -38,70 +46,7 @@ pub(super) fn ring_holds(
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
-) -> Result<bool, CodecError> {
-    ring_holds_with_seams(ring, members, entities, tolerance, work, ctx, true)
-}
-
-pub(in crate::design) fn leaves_out_pieces(
-    ring: &[(&SketchEntityId, [u32; 2])],
-    entities: &[SketchEntity],
-    tolerance: f64,
-) -> bool {
-    let names_every_piece = |curve: &SketchEntityId, count: u32| {
-        (1..=count).all(|ordinal| ring.contains(&(curve, [ordinal, count])))
-    };
-    ring.iter()
-        .filter(|(curve, [_, count])| *count > 1 && !names_every_piece(curve, *count))
-        .any(|(curve, [_, count])| {
-            pieces_in_ring(curve, ring, entities, tolerance)
-                .is_none_or(|pieces| u32::try_from(pieces) == Ok(*count))
-        })
-}
-
-fn pieces_in_ring(
-    curve: &SketchEntityId,
-    ring: &[(&SketchEntityId, [u32; 2])],
-    entities: &[SketchEntity],
-    tolerance: f64,
-) -> Option<usize> {
-    let find = |id: &SketchEntityId| entities.iter().find(|entity| entity.id() == id);
-    let entity = find(curve)?;
-    let kind = ArrangementCurveKind::of(entity)?;
-    let mut cuts = Vec::new();
-    let mut met = HashSet::from([curve]);
-    for (other, _) in ring {
-        if met.insert(other)
-            && !kind.meet(
-                &ArrangementCurveKind::of(find(other)?)?,
-                tolerance,
-                &mut cuts,
-            )
-        {
-            return None;
-        }
-    }
-    Some(CurvePieces::of(entity, &cuts, tolerance)?.ranges.len())
-}
-
-pub(super) fn ring_holds_without_circle_seams(
-    ring: &ArrangementRing,
-    members: &[(SketchEntityUse, [u32; 2])],
-    entities: &[SketchEntity],
-    tolerance: f64,
-    work: &ProfileGeometryWork,
-    ctx: &DecodeContext<'_>,
-) -> Result<bool, CodecError> {
-    ring_holds_with_seams(ring, members, entities, tolerance, work, ctx, false)
-}
-
-fn ring_holds_with_seams(
-    ring: &ArrangementRing,
-    members: &[(SketchEntityUse, [u32; 2])],
-    entities: &[SketchEntity],
-    tolerance: f64,
-    work: &ProfileGeometryWork,
-    ctx: &DecodeContext<'_>,
-    use_circle_seams: bool,
+    seams: CircleSeams,
 ) -> Result<bool, CodecError> {
     let has_coincident = ring
         .fragments
@@ -191,7 +136,7 @@ fn ring_holds_with_seams(
         let Some(mut pieces) = CurvePieces::of(curves[curve_index], &cuts, tolerance) else {
             return Ok(false);
         };
-        if use_circle_seams
+        if matches!(seams, CircleSeams::Include)
             && usize::try_from(*count).ok() != Some(pieces.ranges.len())
             && !circle_seams.is_empty()
         {
@@ -220,7 +165,18 @@ fn ring_holds_with_seams(
                 pieces = with_ends;
             }
         }
-        let Some(piece) = pieces.numbered(*ordinal, *count) else {
+        let runs = |[low, high]: [f64; 2]| {
+            ring.fragments.iter().any(|fragment| {
+                fragment.curve.entity == member.entity
+                    && fragment
+                        .range
+                        .is_some_and(|[from, to]| (low..=high).contains(&f64::midpoint(from, to)))
+            })
+        };
+        let Some(piece) = pieces
+            .numbered(*ordinal, *count)
+            .or_else(|| pieces.numbered_through_ends(*ordinal, *count, runs))
+        else {
             return Ok(false);
         };
         member_pieces.push((
@@ -237,38 +193,23 @@ fn ring_holds_with_seams(
             members.iter().zip(&member_pieces)
         {
             let entity = curves[curve_index];
-            let full_periodic_turn =
-                periodic && (piece[1] - piece[0] - TAU).abs() <= parameter_tolerance;
             let mut matched_fragment = None;
             for (index, fragment) in ring.fragments.iter().enumerate() {
                 if claimed[index] || fragment.curve != *member {
                     continue;
                 }
-                let Some([low, high]) = fragment.range else {
+                let Some(range) = fragment.range else {
                     continue;
                 };
-                let ok = if full_periodic_turn {
-                    (high - low - TAU).abs() <= parameter_tolerance
-                } else {
-                    same_curve_param(
-                        entity,
-                        low,
-                        piece[0],
-                        periodic,
-                        parameter_tolerance,
-                        tolerance,
-                        ctx,
-                    )? && same_curve_param(
-                        entity,
-                        high,
-                        piece[1],
-                        periodic,
-                        parameter_tolerance,
-                        tolerance,
-                        ctx,
-                    )?
-                };
-                if ok {
+                if runs_piece(
+                    entity,
+                    range,
+                    piece,
+                    periodic,
+                    parameter_tolerance,
+                    tolerance,
+                    ctx,
+                )? {
                     matched_fragment = Some(index);
                     break;
                 }
@@ -281,75 +222,163 @@ fn ring_holds_with_seams(
         return Ok(true);
     }
 
-    let mut frag_covered: Vec<Vec<[f64; 2]>> = vec![Vec::new(); ring.fragments.len()];
-    let mut member_covered: Vec<Vec<[f64; 2]>> = vec![Vec::new(); members.len()];
-    for (frag_index, fragment) in ring.fragments.iter().enumerate() {
-        let Some([f_lo, f_hi]) = fragment.range else {
-            return Ok(false);
-        };
-        let Some(frag_curve_idx) = curves
-            .iter()
-            .position(|curve| curve.id() == &fragment.curve.entity)
-        else {
-            return Ok(false);
-        };
-        let frag_entity = curves[frag_curve_idx];
-        for (mem_index, ((member, _), &(mem_curve_idx, piece, param_tol, periodic))) in
-            members.iter().zip(&member_pieces).enumerate()
-        {
-            let named = if fragment.coincident.is_empty() {
+    let fragments = ring
+        .fragments
+        .iter()
+        .map(|fragment| {
+            let range = fragment.range?;
+            let entity = curves
+                .iter()
+                .copied()
+                .find(|curve| curve.id() == &fragment.curve.entity)?;
+            Some((fragment, entity, range))
+        })
+        .collect::<Option<Vec<_>>>();
+    let Some(fragments) = fragments else {
+        return Ok(false);
+    };
+    let pieces = members
+        .iter()
+        .zip(&member_pieces)
+        .map(|((member, _), &(curve_index, span, param_tol, periodic))| {
+            (member, curves[curve_index], span, param_tol, periodic)
+        })
+        .collect::<Vec<_>>();
+    fragments_cover_pieces(
+        &fragments,
+        &pieces,
+        tolerance,
+        ctx,
+        |(_, entity, span, ..)| (*entity, *span),
+        |fragment, (member, ..)| {
+            if fragment.coincident.is_empty() {
                 fragment.names(member)
             } else {
                 fragment.names_entity(&member.entity)
-            };
-            if !named {
+            }
+        },
+        |entity, range, (_, piece_entity, span, param_tol, periodic)| {
+            if entity.id() == piece_entity.id() {
+                runs_piece(entity, range, *span, *periodic, *param_tol, tolerance, ctx)
+            } else {
+                Ok(false)
+            }
+        },
+    )
+}
+
+fn runs_piece(
+    entity: &SketchEntity,
+    [low, high]: [f64; 2],
+    piece: [f64; 2],
+    periodic: bool,
+    parameter_tolerance: f64,
+    tolerance: f64,
+    ctx: &DecodeContext<'_>,
+) -> Result<bool, CodecError> {
+    if periodic && (piece[1] - piece[0] - TAU).abs() <= parameter_tolerance {
+        return Ok((high - low - TAU).abs() <= parameter_tolerance);
+    }
+    Ok(same_curve_param(
+        entity,
+        low,
+        piece[0],
+        periodic,
+        parameter_tolerance,
+        tolerance,
+        ctx,
+    )? && same_curve_param(
+        entity,
+        high,
+        piece[1],
+        periodic,
+        parameter_tolerance,
+        tolerance,
+        ctx,
+    )?)
+}
+
+pub(in crate::design) fn leaves_out_pieces(
+    ring: &[(&SketchEntityId, [u32; 2])],
+    entities: &[SketchEntity],
+    tolerance: f64,
+) -> bool {
+    let names_every_piece = |curve: &SketchEntityId, count: u32| {
+        (1..=count).all(|ordinal| ring.contains(&(curve, [ordinal, count])))
+    };
+    ring.iter()
+        .filter(|(curve, [_, count])| *count > 1 && !names_every_piece(curve, *count))
+        .any(|(curve, [_, count])| {
+            pieces_in_ring(curve, ring, entities, tolerance)
+                .is_none_or(|pieces| u32::try_from(pieces) == Ok(*count))
+        })
+}
+
+fn pieces_in_ring(
+    curve: &SketchEntityId,
+    ring: &[(&SketchEntityId, [u32; 2])],
+    entities: &[SketchEntity],
+    tolerance: f64,
+) -> Option<usize> {
+    let find = |id: &SketchEntityId| entities.iter().find(|entity| entity.id() == id);
+    let entity = find(curve)?;
+    let kind = ArrangementCurveKind::of(entity)?;
+    let mut cuts = Vec::new();
+    let mut met = HashSet::from([curve]);
+    for (other, _) in ring {
+        if met.insert(other)
+            && !kind.meet(
+                &ArrangementCurveKind::of(find(other)?)?,
+                tolerance,
+                &mut cuts,
+            )
+        {
+            return None;
+        }
+    }
+    Some(CurvePieces::of(entity, &cuts, tolerance)?.ranges.len())
+}
+
+/// Whether the fragments of a face ring and the resolved member pieces cover
+/// each other completely over `[0, 1]`.
+pub(super) fn fragments_cover_pieces<'a, P>(
+    fragments: &[(&super::ArrangementFragment, &SketchEntity, [f64; 2])],
+    pieces: &[P],
+    tolerance: f64,
+    ctx: &DecodeContext<'_>,
+    piece_of: impl Fn(&P) -> (&'a SketchEntity, [f64; 2]),
+    names: impl Fn(&super::ArrangementFragment, &P) -> bool,
+    same_piece: impl Fn(&SketchEntity, [f64; 2], &P) -> Result<bool, CodecError>,
+) -> Result<bool, CodecError> {
+    let mut frag_covered: Vec<Vec<[f64; 2]>> = vec![Vec::new(); fragments.len()];
+    let mut piece_covered: Vec<Vec<[f64; 2]>> = vec![Vec::new(); pieces.len()];
+    for (frag_index, &(fragment, frag_entity, frag_range)) in fragments.iter().enumerate() {
+        for (piece_index, piece) in pieces.iter().enumerate() {
+            if !names(fragment, piece) {
                 continue;
             }
-            if frag_curve_idx == mem_curve_idx {
-                let full_turn = periodic && (piece[1] - piece[0] - TAU).abs() <= param_tol;
-                if full_turn && (f_hi - f_lo - TAU).abs() <= param_tol {
-                    frag_covered[frag_index].push([0.0, 1.0]);
-                    member_covered[mem_index].push([0.0, 1.0]);
-                    continue;
-                }
-                if same_curve_param(
-                    frag_entity,
-                    f_lo,
-                    piece[0],
-                    periodic,
-                    param_tol,
-                    tolerance,
-                    ctx,
-                )? && same_curve_param(
-                    frag_entity,
-                    f_hi,
-                    piece[1],
-                    periodic,
-                    param_tol,
-                    tolerance,
-                    ctx,
-                )? {
-                    frag_covered[frag_index].push([0.0, 1.0]);
-                    member_covered[mem_index].push([0.0, 1.0]);
-                    continue;
-                }
+            if same_piece(frag_entity, frag_range, piece)? {
+                frag_covered[frag_index].push([0.0, 1.0]);
+                piece_covered[piece_index].push([0.0, 1.0]);
+                continue;
             }
+            let (piece_entity, piece_span) = piece_of(piece);
             for overlap in coincident_interval_overlap(
                 frag_entity,
-                [f_lo, f_hi],
-                curves[mem_curve_idx],
-                piece,
+                frag_range,
+                piece_entity,
+                piece_span,
                 tolerance,
                 ctx,
             )? {
                 frag_covered[frag_index].push(overlap.0);
-                member_covered[mem_index].push(overlap.1);
+                piece_covered[piece_index].push(overlap.1);
             }
         }
     }
     Ok(frag_covered
         .iter_mut()
-        .chain(&mut member_covered)
+        .chain(&mut piece_covered)
         .all(|spans| spans_cover(spans, [0.0, 1.0], COVERAGE_GAP_TOLERANCE)))
 }
 
@@ -411,7 +440,7 @@ pub(in crate::design) fn members_of_lengthened_lines(
                 (Some(1), [true, false]) | (Some(2), [true, true]) => 1,
                 _ => return None,
             };
-            *ordinal += before;
+            *ordinal = ordinal.checked_add(before)?;
             *count = pieces;
             lengthened = true;
         }
@@ -429,7 +458,7 @@ fn same_curve_param(
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
     if periodic {
-        let difference = (left - right).rem_euclid(TAU);
+        let difference = f64::rem_euclid(left - right, TAU);
         return Ok(difference.min(TAU - difference) <= parameter_tolerance);
     }
     if (left - right).abs() <= parameter_tolerance {
@@ -532,6 +561,60 @@ fn whole_circle_touch(
     }
 }
 
+/// As [`collect_near_cuts`], where a line that touches an open arc within
+/// `tolerance` meets it at the contact alone. The ends of the one on the other
+/// mark the contact. When rounding makes the two cross beside it, the crossings
+/// count as none.
+fn collect_contact_cuts(
+    left: &PlanarSegment,
+    right: &PlanarSegment,
+    tolerance: f64,
+    cuts: &mut Vec<Point2>,
+) {
+    let Some(foot) = open_arc_touch(left, right, tolerance) else {
+        collect_near_cuts(left, right, tolerance, cuts);
+        return;
+    };
+    let ends_on = |of: &PlanarSegment, on: &PlanarSegment| {
+        let (start, end) = of.ends();
+        [start, end]
+            .into_iter()
+            .filter(|point| on.distance(*point) <= tolerance)
+            .collect::<Vec<_>>()
+    };
+    let ends = ends_on(right, left);
+    if !ends.is_empty() {
+        cuts.extend(ends);
+    } else if !ends_on(left, right).is_empty() {
+        // The contact is an end of `left` and divides it nowhere.
+    } else if [left, right]
+        .iter()
+        .all(|segment| segment.distance(foot) <= tolerance)
+    {
+        cuts.push(foot);
+    } else {
+        collect_near_cuts(left, right, tolerance, cuts);
+    }
+}
+
+/// The point where the infinite line through a segment touches the circle of
+/// an open arc within `tolerance`.
+fn open_arc_touch(left: &PlanarSegment, right: &PlanarSegment, tolerance: f64) -> Option<Point2> {
+    let ((line @ PlanarSegment::Line { .. }, arc) | (arc, line @ PlanarSegment::Line { .. })) =
+        (left, right)
+    else {
+        return None;
+    };
+    let PlanarSegment::Arc { center, radius, .. } = arc else {
+        return None;
+    };
+    if whole_circle(arc).is_some() {
+        return None;
+    }
+    let (start, end) = line.ends();
+    line_circle_touch(start, end, *center, radius.get(), tolerance).map(|(_, foot)| foot.get())
+}
+
 /// The center and the radius of an arc that is a whole circle.
 fn whole_circle(segment: &PlanarSegment) -> Option<(Point2, f64)> {
     match *segment {
@@ -626,7 +709,7 @@ pub(super) fn coincident_interval_overlap(
             let line_dist = |p: Point2| {
                 ((p.u - f0.u) * (f1.v - f0.v) - (p.v - f0.v) * (f1.u - f0.u)).abs() / len
             };
-            if line_dist(m0) > 2.0 * tolerance || line_dist(m1) > 2.0 * tolerance {
+            if line_dist(m0) > tolerance || line_dist(m1) > tolerance {
                 return Ok(Vec::new());
             }
             let (Some(t0), Some(t1)) = (
@@ -675,8 +758,8 @@ pub(super) fn coincident_interval_overlap(
             if d_f <= MIN_PARAMETER_SPAN_TOLERANCE || d_m <= MIN_PARAMETER_SPAN_TOLERANCE {
                 return Ok(Vec::new());
             }
-            let phi0 = (f0.v - c.v).atan2(f0.u - c.u).rem_euclid(TAU);
-            let theta0 = (m0.v - c.v).atan2(m0.u - c.u).rem_euclid(TAU);
+            let phi0 = f64::rem_euclid((f0.v - c.v).atan2(f0.u - c.u), TAU);
+            let theta0 = f64::rem_euclid((m0.v - c.v).atan2(m0.u - c.u), TAU);
             let min_overlap = MIN_OVERLAP_FRACTION_TOLERANCE * d_f.min(d_m);
             let mut overlaps = Vec::new();
             for shift in [-TAU, 0.0, TAU] {
@@ -762,5 +845,38 @@ pub(super) fn coincident_interval_overlap(
             Ok(vec![(f_norm, m_norm)])
         }
         _ => Ok(Vec::new()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+
+    fn line_entity(sketch: &SketchId, name: &str, v: f64) -> SketchEntity {
+        SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
+            sketch.clone(),
+            SketchGeometry::line(Point2::new(0.0, v), Point2::new(10.0, v)).unwrap(),
+        )
+    }
+
+    #[test]
+    fn coincident_interval_overlap_uses_single_tolerance_for_lines() {
+        let sketch = SketchId::mint("synthetic:test:id#collinear-tol").unwrap();
+        let tolerance = 1.0e-3;
+        let base = line_entity(&sketch, "base", 0.0);
+        let near = line_entity(&sketch, "near", 0.5 * tolerance);
+        let far = line_entity(&sketch, "far", 1.5 * tolerance);
+        crate::test_support::with_decode_context(|ctx| {
+            let near_overlap =
+                coincident_interval_overlap(&base, [0.0, 1.0], &near, [0.0, 1.0], tolerance, ctx)
+                    .unwrap();
+            assert!(!near_overlap.is_empty());
+            let far_overlap =
+                coincident_interval_overlap(&base, [0.0, 1.0], &far, [0.0, 1.0], tolerance, ctx)
+                    .unwrap();
+            assert!(far_overlap.is_empty());
+        });
     }
 }

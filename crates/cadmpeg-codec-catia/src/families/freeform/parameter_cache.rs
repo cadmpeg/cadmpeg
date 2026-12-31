@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded samples of one immutable parameterized function.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::{cell::RefCell, collections::HashMap};
 

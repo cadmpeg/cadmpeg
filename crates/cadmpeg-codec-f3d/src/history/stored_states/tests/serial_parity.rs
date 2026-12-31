@@ -71,7 +71,7 @@ struct Taking<'w> {
 }
 
 impl Sink for Taking<'_> {
-    fn head(&mut self, _: cadmpeg_ir::document::Topology, _: u64) {}
+    fn head(&mut self, _: cadmpeg_ir::brep::Topology, _: u64) {}
 
     fn state(&mut self, want: &Want, records: Result<StateRecords, String>) {
         self.taken

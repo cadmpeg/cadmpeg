@@ -4,6 +4,8 @@
 //! The kind that a reader states holds the values of the feature. Its
 //! selections are unread: the operands beside it hold what they select.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind};
@@ -20,7 +22,7 @@ use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Selection};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 
-use super::{degrees_to_radians, switch, Reader, FULL_TURN_EPS};
+use super::{degrees_to_radians, Domain, Reader, FULL_TURN_EPS};
 use crate::design_v11::selections;
 use crate::ids::neutral_history_id;
 use crate::native::design_object_id;
@@ -28,7 +30,7 @@ use crate::native::named_records::NamedRecord;
 use crate::native::named_value::StoredValue;
 use crate::operation::shape::OptionValue;
 use crate::operation::{
-    BallRadius, Drawn, EdgeSet, End, Ends, Layout, Operands, PatternOperands, ScalarKind,
+    BallRadius, EdgeSet, End, Ends, Layout, Operands, PatternOperands, ScalarKind,
 };
 
 const HALF_TURN_DEGREES: f64 = 180.0;
@@ -105,21 +107,6 @@ impl<'a> Reader<'_, 'a> {
         self.select(record, name)?.value()?.integer()
     }
 
-    fn shift(
-        &self,
-        record: &NamedRecord<'a>,
-        name: &str,
-    ) -> Result<Option<ParameterId>, CodecError> {
-        self.parameter(record, name, ScalarKind::Length, |stored| stored != 0.0)
-    }
-
-    fn drawn_by(&self, record: &NamedRecord<'a>, name: &str) -> Result<Option<Drawn>, CodecError> {
-        match self.select(record, name) {
-            Some(selected) => self.drawn(selected),
-            None => Ok(None),
-        }
-    }
-
     fn turn_between(
         &self,
         record: &NamedRecord<'a>,
@@ -182,9 +169,15 @@ impl<'a> Reader<'_, 'a> {
             "BendExtremity_RadialLength",
             "BendExtremity_AxialLength",
         ];
-        for (at, extremity) in self.records(record, name).into_iter().enumerate() {
+        for (at, extremity) in self.record_slots(record, name).into_iter().enumerate() {
+            let Some(extremity) = extremity else {
+                continue;
+            };
+            let ordinal = at.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("CATIA bend extremity index overflows usize")
+            })?;
             for (field, value) in self.kept(extremity, RELIEF)? {
-                options.push((format!("{field}_{}", at + 1), value));
+                options.push((format!("{field}_{ordinal}"), value));
             }
         }
         Ok(())
@@ -214,7 +207,7 @@ impl<'a> Reader<'_, 'a> {
             .map(|(start, end)| Ends { start, end });
         self.open.sheet_readings.push(record.object.id.clone());
         Ok(Operands {
-            profile: self.drawn_by(record, "CATSmCutOutProfile")?,
+            profile: self.selected(record, "CATSmCutOutProfile", |drawn| self.drawn(drawn))?,
             direction: self.heading(record, "CATSmCutOutDirection")?,
             ends,
             options,
@@ -226,7 +219,7 @@ impl<'a> Reader<'_, 'a> {
         &mut self,
         record: &NamedRecord<'a>,
     ) -> Result<Operands, CodecError> {
-        let size = self.positive(record, "CornerRadius")?;
+        let size = self.parameter(record, "CornerRadius", Domain::PositiveLength)?;
         if size.is_none() {
             self.open.blend_sizes.push(record.object.id.clone());
         }
@@ -246,8 +239,14 @@ impl<'a> Reader<'_, 'a> {
         let mut names = vec!["ChamferType", "ChamferLength2", "ChamferReverse"];
         let size = if self.number(record, "ChamferType") == Some(1) {
             Some(ChamferSize::DistanceAngle {
-                distance: parameter(self.positive(record, "ChamferLength1")?),
-                angle: self.interior(record, "ChamferAngle")?,
+                distance: parameter(self.parameter(
+                    record,
+                    "ChamferLength1",
+                    Domain::PositiveLength,
+                )?),
+                angle: self
+                    .parameter(record, "ChamferAngle", Domain::InteriorAngle)?
+                    .map(Dimension::Parameter),
             })
         } else {
             self.open.blend_sizes.push(record.object.id.clone());
@@ -267,10 +266,9 @@ impl<'a> Reader<'_, 'a> {
 
     pub(super) fn sheet_hole(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         const POINT: &str = "CATSmHolePoint";
-        let hole_positions = match self.select(record, POINT) {
-            Some(point) => self.sketch(point)?.map(|sketch| sketch.id.clone()),
-            None => None,
-        };
+        let hole_positions = self
+            .selected(record, POINT, |point| self.sketch(point))?
+            .map(|sketch| sketch.id.clone());
         let mut names = vec!["CATSmHoleType", "CATSmHoleSupport"];
         if hole_positions.is_none() {
             names.push(POINT);
@@ -278,7 +276,7 @@ impl<'a> Reader<'_, 'a> {
         self.open.sheet_readings.push(record.object.id.clone());
         Ok(Operands {
             hole_positions,
-            hole_diameter: self.positive(record, "Diameter")?,
+            hole_diameter: self.parameter(record, "Diameter", Domain::PositiveLength)?,
             options: self.kept(record, &names)?,
             ..Operands::default()
         })
@@ -314,7 +312,7 @@ impl<'a> Reader<'_, 'a> {
         )?);
         let factor = self
             .value(record, FACTOR, ScalarKind::Real)?
-            .filter(|factor| factor.stored > 0.0)
+            .filter(|factor| Domain::PositiveReal.holds(factor.stored))
             .map(|factor| factor.id);
         let mut options = self.kept(record, OTHERS)?;
         if factor.is_none() {
@@ -326,13 +324,17 @@ impl<'a> Reader<'_, 'a> {
                 bodies: None,
             })),
             rule: Some(Box::new(SheetMetalRule {
-                thickness: parameter(self.positive(record, "Thickness")?),
+                thickness: parameter(self.parameter(
+                    record,
+                    "Thickness",
+                    Domain::PositiveLength,
+                )?),
                 allowance: parameter(factor).map(BendAllowance::KFactor),
                 native_ref: native_record_id(record.object.id.clone()),
                 ..SheetMetalRule::new(
                     id,
                     self.scope.clone(),
-                    inside(self.unsigned(record, "BendRadius", ScalarKind::Length)?),
+                    inside(self.parameter(record, "BendRadius", Domain::UnsignedLength)?),
                 )
             })),
             options,
@@ -346,7 +348,7 @@ impl<'a> Reader<'_, 'a> {
         let side = if centered {
             Some(NormalSide::Symmetric)
         } else {
-            switch(record, "Wall_MaterialDir").map(|along| {
+            record.properties().flag("Wall_MaterialDir").map(|along| {
                 if along {
                     NormalSide::Along
                 } else {
@@ -355,7 +357,9 @@ impl<'a> Reader<'_, 'a> {
             })
         };
         let mut options = self.kept(record, &["Wall_ListTangentTo"])?;
-        let moved = self.shift(record, OFFSET)?.is_some();
+        let moved = self
+            .parameter(record, OFFSET, Domain::NonZeroLength)?
+            .is_some();
         if moved {
             options.extend(self.kept(record, &[OFFSET])?);
         }
@@ -365,11 +369,15 @@ impl<'a> Reader<'_, 'a> {
         Ok(Operands {
             sheet: Some(Box::new(SheetMetalKind::Wall {
                 profile: unread(),
-                thickness: parameter(self.positive(record, "Wall_Thickness")?),
+                thickness: parameter(self.parameter(
+                    record,
+                    "Wall_Thickness",
+                    Domain::PositiveLength,
+                )?),
                 side,
                 rule: None,
             })),
-            profile: self.drawn_by(record, "Wall_Profile")?,
+            profile: self.selected(record, "Wall_Profile", |drawn| self.drawn(drawn))?,
             options,
             ..Operands::default()
         })
@@ -424,10 +432,10 @@ impl<'a> Reader<'_, 'a> {
             });
         }
         let edges = self.targets(record, EDGES)?;
-        let outline = self.drawn_by(record, OUTLINE)?;
+        let outline = self.selected(record, OUTLINE, |drawn| self.drawn(drawn))?;
         let datum = (self.number(record, MEASURE) == Some(0)).then_some(HeightDatum::OuterSharp);
         let outlined = outline.is_some() && edges.len() == 1 && datum.is_some();
-        let bend = inside(self.unsigned(record, RADIUS, ScalarKind::Length)?);
+        let bend = inside(self.parameter(record, RADIUS, Domain::UnsignedLength)?);
         let mut flange = flange(bend);
         let mut limit = None;
         let mut names = Vec::new();
@@ -443,11 +451,16 @@ impl<'a> Reader<'_, 'a> {
             flange.height = if limit.is_some() {
                 Some(FlangeHeight::UpTo {
                     target: unread(),
-                    offset: parameter(self.shift(record, LIMIT_OFFSET)?),
+                    offset: parameter(self.parameter(
+                        record,
+                        LIMIT_OFFSET,
+                        Domain::NonZeroLength,
+                    )?),
                 })
             } else {
                 names.extend([LIMIT, LIMIT_TYPE, LIMIT_OFFSET]);
-                parameter(self.positive(record, LENGTH)?).map(FlangeHeight::Distance)
+                parameter(self.parameter(record, LENGTH, Domain::PositiveLength)?)
+                    .map(FlangeHeight::Distance)
             };
             flange.height_datum = datum.filter(|_| is_distance(&flange));
             flange.angle = self.turn_between(record, ANGLE)?;
@@ -455,7 +468,9 @@ impl<'a> Reader<'_, 'a> {
                 .iter()
                 .any(|name| record.fields().contains(name));
             for name in OFFSETS {
-                whole &= self.shift(record, name)?.is_none();
+                whole &= self
+                    .parameter(record, name, Domain::NonZeroLength)?
+                    .is_none();
             }
             flange.width = whole.then_some(FlangeWidth::Full);
         }
@@ -510,9 +525,10 @@ impl<'a> Reader<'_, 'a> {
                 ..Operands::default()
             });
         }
-        let bend = inside(self.unsigned(record, RADIUS, ScalarKind::Length)?);
+        let bend = inside(self.parameter(record, RADIUS, Domain::UnsignedLength)?);
         let mut flange = flange(bend);
-        flange.height = parameter(self.positive(record, LENGTH)?).map(FlangeHeight::Distance);
+        flange.height = parameter(self.parameter(record, LENGTH, Domain::PositiveLength)?)
+            .map(FlangeHeight::Distance);
         flange.height_datum = match properties.integer(MEASURE) {
             Some(1) => Some(HeightDatum::InnerSharp),
             Some(2) => Some(HeightDatum::OuterSharp),
@@ -521,7 +537,7 @@ impl<'a> Reader<'_, 'a> {
         }
         .filter(|_| is_distance(&flange));
         flange.angle = if properties.integer(ANGLE_KIND) == Some(1) {
-            parameter(self.angle(record, ANGLE)?)
+            parameter(self.parameter(record, ANGLE, Domain::Angle)?)
         } else {
             self.turn_between(record, ANGLE)?
         };
@@ -581,7 +597,7 @@ impl<'a> Reader<'_, 'a> {
         }
         let mut options = self.kept(record, OTHERS)?;
         self.ends_of_bend(record, "Extrude_BendExtremities", &mut options)?;
-        let thickness = self.positive(record, "Extrude_Thickness")?;
+        let thickness = self.parameter(record, "Extrude_Thickness", Domain::PositiveLength)?;
         Ok(Operands {
             sheet: Some(Box::new(SheetMetalKind::ContourFlange {
                 profile: unread(),
@@ -592,11 +608,11 @@ impl<'a> Reader<'_, 'a> {
                     value: Some(Dimension::Parameter(thickness)),
                     side: None,
                 }),
-                bend: inside(self.unsigned(record, "Extrude_Radius", ScalarKind::Length)?),
+                bend: inside(self.parameter(record, "Extrude_Radius", Domain::UnsignedLength)?),
                 vertex_bends: Vec::new(),
                 rule: None,
             })),
-            profile: self.drawn_by(record, "Extrude_Profile")?,
+            profile: self.selected(record, "Extrude_Profile", |drawn| self.drawn(drawn))?,
             ends: Some(ends),
             options,
             ..Operands::default()
@@ -618,7 +634,9 @@ impl<'a> Reader<'_, 'a> {
         }
         let length = self.value(record, length, ScalarKind::Length)?;
         Ok(End::Limit(match length {
-            Some(length) if length.stored > 0.0 => Limit::Amount(Dimension::Parameter(length.id)),
+            Some(length) if Domain::PositiveLength.holds(length.stored) => {
+                Limit::Amount(Dimension::Parameter(length.id))
+            }
             Some(length) if length.stored == 0.0 => Limit::AtOrigin,
             _ => Limit::Unread,
         }))
@@ -628,12 +646,13 @@ impl<'a> Reader<'_, 'a> {
         let Some(walls) = self.pair(record, ["Bend_FirstSupport", "Bend_SecondSupport"])? else {
             return Ok(Operands::default());
         };
-        let radius = match self.select(record, "Bend_Surface") {
-            Some(surface) => {
-                self.unsigned(surface, "CylindricalBendSurf_Radius", ScalarKind::Length)?
-            }
-            None => None,
-        };
+        let radius = self.selected(record, "Bend_Surface", |surface| {
+            self.parameter(
+                surface,
+                "CylindricalBendSurf_Radius",
+                Domain::UnsignedLength,
+            )
+        })?;
         let mut options = self.kept(
             record,
             &[
@@ -660,7 +679,7 @@ impl<'a> Reader<'_, 'a> {
         const ANGLES: &str = "FlatBend_AngleList";
         const RADII: &str = "FlatBend_RadiusList";
         let angle = self.turn_between(record, ANGLES)?;
-        let bend = inside(self.unsigned(record, RADII, ScalarKind::Length)?);
+        let bend = inside(self.parameter(record, RADII, Domain::UnsignedLength)?);
         let mut names = vec![
             "FlatBend_OrientationList",
             "FlatBend_AxisTypeList",
@@ -726,10 +745,14 @@ impl<'a> Reader<'_, 'a> {
             return Ok(Operands::default());
         };
         let length = |name: &str| -> Result<Option<Dimension<PositiveLength>>, CodecError> {
-            Ok(parameter(self.positive(punch, name)?))
+            Ok(parameter(self.parameter(
+                punch,
+                name,
+                Domain::PositiveLength,
+            )?))
         };
         let angle = |name: &str| -> Result<Option<Dimension<Angle>>, CodecError> {
-            Ok(parameter(self.angle(punch, name)?))
+            Ok(parameter(self.parameter(punch, name, Domain::Angle)?))
         };
         let circle = || -> Result<StampOutline, CodecError> {
             Ok(StampOutline::Circle {
@@ -742,8 +765,8 @@ impl<'a> Reader<'_, 'a> {
             form,
             rule: None,
         };
-        let fillet = parameter(self.positive(record, FILLET)?);
-        let mut sketch = self.drawn_by(punch, SKETCH)?;
+        let fillet = parameter(self.parameter(record, FILLET, Domain::PositiveLength)?);
+        let mut sketch = self.selected(punch, SKETCH, |drawn| self.drawn(drawn))?;
         let mut tool = None;
         let mut names = vec!["Punch_Orientation"];
         let mut own = &[FILLET][..];

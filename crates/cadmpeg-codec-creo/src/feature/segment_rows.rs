@@ -21,17 +21,34 @@ pub(crate) enum SegmentRow {
 }
 
 impl SegmentRow {
-    fn external_id(&self) -> u32 {
+    fn header(&self) -> (u32, usize) {
         match self {
-            Self::Ordinary(row) => row.external_id,
-            Self::Circle(row) => row.external_id,
-            Self::Point(row) => row.external_id,
-            Self::CenteredLine(row) => row.external_id,
-            Self::ReferenceLine(row) => row.external_id,
-            Self::BoundedCurve(row) => row.external_id,
-            Self::Conic(row) => row.external_id,
-            Self::Opaque(row) => row.external_id,
+            Self::Ordinary(row) => (row.external_id, row.offset),
+            Self::Circle(row) => (row.external_id, row.offset),
+            Self::Point(row) => (row.external_id, row.offset),
+            Self::CenteredLine(row) => (row.external_id, row.offset),
+            Self::ReferenceLine(row) => (row.external_id, row.offset),
+            Self::BoundedCurve(row) => (row.external_id, row.offset),
+            Self::Conic(row) => (row.external_id, row.offset),
+            Self::Opaque(row) => (row.external_id, row.offset),
         }
+    }
+
+    pub(crate) fn construction(&self) -> bool {
+        match self {
+            Self::Ordinary(row) => row.construction,
+            Self::Circle(row) => row.construction,
+            Self::Point(row) => row.construction,
+            Self::CenteredLine(row) => row.construction,
+            Self::ReferenceLine(row) => row.construction,
+            Self::BoundedCurve(row) => row.construction,
+            Self::Conic(row) => row.construction,
+            Self::Opaque(row) => row.construction,
+        }
+    }
+
+    fn external_id(&self) -> u32 {
+        self.header().0
     }
 
     fn add_offset(&mut self, base: usize) {
@@ -45,20 +62,11 @@ impl SegmentRow {
             Self::Conic(row) => &mut row.offset,
             Self::Opaque(row) => &mut row.offset,
         };
-        *offset += base;
+        add_offset(offset, base);
     }
 
     fn offset(&self) -> usize {
-        match self {
-            Self::Ordinary(row) => row.offset,
-            Self::Circle(row) => row.offset,
-            Self::Point(row) => row.offset,
-            Self::CenteredLine(row) => row.offset,
-            Self::ReferenceLine(row) => row.offset,
-            Self::BoundedCurve(row) => row.offset,
-            Self::Conic(row) => row.offset,
-            Self::Opaque(row) => row.offset,
-        }
+        self.header().1
     }
 }
 
@@ -67,6 +75,7 @@ pub(crate) struct SegmentRows {
     rows: Vec<SegmentRow>,
     identities: BTreeMap<u32, Option<usize>>,
     rows_end: usize,
+    skipped_bytes: bool,
 }
 
 #[cfg(test)]
@@ -86,7 +95,17 @@ impl SegmentRows {
             rows,
             identities,
             rows_end,
+            skipped_bytes: false,
         }
+    }
+
+    pub(crate) fn with_skipped_bytes(mut self, skipped_bytes: bool) -> Self {
+        self.skipped_bytes = skipped_bytes;
+        self
+    }
+
+    pub(crate) fn has_skipped_bytes(&self) -> bool {
+        self.skipped_bytes
     }
 
     pub(crate) fn rows_end(&self) -> usize {
@@ -110,6 +129,14 @@ impl SegmentRows {
 
     pub(crate) fn get(&self, id: u32) -> Option<&SegmentRow> {
         self.rows.get((*self.identities.get(&id)?)?)
+    }
+
+    pub(crate) fn excludes_profile(&self, id: u32) -> bool {
+        match self.get(id) {
+            Some(SegmentRow::ReferenceLine(_) | SegmentRow::CenteredLine(_)) => true,
+            Some(row) => row.construction(),
+            None => self.contains_id(id),
+        }
     }
 
     pub(crate) fn contains_id(&self, id: u32) -> bool {
@@ -148,7 +175,7 @@ impl SegmentRows {
         for row in &mut self.rows {
             row.add_offset(base);
         }
-        self.rows_end += base;
+        add_offset(&mut self.rows_end, base);
     }
 
     pub(crate) fn ordinary(&self) -> impl Iterator<Item = &FeatureSegment> {
@@ -205,6 +232,14 @@ impl SegmentRows {
             SegmentRow::Opaque(row) => Some(row),
             _ => None,
         })
+    }
+}
+
+fn add_offset(offset: &mut usize, base: usize) {
+    let shifted = offset.checked_add(base);
+    assert!(shifted.is_some(), "Creo section offset overflow");
+    if let Some(shifted) = shifted {
+        *offset = shifted;
     }
 }
 

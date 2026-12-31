@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The edges that an operand group selects in the state before its feature.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{
     edge_flange_edges, edge_group_assignment_candidates, edge_operand_reference_edge_sets,
@@ -8,6 +9,8 @@ use super::{
     DesignParameterScope, EdgeAssignmentCandidates, EdgeTreatmentInputs, ScopeTreatmentGroup,
     ScopeTreatmentInputs,
 };
+use crate::design::scope_histories::{HistoryDraft, ScopeHistories};
+use crate::design::scope_members::{Operands, ScopeGroups};
 use crate::design::treatment_sets::{self, Bevel, Law, Scalar};
 use cadmpeg_core::matching;
 use cadmpeg_f3d_native::history_records::states::{
@@ -30,7 +33,7 @@ use cadmpeg_ir::ids::EdgeId;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum GroupEdges {
@@ -124,10 +127,12 @@ type ScopeKey<'a> = (Option<&'a str>, u32);
 
 struct Index<'a> {
     sources: Sources<'a>,
-    groups: HashMap<ScopeKey<'a>, Vec<&'a DesignConstructionOperandGroup>>,
+    groups: ScopeGroups<'a>,
     radius_groups: HashMap<ScopeKey<'a>, Vec<&'a DesignFilletRadiusGroup>>,
     owners: HashMap<ScopeKey<'a>, Vec<&'a DesignParameterOwner>>,
-    operands: BTreeSet<(ScopeKey<'a>, u32)>,
+    operands: Operands<'a, DesignEdgeOperand>,
+    identities: Operands<'a, DesignEdgeIdentityOperand>,
+    vertices: Operands<'a, DesignEdgeTreatmentVertexOperand>,
     kinds: HashMap<ScopeKey<'a>, Vec<&'a str>>,
 }
 
@@ -135,16 +140,14 @@ impl<'a> Index<'a> {
     fn new(sources: Sources<'a>) -> Self {
         let mut index = Self {
             sources,
-            groups: HashMap::new(),
+            groups: ScopeGroups::of(sources.groups),
             radius_groups: HashMap::new(),
             owners: HashMap::new(),
-            operands: BTreeSet::new(),
+            operands: Operands::of(sources.operands),
+            identities: Operands::of(sources.identities),
+            vertices: Operands::of(sources.vertices),
             kinds: HashMap::new(),
         };
-        for group in sources.groups {
-            let key = (native_stream(&group.id), group.scope_record_index);
-            index.groups.entry(key).or_default().push(group);
-        }
         for group in sources.radius_groups {
             let key = (native_stream(&group.id), group.scope_record_index);
             index.radius_groups.entry(key).or_default().push(group);
@@ -153,17 +156,10 @@ impl<'a> Index<'a> {
             let key = (native_stream(owner.id()), owner.scope_record_index());
             index.owners.entry(key).or_default().push(owner);
         }
-        for operand in sources.operands {
-            let key = (native_stream(&operand.id), operand.scope_record_index);
-            index.operands.insert((key, operand.record_index()));
-        }
         for parameter in sources.parameters {
             let key = (native_stream(&parameter.id), parameter.record_index);
             let kinds = index.kinds.entry(key).or_default();
             kinds.push(parameter.source_kind_str());
-        }
-        for groups in index.groups.values_mut() {
-            groups.sort_by_key(|group| group.scope_reference_ordinal);
         }
         for groups in index.radius_groups.values_mut() {
             groups.sort_by_key(|group| group.group_ordinal);
@@ -186,8 +182,9 @@ impl<'a> ScopeRecords<'_, 'a> {
     }
 
     fn all_groups(&self) -> Vec<&'a DesignConstructionOperandGroup> {
-        let groups = self.index.groups.get(&self.key());
-        groups.cloned().unwrap_or_default()
+        let mut groups = self.index.groups.of_scope(self.scope).to_vec();
+        groups.sort_by_key(|group| group.scope_reference_ordinal);
+        groups
     }
 
     fn owners(&self) -> &[&'a DesignParameterOwner] {
@@ -195,16 +192,20 @@ impl<'a> ScopeRecords<'_, 'a> {
         owners.map_or(&[], Vec::as_slice)
     }
 
-    fn millimetres(&self, scalar: Scalar<'_>) -> Option<f64> {
+    fn resolve_scalar(&self, scalar: Scalar<'_>) -> Option<(u32, f64)> {
         match scalar {
             Scalar::Owner(record) => self
                 .owners()
                 .iter()
                 .find(|owner| owner.record_index() == record)
-                .map(|owner| owner.evaluated_value().get() * MM_PER_CM),
-            Scalar::Lane { value, .. } => Some(value * MM_PER_CM),
+                .map(|owner| (record, owner.evaluated_value().get() * MM_PER_CM)),
+            Scalar::Lane { record, value } => Some((record, value * MM_PER_CM)),
             Scalar::Parameter(_) => None,
         }
+    }
+
+    fn millimetres(&self, scalar: Scalar<'_>) -> Option<f64> {
+        self.resolve_scalar(scalar).map(|(_, mm)| mm)
     }
 }
 
@@ -228,19 +229,11 @@ impl<'a> treatment_sets::Records<'a> for ScopeRecords<'_, 'a> {
     }
 
     fn scalar_record(&self, scalar: Scalar<'a>) -> Option<u32> {
-        match scalar {
-            Scalar::Owner(record) => self
-                .owners()
-                .iter()
-                .any(|owner| owner.record_index() == record)
-                .then_some(record),
-            Scalar::Lane { record, .. } => Some(record),
-            Scalar::Parameter(_) => None,
-        }
+        self.resolve_scalar(scalar).map(|(record, _)| record)
     }
 
     fn is_edge(&self, record: u32) -> bool {
-        self.index.operands.contains(&(self.key(), record))
+        self.index.operands.holds(self.scope, record)
     }
 
     fn ordered(&self, roles: &[&str], _: Quantity) -> Vec<Scalar<'a>> {
@@ -259,7 +252,7 @@ impl<'a> treatment_sets::Records<'a> for ScopeRecords<'_, 'a> {
 
 pub(crate) fn resolve<'a>(
     sources: Sources<'a>,
-    (histories, scope_histories): (&[AsmHistory], &HashMap<String, String>),
+    (histories, scope_histories): (&[AsmHistory], &HistoryDraft),
     losses: &mut Vec<LossNote>,
 ) -> Resolved<'a> {
     let mut resolved = Resolved {
@@ -267,6 +260,8 @@ pub(crate) fn resolve<'a>(
         groups: Vec::new(),
     };
     let index = Index::new(sources);
+    let operands = &index.operands;
+    let identities = &index.identities;
     for scope in sources.scopes {
         let records = ScopeRecords {
             index: &index,
@@ -288,13 +283,12 @@ pub(crate) fn resolve<'a>(
                     let edges = edge_flange_edges(
                         group,
                         sources.groups,
-                        sources.operands,
-                        sources.identities,
+                        operands,
+                        identities,
                         previous,
                         losses,
                     );
-                    let edges =
-                        super::mark_side_neighbor_selection(group, sources.operands, edges, losses);
+                    let edges = super::mark_side_neighbor_selection(group, operands, edges, losses);
                     resolved.groups.push((group, edges));
                 }
             }
@@ -303,15 +297,14 @@ pub(crate) fn resolve<'a>(
                     let edges = hem_edges(
                         group,
                         sources.groups,
-                        sources.operands,
-                        sources.identities,
+                        operands,
+                        identities,
                         effective_scope_previous_history_state_id(
                             scope,
-                            histories_of_scope(&scope.id, scope_histories, histories),
+                            histories_of_scope(scope_histories.of(&scope.id), histories),
                         ),
                     );
-                    let edges =
-                        super::mark_side_neighbor_selection(group, sources.operands, edges, losses);
+                    let edges = super::mark_side_neighbor_selection(group, operands, edges, losses);
                     resolved.groups.push((group, edges));
                 }
             }
@@ -320,13 +313,12 @@ pub(crate) fn resolve<'a>(
                     let edges = surface_patch_edges(
                         group,
                         sources.groups,
-                        sources.operands,
-                        sources.identities,
+                        operands,
+                        identities,
                         sources.boundaries,
                         previous,
                     );
-                    let edges =
-                        super::mark_side_neighbor_selection(group, sources.operands, edges, losses);
+                    let edges = super::mark_side_neighbor_selection(group, operands, edges, losses);
                     resolved.groups.push((group, edges));
                 }
             }
@@ -360,9 +352,9 @@ fn treatment<'a>(
                 .collect::<Vec<_>>();
             let inputs = ScopeTreatmentInputs {
                 groups: sources.groups,
-                operands: sources.operands,
-                identity_operands: sources.identities,
-                vertex_operands: sources.vertices,
+                operands: &index.operands,
+                identity_operands: &index.identities,
+                vertex_operands: &index.vertices,
                 histories,
                 previous_state_id: scope.previous_history_state_id(),
             };
@@ -391,9 +383,9 @@ fn treatment<'a>(
                         group,
                         EdgeTreatmentInputs {
                             groups: sources.groups,
-                            operands: sources.operands,
-                            identity_operands: sources.identities,
-                            vertex_operands: sources.vertices,
+                            operands: &index.operands,
+                            identity_operands: &index.identities,
+                            vertex_operands: &index.vertices,
                             histories,
                             previous_state_id: scope.previous_history_state_id(),
                             treatment_radius: None,
@@ -427,7 +419,7 @@ fn treatment<'a>(
         if let Some(group) = set.group {
             set.edges = super::mark_side_neighbor_selection(
                 group,
-                sources.operands,
+                &index.operands,
                 std::mem::replace(&mut set.edges, GroupEdges::Unread),
                 &mut notes,
             );
@@ -464,7 +456,7 @@ impl Resolved<'_> {
 pub(crate) struct BindInputs<'a> {
     pub(crate) scopes: &'a [DesignParameterScope],
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) selected: &'a HashMap<String, GroupEdges>,
     pub(crate) operands: &'a [DesignEdgeOperand],
     pub(crate) identities: &'a [DesignEdgeIdentityOperand],
@@ -630,7 +622,7 @@ pub(crate) fn bind(
                 else {
                     continue;
                 };
-                let bound_history = scope_histories.get(&scope.id).map(String::as_str);
+                let bound_history = scope_histories.of(&scope.id);
                 let matching_histories = histories
                     .iter()
                     .filter(|history| {
@@ -955,7 +947,7 @@ fn unstated_edges(members: &[Option<i64>], slots: &[i64]) -> Option<BTreeSet<i64
     let selected = slots.iter().copied().collect::<BTreeSet<_>>();
     let unresolved = members.iter().filter(|member| member.is_none()).count();
     if unresolved == 0
-        || stated.len() + unresolved != members.len()
+        || stated.len().checked_add(unresolved) != Some(members.len())
         || selected.len() != slots.len()
         || !stated.is_subset(&selected)
     {

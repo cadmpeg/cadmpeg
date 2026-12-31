@@ -2,12 +2,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, InstanceBodies, NestedOverride, Occurrence, ProductDefinition, Storage,
-};
+use cadmpeg_ir::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::test_support::builders::{assert_measured, cuboid, service_context};
 use crate::{MeasureInput, MeasureOptions, Measurer, Selection};
@@ -21,11 +21,10 @@ fn occurrence(key: &str) -> OccurrenceId {
 }
 
 fn instance<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut Occurrence {
-    ir.model
-        .occurrences
-        .iter_mut()
-        .find(|entry| entry.id == occurrence(key))
-        .unwrap()
+    let target = occurrence(key);
+    cadmpeg_test_support::ids::find_by_id_mut(&mut ir.model.occurrences, target.as_str(), |entry| {
+        entry.id.as_str()
+    })
 }
 
 fn assembly() -> CadIr {

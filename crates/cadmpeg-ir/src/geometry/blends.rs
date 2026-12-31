@@ -9,8 +9,8 @@ use super::revision_forms::{RevisionCacheForm, RevisionSurfaceParameterization};
 use super::variable_blends::VariableBlendSupportKind;
 use crate::ids::{CurveId, SurfaceId};
 use crate::math::{Point3, Vector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::scalar::{FiniteReal, PositiveI64};
-use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -32,7 +32,7 @@ pub struct BlendSupport {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct RollingBallJetStation<R = f64, V = Vector3, P = Point3> {
     /// Native spine parameter.
     pub knot: R,
@@ -230,7 +230,7 @@ pub struct RollingBallJetSite<R = f64, V = Vector3, P = Point3> {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct RollingBallJetDerivative<R = f64, V = Vector3> {
     /// Derivative of the first limiting point.
     pub first_limit: V,
@@ -263,7 +263,7 @@ pub enum BlendCrossSection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct G2BlendSide<V = Vector3> {
     /// Native side label.
     pub label: String,
@@ -290,7 +290,7 @@ pub struct G2BlendSide<V = Vector3> {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned"))]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum G2BlendFirstShape<R = f64> {
     /// Full singularity with an optional BS3 support surface.
     Full {
@@ -346,7 +346,7 @@ pub struct G2BlendFullSupport {
     schemars(bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize")
 )]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned"))]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct G2BlendConstruction<R = f64, V = Vector3> {
     /// First side common fields.
     pub first: G2BlendSide<V>,
@@ -376,7 +376,7 @@ pub struct G2BlendConstruction<R = f64, V = Vector3> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct RollingBallSupportSurface<S = SurfaceId, R = f64> {
     /// Support surface or embedded geometry.
     pub surface: S,
@@ -388,7 +388,7 @@ pub struct RollingBallSupportSurface<S = SurfaceId, R = f64> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct RollingBallSupportCurve<C = CurveId, R = f64> {
     /// Side curve or embedded geometry.
     pub curve: C,
@@ -445,7 +445,7 @@ pub struct RollingBallSideExtension<P = PcurveGeometry> {
         bound = "S: JsonSchema + Serialize, C: JsonSchema + Serialize, P: JsonSchema + Serialize, R: JsonSchema + Serialize, L: JsonSchema + Serialize"
     )
 )]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct RollingBallSide<S = SurfaceId, C = CurveId, P = PcurveGeometry, R = f64, L = Point3> {
     /// Geometry role selected by the support-side discriminator.
     pub support_kind: VariableBlendSupportKind,
@@ -500,7 +500,7 @@ pub struct RollingBallSide<S = SurfaceId, C = CurveId, P = PcurveGeometry, R = f
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct RollingBallThirdSide<V = Vector3> {
     /// Native side label.
     pub label: String,
@@ -547,7 +547,7 @@ pub struct RollingBallThirdSide<V = Vector3> {
     cadmpeg_derive::StructuralOrd,
 )]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum RollingBallRadiusSelector<T = f64> {
     /// The construction states no radius.
     None {},
@@ -604,7 +604,7 @@ impl<T: JsonSchema> JsonSchema for RollingBallRadiusSelector<T> {
         bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize, P: JsonSchema + Serialize"
     )
 )]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct RollingBallConstruction<R = f64, V = Vector3, P = Point3> {
     /// Positive serializer-revision integer following the subtype name.
     pub revision: PositiveI64,
@@ -658,7 +658,7 @@ pub struct RollingBallConstruction<R = f64, V = Vector3, P = Point3> {
 #[serde(bound(
     deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned, P: ::serde::de::DeserializeOwned"
 ))]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct VertexBlendBoundary<R = f64, V = Vector3, P = Point3> {
     /// Native cross flag. The wire form is a logical, so the value is the
     /// tag itself and no payload follows.
@@ -688,7 +688,7 @@ pub struct VertexBlendBoundary<R = f64, V = Vector3, P = Point3> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum VertexBlendTwists<P = Point3> {
     /// Native form zero: no twist entries.
     None {},
@@ -747,7 +747,7 @@ impl<P> VertexBlendTwists<P> {
         bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize, P: JsonSchema + Serialize"
     )
 )]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum VertexBlendBoundaryGeometry<R = f64, V = Vector3, P = Point3> {
     /// Curve boundary with a circle/ellipse/unknown twist form.
     Circle {
@@ -802,6 +802,20 @@ pub enum VertexBlendBoundaryGeometry<R = f64, V = Vector3, P = Point3> {
         /// revision-gated layout.
         curve_endpoints: [Option<R>; 2],
     },
+    /// Exact 3D boundary curve paired with its unit-offset normal curve.
+    Exact {
+        /// Boundary curve.
+        curve: CurveId,
+        /// Optional native curve parameter endpoints stored by the
+        /// revision-gated layout.
+        curve_endpoints: [Option<R>; 2],
+        /// Offset curve displaced along the adjacent surface normal
+        /// (`curve + normal`).
+        offset_curve: CurveId,
+        /// Optional native offset-curve parameter endpoints stored by the
+        /// revision-gated layout.
+        offset_curve_endpoints: [Option<R>; 2],
+    },
 }
 
 /// Complete native vertex-blend surface construction.
@@ -825,7 +839,7 @@ pub enum VertexBlendBoundaryGeometry<R = f64, V = Vector3, P = Point3> {
 #[serde(bound(
     deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned, P: ::serde::de::DeserializeOwned"
 ))]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct VertexBlendConstruction<R = f64, V = Vector3, P = Point3> {
     /// Positive serializer-revision integer selecting the revision-gated
     /// layout; absent from the pre-revision layout.

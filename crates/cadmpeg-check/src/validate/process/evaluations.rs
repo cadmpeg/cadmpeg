@@ -8,9 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-use crate::validate::design::evaluations::{check_position, check_resulting_position};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::evaluation::{EvaluationStatus, StateBase};
+use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::ids::MachiningFeatureId;
@@ -18,7 +17,7 @@ use cadmpeg_ir::design::state_chain::ArenaChains;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::process::state::{ProcessBase, ProcessState, ProcessStateOf};
-use cadmpeg_ir::queries::design::{MemberKey, PositionKey};
+use cadmpeg_ir::queries::design::MemberKey;
 use cadmpeg_ir::queries::process::{setup_of_state, ProcessRecords};
 use cadmpeg_ir::report::check::Finding;
 
@@ -101,7 +100,8 @@ fn check_toolpaths(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
             super::error(
                 findings,
                 id,
-                cadmpeg_ir::rule!("process.toolpath-repeats-operation-feature-configuration-toolpath", 
+                cadmpeg_ir::rule!(
+                    "process.toolpath-repeats-operation-feature-configuration-toolpath",
                     "toolpath repeats the operation, feature, and configuration of toolpath {first}"
                 ),
             );
@@ -118,7 +118,8 @@ fn check_toolpaths(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
                     super::error(
                         findings,
                         id,
-                        cadmpeg_ir::rule!("process.toolpath-names-no-configuration-setup-scope", 
+                        cadmpeg_ir::rule!(
+                            "process.toolpath-names-no-configuration-setup-scope",
                             "toolpath names {configuration}, which is no configuration of its setup's scope"
                         ),
                     );
@@ -210,7 +211,8 @@ fn check_states(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
                     super::error(
                         findings,
                         id,
-                        cadmpeg_ir::rule!("process.process-state-names-no-configuration-setup", 
+                        cadmpeg_ir::rule!(
+                            "process.process-state-names-no-configuration-setup",
                             "process state names {configuration}, which is no configuration of its setup's scope"
                         ),
                     );
@@ -247,6 +249,17 @@ fn check_states(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
             );
         }
     }
+}
+
+fn is_material_removal(definition: &cadmpeg_ir::design::feature::FeatureDefinition) -> bool {
+    matches!(
+        &definition.operation,
+        FeatureOperation::MaterialRemoval
+            | FeatureOperation::Unresolved {
+                family: OperationFamily::MaterialRemoval,
+                ..
+            }
+    )
 }
 
 fn check_state_feature(
@@ -286,15 +299,7 @@ fn check_state_feature(
         let Some(definition) = records.design.definition_in(record, configuration, None) else {
             return;
         };
-        let removal = matches!(
-            &definition.operation,
-            FeatureOperation::MaterialRemoval
-                | FeatureOperation::Unresolved {
-                    family: OperationFamily::MaterialRemoval,
-                    ..
-                }
-        );
-        if !removal {
+        if !is_material_removal(definition) {
             super::error(
                 findings,
                 id,
@@ -346,76 +351,62 @@ fn check_base(
             ),
             Some(_) => {}
         },
-        ProcessBase::Design(StateBase::Empty) => {}
-        ProcessBase::Design(StateBase::Evaluation(base)) => {
-            match records.design.evaluations.get(base.as_str()) {
-                None if ir.fragment => super::error(
-                    findings,
-                    id,
-                    cadmpeg_ir::rule!(
-                        "process.fragment-does-not-hold-process-state",
-                        "the fragment does not hold the process state's base {}",
-                        base.as_str()
-                    ),
-                ),
-                None => super::error(
-                    findings,
-                    id,
-                    cadmpeg_ir::rule!(
-                        "process.state-base-no-evaluation-design",
-                        "state base {} is no evaluation of the design",
-                        base.as_str()
-                    ),
-                ),
-                Some(base) if base.content.is_none() => super::error(
-                    findings,
-                    id,
-                    cadmpeg_ir::rule!(
-                        "process.state-base-evaluation-no-content",
-                        "state base {} is an evaluation with no content",
-                        base.id.as_str()
-                    ),
-                ),
-                Some(_) => {}
-            }
+        ProcessBase::Design(base) => {
+            use crate::validate::design::evaluations as eval;
+            eval::check_design_state_base(
+                &records.design,
+                (id, scope, "setup"),
+                base,
+                |position, findings| {
+                    super::as_process(findings, |findings| {
+                        eval::check_position(&records.design, position, id, findings)
+                            && eval::check_resulting_position(
+                                &records.design,
+                                position,
+                                id,
+                                findings,
+                            )
+                    })
+                },
+                process_state_base_rule,
+                findings,
+            );
         }
-        ProcessBase::Design(StateBase::Current(position)) => {
-            let position = PositionKey::of(position);
-            let exists = super::as_process(findings, |findings| {
-                check_position(&records.design, position, id, findings)
-                    && check_resulting_position(&records.design, position, id, findings)
-            });
-            if !exists {
-                return;
-            }
-            if matches!(position, PositionKey::After(MemberKey::Container(_)))
-                && !records.design.at_unstated_rollback(position)
-            {
-                super::error(
-                    findings,
-                    id,
-                    cadmpeg_ir::rule!("process.state-base-names-stated-rollback-position", 
-                        "state base names {position}; a stated rollback position is spelled through its member"
-                    ),
-                );
-            }
-            let Some(scope) = scope else { return };
-            let current = records.design.scopes.get(scope).is_some_and(|scope| {
-                scope
-                    .current
-                    .iter()
-                    .any(|current| PositionKey::of(&current.at) == position)
-            });
-            if !current {
-                super::error(
-                    findings,
-                    id,
-                    cadmpeg_ir::rule!("process.state-base-names-position-no-current", 
-                        "state base names {position}, which is the position of no current state of the setup's scope"
-                    ),
-                );
-            }
-        }
+    }
+}
+
+fn process_state_base_rule(
+    issue: crate::validate::design::evaluations::StateBaseIssue,
+) -> (
+    cadmpeg_ir::report::check::Check,
+    cadmpeg_ir::report::check::RuleName,
+) {
+    use crate::validate::design::evaluations::StateBaseIssue::{
+        Current, Empty, Fragment, Missing, Rollback,
+    };
+    use cadmpeg_ir::report::check::Check;
+    use cadmpeg_ir::rule_name;
+    match issue {
+        Rollback => (
+            Check::Process,
+            rule_name!("process.state-base-names-stated-rollback-position"),
+        ),
+        Current => (
+            Check::Process,
+            rule_name!("process.state-base-names-position-no-current"),
+        ),
+        Fragment => (
+            Check::Process,
+            rule_name!("process.fragment-does-not-hold-process-state"),
+        ),
+        Missing => (
+            Check::Process,
+            rule_name!("process.state-base-no-evaluation-design"),
+        ),
+        Empty => (
+            Check::Process,
+            rule_name!("process.state-base-evaluation-no-content"),
+        ),
     }
 }
 
@@ -451,20 +442,23 @@ fn check_material_removal(records: &ProcessRecords<'_>, findings: &mut Vec<Findi
     let mut named: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for state in &records.ir.process.states {
         if let (ProcessStateOf::Removal(operation), Some(feature)) = (&state.of, &state.feature) {
-            named
-                .entry(feature.as_str())
-                .or_default()
-                .insert(operation.as_str());
+            let configuration = state.configuration.as_ref().map(ConfigurationId::as_str);
+            let removal = records
+                .design
+                .features
+                .get(feature.as_str())
+                .and_then(|listed| records.design.definition_in(listed, configuration, None))
+                .is_some_and(is_material_removal);
+            if removal {
+                named
+                    .entry(feature.as_str())
+                    .or_default()
+                    .insert(operation.as_str());
+            }
         }
     }
     for (feature, operations) in named {
-        let removal = records.design.features.get(feature).is_some_and(|listed| {
-            matches!(
-                listed.definition.operation,
-                FeatureOperation::MaterialRemoval
-            )
-        });
-        if removal && operations.len() > 1 {
+        if operations.len() > 1 {
             super::error(
                 findings,
                 feature,
@@ -481,16 +475,18 @@ fn check_material_removal(records: &ProcessRecords<'_>, findings: &mut Vec<Findi
 
 /// Each stored process state, resolved through its chain of bases, is
 /// closed, and its entries name what it holds (§5.4, §7.9).
-pub(super) fn check_resolved_states(
+pub(super) fn check_resolved_states<'a>(
     ctx: &DecodeContext<'_>,
-    records: &ProcessRecords<'_>,
+    records: &ProcessRecords<'a>,
     ids: &ModelIndex<'_>,
+    extent: Option<&cadmpeg_ir::queries::ExtentIndex<'a>>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     crate::validate::design::resolved::check_process_states(
         ctx,
         &records.design,
         ids,
+        extent,
         |state| setup_of_state(records, state).and_then(|setup| records.scope_of_setup(setup)),
         cadmpeg_core::parallelism(),
         findings,

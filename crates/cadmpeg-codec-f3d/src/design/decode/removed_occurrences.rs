@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component occurrences that a Remove takes out of the product.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::bytes::{zeros_in, Utf16Controls};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::container::ContainerRole;
@@ -27,10 +28,7 @@ use crate::layout::{remove_instance_prefix as prefix, remove_instance_state_run 
 use crate::loss::F3dLossCode;
 use crate::metastream::{MetaStream, PrimaryRecordFrame, RecordIndex, MODERN_SERIALIZER_MAGIC};
 use cadmpeg_f3d_native::bytes::utf16::Utf16View;
-use cadmpeg_f3d_native::bytes::{
-    lp_utf16_bounded_view, lp_utf16_bounded_view_no_control, take_reference,
-    TYPED_LOCAL_REFERENCE_LEN,
-};
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded_view, take_reference, TYPED_LOCAL_REFERENCE_LEN};
 use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, SegmentTypeData};
 use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
@@ -163,7 +161,9 @@ impl CappedNotes {
             .iter_mut()
             .find(|(other, first, _)| *other == reason && first.code == note.code)
         {
-            *count += 1;
+            if let Some(next) = count.checked_add(1) {
+                *count = next;
+            }
         } else {
             self.further.push((reason, note, 1));
         }
@@ -268,10 +268,7 @@ fn remove_records(meta: &MetaStream) -> BTreeSet<u64> {
 /// The records that the type-table rows of `meta` with the type `guid`
 /// register.
 fn registered<'a>(meta: &'a MetaStream, guid: &'a str) -> impl Iterator<Item = u64> + 'a {
-    meta.types
-        .iter()
-        .filter(move |row| row.is_type(guid))
-        .flat_map(|row| row.entities.values().copied())
+    meta.entities_for_guid(guid)
 }
 
 /// What the timelines tell of the items after a rolled-back item.
@@ -374,7 +371,9 @@ impl StreamScopes {
                 None => Following::Unread,
             });
         }
-        self.timelines += 1;
+        if let Some(next) = self.timelines.checked_add(1) {
+            self.timelines = next;
+        }
     }
 
     /// Why the timelines do not support the state of the Remove `entity`,
@@ -585,10 +584,7 @@ impl<'a> StreamRemovals<'a> {
     /// that two rows register, whose header selects another row, or whose
     /// paired header names no owner collection, is absent.
     fn records(&self, index: &RecordIndex<'a>) -> HashMap<(RecordKind, u64), RegisteredRecord<'a>> {
-        let row_of =
-            cadmpeg_core::decode::unique_index(self.meta.types.iter().enumerate().flat_map(
-                |(ordinal, row)| row.entities.values().map(move |entity| (*entity, ordinal)),
-            ));
+        let row_of = self.meta.registrations();
         let mut out = HashMap::new();
         for frame in index.frames() {
             let entity = frame.entity_id;
@@ -692,7 +688,7 @@ impl RemovalKey<'_> {
     pub(super) fn source_relation(&self, record: &[u8], typed: bool) -> Option<(u64, bool)> {
         [PLAIN_REFERENCE_LEN, TYPED_LOCAL_REFERENCE_LEN]
             .into_iter()
-            .take(1 + usize::from(typed))
+            .take(if typed { 2 } else { 1 })
             .find_map(|width| {
                 let start = self.at.checked_sub(width)?;
                 let mut at = start;
@@ -715,13 +711,14 @@ impl RemovalKey<'_> {
 pub(super) fn removal_key(record: &[u8]) -> Option<RemovalKey<'_>> {
     let length = 36_u32.to_le_bytes();
     let mut keys = memchr::memmem::find_iter(record, &length).filter_map(|key_at| {
-        let (key, zeros_at) = lp_utf16_bounded_view(record, key_at, 36..=36)?;
+        let (key, zeros_at) = lp_utf16_bounded_view(record, key_at, 36..=36, Utf16Controls::Allow)?;
         let history_at = zeros_at.checked_add(KEY_ZEROS)?;
-        let kind_at = history_at.checked_add(run::KIND_LENGTH - run::HISTORY_STATE)?;
+        let kind_delta = run::KIND_LENGTH.checked_sub(run::HISTORY_STATE)?;
+        let kind_at = history_at.checked_add(kind_delta)?;
         if !key.is_guid_hyphenated() || record.get(zeros_at..history_at)? != [0; KEY_ZEROS] {
             return None;
         }
-        let (_, kind_end) = lp_utf16_bounded_view_no_control(record, kind_at, 1..=64)?;
+        let (_, kind_end) = lp_utf16_bounded_view(record, kind_at, 1..=64, Utf16Controls::Reject)?;
         Some(RemovalKey {
             at: key_at,
             key,
@@ -806,10 +803,9 @@ pub(crate) fn apply_removals(
         .collect::<BTreeSet<_>>();
     let paths = removed
         .iter()
-        .map(|&(stream, target)| CarrierPath {
+        .map(|(stream, target)| CarrierPath {
             stream,
-            target,
-            ancestors: &[],
+            carriers: std::slice::from_ref(target),
         })
         .collect::<Vec<_>>();
     let roots = stream_roots(occurrences, components);
@@ -821,19 +817,26 @@ pub(crate) fn apply_removals(
         references,
         &paths,
         components,
-        |position, path| {
+        |position, path, _| {
             if roots.contains_key(&occurrences[position].id) {
                 placed[path].root = true;
             } else {
                 let removed = &mut placed[path];
                 removed.positions.push(position);
                 let occurrence = &occurrences[position];
-                removed.inner += usize::from(
+                if let Some(next) = removed.inner.checked_add(usize::from(
                     parents_of
                         .get(&occurrence.id)
                         .is_some_and(|parent| !roots.contains_key(parent)),
-                );
-                removed.own += usize::from(occurrence.suppressed != Some(true));
+                )) {
+                    removed.inner = next;
+                }
+                if let Some(next) = removed
+                    .own
+                    .checked_add(usize::from(occurrence.suppressed != Some(true)))
+                {
+                    removed.own = next;
+                }
             }
         },
     );

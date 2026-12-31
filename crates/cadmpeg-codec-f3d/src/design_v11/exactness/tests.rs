@@ -4,7 +4,7 @@ use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::selection::SelectionRule;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::*;
 use crate::design_v11::body::ruled;
@@ -82,9 +82,10 @@ fn a_set_that_the_operation_leaves_out_is_charged() {
     let lost = fillet(&[7, 8], false, &HELD[..1]);
     assert!(lost.marks.is_empty());
     assert!(omits(&lost));
+    // Two entities with one witness are two members: their slots name them.
     let alike = fillet(&[7, 8], false, &[(7, 1.0), (8, 1.0)]);
-    assert!(alike.marks.is_empty());
-    assert!(omits(&alike));
+    assert_eq!(fields(&alike), [("resolved", Exactness::Derived)]);
+    assert!(!omits(&alike));
     assert!(!omits(&fillet(&[], false, HELD)));
 }
 
@@ -145,6 +146,58 @@ fn the_set_is_marked_under_each_rule_of_its_members() {
     assert!(found.marks.iter().any(resolved));
 }
 
+/// The set of two operands: an edge that stands alone, and a group that
+/// selects more than its members.
+#[test]
+fn a_set_of_several_operands_is_marked_from_each_of_its_groups() {
+    let operation = fillet(&[7, 8], false, HELD).operation;
+    let mut wire = cadmpeg_core::serde_erase::json::to_value(&operation).unwrap();
+    let seeds = |wire: &mut Value, change: &dyn Fn(&mut Vec<Value>)| {
+        let mut open = vec![wire];
+        while let Some(value) = open.pop() {
+            match value {
+                Value::Object(fields) => {
+                    if let Some(Value::Array(seeds)) = fields.get_mut("seeds") {
+                        change(seeds);
+                        return;
+                    }
+                    open.extend(fields.values_mut());
+                }
+                Value::Array(items) => open.extend(items),
+                _ => {}
+            }
+        }
+        panic!("expected seeds");
+    };
+    seeds(&mut wire, &|seeds| {
+        let mut first = seeds[0].clone();
+        first["native"]["value"]["value"] = cadmpeg_core::json!([201]);
+        seeds.insert(0, first);
+    });
+    let operation: FeatureOperation = cadmpeg_core::serde_erase::json::from_value(wire).unwrap();
+    let alone = group(1, 200, &[201], DesignOperandRole::BODIES_B);
+    for inferred in [false, true] {
+        let mut together = group(0, 100, &[101], DesignOperandRole::BODIES_B);
+        together.selected = Some(DesignGroupSelection {
+            entity: DesignGroupEntity::Edge,
+            state_id: 4,
+            member_slots: vec![Some(7)],
+            slots: vec![7, 8],
+            inferred,
+            member_evidence: Vec::new(),
+        });
+        let found = selected(&operation, &[&alone, &together]).unwrap();
+        assert!(!found.omitted);
+        let exactness = if inferred {
+            Exactness::Inferred
+        } else {
+            Exactness::Derived
+        };
+        let set = |(field, _): &&(String, Exactness)| field.ends_with("resolved");
+        assert_eq!(found.marks.iter().find(set).unwrap().1, exactness);
+    }
+}
+
 #[test]
 fn sketch_annotations_keep_only_entities_the_design_states() {
     use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
@@ -167,7 +220,7 @@ fn sketch_annotations_keep_only_entities_the_design_states() {
     let line =
         cadmpeg_ir::design::ids::SketchEntityId::mint("f3d:model:sketch-entity#line").unwrap();
     let point =
-        |x| cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(x, 0.0)).unwrap();
+        |x| cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(x, 0.0)).unwrap();
     let entity = cadmpeg_ir::design::ops::sketch::SketchEntity {
         construction: Some(false),
         ..cadmpeg_ir::design::ops::sketch::SketchEntity::new(

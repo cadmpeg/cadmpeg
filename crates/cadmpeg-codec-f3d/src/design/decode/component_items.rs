@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The PCB item that creates the component of a scope.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{HashMap, HashSet};
 
@@ -114,21 +115,16 @@ impl CreatingItems {
         frames: &HashMap<u64, PrimaryRecordFrame>,
     ) -> Self {
         let pcb = meta
-            .types
-            .iter()
-            .filter(|row| registered(row, PCB, &[1, 2]))
-            .flat_map(|row| row.entities.values().copied())
+            .entities_matching(|row| registered(row, PCB, &[1, 2]))
             .collect::<HashSet<_>>();
         if pcb.is_empty() {
             return Self::default();
         }
-        let records = meta
-            .types
-            .iter()
-            .filter(|row| row.is_type(COMPONENT_RECORD))
-            .flat_map(|row| row.entities.values().map(move |entity| (row, entity)))
-            .filter_map(|(row, entity)| {
-                let frame = frames.get(entity)?;
+        let records = crate::metastream::sole_types(&meta.types)
+            .into_iter()
+            .filter(|(_, row)| row.is_type(COMPONENT_RECORD))
+            .filter_map(|(entity, row)| {
+                let frame = frames.get(&entity)?;
                 Some(Record {
                     known: registered(row, COMPONENT_RECORD, &[1]),
                     bytes: bytes.get(frame.start..frame.end)?,
@@ -172,10 +168,7 @@ pub(crate) fn mark_component_items(
             continue;
         };
         let items = meta
-            .types
-            .iter()
-            .filter(|row| registered(row, PCB, &[1, 2]))
-            .flat_map(|row| row.entities.values().copied())
+            .entities_matching(|row| registered(row, PCB, &[1, 2]))
             .collect::<HashSet<_>>();
         if items.is_empty() {
             continue;

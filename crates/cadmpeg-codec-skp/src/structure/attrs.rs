@@ -2,7 +2,7 @@
 //! Document metadata, options, shadow settings, attribute dictionaries, and
 //! bounded JSON serialization for nested `AttrValue::Array` values.
 
-use std::f64::consts::PI;
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
@@ -176,7 +176,10 @@ impl StructureConverter<'_, '_> {
                     }
                 }
                 ("SnapAngle", AttrValue::Float64(deg)) => {
-                    match AttributeValue::quantity(deg * (PI / 180.0), Quantity::ANGLE) {
+                    match AttributeValue::quantity(
+                        deg * cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0,
+                        Quantity::ANGLE,
+                    ) {
                         Some(v) => vec![Some(v)],
                         None => {
                             bump(&mut self.nonfinite_attr_count);
@@ -749,7 +752,11 @@ impl JsonWriter<'_> {
                     if i > 0 && !self.push_bounded(",") {
                         break;
                     }
-                    self.write_value(item, depth + 1);
+                    let Some(next_depth) = depth.checked_add(1) else {
+                        self.truncated = true;
+                        break;
+                    };
+                    self.write_value(item, next_depth);
                 }
                 if !self.truncated {
                     self.push_bounded("]");
@@ -760,7 +767,7 @@ impl JsonWriter<'_> {
 }
 
 fn snake_key(key: &str) -> String {
-    let mut out = String::with_capacity(key.len() + 4);
+    let mut out = String::with_capacity(key.len());
     for (idx, ch) in key.chars().enumerate() {
         if ch.is_ascii_uppercase() {
             if idx > 0 {

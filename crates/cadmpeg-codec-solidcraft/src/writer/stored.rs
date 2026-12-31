@@ -2,29 +2,31 @@
 //! A stored base feature writes a STEP import of the bodies it held before
 //! later features changed them.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimits};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::refs::{Member, Position};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::queries::body_reach::BodyIndex;
 use cadmpeg_ir::queries::carrier_use::reach_bodies;
-use cadmpeg_ir::queries::state_view::CurrentResult;
-use cadmpeg_ir::topology::body_reach::BodyIndex;
+use cadmpeg_ir::queries::state_view::{is_usable_root, CurrentResult, EvaluationResolver};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::BodyKind;
 use serde_json::Value;
 
 use super::builder::Encoding;
 use super::import::Blob;
+use crate::loss::SolidcraftLossCode;
 
 pub(super) struct StoredImport {
     pub record: Value,
     pub blob: Option<Blob>,
-    pub names: Vec<String>,
-    pub bodies: Vec<BodyId>,
+    pub losses: Vec<LossNote>,
 }
 
 pub(super) struct StoredRequest<'a> {
@@ -36,17 +38,19 @@ pub(super) struct StoredRequest<'a> {
     pub suppressed: bool,
     pub id: u64,
     pub bodies: &'a [BodyId],
-    pub tessellations: &'a [cadmpeg_ir::tessellation::TessellationId],
+    pub tessellations: &'a [cadmpeg_ir::ids::TessellationId],
     pub native_options: &'a cadmpeg_ir::design::options::NativeOptions,
     pub has_later_features: bool,
-    pub body_counter: &'a crate::body_counter::BodyCounter<FeatureId>,
     pub encoding: Encoding,
     pub step_exporter: Option<crate::StepExporter>,
 }
 
+/// The import that `request` states, with its bodies as `names`.
 pub(super) fn import(
     ctx: &DecodeContext<'_>,
+    states: &mut EvaluationResolver<'_>,
     request: &StoredRequest<'_>,
+    names: &[String],
 ) -> Result<StoredImport, CodecError> {
     if !request.tessellations.is_empty() {
         return Err(refuse("stored feature has tessellations"));
@@ -65,54 +69,48 @@ pub(super) fn import(
     let scope = request
         .scope
         .ok_or_else(|| refuse("stored feature has no design scope"))?;
-    let topology = source_topology(
-        &ctx.policy().limits,
-        request.ir,
-        scope,
-        request.configuration,
-        request.feature_id,
-        request.bodies,
-        request.has_later_features,
-    )?;
+    let mut losses = Vec::new();
+    let topology = source_topology(&ctx.policy().limits, states, request, scope, &mut losses)?;
     let subset = selected_bodies(ctx, &topology, request.bodies)?;
-    let names = request
-        .body_counter
-        .preview_implicit(request.bodies.len())
-        .ok_or_else(|| refuse("SolidCraft body counter is unavailable"))?;
     let boundary = super::import::boundary_ir(request.ir, &subset, scope);
     let (mut record, blob) = super::import::record(
         &boundary,
         request.encoding,
         request.id,
         request.name,
-        &names,
+        names,
         request.step_exporter,
     )?;
     record["suppressed"] = cadmpeg_core::json!(request.suppressed);
     Ok(StoredImport {
         record,
         blob,
-        names,
-        bodies: request.bodies.to_vec(),
+        losses,
     })
 }
 
-fn source_topology(
+fn source_topology<'a>(
     limits: &ResourceLimits,
-    ir: &CadIr,
+    states: &mut EvaluationResolver<'_>,
+    request: &StoredRequest<'a>,
     scope: &ProductDefinitionId,
-    configuration: Option<&ConfigurationId>,
-    feature_id: &FeatureId,
-    bodies: &[BodyId],
-    has_later_features: bool,
-) -> Result<Topology, CodecError> {
+    losses: &mut Vec<LossNote>,
+) -> Result<Cow<'a, Topology>, CodecError> {
+    let StoredRequest {
+        ir,
+        configuration,
+        feature_id,
+        bodies,
+        has_later_features,
+        ..
+    } = *request;
     let position = Position::After(Member::Feature(feature_id.clone()));
-    if let Some((_, state)) = ir
+    if let Some((_, state)) = states
         .usable_state_at(scope, configuration, [&position], limits)
         .map_err(CodecError::ResourceLimit)?
     {
         if state.poses().is_empty() && state.instance_bodies().is_empty() {
-            return Ok(state.records().clone());
+            return Ok(Cow::Owned(state.into_records()));
         }
         return Err(refuse(
             "stored feature state has unsupported poses or instances",
@@ -127,20 +125,23 @@ fn source_topology(
                 .current_results_at(scope_record, std::slice::from_ref(&position))
                 .any(|result| match result {
                     CurrentResult::Stated(current) => {
-                        current.status == EvaluationStatus::Current
+                        is_usable_root(&ir.design, scope, configuration, current)
                             && current.poses.is_empty()
                             && bodies.iter().all(|id| current.bodies.contains(id))
                     }
                     CurrentResult::RollbackUnstated(_) => false,
                 });
             if matches_current {
-                return Ok(ir.geometry.clone());
+                return Ok(Cow::Borrowed(&ir.geometry));
             }
             return Err(refuse("stored feature has no pre-modification body state"));
         }
     }
     if !has_later_features {
-        return Ok(ir.geometry.clone());
+        losses.push(SolidcraftLossCode::WriterStoredCurrentAssumed.note(format!(
+            "stored feature {feature_id} has no recorded current state; assumed document current geometry"
+        )));
+        return Ok(Cow::Borrowed(&ir.geometry));
     }
     Err(refuse("stored feature has no pre-modification body state"))
 }
@@ -164,6 +165,7 @@ fn selected_bodies(
             return Err(refuse("stored feature repeats a body"));
         }
     }
+    let child_lists = topology.child_lists();
     for id in ids {
         let body = topology
             .bodies
@@ -175,7 +177,7 @@ fn selected_bodies(
                 "stored body {id} is not a solid or a sheet"
             )));
         }
-        if topology.stated_body_regions(id).count() != 1 {
+        if child_lists.stated_body_regions(id).len() != 1 {
             return Err(refuse(format!(
                 "stored body {id} must own exactly one region"
             )));

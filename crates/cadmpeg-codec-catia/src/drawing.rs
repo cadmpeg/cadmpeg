@@ -2,6 +2,8 @@
 //! Drawing structure extracted from `CATDrwCont` object graphs in `.CATDrawing`
 //! documents: the drawing set, sheets, paper formats, and placed views.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -11,13 +13,14 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::{
-    Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, ProjectionAngle, SetSheet, Sheet,
-    SheetSize, View,
+    Drawing, DrawingDefinition, DrawingSet, Placed, ProjectionAngle, SetSheet, Sheet, SheetSize,
+    View,
 };
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::{Angle, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::FiniteVector;
 
 use crate::container::{InnerDir, OuterContainerDeclaration, V5DocumentKind};
 use crate::legacy_entity::restatement::DesignSource;
@@ -110,7 +113,7 @@ pub(crate) fn admission(
     if kind != V5DocumentKind::CatDrawing {
         return Ok(DrawingAdmission::NotTransferred);
     }
-    let streams = RunStreams::of(data);
+    let streams = RunStreams::of_charged(ctx, data)?;
     let runs = streams.runs();
     let design = DesignSource::new(ctx, data, &runs, outer)?;
     let layer = ObjectLayer::for_design(ctx, &design)?;
@@ -156,8 +159,8 @@ pub(crate) fn read(
         .map(str::to_owned);
 
     let mut sheets = Vec::new();
-    let mut unread_sheets = 0u64;
-    let mut unread_views = 0u64;
+    let mut unread_sheets = 0_u64;
+    let mut unread_views = 0_u64;
     let mut seen_sheets = HashSet::new();
 
     for &sheet_id in drawing.fields().entities("SheetList") {
@@ -168,26 +171,36 @@ pub(crate) fn read(
             .record(graph.id, sheet_id)
             .filter(|record| record.class() == SHEET_CLASS)
         else {
-            unread_sheets += 1;
+            unread_sheets = unread_sheets.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("CATIA unread drawing sheet count overflow")
+            })?;
             continue;
         };
         ctx.charge_entities(1, "read CATIA drawing sheet")?;
         let (sheet_record, missing_views) = read_sheet(ctx, named, graph, sheet)?;
-        unread_views += missing_views;
+        unread_views = unread_views
+            .checked_add(missing_views)
+            .ok_or_else(|| CodecError::malformed("CATIA unread drawing view count overflow"))?;
         sheets.push(sheet_record);
     }
 
-    let mut texts = 0u64;
-    let mut dimensions = 0u64;
-    let mut geometry_2d = 0u64;
+    let mut texts = 0_u64;
+    let mut dimensions = 0_u64;
+    let mut geometry_2d = 0_u64;
     for record in records {
         let class = record.class();
         if TEXT_CLASSES.contains(&class) {
-            texts += 1;
+            texts = texts
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("CATIA drawing text count overflow"))?;
         } else if DIMENSION_CLASSES.contains(&class) {
-            dimensions += 1;
+            dimensions = dimensions
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("CATIA drawing dimension count overflow"))?;
         } else if GEOMETRY_2D_CLASSES.contains(&class) {
-            geometry_2d += 1;
+            geometry_2d = geometry_2d
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("CATIA drawing 2D geometry count overflow"))?;
         }
     }
 
@@ -253,7 +266,7 @@ fn read_sheet<'a>(
     }
 
     let mut views = Vec::new();
-    let mut unread_views = 0u64;
+    let mut unread_views = 0_u64;
     let mut seen_views = HashSet::new();
     for &view_id in sheet.fields().entities("ViewList") {
         if view_id == 0 || !seen_views.insert(view_id) {
@@ -263,7 +276,9 @@ fn read_sheet<'a>(
             .record(graph.id, view_id)
             .filter(|record| record.class() == VIEW_CLASS)
         else {
-            unread_views += 1;
+            unread_views = unread_views
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("CATIA unread drawing view count overflow"))?;
             continue;
         };
         ctx.charge_entities(1, "read CATIA drawing view")?;
@@ -512,19 +527,17 @@ pub(crate) fn record_losses(losses: &mut Vec<LossNote>, admission: DrawingAdmiss
     let DrawingAdmission::Transferred(found) = admission else {
         return;
     };
-    let unread = found.unread_sheets + found.unread_views;
-    if unread > 0 {
-        losses.push(
-            CatiaLossCode::DrawingRecordsUnread
-                .note(format!(
-                    "{} sheet(s) and {} view(s) listed by the drawing could not be resolved",
-                    found.unread_sheets, found.unread_views
-                ))
-                .with_count(unread),
-        );
+    if found.unread_sheets > 0 || found.unread_views > 0 {
+        let mut note = CatiaLossCode::DrawingRecordsUnread.note(format!(
+            "{} sheet(s) and {} view(s) listed by the drawing could not be resolved",
+            found.unread_sheets, found.unread_views
+        ));
+        if let Some(unread) = found.unread_sheets.checked_add(found.unread_views) {
+            note = note.with_count(unread);
+        }
+        losses.push(note);
     }
-    let content = found.texts + found.dimensions + found.geometry_2d;
-    if content > 0 {
+    if found.texts > 0 || found.dimensions > 0 || found.geometry_2d > 0 {
         let mut parts = Vec::new();
         for (count, label) in [
             (found.texts, "text"),
@@ -535,14 +548,18 @@ pub(crate) fn record_losses(losses: &mut Vec<LossNote>, admission: DrawingAdmiss
                 parts.push(format!("{count} {label} record(s)"));
             }
         }
-        losses.push(
-            CatiaLossCode::DrawingContentNotTransferred
-                .note(format!(
-                    "drawing content retained in native records was not transferred: {}",
-                    parts.join(", ")
-                ))
-                .with_count(content),
-        );
+        let mut note = CatiaLossCode::DrawingContentNotTransferred.note(format!(
+            "drawing content retained in native records was not transferred: {}",
+            parts.join(", ")
+        ));
+        if let Some(content) = found
+            .texts
+            .checked_add(found.dimensions)
+            .and_then(|sum| sum.checked_add(found.geometry_2d))
+        {
+            note = note.with_count(content);
+        }
+        losses.push(note);
     }
 }
 

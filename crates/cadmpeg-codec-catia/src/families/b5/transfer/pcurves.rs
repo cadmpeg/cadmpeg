@@ -14,9 +14,10 @@ use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::PcurveId;
-use cadmpeg_ir::math::{reflected_knots, Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::reflected_knots;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::super::graph::{
@@ -24,13 +25,14 @@ use super::super::graph::{
     interval_end, pcurve_nurbs_knots, B5Graph, B5Pcurve, B5SphereGreatCirclePcurve, B5Surface,
     POINT_TOLERANCE,
 };
-use super::super::vecmath::{add, components, coordinates, scale};
+use super::super::vecmath::{components, coordinates};
 use super::edges::ordered_subrange;
-use super::{dot, point3, subtract, vector, CurvePlan, HelixPlan, TransferPlan};
+use super::{point3, vector, CurvePlan, HelixPlan, TransferPlan};
 use crate::analytic::{azimuth_sense, ChartMap};
 use crate::families::freeform::rolling_ball_patch::{fit_profile, PROFILE_FIT_TOLERANCE_MM};
 use crate::math::{distance, unit_vector};
 use crate::nurbs::reverse_nurbs_curve;
+use cadmpeg_ir::math::array::{add, dot, scale, sub as subtract};
 
 const EPS_PCURVE_RESIDUAL: f64 = 1.0e-9;
 const EPS_PCURVE_PARAMETER: f64 = 1.0e-12;
@@ -282,7 +284,7 @@ pub(super) fn oriented_nurbs_range(
         return Ok(None);
     };
     (|| -> Option<Result<CurvePlan, cadmpeg_core::CodecError>> {
-        let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(curve)?.endpoints();
+        let domain = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(curve)?.endpoints();
         let finite =
             |[first, second]: [f64; 2]| Some([FiniteReal::new(first)?, FiniteReal::new(second)?]);
         let domain_ends = finite(domain)?;
@@ -424,6 +426,7 @@ pub(super) fn parameterized_lift(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     pcurve: &B5Pcurve,
     surface: &B5Surface,
+    profiles: &std::collections::BTreeMap<u32, crate::families::b5::graph::B5Profile>,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<CurveGeometry>, cadmpeg_core::CodecError> {
     if matches!(surface, B5Surface::Plane { .. }) {
@@ -477,43 +480,66 @@ pub(super) fn parameterized_lift(
                 ))));
             }
         }
-        let (Some(first), Some(last)) = (knots.first(), knots.last()) else {
-            return Ok(None);
-        };
-        let range = [first.get(), last.get()];
-        if !range[0].is_finite() || !range[1].is_finite() || range[0] >= range[1] {
-            return Ok(None);
-        }
-        let eval_3d = |t: f64| -> Result<Option<[f64; 3]>, cadmpeg_core::CodecError> {
-            let Some([u, v]) = evaluate_pcurve(ctx, pcurve, t)? else {
-                return Ok(None);
-            };
-            let point = cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, surface, u, v),
-            )?;
-            Ok(point.map(|point| point.get().into()))
-        };
-        let Some((curve, max_err_mm)) = fit_profile(range, eval_3d, PROFILE_FIT_TOLERANCE_MM)?
-        else {
-            return Ok(None);
-        };
-        refusal.push_directrix_curve_fitted(
-            "pcurve lift",
-            "object id",
-            u64::from(pcurve.object_id),
-            max_err_mm,
-            "NURBS",
-        );
-        return Ok(Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-            curve,
-        ))));
-    }
-    if !matches!(surface, B5Surface::Cylinder { .. })
-        || constant_coordinate(&pcurve.control_points, 0).is_none()
+    } else if matches!(surface, B5Surface::Cylinder { .. })
+        && constant_coordinate(&pcurve.control_points, 0).is_some()
     {
+        return Ok(lifted_spline(pcurve, surface));
+    } else if let Some(curve) = revolved_isocurve(pcurve, surface) {
+        return Ok(Some(CurveGeometry::Solved(curve)));
+    }
+    let kind = match surface {
+        B5Surface::Nurbs(_) => "NURBS",
+        B5Surface::Cylinder { .. } => "cylinder",
+        B5Surface::Cone { .. } => "cone",
+        B5Surface::Sphere { .. } => "sphere",
+        B5Surface::Torus { .. } => "torus",
+        B5Surface::Revolution { .. } => "revolution",
+        _ => return Ok(None),
+    };
+    let (Some(first), Some(last)) = (knots.first(), knots.last()) else {
+        return Ok(None);
+    };
+    let range = [first.get(), last.get()];
+    if !range[0].is_finite() || !range[1].is_finite() || range[0] >= range[1] {
         return Ok(None);
     }
-    Ok(lifted_spline(pcurve, surface))
+    let eval_3d = |t: f64| -> Result<Option<[f64; 3]>, cadmpeg_core::CodecError> {
+        let Some(uv) = evaluate_pcurve(ctx, pcurve, t)? else {
+            return Ok(None);
+        };
+        match surface {
+            B5Surface::Nurbs(surface) => {
+                let point = cadmpeg_ir::eval::finite_or_refusal(
+                    cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, surface, uv[0], uv[1]),
+                )?;
+                Ok(point.map(|point| point.get().into()))
+            }
+            B5Surface::Revolution { .. } => {
+                Ok(super::super::graph::surface_point(surface, profiles, uv)
+                    .map(|point| point.coordinates().map(FiniteReal::get)))
+            }
+            _ => Ok(analytic_point(surface, uv)),
+        }
+    };
+    let seeds: Vec<f64> = pcurve
+        .distinct_knots
+        .iter()
+        .map(|knot| knot.get())
+        .collect();
+    let Some((curve, max_err_mm)) = fit_profile(range, &seeds, eval_3d, PROFILE_FIT_TOLERANCE_MM)?
+    else {
+        return Ok(None);
+    };
+    refusal.push_directrix_curve_fitted(
+        "pcurve lift",
+        "object id",
+        u64::from(pcurve.object_id),
+        max_err_mm,
+        kind,
+    );
+    Ok(Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        curve,
+    ))))
 }
 
 pub(super) fn record_spline(
@@ -593,6 +619,7 @@ fn revolved_isocurve(pcurve: &B5Pcurve, surface: &B5Surface) -> Option<SolvedCur
             radial_angle,
             reference_radius,
             slant_shift,
+            angular_scale,
             chart_scale,
             ..
         } => {
@@ -602,7 +629,14 @@ fn revolved_isocurve(pcurve: &B5Pcurve, surface: &B5Surface) -> Option<SolvedCur
                 slope: cosine / sine,
                 ratio: 1.0,
             };
-            let height = (first[1] - slant_shift.get()) * chart_scale.get() * sine;
+            // Only point(first)[1] (height) is read here; factor[0] (azimuth sense) is unused.
+            let cone_map =
+                ChartMap::cone(1.0, *angular_scale, slant_shift.get(), radial_angle.get());
+            let map = ChartMap {
+                factor: [cone_map.factor[0], cone_map.factor[1] * chart_scale.get()],
+                ..cone_map
+            };
+            let height = map.point(first)[1];
             (RevolvedForm::new(*origin, frame, profile), height, 0.0)
         }
         B5Surface::Torus {
@@ -672,8 +706,6 @@ pub(super) fn cylinder_helix(
         origin,
         frame,
         radius,
-        angular_scale,
-        chart_scale,
         ..
     } = surface
     else {
@@ -701,11 +733,15 @@ pub(super) fn cylinder_helix(
         if !forward_error.is_finite() || forward_error > POINT_TOLERANCE {
             return None;
         }
-        let angles = endpoints.map(|point| point[0] / angular_scale.get());
+        let mapped = endpoints.map(|point| neutral_pcurve_point(point, surface, None));
+        let [Some(start_uv), Some(end_uv)] = mapped else {
+            return None;
+        };
+        let angles = [start_uv.u, end_uv.u];
         let delta_angle = angles[1] - angles[0];
-        let heights = endpoints.map(|point| point[1] * chart_scale.get());
+        let heights = [start_uv.v, end_uv.v];
         let delta_height = heights[1] - heights[0];
-        if delta_angle == 0.0 || delta_height == 0.0 {
+        if !crate::math::is_helical(radius, delta_angle, delta_height) {
             return None;
         }
         let reference_y = Vector3::from(axis).cross(Vector3::from(reference_x)).into();
@@ -822,7 +858,7 @@ pub(super) fn emit_pcurves(
                 geometry,
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                     None,
-                    Some(cadmpeg_ir::units::FiniteVector::from(parameter_range)),
+                    Some(cadmpeg_ir::scalar::FiniteVector::from(parameter_range)),
                     None,
                 ),
             });

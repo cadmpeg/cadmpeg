@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Occurrence-aware transfer of exact-shape topology into neutral CADIR.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 type HashMap<K, V> = std::collections::HashMap<K, V, FastBuildHasher>;
@@ -28,22 +30,24 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::hash::sha256_hex;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
 };
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::NonzeroPoint2;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
-use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
+use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 use cadmpeg_ir::topology::loop_order::loop_order;
 use cadmpeg_ir::topology::{
-    radial_rings, Body, BodyKind, Coedge, Edge, Face, IncreasingParameterInterval, Loop, PcurveUse,
-    Point, Region, Sense, Shell, ShellMember, Unstated, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
+    ShellMember, Unstated, Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::NonzeroPoint2;
 use cadmpeg_ir::SourceObjectAssociation;
 
 use crate::{
@@ -124,6 +128,32 @@ pub fn transfer(
     profile: &TransferProfile<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<TopologyOccurrence>, CodecError> {
+    transfer_shape(ctx, ir, payload, source_object, profile, losses, true)
+}
+
+/// Transfers a shape restricted by [`crate::selection::restrict`] into `ir`.
+///
+/// Triangulations that no selected face owns stay out of `ir`.
+pub fn transfer_selection(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    payload: BrepPayloadRef<'_>,
+    source_object: &str,
+    profile: &TransferProfile<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Vec<TopologyOccurrence>, CodecError> {
+    transfer_shape(ctx, ir, payload, source_object, profile, losses, false)
+}
+
+fn transfer_shape(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    payload: BrepPayloadRef<'_>,
+    source_object: &str,
+    profile: &TransferProfile<'_>,
+    losses: &mut Vec<LossNote>,
+    include_unowned_triangulations: bool,
+) -> Result<Vec<TopologyOccurrence>, CodecError> {
     let mut occurrences = Vec::new();
     let mut positions = ArenaPositions::default();
     let Some(tables) = Tables::from_shape(payload.payload) else {
@@ -157,7 +187,9 @@ pub fn transfer(
     for root in builder.body_roots()? {
         builder.append_body(ctx, ir, root)?;
     }
-    builder.emit_unowned_triangulations(ir)?;
+    if include_unowned_triangulations {
+        builder.emit_unowned_triangulations(ir)?;
+    }
     occurrences.extend(builder.occurrences);
     losses.extend(builder.losses);
     starts.keep_first(ir, payload, profile, losses);
@@ -177,13 +209,20 @@ pub fn transfer(
 }
 
 fn retain_suffix<T>(items: &mut Vec<T>, start: usize, mut keep: impl FnMut(&T) -> bool) {
-    let mut dest = start;
-    for i in start..items.len() {
+    let len = items.len();
+    let mut slots = start..=len;
+    let Some(mut dest) = slots.next() else {
+        return;
+    };
+    for i in start..len {
         if keep(&items[i]) {
             if dest != i {
                 items.swap(dest, i);
             }
-            dest += 1;
+            // `slots` covers `start..=len`, so one slot remains for every element in `start..len`.
+            if let Some(next) = slots.next() {
+                dest = next;
+            }
         }
     }
     items.truncate(dest);
@@ -363,10 +402,7 @@ struct PlacedEdge {
 
 impl PlacedEdge {
     fn oriented_ends(&self, sense: Sense) -> (&VertexId, &VertexId) {
-        match sense {
-            Sense::Forward => (&self.start, &self.end),
-            Sense::Reversed => (&self.end, &self.start),
-        }
+        sense.along([&self.start, &self.end]).into()
     }
 }
 
@@ -433,7 +469,7 @@ impl<I: Clone + Eq + std::hash::Hash> Positions<I> {
 
 struct Builder<'a, 'c, 'r, 'p, 't> {
     positions: &'p mut ArenaPositions,
-    procedural_admission: Option<cadmpeg_ir::document::procedural::ProceduralIndex>,
+    procedural_admission: Option<cadmpeg_ir::brep::procedural::ProceduralIndex>,
     ctx: &'c DecodeContext<'r>,
     payload: BrepPayloadRef<'a>,
     profile: &'t TransferProfile<'t>,
@@ -548,15 +584,17 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
                     } => (curves.as_slice(), *surface, *parameter_range),
                     _ => continue,
                 };
-                let parameter_affine = self
-                    .tables
-                    .surfaces
-                    .get(surface - 1)
+                let parameter_affine = surface
+                    .checked_sub(1)
+                    .and_then(|index| self.tables.surfaces.get(index))
                     .map(|surface| surface_parameter_affine(face_support_surface(surface)));
+                let shape_index = position
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("edge TShape index overflow".into()))?;
                 for (curve, secondary) in curves.iter().zip([false, true]) {
                     self.emit_pcurve(
                         ir,
-                        (position + 1, representation_index, secondary),
+                        (shape_index, representation_index, secondary),
                         *curve,
                         parameter_affine,
                         parameter_range,
@@ -576,7 +614,11 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
         parameter_affine: Option<SurfaceParameterAffine>,
         parameter_range: [FiniteReal; 2],
     ) -> Result<(), CodecError> {
-        let geometry = match pcurve_geometry(self.ctx, &self.tables.curve2ds[curve - 1]) {
+        let curve2d = curve
+            .checked_sub(1)
+            .and_then(|index| self.tables.curve2ds.get(index))
+            .ok_or_else(|| CodecError::malformed(format_args!("missing 2D curve {curve}")))?;
+        let geometry = match pcurve_geometry(self.ctx, curve2d) {
             Ok(geometry) => geometry
                 .and_then(|geometry| transformed_pcurve_geometry(geometry, parameter_affine)),
             Err(PcurveGeometryError::Resource(error)) => return Err(error),
@@ -612,19 +654,21 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
 
     fn emit_unowned_triangulations(&self, ir: &mut CadIr) -> Result<(), CodecError> {
         for (offset, triangulation) in self.tables.triangulations.iter().enumerate() {
-            let index = offset + 1;
+            let index = offset
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("triangulation index overflow".into()))?;
             if self.emitted_triangulations.contains(&index) {
                 continue;
             }
             ir.model.tessellations.push(
                 Tessellation::from_parts(
-                    cadmpeg_ir::tessellation::TessellationId::mint((self.profile.model_id)(
+                    cadmpeg_ir::ids::TessellationId::mint((self.profile.model_id)(
                         "tessellation",
                         self.payload.id,
                         &index.to_string(),
                     ))
                     .map_err(|error| CodecError::malformed(error.to_string()))?,
-                    TessellationMesh::from_checked_list_lanes(
+                    TessellationMesh::from_list_lanes(
                         triangulation.nodes().to_vec(),
                         triangulation.triangles().to_vec(),
                         triangulation.normals().map(<[_]>::to_vec),
@@ -647,18 +691,20 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
         representation: usize,
         secondary: bool,
     ) -> Result<PcurveId, CodecError> {
-        let key = format!(
-            "{}:{}:{}",
-            edge,
-            representation + 1,
-            usize::from(secondary) + 1
-        );
+        let representation_ordinal = representation
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("pcurve representation index overflow".into()))?;
+        let side_ordinal: u8 = if secondary { 2 } else { 1 };
+        let key = format!("{edge}:{representation_ordinal}:{side_ordinal}");
         PcurveId::mint((self.profile.model_id)("pcurve", self.payload.id, &key))
             .map_err(CodecError::malformed)
     }
 
     fn shell_component_id(&self, key: &str, component_index: usize) -> Result<ShellId, CodecError> {
-        let child = format!("{key}:component:{}", component_index + 1);
+        let ordinal = component_index
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("shell component index overflow".into()))?;
+        let child = format!("{key}:component:{ordinal}");
         ShellId::mint((self.profile.model_id)("shell", self.payload.id, &child))
             .map_err(CodecError::malformed)
     }
@@ -669,11 +715,20 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
         for (index, root) in self.tables.roots.iter().enumerate() {
             self.shape(root.shape)?;
             let transform = self.location(root.location)?;
+            let root_ordinal = if has_multiple_roots {
+                Some(
+                    index
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::Malformed("root shape index overflow".into()))?,
+                )
+            } else {
+                None
+            };
             roots.push(BodyRoot {
                 shape: root.shape,
                 transform,
                 reversed: is_reversed(root.orientation),
-                root_ordinal: has_multiple_roots.then_some(index + 1),
+                root_ordinal,
             });
         }
         Ok(roots)
@@ -794,11 +849,10 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             .map_err(CodecError::malformed)?;
         let mut shells = Vec::new();
         if shape.kind() == TextShapeKind::Solid {
-            for child in shape
-                .children
-                .iter()
-                .filter(|child| self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Shell)
-            {
+            for child in &shape.children {
+                if self.shape(child.shape)?.kind() != TextShapeKind::Shell {
+                    continue;
+                }
                 let added = self.append_shell(ir, &region_id, child, transform, reversed)?;
                 shells.extend(added);
             }
@@ -856,11 +910,10 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             .map_err(CodecError::malformed)?;
         if shape.kind() == TextShapeKind::Shell {
             let mut face_uses = Vec::new();
-            for child in shape
-                .children
-                .iter()
-                .filter(|child| self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Face)
-            {
+            for child in &shape.children {
+                if self.shape(child.shape)?.kind() != TextShapeKind::Face {
+                    continue;
+                }
                 self.note_zero_area_face(child, transform)?;
                 face_uses.push(child);
             }
@@ -994,17 +1047,17 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
         for (position, face_use) in face_uses.iter().enumerate() {
             let face_transform = self.compose(parent, self.location(face_use.location)?)?;
             let face = self.shape(face_use.shape)?;
-            for wire_use in face
-                .children
-                .iter()
-                .filter(|child| self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Wire)
-            {
+            for wire_use in &face.children {
+                if self.shape(wire_use.shape)?.kind() != TextShapeKind::Wire {
+                    continue;
+                }
                 let wire_transform =
                     self.compose(face_transform, self.location(wire_use.location)?)?;
                 let wire = self.shape(wire_use.shape)?;
-                for edge_use in wire.children.iter().filter(|child| {
-                    self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Edge
-                }) {
+                for edge_use in &wire.children {
+                    if self.shape(edge_use.shape)?.kind() != TextShapeKind::Edge {
+                        continue;
+                    }
                     let edge_transform =
                         self.compose(wire_transform, self.location(edge_use.location)?)?;
                     let edge_key = OccurrenceKey::new(
@@ -1013,9 +1066,10 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
                     );
                     shared.push((position, edge_key));
                     let edge = self.shape(edge_use.shape)?;
-                    for vertex_use in edge.children.iter().filter(|child| {
-                        self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Vertex
-                    }) {
+                    for vertex_use in &edge.children {
+                        if self.shape(vertex_use.shape)?.kind() != TextShapeKind::Vertex {
+                            continue;
+                        }
                         let vertex_transform =
                             self.compose(edge_transform, self.location(vertex_use.location)?)?;
                         let vertex_key = OccurrenceKey::new(
@@ -1055,7 +1109,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
         };
         let surface_transform = self.compose(face_transform, self.location(location)?)?;
         let occurrence_key = self.topology_label(face_use.shape, face_transform)?;
-        let (face_key, first_use) = self.face_use_key(&occurrence_key, shell, face_reversed);
+        let (face_key, first_use) = self.face_use_key(&occurrence_key, shell, face_reversed)?;
         let face_id = FaceId::mint((self.profile.model_id)("face", self.payload.id, &face_key))
             .map_err(CodecError::malformed)?;
         // OCCT triangulation nodes are already expressed in the face's surface-location frame.
@@ -1064,7 +1118,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             .map(|index| {
                 let triangulation = index.resolve(self.tables.triangulations)?;
                 let index = index.index();
-                let mesh = TessellationMesh::from_checked_list_lanes(
+                let mesh = TessellationMesh::from_list_lanes(
                     triangulation.nodes().to_vec(),
                     triangulation.triangles().to_vec(),
                     triangulation.normals().map(<[_]>::to_vec),
@@ -1097,9 +1151,11 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
         let surface_id = if let Some(surface) = surface {
             normal_reversed = surface.resolve(self.tables.surfaces)?.normal_reversed();
             let mut support = surface.resolve(self.tables.surfaces)?;
-            let mut trimmed_layers = 0;
+            let mut trimmed_layers = 0_usize;
             while let TextSurface::Trimmed { basis, .. } = support {
-                trimmed_layers += 1;
+                trimmed_layers = trimmed_layers.checked_add(1).ok_or_else(|| {
+                    CodecError::Malformed("trimmed surface depth overflow".into())
+                })?;
                 support = basis.surface();
             }
             self.located_surface(
@@ -1126,7 +1182,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
                         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(
                             PolygonalSurface::from_scaled_deflection(
                                 mesh.vertices(),
-                                triangulation.triangles().to_vec(),
+                                mesh.triangles(),
                                 triangulation.deflection,
                                 *deflection_scale,
                             )
@@ -1163,27 +1219,31 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
         }
         let mut loops = Vec::new();
         let mut unbounding_wires = Vec::new();
-        for (loop_index, wire_use) in shape
-            .children
-            .iter()
-            .filter(|child| self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Wire)
-            .enumerate()
-        {
+        let mut loop_index = 0_usize;
+        for wire_use in &shape.children {
+            if self.shape(wire_use.shape)?.kind() != TextShapeKind::Wire {
+                continue;
+            }
+            let current_loop_index = loop_index;
+            loop_index = loop_index
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("face loop index overflow".into()))?;
             let wire_transform = self.compose(face_transform, self.location(wire_use.location)?)?;
             let wire = self.shape(wire_use.shape)?.clone();
             let mut edge_uses = Vec::new();
             let mut non_boundary_count = 0_usize;
-            for child in wire
-                .children
-                .iter()
-                .filter(|child| self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Edge)
-            {
+            for child in &wire.children {
+                if self.shape(child.shape)?.kind() != TextShapeKind::Edge {
+                    continue;
+                }
                 if is_boundary(wire_use.orientation) && is_boundary(child.orientation) {
                     edge_uses.push(child.clone());
                 } else {
                     let edge = self.ensure_edge(ir, child, wire_transform)?;
                     wire_edges.push(edge.id);
-                    non_boundary_count += 1;
+                    non_boundary_count = non_boundary_count.checked_add(1).ok_or_else(|| {
+                        CodecError::Malformed("non-boundary edge count overflow".into())
+                    })?;
                 }
             }
             if non_boundary_count > 0 {
@@ -1202,12 +1262,18 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
                 unbounding_wires.push(wire_use.shape.to_string());
                 continue;
             }
-            let loop_key = format!("{}:{}", face_key, loop_index + 1);
+            let loop_ordinal = current_loop_index
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("face loop index overflow".into()))?;
+            let loop_key = format!("{face_key}:{loop_ordinal}");
             let loop_id = LoopId::mint((self.profile.model_id)("loop", self.payload.id, &loop_key))
                 .map_err(CodecError::malformed)?;
             let mut coedge_ids = Vec::new();
             for index in 0..edge_uses.len() {
-                let key = format!("{}:{}:{}", face_key, loop_index + 1, index + 1);
+                let coedge_ordinal = index
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("loop coedge index overflow".into()))?;
+                let key = format!("{face_key}:{loop_ordinal}:{coedge_ordinal}");
                 coedge_ids.push(
                     CoedgeId::mint((self.profile.model_id)("coedge", self.payload.id, &key))
                         .map_err(CodecError::malformed)?,
@@ -1254,9 +1320,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
                 boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
                     cadmpeg_ir::topology::LoopRing::new(ring, Vec::new()).map_err(|error| {
                         CodecError::malformed(format_args!(
-                            "FCStd face {} loop {} has invalid ring: {error}",
-                            face_id,
-                            loop_index + 1,
+                            "FCStd face {face_id} loop {loop_ordinal} has invalid ring: {error}",
                         ))
                     })?,
                 ),
@@ -1322,7 +1386,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
         occurrence: &str,
         shell: &ShellId,
         reversed: bool,
-    ) -> (String, bool) {
+    ) -> Result<(String, bool), CodecError> {
         let uses = self.face_uses.entry(occurrence.to_owned()).or_default();
         let position = match uses
             .iter()
@@ -1330,14 +1394,20 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
         {
             Some(position) => position,
             None => {
+                let position = uses.len();
                 uses.push((shell.clone(), reversed));
-                uses.len() - 1
+                position
             }
         };
-        match position {
+        Ok(match position {
             0 => (occurrence.to_owned(), true),
-            position => (format!("{occurrence}~use{}", position + 1), false),
-        }
+            position => {
+                let ordinal = position
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("face use index overflow".into()))?;
+                (format!("{occurrence}~use{ordinal}"), false)
+            }
+        })
     }
 
     fn ensure_edge(
@@ -1400,14 +1470,17 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
         } else {
             None
         };
-        let param_range = curve_representation
-            .and_then(|(_, representation)| representation.parameter_range())
-            .or_else(|| {
-                polygon_representation.and_then(|(_, representation)| {
-                    self.polygon_parameters(representation)
-                        .and_then(|parameters| Some([*parameters.first()?, *parameters.last()?]))
-                })
-            });
+        let param_range = if let Some(range) =
+            curve_representation.and_then(|(_, representation)| representation.parameter_range())
+        {
+            Some(range)
+        } else if let Some((_, representation)) = polygon_representation {
+            polygon_parameters(self.tables, representation)?
+                .and_then(|parameters| parameters.first().zip(parameters.last()))
+                .map(|(&start, &end)| [start, end])
+        } else {
+            None
+        };
         let subset_range = curve_representation
             .and_then(|(_, representation)| match representation {
                 TextEdgeRepresentation::Curve3d { curve, .. } => Some(*curve),
@@ -1468,7 +1541,12 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             deflection,
         } = match representation {
             TextEdgeRepresentation::Polygon3d { polygon, .. } => {
-                let polygon = &self.tables.polygons3d[polygon - 1];
+                let polygon = polygon
+                    .checked_sub(1)
+                    .and_then(|index| self.tables.polygons3d.get(index))
+                    .ok_or_else(|| {
+                        CodecError::malformed(format_args!("missing 3D polygon {polygon}"))
+                    })?;
                 IndexedPolygon::try_new(
                     polygon.nodes.clone(),
                     polygon.parameters.clone(),
@@ -1491,7 +1569,11 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
                 ));
             }
         };
-        let id = Self::polygon_curve_id(edge, ordinal, false)?;
+        let next_ordinal = ordinal
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("polygon curve index overflow".into()))?;
+        let id = CurveId::mint(format!("{}:polygon:{next_ordinal}", edge.as_str()))
+            .map_err(CodecError::malformed)?;
         ir.geometry.curves.push(Curve {
             source_object: Some(self.source_association()?),
             ..Curve::new(
@@ -1509,36 +1591,10 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             ..
         } = representation
         {
-            let IndexedPolygon {
-                mut samples,
-                deflection,
-            } = self.indexed_polygon(polygons[1], *triangulation)?;
-            ir.geometry.curves.push(Curve {
-                source_object: Some(self.source_association()?),
-                ..Curve::new(
-                    Self::polygon_curve_id(edge, ordinal, true)?,
-                    CurveGeometry::Solved(SolvedCurveGeometry::Polyline({
-                        place_polyline_samples(&mut samples, carrier_transform)?;
-                        PolylineCurve::from_scaled_deflection(samples, deflection, scale)
-                            .map_err(|error| CodecError::Malformed(error.to_string()))?
-                    })),
-                )
-            });
+            // discarded-value: validate the secondary seam polygon bounds without emitting an unreferenced curve.
+            let _ = self.indexed_polygon(polygons[1], *triangulation)?;
         }
         Ok(id)
-    }
-
-    fn polygon_curve_id(
-        edge: &EdgeId,
-        ordinal: usize,
-        secondary: bool,
-    ) -> Result<CurveId, CodecError> {
-        let id = if secondary {
-            format!("{}:polygon:{}:secondary", edge.as_str(), ordinal + 1)
-        } else {
-            format!("{}:polygon:{}", edge.as_str(), ordinal + 1)
-        };
-        CurveId::mint(id).map_err(CodecError::malformed)
     }
 
     fn indexed_polygon(
@@ -1546,8 +1602,18 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
         index: usize,
         triangulation_index: usize,
     ) -> Result<IndexedPolygon, CodecError> {
-        let polygon = &self.tables.polygons_on_triangulations[index - 1];
-        let triangulation = &self.tables.triangulations[triangulation_index - 1];
+        let polygon = index
+            .checked_sub(1)
+            .and_then(|index| self.tables.polygons_on_triangulations.get(index))
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!("missing polygon on triangulation {index}"))
+            })?;
+        let triangulation = triangulation_index
+            .checked_sub(1)
+            .and_then(|index| self.tables.triangulations.get(index))
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!("missing triangulation {triangulation_index}"))
+            })?;
         let mut points = Vec::new();
         for node in &polygon.nodes {
             let point = usize::try_from(*node)
@@ -1561,25 +1627,6 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
         }
         let parameters = polygon.parameters.clone();
         IndexedPolygon::try_new(points, parameters, polygon.deflection)
-    }
-
-    fn polygon_parameters(&self, representation: &TextEdgeRepresentation) -> Option<&[FiniteReal]> {
-        match representation {
-            TextEdgeRepresentation::Polygon3d { polygon, .. } => {
-                self.tables.polygons3d[polygon - 1].parameters.as_deref()
-            }
-            TextEdgeRepresentation::PolygonOnTriangulation { polygon, .. } => {
-                self.tables.polygons_on_triangulations[polygon - 1]
-                    .parameters
-                    .as_deref()
-            }
-            TextEdgeRepresentation::PolygonPair { polygons, .. } => {
-                self.tables.polygons_on_triangulations[polygons[0] - 1]
-                    .parameters
-                    .as_deref()
-            }
-            _ => None,
-        }
     }
 
     fn ensure_vertex(
@@ -1682,11 +1729,11 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             if unsolved {
                 let admission = match self.procedural_admission.take() {
                     Some(admission) => admission,
-                    None => cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry),
+                    None => cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry),
                 };
                 self.procedural_admission
                     .insert(admission)
-                    .add_curve(
+                    .add(
                         &mut ir.geometry,
                         &id,
                         ProceduralCurve::new(
@@ -1758,11 +1805,11 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             if has_procedural_construction {
                 let admission = match self.procedural_admission.take() {
                     Some(admission) => admission,
-                    None => cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry),
+                    None => cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry),
                 };
                 self.procedural_admission
                     .insert(admission)
-                    .add_surface(
+                    .add(
                         &mut ir.geometry,
                         &id.clone(),
                         ProceduralSurface::new(
@@ -1818,24 +1865,22 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
         surface_transform: Located,
     ) -> Result<bool, CodecError> {
         let mut wires = 0_usize;
-        for wire_use in face
-            .children
-            .iter()
-            .filter(|child| self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Wire)
-        {
+        for wire_use in &face.children {
+            if self.shape(wire_use.shape)?.kind() != TextShapeKind::Wire {
+                continue;
+            }
             if !is_boundary(wire_use.orientation) {
                 continue;
             }
             let wire_transform = self.compose(face_transform, self.location(wire_use.location)?)?;
-            let uses = self
-                .shape(wire_use.shape)?
-                .children
-                .iter()
-                .filter(|child| {
-                    self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Edge
-                        && is_boundary(child.orientation)
-                })
-                .collect::<Vec<_>>();
+            let mut uses = Vec::new();
+            for child in &self.shape(wire_use.shape)?.children {
+                if self.shape(child.shape)?.kind() == TextShapeKind::Edge
+                    && is_boundary(child.orientation)
+                {
+                    uses.push(child);
+                }
+            }
             let [first, second] = uses.as_slice() else {
                 return Ok(false);
             };
@@ -1847,7 +1892,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             }
             let TextTShapeGeometry::Edge {
                 representations, ..
-            } = &self.tables.tshapes[first.shape - 1].geometry
+            } = &self.shape(first.shape)?.geometry
             else {
                 return Ok(false);
             };
@@ -1864,10 +1909,24 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             else {
                 return Ok(false);
             };
-            if self.tables.curve2ds[curves[0] - 1] != self.tables.curve2ds[curves[1] - 1] {
+            let first_curve = curves[0]
+                .checked_sub(1)
+                .and_then(|index| self.tables.curve2ds.get(index))
+                .ok_or_else(|| {
+                    CodecError::malformed(format_args!("missing 2D curve {}", curves[0]))
+                })?;
+            let second_curve = curves[1]
+                .checked_sub(1)
+                .and_then(|index| self.tables.curve2ds.get(index))
+                .ok_or_else(|| {
+                    CodecError::malformed(format_args!("missing 2D curve {}", curves[1]))
+                })?;
+            if first_curve != second_curve {
                 return Ok(false);
             }
-            wires += 1;
+            wires = wires
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("face wire count overflow".into()))?;
         }
         Ok(wires > 0)
     }
@@ -1884,7 +1943,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
         };
         let TextTShapeGeometry::Edge {
             representations, ..
-        } = &self.tables.tshapes[edge_use.shape - 1].geometry
+        } = &self.shape(edge_use.shape)?.geometry
         else {
             return Ok(None);
         };
@@ -2023,6 +2082,37 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
     }
 }
 
+fn polygon_parameters<'a>(
+    tables: Tables<'a>,
+    representation: &TextEdgeRepresentation,
+) -> Result<Option<&'a [FiniteReal]>, CodecError> {
+    match representation {
+        TextEdgeRepresentation::Polygon3d { polygon, .. } => polygon
+            .checked_sub(1)
+            .and_then(|index| tables.polygons3d.get(index))
+            .map(|polygon| polygon.parameters.as_deref())
+            .ok_or_else(|| CodecError::malformed(format_args!("missing 3D polygon {polygon}"))),
+        TextEdgeRepresentation::PolygonOnTriangulation { polygon, .. } => polygon
+            .checked_sub(1)
+            .and_then(|index| tables.polygons_on_triangulations.get(index))
+            .map(|polygon| polygon.parameters.as_deref())
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!("missing polygon on triangulation {polygon}"))
+            }),
+        TextEdgeRepresentation::PolygonPair {
+            polygons: [polygon, _],
+            ..
+        } => polygon
+            .checked_sub(1)
+            .and_then(|index| tables.polygons_on_triangulations.get(index))
+            .map(|polygon| polygon.parameters.as_deref())
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!("missing polygon on triangulation {polygon}"))
+            }),
+        _ => Ok(None),
+    }
+}
+
 fn face_support_surface(mut surface: &TextSurface) -> &TextSurface {
     while let TextSurface::Trimmed { basis, .. } = surface {
         surface = basis.surface();
@@ -2034,6 +2124,17 @@ fn bounded_pcurve_range(range: Option<[FiniteReal; 2]>) -> Option<[FiniteReal; 2
     range.filter(|range| range[0] < range[1])
 }
 
+fn snap_range_to_domain(
+    range: [FiniteReal; 2],
+    domain: IncreasingParameterInterval,
+    tolerances: [f64; 2],
+) -> Option<[FiniteReal; 2]> {
+    let neighborhood = 0.25 * domain.upper() - 0.25 * domain.lower();
+    let allowances = tolerances.map(|tolerance| tolerance.min(neighborhood));
+    let [start, end] = range.map(|parameter| snap_to_domain(parameter.get(), domain, allowances));
+    Some([FiniteReal::new(start)?, FiniteReal::new(end)?])
+}
+
 fn normalize_pcurve_parameter_range(
     geometry: &PcurveGeometry,
     range: Option<[FiniteReal; 2]>,
@@ -2041,11 +2142,13 @@ fn normalize_pcurve_parameter_range(
     let range = range?;
     let domain = match geometry {
         PcurveGeometry::Nurbs { nurbs } if nurbs.periodic() => return Some(range),
-        PcurveGeometry::Nurbs { nurbs } => cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
-            nurbs.degree(),
-            nurbs.knots(),
-            nurbs.pole_rows().count(),
-        )?,
+        PcurveGeometry::Nurbs { nurbs } => {
+            cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
+                nurbs.degree(),
+                nurbs.knots(),
+                nurbs.pole_rows().count(),
+            )?
+        }
         PcurveGeometry::Trimmed(trimmed_pcurve) => {
             let stated = trimmed_pcurve.parameter_range().endpoints();
             let Some(domain) = IncreasingParameterInterval::new(stated) else {
@@ -2067,11 +2170,8 @@ fn normalize_pcurve_parameter_range(
         .map(FiniteReal::get)
         .chain(domain.endpoints())
         .fold(1.0_f64, |scale, value| scale.max(value.abs()));
-    let neighborhood = 0.25 * domain.upper() - 0.25 * domain.lower();
-    let tolerance = (scale * EPS_TOPOLOGY_TRANSFER_GEOMETRY).min(neighborhood);
-    let [start, end] =
-        range.map(|parameter| snap_to_domain(parameter.get(), domain, [tolerance; 2]));
-    Some([FiniteReal::new(start)?, FiniteReal::new(end)?])
+    let tolerance = scale * EPS_TOPOLOGY_TRANSFER_GEOMETRY;
+    snap_range_to_domain(range, domain, [tolerance; 2])
 }
 
 fn transformed_pcurve_geometry(
@@ -2313,36 +2413,43 @@ fn uniform_scale(transform: Transform) -> Result<cadmpeg_ir::scalar::PositiveRea
         })
 }
 
+fn place_solved<S: Clone, G, E: std::fmt::Display>(
+    solved: Option<&S>,
+    transform: Transform,
+    place: impl FnOnce(Box<S>, Transform) -> Result<G, E>,
+) -> Result<Option<G>, CodecError> {
+    uniform_scale(transform)?;
+    let Some(basis) = solved.cloned() else {
+        return Ok(None);
+    };
+    place(Box::new(basis), transform)
+        .map(Some)
+        .map_err(CodecError::malformed)
+}
+
 fn transform_curve(
     geometry: &CurveGeometry,
     transform: Transform,
 ) -> Result<Option<CurveGeometry>, CodecError> {
-    uniform_scale(transform)?;
-    let Some(basis) = geometry.solved().cloned() else {
-        return Ok(None);
-    };
-    Ok(Some(CurveGeometry::Solved(
-        SolvedCurveGeometry::Transformed(
-            cadmpeg_ir::geometry::PlacedCurve::try_new(Box::new(basis), transform)
-                .map_err(cadmpeg_core::CodecError::malformed)?,
-        ),
-    )))
+    place_solved(geometry.solved(), transform, |basis, transform| {
+        cadmpeg_ir::geometry::PlacedCurve::try_new(basis, transform)
+            .map(|placed| CurveGeometry::Solved(SolvedCurveGeometry::Transformed(placed)))
+    })
 }
 
 fn transform_surface(
     geometry: &SurfaceGeometry,
     transform: Transform,
 ) -> Result<SurfaceGeometry, CodecError> {
-    uniform_scale(transform)?;
-    let Some(basis) = geometry.solved().cloned() else {
-        return Ok(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+    Ok(
+        place_solved(geometry.solved(), transform, |basis, transform| {
+            cadmpeg_ir::geometry::PlacedSurface::try_new(basis, transform)
+                .map(|placed| SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(placed)))
+        })?
+        .unwrap_or(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
             record: None,
-        }));
-    };
-    Ok(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
-        cadmpeg_ir::geometry::PlacedSurface::try_new(Box::new(basis), transform)
-            .map_err(cadmpeg_core::CodecError::malformed)?,
-    )))
+        })),
+    )
 }
 
 fn place_polyline_samples(
@@ -2425,7 +2532,7 @@ fn source_topology_indices(
         TextShapeKind::CompSolid,
         TextShapeKind::Compound,
     ] {
-        let mut next_index = 1;
+        let mut next_index: usize = 1;
         let mut visited = HashSet::default();
         for root in tables.roots {
             let mut stack = Vec::new();
@@ -2436,7 +2543,7 @@ fn source_topology_indices(
                 if !locations.visit(ctx, &mut visited, shape_use.shape, transform)? {
                     continue;
                 }
-                let shape = &tables.tshapes[shape_use.shape - 1];
+                let shape = tables.tshapes.resolve(shape_use.shape)?;
                 if shape.kind() == target {
                     let key = (target, SourceOccurrenceKey::new(shape_use.shape, transform));
                     indices
@@ -2444,7 +2551,9 @@ fn source_topology_indices(
                         .map_err(|_| locations::allocation_failed(ctx))?;
                     if let std::collections::hash_map::Entry::Vacant(e) = indices.entry(key) {
                         e.insert(next_index);
-                        next_index += 1;
+                        next_index = next_index.checked_add(1).ok_or_else(|| {
+                            CodecError::Malformed("source topology index overflow".into())
+                        })?;
                     }
                     continue;
                 }
@@ -2499,8 +2608,11 @@ fn transform_digest(transform: Transform) -> String {
     let mut bytes = Vec::new();
     for row in transform.rows() {
         for value in row {
-            let canonical = if value == 0.0 { 0.0 } else { value };
-            bytes.extend_from_slice(&canonical.to_bits().to_le_bytes());
+            bytes.extend_from_slice(
+                &cadmpeg_ir::math::normalize_zero(value)
+                    .to_bits()
+                    .to_le_bytes(),
+            );
         }
     }
     sha256_hex(&bytes)[..16].to_owned()
@@ -2715,9 +2827,13 @@ fn select_pcurve_representation<'a>(
         if candidate.identity == surface_transform.identity {
             matched = PcurveSelection::Selected(index, representation);
         } else if exact_transforms_equal(candidate.transform, surface_transform.transform) {
-            matrix_matches += 1;
+            matrix_matches = matrix_matches.checked_add(1).ok_or_else(|| {
+                CodecError::Malformed("pcurve matrix match count overflow".into())
+            })?;
             if locations.same_without_identity_datums(*tables, candidate, surface_transform) {
-                identity_free_matches += 1;
+                identity_free_matches = identity_free_matches.checked_add(1).ok_or_else(|| {
+                    CodecError::Malformed("pcurve identity-free match count overflow".into())
+                })?;
                 unique_identity_free = Some((index, representation));
             }
         }
@@ -2733,28 +2849,40 @@ fn select_pcurve_representation<'a>(
     Ok(matched)
 }
 
+fn select_edge_representation<'a>(
+    edge: usize,
+    representations: &'a [TextEdgeRepresentation],
+    matches_kind: impl Fn(&TextEdgeRepresentation) -> bool,
+    equivalent: impl Fn(&TextEdgeRepresentation, &TextEdgeRepresentation) -> bool,
+    conflict_msg: &str,
+) -> Result<Option<(usize, &'a TextEdgeRepresentation)>, CodecError> {
+    let mut matches = representations
+        .iter()
+        .enumerate()
+        .filter(|(_, representation)| matches_kind(representation));
+    let Some(first) = matches.next() else {
+        return Ok(None);
+    };
+    if matches.any(|(_, representation)| !equivalent(first.1, representation)) {
+        return Err(CodecError::malformed(format_args!(
+            "edge TShape {edge} has {conflict_msg}"
+        )));
+    }
+    Ok(Some(first))
+}
+
 fn select_exact_curve_representation<'a>(
     edge: usize,
     representations: &'a [TextEdgeRepresentation],
     tables: &Tables<'_>,
 ) -> Result<Option<(usize, &'a TextEdgeRepresentation)>, CodecError> {
-    let mut matches = representations
-        .iter()
-        .enumerate()
-        .filter(|(_, representation)| {
-            matches!(representation, TextEdgeRepresentation::Curve3d { .. })
-        });
-    let Some(first) = matches.next() else {
-        return Ok(None);
-    };
-    if matches.any(|(_, representation)| {
-        !equivalent_exact_curve_representation(first.1, representation, tables)
-    }) {
-        return Err(CodecError::malformed(format_args!(
-            "edge TShape {edge} has non-equivalent 3D curve representations"
-        )));
-    }
-    Ok(Some(first))
+    select_edge_representation(
+        edge,
+        representations,
+        |representation| matches!(representation, TextEdgeRepresentation::Curve3d { .. }),
+        |left, right| equivalent_exact_curve_representation(left, right, tables),
+        "non-equivalent 3D curve representations",
+    )
 }
 
 fn equivalent_exact_curve_representation(
@@ -2796,26 +2924,20 @@ fn unique_fallback_polygon_representation(
     edge: usize,
     representations: &[TextEdgeRepresentation],
 ) -> Result<Option<(usize, &TextEdgeRepresentation)>, CodecError> {
-    let mut matches = representations
-        .iter()
-        .enumerate()
-        .filter(|(_, representation)| {
+    select_edge_representation(
+        edge,
+        representations,
+        |representation| {
             matches!(
                 representation,
                 TextEdgeRepresentation::Polygon3d { .. }
                     | TextEdgeRepresentation::PolygonOnTriangulation { .. }
                     | TextEdgeRepresentation::PolygonPair { .. }
             )
-        });
-    let Some(first) = matches.next() else {
-        return Ok(None);
-    };
-    if matches.next().is_some() {
-        return Err(CodecError::malformed(format_args!(
-            "edge TShape {edge} has multiple fallback polygon representations"
-        )));
-    }
-    Ok(Some(first))
+        },
+        |_, _| false,
+        "multiple fallback polygon representations",
+    )
 }
 
 /// An OCCT trimmed curve keeps its basis parameter, and a CADIR subset curve
@@ -2860,7 +2982,7 @@ fn occt_subset_local_range(
                 if local < -EPS_TOPOLOGY_TRANSFER_GEOMETRY
                     || local > span + EPS_TOPOLOGY_TRANSFER_GEOMETRY =>
             {
-                let wrapped = local.rem_euclid(period);
+                let wrapped = f64::rem_euclid(local, period);
                 if period - wrapped <= EPS_TOPOLOGY_TRANSFER_GEOMETRY {
                     0.0
                 } else {
@@ -2891,11 +3013,7 @@ fn occt_subset_local_range(
 }
 
 fn is_parabola(geometry: &SolvedCurveGeometry) -> bool {
-    match geometry {
-        SolvedCurveGeometry::Parabola(_) => true,
-        SolvedCurveGeometry::Transformed(placed) => is_parabola(placed.basis()),
-        _ => false,
-    }
+    matches!(geometry.unplaced(), SolvedCurveGeometry::Parabola(_))
 }
 
 /// The OCCT parameters `u = 2ft` of the neutral `range` of `parabola`, whose
@@ -2904,7 +3022,7 @@ fn is_parabola(geometry: &SolvedCurveGeometry) -> bool {
 pub fn occt_parabola_range(parabola: &ParabolaCurve, range: [f64; 2]) -> Option<[f64; 2]> {
     let focal_distance = parabola.focal_distance().get();
     let [start, end] =
-        range.map(|t| cadmpeg_ir::math::product_quotient([2.0, focal_distance, t], []));
+        range.map(|t| cadmpeg_ir::scalar::product_quotient([2.0, focal_distance, t], []));
     Some([start?.get(), end?.get()])
 }
 
@@ -2913,7 +3031,7 @@ pub fn normalize_occt_curve_range(
     geometry: &SolvedCurveGeometry,
     range: Option<[FiniteReal; 2]>,
 ) -> Option<[FiniteReal; 2]> {
-    match geometry {
+    match geometry.unplaced() {
         SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
             let range = range?;
             let seam = EPS_TOPOLOGY_TRANSFER_EXACT_GEOMETRY;
@@ -2926,25 +3044,19 @@ pub fn normalize_occt_curve_range(
             let focal_distance = parabola_curve.focal_distance().magnitude();
             let [start, end] = range?;
             Some([
-                cadmpeg_ir::math::multiply_divide(start, FiniteReal::HALF, focal_distance)?,
-                cadmpeg_ir::math::multiply_divide(end, FiniteReal::HALF, focal_distance)?,
+                cadmpeg_ir::scalar::multiply_divide(start, FiniteReal::HALF, focal_distance)?,
+                cadmpeg_ir::scalar::multiply_divide(end, FiniteReal::HALF, focal_distance)?,
             ])
         }
-        SolvedCurveGeometry::Transformed(placed) => {
-            normalize_occt_curve_range(placed.basis(), range)
-        }
         SolvedCurveGeometry::Nurbs(nurbs) if !nurbs.periodic() => {
-            let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs) else {
+            let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+            else {
                 return range;
             };
             let [lower, upper] = domain.endpoints();
-            let neighborhood = 0.25 * upper - 0.25 * lower;
-            let allowances = [lower, upper].map(|boundary| {
-                (EPS_TOPOLOGY_TRANSFER_KNOT_ENDPOINT * boundary.abs().max(1.0)).min(neighborhood)
-            });
-            let [start, end] =
-                range?.map(|parameter| snap_to_domain(parameter.get(), domain, allowances));
-            Some([FiniteReal::new(start)?, FiniteReal::new(end)?])
+            let allowances = [lower, upper]
+                .map(|boundary| EPS_TOPOLOGY_TRANSFER_KNOT_ENDPOINT * boundary.abs().max(1.0));
+            snap_range_to_domain(range?, domain, allowances)
         }
         _ => range,
     }

@@ -18,7 +18,7 @@ fn streams_of_kinds(sheets: &[bool]) -> Vec<(String, Vec<u8>)> {
         .map(|(index, &sheet)| Body::numbered("Bracket", &numbering, index, sheet))
         .collect::<Result<Vec<_>, _>>()
         .expect("bodies number");
-    skeleton(&Facts {
+    let (streams, dropped) = skeleton(&Facts {
         numbering,
         name: "Bracket",
         active: "Default",
@@ -26,7 +26,9 @@ fn streams_of_kinds(sheets: &[bool]) -> Vec<(String, Vec<u8>)> {
         bodies: &bodies,
         linear_resolution: cadmpeg_parasolid::precision::DEFAULT_LINEAR_RESOLUTION,
     })
-    .expect("the skeleton writes")
+    .expect("the skeleton writes");
+    assert!(dropped.is_empty());
+    streams
 }
 
 fn stream<'a>(streams: &'a [(String, Vec<u8>)], name: &str) -> &'a [u8] {
@@ -56,9 +58,9 @@ fn object_streams_walk_to_their_end_with_a_reconciled_class_map() {
         assert_eq!(map.get(&4).map(String::as_str), Some("moNodeName_c"));
         let version = crate::container::stated_walk_version(None, config, None);
         assert_eq!(version, Some(super::VERSION));
-        let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version, &[])
-            .expect("walk")
-            .expect("the walk runs");
+        let opening = crate::carchive::Opening::stated(resolved).expect("opening");
+        let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, opening, version, &[])
+            .expect("walk");
         assert_eq!(walk.status, crate::carchive::Status::End, "{bodies} bodies");
         let marks = walk.marks.iter().filter_map(|mark| mark.owner.as_deref());
         let owners = marks.collect::<Vec<_>>();
@@ -188,7 +190,7 @@ fn a_user_sketch_walks_to_the_end_without_a_profile_body() {
     let features = [super::Feature::Sketch(top_sketch())];
     let numbering = Numbering::new(1, &features).expect("the part numbers");
     let bodies = [Body::numbered("Bracket", &numbering, 0, false).expect("body numbers")];
-    let streams = skeleton(&Facts {
+    let (streams, dropped) = skeleton(&Facts {
         numbering,
         name: "Bracket",
         active: "Default",
@@ -197,6 +199,7 @@ fn a_user_sketch_walks_to_the_end_without_a_profile_body() {
         linear_resolution: cadmpeg_parasolid::precision::DEFAULT_LINEAR_RESOLUTION,
     })
     .expect("the skeleton writes");
+    assert!(dropped.is_empty());
     let config = stream(&streams, "Contents/Config-0");
     let resolved = stream(&streams, "Contents/Config-0-ResolvedFeatures");
     let arena = DecodeArena::new();
@@ -206,9 +209,16 @@ fn a_user_sketch_walks_to_the_end_without_a_profile_body() {
     let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(super::VERSION), &[])
-        .expect("walk")
-        .expect("the walk runs");
+    let opening = crate::carchive::Opening::stated(resolved).expect("opening");
+    let walk = crate::carchive::walk_configuration(
+        &ctx,
+        &map,
+        resolved,
+        opening,
+        Some(super::VERSION),
+        &[],
+    )
+    .expect("walk");
     assert_eq!(walk.status, crate::carchive::Status::End);
     let profiles = walk
         .trace
@@ -238,7 +248,7 @@ fn extruded_top_sketch_streams() -> (Vec<(String, Vec<u8>)>, crate::carchive::Wa
             reversed: false,
         }),
     ];
-    let streams = skeleton(&Facts {
+    let (streams, dropped) = skeleton(&Facts {
         numbering: Numbering::new(0, &features).expect("the part numbers"),
         name: "Bracket",
         active: "Default",
@@ -247,6 +257,7 @@ fn extruded_top_sketch_streams() -> (Vec<(String, Vec<u8>)>, crate::carchive::Wa
         linear_resolution: cadmpeg_parasolid::precision::DEFAULT_LINEAR_RESOLUTION,
     })
     .expect("the skeleton writes");
+    assert!(dropped.is_empty());
     let config = stream(&streams, "Contents/Config-0");
     let resolved = stream(&streams, "Contents/Config-0-ResolvedFeatures");
     let arena = DecodeArena::new();
@@ -256,9 +267,16 @@ fn extruded_top_sketch_streams() -> (Vec<(String, Vec<u8>)>, crate::carchive::Wa
     let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(super::VERSION), &[])
-        .expect("walk")
-        .expect("the walk runs");
+    let opening = crate::carchive::Opening::stated(resolved).expect("opening");
+    let walk = crate::carchive::walk_configuration(
+        &ctx,
+        &map,
+        resolved,
+        opening,
+        Some(super::VERSION),
+        &[],
+    )
+    .expect("walk");
     assert_eq!(walk.status, crate::carchive::Status::End);
     (streams, walk)
 }
@@ -341,9 +359,9 @@ fn a_sheet_body_takes_the_surface_body_class() {
     let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version, &[])
-        .expect("walk")
-        .expect("the walk runs");
+    let opening = crate::carchive::Opening::stated(resolved).expect("opening");
+    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, opening, version, &[])
+        .expect("walk");
     assert_eq!(walk.status, crate::carchive::Status::End);
 }
 

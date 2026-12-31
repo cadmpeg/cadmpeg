@@ -8,8 +8,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::tessellation::{Meshed, TessellationId};
+use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::topology::owners::EntityOwners;
 
 use super::super::{named_parameter, RecordExt, ValueExt};
@@ -33,14 +34,20 @@ impl<'a> OccurrenceGraph<'a> {
         for occurrence in &ir.model.occurrences {
             prototypes.insert(&occurrence.id, &occurrence.prototype);
         }
-        let mut owners = HashMap::with_capacity(ir.model.occurrences.len());
+        let listed: HashMap<_, _> =
+            cadmpeg_ir::products::first_listing(&ir.model.product_definitions, |definition| {
+                &definition.occurrences
+            });
+        let owners = listed
+            .into_iter()
+            .map(|(occurrence, definition)| (occurrence, &definition.id))
+            .collect();
         let mut children: HashMap<&'a ProductDefinitionId, Vec<&'a OccurrenceId>> = HashMap::new();
         let mut body_owners: HashMap<&'a str, BTreeSet<&'a ProductDefinitionId>> = HashMap::new();
         for definition in &ir.model.product_definitions {
             if !definition.occurrences.is_empty() {
                 let entry = children.entry(&definition.id).or_default();
                 for occurrence in &definition.occurrences {
-                    owners.insert(occurrence, &definition.id);
                     entry.push(occurrence);
                 }
             }
@@ -455,6 +462,6 @@ pub(super) fn path_covers(over: Option<&OccurrencePath>, base: Option<&Occurrenc
     match (over, base) {
         (None, _) => true,
         (Some(_), None) => false,
-        (Some(over), Some(base)) => base.0.ends_with(&over.0),
+        (Some(over), Some(base)) => base.0.ends_with(&over.0) || base.0.starts_with(&over.0),
     }
 }

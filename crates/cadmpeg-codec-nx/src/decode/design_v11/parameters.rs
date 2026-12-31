@@ -8,6 +8,8 @@
 //! every other formula keeps its text, with each name it resolves as a
 //! reference.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroI8;
 
@@ -112,13 +114,9 @@ pub(super) fn state(
             let named = tables.get(table.as_str())?.get(name)?;
             let index = match named.as_slice() {
                 [index] => *index,
-                several => {
-                    let mut of_unit = several.iter().filter(|index| rows[**index].unit == unit);
-                    let (Some(index), None) = (of_unit.next(), of_unit.next()) else {
-                        return None;
-                    };
-                    *index
-                }
+                several => *crate::om::unique_candidate(
+                    several.iter().filter(|index| rows[**index].unit == unit),
+                )?,
             };
             let row = &rows[index];
             Some((row.id.clone(), row.unit.clone()))
@@ -126,7 +124,11 @@ pub(super) fn state(
         if matches!(declared.kind, ValueKind::Native(_)) || !reads_names(&text, &resolve) {
             unread.push(id.clone());
         }
-        let definition_expression = expression(&text, &declared, &resolve);
+        let definition_expression = expression(&text, &declared, &resolve).ok_or_else(|| {
+            NativeConvertError::InvalidCollection(format!(
+                "NX expression {id} token span overflows"
+            ))
+        })?;
         let value = rows[index]
             .cached_value
             .map(FiniteReal::get)
@@ -284,24 +286,24 @@ fn expression(
     text: &str,
     declared: &Declared,
     resolve: &impl Fn(&str) -> Option<(ParameterId, String)>,
-) -> Expression {
+) -> Option<Expression> {
     let tree = literal(text)
         .and_then(|number| Node::literal(number, declared.unit.clone()?))
         .or_else(|| neutral(text, &declared.kind, resolve));
     if let Some(tree) = tree {
-        return Expression::Neutral(Neutral(tree));
+        return Some(Expression::Neutral(Neutral(tree)));
     }
-    let placed = tokens(text)
-        .into_iter()
-        .flatten()
-        .filter_map(|(start, token)| {
-            let Token::Name(name) = token else {
-                return None;
-            };
-            let (id, _) = resolve(name)?;
-            Some((start..start + name.len(), reference(&id)))
-        });
-    Expression::source(ExpressionDialect::Nx, text, placed, [])
+    let mut placed = Vec::new();
+    for (start, token) in tokens(text).into_iter().flatten() {
+        let Token::Name(name) = token else {
+            continue;
+        };
+        let Some((id, _)) = resolve(name) else {
+            continue;
+        };
+        placed.push((start..start.checked_add(name.len())?, reference(&id)));
+    }
+    Some(Expression::source(ExpressionDialect::Nx, text, placed, []))
 }
 
 #[derive(Clone, Copy)]
@@ -358,9 +360,10 @@ fn neutral(
                 let index = match refs.iter().position(|known| *known == reference) {
                     Some(index) => index,
                     None => {
+                        let index = refs.len();
                         refs.push(reference);
                         kinds.push(declared(&unit).kind);
-                        refs.len() - 1
+                        index
                     }
                 };
                 canonical.push('$');

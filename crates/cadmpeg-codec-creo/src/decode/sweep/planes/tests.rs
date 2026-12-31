@@ -141,15 +141,15 @@ fn generated_table_cap_classes_use_placed_cap_planes() {
         crate::surface::OutlinePlane {
             surface_id: 31,
             origin: [4.0, -2.0, 2.0],
-            normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 31,
         },
         crate::surface::OutlinePlane {
             surface_id: 32,
             origin: [4.0, -2.0, 8.0],
-            normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 32,
         },
     ]);
@@ -325,6 +325,7 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
         variables: None,
         segments: Some(crate::test_support::segment_table(vec![
             crate::feature::definitions::FeatureSegment {
+                construction: false,
                 kind: crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
                 directions: [None; 3],
                 center_id: Some(3),
@@ -539,6 +540,31 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
     );
     assert!(
         losses[0].message.contains("34") && losses[0].message.contains("36"),
+        "{}",
+        losses[0].message
+    );
+
+    // The end cap lies on the other side of the section plane: the caps state the
+    // direction, whichever way the cylinder's axis runs.
+    ir.geometry.surfaces[2] = cap(32, -30.0);
+    let travel = generated_extrusion_travel(
+        &scan,
+        &ir,
+        &crate::decode::source_carriers::SourceUnitCarriers::default(),
+        7,
+        scan.features.definitions.first(),
+        SectionPlacement::Placed(&scan.features.section_transforms[0]),
+    )
+    .expect("admitted");
+    assert!(matches!(
+        travel,
+        Some(GeneratedTravel::Interval { span, normal })
+            if [span.lower(), span.upper()] == [-34.0, 0.0] && normal == [0.0, 1.0, 0.0]
+    ));
+    let losses = conflicts(&ir);
+    assert_eq!(losses.len(), 1);
+    assert!(
+        losses[0].message.contains("opposite direction"),
         "{}",
         losses[0].message
     );
@@ -761,4 +787,67 @@ fn perpendicular_sides_prove_a_length_only_when_they_join_the_caps() {
     assert!(generated_cap_plane_extent(&scan, &ir, &sources, 7)
         .expect("admitted")
         .is_none());
+}
+
+#[test]
+fn symmetric_cylinder_frame_gives_symmetric_extent_not_one_sided() {
+    let transform = crate::placement::FeatureSectionTransform::new(
+        1,
+        Some(7),
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        0,
+    )
+    .expect("section transform through midpoint");
+    let frame = crate::surface::PositionalCylinderFrame::new(
+        [0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        2.0,
+        Some(10.0),
+    )
+    .expect("cylinder frame")
+    .with_midpoint_origin();
+    let result = super::agreed_generated_cylinder_extent(&transform, std::iter::once(&frame));
+    assert_eq!(
+        result,
+        Some((
+            ExtrudeExtent::Symmetric(NonZeroLength::new(10.0).expect("positive length")),
+            [0.0, 1.0, 0.0],
+        ))
+    );
+    assert!(crate::decode::sweep::extent::bounded_cylinder_span(frame, &[]).is_none());
+}
+
+#[test]
+fn feature_outline_plane_accepts_opposite_normal_and_in_plane_origin_shift() {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.surfaces
+        .rows
+        .push(surface_row(10, crate::surface::SurfaceKind::Plane, 7, 0));
+    let neg_z = cadmpeg_ir::scalar::UnitVector3::new(Vector3::new(0.0, 0.0, -1.0)).expect("normal");
+    let pos_z = cadmpeg_ir::scalar::UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("normal");
+    let x_axis = cadmpeg_ir::scalar::UnitVector3::new(Vector3::new(1.0, 0.0, 0.0)).expect("u axis");
+    scan.planes.outlines.push(crate::surface::OutlinePlane {
+        surface_id: 10,
+        origin: [0.0, 0.0, 10.0],
+        normal: neg_z,
+        u_axis: x_axis,
+        offset: 0,
+    });
+    scan.planes
+        .positional_frames
+        .push(crate::surface::OutlinePlane {
+            surface_id: 10,
+            origin: [5.0, 0.0, 10.0],
+            normal: pos_z,
+            u_axis: x_axis,
+            offset: 16,
+        });
+    assert!(super::feature_outline_plane(&scan, 7, 10).is_some());
+
+    // A plane offset along its normal still disagrees.
+    scan.planes.positional_frames[0].origin = [0.0, 0.0, 11.0];
+    assert!(super::feature_outline_plane(&scan, 7, 10).is_none());
 }

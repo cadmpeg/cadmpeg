@@ -205,20 +205,43 @@ fn a_trim_against_the_direction_of_its_basis_is_written_as_it_was_read() {
         );
     let decoded = decode_source(source.into_bytes());
     let written = written_step(decoded.ir(), StepSchema::Ap214).0;
-    assert!(written.contains(",(1.),(0.),.F.,.PARAMETER.)"), "{written}");
+    assert!(
+        written.contains(",(PARAMETER_VALUE(1.)),(PARAMETER_VALUE(0.)),.F.,.PARAMETER.)"),
+        "{written}"
+    );
 }
 
 #[test]
 fn a_trim_of_a_trim_is_written_as_it_was_read() {
     let sheet = String::from_utf8_lossy(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
         .replace("#53=VECTOR('',#52,1.);", "#53=VECTOR('',#52,10.);");
-    for trims in [
-        ["(-1.),(2.),.T.", "(1.),(2.),.T."],
-        ["(-1.),(2.),.T.", "(2.),(1.),.F."],
-        ["(2.),(-1.),.F.", "(1.),(2.),.T."],
-        ["(2.),(-1.),.F.", "(2.),(1.),.F."],
+    for (inner, outer, expected_inner, expected_outer) in [
+        (
+            "(-1.),(2.),.T.",
+            "(1.),(2.),.T.",
+            "(PARAMETER_VALUE(-1.)),(PARAMETER_VALUE(2.)),.T.",
+            "(PARAMETER_VALUE(1.)),(PARAMETER_VALUE(2.)),.T.",
+        ),
+        (
+            "(-1.),(2.),.T.",
+            "(2.),(1.),.F.",
+            "(PARAMETER_VALUE(-1.)),(PARAMETER_VALUE(2.)),.T.",
+            "(PARAMETER_VALUE(2.)),(PARAMETER_VALUE(1.)),.F.",
+        ),
+        (
+            "(2.),(-1.),.F.",
+            "(1.),(2.),.T.",
+            "(PARAMETER_VALUE(2.)),(PARAMETER_VALUE(-1.)),.F.",
+            "(PARAMETER_VALUE(1.)),(PARAMETER_VALUE(2.)),.T.",
+        ),
+        (
+            "(2.),(-1.),.F.",
+            "(2.),(1.),.F.",
+            "(PARAMETER_VALUE(2.)),(PARAMETER_VALUE(-1.)),.F.",
+            "(PARAMETER_VALUE(2.)),(PARAMETER_VALUE(1.)),.F.",
+        ),
     ] {
-        let [inner, outer] = trims;
+        let trims = [inner, outer];
         let decoded = decode_source(
             sheet
                 .replace(
@@ -232,7 +255,7 @@ fn a_trim_of_a_trim_is_written_as_it_was_read() {
                 .into_bytes(),
         );
         let written = written_step(decoded.ir(), StepSchema::Ap214).0;
-        for trim in trims {
+        for trim in [expected_inner, expected_outer] {
             assert!(
                 written.contains(&format!(",{trim},.PARAMETER.)")),
                 "{trims:?}: {written}"
@@ -288,7 +311,7 @@ fn an_offset_states_the_side_that_the_record_of_its_basis_gives(
             .lines()
             .find(|line| line.contains("OFFSET_CURVE_2D("))
             .expect("the record of the offset");
-        assert!(record.contains(&format!(",{stated},.F.")), "{record}");
+        assert!(record.contains(&format!(",{stated},.U.")), "{record}");
     }
 
     let record = ParabolaPcurve::with_curve_parameter(
@@ -384,7 +407,7 @@ fn align_sheet_edge_to_pcurve(
             .find(|point| point.id == point_id)
             .expect("sheet edge point")
             .set_position(
-                cadmpeg_ir::units::FinitePoint3::new(position)
+                cadmpeg_ir::scalar::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
             );
     }
@@ -439,7 +462,7 @@ fn negative_cone_round_trip_preserves_point_set_and_face_sense() {
         .expect("written cone face");
     assert_eq!(written_face.sense, source_face_sense);
     for (u, v) in [(0.0, 0.0), (0.3, 0.7), (-1.2, 1.1), (2.5, -0.4)] {
-        let source_point = cadmpeg_ir::eval::decode::surface_point_solved(
+        let source_point = cadmpeg_ir::eval::decode::surface_point(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
             &source,
             u,
@@ -447,7 +470,7 @@ fn negative_cone_round_trip_preserves_point_set_and_face_sense() {
         )
         .expect("source point")
         .get();
-        let written_point = cadmpeg_ir::eval::decode::surface_point_solved(
+        let written_point = cadmpeg_ir::eval::decode::surface_point(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
             &written,
             -u,
@@ -694,8 +717,8 @@ fn a_trimmed_parabola_keeps_its_points_through_the_parameter_of_its_record(
             .find(|line| line.contains("TRIMMED_CURVE("))
             .expect("the record of the trim");
         assert!(record.contains(&format!("{sense},.PARAMETER.")), "{record}");
-        let stated = record.split('(').skip(2).map(|rest| {
-            let (value, _) = rest.split_once(')').unwrap();
+        let stated = record.split("(PARAMETER_VALUE(").skip(1).map(|rest| {
+            let (value, _) = rest.split_once("))").unwrap();
             value.parse::<f64>().unwrap()
         });
         assert!(
@@ -825,7 +848,7 @@ pub(crate) fn ap242_writer_round_trips_indexed_tessellation_and_exact_body_link(
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.model.tessellations.push(
         Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#mesh-0")
+            cadmpeg_ir::ids::TessellationId::mint("synthetic:test:tessellation#mesh-0")
                 .expect("valid identity"),
             cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
                 vec![
@@ -871,10 +894,8 @@ fn the_mesh_of_a_hidden_body_is_written_hidden() {
         let body = ir.geometry.bodies[0].id.clone();
         ir.model.tessellations.push(
             Tessellation::new(
-                cadmpeg_ir::tessellation::TessellationId::mint(
-                    "synthetic:test:tessellation#hidden",
-                )
-                .expect("valid identity"),
+                cadmpeg_ir::ids::TessellationId::mint("synthetic:test:tessellation#hidden")
+                    .expect("valid identity"),
                 cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
                     vec![
                         Point3::new(0.0, 0.0, 0.0),

@@ -41,10 +41,15 @@
 //! stores no state id
 //! and creates, moves, or re-owns occurrences changes no history: its
 //! evaluation holds the state that each history has at it, and a loss
-//! names it. The evaluations before it take the current poses and
-//! membership, and a loss names them, unless the item only creates the
-//! occurrences that it places. A body removal that stores no state id, and
-//! at which the stored states of the histories of its bodies meet, has an
+//! names it. The same holds, without a claim on poses, for an item whose tail
+//! stores neither state id and flags no current result, and marks the item
+//! neither suppressed nor rolled back. The evaluations before an item that
+//! moves occurrences hold the poses that the operation tables state
+//! (`state_poses`); where the tables do not state the change of the item, they
+//! take the current membership and the current pose of each occurrence that no
+//! table states, and a loss names them, unless the item only creates the
+//! occurrences that it places. A body removal that stores no state id, and at
+//! which the stored states of the histories of its bodies meet, has an
 //! evaluation: the state that each history holds at it, without the bodies
 //! that it removes. Another item that stores no state id
 //! holds members and poses that the walk does not read: it has no
@@ -91,6 +96,9 @@
 //! The walk is a task of the decode: where its charges reach a limit of the
 //! decode, the scope states no evaluation and a loss names it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::topology_arenas;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::BuildHasher;
@@ -102,17 +110,19 @@ use cadmpeg_core::decode::{
 };
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{
-    BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    removed_bodies, BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::ops::shared::JointKind;
+use cadmpeg_ir::design::ops::surface::MeshKind;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::selection::Picks;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
@@ -120,12 +130,13 @@ use cadmpeg_ir::geometry::{
     SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId, UnknownId};
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::{native_record_id, NativeToken};
+use cadmpeg_ir::queries::entities::{overlay, overlay_records};
 #[cfg(test)]
 use cadmpeg_ir::queries::state_view::ResolvedStateView;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::{ArenaRecord, EntitySchema};
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{RetainedSourceRecord, SourceFidelity};
 use std::rc::Rc;
 use std::sync::{
@@ -163,8 +174,8 @@ use super::stored::consumed as stored_consumed;
 use consumed::{ConsumedTimeline, PlannedWants, RankedWant};
 use memo::{
     estimate_walk_bytes, estimate_walk_bytes_with_trace_estimate, ChangeRef,
-    CompletedSpeculativeWalk, DeferredDelta, DeferredItem, DeferredScopeProjection, DeferredStep,
-    EvaluationHeader, HeadBodiesKey, HistoryWalkKey, HistoryWalkMemo, PendingOutcome,
+    CompletedSpeculativeWalk, DeferredChange, DeferredDelta, DeferredItem, DeferredScopeProjection,
+    DeferredStep, EvaluationHeader, HeadBodiesKey, HistoryWalkKey, HistoryWalkMemo, PendingOutcome,
     ScopeReplayKey, SpeculativeOutcome, StoredChange, StoredSourceMeta, StoredTargetMeta,
     StoredWalk, StoredWalkSteps, WalkArena, WalkId, WorkAccounting, COMMIT_REPLAY_HEADROOM,
     MAX_MANDATORY_CANDIDATE_BYTES,
@@ -247,7 +258,15 @@ fn active_ledger() -> MemoryLedger {
 }
 
 pub(crate) fn spill_pending_if_exceeded(held: &mut [(usize, PendingScope)]) -> usize {
-    let mut total: usize = held.iter().map(|(_, p)| p.mandatory_bytes()).sum();
+    let mut total = 0_usize;
+    for (_, pending) in held.iter() {
+        if let Some(next) = total.checked_add(pending.mandatory_bytes()) {
+            total = next;
+        } else {
+            total = usize::MAX;
+            break;
+        }
+    }
     let mut spilled = 0_usize;
     if total <= MAX_MANDATORY_CANDIDATE_BYTES {
         return 0;
@@ -258,8 +277,14 @@ pub(crate) fn spill_pending_if_exceeded(held: &mut [(usize, PendingScope)]) -> u
         }
         let before = pending.mandatory_bytes();
         if pending.spill(false) {
-            total -= before.min(total);
-            spilled += 1;
+            if before >= total {
+                total = 0;
+            } else if let Some(left) = total.checked_sub(before) {
+                total = left;
+            }
+            if let Some(next) = spilled.checked_add(1) {
+                spilled = next;
+            }
         }
     }
     spilled
@@ -388,6 +413,19 @@ pub(crate) struct Tail<'a> {
     pub(crate) linked: &'a [u32],
 }
 
+impl Tail<'_> {
+    /// Whether the item is active and was never computed: its tail stores no
+    /// state id, flags no current result, and marks it neither suppressed nor
+    /// rolled back.
+    fn uncomputed(&self) -> bool {
+        self.state.is_none()
+            && self.previous.is_none()
+            && self
+                .flags
+                .is_some_and(|flags| flags.no_result && !flags.rolled_back && !flags.suppressed())
+    }
+}
+
 pub(crate) type Tails<'a> = HashMap<(&'a str, u64), Tail<'a>>;
 
 #[derive(Default)]
@@ -396,6 +434,8 @@ pub(crate) struct Projection {
     pub(crate) projected_ends: usize,
     pub(crate) marks: Vec<super::exactness::Mark>,
     pub(crate) head_consumed: BTreeMap<(String, u64), BodyId>,
+    pub(crate) head_working: BTreeSet<BodyId>,
+    pub(crate) pose_gap: Option<PoseGap>,
     pub(crate) restated: stored_consumed::Restated,
     /// The features whose changed bodies the stored states give.
     pub(crate) stated_outputs: StatedOutputs,
@@ -407,6 +447,8 @@ pub(crate) struct PreparedScopeProjection {
     projected_ends: usize,
     losses: Vec<LossNote>,
     head_consumed: BTreeMap<(String, u64), BodyId>,
+    head_working: BTreeSet<BodyId>,
+    pose_gap: Option<PoseGap>,
     pairs: stored_consumed::PairBodies,
     /// The bodies that are not current, by the feature after which a state can
     /// hold them.
@@ -527,35 +569,53 @@ impl PackedIdSet {
     fn from_iter<'a>(ids: impl IntoIterator<Item = &'a str>) -> Self {
         let mut bytes = Vec::new();
         let mut starts = vec![0usize];
-        let mut count = 0usize;
+        let mut count = 0_usize;
         for id in ids {
             bytes.extend_from_slice(id.as_bytes());
             starts.push(bytes.len());
-            count += 1;
+            if let Some(next) = count.checked_add(1) {
+                count = next;
+            }
         }
         let cap = count
             .checked_mul(2)
             .and_then(usize::checked_next_power_of_two)
-            .map_or(16, |n| n.max(16));
-        let mut slots: Vec<usize> = std::iter::repeat_n(0usize, cap).collect();
-        let mask = cap - 1;
+            .map_or(16_usize, |n| n.max(16));
+        let mut slots: Vec<usize> = std::iter::repeat_n(0_usize, cap).collect();
         let hasher = cadmpeg_ir::identity_hash::FastBuildHasher::default();
+        let Some(mask) = cap.checked_sub(1) else {
+            return Self {
+                bytes,
+                starts,
+                slots,
+                hasher,
+            };
+        };
         for idx in 0..count {
-            let entry = &bytes[starts[idx]..starts[idx + 1]];
+            let Some(end_idx) = idx.checked_add(1) else {
+                break;
+            };
+            let entry = &bytes[starts[idx]..starts[end_idx]];
             let Some(mut slot) = Self::slot_index(hasher.hash_one(entry), mask) else {
                 continue;
             };
             loop {
                 let stored = slots[slot];
                 if stored == 0 {
-                    slots[slot] = idx + 1;
+                    slots[slot] = end_idx;
                     break;
                 }
-                let prev = stored - 1;
-                if &bytes[starts[prev]..starts[prev + 1]] == entry {
+                let Some(prev) = stored.checked_sub(1) else {
+                    break;
+                };
+                if &bytes[starts[prev]..starts[stored]] == entry {
                     break;
                 }
-                slot = (slot + 1) & mask;
+                if slot == mask {
+                    slot = 0;
+                } else if let Some(next_slot) = slot.checked_add(1) {
+                    slot = next_slot;
+                }
             }
         }
         Self {
@@ -584,11 +644,17 @@ impl PackedIdSet {
             if stored == 0 {
                 return false;
             }
-            let idx = stored - 1;
-            if &self.bytes[self.starts[idx]..self.starts[idx + 1]] == needle {
+            let Some(idx) = stored.checked_sub(1) else {
+                return false;
+            };
+            if &self.bytes[self.starts[idx]..self.starts[stored]] == needle {
                 return true;
             }
-            slot = (slot + 1) & mask;
+            if slot == mask {
+                slot = 0;
+            } else if let Some(next_slot) = slot.checked_add(1) {
+                slot = next_slot;
+            }
         }
     }
 }
@@ -677,9 +743,11 @@ pub(crate) fn prepare_pending_projection(
             let mandatory_roots = read.projection.rooted_walks();
             let memo_roots = memo.rooted_walks();
             arena.sweep(&mandatory_roots, &memo_roots);
-            PendingScope::resident(
-                read.projection,
-                receipt,
+            PendingScope::new(
+                PendingOutcome::Resident {
+                    projection: Box::new(read.projection),
+                    receipt,
+                },
                 arena,
                 memo,
                 scope_index,
@@ -690,11 +758,11 @@ pub(crate) fn prepare_pending_projection(
             let empty_roots = FastSet::default();
             let memo_roots = memo.rooted_walks();
             arena.sweep(&empty_roots, &memo_roots);
-            PendingScope::unread(
-                F3dLossCode::HistoryStatesUnread.note(format!(
+            PendingScope::new(
+                PendingOutcome::Unread(F3dLossCode::HistoryStatesUnread.note(format!(
                     "scope {}: the states after its timeline items are not stated: {reason}.",
                     scope.definition
-                )),
+                ))),
                 arena,
                 memo,
                 scope_index,
@@ -838,14 +906,7 @@ pub(crate) fn add_owned_states_pending(
     };
     let candidate_ids = read.projection.eval_ids();
     let keeps = pending.keeps_eval_ids(&candidate_ids);
-    let arena = DecodeArena::new();
-    let before = ctx.checkpoint().resume(&arena).retained_bytes_available();
-    let reserve = OWNED_STATES_RESERVE.max(before - before / OWNED_STATES_SHARE);
-    let fits = read.spare
-        && attach_bound(&read.projection.carried)
-            .zip(owed)
-            .and_then(|(own, owed)| own.checked_add(owed)?.checked_add(reserve))
-            .is_some_and(|owing| owing <= read.left);
+    let fits = owned_states_fit(ctx, &read.projection.carried, owed, read.spare, read.left);
     let pre_checkpoint = ctx.checkpoint();
     if keeps && fits && accept(ctx, &read.outcome).is_ok() {
         let receipt =
@@ -945,11 +1006,7 @@ pub(crate) fn prepare_projection_with_workers_and_ids(
     })
 }
 
-pub(crate) fn owns_states(
-    records: &Records,
-    histories: &HashMap<String, String>,
-    scope: &Scope,
-) -> bool {
+pub(crate) fn owns_states(records: &Records, histories: &ScopeHistories, scope: &Scope) -> bool {
     !owned::Items::new(records, histories)
         .within(&scope.items)
         .is_empty()
@@ -1003,14 +1060,7 @@ fn with_owned<'a>(
         }
         PreparedOutcome::Unread(_) => true,
     };
-    let arena = DecodeArena::new();
-    let before = ctx.checkpoint().resume(&arena).retained_bytes_available();
-    let reserve = OWNED_STATES_RESERVE.max(before - before / OWNED_STATES_SHARE);
-    let fits = read.spare
-        && attach_bound(&read.projection.carried)
-            .zip(owed)
-            .and_then(|(own, owed)| own.checked_add(owed)?.checked_add(reserve))
-            .is_some_and(|owing| owing <= read.left);
+    let fits = owned_states_fit(ctx, &read.projection.carried, owed, read.spare, read.left);
     Ok(if keeps && fits && accept(ctx, &read.outcome).is_ok() {
         PreparedScope::projected(read.projection, prepared.scope_index)
     } else {
@@ -1090,25 +1140,41 @@ struct ReadsConfig<'a> {
     on_pressure: &'a mut dyn FnMut(&mut WalkArena, &mut HistoryWalkMemo, &FastSet<WalkId>) -> bool,
 }
 
-fn attempt_deferred(
+struct AttemptCore {
+    outcome: Result<DecodeTrace, String>,
+    left: u64,
+    spare: bool,
+    carried: Vec<UnknownRecord>,
+    projected_ends: usize,
+    losses: Vec<LossNote>,
+    head_consumed: BTreeMap<(String, u64), BodyId>,
+    head_working: BTreeSet<BodyId>,
+    pose_gap: Option<PoseGap>,
+    pairs: stored_consumed::PairBodies,
+    unbound: BTreeMap<FeatureId, Vec<output_states::Reported>>,
+    inferred: BTreeSet<FeatureId>,
+}
+
+fn attempt_with<B: WalkBackend>(
     ctx: &DecodeContext<'_>,
     (ir, records, walk): (&CadIr, &Records, &Inputs<'_>),
     (scope, tails, owned): (&Scope, &Tails<'_>, &owned::Items<'_>),
     (workers, shared_ids): (usize, &SharedDocumentIds),
     scope_index: &mut Option<Arc<ScopeCurrentIndex>>,
-    (arena, memo): (&mut WalkArena, &mut HistoryWalkMemo),
-    config: &mut ReadsConfig<'_>,
-) -> Result<(BTreeMap<usize, String>, DeferredAttempt), ReadAbort> {
+    ledger: &MemoryLedger,
+    backend: &mut B,
+) -> Result<(BTreeMap<usize, String>, AttemptCore), ReadAbort> {
     let decode_arena = DecodeArena::new();
     let local = ctx.checkpoint().resume(&decode_arena);
-    let mut items = Vec::new();
-    let mut stated_bodies_set = FastSet::default();
     let mut carried = Vec::new();
     let mut found = Vec::new();
+    let mut pose_gap = None;
     let mut head_consumed = BTreeMap::new();
+    let mut head_working = BTreeSet::new();
     let mut inferred = BTreeSet::new();
     let mut unread = BTreeMap::new();
     let mut reader = Reader {
+        pose_gap: &mut pose_gap,
         workers: workers.max(1),
         projected_ends: 0,
         ctx: &local,
@@ -1123,35 +1189,31 @@ fn attempt_deferred(
         body_states: &records.body_states,
         evidence: unchanged::Evidence::new(records, tails),
         shared_ids,
-        digests: DigestCache::with_ledger(config.ledger, MAX_DIGEST_CACHE_BYTES),
+        digests: DigestCache::with_ledger(ledger, MAX_DIGEST_CACHE_BYTES),
         losses: &mut found,
         head_consumed: &mut head_consumed,
+        head_working: &mut head_working,
         inferred: &mut inferred,
     };
-    let read = reader.read_deferred(
-        walk.histories,
-        scope_index,
-        (arena, memo),
-        config,
-        (&mut items, &mut stated_bodies_set, &mut carried),
-    );
+    let read = reader.read_with(walk.histories, scope_index, backend, &mut carried);
     let projected_ends = reader.projected_ends;
     let pairs = BodyRows::new(&records.design_body_bindings)
         .iter()
         .filter_map(|((stream, suffix), row)| {
             let body = match row {
-                Some(row) => Some(row.body.as_ref().or_else(|| {
-                    let key = (row.blob_name().to_owned(), row.asm_body_key);
-                    head_consumed.get(&key).filter(|_| row.history_only)
-                })?),
+                Some(row) => Some(super::state_picks::body_identity::pair_body(
+                    &head_consumed,
+                    row,
+                )?),
                 None => None,
             };
             Some(((stream.to_owned(), suffix), body.cloned()))
         })
         .collect::<stored_consumed::PairBodies>();
-    let unbound = output_states::unbound(records, scope, tails, &pairs);
+    let unbound = output_states::unbound(records, scope, tails, &pairs, walk.scope_histories);
     let read = match read {
-        Ok(Ok(())) => current_base_deferred(&local, ir, scope, &mut items)
+        Ok(Ok(())) => backend
+            .finish_current_base(&local, ir, scope)
             .map(|()| Ok(()))
             .map_err(ReadAbort::Codec),
         other => other,
@@ -1166,28 +1228,84 @@ fn attempt_deferred(
     };
     let left = local.retained_bytes_available();
     let entities = local.policy().limits.max_entities;
+    let mut reserve_entities = entities;
+    if let Some(target) = entities
+        .checked_div(OWNED_STATES_SHARE)
+        .and_then(|share| entities.checked_sub(share))
+    {
+        reserve_entities = target;
+    }
     let spare = local
         .charge_entities(
-            entities - entities / OWNED_STATES_SHARE,
+            reserve_entities,
             "reserve entities for the steps after the states",
         )
         .is_ok();
     Ok((
         unread,
-        DeferredAttempt {
+        AttemptCore {
             outcome,
             left,
             spare,
+            carried,
+            projected_ends,
+            losses: found,
+            head_consumed,
+            head_working,
+            pose_gap,
+            pairs,
+            unbound,
+            inferred,
+        },
+    ))
+}
+
+fn attempt_deferred(
+    ctx: &DecodeContext<'_>,
+    (ir, records, walk): (&CadIr, &Records, &Inputs<'_>),
+    (scope, tails, owned): (&Scope, &Tails<'_>, &owned::Items<'_>),
+    (workers, shared_ids): (usize, &SharedDocumentIds),
+    scope_index: &mut Option<Arc<ScopeCurrentIndex>>,
+    (arena, memo): (&mut WalkArena, &mut HistoryWalkMemo),
+    config: &mut ReadsConfig<'_>,
+) -> Result<(BTreeMap<usize, String>, DeferredAttempt), ReadAbort> {
+    let mut items = Vec::new();
+    let mut stated_bodies_set = FastSet::default();
+    let ledger = config.ledger;
+    let mut backend = DeferredBackend {
+        arena,
+        memo,
+        config,
+        items: &mut items,
+        stated_bodies: &mut stated_bodies_set,
+    };
+    let (unread, core) = attempt_with(
+        ctx,
+        (ir, records, walk),
+        (scope, tails, owned),
+        (workers, shared_ids),
+        scope_index,
+        ledger,
+        &mut backend,
+    )?;
+    Ok((
+        unread,
+        DeferredAttempt {
+            outcome: core.outcome,
+            left: core.left,
+            spare: core.spare,
             projection: DeferredScopeProjection {
-                unbound,
-                inferred,
+                unbound: core.unbound,
+                inferred: core.inferred,
                 items,
                 stated_bodies: stated_bodies_set,
-                carried,
-                projected_ends,
-                losses: found,
-                head_consumed,
-                pairs,
+                carried: core.carried,
+                projected_ends: core.projected_ends,
+                losses: core.losses,
+                head_consumed: core.head_consumed,
+                head_working: core.head_working,
+                pose_gap: core.pose_gap,
+                pairs: core.pairs,
             },
         },
     ))
@@ -1202,91 +1320,47 @@ fn attempt(
     (workers, shared_ids): (usize, &SharedDocumentIds),
     scope_index: &mut Option<Arc<ScopeCurrentIndex>>,
 ) -> Result<(BTreeMap<usize, String>, Attempt), CodecError> {
-    let arena = DecodeArena::new();
-    let local = ctx.checkpoint().resume(&arena);
     let mut evaluations = Vec::new();
-    let mut carried = Vec::new();
-    let mut found = Vec::new();
-    let mut head_consumed = BTreeMap::new();
-    let mut unread = BTreeMap::new();
-    let mut inferred = BTreeSet::new();
     let ledger = active_ledger();
-    let mut reader = Reader {
-        workers: workers.max(1),
-        projected_ends: 0,
-        ctx: &local,
-        ir,
-        fidelity: walk.fidelity,
-        scope,
-        tails,
-        owned,
-        unread: &mut unread,
-        pairs: walk.history_owners,
-        bindings: &records.design_body_bindings,
-        body_states: &records.body_states,
-        evidence: unchanged::Evidence::new(records, tails),
-        shared_ids,
-        digests: DigestCache::with_ledger(&ledger, MAX_DIGEST_CACHE_BYTES),
-        losses: &mut found,
-        head_consumed: &mut head_consumed,
-        inferred: &mut inferred,
+    let mut backend = EagerBackend {
+        out: &mut evaluations,
     };
-    let read = reader.read(walk.histories, scope_index, &mut evaluations, &mut carried);
-    let projected_ends = reader.projected_ends;
-    let pairs = BodyRows::new(&records.design_body_bindings)
-        .iter()
-        .filter_map(|((stream, suffix), row)| {
-            let body = match row {
-                Some(row) => Some(row.body.as_ref().or_else(|| {
-                    let key = (row.blob_name().to_owned(), row.asm_body_key);
-                    head_consumed.get(&key).filter(|_| row.history_only)
-                })?),
-                None => None,
-            };
-            Some(((stream.to_owned(), suffix), body.cloned()))
-        })
-        .collect::<stored_consumed::PairBodies>();
-    let unbound = output_states::unbound(records, scope, tails, &pairs);
-    let read = match read {
-        Ok(Ok(())) => current_base(&local, ir, scope, &mut evaluations).map(|()| Ok(())),
-        other => other,
-    };
-    let outcome = match read {
-        _ if local.resource_refusal().is_some() => Err(unfit()),
-        Err(error @ CodecError::Io(_)) => return Err(error),
-        Err(error) => Err(error.to_string()),
-        Ok(Err(reason)) => Err(reason),
-        Ok(Ok(())) => Ok(local.take_trace()),
-    };
-    #[cfg(test)]
-    let left = local.retained_bytes_available();
-    #[cfg(test)]
-    let spare = {
-        let entities = local.policy().limits.max_entities;
-        local
-            .charge_entities(
-                entities - entities / OWNED_STATES_SHARE,
-                "reserve entities for the steps after the states",
-            )
-            .is_ok()
+    let (unread, core) = match attempt_with(
+        ctx,
+        (ir, records, walk),
+        (scope, tails, owned),
+        (workers, shared_ids),
+        scope_index,
+        &ledger,
+        &mut backend,
+    ) {
+        Ok(res) => res,
+        Err(ReadAbort::Codec(error)) => return Err(error),
+        Err(ReadAbort::ReservationDenied) => {
+            return Err(CodecError::malformed(
+                "eager reads do not reserve memo space",
+            ));
+        }
     };
     Ok((
         unread,
         Attempt {
-            outcome,
+            outcome: core.outcome,
             #[cfg(test)]
-            left,
+            left: core.left,
             #[cfg(test)]
-            spare,
+            spare: core.spare,
             projection: PreparedScopeProjection {
                 evaluations,
-                carried,
-                projected_ends,
-                losses: found,
-                head_consumed,
-                pairs,
-                unbound,
-                inferred,
+                carried: core.carried,
+                projected_ends: core.projected_ends,
+                losses: core.losses,
+                head_consumed: core.head_consumed,
+                head_working: core.head_working,
+                pose_gap: core.pose_gap,
+                pairs: core.pairs,
+                unbound: core.unbound,
+                inferred: core.inferred,
             },
         },
     ))
@@ -1306,13 +1380,16 @@ pub(crate) fn commit_projection(
             projected_ends,
             losses: found,
             head_consumed,
+            head_working,
+            pose_gap,
             pairs,
             unbound,
             inferred,
         }) => {
             losses.extend(found);
             ir.design.evaluations.extend(evaluations);
-            let restated = stored_consumed::restate(ctx, ir, scope, &pairs, losses)?;
+            let restated =
+                stored_consumed::restate(ctx, ir, scope, (&pairs, &unbound, &inferred), losses)?;
             let stated_outputs = StatedOutputs::read(ctx, ir, scope, &unbound, &inferred);
             let mut marks = Vec::new();
             super::input_faces::resolve(ctx, ir, scope, &mut marks, losses)?;
@@ -1321,6 +1398,8 @@ pub(crate) fn commit_projection(
                 projected_ends,
                 marks,
                 head_consumed,
+                head_working,
+                pose_gap,
                 restated,
                 stated_outputs,
             })
@@ -1332,20 +1411,44 @@ pub(crate) fn commit_projection(
     }
 }
 
-fn current_base_deferred(
+fn owned_states_fit(
+    ctx: &DecodeContext<'_>,
+    carried: &[UnknownRecord],
+    owed: Option<u64>,
+    spare: bool,
+    left: u64,
+) -> bool {
+    let arena = DecodeArena::new();
+    let before = ctx.checkpoint().resume(&arena).retained_bytes_available();
+    let mut share_reserve = before;
+    if let Some(target) = before
+        .checked_div(OWNED_STATES_SHARE)
+        .and_then(|share| before.checked_sub(share))
+    {
+        share_reserve = target;
+    }
+    let reserve = OWNED_STATES_RESERVE.max(share_reserve);
+    spare
+        && attach_bound(carried)
+            .zip(owed)
+            .and_then(|(own, owed)| own.checked_add(owed)?.checked_add(reserve))
+            .is_some_and(|owing| owing <= left)
+}
+
+fn current_base_header(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     scope: &Scope,
-    items: &mut Vec<DeferredItem>,
-) -> Result<(), CodecError> {
+    has_target: impl FnOnce(&Evaluated) -> bool,
+) -> Result<Option<EvaluationHeader>, CodecError> {
     let Some(feature) = scope.at.feature() else {
-        return Ok(());
+        return Ok(None);
     };
     let Ok(configuration) = configuration(ir, &scope.definition) else {
-        return Ok(());
+        return Ok(None);
     };
     let Ok(definition) = ir.feature_definition_in(feature, configuration) else {
-        return Ok(());
+        return Ok(None);
     };
     let target = Evaluated::State(scope.at.clone());
     if !matches!(
@@ -1355,76 +1458,22 @@ fn current_base_deferred(
             ..
         } if !bodies.is_empty()
     ) || ir.is_stateless(feature, configuration).unwrap_or(true)
-        || items.iter().any(|item| match item {
-            DeferredItem::Stepped(step) => {
-                step.first.of == target || step.rest.iter().any(|h| h.of == target)
-            }
-            DeferredItem::Empty(header) => header.of == target,
-        })
+        || has_target(&target)
     {
-        return Ok(());
+        return Ok(None);
     }
     let Some((stream, record)) = scope.items.get(feature) else {
-        return Ok(());
+        return Ok(None);
     };
     ctx.charge_entities(1, "project F3D current stored feature state")?;
-    items.push(DeferredItem::Empty(EvaluationHeader {
+    Ok(Some(EvaluationHeader {
         id: evaluation_id(stream, *record)?,
         scope: scope.definition.clone(),
         configuration: configuration.cloned(),
         of: target,
         base: StateBase::Current(scope.at.clone()),
         native_ref: None,
-    }));
-    Ok(())
-}
-
-fn current_base(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-    scope: &Scope,
-    out: &mut Vec<Evaluation>,
-) -> Result<(), CodecError> {
-    let Some(feature) = scope.at.feature() else {
-        return Ok(());
-    };
-    let Ok(configuration) = configuration(ir, &scope.definition) else {
-        return Ok(());
-    };
-    let Ok(definition) = ir.feature_definition_in(feature, configuration) else {
-        return Ok(());
-    };
-    if !matches!(
-        &definition.operation,
-        cadmpeg_ir::design::feature::FeatureOperation::Stored {
-            bodies: Some(bodies),
-            ..
-        } if !bodies.is_empty()
-    ) || ir.is_stateless(feature, configuration).unwrap_or(true)
-        || out
-            .iter()
-            .any(|evaluation| evaluation.of == Evaluated::State(scope.at.clone()))
-    {
-        return Ok(());
-    }
-    let Some((stream, record)) = scope.items.get(feature) else {
-        return Ok(());
-    };
-    ctx.charge_entities(1, "project F3D current stored feature state")?;
-    out.push(Evaluation {
-        configuration: configuration.cloned(),
-        content: Some(StateContent {
-            base: StateBase::Current(scope.at.clone()),
-            delta: StateDelta::default(),
-        }),
-        ..Evaluation::new(
-            evaluation_id(stream, *record)?,
-            scope.definition.clone(),
-            Evaluated::State(scope.at.clone()),
-            EvaluationStatus::Current,
-        )
-    });
-    Ok(())
+    }))
 }
 
 pub(crate) fn project(
@@ -1512,6 +1561,8 @@ pub(super) enum Role {
     Outside,
     Context,
     Delete,
+    /// A geometry item that was never computed ([`Tail::uncomputed`]).
+    Uncomputed,
 }
 
 impl Role {
@@ -1526,7 +1577,10 @@ impl Role {
 
     fn moves(self, kind: &Kind) -> bool {
         self == Role::Assembly
-            || matches!(self, Role::Move | Role::Removal | Role::Outside) && *kind == Kind::NoState
+            || matches!(
+                self,
+                Role::Move | Role::Removal | Role::Outside | Role::Uncomputed
+            ) && *kind == Kind::NoState
             || matches!(kind, Kind::Owned { .. })
     }
 }
@@ -1551,13 +1605,16 @@ fn role(operation: &FeatureOperation) -> Role {
             tessellations,
             ..
         } if bodies.is_empty() && !tessellations.is_empty() => Role::Outside,
+        FeatureOperation::Mesh(mesh) if !matches!(mesh.kind, MeshKind::Convert { .. }) => {
+            Role::Outside
+        }
         // Only the item of a derive record that names no scope is a link
-        // without a body list.
+        // without a body.
         FeatureOperation::Stored {
-            bodies: None,
+            bodies,
             origin: StoredOrigin::Linked(_),
             ..
-        } => Role::Context,
+        } if bodies.as_ref().is_none_or(Vec::is_empty) => Role::Context,
         FeatureOperation::Unresolved { family, .. } => match family {
             OperationFamily::RigidGroup => Role::Inert,
             OperationFamily::Joint
@@ -1567,6 +1624,7 @@ fn role(operation: &FeatureOperation) -> Role {
             | OperationFamily::MirrorComponents => Role::Assembly,
             OperationFamily::TransformBodies => Role::Move,
             OperationFamily::DeleteBodies => Role::Delete,
+            OperationFamily::Mesh => Role::Outside,
             _ => Role::Geometry,
         },
         FeatureOperation::Native { kind, .. } => match kind.as_str().strip_prefix("f3d:") {
@@ -1575,13 +1633,16 @@ fn role(operation: &FeatureOperation) -> Role {
             Some(
                 "NewComponent"
                 | "Paste"
-                | "CopyPaste"
                 | "CutPaste"
                 | "BodyToComponent"
                 | "Position"
                 | "GeometricRelationship",
             ) => Role::Assembly,
-            Some("Base Mesh Feature") => Role::Outside,
+            Some(
+                "Base Mesh Feature" | "MeshCombine" | "MeshPlaneCut" | "MeshReduce" | "MeshRemesh"
+                | "MeshRemove" | "MeshRepair" | "MeshReverseNormals" | "MeshSection"
+                | "MeshSeparate" | "MeshShell" | "MeshSmooth",
+            ) => Role::Outside,
             Some(kind) if kind.eq_ignore_ascii_case(COMPONENT_REMOVE_TYPE) => Role::Removal,
             Some(kind) if kind.eq_ignore_ascii_case(derived_base::CONTEXT_TYPE_GUID) => {
                 Role::Context
@@ -1631,6 +1692,12 @@ pub(super) fn eligibility(
     Ok((stateless || role == Role::Inert, role))
 }
 
+/// Whether the feature `feature` places occurrences and creates each of them:
+/// none is in `placed`, which holds those that the earlier features of the
+/// timeline place and takes those of this one. An insert that keeps members
+/// it does not join to occurrences does not state all that it creates, and a
+/// cut-and-paste gives an occurrence another owner. The `Remove` of a
+/// component, a derive context, and a mesh import place none and move none.
 fn creates<'a>(
     ir: &'a CadIr,
     feature: &FeatureId,
@@ -1641,13 +1708,20 @@ fn creates<'a>(
         return false;
     };
     match &definition.operation {
-        FeatureOperation::Place(place) => placed.insert(&place.occurrence),
+        FeatureOperation::Place(place) => placed.insert(&place.occurrence) && !place.is_cut_paste(),
         FeatureOperation::PlaceSet(set) => {
             let mut created = true;
             for occurrence in &set.occurrences {
                 created &= placed.insert(occurrence);
             }
             created && set.native_options.is_empty()
+        }
+        FeatureOperation::MirrorComponents(mirror) => {
+            let mut created = true;
+            for result in &mirror.results {
+                created &= placed.insert(&result.occurrence);
+            }
+            created
         }
         operation => matches!(
             role(operation),
@@ -1729,59 +1803,71 @@ fn linking_items<'t>(
     tails: &Tails<'t>,
     items: &FastSet<(&'t str, u64)>,
 ) -> FastMap<(&'t str, u64), u64> {
-    let mut linking = FastMap::default();
+    let mut found = FastMap::default();
     for &(stream, item) in items {
-        let linked = tails
-            .get(&(stream, item))
-            .map_or(&[][..], |tail| tail.linked);
-        for &record in linked {
+        for &record in tails.get(&(stream, item)).map_or(&[][..], |t| t.linked) {
             let record = u64::from(record);
             if record != item && items.contains(&(stream, record)) {
-                linking.insert((stream, record), item);
+                found.insert((stream, record), item);
             }
         }
     }
-    linking
+    found
 }
 
-fn part_holder<S: std::hash::BuildHasher>(
+fn bound_step(
+    tails: &Tails<'_>,
+    histories: &[History<'_>],
+    stream: &str,
+    record: u64,
+) -> Option<(usize, i64, Option<i64>)> {
+    let tail = tails.get(&(stream, record))?;
+    match bind(histories, tail, tail.state?) {
+        Kind::Bound {
+            history,
+            state,
+            previous,
+        } => Some((history, state, previous)),
+        _ => None,
+    }
+}
+
+type ItemStep = (usize, i64, Option<i64>, u64);
+
+fn item_steps<S: std::hash::BuildHasher>(
     tails: &Tails<'_>,
     linking: &HashMap<(&str, u64), u64, S>,
     histories: &[History<'_>],
-    (stream, item): (&str, u64),
-    record: u64,
-) -> u64 {
-    let step = |record: u64| {
-        let tail = tails.get(&(stream, record))?;
-        match bind(histories, tail, tail.state?) {
-            Kind::Bound {
-                history,
-                state,
-                previous,
-            } => Some((history, state, previous)),
-            _ => None,
-        }
+    stream: &str,
+    item: u64,
+) -> Option<Vec<ItemStep>> {
+    let own = bound_step(tails, histories, stream, item)?;
+    Some(
+        tails
+            .get(&(stream, item))
+            .map_or(&[][..], |tail| tail.linked)
+            .iter()
+            .map(|linked| u64::from(*linked))
+            .filter(|linked| linking.get(&(stream, *linked)) == Some(&item))
+            .filter_map(|linked| Some((bound_step(tails, histories, stream, linked)?, linked)))
+            .chain([(own, item)])
+            .map(|((history, after, first), holder)| (history, after, first, holder))
+            .collect(),
+    )
+}
+
+fn pick_holder(steps: &[ItemStep], history: usize, state: i64, item: u64) -> u64 {
+    let same = || {
+        steps
+            .iter()
+            .filter(|(changed, ..)| *changed == history)
+            .map(|(_, after, first, holder)| (*after, *first, *holder))
     };
-    let (Some(own), Some((history, state, _))) = (step(item), step(record)) else {
-        return item;
-    };
-    let steps = tails
-        .get(&(stream, item))
-        .map_or(&[][..], |tail| tail.linked)
-        .iter()
-        .map(|linked| u64::from(*linked))
-        .filter(|linked| linking.get(&(stream, *linked)) == Some(&item))
-        .filter_map(|linked| Some((step(linked)?, linked)))
-        .chain([(own, item)])
-        .filter(|((changed, ..), _)| *changed == history)
-        .map(|((_, after, first), holder)| (after, first, holder))
-        .collect::<Vec<_>>();
-    steps
-        .iter()
+    same()
         .filter(|(_, first, _)| *first < Some(state))
         .max()
-        .or_else(|| steps.iter().min())
-        .map_or(item, |(.., holder)| *holder)
+        .or_else(|| same().min())
+        .map_or(item, |(.., holder)| holder)
 }
 
 fn part_items<'t>(
@@ -1790,20 +1876,31 @@ fn part_items<'t>(
     linking: &FastMap<(&'t str, u64), u64>,
     histories: &[History<'_>],
 ) -> FastMap<(&'t str, u64), u64> {
-    let mut parts = FastMap::default();
+    let mut found = FastMap::default();
     for &(stream, item) in items {
         let linked = tails
             .get(&(stream, item))
             .map_or(&[][..], |tail| tail.linked);
+        let mut steps: Option<Option<Vec<_>>> = None;
         for &record in linked {
             let record = u64::from(record);
-            if !items.contains(&(stream, record)) {
-                let holder = part_holder(tails, linking, histories, (stream, item), record);
-                parts.insert((stream, record), holder);
+            if items.contains(&(stream, record)) {
+                continue;
             }
+            let owner = match bound_step(tails, histories, stream, record) {
+                Some((history, state, _)) => {
+                    let steps = steps
+                        .get_or_insert_with(|| item_steps(tails, linking, histories, stream, item));
+                    steps
+                        .as_deref()
+                        .map_or(item, |steps| pick_holder(steps, history, state, item))
+                }
+                None => item,
+            };
+            found.insert((stream, record), owner);
         }
     }
-    parts
+    found
 }
 
 fn linked<S: std::hash::BuildHasher>(
@@ -1827,6 +1924,7 @@ fn linked<S: std::hash::BuildHasher>(
         .get(&(entry.stream, item))
         .map_or(&[][..], |tail| tail.linked);
     let mut out = Vec::new();
+    let mut steps: Option<Option<Vec<_>>> = None;
     for &record in scopes {
         let key = (entry.stream, u64::from(record));
         if items.contains(&key) {
@@ -1848,8 +1946,13 @@ fn linked<S: std::hash::BuildHasher>(
                 previous: Some(previous),
                 ..
             } if previous == state => {}
-            Kind::Bound { .. }
-                if part_holder(tails, linking, histories, (entry.stream, item), key.1)
+            Kind::Bound { history, state, .. }
+                if steps
+                    .get_or_insert_with(|| {
+                        item_steps(tails, linking, histories, entry.stream, item)
+                    })
+                    .as_deref()
+                    .map_or(item, |steps| pick_holder(steps, history, state, item))
                     != entry.record => {}
             Kind::Bound { history, state, .. }
                 if matches!(
@@ -2312,25 +2415,12 @@ fn plan_histories(
                 names[history],
                 at[history].map_or_else(|| "no state".to_owned(), |state| format!("state {state}"))
             );
-            let mut affected = BTreeSet::from([history]);
-            let mut open = vec![history];
-            while let Some(found) = open.pop() {
-                for &linked in &links[found] {
-                    if affected.insert(linked) {
-                        open.push(linked);
-                    }
-                }
-            }
+            let affected = affected_histories(links, history);
             let from = set[history];
             let mut removed = Vec::new();
             for (offset, mut item) in (from..).zip(planned.split_off(from)) {
                 let entry = &entries[item.entry];
-                if entry.keeps_states()
-                    || entry
-                        .kind
-                        .parts()
-                        .any(|part| affected.contains(&part.history))
-                {
+                if touches_histories(entry, &affected) {
                     unread.push(entry.feature.clone());
                     removed.push(offset);
                 } else {
@@ -2342,7 +2432,10 @@ fn plan_histories(
             }
             for boundary in &mut set {
                 let end = *boundary;
-                *boundary -= removed.partition_point(|offset| *offset < end);
+                let shift = removed.partition_point(|offset| *offset < end);
+                if let Some(next) = end.checked_sub(shift) {
+                    *boundary = next;
+                }
             }
             for &found in &affected {
                 at[found] = None;
@@ -2478,7 +2571,11 @@ fn meet_at(
             .find(|part| part.history == history)
             .map(|part| (part.state, part.previous))
     };
-    let next = (at + 1..entries.len()).find(|&index| bound(&entries[index]).is_some());
+    let mut after_at = entries.len();
+    if let Some(next) = at.checked_add(1) {
+        after_at = next;
+    }
+    let next = (after_at..entries.len()).find(|&index| bound(&entries[index]).is_some());
     if let Some((state, _)) = entries[..at].iter().rev().find_map(bound) {
         return match next.and_then(|next| bound(&entries[next])) {
             Some((_, previous)) => Ok(previous == Some(state)),
@@ -2494,8 +2591,12 @@ fn meet_at(
                     kind => kind.unplaced(),
                 }
     });
-    let removal = entries[at + 1..end].iter().any(|entry| {
-        entry.deletes() && !entry.stateless && entry.deleted_in.is_none_or(|found| found == history)
+    let removal = entries.get(after_at..end).is_some_and(|slice| {
+        slice.iter().any(|entry| {
+            entry.deletes()
+                && !entry.stateless
+                && entry.deleted_in.is_none_or(|found| found == history)
+        })
     });
     let other = others
         .iter()
@@ -2806,26 +2907,40 @@ fn wants(
     Ok(PlannedWants { timelines, rows })
 }
 
+fn scope_features_loss<'a>(
+    definition: &ProductDefinitionId,
+    code: F3dLossCode,
+    features: impl Iterator<Item = &'a str>,
+    prefix: &str,
+    suffix: &str,
+) -> Option<LossNote> {
+    let features = features.collect::<BTreeSet<_>>();
+    (!features.is_empty()).then(|| {
+        code.note(format!(
+            "scope {definition}: {prefix}{}{suffix}",
+            join(features)
+        ))
+    })
+}
+
 fn unstated(
     definition: &ProductDefinitionId,
     entries: &[Entry<'_>],
     planned: &[Planned],
 ) -> Option<LossNote> {
-    let features = entries
-        .iter()
-        .enumerate()
-        .filter(|(index, entry)| {
-            entry.unstated() && !planned.iter().any(|planned| planned.entry == *index)
-        })
-        .map(|(_, entry)| entry)
-        .map(|entry| entry.feature.as_str())
-        .collect::<BTreeSet<_>>();
-    (!features.is_empty()).then(|| {
-        F3dLossCode::HistoryStateUnread.note(format!(
-            "scope {definition}: the states after features {} are not stated: they store no history state, and the members and poses after them are not read.",
-            join(features)
-        ))
-    })
+    scope_features_loss(
+        definition,
+        F3dLossCode::HistoryStateUnread,
+        entries
+            .iter()
+            .enumerate()
+            .filter(|(index, entry)| {
+                entry.unstated() && !planned.iter().any(|planned| planned.entry == *index)
+            })
+            .map(|(_, entry)| entry.feature.as_str()),
+        "the states after features ",
+        " are not stated: they store no history state, and the members and poses after them are not read.",
+    )
 }
 
 fn emitted_planned(planned: &[Planned], entries: &[Entry<'_>], out: &[Evaluation]) -> usize {
@@ -2845,18 +2960,17 @@ fn holding(
     emitted: &[Planned],
     proof: &unchanged::Proof<'_, '_>,
 ) -> Option<LossNote> {
-    let features = emitted
-        .iter()
-        .filter(|planned| entries[planned.entry].moves == Moves::Holds)
-        .filter(|planned| !proof.is_unchanged_at(planned.entry))
-        .map(|planned| entries[planned.entry].feature.as_str())
-        .collect::<BTreeSet<_>>();
-    (!features.is_empty()).then(|| {
-        F3dLossCode::HistoryStateHeld.note(format!(
-            "scope {definition}: features {} store no history state: the state after each is taken to be the state that each history holds at it, as such an item changes no history.",
-            join(features)
-        ))
-    })
+    scope_features_loss(
+        definition,
+        F3dLossCode::HistoryStateHeld,
+        emitted
+            .iter()
+            .filter(|planned| entries[planned.entry].moves == Moves::Holds)
+            .filter(|planned| !proof.is_unchanged_at(planned.entry))
+            .map(|planned| entries[planned.entry].feature.as_str()),
+        "features ",
+        " store no history state: the state after each is taken to be the state that each history holds at it, as such an item changes no history.",
+    )
 }
 
 fn removals_unread(
@@ -2864,17 +2978,19 @@ fn removals_unread(
     entries: &[Entry<'_>],
     emitted: &[Planned],
 ) -> Option<LossNote> {
-    let features = entries
-        .iter()
-        .filter(|entry| entry.role == Role::Removal && !entry.stateless)
-        .map(|entry| entry.feature.as_str())
-        .collect::<BTreeSet<_>>();
-    (!features.is_empty() && !emitted.is_empty()).then(|| {
-        F3dLossCode::HistoryStatePosesAssumed.note(format!(
-            "scope {definition}: features {} each remove an occurrence of a component: every state takes the current occurrence membership, so no state shows the item at which a removed occurrence leaves.",
-            join(features)
-        ))
-    })
+    if emitted.is_empty() {
+        return None;
+    }
+    scope_features_loss(
+        definition,
+        F3dLossCode::HistoryStatePosesAssumed,
+        entries
+            .iter()
+            .filter(|entry| entry.role == Role::Removal && !entry.stateless)
+            .map(|entry| entry.feature.as_str()),
+        "features ",
+        " each remove an occurrence of a component: every state takes the current occurrence membership, so no state shows the item at which a removed occurrence leaves.",
+    )
 }
 
 fn unresolved(
@@ -2955,7 +3071,7 @@ fn placed(
             Some(F3dLossCode::HistoryStateInferred.note(format!(
                 "scope {definition}: the state after feature {} is taken to be state {state} of {}: {why}.",
                 entry.feature, histories[history].blob.stream
-            )))
+            )).with_entity(entry.feature.as_str()))
         })
         .collect()
 }
@@ -2977,44 +3093,113 @@ fn inferred_features(
         .collect()
 }
 
-fn poses_assumed(
-    definition: &ProductDefinitionId,
-    entries: &[Entry<'_>],
-    emitted: &[Planned],
-) -> Option<LossNote> {
-    let movers = entries
-        .iter()
-        .filter(|entry| {
-            matches!(entry.moves, Moves::Yes | Moves::Holds) && !entry.stateless && !entry.creates
+/// The evaluated items of a scope and its items that move, create, or re-own
+/// occurrences, each with its timeline position. An item that only creates the
+/// occurrences it places is none of them.
+#[derive(Debug)]
+pub(crate) struct PoseGap {
+    definition: ProductDefinitionId,
+    movers: Vec<(usize, FeatureId)>,
+    evaluated: Vec<(usize, FeatureId)>,
+}
+
+impl PoseGap {
+    fn new(definition: &ProductDefinitionId, entries: &[Entry<'_>], emitted: &[Planned]) -> Self {
+        let item = |entry: &Entry<'_>| (entry.position, entry.feature.clone());
+        Self {
+            definition: definition.clone(),
+            movers: entries
+                .iter()
+                .filter(|entry| {
+                    matches!(entry.moves, Moves::Yes | Moves::Holds)
+                        && !entry.stateless
+                        && !entry.creates
+                        && entry.role != Role::Uncomputed
+                })
+                .map(item)
+                .collect(),
+            evaluated: emitted
+                .iter()
+                .map(|planned| item(&entries[planned.entry]))
+                .collect(),
+        }
+    }
+
+    /// The loss of the evaluations that lie before an item whose change
+    /// `reads` does not hold for, if any: they take the current membership,
+    /// and the current pose of each occurrence that no table states.
+    pub(super) fn loss(&self, reads: impl Fn(&FeatureId) -> bool) -> Option<LossNote> {
+        let movers = self
+            .movers
+            .iter()
+            .filter(|(_, feature)| !reads(feature))
+            .collect::<Vec<_>>();
+        let last = movers.iter().map(|(position, _)| *position).max()?;
+        let before = self
+            .evaluated
+            .iter()
+            .filter(|(position, _)| *position < last)
+            .collect::<Vec<_>>();
+        let first = before.iter().map(|(position, _)| *position).min()?;
+        let features = before
+            .iter()
+            .map(|(_, feature)| feature.as_str())
+            .collect::<BTreeSet<_>>();
+        let after = movers
+            .iter()
+            .filter(|(position, _)| *position > first)
+            .map(|(_, feature)| feature.as_str())
+            .collect::<BTreeSet<_>>();
+        Some(F3dLossCode::HistoryStatePosesAssumed.note(format!(
+            "scope {}: the states after features {} take the current membership, and the current pose of each occurrence whose earlier poses no operation table states: features {} after them move, create, or re-own occurrences, and the decoder does not read all that they change.",
+            self.definition,
+            join(features),
+            join(after)
+        )))
+    }
+
+    /// The loss of the evaluations that [`Self::loss`] with `reads` does not
+    /// name and that take the current pose of an occurrence whose operation
+    /// table is not used. The occurrence exists from the position `from` on, and
+    /// `of` names it with the reason. The states after the items `current` are
+    /// the current state, which holds that pose.
+    pub(super) fn unproven(
+        &self,
+        (from, of): (usize, &str),
+        current: &BTreeSet<&FeatureId>,
+        reads: impl Fn(&FeatureId) -> bool,
+    ) -> Option<LossNote> {
+        let from = self
+            .movers
+            .iter()
+            .filter(|(_, feature)| !reads(feature))
+            .map(|(position, _)| *position)
+            .fold(from, usize::max);
+        let features = self
+            .evaluated
+            .iter()
+            .filter(|(position, feature)| *position >= from && !current.contains(feature))
+            .map(|(_, feature)| feature.as_str())
+            .collect::<BTreeSet<_>>();
+        (!features.is_empty()).then(|| {
+            F3dLossCode::HistoryStatePosesAssumed.note(format!(
+                "scope {}: the states after features {} take the current pose of each occurrence {of}.",
+                self.definition,
+                join(features)
+            ))
         })
-        .collect::<Vec<_>>();
-    let last = movers.iter().map(|entry| entry.position).max()?;
-    let before = emitted
-        .iter()
-        .map(|planned| &entries[planned.entry])
-        .filter(|entry| entry.position < last)
-        .collect::<Vec<_>>();
-    let first = before.iter().map(|entry| entry.position).min()?;
-    let features = before
-        .iter()
-        .map(|entry| entry.feature.as_str())
-        .collect::<BTreeSet<_>>();
-    let after = movers
-        .iter()
-        .filter(|entry| entry.position > first)
-        .map(|entry| entry.feature.as_str())
-        .collect::<BTreeSet<_>>();
-    Some(F3dLossCode::HistoryStatePosesAssumed.note(format!(
-        "scope {definition}: the states after features {} take the current occurrence poses and membership: features {} after them move, create, or re-own occurrences, and the decoder reads no earlier pose or membership.",
-        join(features),
-        join(after)
-    )))
+    }
 }
 
 fn open_after(entries: &[Entry<'_>], last: usize) -> bool {
-    entries[last + 1..].iter().any(|entry| {
-        entry.open.is_some()
-            || !entry.stateless && (entry.kind == Kind::NoState || entry.kind.unplaced())
+    let Some(start) = last.checked_add(1) else {
+        return false;
+    };
+    entries.get(start..).is_some_and(|slice| {
+        slice.iter().any(|entry| {
+            entry.open.is_some()
+                || !entry.stateless && (entry.kind == Kind::NoState || entry.kind.unplaced())
+        })
     })
 }
 
@@ -3138,77 +3323,17 @@ struct EarlierStates<'a> {
     bodies: BTreeSet<&'a str>,
 }
 
-fn earlier_states<'a>(
+fn earlier_states_with<'a>(
     entries: &'a [Entry<'_>],
     others: &[usize],
     start: &Start,
     space: &str,
     emitted: &[Planned],
-    (current, evaluations): (&'a BTreeSet<BodyId>, &'a [Evaluation]),
-) -> Option<EarlierStates<'a>> {
-    let position = entries[start.entry].position;
-    let before = entries[..start.entry].iter().rposition(|entry| {
-        entry.state_of == StateOf::Item && !entry.stateless && entry.position < position
-    })?;
-    let nearest = &entries[before];
-    if others
-        .iter()
-        .any(|other| nearest.position < *other && *other < position)
-        || !emitted.iter().any(|planned| {
-            planned.entry == before && planned.targets[start.history] == Some(start.state)
-        })
-    {
-        return None;
-    }
-    let earlier = entries[..start.entry]
-        .iter()
-        .filter(|entry| entry.position < position)
-        .map(|entry| entry.feature)
-        .collect::<HashSet<_>>();
-    let counted = |body: &&BodyId| {
-        body.as_str().starts_with(space) && !cadmpeg_asm::brep::emit::is_saved_free_edge_body(body)
-    };
-    let mut held = current.iter().filter(counted).collect::<BTreeSet<_>>();
-    let mut states = EarlierStates {
-        features: BTreeSet::new(),
-        bodies: BTreeSet::new(),
-    };
-    let mut stated = false;
-    for evaluation in evaluations {
-        if let Some(content) = &evaluation.content {
-            for removed in &content.delta.removed {
-                if let RecordRef::Body(body) = removed {
-                    held.remove(body);
-                }
-            }
-            let inserted = content.delta.records.bodies.iter().map(|body| &body.id);
-            held.extend(inserted.filter(counted));
-        }
-        let Some(feature) = evaluation.of.state().and_then(Position::feature) else {
-            continue;
-        };
-        if earlier.contains(feature) {
-            stated |= feature == nearest.feature;
-            if !held.is_empty() {
-                states.features.insert(feature.as_str());
-                states.bodies.extend(held.iter().map(|body| body.as_str()));
-            }
-        }
-    }
-    stated.then_some(states)
-}
-
-fn earlier_states_deferred<'a>(
-    entries: &'a [Entry<'_>],
-    others: &[usize],
-    start: &Start,
-    space: &str,
-    emitted: &[Planned],
-    (current, items, arena, global): (
-        &'a BTreeSet<BodyId>,
-        &'a [DeferredItem],
-        &'a WalkArena,
-        &'a Topology,
+    current: &'a BTreeSet<BodyId>,
+    visit: impl FnOnce(
+        &mut dyn FnMut(&'a Evaluated, &BTreeSet<&'a BodyId>),
+        &mut BTreeSet<&'a BodyId>,
+        &dyn Fn(&&BodyId) -> bool,
     ),
 ) -> Option<EarlierStates<'a>> {
     let position = entries[start.entry].position;
@@ -3251,39 +3376,61 @@ fn earlier_states_deferred<'a>(
             }
         }
     };
-    for item in items {
-        match item {
-            DeferredItem::Stepped(step) => {
-                // Apply all removed body refs first, then all inserted bodies,
-                // matching post-merge `earlier_states` verbatim.
-                for &change_ref in &step.delta.changes {
-                    if let Some(delta) = arena.delta_ref(change_ref) {
-                        for removed in &delta.removed {
-                            if let RecordRef::Body(body) = removed {
-                                held.remove(body);
+    visit(&mut observe, &mut held, &counted);
+    stated.then_some(states)
+}
+
+fn earlier_states_deferred<'a>(
+    entries: &'a [Entry<'_>],
+    others: &[usize],
+    start: &Start,
+    space: &str,
+    emitted: &[Planned],
+    (current, items, arena, global): (
+        &'a BTreeSet<BodyId>,
+        &'a [DeferredItem],
+        &'a WalkArena,
+        &'a Topology,
+    ),
+) -> Option<EarlierStates<'a>> {
+    earlier_states_with(
+        entries,
+        others,
+        start,
+        space,
+        emitted,
+        current,
+        |observe, held, counted| {
+            for item in items {
+                match item {
+                    DeferredItem::Stepped(step) => {
+                        for change in &step.delta.changes {
+                            if let Some(delta) = change.delta_ref(arena) {
+                                for body in removed_bodies(&delta.removed) {
+                                    held.remove(body);
+                                }
                             }
                         }
+                        for change in &step.delta.changes {
+                            if let Some(delta) = change.delta_ref(arena) {
+                                let inserted = delta
+                                    .records
+                                    .bodies
+                                    .iter()
+                                    .map(|edit| &edit.resolve(&global.bodies).id);
+                                held.extend(inserted.filter(counted));
+                            }
+                        }
+                        observe(&step.first.of, held);
+                        for header in &step.rest {
+                            observe(&header.of, held);
+                        }
                     }
-                }
-                for &change_ref in &step.delta.changes {
-                    if let Some(delta) = arena.delta_ref(change_ref) {
-                        let inserted = delta
-                            .records
-                            .bodies
-                            .iter()
-                            .map(|edit| &edit.resolve(&global.bodies).id);
-                        held.extend(inserted.filter(counted));
-                    }
-                }
-                observe(&step.first.of, &held);
-                for header in &step.rest {
-                    observe(&header.of, &held);
+                    DeferredItem::Empty(header) => observe(&header.of, held),
                 }
             }
-            DeferredItem::Empty(header) => observe(&header.of, &held),
-        }
-    }
-    stated.then_some(states)
+        },
+    )
 }
 
 fn emitted_planned_deferred(
@@ -3690,12 +3837,34 @@ struct History<'s> {
     states: BTreeMap<i64, String>,
 }
 
+fn touches_histories(entry: &Entry<'_>, affected: &BTreeSet<usize>) -> bool {
+    entry.keeps_states()
+        || entry
+            .kind
+            .parts()
+            .any(|part| affected.contains(&part.history))
+}
+
+fn affected_histories(links: &[BTreeSet<usize>], history: usize) -> BTreeSet<usize> {
+    let mut affected = BTreeSet::from([history]);
+    let mut open = vec![history];
+    while let Some(found) = open.pop() {
+        for &linked in &links[found] {
+            if affected.insert(linked) {
+                open.push(linked);
+            }
+        }
+    }
+    affected
+}
+
 struct Chain<'c, 'e> {
     entries: &'c [Entry<'e>],
     planned: &'c [Planned],
     wants: &'c [Vec<Option<RankedWant>>],
     histories: &'c [History<'c>],
     heads: &'c [Option<i64>],
+    links: &'c [BTreeSet<usize>],
 
     held: &'c [BTreeSet<BodyId>],
     owners: &'c [Option<ProductDefinitionId>],
@@ -3728,6 +3897,7 @@ struct Reader<'r, 'c> {
     fidelity: &'r SourceFidelity,
     scope: &'r Scope,
     tails: &'r Tails<'r>,
+    pose_gap: &'r mut Option<PoseGap>,
     owned: &'r owned::Items<'r>,
     unread: &'r mut BTreeMap<usize, String>,
     pairs: &'r HashMap<String, HistoryPairOwner>,
@@ -3738,6 +3908,8 @@ struct Reader<'r, 'c> {
     digests: DigestCache,
     losses: &'r mut Vec<LossNote>,
     head_consumed: &'r mut BTreeMap<(String, u64), BodyId>,
+    /// The bodies of the kernel that the states omit.
+    head_working: &'r mut BTreeSet<BodyId>,
     /// The features whose state after them the walk infers.
     inferred: &'r mut BTreeSet<FeatureId>,
 }
@@ -3754,11 +3926,11 @@ fn contradicted_owned(
         .collect()
 }
 
-fn unread_owned(
+fn unread_owned_with<'a>(
     entries: &[Entry<'_>],
-    reads: &[Result<Walk, String>],
     heads: &[Option<i64>],
     wants: &[Vec<Option<RankedWant>>],
+    status: impl Fn(usize) -> Option<Result<Option<Option<&'a str>>, &'a str>>,
 ) -> BTreeMap<usize, String> {
     let bound = |owned: bool| {
         entries
@@ -3771,7 +3943,7 @@ fn unread_owned(
     bound(true)
         .difference(&bound(false))
         .filter_map(|&at| {
-            let reason = match &reads[at] {
+            let reason = match status(at)? {
                 Err(_)
                     if last_items(entries, heads)[at].map(|(state, _)| state) == heads[at]
                         && wants
@@ -3780,56 +3952,10 @@ fn unread_owned(
                 {
                     return None;
                 }
-                Err(reason) => reason.clone(),
-                Ok(walk) => {
-                    let stop = walk.steps.stops_at?;
-                    match walk.steps.changes.get(stop) {
-                        Some(Change::Failed(reason)) => reason.clone(),
-                        _ => "a step of its walk is not taken".to_owned(),
-                    }
-                }
-            };
-            Some((at, reason))
-        })
-        .collect()
-}
-
-fn unread_owned_arena(
-    entries: &[Entry<'_>],
-    walk_ids: &[WalkId],
-    arena: &WalkArena,
-    heads: &[Option<i64>],
-    wants: &[Vec<Option<RankedWant>>],
-) -> BTreeMap<usize, String> {
-    let bound = |owned: bool| {
-        entries
-            .iter()
-            .filter(move |entry| matches!(entry.kind, Kind::Owned { .. }) == owned)
-            .flat_map(|entry| entry.kind.parts())
-            .map(|part| part.history)
-            .collect::<BTreeSet<_>>()
-    };
-    bound(true)
-        .difference(&bound(false))
-        .filter_map(|&at| {
-            let outcome = &arena.get(walk_ids[at])?.outcome;
-            let reason = match outcome {
-                Err(_)
-                    if last_items(entries, heads)[at].map(|(state, _)| state) == heads[at]
-                        && wants
-                            .iter()
-                            .all(|wants| wants[at].map(|want| want.state) == heads[at]) =>
-                {
-                    return None;
-                }
-                Err(reason) => reason.clone(),
-                Ok(steps) => {
-                    let stop = steps.stops_at?;
-                    match steps.changes.get(stop) {
-                        Some(StoredChange::Failed(reason)) => reason.clone(),
-                        _ => "a step of its walk is not taken".to_owned(),
-                    }
-                }
+                Err(reason) => reason.to_owned(),
+                Ok(stop) => stop?
+                    .unwrap_or("a step of its walk is not taken")
+                    .to_owned(),
             };
             Some((at, reason))
         })
@@ -3866,18 +3992,385 @@ fn target_meta<'a>(
     }
 }
 
+trait WalkBackend {
+    type Walks;
+
+    fn read_walks(
+        &mut self,
+        reader: &Reader<'_, '_>,
+        inputs: HistoryInputs<'_, '_>,
+        planned_wants: &PlannedWants,
+        current: &ScopeCurrentView<'_>,
+    ) -> Result<Self::Walks, ReadAbort>;
+
+    fn unread_owned(
+        &self,
+        walks: &Self::Walks,
+        entries: &[Entry<'_>],
+        heads: &[Option<i64>],
+        wants: &[Vec<Option<RankedWant>>],
+    ) -> BTreeMap<usize, String>;
+
+    fn walk_read<'w>(
+        &'w self,
+        walks: &'w Self::Walks,
+        index: usize,
+    ) -> Option<&'w stored_states::Read>;
+
+    fn emit(
+        &mut self,
+        reader: &mut Reader<'_, '_>,
+        chain: &Chain<'_, '_>,
+        walks: &mut Self::Walks,
+        configuration: Option<&ConfigurationId>,
+        marks: &mut Marks,
+        carried: &mut Vec<UnknownRecord>,
+    ) -> Result<(Vec<Stop>, Vec<usize>), CodecError>;
+
+    fn after_emit(&mut self, _walks: &Self::Walks, _stopped: bool, _consumed: &[usize]) {}
+
+    fn with_stated_bodies(&self, f: impl FnOnce(&FastSet<&BodyId>));
+
+    fn emitted_planned(&self, planned: &[Planned], entries: &[Entry<'_>]) -> usize;
+
+    fn with_earlier_states(
+        &self,
+        query: &EarlierStatesQuery<'_>,
+        f: impl FnOnce(EarlierStates<'_>),
+    );
+
+    fn finish_current_base(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        ir: &CadIr,
+        scope: &Scope,
+    ) -> Result<(), CodecError>;
+}
+
+struct EagerBackend<'o> {
+    out: &'o mut Vec<Evaluation>,
+}
+
+impl WalkBackend for EagerBackend<'_> {
+    type Walks = Vec<Result<Walk, String>>;
+
+    fn read_walks(
+        &mut self,
+        reader: &Reader<'_, '_>,
+        inputs: HistoryInputs<'_, '_>,
+        planned_wants: &PlannedWants,
+        current: &ScopeCurrentView<'_>,
+    ) -> Result<Self::Walks, ReadAbort> {
+        reader
+            .reads(
+                inputs.histories,
+                inputs.held,
+                inputs.heads,
+                inputs.consumed,
+                planned_wants,
+                current,
+            )
+            .map_err(ReadAbort::Codec)
+    }
+
+    fn unread_owned(
+        &self,
+        walks: &Self::Walks,
+        entries: &[Entry<'_>],
+        heads: &[Option<i64>],
+        wants: &[Vec<Option<RankedWant>>],
+    ) -> BTreeMap<usize, String> {
+        unread_owned_with(entries, heads, wants, |at| {
+            Some(match &walks[at] {
+                Err(reason) => Err(reason.as_str()),
+                Ok(walk) => {
+                    Ok(walk
+                        .steps
+                        .stops_at
+                        .map(|stop| match walk.steps.changes.get(stop) {
+                            Some(Change::Failed(reason)) => Some(reason.as_str()),
+                            _ => None,
+                        }))
+                }
+            })
+        })
+    }
+
+    fn walk_read<'w>(
+        &'w self,
+        walks: &'w Self::Walks,
+        index: usize,
+    ) -> Option<&'w stored_states::Read> {
+        walks.get(index)?.as_ref().ok().map(|walk| &walk.read)
+    }
+
+    fn emit(
+        &mut self,
+        reader: &mut Reader<'_, '_>,
+        chain: &Chain<'_, '_>,
+        walks: &mut Self::Walks,
+        configuration: Option<&ConfigurationId>,
+        marks: &mut Marks,
+        carried: &mut Vec<UnknownRecord>,
+    ) -> Result<(Vec<Stop>, Vec<usize>), CodecError> {
+        let mut backend = EagerEmit::new(walks, chain, self.out);
+        let (stops, _) = reader.emit_with(chain, configuration, marks, carried, &mut backend)?;
+        Ok((stops, Vec::new()))
+    }
+
+    fn with_stated_bodies(&self, f: impl FnOnce(&FastSet<&BodyId>)) {
+        let bodies = stated_bodies(self.out);
+        f(&bodies);
+    }
+
+    fn emitted_planned(&self, planned: &[Planned], entries: &[Entry<'_>]) -> usize {
+        emitted_planned(planned, entries, self.out)
+    }
+
+    fn with_earlier_states(
+        &self,
+        query: &EarlierStatesQuery<'_>,
+        f: impl FnOnce(EarlierStates<'_>),
+    ) {
+        let evaluations = &self.out[..];
+        if let Some(states) = earlier_states_with(
+            query.entries,
+            query.others,
+            query.start,
+            query.space,
+            query.emitted,
+            query.current,
+            |observe, held, counted| {
+                for evaluation in evaluations {
+                    if let Some(content) = &evaluation.content {
+                        for body in content.delta.removed_bodies() {
+                            held.remove(body);
+                        }
+                        let inserted = content.delta.records.bodies.iter().map(|body| &body.id);
+                        held.extend(inserted.filter(counted));
+                    }
+                    observe(&evaluation.of, held);
+                }
+            },
+        ) {
+            f(states);
+        }
+    }
+
+    fn finish_current_base(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        ir: &CadIr,
+        scope: &Scope,
+    ) -> Result<(), CodecError> {
+        let header = current_base_header(ctx, ir, scope, |target| {
+            self.out.iter().any(|evaluation| evaluation.of == *target)
+        })?;
+        if let Some(header) = header {
+            self.out.push(Evaluation {
+                configuration: header.configuration,
+                content: Some(StateContent {
+                    base: header.base,
+                    delta: StateDelta::default(),
+                }),
+                ..Evaluation::new(
+                    header.id,
+                    header.scope,
+                    header.of,
+                    EvaluationStatus::Current,
+                )
+            });
+        }
+        Ok(())
+    }
+}
+
+struct DeferredBackend<'o, 'c> {
+    arena: &'o mut WalkArena,
+    memo: &'o mut HistoryWalkMemo,
+    config: &'o mut ReadsConfig<'c>,
+    items: &'o mut Vec<DeferredItem>,
+    stated_bodies: &'o mut FastSet<BodyId>,
+}
+
+impl WalkBackend for DeferredBackend<'_, '_> {
+    type Walks = Vec<WalkId>;
+
+    fn read_walks(
+        &mut self,
+        reader: &Reader<'_, '_>,
+        inputs: HistoryInputs<'_, '_>,
+        planned_wants: &PlannedWants,
+        current: &ScopeCurrentView<'_>,
+    ) -> Result<Self::Walks, ReadAbort> {
+        reader.reads_into_arena(
+            inputs,
+            planned_wants,
+            current,
+            (self.arena, self.memo),
+            self.config,
+        )
+    }
+
+    fn unread_owned(
+        &self,
+        walks: &Self::Walks,
+        entries: &[Entry<'_>],
+        heads: &[Option<i64>],
+        wants: &[Vec<Option<RankedWant>>],
+    ) -> BTreeMap<usize, String> {
+        unread_owned_with(entries, heads, wants, |at| {
+            Some(match &self.arena.get(walks[at])?.outcome {
+                Err(reason) => Err(reason.as_str()),
+                Ok(steps) => Ok(steps.stops_at.map(|stop| match steps.changes.get(stop) {
+                    Some(StoredChange::Failed(reason)) => Some(reason.as_str()),
+                    _ => None,
+                })),
+            })
+        })
+    }
+
+    fn walk_read<'w>(
+        &'w self,
+        walks: &'w Self::Walks,
+        index: usize,
+    ) -> Option<&'w stored_states::Read> {
+        match self.arena.get(*walks.get(index)?)?.outcome.as_ref() {
+            Ok(steps) => Some(&steps.read),
+            Err(_) => None,
+        }
+    }
+
+    fn emit(
+        &mut self,
+        reader: &mut Reader<'_, '_>,
+        chain: &Chain<'_, '_>,
+        walks: &mut Self::Walks,
+        configuration: Option<&ConfigurationId>,
+        marks: &mut Marks,
+        carried: &mut Vec<UnknownRecord>,
+    ) -> Result<(Vec<Stop>, Vec<usize>), CodecError> {
+        let mut emit = DeferredEmit::new(walks, self.arena, chain, self.items, self.stated_bodies);
+        reader.emit_with(chain, configuration, marks, carried, &mut emit)
+    }
+
+    fn after_emit(&mut self, walks: &Self::Walks, stopped_emit: bool, consumed_changes: &[usize]) {
+        for (at, &walk_id) in walks.iter().enumerate() {
+            self.arena.trim_past_stops_at(walk_id);
+            let used_here = consumed_changes[at];
+            let protected_need = if self.config.pass1_spilled {
+                0
+            } else {
+                self.config
+                    .protected_max_changes
+                    .and_then(|map| map.get(&walk_id).copied())
+                    .unwrap_or(0)
+            };
+            let min_keep = used_here.max(protected_need);
+            if stopped_emit
+                && self.arena.get(walk_id).is_some_and(|walk| {
+                    walk.outcome
+                        .as_ref()
+                        .is_ok_and(|steps| steps.changes.len() > min_keep)
+                })
+            {
+                self.memo.remove_walk(walk_id, self.arena);
+                self.arena.trim_suffix(walk_id, min_keep);
+            }
+        }
+        #[cfg(test)]
+        STATED_BODIES_BUILDS.with(|c| c.set(c.get() + 1));
+    }
+
+    fn with_stated_bodies(&self, f: impl FnOnce(&FastSet<&BodyId>)) {
+        let refs: FastSet<&BodyId> = self.stated_bodies.iter().collect();
+        f(&refs);
+    }
+
+    fn emitted_planned(&self, planned: &[Planned], entries: &[Entry<'_>]) -> usize {
+        emitted_planned_deferred(planned, entries, self.items)
+    }
+
+    fn with_earlier_states(
+        &self,
+        query: &EarlierStatesQuery<'_>,
+        f: impl FnOnce(EarlierStates<'_>),
+    ) {
+        if let Some(states) = earlier_states_deferred(
+            query.entries,
+            query.others,
+            query.start,
+            query.space,
+            query.emitted,
+            (query.current, &self.items[..], self.arena, query.global),
+        ) {
+            f(states);
+        }
+    }
+
+    fn finish_current_base(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        ir: &CadIr,
+        scope: &Scope,
+    ) -> Result<(), CodecError> {
+        let header = current_base_header(ctx, ir, scope, |target| {
+            self.items.iter().any(|item| match item {
+                DeferredItem::Stepped(step) => {
+                    step.first.of == *target || step.rest.iter().any(|h| h.of == *target)
+                }
+                DeferredItem::Empty(header) => header.of == *target,
+            })
+        })?;
+        if let Some(header) = header {
+            self.items.push(DeferredItem::Empty(header));
+        }
+        Ok(())
+    }
+}
+
+struct HeadBodiesContext<'a> {
+    prefix: &'a str,
+    held: &'a [BTreeSet<BodyId>],
+    consumed: &'a [Consumed],
+    owners: &'a [Option<ProductDefinitionId>],
+    heads: &'a [Option<i64>],
+    wants: &'a [Vec<Option<RankedWant>>],
+}
+
+impl HeadBodiesContext<'_> {
+    fn with<R>(
+        &self,
+        index: usize,
+        f: impl FnOnce(Option<RankedWant>, &stored_states::HeadBodies<'_>, bool, bool) -> R,
+    ) -> R {
+        let keys = self.consumed[index].keys();
+        let unconsumed = self.consumed[index].unconsumed();
+        let bodies = stored_states::HeadBodies {
+            prefix: self.prefix,
+            current: &self.held[index],
+            keys: &keys,
+            unnamed: self.owners[index].is_some(),
+            unconsumed: &unconsumed,
+            ordinal_keys: self.consumed[index].ordinal_keys,
+            null_keys: self.consumed[index].null_keys,
+        };
+        let projected = bodies.projected();
+        let head = self.heads[index].map(RankedWant::empty);
+        let early_skip = !projected
+            && !self.consumed[index].unlisted_scope
+            && self.wants.iter().all(|wants| wants[index] == head);
+        f(head, &bodies, projected, early_skip)
+    }
+}
+
 impl<'r> Reader<'r, '_> {
-    fn read_deferred(
+    fn read_with<B: WalkBackend>(
         &mut self,
         source: HistorySource<'_>,
         scope_index: &mut Option<Arc<ScopeCurrentIndex>>,
-        (arena, memo): (&mut WalkArena, &mut HistoryWalkMemo),
-        config: &mut ReadsConfig<'_>,
-        (items_out, stated_bodies_out, carried): (
-            &mut Vec<DeferredItem>,
-            &mut FastSet<BodyId>,
-            &mut Vec<UnknownRecord>,
-        ),
+        backend: &mut B,
+        carried: &mut Vec<UnknownRecord>,
     ) -> Result<Result<(), String>, ReadAbort> {
         let scope = self.scope;
         let ir = self.ir;
@@ -4033,7 +4526,8 @@ impl<'r> Reader<'r, '_> {
         self.losses
             .extend(inherited_bodies(&scope.definition, &inherited));
         let planned_wants = wants(&entries, &planned, &consumed)?;
-        let walk_ids = self.reads_into_arena(
+        let mut walks = backend.read_walks(
+            self,
             HistoryInputs {
                 histories: &histories,
                 held: &held,
@@ -4042,386 +4536,16 @@ impl<'r> Reader<'r, '_> {
             },
             &planned_wants,
             &current,
-            (arena, memo),
-            config,
-        )?;
-        self.unread.extend(unread_owned_arena(
-            &entries,
-            &walk_ids,
-            arena,
-            &heads,
-            &planned_wants.rows,
-        ));
-        let mut seen_head_keys = BTreeSet::new();
-        for (history, &walk_id) in histories.iter().zip(&walk_ids) {
-            let Some(Ok(steps)) = arena.get(walk_id).map(|w| &w.outcome) else {
-                continue;
-            };
-            for (&key, body) in &steps.read.head_consumed {
-                let entry_key = (history.name.to_owned(), key);
-                if seen_head_keys.insert(entry_key.clone()) {
-                    self.head_consumed.insert(entry_key, body.clone());
-                } else {
-                    self.head_consumed.remove(&entry_key);
-                }
-            }
-        }
-        let tails = tails_assumed(
-            &scope.definition,
-            &entries,
-            &histories,
-            |index| {
-                arena
-                    .get(walk_ids[index])
-                    .is_some_and(|w| w.outcome.is_ok())
-            },
-            |index, state| {
-                histories[index]
-                    .blob
-                    .with_blob(|blob| stored_states::same_geometry_since(self.ctx, blob, state))
-            },
-        )?;
-        self.losses.extend(tails);
-        for (((history, consumed), &walk_id), owner) in
-            histories.iter().zip(&consumed).zip(&walk_ids).zip(&owners)
-        {
-            if let Some(Ok(steps)) = arena.get(walk_id).map(|w| &w.outcome) {
-                self.losses.extend(omitted(
-                    &scope.definition,
-                    history.blob.stream,
-                    consumed,
-                    &steps.read,
-                    owner.as_ref(),
-                ));
-            }
-        }
-        let chain = Chain {
-            entries: &entries,
-            planned: &planned,
-            wants: &planned_wants.rows,
-            histories: &histories,
-            heads: &heads,
-            held: &held,
-            owners: &owners,
-            consumed: &consumed,
-            current: &current,
-        };
-        let creating = entries
-            .iter()
-            .filter(|entry| self.owned.creates(entry.stream, entry.record))
-            .map(|entry| entry.position)
-            .collect::<BTreeSet<_>>();
-        let mut marks = Marks::new();
-        let (stop, consumed_changes) = self.plan_emit(
-            &chain,
-            (&walk_ids, arena),
-            configuration,
-            &mut marks,
-            (items_out, stated_bodies_out, carried),
-        )?;
-        let stopped_emit = stop.is_some();
-        if let Some(stop) = stop {
-            self.losses.extend(stopped(&scope.definition, &stop));
-        }
-        // Trim unused change suffixes past `stops_at` and scope-level `BaseChain` stops!
-        for (at, &walk_id) in walk_ids.iter().enumerate() {
-            arena.trim_past_stops_at(walk_id);
-            let used_here = consumed_changes[at];
-            let protected_need = if config.pass1_spilled {
-                0
-            } else {
-                config
-                    .protected_max_changes
-                    .and_then(|map| map.get(&walk_id).copied())
-                    .unwrap_or(0)
-            };
-            let min_keep = used_here.max(protected_need);
-            if stopped_emit
-                && arena.get(walk_id).is_some_and(|walk| {
-                    walk.outcome
-                        .as_ref()
-                        .is_ok_and(|steps| steps.changes.len() > min_keep)
-                })
-            {
-                memo.remove_walk(walk_id, arena);
-                arena.trim_suffix(walk_id, min_keep);
-            }
-        }
-        #[cfg(test)]
-        STATED_BODIES_BUILDS.with(|c| c.set(c.get() + 1));
-        let stated_body_refs: FastSet<&BodyId> = stated_bodies_out.iter().collect();
-        for (((history, consumed), &walk_id), owner) in
-            histories.iter().zip(&consumed).zip(&walk_ids).zip(&owners)
-        {
-            if let Some(Ok(steps)) = arena.get(walk_id).map(|w| &w.outcome) {
-                self.losses.extend(unheld(
-                    &scope.definition,
-                    history.blob.stream,
-                    consumed,
-                    &steps.read,
-                    owner.as_ref(),
-                    &stated_body_refs,
-                ));
-                self.losses.extend(ended_unheld(
-                    &scope.definition,
-                    history.blob.stream,
-                    consumed,
-                    &creating,
-                    &steps.read,
-                    &stated_body_refs,
-                ));
-                self.losses.extend(unresolved_consumers(
-                    &scope.definition,
-                    history.blob.stream,
-                    consumed,
-                    &steps.read,
-                    &stated_body_refs,
-                ));
-            }
-        }
-        self.losses
-            .extend(marked(&scope.definition, &histories, &marks));
-        let emitted = emitted_planned_deferred(&planned, &entries, items_out);
-        for (&index, reason) in &contradicted {
-            if planned[..emitted]
-                .iter()
-                .all(|item| item.targets[index].is_some())
-            {
-                continue;
-            }
-            let mut bodies = held[index].clone();
-            if let Some(Ok(steps)) = arena.get(walk_ids[index]).map(|w| &w.outcome) {
-                bodies.extend(steps.read.head_consumed.values().cloned());
-                bodies.extend(steps.read.head_unnamed.iter().cloned());
-                bodies.extend(steps.read.head_key_lost.iter().cloned());
-            }
-            self.losses.push(omitted_stop(
-                &scope.definition,
-                histories[index].blob.stream,
-                &bodies,
-                reason,
-            ));
-        }
-        self.losses.extend(poses_assumed(
-            &scope.definition,
-            &entries,
-            &planned[..emitted],
-        ));
-        self.losses.extend(holding(
-            &scope.definition,
-            &entries,
-            &planned[..emitted],
-            &unchanged::Proof::new(
-                &entries,
-                &histories,
-                &inferred,
-                (self.tails, &self.evidence),
-            ),
-        ));
-        self.losses.extend(removals_unread(
-            &scope.definition,
-            &entries,
-            &planned[..emitted],
-        ));
-        for (index, start) in starts.iter().enumerate().rev() {
-            let Some(states) = earlier_states_deferred(
-                &entries,
-                &others,
-                start,
-                &histories[start.history].space,
-                &planned[..emitted],
-                (&scope.bodies, &items_out[..], arena, &ir.geometry),
-            ) else {
-                continue;
-            };
-            let named = |feature: &&FeatureId| states.features.contains(feature.as_str());
-            self.inferred
-                .extend(scope.items.keys().filter(named).cloned());
-            match held_start(&scope.definition, &entries, &histories, start, states) {
-                Some(loss) => self.losses[first_start + index] = loss,
-                None => {
-                    self.losses.remove(first_start + index);
-                }
-            }
-        }
-        Ok(Ok(()))
-    }
-
-    fn read(
-        &mut self,
-        source: HistorySource<'_>,
-        scope_index: &mut Option<Arc<ScopeCurrentIndex>>,
-        out: &mut Vec<Evaluation>,
-        carried: &mut Vec<UnknownRecord>,
-    ) -> Result<Result<(), String>, CodecError> {
-        let scope = self.scope;
-        let ir = self.ir;
-        let configuration = match configuration(ir, &scope.definition) {
-            Ok(configuration) => configuration,
-            Err(reason) => return Ok(Err(reason.to_owned())),
-        };
-        let (end, built) = match &scope.at {
-            Position::Start(_) => return Ok(Ok(())),
-            Position::After(member) => {
-                match scope.members.iter().position(|found| found == member) {
-                    Some(at) => (at, &scope.members[..=at]),
-                    None => {
-                        return Ok(Err(
-                            "the position of its current state is not read".to_owned()
-                        ))
-                    }
-                }
-            }
-        };
-        let mut histories = match histories(source)? {
-            Ok(histories) => histories,
-            Err(reason) => return Ok(Err(reason)),
-        };
-        let prefix = history_prefix(scope.definition.as_str());
-        for history in &mut histories {
-            for id in history.states.values_mut() {
-                if let Some(local) = id.strip_prefix("f3d:") {
-                    *id = format!("f3d:{prefix}{local}");
-                }
-            }
-            history.space = format!(
-                "f3d:{prefix}{}",
-                history.space.strip_prefix("f3d:").unwrap_or(&history.space)
-            );
-        }
-        let current_index = match scope_index {
-            Some(existing) => Arc::clone(existing),
-            None => {
-                let built = Arc::new(ScopeCurrentIndex::build(ir, scope)?);
-                *scope_index = Some(Arc::clone(&built));
-                built
-            }
-        };
-        let current = current_index.view(ir);
-        let spaces = histories
-            .iter()
-            .map(|history| history.space.as_str())
-            .collect::<Vec<_>>();
-        let (held, inherited) = held(&scope.bodies, &spaces);
-        let mut entries = Vec::new();
-        let mut others = Vec::new();
-        let items = scope
-            .items
-            .values()
-            .map(|(stream, record)| (stream.as_str(), *record))
-            .collect::<FastSet<_>>();
-        let linking = linking_items(self.tails, &items);
-        let mut placed_by = FastSet::default();
-        for (position, member) in built.iter().enumerate() {
-            match self.entry(member, position, &histories, configuration)? {
-                Some(mut entry) => {
-                    entry.creates = creates(self.ir, entry.feature, configuration, &mut placed_by);
-                    let linked = linked(self.tails, &entry, &items, &linking, &histories);
-                    let left = left_open(self.owned, self.tails, &entry, &items, &linked);
-                    entry.open = entry.open.or(left);
-                    entries.extend(parts(entry, linked.unwrap_or_default()));
-                }
-                None if self.stateless(member, configuration) => {}
-                None => others.push(position),
-            }
-        }
-        let heads = histories
-            .iter()
-            .map(|history| history.states.keys().next_back().copied())
-            .collect::<Vec<_>>();
-        let names = histories
-            .iter()
-            .map(|history| history.blob.stream)
-            .collect::<Vec<_>>();
-        contest(&mut entries, &histories);
-        let inferred = resolve(&mut entries, &heads, &histories);
-        mark_current(&mut entries, &heads, &others, end);
-        let owners = history_owners(&held, current.owners());
-        let part_items = part_items(self.tails, &items, &linking, &histories);
-        let mut consumed = self.consumed(&histories, &owners, &part_items, current.owners());
-        mark_removals(
-            &mut entries,
-            &heads,
-            &others,
-            &consumed,
-            |feature| selected_bodies(ir, feature, configuration),
-            |index, state| {
-                histories[index]
-                    .blob
-                    .with_blob(|blob| stored_states::same_records_since(self.ctx, blob, state))
-            },
-        )?;
-        let blobs = histories
-            .iter()
-            .map(|history| history.name)
-            .collect::<Vec<_>>();
-        let null_keys = design_null_keys(ir, self.bindings, &prefix, &blobs, &entries);
-        for (consumed, null_keys) in consumed.iter_mut().zip(null_keys) {
-            consumed.null_keys = null_keys;
-        }
-        let links = history_links(self.bindings, &prefix, &blobs, &entries, &part_items);
-        let (
-            Plan {
-                planned,
-                gaps,
-                stop,
-            },
-            contradicted,
-        ) = plan_histories(&entries, &heads, &names, &links);
-        let left_out = contradicted_owned(&entries, &contradicted);
-        let read_again = left_out
-            .keys()
-            .any(|history| !self.owned.unread.contains_key(history));
-        self.unread.extend(left_out);
-        if read_again {
-            return Ok(Ok(()));
-        }
-        self.losses
-            .extend(unstated(&scope.definition, &entries, &planned));
-        self.losses
-            .extend(unresolved(&scope.definition, &entries, &histories));
-        self.losses
-            .extend(unplaced_links(&scope.definition, &entries));
-        self.losses.extend(
-            gaps.iter()
-                .filter_map(|gap| bridged(&scope.definition, gap))
-                .chain(
-                    stop.iter()
-                        .filter_map(|stop| stopped(&scope.definition, stop)),
-                ),
-        );
-        self.inferred
-            .extend(inferred_features(&entries, &gaps, &inferred));
-        let starts = body_starts(&entries, &histories, self.body_states);
-        let first_start = self.losses.len();
-        self.losses.extend(unstated_starts(
-            &scope.definition,
-            &entries,
-            &histories,
-            &starts,
-        ));
-        if planned.is_empty() {
-            return Ok(Ok(()));
-        }
-        self.losses
-            .extend(placed(&scope.definition, &entries, &histories, &inferred));
-        self.losses
-            .extend(inherited_bodies(&scope.definition, &inherited));
-        let planned_wants = wants(&entries, &planned, &consumed)?;
-        let mut reads = self.reads(
-            &histories,
-            &held,
-            &heads,
-            &consumed,
-            &planned_wants,
-            &current,
         )?;
         self.unread
-            .extend(unread_owned(&entries, &reads, &heads, &planned_wants.rows));
+            .extend(backend.unread_owned(&walks, &entries, &heads, &planned_wants.rows));
         let mut seen_head_keys = BTreeSet::new();
-        for (history, read) in histories.iter().zip(&reads) {
-            let Ok(walk) = read else { continue };
-            for (&key, body) in &walk.read.head_consumed {
+        for (index, history) in histories.iter().enumerate() {
+            let Some(read) = backend.walk_read(&walks, index) else {
+                continue;
+            };
+            self.head_working.extend(read.head_working.iter().cloned());
+            for (&key, body) in &read.head_consumed {
                 let entry_key = (history.name.to_owned(), key);
                 if seen_head_keys.insert(entry_key.clone()) {
                     self.head_consumed.insert(entry_key, body.clone());
@@ -4434,7 +4558,7 @@ impl<'r> Reader<'r, '_> {
             &scope.definition,
             &entries,
             &histories,
-            |index| reads[index].is_ok(),
+            |index| backend.walk_read(&walks, index).is_some(),
             |index, state| {
                 histories[index]
                     .blob
@@ -4442,15 +4566,15 @@ impl<'r> Reader<'r, '_> {
             },
         )?;
         self.losses.extend(tails);
-        for (((history, consumed), read), owner) in
-            histories.iter().zip(&consumed).zip(&reads).zip(&owners)
+        for (index, ((history, consumed), owner)) in
+            histories.iter().zip(&consumed).zip(&owners).enumerate()
         {
-            if let Ok(walk) = read {
+            if let Some(read) = backend.walk_read(&walks, index) {
                 self.losses.extend(omitted(
                     &scope.definition,
                     history.blob.stream,
                     consumed,
-                    &walk.read,
+                    read,
                     owner.as_ref(),
                 ));
             }
@@ -4461,6 +4585,7 @@ impl<'r> Reader<'r, '_> {
             wants: &planned_wants.rows,
             histories: &histories,
             heads: &heads,
+            links: &links,
             held: &held,
             owners: &owners,
             consumed: &consumed,
@@ -4472,43 +4597,47 @@ impl<'r> Reader<'r, '_> {
             .map(|entry| entry.position)
             .collect::<BTreeSet<_>>();
         let mut marks = Marks::new();
-        let stop = self.emit(&chain, &mut reads, configuration, &mut marks, out, carried)?;
-        if let Some(stop) = stop {
-            self.losses.extend(stopped(&scope.definition, &stop));
+        let (stops, consumed_changes) =
+            backend.emit(self, &chain, &mut walks, configuration, &mut marks, carried)?;
+        let stopped_emit = !stops.is_empty();
+        for stop in &stops {
+            self.losses.extend(stopped(&scope.definition, stop));
         }
-        let stated_body_ids = stated_bodies(out);
-        for (((history, consumed), read), owner) in
-            histories.iter().zip(&consumed).zip(&reads).zip(&owners)
-        {
-            if let Ok(walk) = read {
-                self.losses.extend(unheld(
-                    &scope.definition,
-                    history.blob.stream,
-                    consumed,
-                    &walk.read,
-                    owner.as_ref(),
-                    &stated_body_ids,
-                ));
-                self.losses.extend(ended_unheld(
-                    &scope.definition,
-                    history.blob.stream,
-                    consumed,
-                    &creating,
-                    &walk.read,
-                    &stated_body_ids,
-                ));
-                self.losses.extend(unresolved_consumers(
-                    &scope.definition,
-                    history.blob.stream,
-                    consumed,
-                    &walk.read,
-                    &stated_body_ids,
-                ));
+        backend.after_emit(&walks, stopped_emit, &consumed_changes);
+        backend.with_stated_bodies(|stated_body_refs| {
+            for (index, ((history, consumed), owner)) in
+                histories.iter().zip(&consumed).zip(&owners).enumerate()
+            {
+                if let Some(read) = backend.walk_read(&walks, index) {
+                    self.losses.extend(unheld(
+                        &scope.definition,
+                        history.blob.stream,
+                        consumed,
+                        read,
+                        owner.as_ref(),
+                        stated_body_refs,
+                    ));
+                    self.losses.extend(ended_unheld(
+                        &scope.definition,
+                        history.blob.stream,
+                        consumed,
+                        &creating,
+                        read,
+                        stated_body_refs,
+                    ));
+                    self.losses.extend(unresolved_consumers(
+                        &scope.definition,
+                        history.blob.stream,
+                        consumed,
+                        read,
+                        stated_body_refs,
+                    ));
+                }
             }
-        }
+        });
         self.losses
             .extend(marked(&scope.definition, &histories, &marks));
-        let emitted = emitted_planned(&planned, &entries, out);
+        let emitted = backend.emitted_planned(&planned, &entries);
         for (&index, reason) in &contradicted {
             if planned[..emitted]
                 .iter()
@@ -4517,10 +4646,10 @@ impl<'r> Reader<'r, '_> {
                 continue;
             }
             let mut bodies = held[index].clone();
-            if let Ok(walk) = &reads[index] {
-                bodies.extend(walk.read.head_consumed.values().cloned());
-                bodies.extend(walk.read.head_unnamed.iter().cloned());
-                bodies.extend(walk.read.head_key_lost.iter().cloned());
+            if let Some(read) = backend.walk_read(&walks, index) {
+                bodies.extend(read.head_consumed.values().cloned());
+                bodies.extend(read.head_unnamed.iter().cloned());
+                bodies.extend(read.head_key_lost.iter().cloned());
             }
             self.losses.push(omitted_stop(
                 &scope.definition,
@@ -4529,11 +4658,9 @@ impl<'r> Reader<'r, '_> {
                 reason,
             ));
         }
-        self.losses.extend(poses_assumed(
-            &scope.definition,
-            &entries,
-            &planned[..emitted],
-        ));
+        let pose_gap = PoseGap::new(&scope.definition, &entries, &planned[..emitted]);
+        self.losses.extend(pose_gap.loss(|_| false));
+        *self.pose_gap = Some(pose_gap);
         self.losses.extend(holding(
             &scope.definition,
             &entries,
@@ -4551,23 +4678,38 @@ impl<'r> Reader<'r, '_> {
             &planned[..emitted],
         ));
         for (index, start) in starts.iter().enumerate().rev() {
-            let Some(states) = earlier_states(
-                &entries,
-                &others,
-                start,
-                &histories[start.history].space,
-                &planned[..emitted],
-                (&scope.bodies, &out[..]),
-            ) else {
-                continue;
-            };
-            let named = |feature: &&FeatureId| states.features.contains(feature.as_str());
-            self.inferred
-                .extend(scope.items.keys().filter(named).cloned());
-            match held_start(&scope.definition, &entries, &histories, start, states) {
-                Some(loss) => self.losses[first_start + index] = loss,
-                None => {
-                    self.losses.remove(first_start + index);
+            let mut replaced = None;
+            backend.with_earlier_states(
+                &EarlierStatesQuery {
+                    entries: &entries,
+                    others: &others,
+                    start,
+                    space: &histories[start.history].space,
+                    emitted: &planned[..emitted],
+                    current: &scope.bodies,
+                    global: &ir.geometry,
+                },
+                |states| {
+                    let named = |feature: &&FeatureId| states.features.contains(feature.as_str());
+                    self.inferred
+                        .extend(scope.items.keys().filter(named).cloned());
+                    replaced = Some(held_start(
+                        &scope.definition,
+                        &entries,
+                        &histories,
+                        start,
+                        states,
+                    ));
+                },
+            );
+            if let Some(outcome) = replaced {
+                if let Some(slot) = first_start.checked_add(index) {
+                    match outcome {
+                        Some(loss) => self.losses[slot] = loss,
+                        None => {
+                            self.losses.remove(slot);
+                        }
+                    }
                 }
             }
         }
@@ -4582,6 +4724,23 @@ impl<'r> Reader<'r, '_> {
                 .unwrap_or(false),
             Member::Container(_) => false,
         }
+    }
+
+    /// Whether `feature` makes T-spline bodies. The tail of a computed one can
+    /// equal that of an item that was never computed.
+    fn is_form(&self, feature: &FeatureId, configuration: Option<&ConfigurationId>) -> bool {
+        self.ir
+            .feature_definition_in(feature, configuration)
+            .is_ok_and(|definition| {
+                matches!(
+                    definition.operation,
+                    FeatureOperation::Form(_)
+                        | FeatureOperation::Unresolved {
+                            family: OperationFamily::Form,
+                            ..
+                        }
+                )
+            })
     }
 
     fn entry(
@@ -4600,7 +4759,16 @@ impl<'r> Reader<'r, '_> {
         let (stateless, role) = eligibility(self.ir, feature, configuration)?;
         let tail = self.tails.get(&(stream.as_str(), *record)).copied();
         let context = role == Role::Context;
-        let role = role.settled(tail.map(|tail| tail.state.is_some()));
+        let role = match role.settled(tail.map(|tail| tail.state.is_some())) {
+            Role::Geometry
+                if !histories.is_empty()
+                    && tail.is_some_and(|tail| tail.uncomputed())
+                    && !self.is_form(feature, configuration) =>
+            {
+                Role::Uncomputed
+            }
+            role => role,
+        };
         let stateless = stateless || role == Role::Inert;
         let deleted_in = tail
             .filter(|tail| role == Role::Delete && tail.state.is_none())
@@ -4849,6 +5017,8 @@ impl<'r> Reader<'r, '_> {
         const WINDOW: u64 = 64 << 20;
         const NORMAL_WINDOW: u64 = 16 << 20;
         const HEAVY_BYTES: usize = 4 << 20;
+        const SPECULATIVE_LEDGER_BYTES: u64 = 256 << 20;
+        const PASS1_TIER2_TRIM_BYTES: u64 = 192 << 20;
         const SPECULATIVE_TRACE_PAD_BYTES: u64 = 512;
         struct WalkAttempt {
             walk: Result<StoredWalkSteps, String>,
@@ -4897,54 +5067,48 @@ impl<'r> Reader<'r, '_> {
         let digests = &self.digests;
         let prefix = history_prefix(self.scope.definition.as_str());
 
+        let head_bodies = HeadBodiesContext {
+            prefix: &prefix,
+            held,
+            consumed,
+            owners: &owners,
+            heads,
+            wants,
+        };
+
         let build_key = |index: usize, reach: Reach| -> (HistoryWalkKey, Vec<usize>, bool) {
-            let head = heads[index].map(RankedWant::empty);
-            let keys = consumed[index].keys();
-            let unconsumed = consumed[index].unconsumed();
-            let bodies = stored_states::HeadBodies {
-                prefix: &prefix,
-                current: &held[index],
-                keys: &keys,
-                unnamed: owners[index].is_some(),
-                unconsumed: &unconsumed,
-                ordinal_keys: consumed[index].ordinal_keys,
-                null_keys: consumed[index].null_keys,
-            };
-            let projected = bodies.projected();
-            let early_skip = !projected
-                && !consumed[index].unlisted_scope
-                && wants.iter().all(|wants| wants[index] == head);
-            let (effective_targets, items) = if early_skip {
-                (Vec::new(), Vec::new())
-            } else {
-                reach.targets(head, wants, index, projected)
-            };
-            let mut physical_wanted: Vec<RankedWant> = wants
-                .iter()
-                .filter_map(|wants| wants[index])
-                .filter(|want| projected || Some(*want) != head)
-                .collect();
-            physical_wanted.sort_unstable();
-            physical_wanted.dedup();
-            let key = HistoryWalkKey {
-                history_index: index,
-                physical_wanted,
-                effective_targets,
-                early_skip,
-                head_bodies: HeadBodiesKey::from_head_bodies(&bodies),
-                unlisted_scope: consumed[index].unlisted_scope,
-            };
-            (key, items, projected)
+            head_bodies.with(index, |head, bodies, projected, early_skip| {
+                let (effective_targets, items) = if early_skip {
+                    (Vec::new(), Vec::new())
+                } else {
+                    reach.targets(head, wants, index, projected)
+                };
+                let mut physical_wanted: Vec<RankedWant> = wants
+                    .iter()
+                    .filter_map(|wants| wants[index])
+                    .filter(|want| projected || Some(*want) != head)
+                    .collect();
+                physical_wanted.sort_unstable();
+                physical_wanted.dedup();
+                let key = HistoryWalkKey {
+                    history_index: index,
+                    physical_wanted,
+                    effective_targets,
+                    early_skip,
+                    head_bodies: HeadBodiesKey::from_head_bodies(bodies),
+                    unlisted_scope: consumed[index].unlisted_scope,
+                };
+                (key, items, projected)
+            })
         };
 
         let recompute_stop = |outcome: &Result<StoredWalkSteps, String>,
                               live_items: &[usize],
-                              index: usize|
+                              _index: usize|
          -> Option<usize> {
-            let head = heads[index].map(RankedWant::empty);
             match outcome {
-                Ok(steps) => steps.stops_at.map(|change| live_items[change]),
-                Err(_) => wants.iter().position(|wants| wants[index] != head),
+                Ok(steps) if steps.stops_chain => steps.stops_at.map(|change| live_items[change]),
+                _ => None,
             }
         };
 
@@ -4957,97 +5121,101 @@ impl<'r> Reader<'r, '_> {
                     inner_workers: usize|
          -> Result<WalkAttempt, CodecError> {
             let history = &histories[index];
-            let head = heads[index].map(RankedWant::empty);
-            let keys = consumed[index].keys();
-            let unconsumed = consumed[index].unconsumed();
-            let bodies = stored_states::HeadBodies {
-                prefix: &prefix,
-                current: &held[index],
-                keys: &keys,
-                unnamed: owners[index].is_some(),
-                unconsumed: &unconsumed,
-                ordinal_keys: consumed[index].ordinal_keys,
-                null_keys: consumed[index].null_keys,
-            };
-            let projected = bodies.projected();
-            if !projected
-                && !consumed[index].unlisted_scope
-                && wants.iter().all(|wants| wants[index] == head)
-            {
-                return Ok(WalkAttempt {
-                    walk: Err("its states are not read".to_owned()),
-                    items: Vec::new(),
-                    stop: usize::MAX,
-                    cancelled: false,
+            head_bodies.with(index, |head, bodies, projected, early_skip| {
+                if early_skip {
+                    return Ok(WalkAttempt {
+                        walk: Err("its states are not read".to_owned()),
+                        items: Vec::new(),
+                        stop: usize::MAX,
+                        cancelled: false,
+                    });
+                }
+                let (ranked_targets, items) = reach.targets(head, wants, index, projected);
+                let (wanted, targets) = timelines[index].materialize_handoff(
+                    wants
+                        .iter()
+                        .filter_map(|wants| wants[index])
+                        .filter(|want| projected || Some(*want) != head),
+                    &ranked_targets,
+                );
+                let mut stepper = Stepper::new(targets, projected, records, &names, &history.space);
+                if let Some(shared) = shared {
+                    stepper.set_reach(shared, &items);
+                }
+                stepper.set_revision_budget(revision_work.clone());
+                stepper.set_stop(Box::new(CarryStop {
+                    ctx,
+                    ir,
+                    fidelity,
+                    shared_ids,
+                    carried: FastMap::default(),
+                    digests: digests.clone(),
+                }));
+                let read = history.blob.with_blob(|blob| {
+                    reader.read_with_workers(
+                        ctx,
+                        blob,
+                        bodies,
+                        &wanted,
+                        &mut stepper,
+                        inner_workers,
+                    )
+                })?;
+                let cancelled = stepper.cancelled.get();
+                let walk = read.and_then(|read| {
+                    if Some(read.head) != heads[index] {
+                        return Err(format!(
+                            "its walk starts at state {}, which is not its latest state",
+                            stored_states::stored_id(read.head)
+                        ));
+                    }
+                    if stepper.head_differs() {
+                        return Err(
+                            "the records of its head differ from the current geometry".to_owned()
+                        );
+                    }
+                    Ok(StoredWalkSteps::from_compact_walk(
+                        read,
+                        stepper.finish_compact(),
+                    ))
                 });
-            }
-            let (ranked_targets, items) = reach.targets(head, wants, index, projected);
-            let (wanted, targets) = timelines[index].materialize_handoff(
-                wants
-                    .iter()
-                    .filter_map(|wants| wants[index])
-                    .filter(|want| projected || Some(*want) != head),
-                &ranked_targets,
-            );
-            let mut stepper = Stepper::new(targets, projected, records, &names, &history.space);
-            if let Some(shared) = shared {
-                stepper.set_reach(shared, &items);
-            }
-            stepper.set_revision_budget(revision_work.clone());
-            stepper.set_stop(Box::new(CarryStop {
-                ctx,
-                ir,
-                fidelity,
-                shared_ids,
-                carried: FastMap::default(),
-                digests: digests.clone(),
-            }));
-            let read = history.blob.with_blob(|blob| {
-                reader.read_with_workers(ctx, blob, &bodies, &wanted, &mut stepper, inner_workers)
-            })?;
-            let cancelled = stepper.cancelled.get();
-            let walk = read.and_then(|read| {
-                if Some(read.head) != heads[index] {
-                    return Err(format!(
-                        "its walk starts at state {}, which is not its latest state",
-                        stored_states::stored_id(read.head)
-                    ));
-                }
-                if stepper.head_differs() {
-                    return Err(
-                        "the records of its head differ from the current geometry".to_owned()
-                    );
-                }
-                Ok(StoredWalkSteps::from_compact_walk(
-                    read,
-                    stepper.finish_compact(),
-                ))
-            });
-            let mut stop = Reach::default();
-            stop.walked_stored(&walk, &items, head, wants, index);
-            Ok(WalkAttempt {
-                walk,
-                items,
-                stop: stop.0,
-                cancelled,
+                let mut stop = Reach::default();
+                stop.walked_stored(&walk, &items);
+                Ok(WalkAttempt {
+                    walk,
+                    items,
+                    stop: stop.0,
+                    cancelled,
+                })
             })
         };
 
         let mut out = Vec::with_capacity(histories.len());
         let mut reach = Reach::default();
-        let parallel = histories
+        let mut parallel = 0_usize;
+        if let Some(last) = histories
             .iter()
             .rposition(|history| u64_from_index(history.blob.len()) <= WINDOW)
-            .map_or(0, |last| last + 1);
+        {
+            parallel = histories.len();
+            if let Some(next) = last.checked_add(1) {
+                parallel = next;
+            }
+        }
         let workers = self.workers.min(parallel);
 
         // Reserve COMMIT_REPLAY_HEADROOM under GlobalCoordinator before speculation.
         let headroom_target = if config.authority == ExecutionAuthority::GlobalCoordinator {
             let budget = config.ledger.budget_bytes();
-            if budget == u64::MAX || budget >= COMMIT_REPLAY_HEADROOM * 4 {
+            let threshold = COMMIT_REPLAY_HEADROOM.checked_mul(4);
+            if budget == u64::MAX || threshold.is_some_and(|limit| budget >= limit) {
                 COMMIT_REPLAY_HEADROOM
             } else {
-                budget / 8
+                let mut fallback = 0_u64;
+                if let Some(eighth) = budget.checked_div(8) {
+                    fallback = eighth;
+                }
+                fallback
             }
         } else {
             0
@@ -5099,19 +5267,38 @@ impl<'r> Reader<'r, '_> {
         .with_heavy_weight(u64_from_index(HEAVY_BYTES));
         options.max_heavy_concurrent = heavy_concurrent;
         let active_pool = crate::archive_pool::active_pool();
+        if config.authority == ExecutionAuthority::GlobalCoordinator {
+            if let Some((pool, _)) = &active_pool {
+                pool.trim_unpinned_tier2(PASS1_TIER2_TRIM_BYTES);
+            }
+        }
+        // Separate transient speculative forks from permanent committed walks and
+        // pooled archive residency for the global coordinator so committed Pass-1
+        // walks cannot permanently latch `serial_oversized`. Speculative workers
+        // share `config.ledger` so nested member waves stay bounded together.
+        let spec_budget = config.ledger.budget_bytes().min(SPECULATIVE_LEDGER_BYTES);
+        let decoupled_spec_ledger = config.authority == ExecutionAuthority::GlobalCoordinator;
+        let speculative_ledger = if decoupled_spec_ledger {
+            MemoryLedger::with_budget(spec_budget)
+        } else {
+            config.ledger.clone()
+        };
 
         let mut held_heavy: BTreeMap<usize, Forked<SpeculativeOutcome>> = BTreeMap::new();
         let mut held_normal: BTreeMap<usize, Forked<SpeculativeOutcome>> = BTreeMap::new();
         let mut wave_aborted_by_refusal = false;
         let mut serial_oversized = false;
         let mut first_wave = true;
-        let step = (2 * workers.max(1)).clamp(16, 32);
+        let step = workers
+            .max(1)
+            .checked_mul(2)
+            .map_or(32_usize, |n| n.clamp(16, 32));
 
         let speculate_batch = |batch: &[usize],
                                reach_val: usize,
                                work_rem: usize,
                                rev_rem: usize,
-                               ledger: &MemoryLedger|
+                               spec_ledger: &MemoryLedger|
          -> (Vec<(usize, Forked<SpeculativeOutcome>)>, bool) {
             #[cfg(test)]
             WAVE_LAUNCHES.fetch_add(1, Relaxed);
@@ -5121,7 +5308,6 @@ impl<'r> Reader<'r, '_> {
                 .filter(|&&i| histories[i].blob.len() >= HEAVY_BYTES)
                 .count();
             let active_heavy = heavy_concurrent.min(batch_heavy_count).max(1);
-            let heavy_inner_workers = heavy_inner_workers_for(outer_workers, active_heavy);
             let shared = AtomicUsize::new(reach_val);
             let state_pool = Arc::new(AtomicWorkPool::new(work_rem, workers));
             let revision_pool = Arc::new(AtomicWorkPool::new(rev_rem, workers));
@@ -5142,9 +5328,11 @@ impl<'r> Reader<'r, '_> {
                         let active = active_outer.load(Relaxed).max(1);
                         let is_heavy_item = histories[index].blob.len() >= HEAVY_BYTES;
                         let item_workers = if is_heavy_item {
-                            heavy_inner_workers
+                            dynamic_heavy_inner_workers(outer_workers, active.max(active_heavy))
                         } else if active < outer_workers && batch.len() < outer_workers {
-                            (outer_workers / active).clamp(1, 4)
+                            outer_workers
+                                .checked_div(active)
+                                .map_or(1_usize, |n| n.clamp(1, 4))
                         } else {
                             1
                         };
@@ -5169,13 +5357,29 @@ impl<'r> Reader<'r, '_> {
                             &stored_walk,
                             SPECULATIVE_TRACE_PAD_BYTES,
                         );
-                        let Some(reservation) = ledger.try_reserve(est_bytes) else {
-                            drop(stored_walk);
-                            #[cfg(test)]
-                            SPECULATIVE_RESERVATION_DENIALS.fetch_add(1, Relaxed);
-                            return Some(SpeculativeOutcome::ReservationDenied);
+                        let reservation = match spec_ledger.try_reserve(est_bytes) {
+                            Some(res) => res,
+                            None => {
+                                let retried = if decoupled_spec_ledger {
+                                    None
+                                } else {
+                                    if let Some((pool, _)) = &active_pool {
+                                        pool.evict_unpinned_to_fit(est_bytes);
+                                    }
+                                    spec_ledger.try_reserve(est_bytes)
+                                };
+                                match retried {
+                                    Some(res) => res,
+                                    None => {
+                                        drop(stored_walk);
+                                        #[cfg(test)]
+                                        SPECULATIVE_RESERVATION_DENIALS.fetch_add(1, Relaxed);
+                                        return Some(SpeculativeOutcome::ReservationDenied);
+                                    }
+                                }
+                            }
                         };
-                        if !attempt.cancelled && !is_heavy_item {
+                        if !attempt.cancelled {
                             shared.fetch_min(attempt.stop, Relaxed);
                         }
                         Some(SpeculativeOutcome::Complete(Box::new(
@@ -5295,11 +5499,61 @@ impl<'r> Reader<'r, '_> {
                                         stop,
                                         state_work,
                                         rev_work,
-                                        mut reservation,
+                                        reservation: spec_reservation,
                                         ..
                                     } = *completed;
                                     let actual_bytes = estimate_walk_bytes(&walk, &trace);
-                                    reservation.shrink(actual_bytes);
+                                    drop(spec_reservation);
+                                    let reservation = loop {
+                                        if let Some(res) = config.ledger.try_reserve(actual_bytes) {
+                                            break res;
+                                        }
+                                        if let Some((pool, _)) = &active_pool {
+                                            if pool.evict_unpinned_to_fit(actual_bytes) > 0 {
+                                                if let Some(res) =
+                                                    config.ledger.try_reserve(actual_bytes)
+                                                {
+                                                    break res;
+                                                }
+                                            }
+                                        }
+                                        if headroom.bytes() > 0 {
+                                            headroom.shrink(0);
+                                            if let Some(res) =
+                                                config.ledger.try_reserve(actual_bytes)
+                                            {
+                                                break res;
+                                            }
+                                        }
+                                        let current_out: FastSet<WalkId> =
+                                            out.iter().copied().collect();
+                                        let mut protected = current_out.clone();
+                                        if !config.pass1_spilled {
+                                            protected
+                                                .extend(config.protected_roots.iter().copied());
+                                        }
+                                        if memo.evict_unrooted(&protected, arena) > 0 {
+                                            continue;
+                                        }
+                                        match config.authority {
+                                            ExecutionAuthority::SpeculativeWorker => {
+                                                return Err(ReadAbort::ReservationDenied);
+                                            }
+                                            ExecutionAuthority::GlobalCoordinator => {
+                                                if (config.on_pressure)(arena, memo, &current_out) {
+                                                    config.pass1_spilled = true;
+                                                    if let Some(res) =
+                                                        config.ledger.try_reserve(actual_bytes)
+                                                    {
+                                                        break res;
+                                                    }
+                                                }
+                                                break config
+                                                    .ledger
+                                                    .reserve_mandatory(actual_bytes);
+                                            }
+                                        }
+                                    };
                                     let cacheable = !trace.is_refused()
                                         && self.ctx.resource_refusal().is_none();
                                     let walk_id = arena.insert(StoredWalk {
@@ -5343,18 +5597,22 @@ impl<'r> Reader<'r, '_> {
                     }
                 }
             } else {
-                // Recover from a transient single-history pressure spike once memory
-                // drops back below half of the soft ledger budget.
-                if serial_oversized {
-                    let budget = config.ledger.budget_bytes();
-                    if budget == u64::MAX || config.ledger.live_bytes() <= budget / 2 {
-                        serial_oversized = false;
-                    }
+                // Recover from a transient single-history pressure spike once
+                // in-flight speculative bytes drop back below half the speculative budget.
+                if serial_oversized
+                    && spec_budget
+                        .checked_div(2)
+                        .is_some_and(|half| speculative_ledger.live_bytes() <= half)
+                {
+                    serial_oversized = false;
                 }
-                // Not held: decide whether to launch a new bounded speculative wave
-                // in strict `0..histories.len()` order with at most `heavy_wave_cap`
-                // heavy histories in-flight per wave.
-                let pending_misses = remaining_normal.len() + remaining_heavy.len();
+                // Not held: launch a bounded speculative wave that commits in strict
+                // `0..histories.len()` order while prefetching up to `heavy_wave_cap`
+                // heaviest remaining histories alongside normal histories.
+                let mut pending_misses = usize::MAX;
+                if let Some(sum) = remaining_normal.len().checked_add(remaining_heavy.len()) {
+                    pending_misses = sum;
+                }
                 let in_pending =
                     remaining_normal.contains(&index) || remaining_heavy.contains(&index);
                 if in_pending
@@ -5373,38 +5631,85 @@ impl<'r> Reader<'r, '_> {
                     } else {
                         step
                     };
-                    let mut merged: Vec<usize> = remaining_normal
-                        .iter()
-                        .chain(remaining_heavy.iter())
-                        .copied()
-                        .collect();
-                    merged.sort_unstable();
-                    let mut batch = Vec::with_capacity(wave_cap.min(merged.len()));
+                    let mut batch = Vec::with_capacity(wave_cap.min(pending_misses));
                     let mut heavy_in_wave = held_heavy.len();
-                    for candidate in merged {
-                        if batch.len() >= wave_cap {
-                            break;
+                    let mut normal_in_flight = held_normal.len();
+                    let mut heavy_raw_bytes: u64 = held_heavy
+                        .keys()
+                        .map(|&i| u64_from_index(histories[i].blob.len()))
+                        .sum();
+                    if remaining_heavy.contains(&index) {
+                        let blob_bytes = u64_from_index(histories[index].blob.len());
+                        if let (Some(next_raw), Some(next_heavy)) = (
+                            heavy_raw_bytes.checked_add(blob_bytes),
+                            heavy_in_wave.checked_add(1),
+                        ) {
+                            if heavy_in_wave < heavy_wave_cap
+                                && (heavy_in_wave == 0 || next_raw <= HEAVY_WAVE_RAW_BYTES_CAP)
+                            {
+                                batch.push(index);
+                                heavy_in_wave = next_heavy;
+                                heavy_raw_bytes = next_raw;
+                            }
                         }
-                        let is_heavy_candidate = remaining_heavy.contains(&candidate);
-                        if is_heavy_candidate {
-                            if heavy_in_wave >= heavy_wave_cap && !batch.is_empty() {
+                    } else if remaining_normal.contains(&index) {
+                        if let Some(next_normal) = normal_in_flight.checked_add(1) {
+                            batch.push(index);
+                            normal_in_flight = next_normal;
+                        }
+                    }
+                    if batch.len() < wave_cap && heavy_in_wave < heavy_wave_cap {
+                        let mut heavy_candidates: Vec<usize> = remaining_heavy
+                            .iter()
+                            .copied()
+                            .filter(|&i| i != index)
+                            .collect();
+                        heavy_candidates.sort_unstable_by_key(|&i| {
+                            (std::cmp::Reverse(histories[i].blob.len()), i)
+                        });
+                        for candidate in heavy_candidates {
+                            if batch.len() >= wave_cap || heavy_in_wave >= heavy_wave_cap {
                                 break;
                             }
-                            heavy_in_wave += 1;
+                            let blob_bytes = u64_from_index(histories[candidate].blob.len());
+                            let Some(next_raw) = heavy_raw_bytes.checked_add(blob_bytes) else {
+                                continue;
+                            };
+                            if heavy_in_wave > 0 && next_raw > HEAVY_WAVE_RAW_BYTES_CAP {
+                                continue;
+                            }
+                            if let Some(next_heavy) = heavy_in_wave.checked_add(1) {
+                                batch.push(candidate);
+                                heavy_in_wave = next_heavy;
+                                heavy_raw_bytes = next_raw;
+                            }
                         }
-                        batch.push(candidate);
                     }
-                    for &i in &batch {
-                        remaining_normal.remove(&i);
-                        remaining_heavy.remove(&i);
+                    for &candidate in &remaining_normal {
+                        if batch.len() >= wave_cap
+                            || (normal_in_flight >= wave_cap && batch.len() >= 2)
+                        {
+                            break;
+                        }
+                        if candidate != index {
+                            if let Some(next_normal) = normal_in_flight.checked_add(1) {
+                                batch.push(candidate);
+                                normal_in_flight = next_normal;
+                            }
+                        }
                     }
-                    if batch.len() > 1 {
+                    if batch.len() > 1 && batch.contains(&index) {
+                        batch.sort_unstable();
+                        for &i in &batch {
+                            remaining_normal.remove(&i);
+                            remaining_heavy.remove(&i);
+                        }
                         let (forks, complete) = speculate_batch(
                             &batch,
                             reach.0,
                             reader.work.remaining(),
                             revision_work.remaining(),
-                            config.ledger,
+                            &speculative_ledger,
                         );
                         for (idx, fork) in forks {
                             if histories[idx].blob.len() >= HEAVY_BYTES {
@@ -5427,9 +5732,11 @@ impl<'r> Reader<'r, '_> {
             // 3. Single-index serial replay (`ReservationDenied`, cancelled, 1T,
             //    single-history scope, or rejected fork) inside `record_trace` -> AlreadyDebited!
             let is_heavy = histories[index].blob.len() >= HEAVY_BYTES;
-            let fallback_workers = if serial_oversized {
+            let fallback_workers = if is_heavy {
+                self.workers
+            } else if serial_oversized {
                 1
-            } else if is_heavy || workers <= 1 || wave_aborted_by_refusal {
+            } else if workers <= 1 || wave_aborted_by_refusal {
                 self.workers
             } else {
                 1
@@ -5450,15 +5757,26 @@ impl<'r> Reader<'r, '_> {
             let rerun = rerun_result?;
             let state_after = reader.work.consumed();
             let rev_after = revision_work.consumed();
-            let state_used = state_after - state_before.min(state_after);
-            let rev_used = rev_after - rev_before.min(rev_after);
+            let state_used = state_after.checked_sub(state_before).ok_or_else(|| {
+                CodecError::malformed("F3D state work counter decreased during walk")
+            })?;
+            let rev_used = rev_after.checked_sub(rev_before).ok_or_else(|| {
+                CodecError::malformed("F3D revision work counter decreased during walk")
+            })?;
             let stored_outcome = rerun.walk;
             let needed_bytes = estimate_walk_bytes(&stored_outcome, &trace);
 
-            // Reserve ledger bytes with deterministic later-fork eviction ladder.
+            // Reserve ledger bytes with pool trim and deterministic later-fork eviction ladder.
             let reservation = loop {
                 if let Some(res) = config.ledger.try_reserve(needed_bytes) {
                     break res;
+                }
+                if let Some((pool, _)) = &active_pool {
+                    if pool.evict_unpinned_to_fit(needed_bytes) > 0 {
+                        if let Some(res) = config.ledger.try_reserve(needed_bytes) {
+                            break res;
+                        }
+                    }
                 }
                 if headroom.bytes() > 0 {
                     headroom.shrink(0);
@@ -5466,23 +5784,29 @@ impl<'r> Reader<'r, '_> {
                         break res;
                     }
                 }
-                if let Some((evicted_idx, evicted_fork)) = held_normal.pop_last() {
-                    drop(evicted_fork);
-                    #[cfg(test)]
-                    LATER_FORK_EVICTIONS.fetch_add(1, Relaxed);
-                    if evicted_idx > index && evicted_idx < parallel {
-                        remaining_normal.insert(evicted_idx);
+                if config.ledger.budget_bytes() < SPECULATIVE_LEDGER_BYTES
+                    || spec_budget
+                        .checked_div(2)
+                        .is_some_and(|half| speculative_ledger.live_bytes() > half)
+                {
+                    if let Some((evicted_idx, evicted_fork)) = held_normal.pop_last() {
+                        drop(evicted_fork);
+                        #[cfg(test)]
+                        LATER_FORK_EVICTIONS.fetch_add(1, Relaxed);
+                        if evicted_idx > index && evicted_idx < parallel {
+                            remaining_normal.insert(evicted_idx);
+                        }
+                        continue;
                     }
-                    continue;
-                }
-                if let Some((evicted_idx, evicted_fork)) = held_heavy.pop_last() {
-                    drop(evicted_fork);
-                    #[cfg(test)]
-                    LATER_FORK_EVICTIONS.fetch_add(1, Relaxed);
-                    if evicted_idx > index && evicted_idx < parallel {
-                        remaining_heavy.insert(evicted_idx);
+                    if let Some((evicted_idx, evicted_fork)) = held_heavy.pop_last() {
+                        drop(evicted_fork);
+                        #[cfg(test)]
+                        LATER_FORK_EVICTIONS.fetch_add(1, Relaxed);
+                        if evicted_idx > index && evicted_idx < parallel {
+                            remaining_heavy.insert(evicted_idx);
+                        }
+                        continue;
                     }
-                    continue;
                 }
                 let current_out: FastSet<WalkId> = out.iter().copied().collect();
                 let mut protected = current_out.clone();
@@ -5504,8 +5828,17 @@ impl<'r> Reader<'r, '_> {
                             }
                         }
                         let reservation = config.ledger.reserve_mandatory(needed_bytes);
-                        let budget = config.ledger.budget_bytes();
-                        if budget != u64::MAX && config.ledger.live_bytes() > (budget / 4) * 3 {
+                        let mut spec_three_quarters = spec_budget;
+                        if let Some(limit) = spec_budget
+                            .checked_div(4)
+                            .and_then(|quarter| quarter.checked_mul(3))
+                        {
+                            spec_three_quarters = limit;
+                        }
+                        if config.ledger.budget_bytes() != u64::MAX
+                            && (needed_bytes > spec_three_quarters
+                                || speculative_ledger.live_bytes() > spec_three_quarters)
+                        {
                             serial_oversized = true;
                         }
                         break reservation;
@@ -5551,434 +5884,669 @@ impl<'r> Reader<'r, '_> {
         }
         Ok(out)
     }
+}
 
-    fn plan_emit(
+fn build_consumed_map<'o, 'h>(
+    owners: &'o Consumed,
+    head_consumed: &'h BTreeMap<u64, BodyId>,
+) -> FastMap<&'h BodyId, &'o (ProductDefinitionId, Rule)> {
+    let mut map = FastMap::with_capacity_and_hasher(
+        owners.owners.len().min(head_consumed.len()),
+        std::hash::BuildHasherDefault::default(),
+    );
+    for (key, owner) in &owners.owners {
+        if let Some(value) = head_consumed.get(key) {
+            map.insert(value, owner);
+        }
+    }
+    map
+}
+
+fn entry_native_ref(entry: &Entry<'_>, histories: &[History<'_>]) -> Option<Identity> {
+    let mut parts = entry.kind.parts();
+    match (parts.next(), parts.next()) {
+        (Some(part), None) => histories[part.history]
+            .states
+            .get(&part.state)
+            .cloned()
+            .and_then(native_record_id),
+        _ => None,
+    }
+}
+
+type CurrentNamesById<'a> = FastMap<&'a str, Vec<(&'a EntityRef, &'a NameEntry)>>;
+
+struct FinishContext<'a, 's> {
+    unstepped: &'a BTreeSet<&'s str>,
+    named: &'a mut BTreeSet<EntityRef>,
+    current: &'a ScopeCurrentView<'s>,
+    current_names: &'a CurrentNamesById<'s>,
+    unheld_names: &'a mut Vec<&'s str>,
+    delta_id: &'a EvaluationId,
+    global: &'a Topology,
+    entry: &'a Entry<'s>,
+    inerts: Vec<&'a Entry<'s>>,
+    histories: &'a [History<'s>],
+    scope: &'a Scope,
+    configuration: Option<&'a ConfigurationId>,
+    bases: &'a mut BaseChain,
+}
+
+struct EarlierStatesQuery<'a> {
+    entries: &'a [Entry<'a>],
+    others: &'a [usize],
+    start: &'a Start,
+    space: &'a str,
+    emitted: &'a [Planned],
+    current: &'a BTreeSet<BodyId>,
+    global: &'a Topology,
+}
+
+trait EmitBackend {
+    type Step;
+    type Change;
+    type Carry;
+
+    fn begin_step(&self) -> Self::Step;
+
+    fn remove_owner(step: &mut Self::Step, body: BodyId);
+
+    fn insert_owner(step: &mut Self::Step, body: BodyId, owner: ProductDefinitionId);
+
+    fn walk_ok(&self, at: usize) -> bool;
+
+    fn unnamed_flags(&self) -> Vec<bool>;
+
+    fn check_entry(
+        &self,
+        at: usize,
+        cursor: usize,
+        stream: &str,
+        name: &str,
+    ) -> Result<(&[BodyId], &[BodyId]), String>;
+
+    fn consumed_map(&self, at: usize) -> &FastMap<&BodyId, &(ProductDefinitionId, Rule)>;
+
+    fn take_change(&mut self, at: usize, change: usize) -> Option<Self::Change>;
+
+    fn fold_changes(&self, changes: Vec<Self::Change>, global: &Topology) -> Option<Self::Change>;
+
+    fn commit_target(
         &mut self,
-        chain: &Chain<'_, '_>,
-        (walk_ids, arena): (&[WalkId], &WalkArena),
-        configuration: Option<&ConfigurationId>,
-        marks: &mut Marks,
-        (items_out, stated_bodies_out, carried): (
-            &mut Vec<DeferredItem>,
-            &mut FastSet<BodyId>,
-            &mut Vec<UnknownRecord>,
-        ),
-    ) -> Result<(Option<Stop>, Vec<usize>), CodecError> {
-        let scope = self.scope;
-        let current = chain.current;
-        let empty_target = StoredTargetMeta::default();
-        let mut cursors = vec![0_usize; walk_ids.len()];
+        at: usize,
+        target_index: usize,
+        change: Option<Self::Change>,
+        step: &mut Self::Step,
+    );
+
+    fn holds_name(&self, unstepped: &BTreeSet<&str>, id: &str) -> bool;
+
+    fn carry_step(
+        &self,
+        reader: &Reader<'_, '_>,
+        step: &mut Self::Step,
+        carrying: &mut Carrying<'_, '_>,
+    ) -> Result<Result<Self::Carry, String>, CodecError>;
+
+    fn entity_count(&self, step: &Self::Step) -> u64;
+
+    fn finish_step(
+        &mut self,
+        reader: &mut Reader<'_, '_>,
+        step: Self::Step,
+        carry: Self::Carry,
+        fin: FinishContext<'_, '_>,
+    ) -> Result<(), CodecError>;
+}
+
+struct DeferredStepState {
+    changes: Vec<DeferredChange>,
+    owners: BTreeMap<BodyId, Option<ProductDefinitionId>>,
+    names: BTreeMap<EntityRef, Option<NameEntry>>,
+    source_refs: Vec<TargetRef>,
+}
+
+struct DeferredEmit<'a, 'c> {
+    walk_ids: &'a [WalkId],
+    arena: &'a WalkArena,
+    empty_target: StoredTargetMeta,
+    previous: Vec<TargetRef>,
+    unnamed: Vec<bool>,
+    consumed: Vec<FastMap<&'a BodyId, &'c (ProductDefinitionId, Rule)>>,
+    walk_ok: Vec<bool>,
+    items_out: &'a mut Vec<DeferredItem>,
+    stated_bodies_out: &'a mut FastSet<BodyId>,
+}
+
+impl<'a, 'c> DeferredEmit<'a, 'c> {
+    fn new(
+        walk_ids: &'a [WalkId],
+        arena: &'a WalkArena,
+        chain: &Chain<'c, '_>,
+        items_out: &'a mut Vec<DeferredItem>,
+        stated_bodies_out: &'a mut FastSet<BodyId>,
+    ) -> Self {
         let mut previous = Vec::with_capacity(walk_ids.len());
         let mut unnamed = Vec::with_capacity(walk_ids.len());
         let mut consumed = Vec::with_capacity(walk_ids.len());
         let mut walk_ok = Vec::with_capacity(walk_ids.len());
-        for ((&walk_id, head), owners) in walk_ids.iter().zip(chain.heads).zip(chain.consumed) {
-            let target = head.map(RankedWant::empty);
+        for (&walk_id, owners) in walk_ids.iter().zip(chain.consumed) {
             match arena.get(walk_id).map(|w| &w.outcome) {
                 Some(Ok(steps)) => {
                     walk_ok.push(true);
-                    previous.push((target, TargetRef::First(walk_id)));
+                    previous.push(TargetRef::First(walk_id));
                     unnamed.push(steps.unnamed);
-                    consumed.push({
-                        let mut map = FastMap::with_capacity_and_hasher(
-                            owners.owners.len().min(steps.read.head_consumed.len()),
-                            std::hash::BuildHasherDefault::default(),
-                        );
-                        for (key, owner) in &owners.owners {
-                            if let Some(value) = steps.read.head_consumed.get(key) {
-                                map.insert(value, owner);
-                            }
-                        }
-                        map
-                    });
+                    consumed.push(build_consumed_map(owners, &steps.read.head_consumed));
                 }
                 _ => {
                     walk_ok.push(false);
-                    previous.push((target, TargetRef::Empty));
+                    previous.push(TargetRef::Empty);
                     unnamed.push(false);
                     consumed.push(FastMap::default());
                 }
             }
         }
-        let unstepped = if current.names().is_empty() {
-            BTreeSet::new()
-        } else {
-            #[cfg(test)]
-            UNSTEPPED_SCANS.with(|c| c.set(c.get() + 1));
-
-            current
-                .current()
-                .sorted_ids()
-                .filter(|id| {
-                    !chain
-                        .histories
-                        .iter()
-                        .any(|history| id.starts_with(&history.space))
-                })
-                .collect::<BTreeSet<_>>()
-        };
-        let mut entries = current
-            .owners()
-            .iter()
-            .filter(|(_, owner)| **owner != scope.definition)
-            .map(|(body, owner)| (body.clone(), owner.clone()))
-            .collect::<BTreeMap<_, _>>();
-        let mut named = current.names().keys().cloned().collect::<BTreeSet<_>>();
-        let mut carrying = Carrying::new(self.ir, carried, self.shared_ids, self.digests.clone());
-        let limits = &self.ctx.policy().limits;
-        let mut bases = BaseChain::new(StateBase::Current(scope.at.clone()), 0, limits);
-        let mut prev_position: Option<usize> = chain
-            .entries
-            .iter()
-            .filter(|candidate| candidate.current)
-            .map(|candidate| candidate.position)
-            .min();
-        let mut owed = 0_u64;
-        let headed = assumed_tails(chain.entries, chain.heads);
-        let mut inert_entries: Vec<(usize, usize)> = chain
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, candidate)| {
-                candidate.role == Role::Inert
-                    && !candidate.current
-                    && candidate.kind == Kind::NoState
-                    && self.ir.is_stateless(candidate.feature, configuration) == Ok(false)
-            })
-            .map(|(entry_idx, candidate)| (candidate.position, entry_idx))
-            .collect();
-        inert_entries.sort_by_key(|&(pos, entry_idx)| (pos, std::cmp::Reverse(entry_idx)));
-        let mut after_scratch = FastSet::default();
-        let mut earlier_scratch = FastSet::default();
-        for (index, planned) in chain.planned.iter().enumerate() {
-            let entry = &chain.entries[planned.entry];
-            let inerts: Vec<_> = match prev_position {
-                Some(upper) if !inert_entries.is_empty() => {
-                    let start = inert_entries.partition_point(|&(pos, _)| pos <= entry.position);
-                    let end = inert_entries.partition_point(|&(pos, _)| pos < upper);
-                    inert_entries[start..end]
-                        .iter()
-                        .rev()
-                        .map(|&(_, entry_idx)| &chain.entries[entry_idx])
-                        .collect()
-                }
-                _ => Vec::new(),
-            };
-            if bases.room() <= u64_from_index(inerts.len()) {
-                return Ok((
-                    Some(chain.stop(
-                        index,
-                        format!(
-                            "the state chain ceiling {} is reached",
-                            limits.max_state_chain_depth
-                        ),
-                    )),
-                    cursors,
-                ));
-            }
-            let mut change_refs = Vec::<ChangeRef>::new();
-            let mut owners_delta = BTreeMap::<BodyId, Option<ProductDefinitionId>>::new();
-            let mut names_delta = BTreeMap::<EntityRef, Option<NameEntry>>::new();
-            let mut source_refs = Vec::<TargetRef>::new();
-            let mut marking = Vec::new();
-            for (at, target) in chain.wants[index].iter().enumerate() {
-                if previous[at].0 == *target
-                    && !unnamed[at]
-                    && (headed[at].is_none() || walk_ok[at])
-                {
-                    continue;
-                }
-                let history = &chain.histories[at];
-                let walk_id = walk_ids[at];
-                let steps = match arena.get(walk_id).map(|w| &w.outcome) {
-                    Some(Ok(steps)) => steps,
-                    Some(Err(reason)) => {
-                        return Ok((
-                            Some(chain.stop(
-                                index,
-                                format!("the history of {}: {reason}", history.blob.stream),
-                            )),
-                            cursors,
-                        ));
-                    }
-                    None => {
-                        return Ok((
-                            Some(chain.stop(
-                                index,
-                                format!("the history of {} is not read", history.blob.stream),
-                            )),
-                            cursors,
-                        ));
-                    }
-                };
-                let name = target.as_ref().map_or_else(
-                    || "empty".to_owned(),
-                    |target| stored_states::stored_id(target.state).to_string(),
-                );
-                let change_idx = cursors[at];
-                let next_ref = match steps.changes.get(change_idx) {
-                    Some(StoredChange::Stepped { delta, .. }) => {
-                        let change_ref = ChangeRef {
-                            walk: walk_id,
-                            change: change_idx,
-                        };
-                        cursors[at] += 1;
-                        if delta.is_some() {
-                            change_refs.push(change_ref);
-                        }
-                        TargetRef::Change(change_ref)
-                    }
-                    Some(StoredChange::Failed(reason)) => {
-                        cursors[at] += 1;
-                        return Ok((
-                            Some(chain.stop(
-                                index,
-                                format!("state {name} of {}: {reason}", history.blob.stream),
-                            )),
-                            cursors,
-                        ));
-                    }
-                    None => {
-                        return Ok((
-                            Some(chain.stop(
-                                index,
-                                format!("state {name} of {} is not read", history.blob.stream),
-                            )),
-                            cursors,
-                        ));
-                    }
-                };
-                let before_meta = target_meta(arena, &empty_target, previous[at].1);
-                let next_meta = target_meta(arena, &empty_target, next_ref);
-                if next_meta.source.is_some() {
-                    source_refs.push(next_ref);
-                }
-                after_scratch.clear();
-                after_scratch.extend(next_meta.bodies.iter().cloned());
-                for body in before_meta
-                    .bodies
-                    .iter()
-                    .filter(|body| !after_scratch.contains(*body))
-                {
-                    if entries.remove(body).is_some() {
-                        owners_delta.insert(body.clone(), None);
-                    }
-                }
-                earlier_scratch.clear();
-                earlier_scratch.extend(before_meta.bodies.iter().cloned());
-                for body in next_meta
-                    .bodies
-                    .iter()
-                    .filter(|body| !earlier_scratch.contains(*body))
-                {
-                    let owner = if chain.held[at].contains(body) {
-                        current.owners().get(body).map(|owner| (owner, None))
-                    } else if let Some((owner, rule)) = consumed[at].get(body) {
-                        Some((owner, (*rule != Rule::Container).then_some(*rule)))
-                    } else {
-                        chain.owners[at]
-                            .as_ref()
-                            .map(|owner| (owner, Some(Rule::Assumed)))
-                    };
-                    let Some((owner, rule)) = owner else {
-                        return Ok((
-                            Some(chain.stop(
-                                index,
-                                format!(
-                                    "the owner of body {body} of {} is not known",
-                                    history.blob.stream
-                                ),
-                            )),
-                            cursors,
-                        ));
-                    };
-                    if let Some(rule) = rule {
-                        marking.push(((at, rule, owner.clone()), body.clone()));
-                    }
-                    if *owner != scope.definition {
-                        owners_delta.insert(body.clone(), Some(owner.clone()));
-                        entries.insert(body.clone(), owner.clone());
-                    }
-                }
-                previous[at] = (*target, next_ref);
-                unnamed[at] = false;
-            }
-            let sources = source_refs
-                .iter()
-                .filter_map(|&tref| target_meta(arena, &empty_target, tref).source.as_ref())
-                .collect::<Vec<_>>();
-            let held = carrying.carried.len();
-            let rewrites =
-                match self.carry_deferred(arena, &change_refs, &sources, &mut carrying)? {
-                    Ok(rewrites) => rewrites,
-                    Err(reason) => return Ok((Some(chain.stop(index, reason)), cursors)),
-                };
-            let owing =
-                attach_bound(&carrying.carried[held..]).and_then(|cost| owed.checked_add(cost));
-            match owing.filter(|owing| {
-                let remaining = self.ctx.retained_allowance();
-                self.ctx.observe_retained_allowance(remaining, *owing);
-                *owing <= remaining
-            }) {
-                Some(owing) => owed = owing,
-                None => {
-                    carrying.carried.truncate(held);
-                    return Ok((
-                        Some(
-                            chain.stop(
-                                index,
-                                "its native records do not fit the retained-byte allowance left"
-                                    .to_owned(),
-                            ),
-                        ),
-                        cursors,
-                    ));
-                }
-            }
-            let mut record_count = 1_usize;
-            for &change_ref in &change_refs {
-                if let Some(delta) = arena.delta_ref(change_ref) {
-                    record_count += delta.records.len() + delta.removed.len();
-                }
-            }
-            let count = u64_from_index(record_count);
-            if let Err(reason) = stored_states::task(self.ctx, "the evaluation", |ctx| {
-                ctx.charge_entities(count, "project F3D v11 history states")
-                    .map(Ok)
-            })? {
-                carrying.carried.truncate(held);
-                return Ok((Some(chain.stop(index, reason)), cursors));
-            }
-            let delta_owner = inerts.first().copied().unwrap_or(entry);
-            let delta_id = evaluation_id(delta_owner.stream, delta_owner.record)?;
-            if !current.names().is_empty() {
-                let holds = |id: &str| {
-                    unstepped.contains(id)
-                        || previous.iter().any(|(_, tref)| {
-                            target_meta(arena, &empty_target, *tref).named.contains(id)
-                        })
-                };
-                self.names_deferred(
-                    (arena, &change_refs, &carrying.ir.geometry),
-                    (&mut names_delta, &mut named),
-                    current,
-                    &holds,
-                    &delta_id,
-                );
-            }
-            self.notes_deferred(
-                (arena, &change_refs, &carrying.ir.geometry),
-                &rewrites,
-                current.current(),
-                &sources,
-                &delta_id,
-            )?;
-            self.projected_ends += sources
-                .iter()
-                .map(|source| source.projected_ends)
-                .sum::<usize>();
-            for &change_ref in &change_refs {
-                if let Some(delta) = arena.delta_ref(change_ref) {
-                    stated_bodies_out.extend(
-                        delta
-                            .records
-                            .bodies
-                            .iter()
-                            .map(|edit| edit.resolve(&carrying.ir.geometry.bodies).id.clone()),
-                    );
-                }
-            }
-            let mut parts = entry.kind.parts();
-            let entry_native_ref = match (parts.next(), parts.next()) {
-                (Some(part), None) => chain.histories[part.history]
-                    .states
-                    .get(&part.state)
-                    .cloned()
-                    .and_then(native_record_id),
-                _ => None,
-            };
-            let forwarded = inerts.into_iter().map(|inert| (inert, None));
-            let mut headers = Vec::with_capacity(forwarded.len() + 1);
-            for (stated, native_ref) in forwarded.chain([(entry, entry_native_ref)]) {
-                let id = evaluation_id(stated.stream, stated.record)?;
-                headers.push(EvaluationHeader {
-                    id: id.clone(),
-                    scope: scope.definition.clone(),
-                    configuration: configuration.cloned(),
-                    of: Evaluated::State(Position::After(Member::Feature(stated.feature.clone()))),
-                    base: bases.link(id)?,
-                    native_ref,
-                });
-            }
-            let mut headers_iter = headers.into_iter();
-            if let Some(first) = headers_iter.next() {
-                let rest = headers_iter.collect();
-                items_out.push(DeferredItem::Stepped(DeferredStep {
-                    first,
-                    rest,
-                    delta: DeferredDelta {
-                        changes: change_refs,
-                        owners: owners_delta,
-                        names: names_delta,
-                        unknown_rewrites: rewrites,
-                    },
-                }));
-            }
-            for (key, body) in marking {
-                marks.entry(key).or_default().insert(body);
-            }
-            prev_position = Some(entry.position);
+        Self {
+            walk_ids,
+            arena,
+            empty_target: StoredTargetMeta::default(),
+            previous,
+            unnamed,
+            consumed,
+            walk_ok,
+            items_out,
+            stated_bodies_out,
         }
-        Ok((None, cursors))
+    }
+}
+
+impl EmitBackend for DeferredEmit<'_, '_> {
+    type Step = DeferredStepState;
+    type Change = DeferredChange;
+    type Carry = FastMap<String, UnknownId>;
+
+    fn begin_step(&self) -> Self::Step {
+        DeferredStepState {
+            changes: Vec::new(),
+            owners: BTreeMap::new(),
+            names: BTreeMap::new(),
+            source_refs: Vec::new(),
+        }
     }
 
-    fn emit(
+    fn remove_owner(step: &mut Self::Step, body: BodyId) {
+        step.owners.insert(body, None);
+    }
+
+    fn insert_owner(step: &mut Self::Step, body: BodyId, owner: ProductDefinitionId) {
+        step.owners.insert(body, Some(owner));
+    }
+
+    fn walk_ok(&self, at: usize) -> bool {
+        self.walk_ok[at]
+    }
+
+    fn unnamed_flags(&self) -> Vec<bool> {
+        self.unnamed.clone()
+    }
+
+    fn check_entry(
+        &self,
+        at: usize,
+        cursor: usize,
+        stream: &str,
+        name: &str,
+    ) -> Result<(&[BodyId], &[BodyId]), String> {
+        let walk_id = self.walk_ids[at];
+        let steps = match self.arena.get(walk_id).map(|w| &w.outcome) {
+            Some(Ok(steps)) => steps,
+            Some(Err(reason)) => return Err(format!("the history of {stream}: {reason}")),
+            None => return Err(format!("the history of {stream} is not read")),
+        };
+        let next_ref = match steps.changes.get(cursor) {
+            Some(StoredChange::Stepped { .. }) => TargetRef::Change(ChangeRef {
+                walk: walk_id,
+                change: cursor,
+            }),
+            Some(StoredChange::Failed(reason)) => {
+                return Err(format!("state {name} of {stream}: {reason}"));
+            }
+            None => return Err(format!("state {name} of {stream} is not read")),
+        };
+        let before = target_meta(self.arena, &self.empty_target, self.previous[at]);
+        let next = target_meta(self.arena, &self.empty_target, next_ref);
+        Ok((&before.bodies, &next.bodies))
+    }
+
+    fn consumed_map(&self, at: usize) -> &FastMap<&BodyId, &(ProductDefinitionId, Rule)> {
+        &self.consumed[at]
+    }
+
+    fn take_change(&mut self, at: usize, change: usize) -> Option<Self::Change> {
+        let walk_id = self.walk_ids[at];
+        let steps = self.arena.get(walk_id)?.outcome.as_ref().ok()?;
+        match steps.changes.get(change)? {
+            StoredChange::Stepped { delta: Some(_), .. } => {
+                Some(DeferredChange::Arena(ChangeRef {
+                    walk: walk_id,
+                    change,
+                }))
+            }
+            _ => None,
+        }
+    }
+
+    fn fold_changes(&self, changes: Vec<Self::Change>, global: &Topology) -> Option<Self::Change> {
+        match changes.len() {
+            0 => None,
+            1 => changes.into_iter().next(),
+            _ => {
+                let folded = fold_compact_deltas(
+                    changes
+                        .iter()
+                        .filter_map(|change| change.delta_ref(self.arena).map(Arc::as_ref)),
+                    global,
+                );
+                Some(DeferredChange::Folded(Arc::new(folded)))
+            }
+        }
+    }
+
+    fn commit_target(
         &mut self,
-        chain: &Chain<'_, '_>,
-        reads: &mut [Result<Walk, String>],
-        configuration: Option<&ConfigurationId>,
-        marks: &mut Marks,
-        out: &mut Vec<Evaluation>,
-        carried: &mut Vec<UnknownRecord>,
-    ) -> Result<Option<Stop>, CodecError> {
-        let scope = self.scope;
-        let current = chain.current;
+        at: usize,
+        target_index: usize,
+        change: Option<Self::Change>,
+        step: &mut Self::Step,
+    ) {
+        if let Some(change) = change {
+            step.changes.push(change);
+        }
+        let tref = TargetRef::Change(ChangeRef {
+            walk: self.walk_ids[at],
+            change: target_index,
+        });
+        if target_meta(self.arena, &self.empty_target, tref)
+            .source
+            .is_some()
+        {
+            step.source_refs.push(tref);
+        }
+        self.previous[at] = tref;
+    }
+
+    fn holds_name(&self, unstepped: &BTreeSet<&str>, id: &str) -> bool {
+        unstepped.contains(id)
+            || self.previous.iter().any(|&tref| {
+                target_meta(self.arena, &self.empty_target, tref)
+                    .named
+                    .contains(id)
+            })
+    }
+
+    fn carry_step(
+        &self,
+        reader: &Reader<'_, '_>,
+        step: &mut Self::Step,
+        carrying: &mut Carrying<'_, '_>,
+    ) -> Result<Result<Self::Carry, String>, CodecError> {
+        let sources = step
+            .source_refs
+            .iter()
+            .filter_map(|&tref| {
+                target_meta(self.arena, &self.empty_target, tref)
+                    .source
+                    .as_ref()
+            })
+            .collect::<Vec<_>>();
+        reader.carry_deferred(self.arena, &step.changes, &sources, carrying)
+    }
+
+    fn entity_count(&self, step: &Self::Step) -> u64 {
+        let mut record_count = 1_usize;
+        for change in &step.changes {
+            if let Some(delta) = change.delta_ref(self.arena) {
+                let Some(sum) = record_count
+                    .checked_add(delta.records.len())
+                    .and_then(|sum| sum.checked_add(delta.removed.len()))
+                else {
+                    record_count = usize::MAX;
+                    break;
+                };
+                record_count = sum;
+            }
+        }
+        u64_from_index(record_count)
+    }
+
+    fn finish_step(
+        &mut self,
+        reader: &mut Reader<'_, '_>,
+        mut step: Self::Step,
+        rewrites: Self::Carry,
+        fin: FinishContext<'_, '_>,
+    ) -> Result<(), CodecError> {
+        let sources = step
+            .source_refs
+            .iter()
+            .filter_map(|&tref| {
+                target_meta(self.arena, &self.empty_target, tref)
+                    .source
+                    .as_ref()
+            })
+            .collect::<Vec<_>>();
+        if !fin.current.names().is_empty() {
+            let holds = |id: &str| self.holds_name(fin.unstepped, id);
+            reader.names_deferred(
+                (self.arena, &step.changes, fin.global),
+                (&mut step.names, fin.named),
+                fin.current_names,
+                fin.unheld_names,
+                &holds,
+                fin.delta_id,
+            );
+        }
+        reader.notes_deferred(
+            (self.arena, &step.changes, fin.global),
+            &rewrites,
+            fin.current.current(),
+            &sources,
+            fin.delta_id,
+        )?;
+        reader.projected_ends = sources
+            .iter()
+            .try_fold(reader.projected_ends, |acc, source| {
+                acc.checked_add(source.projected_ends)
+            })
+            .ok_or_else(|| CodecError::malformed("F3D projected endpoint count overflow"))?;
+        for change in &step.changes {
+            if let Some(delta) = change.delta_ref(self.arena) {
+                self.stated_bodies_out.extend(
+                    delta
+                        .records
+                        .bodies
+                        .iter()
+                        .map(|edit| edit.resolve(&fin.global.bodies).id.clone()),
+                );
+            }
+        }
+        let native_ref = entry_native_ref(fin.entry, fin.histories);
+        let forwarded = fin.inerts.into_iter().map(|inert| (inert, None));
+        let headers_cap = forwarded.len().checked_add(1).ok_or_else(|| {
+            CodecError::malformed("F3D forwarded evaluation header count overflow")
+        })?;
+        let mut headers = Vec::with_capacity(headers_cap);
+        for (stated, native_ref) in forwarded.chain([(fin.entry, native_ref)]) {
+            let id = evaluation_id(stated.stream, stated.record)?;
+            headers.push(EvaluationHeader {
+                id: id.clone(),
+                scope: fin.scope.definition.clone(),
+                configuration: fin.configuration.cloned(),
+                of: Evaluated::State(Position::After(Member::Feature(stated.feature.clone()))),
+                base: fin.bases.link(id)?,
+                native_ref,
+            });
+        }
+        let mut headers_iter = headers.into_iter();
+        if let Some(first) = headers_iter.next() {
+            self.items_out.push(DeferredItem::Stepped(DeferredStep {
+                first,
+                rest: headers_iter.collect(),
+                delta: DeferredDelta {
+                    changes: step.changes,
+                    owners: step.owners,
+                    names: step.names,
+                    unknown_rewrites: rewrites,
+                },
+            }));
+        }
+        Ok(())
+    }
+}
+
+struct EagerStepState {
+    delta: StateDelta,
+    source_indices: Vec<usize>,
+}
+
+struct EagerEmit<'a, 'c> {
+    changes: Vec<Result<Vec<Option<Change>>, &'a str>>,
+    previous: Vec<Target>,
+    unnamed: Vec<bool>,
+    consumed: Vec<FastMap<&'a BodyId, &'c (ProductDefinitionId, Rule)>>,
+    out: &'a mut Vec<Evaluation>,
+}
+
+impl<'a, 'c> EagerEmit<'a, 'c> {
+    fn new(
+        reads: &'a mut [Result<Walk, String>],
+        chain: &Chain<'c, '_>,
+        out: &'a mut Vec<Evaluation>,
+    ) -> Self {
         let mut changes = Vec::with_capacity(reads.len());
         let mut previous = Vec::with_capacity(reads.len());
         let mut unnamed = Vec::with_capacity(reads.len());
         let mut consumed = Vec::with_capacity(reads.len());
-        for ((read, head), owners) in reads.iter_mut().zip(chain.heads).zip(chain.consumed) {
-            let target = head.map(RankedWant::empty);
+        for (read, owners) in reads.iter_mut().zip(chain.consumed) {
             match read {
                 Ok(walk) => {
-                    changes.push(Ok(std::collections::VecDeque::from(std::mem::take(
-                        &mut walk.steps.changes,
-                    ))));
-                    previous.push((target, std::mem::take(&mut walk.steps.first)));
+                    changes.push(Ok(std::mem::take(&mut walk.steps.changes)
+                        .into_iter()
+                        .map(Some)
+                        .collect()));
+                    previous.push(std::mem::take(&mut walk.steps.first));
                     unnamed.push(walk.steps.unnamed);
-                    consumed.push({
-                        let mut map =
-                            cadmpeg_f3d_native::history_records::fast_map::FastMap::with_capacity_and_hasher(
-                                owners.owners.len().min(walk.read.head_consumed.len()),
-                                std::hash::BuildHasherDefault::default(),
-                            );
-                        for (key, owner) in &owners.owners {
-                            if let Some(value) = walk.read.head_consumed.get(key) {
-                                map.insert(value, owner);
-                            }
-                        }
-                        map
-                    });
+                    consumed.push(build_consumed_map(owners, &walk.read.head_consumed));
                 }
                 Err(reason) => {
                     changes.push(Err(reason.as_str()));
-                    previous.push((target, Target::default()));
+                    previous.push(Target::default());
                     unnamed.push(false);
-                    consumed
-                        .push(cadmpeg_f3d_native::history_records::fast_map::FastMap::default());
+                    consumed.push(FastMap::default());
                 }
             }
         }
+        Self {
+            changes,
+            previous,
+            unnamed,
+            consumed,
+            out,
+        }
+    }
+}
+
+impl EmitBackend for EagerEmit<'_, '_> {
+    type Step = EagerStepState;
+    type Change = StateDelta;
+    type Carry = ();
+
+    fn begin_step(&self) -> Self::Step {
+        EagerStepState {
+            delta: StateDelta::default(),
+            source_indices: Vec::new(),
+        }
+    }
+
+    fn remove_owner(step: &mut Self::Step, body: BodyId) {
+        step.delta.owners.insert(body, None);
+    }
+
+    fn insert_owner(step: &mut Self::Step, body: BodyId, owner: ProductDefinitionId) {
+        step.delta.owners.insert(body, Some(owner));
+    }
+
+    fn walk_ok(&self, at: usize) -> bool {
+        self.changes[at].is_ok()
+    }
+
+    fn unnamed_flags(&self) -> Vec<bool> {
+        self.unnamed.clone()
+    }
+
+    fn check_entry(
+        &self,
+        at: usize,
+        cursor: usize,
+        stream: &str,
+        name: &str,
+    ) -> Result<(&[BodyId], &[BodyId]), String> {
+        let steps = match &self.changes[at] {
+            Ok(steps) => steps,
+            Err(reason) => return Err(format!("the history of {stream}: {reason}")),
+        };
+        let next = match steps.get(cursor).and_then(Option::as_ref) {
+            Some(Change::Stepped(_, next)) => next,
+            Some(Change::Failed(reason)) => {
+                return Err(format!("state {name} of {stream}: {reason}"));
+            }
+            None => return Err(format!("state {name} of {stream} is not read")),
+        };
+        Ok((&self.previous[at].bodies, &next.bodies))
+    }
+
+    fn consumed_map(&self, at: usize) -> &FastMap<&BodyId, &(ProductDefinitionId, Rule)> {
+        &self.consumed[at]
+    }
+
+    fn take_change(&mut self, at: usize, change: usize) -> Option<Self::Change> {
+        let Ok(steps) = &mut self.changes[at] else {
+            return None;
+        };
+        match steps.get_mut(change).and_then(Option::as_mut) {
+            Some(Change::Stepped(delta, _)) => Some(std::mem::take(&mut **delta)),
+            _ => None,
+        }
+    }
+
+    fn fold_changes(&self, changes: Vec<Self::Change>, _global: &Topology) -> Option<Self::Change> {
+        match changes.len() {
+            0 => None,
+            1 => changes.into_iter().next(),
+            _ => Some(fold_deltas(changes)),
+        }
+    }
+
+    fn commit_target(
+        &mut self,
+        at: usize,
+        target_index: usize,
+        change: Option<Self::Change>,
+        step: &mut Self::Step,
+    ) {
+        if let Some(mut delta) = change {
+            merge(&mut step.delta, &mut delta);
+        }
+        let Ok(steps) = &mut self.changes[at] else {
+            return;
+        };
+        if let Some(Change::Stepped(_, next)) = steps.get_mut(target_index).and_then(Option::take) {
+            if next.source.is_some() {
+                step.source_indices.push(at);
+            }
+            self.previous[at] = next;
+        }
+    }
+
+    fn holds_name(&self, unstepped: &BTreeSet<&str>, id: &str) -> bool {
+        unstepped.contains(id) || self.previous.iter().any(|target| target.named.contains(id))
+    }
+
+    fn carry_step(
+        &self,
+        reader: &Reader<'_, '_>,
+        step: &mut Self::Step,
+        carrying: &mut Carrying<'_, '_>,
+    ) -> Result<Result<Self::Carry, String>, CodecError> {
+        let sources = step
+            .source_indices
+            .iter()
+            .filter_map(|&at| self.previous[at].source.as_ref())
+            .collect::<Vec<_>>();
+        reader.carry(&mut step.delta, &sources, carrying)
+    }
+
+    fn entity_count(&self, step: &Self::Step) -> u64 {
+        let mut count = usize::MAX;
+        if let Some(total) = len(&step.delta.records)
+            .checked_add(step.delta.removed.len())
+            .and_then(|sum| sum.checked_add(1))
+        {
+            count = total;
+        }
+        u64_from_index(count)
+    }
+
+    fn finish_step(
+        &mut self,
+        reader: &mut Reader<'_, '_>,
+        mut step: Self::Step,
+        (): Self::Carry,
+        fin: FinishContext<'_, '_>,
+    ) -> Result<(), CodecError> {
+        let sources = step
+            .source_indices
+            .iter()
+            .filter_map(|&at| self.previous[at].source.as_ref())
+            .collect::<Vec<_>>();
+        if !fin.current.names().is_empty() {
+            let holds = |id: &str| self.holds_name(fin.unstepped, id);
+            reader.names(
+                &mut step.delta,
+                fin.named,
+                fin.current_names,
+                fin.unheld_names,
+                &holds,
+                fin.delta_id,
+            );
+        }
+        reader.notes(
+            &step.delta.records,
+            fin.current.current(),
+            &sources,
+            fin.delta_id,
+        );
+        sort(&mut step.delta.records);
+        reader.projected_ends = sources
+            .iter()
+            .try_fold(reader.projected_ends, |acc, source| {
+                acc.checked_add(source.projected_ends)
+            })
+            .ok_or_else(|| CodecError::malformed("F3D projected endpoint count overflow"))?;
+        let native_ref = entry_native_ref(fin.entry, fin.histories);
+        let forwarded = fin.inerts.into_iter().map(|inert| (inert, None));
+        for (stated, native_ref) in forwarded.chain([(fin.entry, native_ref)]) {
+            let id = evaluation_id(stated.stream, stated.record)?;
+            self.out.push(Evaluation {
+                configuration: fin.configuration.cloned(),
+                content: Some(StateContent {
+                    base: fin.bases.link(id.clone())?,
+                    delta: std::mem::take(&mut step.delta),
+                }),
+                native_ref,
+                ..Evaluation::new(
+                    id,
+                    fin.scope.definition.clone(),
+                    Evaluated::State(Position::After(Member::Feature(stated.feature.clone()))),
+                    EvaluationStatus::Current,
+                )
+            });
+        }
+        Ok(())
+    }
+}
+
+impl Reader<'_, '_> {
+    fn emit_with<E: EmitBackend>(
+        &mut self,
+        chain: &Chain<'_, '_>,
+        configuration: Option<&ConfigurationId>,
+        marks: &mut Marks,
+        carried: &mut Vec<UnknownRecord>,
+        backend: &mut E,
+    ) -> Result<(Vec<Stop>, Vec<usize>), CodecError> {
+        let scope = self.scope;
+        let current = chain.current;
         let unstepped = if current.names().is_empty() {
             BTreeSet::new()
         } else {
@@ -5996,6 +6564,17 @@ impl<'r> Reader<'r, '_> {
                 })
                 .collect::<BTreeSet<_>>()
         };
+        let mut current_names: CurrentNamesById<'_> = FastMap::default();
+        let mut unheld_names = Vec::new();
+        for (entity, entry) in current.names() {
+            current_names
+                .entry(entity.id())
+                .or_default()
+                .push((entity, entry));
+            if !backend.holds_name(&unstepped, entity.id()) {
+                unheld_names.push(entity.id());
+            }
+        }
         let mut entries = current
             .owners()
             .iter()
@@ -6027,10 +6606,23 @@ impl<'r> Reader<'r, '_> {
             .map(|(entry_idx, candidate)| (candidate.position, entry_idx))
             .collect();
         inert_entries.sort_by_key(|&(pos, entry_idx)| (pos, std::cmp::Reverse(entry_idx)));
-        let mut after_scratch = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
-        let mut earlier_scratch = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
-        for (index, planned) in chain.planned.iter().enumerate() {
+        let mut plan_target: Vec<Option<RankedWant>> = chain
+            .heads
+            .iter()
+            .map(|h| h.map(RankedWant::empty))
+            .collect();
+        let mut plan_cursor = vec![0_usize; chain.histories.len()];
+        let mut emitted_cursor = vec![0_usize; chain.histories.len()];
+        let mut unnamed = backend.unnamed_flags();
+        let mut after_scratch = FastSet::default();
+        let mut earlier_scratch = FastSet::default();
+        let mut stopped_histories = BTreeSet::new();
+        let mut stops = Vec::new();
+        'items: for (index, planned) in chain.planned.iter().enumerate() {
             let entry = &chain.entries[planned.entry];
+            if !stopped_histories.is_empty() && touches_histories(entry, &stopped_histories) {
+                continue;
+            }
             let inerts: Vec<_> = match prev_position {
                 Some(upper) if !inert_entries.is_empty() => {
                     let start = inert_entries.partition_point(|&(pos, _)| pos <= entry.position);
@@ -6044,115 +6636,139 @@ impl<'r> Reader<'r, '_> {
                 _ => Vec::new(),
             };
             if bases.room() <= u64_from_index(inerts.len()) {
-                return Ok(Some(chain.stop(
+                stops.push(chain.stop(
                     index,
                     format!(
                         "the state chain ceiling {} is reached",
                         limits.max_state_chain_depth
                     ),
-                )));
+                ));
+                return Ok((stops, emitted_cursor));
             }
-            let mut delta = StateDelta::default();
-            let mut source_indices = Vec::<usize>::new();
-            let mut marking = Vec::new();
-            for (at, target) in chain.wants[index].iter().enumerate() {
-                if previous[at].0 == *target
-                    && !unnamed[at]
-                    && (headed[at].is_none() || changes[at].is_ok())
-                {
+            let mut pending = Vec::new();
+            let mut step_failed = false;
+            for (at, &target) in chain.wants[index].iter().enumerate() {
+                if stopped_histories.contains(&at) {
                     continue;
                 }
-                let history = &chain.histories[at];
-                let steps = match &mut changes[at] {
-                    Ok(steps) => steps,
-                    Err(reason) => {
-                        return Ok(Some(chain.stop(
-                            index,
-                            format!("the history of {}: {reason}", history.blob.stream),
-                        )))
-                    }
+                let needs = plan_target[at] != target
+                    || unnamed[at]
+                    || (headed[at].is_some() && !backend.walk_ok(at));
+                if needs {
+                    plan_cursor[at] = plan_cursor[at]
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("F3D state cursor overflow"))?;
+                    plan_target[at] = target;
+                    unnamed[at] = false;
+                }
+                let range = emitted_cursor[at]..plan_cursor[at];
+                let Some(last) = range.clone().next_back() else {
+                    continue;
                 };
+                let history = &chain.histories[at];
                 let name = target.as_ref().map_or_else(
                     || "empty".to_owned(),
                     |target| stored_states::stored_id(target.state).to_string(),
                 );
-                let next = match steps.pop_front() {
-                    Some(Change::Stepped(mut change, next)) => {
-                        merge(&mut delta, &mut change);
-                        next
+                let checked = backend
+                    .check_entry(at, last, history.blob.stream, &name)
+                    .and_then(|(before, next)| {
+                        after_scratch.clear();
+                        after_scratch.extend(next.iter().cloned());
+                        let removed = before
+                            .iter()
+                            .filter(|body| !after_scratch.contains(*body))
+                            .cloned()
+                            .collect::<Vec<_>>();
+                        earlier_scratch.clear();
+                        earlier_scratch.extend(before.iter().cloned());
+                        let consumed = backend.consumed_map(at);
+                        let mut added = Vec::new();
+                        for body in next.iter().filter(|body| !earlier_scratch.contains(*body)) {
+                            let owner = if chain.held[at].contains(body) {
+                                current.owners().get(body).map(|owner| (owner, None))
+                            } else if let Some((owner, rule)) = consumed.get(body) {
+                                Some((owner, (*rule != Rule::Container).then_some(*rule)))
+                            } else {
+                                chain.owners[at]
+                                    .as_ref()
+                                    .map(|owner| (owner, Some(Rule::Assumed)))
+                            };
+                            let Some((owner, rule)) = owner else {
+                                return Err(format!(
+                                    "the owner of body {body} of {} is not known",
+                                    history.blob.stream
+                                ));
+                            };
+                            added.push((body.clone(), owner.clone(), rule));
+                        }
+                        Ok((removed, added))
+                    });
+                match checked {
+                    Ok((removed, added)) => pending.push((at, range, last, removed, added)),
+                    Err(reason) => {
+                        let affected = affected_histories(chain.links, at);
+                        stopped_histories.extend(&affected);
+                        stops.push(Stop {
+                            reason,
+                            features: chain.planned[index..]
+                                .iter()
+                                .map(|planned| &chain.entries[planned.entry])
+                                .filter(|entry| touches_histories(entry, &affected))
+                                .map(|entry| entry.feature.clone())
+                                .collect(),
+                        });
+                        if touches_histories(entry, &affected) {
+                            step_failed = true;
+                        }
                     }
-                    Some(Change::Failed(reason)) => {
-                        return Ok(Some(chain.stop(
-                            index,
-                            format!("state {name} of {}: {reason}", history.blob.stream),
-                        )))
-                    }
-                    None => {
-                        return Ok(Some(chain.stop(
-                            index,
-                            format!("state {name} of {} is not read", history.blob.stream),
-                        )))
-                    }
-                };
-                if next.source.is_some() {
-                    source_indices.push(at);
                 }
-                let before = &previous[at].1;
-                after_scratch.clear();
-                after_scratch.extend(next.bodies.iter().cloned());
-                for body in before
-                    .bodies
-                    .iter()
-                    .filter(|body| !after_scratch.contains(*body))
-                {
-                    if entries.remove(body).is_some() {
-                        delta.owners.insert(body.clone(), None);
+            }
+            if step_failed {
+                continue 'items;
+            }
+            let mut step = backend.begin_step();
+            let mut marking = Vec::new();
+            for (at, range, last, removed, added) in pending {
+                if stopped_histories.contains(&at) {
+                    continue;
+                }
+                for body in removed {
+                    if entries.remove(&body).is_some() {
+                        E::remove_owner(&mut step, body);
                     }
                 }
-                earlier_scratch.clear();
-                earlier_scratch.extend(before.bodies.iter().cloned());
-                for body in next
-                    .bodies
-                    .iter()
-                    .filter(|body| !earlier_scratch.contains(*body))
-                {
-                    let owner = if chain.held[at].contains(body) {
-                        current.owners().get(body).map(|owner| (owner, None))
-                    } else if let Some((owner, rule)) = consumed[at].get(body) {
-                        Some((owner, (*rule != Rule::Container).then_some(*rule)))
-                    } else {
-                        chain.owners[at]
-                            .as_ref()
-                            .map(|owner| (owner, Some(Rule::Assumed)))
-                    };
-                    let Some((owner, rule)) = owner else {
-                        return Ok(Some(chain.stop(
-                            index,
-                            format!(
-                                "the owner of body {body} of {} is not known",
-                                history.blob.stream
-                            ),
-                        )));
-                    };
+                for (body, owner, rule) in added {
                     if let Some(rule) = rule {
                         marking.push(((at, rule, owner.clone()), body.clone()));
                     }
-                    if *owner != scope.definition {
-                        delta.owners.insert(body.clone(), Some(owner.clone()));
-                        entries.insert(body.clone(), owner.clone());
+                    if owner != scope.definition {
+                        E::insert_owner(&mut step, body.clone(), owner.clone());
+                        entries.insert(body, owner);
                     }
                 }
-                previous[at] = (*target, next);
-                unnamed[at] = false;
+                emitted_cursor[at] = range.end;
+                let change = if range.len() == 1 {
+                    backend.take_change(at, range.start)
+                } else {
+                    let mut raw = Vec::with_capacity(range.len());
+                    for idx in range {
+                        if let Some(change) = backend.take_change(at, idx) {
+                            raw.push(change);
+                        }
+                    }
+                    backend.fold_changes(raw, &carrying.ir.geometry)
+                };
+                backend.commit_target(at, last, change, &mut step);
             }
-            let sources = source_indices
-                .iter()
-                .filter_map(|&at| previous[at].1.source.as_ref())
-                .collect::<Vec<_>>();
             let held = carrying.carried.len();
-            if let Err(reason) = self.carry(&mut delta, &sources, &mut carrying)? {
-                return Ok(Some(chain.stop(index, reason)));
-            }
+            let carry_result = match backend.carry_step(self, &mut step, &mut carrying)? {
+                Ok(rewrites) => rewrites,
+                Err(reason) => {
+                    stops.push(chain.stop(index, reason));
+                    return Ok((stops, emitted_cursor));
+                }
+            };
             let owing =
                 attach_bound(&carrying.carried[held..]).and_then(|cost| owed.checked_add(cost));
             match owing.filter(|owing| {
@@ -6163,68 +6779,50 @@ impl<'r> Reader<'r, '_> {
                 Some(owing) => owed = owing,
                 None => {
                     carrying.carried.truncate(held);
-                    return Ok(Some(chain.stop(
+                    stops.push(chain.stop(
                         index,
                         "its native records do not fit the retained-byte allowance left".to_owned(),
-                    )));
+                    ));
+                    return Ok((stops, emitted_cursor));
                 }
             }
-            let count = u64_from_index(len(&delta.records) + delta.removed.len() + 1);
+            let count = backend.entity_count(&step);
             if let Err(reason) = stored_states::task(self.ctx, "the evaluation", |ctx| {
                 ctx.charge_entities(count, "project F3D v11 history states")
                     .map(Ok)
             })? {
                 carrying.carried.truncate(held);
-                return Ok(Some(chain.stop(index, reason)));
+                stops.push(chain.stop(index, reason));
+                return Ok((stops, emitted_cursor));
             }
             let delta_owner = inerts.first().copied().unwrap_or(entry);
             let delta_id = evaluation_id(delta_owner.stream, delta_owner.record)?;
-            if !current.names().is_empty() {
-                let holds = |id: &str| {
-                    unstepped.contains(id)
-                        || previous.iter().any(|(_, target)| target.named.contains(id))
-                };
-                self.names(&mut delta, &mut named, current, &holds, &delta_id);
-            }
-            self.notes(&delta.records, current.current(), &sources, &delta_id);
-            sort(&mut delta.records);
-            self.projected_ends += sources
-                .iter()
-                .map(|source| source.projected_ends)
-                .sum::<usize>();
-            let mut parts = entry.kind.parts();
-            let entry_native_ref = match (parts.next(), parts.next()) {
-                (Some(part), None) => chain.histories[part.history]
-                    .states
-                    .get(&part.state)
-                    .cloned()
-                    .and_then(native_record_id),
-                _ => None,
-            };
-            let forwarded = inerts.into_iter().map(|inert| (inert, None));
-            for (stated, native_ref) in forwarded.chain([(entry, entry_native_ref)]) {
-                let id = evaluation_id(stated.stream, stated.record)?;
-                out.push(Evaluation {
-                    configuration: configuration.cloned(),
-                    content: Some(StateContent {
-                        base: bases.link(id.clone())?,
-                        delta: std::mem::take(&mut delta),
-                    }),
-                    native_ref,
-                    ..Evaluation::new(
-                        id,
-                        scope.definition.clone(),
-                        Evaluated::State(Position::After(Member::Feature(stated.feature.clone()))),
-                        EvaluationStatus::Current,
-                    )
-                });
-            }
+            backend.finish_step(
+                self,
+                step,
+                carry_result,
+                FinishContext {
+                    unstepped: &unstepped,
+                    named: &mut named,
+                    current,
+                    current_names: &current_names,
+                    unheld_names: &mut unheld_names,
+                    delta_id: &delta_id,
+                    global: &carrying.ir.geometry,
+                    entry,
+                    inerts,
+                    histories: chain.histories,
+                    scope,
+                    configuration,
+                    bases: &mut bases,
+                },
+            )?;
             for (key, body) in marking {
                 marks.entry(key).or_default().insert(body);
             }
             prev_position = Some(entry.position);
         }
-        Ok(None)
+        Ok((stops, emitted_cursor))
     }
 
     /// Pushes the loss of each admission note of `sources` whose record
@@ -6274,6 +6872,62 @@ impl<'r> Reader<'r, '_> {
         }
     }
 
+    fn carry_referenced_unknowns(
+        &self,
+        refs: BTreeSet<String>,
+        held: &FastMap<&str, &UnknownRecord>,
+        carrying: &mut Carrying<'_, '_>,
+    ) -> Result<FastMap<String, UnknownId>, String> {
+        let mut additions = Vec::new();
+        let mut rewrites = FastMap::<String, UnknownId>::default();
+        let ir = carrying.ir;
+        let native = carrying.shared_ids.native(ir);
+        let document = carrying.shared_ids.document(ir);
+        let positions = &carrying.positions;
+        let carried = &*carrying.carried;
+        let digests = &mut carrying.digests;
+        for id in refs {
+            let unknown = held[id.as_str()];
+            let Some(plan) = decide_carry(
+                &id,
+                unknown,
+                self.fidelity,
+                digests,
+                |key| native.contains(key),
+                |key| positions.get(key).map(|&index| &carried[index]),
+            )?
+            else {
+                continue;
+            };
+            if let Some(candidate_id) = plan.rewrite {
+                rewrites.insert(id, candidate_id);
+            }
+            let Some(record) = plan.record else {
+                continue;
+            };
+            for link in record.links() {
+                if !(document.contains(link.as_str())
+                    || native.contains(link.as_str())
+                    || self.fidelity.retained_record(link).is_some())
+                {
+                    return Err(format!(
+                        "its native record {} links {link}, which the document does not hold",
+                        record.id()
+                    ));
+                }
+            }
+            additions.push(record);
+        }
+        for unknown in additions {
+            carrying
+                .positions
+                .entry(unknown.id().as_str().to_owned())
+                .or_insert(carrying.carried.len());
+            carrying.carried.push(unknown);
+        }
+        Ok(rewrites)
+    }
+
     fn carry(
         &self,
         delta: &mut StateDelta,
@@ -6288,50 +6942,11 @@ impl<'r> Reader<'r, '_> {
         if held.is_empty() {
             return Ok(Ok(()));
         }
-        let mut additions = Vec::new();
-        let mut rewrites = FastMap::<String, UnknownId>::default();
-        let ir = carrying.ir;
-        let native = carrying.shared_ids.native(ir);
-        let positions = &carrying.positions;
-        let carried = &*carrying.carried;
-        let digests = &mut carrying.digests;
-        for id in referenced(self.ctx, &delta.records, &held)? {
-            let unknown = held[id.as_str()];
-            let record = match resolve_carry_id(
-                &id,
-                unknown,
-                self.fidelity,
-                digests,
-                |key| native.contains(key),
-                |key| positions.get(key).map(|&index| &carried[index]),
-            ) {
-                CarryChoice::Reuse => continue,
-                CarryChoice::Keep => unknown.clone(),
-                CarryChoice::Rewrite(candidate_id, needs_add) => {
-                    rewrites.insert(id.clone(), candidate_id.clone());
-                    if !needs_add {
-                        continue;
-                    }
-                    let mut renamed = unknown.clone();
-                    renamed.set_id(candidate_id);
-                    renamed
-                }
-                CarryChoice::Conflict(reason) => return Ok(Err(reason)),
-            };
-            for link in record.links() {
-                let document = carrying.shared_ids.document(ir);
-                if !(document.contains(link.as_str())
-                    || native.contains(link.as_str())
-                    || self.fidelity.retained_record(link).is_some())
-                {
-                    return Ok(Err(format!(
-                        "its native record {} links {link}, which the document does not hold",
-                        record.id()
-                    )));
-                }
-            }
-            additions.push(record);
-        }
+        let refs = referenced_unknowns(self.ctx, &delta.records, &held)?;
+        let rewrites = match self.carry_referenced_unknowns(refs, &held, carrying) {
+            Ok(rewrites) => rewrites,
+            Err(reason) => return Ok(Err(reason)),
+        };
         if !rewrites.is_empty() {
             let lookup: FastMap<&str, UnknownId> = rewrites
                 .iter()
@@ -6339,27 +6954,20 @@ impl<'r> Reader<'r, '_> {
                 .collect();
             rewrite_unknown_references(&mut delta.records, &lookup)?;
         }
-        for unknown in additions {
-            carrying
-                .positions
-                .entry(unknown.id().as_str().to_owned())
-                .or_insert(carrying.carried.len());
-            carrying.carried.push(unknown);
-        }
         Ok(Ok(()))
     }
 
     fn notes_deferred(
         &mut self,
-        (arena, change_refs, global_geometry): (&WalkArena, &[ChangeRef], &Topology),
+        (arena, changes, global_geometry): (&WalkArena, &[DeferredChange], &Topology),
         rewrites: &FastMap<String, UnknownId>,
         current: &Current<'_>,
         sources: &[&StoredSourceMeta],
         evaluation: &EvaluationId,
     ) -> Result<(), CodecError> {
         let mut helices = HashSet::<&str>::new();
-        for &change_ref in change_refs {
-            if let Some(delta) = arena.delta_ref(change_ref) {
+        for change in changes {
+            if let Some(delta) = change.delta_ref(arena) {
                 for edit in &delta.records.procedural_curves {
                     let curve = edit.resolve(&global_geometry.procedural_curves);
                     if matches!(curve.definition(), ProceduralCurveDefinition::Helix(_)) {
@@ -6370,8 +6978,8 @@ impl<'r> Reader<'r, '_> {
         }
         if !helices.is_empty() {
             let mut has_stated_helix = false;
-            for &change_ref in change_refs {
-                if let Some(delta) = arena.delta_ref(change_ref) {
+            for change in changes {
+                if let Some(delta) = change.delta_ref(arena) {
                     if !current
                         .stated_compact(&delta.records, global_geometry, &helices)
                         .is_empty()
@@ -6403,8 +7011,8 @@ impl<'r> Reader<'r, '_> {
         }
         let mut stated_ids = FastSet::<String>::default();
         if rewrites.is_empty() {
-            for &change_ref in change_refs {
-                if let Some(delta) = arena.delta_ref(change_ref) {
+            for change in changes {
+                if let Some(delta) = change.delta_ref(arena) {
                     for id in current.stated_compact(&delta.records, global_geometry, &noted) {
                         stated_ids.insert(id.to_owned());
                     }
@@ -6415,8 +7023,8 @@ impl<'r> Reader<'r, '_> {
                 .iter()
                 .map(|(k, v)| (k.as_str(), v.clone()))
                 .collect();
-            for &change_ref in change_refs {
-                if let Some(delta) = arena.delta_ref(change_ref) {
+            for change in changes {
+                if let Some(delta) = change.delta_ref(arena) {
                     let mut cloned = delta.records.to_topology(global_geometry);
                     rewrite_unknown_references(&mut cloned, &lookup)?;
                     for id in stated(&cloned, current, &noted) {
@@ -6439,7 +7047,7 @@ impl<'r> Reader<'r, '_> {
     fn carry_deferred(
         &self,
         arena: &WalkArena,
-        change_refs: &[ChangeRef],
+        changes: &[DeferredChange],
         sources: &[&StoredSourceMeta],
         carrying: &mut Carrying<'_, '_>,
     ) -> Result<Result<FastMap<String, UnknownId>, String>, CodecError> {
@@ -6451,94 +7059,38 @@ impl<'r> Reader<'r, '_> {
         if held.is_empty() {
             return Ok(Ok(FastMap::default()));
         }
-        let mut refs = BTreeSet::new();
-        for &change_ref in change_refs {
-            if let Some(delta) = arena.delta_ref(change_ref) {
-                refs.extend(referenced_compact(
-                    self.ctx,
-                    &delta.records,
-                    &carrying.ir.geometry,
-                    &held,
-                )?);
-            }
-        }
-        let mut additions = Vec::new();
-        let mut rewrites = FastMap::<String, UnknownId>::default();
-        let ir = carrying.ir;
-        let native = carrying.shared_ids.native(ir);
-        let positions = &carrying.positions;
-        let carried = &*carrying.carried;
-        let digests = &mut carrying.digests;
-        for id in refs {
-            let unknown = held[id.as_str()];
-            let record = match resolve_carry_id(
-                &id,
-                unknown,
-                self.fidelity,
-                digests,
-                |key| native.contains(key),
-                |key| positions.get(key).map(|&index| &carried[index]),
-            ) {
-                CarryChoice::Reuse => continue,
-                CarryChoice::Keep => unknown.clone(),
-                CarryChoice::Rewrite(candidate_id, needs_add) => {
-                    rewrites.insert(id.clone(), candidate_id.clone());
-                    if !needs_add {
-                        continue;
-                    }
-                    let mut renamed = unknown.clone();
-                    renamed.set_id(candidate_id);
-                    renamed
-                }
-                CarryChoice::Conflict(reason) => return Ok(Err(reason)),
-            };
-            for link in record.links() {
-                let document = carrying.shared_ids.document(ir);
-                if !(document.contains(link.as_str())
-                    || native.contains(link.as_str())
-                    || self.fidelity.retained_record(link).is_some())
-                {
-                    return Ok(Err(format!(
-                        "its native record {} links {link}, which the document does not hold",
-                        record.id()
-                    )));
-                }
-            }
-            additions.push(record);
-        }
-        for unknown in additions {
-            carrying
-                .positions
-                .entry(unknown.id().as_str().to_owned())
-                .or_insert(carrying.carried.len());
-            carrying.carried.push(unknown);
-        }
-        Ok(Ok(rewrites))
+        let refs = collect_deferred_refs(
+            self.ctx,
+            arena,
+            changes,
+            sources.len(),
+            &carrying.ir.geometry,
+            &held,
+        )?;
+        Ok(self.carry_referenced_unknowns(refs, &held, carrying))
     }
 
-    fn names_deferred(
+    fn apply_names(
         &mut self,
-        (arena, change_refs, global_geometry): (&WalkArena, &[ChangeRef], &Topology),
+        (changed, removed): (&[&str], &[&str]),
+        (current_names, unheld_names): (&CurrentNamesById<'_>, &mut Vec<&str>),
         (names_delta, named): (
             &mut BTreeMap<EntityRef, Option<NameEntry>>,
             &mut BTreeSet<EntityRef>,
         ),
-        current: &ScopeCurrentView<'_>,
         holds: &dyn Fn(&str) -> bool,
         evaluation: &EvaluationId,
     ) {
-        if current.names().is_empty() {
-            return;
-        }
-        let mut changed = Vec::new();
-        for &change_ref in change_refs {
-            if let Some(delta) = arena.delta_ref(change_ref) {
-                changed.extend(ids_compact(&delta.records, global_geometry));
+        let mut touched = Vec::new();
+        for &id in changed.iter().chain(removed).chain(unheld_names.iter()) {
+            if let Some(entries) = current_names.get(id) {
+                touched.extend(entries.iter().copied());
             }
         }
-        changed.sort_unstable();
-        changed.dedup();
-        for (entity, entry) in current.names() {
+        unheld_names.clear();
+        touched.sort_unstable_by_key(|(entity, _)| *entity);
+        touched.dedup_by_key(|(entity, _)| *entity);
+        for (entity, entry) in touched {
             let held = holds(entity.id());
             if held && !named.contains(entity) {
                 names_delta.insert(entity.clone(), Some(entry.clone()));
@@ -6555,33 +7107,61 @@ impl<'r> Reader<'r, '_> {
         }
     }
 
+    fn names_deferred(
+        &mut self,
+        (arena, changes, global_geometry): (&WalkArena, &[DeferredChange], &Topology),
+        (names_delta, named): (
+            &mut BTreeMap<EntityRef, Option<NameEntry>>,
+            &mut BTreeSet<EntityRef>,
+        ),
+        current_names: &CurrentNamesById<'_>,
+        unheld_names: &mut Vec<&str>,
+        holds: &dyn Fn(&str) -> bool,
+        evaluation: &EvaluationId,
+    ) {
+        if current_names.is_empty() {
+            return;
+        }
+        let mut changed = Vec::new();
+        let mut removed = Vec::new();
+        for change in changes {
+            if let Some(delta) = change.delta_ref(arena) {
+                (&delta.records, global_geometry).for_each_id(|id| changed.push(id));
+                removed.extend(delta.removed.iter().map(RecordRef::id));
+            }
+        }
+        changed.sort_unstable();
+        changed.dedup();
+        self.apply_names(
+            (&changed, &removed),
+            (current_names, unheld_names),
+            (names_delta, named),
+            holds,
+            evaluation,
+        );
+    }
+
     fn names(
         &mut self,
         delta: &mut StateDelta,
         named: &mut BTreeSet<EntityRef>,
-        current: &ScopeCurrentView<'_>,
+        current_names: &CurrentNamesById<'_>,
+        unheld_names: &mut Vec<&str>,
         holds: &dyn Fn(&str) -> bool,
         evaluation: &EvaluationId,
     ) {
-        if current.names().is_empty() {
+        if current_names.is_empty() {
             return;
         }
-        let changed = ids(&delta.records);
-        for (entity, entry) in current.names() {
-            let held = holds(entity.id());
-            if held && !named.contains(entity) {
-                delta.names.insert(entity.clone(), Some(entry.clone()));
-                named.insert(entity.clone());
-            } else if !held && named.remove(entity) {
-                delta.names.insert(entity.clone(), None);
-            }
-            if held && changed.binary_search(&entity.id()).is_ok() {
-                self.losses.push(F3dLossCode::HistoryStateNameInherited.note(format!(
-                    "evaluation {evaluation}: {} keeps its current name, and the state changes its record.",
-                    entity.id()
-                )));
-            }
-        }
+        let changed = sorted_topology_ids(&delta.records);
+        let removed = delta.removed.iter().map(RecordRef::id).collect::<Vec<_>>();
+        self.apply_names(
+            (&changed, &removed),
+            (current_names, unheld_names),
+            (&mut delta.names, named),
+            holds,
+            evaluation,
+        );
     }
 }
 
@@ -6632,12 +7212,7 @@ fn native_ids(token: NativeToken, ir: &CadIr) -> PackedIdSet {
 
 fn geometry_id_set(topology: &Topology) -> PackedIdSet {
     let mut ids = Vec::new();
-    macro_rules! collect {
-        ($($field:ident $arm:ident),*) => {
-            $(ids.extend(topology.$field.iter().map(ArenaRecord::record_identity));)*
-        };
-    }
-    topology_arenas!(collect);
+    topology.for_each_id(|id| ids.push(id));
     PackedIdSet::from_iter(ids)
 }
 
@@ -6658,11 +7233,28 @@ fn fast_payload_hash(bytes: &[u8]) -> u64 {
     if bytes.len() <= 64 {
         hasher.write(bytes);
     } else {
-        let tail = bytes.len() - 8;
+        let Some(tail) = bytes.len().checked_sub(8) else {
+            hasher.write(bytes);
+            return hasher.finish();
+        };
+        let Some(q1) = tail.checked_div(4) else {
+            hasher.write(bytes);
+            return hasher.finish();
+        };
+        let Some(q2) = tail.checked_div(2) else {
+            hasher.write(bytes);
+            return hasher.finish();
+        };
+        let Some(q3) = q1.checked_mul(3) else {
+            hasher.write(bytes);
+            return hasher.finish();
+        };
         hasher.write(&bytes[..8]);
-        hasher.write(&bytes[tail / 4..tail / 4 + 8]);
-        hasher.write(&bytes[tail / 2..tail / 2 + 8]);
-        hasher.write(&bytes[(tail / 4) * 3..(tail / 4) * 3 + 8]);
+        for start in [q1, q2, q3] {
+            if let Some(slice) = start.checked_add(8).and_then(|end| bytes.get(start..end)) {
+                hasher.write(slice);
+            }
+        }
         hasher.write(&bytes[tail..]);
     }
     hasher.finish()
@@ -6933,62 +7525,137 @@ fn rewrite_unknown_references(
     Ok(())
 }
 
-fn referenced(
+trait CarrierRecordView {
+    fn try_visit_carrier_references(
+        &self,
+        ctx: &DecodeContext<'_>,
+        f: &mut impl FnMut(&str) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError>;
+}
+
+impl CarrierRecordView for Topology {
+    fn try_visit_carrier_references(
+        &self,
+        ctx: &DecodeContext<'_>,
+        f: &mut impl FnMut(&str) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
+        macro_rules! visit {
+            ($($field:ident),*) => {$(
+                for record in &self.$field {
+                    record.visit_references(ctx, f)?;
+                }
+            )*};
+        }
+        visit!(
+            surfaces,
+            curves,
+            pcurves,
+            procedural_surfaces,
+            procedural_curves
+        );
+        Ok(())
+    }
+}
+
+impl CarrierRecordView for (&CompactTopologyEdits, &Topology) {
+    fn try_visit_carrier_references(
+        &self,
+        ctx: &DecodeContext<'_>,
+        f: &mut impl FnMut(&str) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
+        let (edits, global_geometry) = *self;
+        macro_rules! visit {
+            ($($field:ident),*) => {$(
+                for edit in &edits.$field {
+                    edit.resolve(&global_geometry.$field).visit_references(ctx, f)?;
+                }
+            )*};
+        }
+        visit!(
+            surfaces,
+            curves,
+            pcurves,
+            procedural_surfaces,
+            procedural_curves
+        );
+        Ok(())
+    }
+}
+
+fn referenced_unknowns<V: CarrierRecordView>(
     ctx: &DecodeContext<'_>,
-    records: &Topology,
+    view: &V,
     held: &FastMap<&str, &UnknownRecord>,
 ) -> Result<BTreeSet<String>, CodecError> {
     let mut referenced = BTreeSet::new();
-    macro_rules! visit {
-        ($($field:ident),*) => {$(
-            for record in &records.$field {
-                record.visit_references(ctx, &mut |target| {
-                    if held.contains_key(target) {
-                        referenced.insert(target.to_owned());
-                    }
-                    Ok(())
-                })?;
-            }
-        )*};
-    }
-    visit!(
-        surfaces,
-        curves,
-        pcurves,
-        procedural_surfaces,
-        procedural_curves
-    );
+    view.try_visit_carrier_references(ctx, &mut |target| {
+        if held.contains_key(target) {
+            referenced.insert(target.to_owned());
+        }
+        Ok(())
+    })?;
     Ok(referenced)
 }
 
-fn referenced_compact(
+struct CarryPlan {
+    rewrite: Option<UnknownId>,
+    record: Option<UnknownRecord>,
+}
+
+fn collect_deferred_refs(
     ctx: &DecodeContext<'_>,
-    edits: &CompactTopologyEdits,
+    arena: &WalkArena,
+    changes: &[DeferredChange],
+    source_count: usize,
     global_geometry: &Topology,
     held: &FastMap<&str, &UnknownRecord>,
 ) -> Result<BTreeSet<String>, CodecError> {
-    let mut referenced = BTreeSet::new();
-    macro_rules! visit {
-        ($($field:ident),*) => {$(
-            for edit in &edits.$field {
-                let record = edit.resolve(&global_geometry.$field);
-                record.visit_references(ctx, &mut |target| {
-                    if held.contains_key(target) {
-                        referenced.insert(target.to_owned());
-                    }
-                    Ok(())
-                })?;
+    let mut refs = BTreeSet::new();
+    for change in changes {
+        if let Some(delta) = change.delta_ref(arena) {
+            if source_count == 1 {
+                if let Some(cached) = &delta.referenced {
+                    refs.extend(cached.iter().cloned());
+                    continue;
+                }
             }
-        )*};
+            refs.extend(referenced_unknowns(
+                ctx,
+                &(&delta.records, global_geometry),
+                held,
+            )?);
+        }
     }
-    visit!(
-        surfaces,
-        curves,
-        pcurves,
-        procedural_surfaces,
-        procedural_curves
-    );
-    Ok(referenced)
+    Ok(refs)
+}
+
+fn decide_carry<'a>(
+    id: &str,
+    unknown: &UnknownRecord,
+    fidelity: &SourceFidelity,
+    digests: &mut DigestCache,
+    is_native: impl Fn(&str) -> bool,
+    lookup: impl Fn(&str) -> Option<&'a UnknownRecord>,
+) -> Result<Option<CarryPlan>, String> {
+    match resolve_carry_id(id, unknown, fidelity, digests, is_native, lookup) {
+        CarryChoice::Reuse => Ok(None),
+        CarryChoice::Keep => Ok(Some(CarryPlan {
+            rewrite: None,
+            record: Some(unknown.clone()),
+        })),
+        CarryChoice::Rewrite(candidate_id, needs_add) => {
+            let record = needs_add.then(|| {
+                let mut renamed = unknown.clone();
+                renamed.set_id(candidate_id.clone());
+                renamed
+            });
+            Ok(Some(CarryPlan {
+                rewrite: Some(candidate_id),
+                record,
+            }))
+        }
+        CarryChoice::Conflict(reason) => Err(reason),
+    }
 }
 
 struct CarryStop<'r, 'c, 'task> {
@@ -7001,7 +7668,7 @@ struct CarryStop<'r, 'c, 'task> {
 }
 
 impl StepStop for CarryStop<'_, '_, '_> {
-    fn stops(&mut self, change: &CompactChangeDelta, source: &Source) -> bool {
+    fn stops(&mut self, change: &mut CompactChangeDelta, source: &Source) -> bool {
         let held = source
             .unknowns
             .iter()
@@ -7011,33 +7678,30 @@ impl StepStop for CarryStop<'_, '_, '_> {
             return false;
         }
         let Ok(referenced) =
-            referenced_compact(self.ctx, &change.records, &self.ir.geometry, &held)
+            referenced_unknowns(self.ctx, &(&change.records, &self.ir.geometry), &held)
         else {
             return false;
         };
+        change.referenced = Some(referenced.iter().cloned().collect());
+        let native = self.shared_ids.native(self.ir);
         for id in referenced {
             let unknown = held[id.as_str()];
-            match resolve_carry_id(
+            match decide_carry(
                 &id,
                 unknown,
                 self.fidelity,
                 &mut self.digests,
-                |key| self.shared_ids.native(self.ir).contains(key),
+                |key| native.contains(key),
                 |key| self.carried.get(key),
             ) {
-                CarryChoice::Reuse => {}
-                CarryChoice::Keep => {
-                    self.carried.insert(id, unknown.clone());
+                Ok(None | Some(CarryPlan { record: None, .. })) => {}
+                Ok(Some(CarryPlan {
+                    record: Some(record),
+                    ..
+                })) => {
+                    self.carried.insert(record.id().as_str().to_owned(), record);
                 }
-                CarryChoice::Rewrite(candidate_id, needs_add) => {
-                    if needs_add {
-                        let mut renamed = unknown.clone();
-                        renamed.set_id(candidate_id.clone());
-                        self.carried
-                            .insert(candidate_id.as_str().to_owned(), renamed);
-                    }
-                }
-                CarryChoice::Conflict(_) => return true,
+                Err(_) => return true,
             }
         }
         false
@@ -7063,39 +7727,27 @@ impl Reach {
     ) -> (Vec<Option<RankedWant>>, Vec<usize>) {
         let (mut targets, mut items) = targets(head, wants, at, unnamed);
         items.truncate(items.partition_point(|item| *item <= self.0));
-        targets.truncate(items.len() + 1);
+        if let Some(len) = items.len().checked_add(1) {
+            targets.truncate(len);
+        }
         (targets, items)
     }
 
     #[cfg(test)]
-    fn walked(
-        &mut self,
-        walk: &Result<Walk, String>,
-        items: &[usize],
-        head: Option<RankedWant>,
-        wants: &[Vec<Option<RankedWant>>],
-        at: usize,
-    ) {
+    fn walked(&mut self, walk: &Result<Walk, String>, items: &[usize]) {
         let stop = match walk {
-            Ok(walk) => walk.steps.stops_at.map(|change| items[change]),
-            Err(_) => wants.iter().position(|wants| wants[at] != head),
+            Ok(walk) if walk.steps.stops_chain => walk.steps.stops_at.map(|change| items[change]),
+            _ => None,
         };
         if let Some(stop) = stop {
             self.0 = self.0.min(stop);
         }
     }
 
-    fn walked_stored(
-        &mut self,
-        walk: &Result<StoredWalkSteps, String>,
-        items: &[usize],
-        head: Option<RankedWant>,
-        wants: &[Vec<Option<RankedWant>>],
-        at: usize,
-    ) {
+    fn walked_stored(&mut self, walk: &Result<StoredWalkSteps, String>, items: &[usize]) {
         let stop = match walk {
-            Ok(steps) => steps.stops_at.map(|change| items[change]),
-            Err(_) => wants.iter().position(|wants| wants[at] != head),
+            Ok(steps) if steps.stops_chain => steps.stops_at.map(|change| items[change]),
+            _ => None,
         };
         if let Some(stop) = stop {
             self.0 = self.0.min(stop);
@@ -7122,6 +7774,66 @@ fn targets(
         }
     }
     (out, items)
+}
+
+fn extend_removed(out: &mut Vec<RecordRef>, next: Vec<RecordRef>) {
+    if next.is_empty() {
+        return;
+    }
+    if out.is_empty() {
+        *out = next;
+        return;
+    }
+    let mut seen: FastSet<String> = out.iter().map(|r| r.id().to_owned()).collect();
+    for rem in next {
+        if seen.insert(rem.id().to_owned()) {
+            out.push(rem);
+        }
+    }
+}
+
+fn fold_deltas(deltas: impl IntoIterator<Item = StateDelta>) -> StateDelta {
+    let mut iter = deltas.into_iter();
+    let Some(mut out) = iter.next() else {
+        return StateDelta::default();
+    };
+    for next in iter {
+        let removed_ids: FastSet<&str> = next.removed.iter().map(RecordRef::id).collect();
+        overlay(&mut out.records, next.records, &|id| {
+            removed_ids.contains(id)
+        });
+        extend_removed(&mut out.removed, next.removed);
+    }
+    out
+}
+
+fn fold_compact_deltas<'a>(
+    deltas: impl IntoIterator<Item = &'a CompactChangeDelta>,
+    global: &Topology,
+) -> CompactChangeDelta {
+    let mut iter = deltas.into_iter();
+    let Some(first) = iter.next() else {
+        return CompactChangeDelta::default();
+    };
+    let mut out = first.clone();
+    out.referenced = None;
+    for next in iter {
+        let removed_ids: FastSet<&str> = next.removed.iter().map(RecordRef::id).collect();
+        macro_rules! fold {
+            ($($field:ident $arm:ident),*) => {$(
+                overlay_records(
+                    &mut out.records.$field,
+                    next.records.$field.clone(),
+                    &|id| removed_ids.contains(id),
+                    global.$field.as_slice(),
+                    |edit, arena| edit.resolve(arena).record_identity(),
+                );
+            )*};
+        }
+        topology_arenas!(fold);
+        extend_removed(&mut out.removed, next.removed.clone());
+    }
+    out
 }
 
 fn merge(delta: &mut StateDelta, change: &mut StateDelta) {
@@ -7234,37 +7946,48 @@ fn scope_history(
     candidates.find(|index| is_history_of_blob(bound, histories[*index].name))
 }
 
-fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
+fn unique_or_scope_history(
+    histories: &[History<'_>],
+    tail: &Tail<'_>,
+    state: i64,
+) -> Result<usize, Vec<usize>> {
     let stored = histories
         .iter()
         .enumerate()
         .filter(|(_, history)| history.states.contains_key(&state))
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
-    let history = match stored.as_slice() {
-        [] if state == 0
-            && histories.iter().any(|history| {
-                history
-                    .states
-                    .contains_key(&stored_states::UNNUMBERED_HEAD)
-            }) =>
-        {
-            return Kind::Unresolved(
-                "it stores the state id 0, which is the identity of a history head that no item is taken to commit"
-                    .to_owned(),
-            )
+    match stored.as_slice() {
+        [one] => Ok(*one),
+        [] => Err(stored),
+        _ => scope_history(histories, tail, stored.iter().copied()).ok_or(stored),
+    }
+}
+
+fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
+    let history = match unique_or_scope_history(histories, tail, state) {
+        Ok(history) => history,
+        Err(stored) if stored.is_empty() => {
+            if state == 0
+                && histories
+                    .iter()
+                    .any(|history| history.states.contains_key(&stored_states::UNNUMBERED_HEAD))
+            {
+                return Kind::Unresolved(
+                    "it stores the state id 0, which is the identity of a history head that no item is taken to commit"
+                        .to_owned(),
+                );
+            }
+            return Kind::Unresolved(format!("the file stores no state {state}"));
         }
-        [] => return Kind::Unresolved(format!("the file stores no state {state}")),
-        [one] => Some(*one),
-        _ => scope_history(histories, tail, stored.iter().copied()),
-    };
-    let Some(history) = history else {
-        return Kind::Ambiguous {
-            state,
-            stored,
-            previous: tail.previous,
-            contested: None,
-        };
+        Err(stored) => {
+            return Kind::Ambiguous {
+                state,
+                stored,
+                previous: tail.previous,
+                contested: None,
+            };
+        }
     };
     Kind::Bound {
         history,
@@ -7273,8 +7996,8 @@ fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
     }
 }
 
-const HEAVY_WS_BUDGET: u64 = 512 << 20;
-const MASSIVE_HEAVY_BLOB_BYTES: usize = 16 << 20;
+const HEAVY_WS_BUDGET: u64 = 640 << 20;
+const HEAVY_WAVE_RAW_BYTES_CAP: u64 = 52 << 20;
 const LARGE_HEAVY_BLOB_BYTES: usize = 32 << 20;
 const EXTREME_HEAVY_BLOB_BYTES: usize = 128 << 20;
 
@@ -7295,22 +8018,40 @@ fn heavy_concurrency_plan(
             (2, 8)
         };
         u64_from_index(max_heavy_blob)
-            .checked_mul(6)
+            .checked_mul(7)
+            .and_then(|ws| ws.checked_div(2))
             .map(|ws| ws.max(64 << 20))
-            .and_then(|est_ws| usize::try_from(HEAVY_WS_BUDGET / est_ws).ok())
-            .map_or(1, |n| n.clamp(min_cap, max_cap))
+            .and_then(|est_ws| HEAVY_WS_BUDGET.checked_div(est_ws))
+            .and_then(|count| usize::try_from(count).ok())
+            .map_or(1_usize, |n| n.clamp(min_cap, max_cap))
     };
-    let heavy_concurrent = (workers / 2).clamp(2, 8).min(workers).min(ws_cap);
-    let heavy_wave_cap = heavy_concurrent.min(if max_heavy_blob >= MASSIVE_HEAVY_BLOB_BYTES {
-        2
-    } else {
-        4
-    });
+    let heavy_concurrent = workers
+        .checked_div(2)
+        .map_or(2_usize, |half| half.clamp(2, 4))
+        .min(workers)
+        .min(ws_cap);
+    let heavy_wave_cap = heavy_concurrent;
     (heavy_concurrent, heavy_wave_cap)
 }
 
+#[cfg(test)]
 fn heavy_inner_workers_for(outer_workers: usize, active_heavy: usize) -> usize {
-    (outer_workers / active_heavy.max(1)).clamp(1, 8)
+    if outer_workers <= 1 {
+        return 1;
+    }
+    outer_workers
+        .checked_div(active_heavy.max(1))
+        .map_or(2_usize, |share| share.clamp(2, 6))
+        .min(outer_workers)
+}
+
+fn dynamic_heavy_inner_workers(outer_workers: usize, active_outer: usize) -> usize {
+    if outer_workers <= 1 {
+        return 1;
+    }
+    outer_workers
+        .checked_div(active_outer.max(1))
+        .map_or(2_usize, |share| share.clamp(2, outer_workers))
 }
 
 fn release_unpinned_history_raw(source: HistorySource<'_>) {
@@ -7547,37 +8288,47 @@ fn evaluation_id(stream: &str, record: u64) -> Result<EvaluationId, CodecError> 
         .map_err(CodecError::malformed)
 }
 
-fn ids_compact<'a>(edits: &'a CompactTopologyEdits, global: &'a Topology) -> Vec<&'a str> {
-    let mut found = Vec::new();
-    macro_rules! collect {
-        ($($field:ident $arm:ident),*) => {
-            $(found.extend(edits.$field.iter().map(|e| e.resolve(&global.$field).record_identity()));)*
-        };
-    }
-    topology_arenas!(collect);
-    found.sort_unstable();
-    found.dedup();
-    found
+pub(super) trait TopologyIdView<'a> {
+    fn for_each_id(self, f: impl FnMut(&'a str));
 }
 
-fn ids(topology: &Topology) -> Vec<&str> {
-    let mut found = Vec::new();
-    macro_rules! collect {
-        ($($field:ident $arm:ident),*) => {
-            $(found.extend(topology.$field.iter().map(ArenaRecord::record_identity));)*
-        };
+impl<'a> TopologyIdView<'a> for &'a Topology {
+    fn for_each_id(self, f: impl FnMut(&'a str)) {
+        self.identities().for_each(f);
     }
-    topology_arenas!(collect);
+}
+
+impl<'a> TopologyIdView<'a> for (&'a CompactTopologyEdits, &'a Topology) {
+    fn for_each_id(self, mut f: impl FnMut(&'a str)) {
+        let (edits, global) = self;
+        macro_rules! run {
+            ($($field:ident $arm:ident),*) => {
+                $(for edit in &edits.$field { f(edit.resolve(&global.$field).record_identity()); })*
+            };
+        }
+        topology_arenas!(run);
+    }
+}
+
+pub(super) fn sorted_topology_ids<'a>(view: impl TopologyIdView<'a>) -> Vec<&'a str> {
+    let mut found = Vec::new();
+    view.for_each_id(|id| found.push(id));
     found.sort_unstable();
     found.dedup();
     found
 }
 
 fn len(topology: &Topology) -> usize {
-    let mut count = 0;
+    let mut count = 0_usize;
     macro_rules! add {
         ($($field:ident $arm:ident),*) => {
-            $(count += topology.$field.len();)*
+            $(
+                if let Some(next) = count.checked_add(topology.$field.len()) {
+                    count = next;
+                } else {
+                    return usize::MAX;
+                }
+            )*
         };
     }
     topology_arenas!(add);
@@ -7601,4 +8352,24 @@ fn sort(topology: &mut Topology) {
         };
     }
     topology_arenas!(order);
+}
+
+#[cfg(test)]
+mod streaming_tests {
+    use super::*;
+
+    #[test]
+    fn dynamic_heavy_inner_workers_scales_solo_straggler_without_oversubscribing() {
+        assert_eq!(dynamic_heavy_inner_workers(1, 1), 1);
+        assert_eq!(dynamic_heavy_inner_workers(16, 1), 16);
+        assert_eq!(dynamic_heavy_inner_workers(16, 2), 8);
+        assert_eq!(dynamic_heavy_inner_workers(16, 3), 5);
+        assert_eq!(dynamic_heavy_inner_workers(16, 4), 4);
+        assert_eq!(dynamic_heavy_inner_workers(16, 10), 2);
+        assert_eq!(dynamic_heavy_inner_workers(2, 1), 2);
+        assert_eq!(dynamic_heavy_inner_workers(2, 4), 2);
+        for active in 1..=8 {
+            assert!(active * dynamic_heavy_inner_workers(16, active) <= 16);
+        }
+    }
 }

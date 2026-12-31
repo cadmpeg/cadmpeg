@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stored faces and body boxes of older open protrusions (§6.7).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::{Angle, Dimension, Length, Limit, Object, Point3, ProfileRun, Span, EPS_FULL_TURN};
 use crate::layout::{older_body_box_long as long, older_body_box_short as short};
@@ -102,10 +103,16 @@ fn corners(object: &Object<'_>) -> Option<[FinitePoint3; 2]> {
     };
     let (low, high) =
         if let Some(start) = framed(long::LEN, &long::PREFIX_VALUE, &long::SUFFIX_VALUE) {
-            (start + long::LOW, start + long::HIGH)
+            (
+                start.checked_add(long::LOW)?,
+                start.checked_add(long::HIGH)?,
+            )
         } else {
             let start = framed(short::LEN, &short::PREFIX_VALUE, &short::SUFFIX_VALUE)?;
-            (start + short::LOW, start + short::HIGH)
+            (
+                start.checked_add(short::LOW)?,
+                start.checked_add(short::HIGH)?,
+            )
         };
     let (low, high) = (vec3_at(bytes, low)?, vec3_at(bytes, high)?);
     if low.x >= high.x || low.y >= high.y || low.z >= high.z {

@@ -23,6 +23,8 @@ mod pair_supports;
 
 mod stored_spine_fit;
 
+mod section_order;
+
 mod shared_blend;
 
 mod periodic_loop;
@@ -198,14 +200,20 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         let saw_scope = AtomicBool::new(true);
         let items: Vec<usize> = (0..16).collect();
         let results = shared.scope(|| {
-            super::ordered_derive(ctx, None, &items, |_, &item| {
-                let active =
-                    Projections::current().is_some_and(|current| Arc::ptr_eq(&current, &shared));
-                if !active {
-                    saw_scope.store(false, Ordering::Relaxed);
-                }
-                Ok(item * 2)
-            })
+            super::ordered_on_workers(
+                ctx,
+                None,
+                super::MAX_DERIVED_PCURVE_WORKERS,
+                &items,
+                |_, &item| {
+                    let active = Projections::current()
+                        .is_some_and(|current| Arc::ptr_eq(&current, &shared));
+                    if !active {
+                        saw_scope.store(false, Ordering::Relaxed);
+                    }
+                    Ok(item * 2)
+                },
+            )
             .unwrap()
         });
         assert!(saw_scope.load(Ordering::Relaxed));
@@ -248,12 +256,12 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
     ));
     brep.points.push(Point::new(
         cyl_p0.clone(),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0)).unwrap(),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0)).unwrap(),
         None,
     ));
     brep.points.push(Point::new(
         cyl_p1.clone(),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 5.0)).unwrap(),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(2.0, 0.0, 5.0)).unwrap(),
         None,
     ));
     brep.vertices.push(Vertex::new(cyl_v0.clone(), cyl_p0));
@@ -320,7 +328,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
     ));
     brep.points.push(Point::new(
         sph_p.clone(),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
         None,
     ));
     brep.vertices.push(Vertex::new(sph_v.clone(), sph_p));
@@ -391,12 +399,12 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
     ));
     brep.points.push(Point::new(
         nurbs_p0.clone(),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 5.0, 0.0)).unwrap(),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 5.0, 0.0)).unwrap(),
         None,
     ));
     brep.points.push(Point::new(
         nurbs_p1.clone(),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(10.0, 5.0, 0.0)).unwrap(),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(10.0, 5.0, 0.0)).unwrap(),
         None,
     ));
     brep.vertices.push(Vertex::new(nurbs_v0.clone(), nurbs_p0));

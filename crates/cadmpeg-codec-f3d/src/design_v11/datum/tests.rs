@@ -50,6 +50,8 @@ fn codes(losses: &[LossNote]) -> Vec<&str> {
 }
 
 mod compact_angle_plane;
+mod derivation_datums;
+mod edge_reference_list;
 mod foreign_offset_parent;
 mod line_angle_plane;
 mod one_selection_work_plane;
@@ -957,7 +959,7 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
 fn offset_parent_witness_subtracts_signed_distance_along_the_normal() {
     use cadmpeg_ir::geometry::InlineSurface;
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
     let plane = PlaneValue {
         origin: FinitePoint3::new(Point3::new(4.0, 20.0, 6.0)).unwrap(),
         normal: UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),

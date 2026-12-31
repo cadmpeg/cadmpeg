@@ -6,7 +6,6 @@ use crate::test_support::history::{edge_operand, history, history_scope, linked_
 use cadmpeg_f3d_native::history_records::{AsmHistoricalPickTags, AsmHistoricalTopology};
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
-use std::collections::HashMap;
 
 /// The edge slot of the operand with record index 20 of a `Fillet` that deletes
 /// the edges 17 and 18, where the input state holds `tags`.
@@ -44,7 +43,7 @@ fn select(tags: &[(AsmHistoricalEntityKind, i64, &[u32])]) -> Option<i64> {
         std::slice::from_ref(&scope),
         &[],
         std::slice::from_ref(&history),
-        &HashMap::from([(scope.id.clone(), history.id.clone())]),
+        &crate::test_support::history::drafted_histories([(scope.id.clone(), history.id.clone())]),
     )
     .unwrap();
     assert_eq!(operand.recipe_state_id, Some(1));

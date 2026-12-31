@@ -11,6 +11,7 @@ use super::fixtures::{
     self, container, entity_refs, name_entries, name_tables, occurrence_path, real, record_refs,
     text,
 };
+use crate::brep::Topology;
 use crate::design::configuration::{
     Arrangement, ArrangementAppearance, ArrangementKind, ArrangementMove, ArrangementRef,
     DefinitionOverride, DesignConfiguration, FeatureStateOverride, MaterialOverride, MaterialRef,
@@ -22,6 +23,7 @@ use crate::design::dimension::Dimension;
 use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
+use crate::design::nested_override::{NestedOverride, RepresentationRef};
 use crate::design::ops::body::TransformStep;
 use crate::design::ops::sheet_metal::{BendAllowance, BendSpec, RadiusSide, SheetMetalRule};
 use crate::design::options::{NativeOption, NativeOptions};
@@ -36,8 +38,7 @@ use crate::design::spreadsheet::{
     CellAddress, SpreadsheetCell, SpreadsheetDimension, SpreadsheetRange,
 };
 use crate::design::units::{Quantity, ValueKind};
-use crate::document::{Design, Topology};
-use crate::products::{NestedOverride, RepresentationRef};
+use crate::document::Design;
 use crate::scalar::Fraction;
 use crate::transform::Transform;
 
@@ -343,7 +344,7 @@ pub(super) fn arrangement_appearances() -> Vec<ArrangementAppearance> {
         ArrangementAppearance {
             appearance: Some(super::super::configuration::InstanceAppearance {
                 appearance: id("appearance", 1),
-                precedence: crate::appearance::AppearancePrecedence::Outer,
+                precedence: crate::design::configuration::AppearancePrecedence::Outer,
             }),
             transparency: Some(Fraction::new(0.25).unwrap()),
             ..ArrangementAppearance::new(occurrence_path())
@@ -531,6 +532,7 @@ pub(super) fn sheet_metal_rules() -> Vec<SheetMetalRule> {
 }
 
 pub(crate) fn designs() -> Vec<Design> {
+    let records = crate::test_support::scope_records::scope_records("1", "1", "1", "1");
     vec![
         Design::default(),
         Design {
@@ -543,6 +545,12 @@ pub(crate) fn designs() -> Vec<Design> {
             configurations: design_configurations(),
             arrangements: arrangements(),
             evaluations: evaluations(),
+            welds: records.welds,
+            cable_routes: records.cable_routes,
+            motion_studies: records.motion_studies,
+            motion_traces: records.motion_traces,
+            contact_sets: records.contact_sets,
+            configuration_rules: records.configuration_rules,
             names: name_tables().remove(1),
             ..crate::design::ops::tests::sketch::sketch_arenas()
         },

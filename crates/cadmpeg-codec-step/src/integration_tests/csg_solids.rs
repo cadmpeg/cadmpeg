@@ -597,7 +597,7 @@ fn a_cone_feature_frame_lies_at_its_base() {
         .expect("a resolved frame");
     let origin = frame.origin.get();
     assert_eq!([origin.x, origin.y, origin.z], [2.0, 1.0, 2.0]);
-    assert_eq!(frame.z_axis, cadmpeg_ir::units::UnitVector3::X_AXIS);
+    assert_eq!(frame.z_axis, cadmpeg_ir::scalar::UnitVector3::X_AXIS);
 }
 
 fn assert_refused(label: &str, geometry: &str) {
@@ -720,7 +720,7 @@ fn a_plant_item_orientation_places_its_csg_items() {
         .expect("a resolved frame");
     let origin = frame.origin.get();
     assert_eq!([origin.x, origin.y, origin.z], [10.0, 21.0, 30.0]);
-    assert_eq!(frame.x_axis, cadmpeg_ir::units::UnitVector3::Y_AXIS);
+    assert_eq!(frame.x_axis, cadmpeg_ir::scalar::UnitVector3::Y_AXIS);
 }
 
 #[test]
@@ -732,6 +732,129 @@ fn two_plant_item_orientations_place_nothing() {
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::CsgPlantOrientationAmbiguous.kind()));
+}
+
+#[test]
+fn an_unspecified_trim_follows_the_parameter() {
+    let ir = decode(
+        "#30",
+        "#30=EXTRUDED_AREA_SOLID('x',#31,#21,1.);\n\
+         #31=CURVE_BOUNDED_SURFACE('',#32,(#34),.F.);\n\
+         #32=PLANE('',#33);\n\
+         #33=AXIS2_PLACEMENT_3D('',#39,#21,#22);\n\
+         #34=BOUNDARY_CURVE('',(#35,#36,#37,#38),.F.);\n\
+         #35=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#50);\n\
+         #36=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#51);\n\
+         #37=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#52);\n\
+         #38=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#53);\n\
+         #39=CARTESIAN_POINT('',(0.,0.,0.));\n\
+         #40=CARTESIAN_POINT('',(0.,0.,0.));\n\
+         #41=CARTESIAN_POINT('',(2.,0.,0.));\n\
+         #42=CARTESIAN_POINT('',(2.,2.,0.));\n\
+         #43=CARTESIAN_POINT('',(0.,2.,0.));\n\
+         #45=CARTESIAN_POINT('',(5.,0.,0.));\n\
+         #60=VECTOR('',#22,1.);\n\
+         #61=LINE('',#40,#60);\n\
+         #50=TRIMMED_CURVE('',#61,(PARAMETER_VALUE(0.),#40),(PARAMETER_VALUE(2.),#45),.T.,.UNSPECIFIED.);\n\
+         #62=VECTOR('',#23,1.);\n\
+         #63=LINE('',#41,#62);\n\
+         #51=TRIMMED_CURVE('',#63,(PARAMETER_VALUE(0.),#41),(PARAMETER_VALUE(2.),#42),.T.,.UNSPECIFIED.);\n\
+         #24=DIRECTION('',(-1.,0.,0.));\n\
+         #64=VECTOR('',#24,1.);\n\
+         #65=LINE('',#42,#64);\n\
+         #52=TRIMMED_CURVE('',#65,(PARAMETER_VALUE(0.),#42),(PARAMETER_VALUE(2.),#43),.T.,.UNSPECIFIED.);\n\
+         #25=DIRECTION('',(0.,-1.,0.));\n\
+         #66=VECTOR('',#25,1.);\n\
+         #67=LINE('',#43,#66);\n\
+         #53=TRIMMED_CURVE('',#67,(PARAMETER_VALUE(0.),#43),(PARAMETER_VALUE(2.),#40),.T.,.UNSPECIFIED.);\n",
+    );
+    assert_solid("parameter square", &ir, 4.0, 16.0, [1.0, 1.0, 0.5]);
+}
+
+#[test]
+fn two_disjoint_extruded_squares_keep_both_outers() {
+    let ir = decode(
+        "#30",
+        "#30=EXTRUDED_AREA_SOLID('x',#31,#21,1.);\n\
+         #31=CURVE_BOUNDED_SURFACE('',#32,(#34,#60),.F.);\n\
+         #32=PLANE('',#33);\n\
+         #33=AXIS2_PLACEMENT_3D('',#39,#21,#22);\n\
+         #34=BOUNDARY_CURVE('',(#35),.F.);\n\
+         #35=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#50);\n\
+         #39=CARTESIAN_POINT('',(0.,0.,0.));\n\
+         #50=POLYLINE('',(#40,#41,#42,#43,#40));\n\
+         #40=CARTESIAN_POINT('',(0.,0.,0.));\n\
+         #41=CARTESIAN_POINT('',(2.,0.,0.));\n\
+         #42=CARTESIAN_POINT('',(2.,2.,0.));\n\
+         #43=CARTESIAN_POINT('',(0.,2.,0.));\n\
+         #60=BOUNDARY_CURVE('',(#61),.F.);\n\
+         #61=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#70);\n\
+         #70=POLYLINE('',(#71,#72,#73,#74,#71));\n\
+         #71=CARTESIAN_POINT('',(4.,0.,0.));\n\
+         #72=CARTESIAN_POINT('',(6.,0.,0.));\n\
+         #73=CARTESIAN_POINT('',(6.,2.,0.));\n\
+         #74=CARTESIAN_POINT('',(4.,2.,0.));\n",
+    );
+    assert_solid("two squares", &ir, 8.0, 32.0, [3.0, 1.0, 0.5]);
+}
+
+#[test]
+fn a_plant_orientation_without_a_point_stays_unplaced() {
+    let decoded = decode_inline(
+        &exchange(
+            "#30,#40",
+            "#30=BLOCK('block',#31,2.,3.,4.);\n\
+             #31=AXIS2_PLACEMENT_3D('',#32,#21,#22);\n\
+             #32=CARTESIAN_POINT('',(1.,0.,0.));\n\
+             #40=AXIS2_PLACEMENT_3D('plant item orientation',$,#21,#23);\n",
+        )
+        .replace(
+            "#20=CSG_SHAPE_REPRESENTATION",
+            "#20=PLANT_CSG_SHAPE_REPRESENTATION",
+        ),
+    );
+    assert_solid("unplaced block", decoded.ir(), 24.0, 52.0, [2.0, 1.5, 2.0]);
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| { loss.code.to_string() == "step/csg.plant-orientation-unresolved" }),
+        "losses: {:?}",
+        decoded
+            .report()
+            .losses
+            .iter()
+            .map(|loss| loss.code.to_string())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn two_plant_representations_with_different_frames_place_nothing() {
+    let decoded = decode_inline(
+        &exchange(
+            "#30,#40",
+            "#30=BLOCK('block',#31,2.,3.,4.);\n\
+             #31=AXIS2_PLACEMENT_3D('',#32,#21,#22);\n\
+             #32=CARTESIAN_POINT('',(1.,0.,0.));\n\
+             #41=CARTESIAN_POINT('plant item location',(10.,20.,30.));\n\
+             #40=AXIS2_PLACEMENT_3D('plant item orientation',#41,#21,#23);\n\
+             #141=CARTESIAN_POINT('other plant item location',(0.,0.,0.));\n\
+             #140=AXIS2_PLACEMENT_3D('plant item orientation',#141,#21,#23);\n\
+             #120=PLANT_CSG_SHAPE_REPRESENTATION('',(#30,#140),#15);\n",
+        )
+        .replace(
+            "#20=CSG_SHAPE_REPRESENTATION",
+            "#20=PLANT_CSG_SHAPE_REPRESENTATION",
+        ),
+    );
+    assert_solid("unplaced block", decoded.ir(), 24.0, 52.0, [2.0, 1.5, 2.0]);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| { loss.code == StepLossCode::CsgPlantOrientationAmbiguous.kind() }));
 }
 
 #[test]

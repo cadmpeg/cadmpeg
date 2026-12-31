@@ -166,6 +166,96 @@ fn a_look_of_a_design_without_cached_bodies_is_reported() {
 }
 
 #[test]
+fn cacheless_body_looks_emit_unresolved_bindings_and_keep_unplaced_loss() {
+    let mut document = crate::test_support::box_document("solidcraft/57");
+    document["appearances"] = json!({
+        "bodies": {
+            "PartA": {"name": "Red", "color": [255, 0, 0], "opacity": 0.5},
+            "PartB": {"name": "Red", "color": [255, 0, 0], "opacity": 0.5},
+            "   ": {"name": "Blank", "color": [0, 255, 0], "opacity": 1.0},
+            "Bad": {"color": [255, 0]}
+        }
+    });
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let result = SolidcraftCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .unwrap();
+    let ir = result.ir();
+    assert_eq!(ir.model.appearances.len(), 1);
+    assert_eq!(ir.model.appearance_bindings.len(), 2);
+    let mut bound: Vec<_> = ir
+        .model
+        .appearance_bindings
+        .iter()
+        .map(|binding| (&binding.target.entity, binding.source_entity_id.as_deref()))
+        .collect();
+    bound.sort_by_key(|(_, source)| *source);
+    assert_eq!(
+        bound,
+        [
+            (
+                &cadmpeg_ir::appearance::AppearanceTarget::Unresolved,
+                Some("PartA")
+            ),
+            (
+                &cadmpeg_ir::appearance::AppearanceTarget::Unresolved,
+                Some("PartB")
+            ),
+        ]
+    );
+    let code = SolidcraftLossCode::LookUnplaced.kind().to_string();
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.to_string() == code));
+    assert!(!super::unread_content::marks(&result, "appearances").is_empty());
+}
+
+#[test]
+fn migrated_format_2_body_looks_decode_and_note_inferred_fields() {
+    let mut document = crate::test_support::box_document("solidcraft/2");
+    document["appearances"] = json!({"Body1": [255, 128, 0]});
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let result = SolidcraftCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .unwrap();
+    let ir = result.ir();
+    assert_eq!(ir.model.appearances.len(), 1);
+    let appearance = &ir.model.appearances[0];
+    assert_eq!(appearance.name.as_deref(), Some("Custom"));
+    let color = appearance.base_color.unwrap();
+    assert_eq!(color.a(), 1.0);
+    let field_exactness = |field: &str| {
+        result
+            .source_fidelity()
+            .annotations
+            .exactness()
+            .iter()
+            .find(|(key, _)| key.owner() == appearance.id.as_str())
+            .and_then(|(_, note)| {
+                note.fields()
+                    .iter()
+                    .find(|(name, _)| name.as_str() == field)
+                    .map(|(_, exactness)| *exactness)
+            })
+    };
+    assert_eq!(
+        field_exactness("name"),
+        Some(cadmpeg_ir::Exactness::Inferred)
+    );
+    assert_eq!(
+        field_exactness("base_color"),
+        Some(cadmpeg_ir::Exactness::Inferred)
+    );
+    assert_eq!(ir.model.appearance_bindings.len(), 1);
+    assert_eq!(
+        ir.model.appearance_bindings[0].source_entity_id.as_deref(),
+        Some("Body1")
+    );
+}
+
+#[test]
 fn a_body_without_a_name_is_visible_where_the_design_states_visibility() {
     use cadmpeg_ir::topology::{Body, BodyKind};
 

@@ -2,6 +2,8 @@
 //! The passes that fit the listed faces of one group, each on what the passes
 //! before it found.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{btree_map::Entry, BTreeMap};
 
 use cadmpeg_core::CodecError;
@@ -109,13 +111,26 @@ where
     /// The patches of the group after all passes.
     pub(super) fn run(mut self, refusal: &mut LaneRefusals) -> Result<Vec<Patch>, CodecError> {
         self.retry_on_shared_vertices();
-        self.recover_on_shell_edges();
+        self.recover_on_shell_edges(refusal);
         self.refit_on_disputed_vertices(refusal)?;
         self.recover_rolling_boundaries();
         self.retry_on_witnesses();
         let endpoints = std::mem::take(&mut self.endpoints);
         endpoints.resolve(&mut self.patches);
         self.refit_rolling_on_neighbors(refusal);
+        for key in self.pending {
+            if self
+                .decoded
+                .get(&key)
+                .is_some_and(DecodedFace::take_alternate_lines_bounded)
+            {
+                refusal.push_sheet_patch_search_bounded(
+                    "alternate line choice",
+                    super::super::trimmed_face::MAX_ALTERNATE_LINES,
+                    "choices",
+                );
+            }
+        }
         Ok(self.patches)
     }
 
@@ -175,7 +190,7 @@ where
     }
 
     /// Gives a pending face the boundary that its neighbors have.
-    fn recover_on_shell_edges(&mut self) {
+    fn recover_on_shell_edges(&mut self, refusal: &mut LaneRefusals) {
         if self.pending.is_empty() {
             return;
         }
@@ -191,7 +206,7 @@ where
             .iter()
             .filter_map(|key| {
                 let face = &self.decoded[key];
-                face.recover_from_shell_edges(edges.get(&face.member.body)?)
+                face.recover_from_shell_edges(edges.get(&face.member.body)?, refusal)
             })
             .collect::<Vec<_>>();
         self.patches.extend(recovered);
@@ -307,7 +322,7 @@ where
             .filter_map(|patch| {
                 let edges = edges_of_apart_neighbors(patch, uses.get(&patch.body)?)?;
                 let face = self.face((patch.body, patch.face), refusal)?;
-                let mut refit = face.recover_from_shell_edges(&edges)?;
+                let mut refit = face.recover_from_shell_edges(&edges, refusal)?;
                 refit.priority = ROLLING_BOUNDARY_RETRY_PRIORITY;
                 Some(refit)
             })
@@ -347,11 +362,11 @@ fn edges_of_apart_neighbors<'p>(
     apart.then_some(peers)
 }
 
-/// The first of `points`, when every other one agrees with it.
-pub(super) fn agreed_point(mut points: impl Iterator<Item = Point3>) -> Option<Point3> {
+/// The first of `points`, when every other one lies within `limit` of it.
+pub(super) fn one_point(mut points: impl Iterator<Item = Point3>, limit: f64) -> Option<Point3> {
     let first = points.next()?;
     points
-        .all(|point| point.distance(first) <= ANCHOR_AGREEMENT_MM)
+        .all(|point| point.distance(first) <= limit)
         .then_some(first)
 }
 

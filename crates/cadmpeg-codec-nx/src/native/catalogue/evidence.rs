@@ -8,7 +8,7 @@ use cadmpeg_ir::{AnnotationBuilder, Exactness, NativeConvertError, NativeNamespa
 use serde::Serialize;
 
 use super::super::features::{operation_record::FeatureOperationRecord, FeatureOperationBodyWrite};
-use super::super::parasolid::body_id::{resolve, BodyIdMatch};
+use super::super::parasolid::body_id::{BodyIdIndex, BodyIdMatch};
 use super::{emit_arena, native_key, note_container, CatalogueRow, NativeModel};
 
 #[derive(Serialize)]
@@ -76,36 +76,52 @@ pub(super) fn emit_operations(
     emit_arena(ctx, &records, row, ns)
 }
 
+fn note_with_derived_fields<'b, T: super::ContainerNoted>(
+    records: &[T],
+    row: &CatalogueRow,
+    tag: Option<&'static str>,
+    annotations: &mut AnnotationBuilder,
+    derived: impl IntoIterator<Item = (&'b str, &'static str)>,
+) -> Result<(), CodecError> {
+    note_container(records, row, tag, annotations)?;
+    for (id, field) in derived {
+        annotations.field_exactness(native_key(id)?, field, Exactness::Derived)?;
+    }
+    Ok(())
+}
+
 pub(super) fn note_operations(
     model: &NativeModel,
     row: &CatalogueRow,
     tag: Option<&'static str>,
     annotations: &mut AnnotationBuilder,
 ) -> Result<(), CodecError> {
-    note_container(
+    let fields = model
+        .features
+        .feature_operation_records
+        .iter()
+        .flat_map(|record| {
+            let evidence = operation(record);
+            [
+                evidence
+                    .boolean_mode
+                    .as_ref()
+                    .map(|_| (record.id.as_str(), "boolean_mode")),
+                evidence
+                    .linked_face
+                    .as_ref()
+                    .map(|_| (record.id.as_str(), "linked_face")),
+            ]
+            .into_iter()
+            .flatten()
+        });
+    note_with_derived_fields(
         &model.features.feature_operation_records,
         row,
         tag,
         annotations,
-    )?;
-    for record in &model.features.feature_operation_records {
-        let evidence = operation(record);
-        if evidence.boolean_mode.is_some() {
-            annotations.field_exactness(
-                native_key(&record.id)?,
-                "boolean_mode",
-                Exactness::Derived,
-            )?;
-        }
-        if evidence.linked_face.is_some() {
-            annotations.field_exactness(
-                native_key(&record.id)?,
-                "linked_face",
-                Exactness::Derived,
-            )?;
-        }
-    }
-    Ok(())
+        fields,
+    )
 }
 
 #[derive(Serialize)]
@@ -126,7 +142,11 @@ fn writes(model: &NativeModel) -> Vec<WriteWithEvidence<'_>> {
     for label in &features.feature_operation_labels {
         cadmpeg_core::decode::insert_unique(&mut labels, label.id.as_str(), label);
     }
-    let mut matches = BTreeMap::new();
+    let body_ids = BodyIdIndex::new(
+        &model.parasolid.attribute_definitions,
+        &model.parasolid.entity_51_records,
+        &model.parasolid.entity_52_integer_records,
+    );
     features
         .feature_operation_body_writes
         .iter()
@@ -142,19 +162,8 @@ fn writes(model: &NativeModel) -> Vec<WriteWithEvidence<'_>> {
                         .filter(|record| record.operation_label == label)
                 })
                 .and_then(|record| crate::native::parasolid::body_id::encoding(record, &labels));
-            let body_id = encoding.and_then(|encoding| {
-                *matches
-                    .entry((encoding, write.frame.body_identity()))
-                    .or_insert_with(|| {
-                        resolve(
-                            write.frame.body_identity(),
-                            encoding,
-                            &model.parasolid.attribute_definitions,
-                            &model.parasolid.entity_51_records,
-                            &model.parasolid.entity_52_integer_records,
-                        )
-                    })
-            });
+            let body_id = encoding
+                .and_then(|encoding| body_ids.resolve(write.frame.body_identity(), encoding));
             WriteWithEvidence { write, body_id }
         })
         .collect()
@@ -175,20 +184,16 @@ pub(super) fn note_writes(
     tag: Option<&'static str>,
     annotations: &mut AnnotationBuilder,
 ) -> Result<(), CodecError> {
-    note_container(
+    let entries = writes(model);
+    let fields = entries
+        .iter()
+        .filter(|evidence| evidence.body_id.is_some())
+        .map(|evidence| (evidence.write.id.as_str(), "body_id"));
+    note_with_derived_fields(
         &model.features.feature_operation_body_writes,
         row,
         tag,
         annotations,
-    )?;
-    for evidence in writes(model) {
-        if evidence.body_id.is_some() {
-            annotations.field_exactness(
-                native_key(&evidence.write.id)?,
-                "body_id",
-                Exactness::Derived,
-            )?;
-        }
-    }
-    Ok(())
+        fields,
+    )
 }

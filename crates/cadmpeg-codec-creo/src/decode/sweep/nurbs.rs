@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! B-spline basis, interpolation, extruded NURBS helpers, and tabulated-cylinder directrices.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::holes::placement::ExtrusionSpan;
 use super::super::sketch::intersect::{section_point_in_model, section_xyz_in_model};
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;
@@ -15,7 +17,7 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::DirectionAboveEpsilon;
+use cadmpeg_ir::scalar::DirectionAboveEpsilon;
 
 const EPS_TABULATED_ENDPOINT_ROUNDING: f64 = 1e-4;
 const EPS_TABULATED_FRAME_EXACT: f64 = 1.0e-9;
@@ -32,10 +34,7 @@ pub(in super::super) fn extruded_geometry_surface(
             let start = section_point_in_model(transform, [start.u, start.v]);
             let end = section_point_in_model(transform, [end.u, end.v]);
             let line = normalize(std::array::from_fn(|axis| end[axis] - start[axis]))?;
-            let normal = normalize(<[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(line)
-                    .cross(cadmpeg_ir::math::Vector3::from(transform.normal())),
-            ))?;
+            let normal = normalize(crate::vecmath::cross(line, transform.normal()))?;
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                     Point3::from(start),
@@ -79,6 +78,7 @@ struct InteriorRow {
 impl InterpolationSystem {
     fn new(ctx: &DecodeContext<'_>, parameters: &[f64]) -> Result<Option<Self>, CodecError> {
         const DEGREE: usize = 3;
+        const END_KNOT_COUNT: usize = DEGREE + 1;
         let (&[first, second, ..], &[.., before_last, last]) = (parameters, parameters) else {
             return Ok(None);
         };
@@ -89,11 +89,18 @@ impl InterpolationSystem {
         {
             return Ok(None);
         }
-        let mut knots = ctx.alloc_filled(DEGREE + 1, first, "creo interpolation curve knots")?;
-        knots.extend_from_slice(&parameters[1..parameters.len() - 1]);
-        knots.extend([last; DEGREE + 1]);
+        let Some(last_parameter_index) = parameters.len().checked_sub(1) else {
+            return Ok(None);
+        };
+        let mut knots =
+            ctx.alloc_filled(END_KNOT_COUNT, first, "creo interpolation curve knots")?;
+        knots.extend_from_slice(&parameters[1..last_parameter_index]);
+        knots.extend([last; END_KNOT_COUNT]);
+        let Some(interior_knot_end) = knots.len().checked_sub(2) else {
+            return Ok(None);
+        };
         let mut interior = Vec::<InteriorRow>::new();
-        for window in knots[2..knots.len() - 2].windows(5) {
+        for window in knots[2..interior_knot_end].windows(5) {
             let &[outer_before, before, at, after, outer_after] = window else {
                 return Ok(None);
             };
@@ -250,44 +257,13 @@ pub(in super::super) fn saved_spline_sketch_geometry(
         Ok(nurbs) => nurbs,
         Err(reason) => return Ok(Err(reason)),
     };
-    let knots = nurbs.knots().clone();
-    let mut controls = Vec::new();
-    let weights = match nurbs.pole_rows() {
-        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } => {
-            for point in points {
-                let [x, y, _] = point.coordinates();
-                controls.push(cadmpeg_ir::units::FinitePoint2::from_coordinates(x, y));
-            }
-            None
-        }
-        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points } => {
-            let mut weights = Vec::new();
-            for pole in points {
-                let [x, y, _] = pole.point.coordinates();
-                controls.push(cadmpeg_ir::units::FinitePoint2::from_coordinates(x, y));
-                weights.push(pole.weight);
-            }
-            Some(weights)
-        }
-    };
-    let poles =
-        if let Some(weights) = weights {
-            let mut paired = Vec::new();
-            paired.extend(controls.into_iter().zip(weights).map(|(point, weight)| {
-                cadmpeg_ir::geometry::pcurve::WeightedPole2 { point, weight }
-            }));
-            cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Rational { points: paired }
-        } else {
-            cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Polynomial { points: controls }
-        };
-    Ok(cadmpeg_ir::geometry::pcurve::PcurveNurbs::new(
-        nurbs.degree(),
-        knots,
-        poles,
-        nurbs.periodic(),
+    Ok(
+        cadmpeg_ir::geometry::pcurve::PcurveNurbs::project(&nurbs, |point| {
+            Point2::new(point.x, point.y)
+        })
+        .map(|curve| SectionGeometry::Nurbs { curve })
+        .map_err(|error| error.to_string()),
     )
-    .map(|curve| SectionGeometry::Nurbs { curve })
-    .map_err(|error| error.to_string()))
 }
 
 pub(in super::super) fn interpolation_spline_surface(
@@ -328,13 +304,30 @@ pub(in super::super) fn interpolation_spline_surface(
     let Some(v_system) = InterpolationSystem::new(ctx, v_parameters)? else {
         return Ok(None);
     };
-    for v in 0..v_sample_count {
+    let Some(start_u_derivatives) = end_u_derivatives.get(..v_sample_count) else {
+        return Ok(None);
+    };
+    for (v, &start_derivative) in start_u_derivatives.iter().enumerate() {
         let mut samples = Vec::new();
-        samples.extend((0..u_sample_count).map(|u| points[u * v_sample_count + v]));
-        let Some(controls) = u_system.controls(
-            &samples,
-            [end_u_derivatives[v], end_u_derivatives[v_sample_count + v]],
-        ) else {
+        for u in 0..u_sample_count {
+            let Some(point_index) = u
+                .checked_mul(v_sample_count)
+                .and_then(|row_start| row_start.checked_add(v))
+            else {
+                return Ok(None);
+            };
+            let Some(&point) = points.get(point_index) else {
+                return Ok(None);
+            };
+            samples.push(point);
+        }
+        let Some(end_u_index) = v_sample_count.checked_add(v) else {
+            return Ok(None);
+        };
+        let Some(&end_derivative) = end_u_derivatives.get(end_u_index) else {
+            return Ok(None);
+        };
+        let Some(controls) = u_system.controls(&samples, [start_derivative, end_derivative]) else {
             return Ok(None);
         };
         for (u, control) in controls.into_iter().enumerate() {
@@ -354,21 +347,33 @@ pub(in super::super) fn interpolation_spline_surface(
             "creo interpolation surface derivative row",
         )?;
     }
-    for v_boundary in 0..2 {
+    for (v_boundary, boundary_controls) in v_derivative_controls.iter_mut().enumerate() {
         let mut samples = Vec::new();
-        samples.extend(
-            (0..u_sample_count).map(|u| end_v_derivatives[v_boundary * u_sample_count + u]),
-        );
-        let Some(controls) = u_system.controls(
-            &samples,
-            [
-                corner_mixed_derivatives[v_boundary],
-                corner_mixed_derivatives[v_boundary + 2],
-            ],
+        for u in 0..u_sample_count {
+            let Some(derivative_index) = v_boundary
+                .checked_mul(u_sample_count)
+                .and_then(|row_start| row_start.checked_add(u))
+            else {
+                return Ok(None);
+            };
+            let Some(&derivative) = end_v_derivatives.get(derivative_index) else {
+                return Ok(None);
+            };
+            samples.push(derivative);
+        }
+        let Some(end_mixed_index) = v_boundary.checked_add(2) else {
+            return Ok(None);
+        };
+        let (Some(&start_mixed), Some(&end_mixed)) = (
+            corner_mixed_derivatives.get(v_boundary),
+            corner_mixed_derivatives.get(end_mixed_index),
         ) else {
             return Ok(None);
         };
-        v_derivative_controls[v_boundary] = controls;
+        let Some(controls) = u_system.controls(&samples, [start_mixed, end_mixed]) else {
+            return Ok(None);
+        };
+        *boundary_controls = controls;
     }
 
     let mut control_points = Vec::new();
@@ -446,6 +451,81 @@ pub(in super::super) fn extruded_nurbs_surface(
         .ok()
 }
 
+pub(in super::super) fn tabulated_extruded_nurbs_surface(
+    directrix: &NurbsCurve,
+    sweep: [f64; 3],
+    record: &dyn std::fmt::Display,
+    refusal: &mut crate::lane_refusal::LaneRefusals,
+) -> Option<NurbsSurface> {
+    let (unit, length) = crate::vecmath::normalize_with_length(sweep)?;
+    NurbsSurface::extruded(
+        directrix,
+        Vector3::from(crate::vecmath::unit_length(unit)),
+        [0.0, length],
+    )
+    .map_err(|error| {
+        refusal.note(
+            format_args!("creo extruded NURBS surface record for {record}"),
+            &error,
+        );
+    })
+    .ok()
+}
+
+type RationalArcProfile = (Vec<f64>, Vec<(f64, f64, f64)>);
+
+const RATIONAL_ARC_ANGLE_STEP: f64 = 0.01;
+
+fn rational_arc_u_profile(u_bounds: [f64; 2]) -> Option<RationalArcProfile> {
+    let [u0, u1] = u_bounds;
+    let sweep = u1 - u0;
+    if !u0.is_finite() || !u1.is_finite() || sweep <= EPS_FILLET_ANGULAR_SWEEP {
+        return None;
+    }
+    let segment_count_f64 = (sweep / RATIONAL_ARC_ANGLE_STEP).ceil();
+    if !segment_count_f64.is_finite() || segment_count_f64 > f64::from(u16::MAX) {
+        return None;
+    }
+    let segments_u16 = (1..=u16::MAX).find(|&count| f64::from(count) >= segment_count_f64)?;
+    let segments = usize::from(segments_u16);
+    let delta = sweep / f64::from(segments_u16);
+    let half = 0.5 * delta;
+    let w_mid = half.cos();
+    if !w_mid.is_finite() || w_mid <= EPS_FILLET_ARC_WEIGHT {
+        return None;
+    }
+    let inv_w_mid = 1.0 / w_mid;
+
+    let u_count = segments
+        .checked_mul(2)
+        .and_then(|count| count.checked_add(1))?;
+    let u_knot_count = u_count.checked_add(3)?;
+    let mut u_knots = Vec::with_capacity(u_knot_count);
+    u_knots.extend([u0, u0, u0]);
+    for segment in 1..segments {
+        let segment_f64 = f64::from(u16::try_from(segment).ok()?);
+        let knot = u0 + segment_f64 * delta;
+        u_knots.push(knot);
+        u_knots.push(knot);
+    }
+    u_knots.extend([u1, u1, u1]);
+
+    let mut u_profile = Vec::with_capacity(u_count);
+    for segment in 0..segments {
+        let segment_f64 = f64::from(u16::try_from(segment).ok()?);
+        let start_angle = u0 + segment_f64 * delta;
+        let mid_angle = u0 + (segment_f64 + 0.5) * delta;
+        u_profile.push((1.0, start_angle.cos(), start_angle.sin()));
+        u_profile.push((
+            w_mid,
+            mid_angle.cos() * inv_w_mid,
+            mid_angle.sin() * inv_w_mid,
+        ));
+    }
+    u_profile.push((1.0, u1.cos(), u1.sin()));
+    Some((u_knots, u_profile))
+}
+
 /// Build an exact rational-quadratic-in-`u` by cubic-interpolated-in-`v`
 /// tensor-product [`NurbsSurface`] for a decoded `fillet_srf` (`0x29`) carrier.
 ///
@@ -462,58 +542,10 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::math::Point3;
 
-    const FILLET_ANGLE_STEP: f64 = 0.01;
-
-    let [u0, u1] = carrier.u_bounds;
-    let sweep = u1 - u0;
-    if !u0.is_finite() || !u1.is_finite() || sweep <= EPS_FILLET_ANGULAR_SWEEP {
-        return Ok(None);
-    }
-    let segment_count_f64 = (sweep / FILLET_ANGLE_STEP).ceil();
-    if !segment_count_f64.is_finite() || segment_count_f64 > f64::from(u16::MAX) {
-        return Ok(None);
-    }
-    let Some(segments_u16) = (1..=u16::MAX).find(|&count| f64::from(count) >= segment_count_f64)
-    else {
+    let Some((u_knots, u_profile)) = rational_arc_u_profile(carrier.u_bounds) else {
         return Ok(None);
     };
-    let segments = usize::from(segments_u16);
-    let delta = sweep / f64::from(segments_u16);
-    let half = 0.5 * delta;
-    let w_mid = half.cos();
-    if !w_mid.is_finite() || w_mid <= EPS_FILLET_ARC_WEIGHT {
-        return Ok(None);
-    }
-    let inv_w_mid = 1.0 / w_mid;
-
-    let mut u_knots = Vec::with_capacity(2 * segments + 4);
-    u_knots.extend([u0, u0, u0]);
-    for segment in 1..segments {
-        let Some(segment_f64) = u16::try_from(segment).ok().map(f64::from) else {
-            return Ok(None);
-        };
-        let knot = u0 + segment_f64 * delta;
-        u_knots.push(knot);
-        u_knots.push(knot);
-    }
-    u_knots.extend([u1, u1, u1]);
-
-    let u_count = 2 * segments + 1;
-    let mut u_profile = Vec::with_capacity(u_count);
-    for segment in 0..segments {
-        let Some(segment_f64) = u16::try_from(segment).ok().map(f64::from) else {
-            return Ok(None);
-        };
-        let start_angle = u0 + segment_f64 * delta;
-        let mid_angle = u0 + (segment_f64 + 0.5) * delta;
-        u_profile.push((1.0, start_angle.cos(), start_angle.sin()));
-        u_profile.push((
-            w_mid,
-            mid_angle.cos() * inv_w_mid,
-            mid_angle.sin() * inv_w_mid,
-        ));
-    }
-    u_profile.push((1.0, u1.cos(), u1.sin()));
+    let u_count = u_profile.len();
 
     let station_count = carrier.params.len();
     if station_count < 2
@@ -551,7 +583,10 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     let Some((c_d0, r_d0, b_d0)) = endpoint_derivatives(0, 0) else {
         return Ok(None);
     };
-    let Some((c_d1, r_d1, b_d1)) = endpoint_derivatives(1, station_count - 1) else {
+    let Some(last_station) = station_count.checked_sub(1) else {
+        return Ok(None);
+    };
+    let Some((c_d1, r_d1, b_d1)) = endpoint_derivatives(1, last_station) else {
         return Ok(None);
     };
 
@@ -622,9 +657,16 @@ fn eval_legacy_hermite(
     let param = (p0 + norm_u * span).clamp(p0, p_last);
     let last_seg = spline.params.len().checked_sub(2)?;
     let seg = (0..=last_seg)
-        .find(|&idx| param <= spline.params[idx + 1] || idx == last_seg)
+        .find(|&idx| {
+            idx == last_seg
+                || idx
+                    .checked_add(1)
+                    .and_then(|next| spline.params.get(next))
+                    .is_some_and(|&next_param| param <= next_param)
+        })
         .unwrap_or(last_seg);
-    let dt = spline.params[seg + 1] - spline.params[seg];
+    let next_seg = seg.checked_add(1)?;
+    let dt = spline.params[next_seg] - spline.params[seg];
     if !dt.is_finite() || dt <= 0.0 {
         return None;
     }
@@ -640,9 +682,9 @@ fn eval_legacy_hermite(
     let d01 = -6.0 * s2 + 6.0 * frac;
     let d11 = 3.0 * s2 - 2.0 * frac;
     let start_pt = spline.points[seg];
-    let end_pt = spline.points[seg + 1];
+    let end_pt = spline.points[next_seg];
     let start_tan = spline.tangents[seg];
-    let end_tan = spline.tangents[seg + 1];
+    let end_tan = spline.tangents[next_seg];
     let pos = std::array::from_fn(|axis| {
         h00 * start_pt[axis]
             + h10 * dt * start_tan[axis]
@@ -672,7 +714,7 @@ fn normalized_hermite_knots(
     for (index, &value) in spline.params.iter().enumerate() {
         let u = if index == 0 {
             0.0
-        } else if index + 1 == spline.params.len() {
+        } else if index.checked_add(1) == Some(spline.params.len()) {
             1.0
         } else {
             (value - p0) / span
@@ -693,12 +735,15 @@ fn hermite_bezier_poles_and_knots(
     if segments == 0 {
         return None;
     }
-    let mut poles = Vec::with_capacity(3 * segments + 1);
-    let mut knots = Vec::with_capacity(3 * segments + 5);
+    let pole_capacity = segments.checked_mul(3)?.checked_add(1)?;
+    let knot_capacity = segments.checked_mul(3)?.checked_add(5)?;
+    let mut poles = Vec::with_capacity(pole_capacity);
+    let mut knots = Vec::with_capacity(knot_capacity);
     knots.extend([stations[0], stations[0], stations[0], stations[0]]);
     for seg in 0..segments {
+        let next_seg = seg.checked_add(1)?;
         let u0 = stations[seg];
-        let u1 = stations[seg + 1];
+        let u1 = stations[next_seg];
         let du = u1 - u0;
         if !du.is_finite() || du <= 0.0 {
             return None;
@@ -713,7 +758,7 @@ fn hermite_bezier_poles_and_knots(
         poles.push(p1);
         poles.push(p2);
         poles.push(p3);
-        if seg + 1 < segments {
+        if next_seg < segments {
             knots.extend([u1, u1, u1]);
         }
     }
@@ -729,11 +774,7 @@ fn transform_frame_point(
     let origin = frame.origin();
     let ref_dir = frame.ref_direction();
     let axis = frame.axis();
-    let transverse = [
-        axis[1] * ref_dir[2] - axis[2] * ref_dir[1],
-        axis[2] * ref_dir[0] - axis[0] * ref_dir[2],
-        axis[0] * ref_dir[1] - axis[1] * ref_dir[0],
-    ];
+    let transverse = crate::vecmath::cross(axis, ref_dir);
     let world: [f64; 3] = std::array::from_fn(|c| {
         origin[c] + ref_dir[c] * local[0] + transverse[c] * local[1] + axis[c] * local[2]
     });
@@ -751,58 +792,10 @@ pub(in crate::decode) fn legacy_revolved_spline_nurbs_surface(
 ) -> Result<Option<NurbsSurface>, CodecError> {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
 
-    const REVOLUTION_ANGLE_STEP: f64 = 0.01;
-
-    let [u0, u1] = u_bounds;
-    let sweep = u1 - u0;
-    if !u0.is_finite() || !u1.is_finite() || sweep <= EPS_FILLET_ANGULAR_SWEEP {
-        return Ok(None);
-    }
-    let segment_count_f64 = (sweep / REVOLUTION_ANGLE_STEP).ceil();
-    if !segment_count_f64.is_finite() || segment_count_f64 > f64::from(u16::MAX) {
-        return Ok(None);
-    }
-    let Some(segments_u16) = (1..=u16::MAX).find(|&count| f64::from(count) >= segment_count_f64)
-    else {
+    let Some((u_knots, u_profile)) = rational_arc_u_profile(u_bounds) else {
         return Ok(None);
     };
-    let segments = usize::from(segments_u16);
-    let delta = sweep / f64::from(segments_u16);
-    let half = 0.5 * delta;
-    let w_mid = half.cos();
-    if !w_mid.is_finite() || w_mid <= EPS_FILLET_ARC_WEIGHT {
-        return Ok(None);
-    }
-    let inv_w_mid = 1.0 / w_mid;
-
-    let mut u_knots = Vec::with_capacity(2 * segments + 4);
-    u_knots.extend([u0, u0, u0]);
-    for segment in 1..segments {
-        let Some(segment_f64) = u16::try_from(segment).ok().map(f64::from) else {
-            return Ok(None);
-        };
-        let knot = u0 + segment_f64 * delta;
-        u_knots.push(knot);
-        u_knots.push(knot);
-    }
-    u_knots.extend([u1, u1, u1]);
-
-    let u_count = 2 * segments + 1;
-    let mut u_profile = Vec::with_capacity(u_count);
-    for segment in 0..segments {
-        let Some(segment_f64) = u16::try_from(segment).ok().map(f64::from) else {
-            return Ok(None);
-        };
-        let start_angle = u0 + segment_f64 * delta;
-        let mid_angle = u0 + (segment_f64 + 0.5) * delta;
-        u_profile.push((1.0, start_angle.cos(), start_angle.sin()));
-        u_profile.push((
-            w_mid,
-            mid_angle.cos() * inv_w_mid,
-            mid_angle.sin() * inv_w_mid,
-        ));
-    }
-    u_profile.push((1.0, u1.cos(), u1.sin()));
+    let u_count = u_profile.len();
 
     let Some(stations) = normalized_hermite_knots(profile) else {
         return Ok(None);
@@ -918,37 +911,12 @@ pub(in crate::decode) fn legacy_ruled_spline_nurbs_surface(
 }
 
 fn sketch_nurbs_curve(geometry: &SectionGeometry) -> Option<NurbsCurve> {
-    use cadmpeg_ir::geometry::nurbs::{NurbsPoles3, WeightedPole3};
-    use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
-    use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::FinitePoint3;
-
     let SectionGeometry::Nurbs { curve } = geometry else {
         return None;
     };
-    let knots = curve.knots().clone();
-    let poles = match curve.pole_rows() {
-        PcurveNurbsPoles::Polynomial { points } => {
-            let mut lifted = Vec::new();
-            for point in points {
-                let [x, y] = point.coordinates();
-                lifted.push(FinitePoint3::from_coordinates(x, y, FiniteReal::ZERO));
-            }
-            NurbsPoles3::Polynomial { points: lifted }
-        }
-        PcurveNurbsPoles::Rational { points } => {
-            let mut lifted = Vec::new();
-            for pole in points {
-                let [x, y] = pole.point.coordinates();
-                lifted.push(WeightedPole3 {
-                    point: FinitePoint3::from_coordinates(x, y, FiniteReal::ZERO),
-                    weight: pole.weight,
-                });
-            }
-            NurbsPoles3::Rational { points: lifted }
-        }
-    };
-    let nurbs = NurbsCurve::new(curve.degree(), knots, poles, curve.periodic()).ok()?;
+    let nurbs = curve
+        .lift(|point| Point3::new(point.u, point.v, 0.0))
+        .ok()?;
     valid_positive_nurbs_curve(&nurbs).map(|()| nurbs)
 }
 
@@ -972,33 +940,10 @@ pub(super) fn sketch_nurbs_pcurve(
     record: &dyn std::fmt::Display,
     refusal: &mut crate::lane_refusal::LaneRefusals,
 ) -> Option<PcurveGeometry> {
-    use cadmpeg_ir::geometry::nurbs::NurbsPoles3;
-    use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles, WeightedPole2};
-
     let nurbs = oriented_sketch_nurbs_curve(geometry, reversed)?;
-    let knots = nurbs.knots().clone();
-    let poles = match nurbs.pole_rows() {
-        NurbsPoles3::Polynomial { points } => {
-            let mut projected = Vec::new();
-            for point in points {
-                let [x, y, _] = point.coordinates();
-                projected.push(cadmpeg_ir::units::FinitePoint2::from_coordinates(x, y));
-            }
-            PcurveNurbsPoles::Polynomial { points: projected }
-        }
-        NurbsPoles3::Rational { points } => {
-            let mut projected = Vec::new();
-            for pole in points {
-                let [x, y, _] = pole.point.coordinates();
-                projected.push(WeightedPole2 {
-                    point: cadmpeg_ir::units::FinitePoint2::from_coordinates(x, y),
-                    weight: pole.weight,
-                });
-            }
-            PcurveNurbsPoles::Rational { points: projected }
-        }
-    };
-    match PcurveNurbs::new(nurbs.degree(), knots, poles, nurbs.periodic()) {
+    match cadmpeg_ir::geometry::pcurve::PcurveNurbs::project(&nurbs, |point| {
+        Point2::new(point.x, point.y)
+    }) {
         Ok(nurbs) => Some(PcurveGeometry::Nurbs { nurbs }),
         Err(error) => {
             refusal.note(
@@ -1060,26 +1005,22 @@ pub(in super::super) fn signed_unit_chart(
         (left - right).abs() <= EPS_TABULATED_FRAME_EXACT * left.abs().max(right.abs()).max(1.0)
     };
     let mut mapping = None;
-    for first_sign in [-1.0, 1.0] {
-        for second_sign in [-1.0, 1.0] {
-            let frame = [first_sign * frame[0], second_sign * frame[1]];
-            for reversed in [false, true] {
-                let target = if reversed {
-                    [frame[1], frame[0]]
-                } else {
-                    frame
-                };
-                let slope = if reversed { -1.0 } else { 1.0 };
-                let chart_intercept = target[0] - slope * local[0];
-                if endpoint_close(target[1], slope * local[1] + chart_intercept)
-                    && frame_close(chart_intercept.abs(), offset)
-                {
-                    let candidate = (slope, chart_intercept);
-                    if mapping.is_some_and(|existing| existing != candidate) {
-                        return None;
-                    }
-                    mapping = Some(candidate);
+    for slope in [1.0, -1.0] {
+        for reversed in [false, true] {
+            let target = if reversed {
+                [frame[1], frame[0]]
+            } else {
+                frame
+            };
+            let chart_intercept = target[0] - slope * local[0];
+            if endpoint_close(target[1], slope * local[1] + chart_intercept)
+                && frame_close(chart_intercept.abs(), offset)
+            {
+                let candidate = (slope, chart_intercept);
+                if mapping.is_some_and(|existing| existing != candidate) {
+                    return None;
                 }
+                mapping = Some(candidate);
             }
         }
     }
@@ -1104,12 +1045,66 @@ fn tabulated_cylinder_placement(
     let [Some(p0), Some(p1), Some(p2), Some(p3)] = replay.control_points else {
         return None;
     };
-    let points = [p0, p1, p2, p3];
+    let mut points = [p0, p1, p2, p3];
+    // Tabulated-cylinder directrix point bodies use the symmetric `+0x19`
+    // sign-pair table (`0x28`/`0x41` -> `0x3f`/`0xbf`, `0x2d`/`0x46` ->
+    // `0x40`/`0xc0`), whereas the shared surface-row scalar lanes keep
+    // opposite signs for other surface families (`cap_envelopes`, rotation
+    // frames, plane support, and paired-short partner lookups). Flip those
+    // signs strictly here during tabulated-cylinder placement.
+    let default_cache = crate::scalar::ScalarCache::default();
+    for (point, body) in points.iter_mut().zip(&replay.control_point_bodies) {
+        let body = body.as_ref();
+        let Some(&first_head) = body.first() else {
+            continue;
+        };
+        if first_head == 0x41 && body.len() >= 8 {
+            point[0] = -point[0];
+        }
+        let first_len =
+            crate::scalar::decode_tabulated_cylinder_first_coordinate(body, 0, &default_cache)
+                .map_or(
+                    if matches!(first_head, 0x28 | 0x2d | 0x41 | 0x46) {
+                        8
+                    } else {
+                        7
+                    },
+                    |(_, end)| end,
+                );
+        if matches!(body.get(first_len), Some(0x41 | 0x2d | 0x46))
+            && first_len.checked_add(8) == Some(body.len())
+        {
+            point[1] = -point[1];
+        }
+    }
     let (values, layout) = parameters
         .tabulated_cylinder_frame()
         .map(|frame| {
-            let values = frame.values().get();
+            let mut values = frame.values().get();
             let heads = frame.prefixes();
+            // Apply the tabulated-cylinder sign-pair table per frame lane
+            // without changing the shared scalar decoders used by other
+            // surface families:
+            // - slots 0/3 (first frame lane): `0x41` (`0x3f` -> `0xbf`) and
+            //   `0x4a` (`0x40` -> `0xc0`).
+            // - slots 1/4 (sweep lane; `0x2d` uses first frame lane): `0x41`
+            //   (`0x3f` -> `0xbf`) and `0x46` (`0x40` -> `0xc0`).
+            // - slots 2/5 (second lane): `0x41` (`0x3f` -> `0xbf`), `0x2d`
+            //   (`0xc0` -> `0x40`), and `0x46` (`0x40` -> `0xc0`).
+            for (slot, value) in values.iter_mut().enumerate() {
+                let Some(&head) = heads.get(slot) else {
+                    continue;
+                };
+                let negate = match slot {
+                    0 | 3 => matches!(head, 0x41 | 0x4a),
+                    1 | 4 => matches!(head, 0x41 | 0x46),
+                    2 | 5 => matches!(head, 0x41 | 0x2d | 0x46),
+                    _ => false,
+                };
+                if negate {
+                    *value = -*value;
+                }
+            }
             let offset_planar_layout = matches!(heads.as_slice(), [_, 0x46, _, _, 0x46, _]);
             let zero_offset_layout = matches!(heads.as_slice(), [_, 0x42, _, _, 0x18, _]);
             if offset_planar_layout {
@@ -1195,17 +1190,20 @@ fn tabulated_cylinder_placement(
         }
     };
     let mut assignment = None;
-    for candidate in (0..3).flat_map(|first_axis| {
-        (0..3)
-            .filter(move |&second_axis| {
-                first_axis != second_axis
-                    && axis_matches(first_axis, 0)
-                    && axis_matches(second_axis, 1)
-            })
-            .map(move |second_axis| (first_axis, second_axis, 3 - first_axis - second_axis))
-    }) {
-        if assignment.replace(candidate).is_some() {
-            return None;
+    for first_axis in 0..3_usize {
+        for second_axis in 0..3_usize {
+            if first_axis != second_axis
+                && axis_matches(first_axis, 0)
+                && axis_matches(second_axis, 1)
+            {
+                let sweep_axis = 3_usize.checked_sub(first_axis)?.checked_sub(second_axis)?;
+                if assignment
+                    .replace((first_axis, second_axis, sweep_axis))
+                    .is_some()
+                {
+                    return None;
+                }
+            }
         }
     }
     let (first_axis, second_axis, sweep_axis) = assignment?;
@@ -1484,11 +1482,7 @@ mod tests {
             let o = frame.origin();
             let u = frame.ref_direction();
             let w = frame.axis();
-            let v = [
-                w[1] * u[2] - w[2] * u[1],
-                w[2] * u[0] - w[0] * u[2],
-                w[0] * u[1] - w[1] * u[0],
-            ];
+            let v = crate::vecmath::cross(w, u);
             Point3::new(
                 o[0] + local[0] * u[0] + local[1] * v[0] + local[2] * w[0],
                 o[1] + local[0] * u[1] + local[1] * v[1] + local[2] * w[1],

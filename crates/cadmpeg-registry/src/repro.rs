@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Embeddable reproduction API.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use crate::InputCatalog;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::report::{
@@ -187,15 +189,23 @@ pub fn shrink(
                 }
             }
         }
-        width = width.min(all.len().div_ceil(2)).max(1);
+        width = width.min(all.len().div_ceil(2)).max(1_usize);
         let mut improved = false;
         for begin in (0..all.len()).step_by(width) {
             if stopped() {
                 return best;
             }
-            let mut pending: Vec<_> = (begin..(begin + width).min(all.len())).collect();
+            let end = begin
+                .checked_add(width)
+                .map_or(all.len(), |end| end.min(all.len()));
+            let mut pending: Vec<_> = (begin..end).collect();
             let mut dropped = vec![false; all.len()];
-            dropped[begin..begin + pending.len()].fill(true);
+            let Some(fill_end) = begin.checked_add(pending.len()) else {
+                return best;
+            };
+            if let Some(slice) = dropped.get_mut(begin..fill_end) {
+                slice.fill(true);
+            }
             while let Some(index) = pending.pop() {
                 if stopped() {
                     return best;

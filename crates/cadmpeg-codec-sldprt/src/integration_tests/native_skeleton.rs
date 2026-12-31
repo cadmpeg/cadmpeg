@@ -19,9 +19,10 @@ use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::export::{LoweringOutcome, LoweringReport};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use crate::SldprtCodec;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use cadmpeg_test_support::design::{
     self, cube_with_constrained_sketches, cube_with_extrusion, cube_with_sketches,
 };
@@ -126,9 +127,9 @@ fn walk_to_the_end(config: &[u8], resolved: &[u8], version: Option<u32>) -> crat
     let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version, &[])
-        .expect("walk")
-        .expect("the class map reconciles");
+    let opening = crate::carchive::Opening::stated(resolved).expect("opening");
+    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, opening, version, &[])
+        .expect("walk");
     assert_eq!(walk.status, crate::carchive::Status::End);
     walk
 }
@@ -662,9 +663,9 @@ fn a_blind_extrusion_is_a_native_feature_in_place_of_the_stored_body() {
     let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(14000), &[])
-        .expect("walk")
-        .expect("the class map reconciles");
+    let opening = crate::carchive::Opening::stated(resolved).expect("opening");
+    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, opening, Some(14000), &[])
+        .expect("walk");
     assert_eq!(walk.status, crate::carchive::Status::End);
     let classes = walk
         .trace
@@ -801,25 +802,11 @@ fn an_extrusion_against_its_plane_normal_writes_the_reversed_direction_flag() {
 /// tag and the name's `CString`, then the header, whose identifier is at
 /// +8 and whose string marker is at +16.
 fn named_header(stream: &[u8], body: usize) -> Option<(String, u32)> {
-    let string = if stream.get(body..body + 2)? == [0xff, 0xff] {
-        body + 6 + usize::from(u16::from_le_bytes([stream[body + 4], stream[body + 5]]))
-    } else {
-        body + 2
-    };
-    if stream.get(string..string + 3)? != [0xff, 0xfe, 0xff] {
-        return None;
-    }
-    let units = usize::from(*stream.get(string + 3)?);
-    let end = string + 4 + 2 * units;
-    let name = String::from_utf16(
-        &stream
-            .get(string + 4..end)?
-            .chunks_exact(2)
-            .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
-            .collect::<Vec<_>>(),
-    )
-    .ok()?;
-    if stream.get(end + 16..end + 19)? != [0xff, 0xfe, 0xff] {
+    let string = crate::declaration::declaration_at(stream, body)
+        .and_then(|declaration| declaration.body())
+        .unwrap_or(body + 2);
+    let (name, end) = crate::framed_string::text_at(stream, string)?;
+    if stream.get(end + 16..end + 19)? != STRING_MARKER {
         return None;
     }
     let id = u32::from_le_bytes(stream.get(end + 8..end + 12)?.try_into().ok()?);

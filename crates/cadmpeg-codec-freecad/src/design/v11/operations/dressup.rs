@@ -46,10 +46,7 @@ pub(super) fn fillet(
         hold: [None, None],
     };
     stating.note(&dropped, losses);
-    let operation = FeatureOperation::Fillet(Box::new(Fillet {
-        sets: vec![set],
-        ..Fillet::new(BlendControls::default())
-    }));
+    let operation = FeatureOperation::Fillet(Box::new(Fillet::single_set(set)));
     (operation, false)
 }
 

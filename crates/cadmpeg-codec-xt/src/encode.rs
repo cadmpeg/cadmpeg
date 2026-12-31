@@ -19,14 +19,15 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::products::Presence;
+use cadmpeg_ir::ids::TessellationId;
+use cadmpeg_ir::queries::presence::Presence;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::{MeshProperty, TessellationId};
+use cadmpeg_ir::tessellation::MeshProperty;
 use cadmpeg_parasolid::stream::{read as read_transmit_header, TransmitForm};
 use cadmpeg_parasolid::xt::encode::{
     exact_edge_pcurve_uses, mesh_bodies, part_structure, stated_tessellations, writable_model,
     CarrierFamily, EmitterProfile, MeshBodies, OccurrenceAssumption, OccurrenceOmission,
-    OmissionReason, OpaqueOmission, PartStructure, RestatedBodyKind, SchemaDiscriminant,
+    OmissionReason, OpaqueOmission, PartStructure, RestatedBodyKind,
 };
 use cadmpeg_parasolid::xt::file::{self, PreambleEntry};
 
@@ -43,18 +44,14 @@ const BODY_LINEAR_RESOLUTION: f64 = 1.0e-8;
 
 fn emitter_profile() -> EmitterProfile<'static> {
     EmitterProfile {
-        schema: SchemaDiscriminant::SchSw33103,
         length_scale: 0.001,
         body_resolution_size: BODY_RESOLUTION_SIZE,
         body_linear_resolution: BODY_LINEAR_RESOLUTION,
-        first_use_marker: Some(0xff),
-        terminator: None,
         refused_body_kinds: &[],
         color_attribute_family: "SDL/TYSA_COLOUR",
         color_attribute_code: 8001,
         inherited_face_colours: true,
         product_label: "XT",
-        derived_seam_curve_prefix: None,
         line_edge_trims: true,
         exact_edge_pcurves: false,
     }
@@ -97,6 +94,7 @@ const COVERAGE: ArenaDispositions = {
         solver_settings: Omitted,
         declared_measures: Omitted,
         point_clouds: Omitted,
+        saved_views: Omitted,
         design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted),
         process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
     }
@@ -145,7 +143,7 @@ pub(crate) fn encode(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
 ) -> Result<ExportBody, CodecError> {
-    let source = input.ir;
+    let source = input.ir();
     let absent = Presence::new(source).absent_parts().bodies;
     let present = if absent.is_empty() {
         Cow::Borrowed(source)
@@ -255,9 +253,10 @@ pub(crate) fn encode(
     }
     if let Some(first) = writable.dropped_edge_intervals.first() {
         losses.push(XtLossCode::WriterEdgeIntervalDropped.note(format!(
-            "the transmit stream states the procedural carrier of {} edge(s) as its solved \
-             cache, on which the edge interval leaves the knot domain or misses the edge \
-             vertices; the interval does not read back, first {first}",
+            "the transmit stream omits the interval of {} bounded edge(s), either because a \
+             procedural carrier was reduced to its solved cache where the interval leaves the \
+             knot domain or misses the vertices, or because a polyline edge states no \
+             TRIMMED_CURVE, first {first}",
             writable.dropped_edge_intervals.len()
         )));
     }
@@ -325,11 +324,13 @@ pub(crate) fn encode(
         )));
     }
     losses.extend(opaque_losses(&writable.opaque));
-    losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-        "XT",
-        "states a face colour as red, green and blue and writes each of these faces opaque",
-        profile.faces_without_opacity(&writable.ir),
-    ));
+    losses.extend(
+        cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+            "XT",
+            "states a face colour as red, green and blue and writes each of these faces opaque",
+            profile.faces_without_opacity(&writable.ir),
+        ),
+    );
     if let Some(first) = omitted_bodies.first() {
         losses.push(XtLossCode::WriterBodyOmitted.note(format!(
             "the transmit stream omits {} bod(ies) with no B-Rep region and no mesh, first \

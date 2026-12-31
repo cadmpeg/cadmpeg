@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Check of each face surface against the stored points of the face.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
@@ -19,6 +21,7 @@ use crate::face_carrier::points_on_carrier;
 use crate::face_carrier::Carriers;
 use crate::face_family::FaceFamilies;
 use crate::loss::CatiaLossCode;
+use crate::mesh_index::mesh_points;
 use crate::surface_distance::vertex_rounding;
 use crate::surfacic_mesh::group_vertices;
 
@@ -108,6 +111,14 @@ pub(crate) fn losses(
         let shown = shown_faces(ctx, ir, &mut carriers, &copied)?;
         let agree = shown.values().filter(|agrees| **agrees).count();
         let faces = copied.keys().copied().collect::<Vec<_>>();
+        let disagreed = shown
+            .len()
+            .checked_sub(agree)
+            .ok_or_else(|| CodecError::malformed("CATIA agreed faces exceed shown faces"))?;
+        let unshown = faces
+            .len()
+            .checked_sub(shown.len())
+            .ok_or_else(|| CodecError::malformed("CATIA shown faces exceed copied faces"))?;
         losses.push(CatiaLossCode::GeometrySurfaceCopyAssumed.note(format!(
             "{} face(s) use the copy of a base surface under a rotation, a uniform scale, and a \
              translation; the stored loop vertices of {} and the display mesh of {} leave the \
@@ -115,9 +126,9 @@ pub(crate) fn losses(
              mesh: {}.",
             faces.len(),
             faces.iter().filter(|id| off.contains(id)).count(),
-            shown.len() - agree,
+            disagreed,
             faces.iter().filter(|id| unmeasured.contains(id)).count(),
-            faces.len() - shown.len(),
+            unshown,
             NamedCount::of(&faces)
         )));
     }
@@ -140,12 +151,7 @@ fn shown_faces<'a>(
                 continue;
             };
             if vertices.is_empty() {
-                vertices.extend(
-                    tessellation
-                        .vertices()
-                        .into_iter()
-                        .map(cadmpeg_ir::units::FinitePoint3::get),
-                );
+                vertices = mesh_points(tessellation);
             }
             let sag = tessellation
                 .chordal_deflection()
@@ -201,7 +207,7 @@ mod tests {
         position.z += 0.25;
         *point = cadmpeg_ir::topology::Point::new(
             point.id.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(position).expect("finite"),
+            cadmpeg_ir::scalar::FinitePoint3::new(position).expect("finite"),
             None,
         );
         let charged = losses(&ir, &FaceFamilies::default());

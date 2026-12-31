@@ -72,7 +72,7 @@ fn contour_plate_records_name_the_first_refused_check() {
                 &[1, 2, 3, 50, 5, 0, 0, 6, 7, 8, 9, 10, 51, 12, 0, 13, 14],
             );
         }),
-        PlateRefusal::ReservedSlot
+        PlateRefusal::AttachmentEdgesUnread
     );
     assert_eq!(
         refusal(|f| f.edit(14, |kind| {

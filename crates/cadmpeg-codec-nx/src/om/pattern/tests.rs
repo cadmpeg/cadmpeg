@@ -1,6 +1,67 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{PatternAtom, PatternNarrow, PatternScalarEncoding, PatternWide};
+use super::{PatternAtom, PatternNarrow, PatternRows, PatternScalarEncoding, PatternWide};
+use crate::om::operation_record::OperationPayload;
+use crate::om::pattern_payload_transform_lane;
+
+/// A `Pattern Feature` payload whose rows end with `ends`.
+pub(in crate::om) fn transform_lane(ends: &[&[u8]]) -> Vec<u8> {
+    let count = u8::try_from(ends.len() + 1).unwrap();
+    let mut payload = vec![0xaa, 0x01, count];
+    for end in ends {
+        payload.extend_from_slice(&[0x60, 0x01, 0x00, 0x00, 0x50, 0x54, 0x00, 0x00]);
+        payload.extend_from_slice(&[0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00]);
+        payload.extend_from_slice(&[0x00, 0x00, 0x00, 0x01, 0x01, 0x03]);
+        payload.extend_from_slice(end);
+        payload.extend_from_slice(&[0x00, 0x00, 0xff, 0x00, 0x00]);
+    }
+    payload.extend_from_slice(&[0x5f, 0x00, 0x00, 0x01]);
+    payload
+}
+
+/// The place and the key of each row of the lane, with the offset of the place.
+fn lane_instances(ends: &[&[u8]]) -> Option<Vec<([u32; 2], u32, usize)>> {
+    let payload = transform_lane(ends);
+    let record = OperationPayload::new(&payload, 0, "Pattern Feature").unwrap();
+    let rows = pattern_payload_transform_lane(record)?.rows;
+    assert!(matches!(rows, PatternRows::Scalar(_)));
+    let instances = rows.instances();
+    Some(
+        instances
+            .iter()
+            .map(|end| (end.instance.place(), end.instance.key(), end.offset))
+            .collect(),
+    )
+}
+
+#[test]
+fn a_row_ends_with_its_place_in_a_grid_and_its_key() {
+    assert_eq!(
+        lane_instances(&[&[2, 1, 1], &[1, 2, 4], &[2, 2, 5]]),
+        Some(vec![([1, 0], 0, 25), ([0, 1], 3, 55), ([1, 1], 4, 85)])
+    );
+    assert_eq!(
+        lane_instances(&[
+            &[0x80, 0x80, 0x02, 0x81, 0x2c],
+            &[0x01, 0x90, 0x10, 0x00, 0x02]
+        ]),
+        Some(vec![([128, 1], 300, 25), ([0, 4096], 1, 57)])
+    );
+}
+
+#[test]
+fn a_row_with_another_end_or_a_repeated_key_leaves_the_lane_unread() {
+    for ends in [
+        &[&[2, 1, 1][..], &[3, 1, 1]][..],
+        &[&[2, 0, 1]],
+        &[&[2, 1, 0]],
+        &[&[2, 1]],
+        &[&[2, 1, 1, 1]],
+        &[&[0xff, 1, 1]],
+    ] {
+        assert_eq!(lane_instances(ends), None, "{ends:?}");
+    }
+}
 
 fn wide_atom(stated: f64) -> [u8; 8] {
     let mut raw = stated.to_be_bytes();

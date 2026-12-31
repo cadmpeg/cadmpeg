@@ -56,12 +56,11 @@ fn written(ir: &CadIr) -> Value {
 }
 
 fn constraint<'a>(document: &'a Value, sketch: &str, kind: &str) -> &'a Value {
-    feature(document, sketch)["sketch"]["constraints"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["type"] == kind)
-        .unwrap()
+    cadmpeg_test_support::wire::row(
+        &feature(document, sketch)["sketch"]["constraints"],
+        "type",
+        kind,
+    )
 }
 
 fn expect_solved(name: &str, document: &Value) {
@@ -335,7 +334,7 @@ fn a_native_sketch_pick_keeps_the_washer_hole() {
         design::frame(UnitVector3::Z_AXIS),
         vec![PlanarCurve::Ellipse {
             center: design::point(0.0, 0.0),
-            major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+            major: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
             radii: [
                 cadmpeg_ir::scalar::PositiveLength::new(5.0).unwrap(),
                 cadmpeg_ir::scalar::PositiveLength::new(3.0).unwrap(),

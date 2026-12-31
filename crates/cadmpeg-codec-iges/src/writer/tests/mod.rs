@@ -36,7 +36,7 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::topology::{Edge, PcurveUse, Point, Vertex};
 use cadmpeg_ir::CadIr;
@@ -45,16 +45,15 @@ use std::time::UNIX_EPOCH;
 
 use crate::card::write::FreeFormat;
 use crate::loss::IgesLossCode;
-use crate::test_support::plan_at;
 use crate::test_support::test_cards::{fixed_ascii_with_global, laid_out};
 use crate::test_support::test_curves_and_surfaces::point_file_with_global;
 use crate::test_support::test_drawing_and_trimming::trimmed_plane_with_inner_loop_file;
 use crate::test_support::test_solids_and_structure::parametrically_bounded_plane_file;
 use crate::test_support::test_surface_fixtures::trimmed_plane_file;
+use crate::test_support::{plan_at, write_at};
 use crate::writer::Entity;
 use crate::IgesVersion;
 use cadmpeg_ir::codec::DecodeResult;
-use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Coedge, Face};
 
@@ -109,28 +108,13 @@ pub(super) fn synthesis_and_dispositions(
 
 #[track_caller]
 pub(super) fn written(ir: &CadIr, version: IgesVersion) -> (Vec<LossNote>, Vec<u8>) {
-    let plan = plan_at(version, ir, None).expect("the document is written");
-    let losses = plan.report().losses.clone();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).expect("the file is written");
-    (losses, bytes)
-}
-
-#[track_caller]
-pub(super) fn write_at(ir: &CadIr, version: IgesVersion) -> (ExportReport, Vec<u8>) {
-    let plan = plan_at(version, ir, None).expect("the document is writable");
-    let mut written = Vec::new();
-    let report = plan.write_to(&mut written).expect("the file is written");
-    (report, written)
+    let (report, bytes) = write_at(ir, version);
+    (report.losses, bytes)
 }
 
 #[track_caller]
 pub(super) fn assert_lossless_and_valid(decoded: &DecodeResult) {
-    assert!(
-        decoded.report().losses.is_empty(),
-        "{:#?}",
-        decoded.report().losses
-    );
+    crate::test_support::assert_lossless(decoded);
     let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
@@ -188,7 +172,7 @@ fn pcurve_samples(
                 ends.push([uv.u, uv.v]);
             }
             points.push(
-                cadmpeg_ir::eval::decode::surface_point_solved(&ctx, support, uv.u, uv.v)
+                cadmpeg_ir::eval::decode::surface_point(&ctx, support, uv.u, uv.v)
                     .expect("a point on the support")
                     .get(),
             );
@@ -450,13 +434,13 @@ fn generated_resolution_covers_large_coordinate_endpoint_admission() {
     ir.geometry.points.extend([
         Point::new(
             point_start.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(2_000_000.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(2_000_000.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             point_end.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(2_000_001.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(2_000_001.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
@@ -502,16 +486,12 @@ fn generated_global_uses_emitted_coordinate_bound() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(Point::new(
         PointId::mint("test:model:point#global-profile").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(123.0, -4.0, 5.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(123.0, -4.0, 5.0))
             .expect("a finite position is a point"),
         None,
     ));
 
-    let plan = plan_at(IgesVersion::V5_3, &ir, None)
-        .expect("point has a supported semantic writer profile");
-    let mut written = Vec::new();
-    plan.write_to(&mut written)
-        .expect("generated IGES bytes are writable");
+    let (_, written) = write_at(&ir, IgesVersion::V5_3);
     let scan = crate::card::scan(&written).expect("generated IGES cards scan");
     let (global, _) =
         crate::test_support::parse_global(&scan).expect("generated Global record parses");
@@ -595,16 +575,12 @@ fn encode_uses_neutral_linear_tolerance_as_global_floor() {
         cadmpeg_ir::scalar::PositiveLength::new(2.5).expect("positive finite tolerance");
     ir.geometry.points.push(Point::new(
         PointId::mint("test:model:point#resolution-floor").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
             .expect("a finite position is a point"),
         None,
     ));
 
-    let plan = plan_at(IgesVersion::V5_3, &ir, None).expect("neutral tolerance floor is writable");
-    let mut written = Vec::new();
-    let report = plan
-        .write_to(&mut written)
-        .expect("neutral tolerance floor output is writable");
+    let (report, written) = write_at(&ir, IgesVersion::V5_3);
     let scan = crate::card::scan(&written).expect("neutral tolerance floor output scans");
     let (global, _) =
         crate::test_support::parse_global(&scan).expect("neutral tolerance floor Global parses");
@@ -625,12 +601,7 @@ fn encode_reports_when_source_resolution_is_raised_for_geometry() {
     let decoded = decode(point_file_with_global(global));
     assert_eq!(decoded.ir().tolerances.linear.get(), 0.001);
 
-    let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None)
-        .expect("source resolution witness is writable");
-    let mut written = Vec::new();
-    let report = plan
-        .write_to(&mut written)
-        .expect("source resolution witness output is writable");
+    let (report, written) = write_at(decoded.ir(), IgesVersion::V5_3);
     let scan = crate::card::scan(&written).expect("source resolution output scans");
     let (global, _) =
         crate::test_support::parse_global(&scan).expect("source resolution output Global parses");
@@ -947,7 +918,7 @@ fn reversed_hyperbola_uses_an_equivalent_reflected_conic_frame() {
     ));
     let range = [0.2, 1.1];
     let span = CurveSpan {
-        range: cadmpeg_ir::units::FiniteVector::new(range).expect("finite test range"),
+        range: cadmpeg_ir::scalar::FiniteVector::new(range).expect("finite test range"),
         start: cadmpeg_ir::eval::decode::curve_point(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
             &geometry,
@@ -1008,7 +979,7 @@ fn a_reversed_arc_stays_an_arc_on_a_turned_axis() {
     let range = [0.2_f64, 1.1_f64];
     let at = |angle: f64| Point3::new(1.0 + 2.0 * angle.cos(), 2.0 + 2.0 * angle.sin(), 3.0);
     let span = CurveSpan {
-        range: cadmpeg_ir::units::FiniteVector::new(range).expect("finite test range"),
+        range: cadmpeg_ir::scalar::FiniteVector::new(range).expect("finite test range"),
         start: at(range[0]),
         end: at(range[1]),
     };
@@ -1049,7 +1020,7 @@ fn orthonormal_pair_repairs_admitted_skew_and_axis_length() {
             Vector3::new(1.0, 0.0, 0.0),
         ),
     ] {
-        let frame = cadmpeg_ir::units::OrthonormalFrame3::new(axis, reference)
+        let frame = cadmpeg_ir::scalar::OrthonormalFrame3::new(axis, reference)
             .expect("a frame within the tolerance is admitted");
         let (repaired_axis, repaired_reference) = orthonormal_pair(&frame);
         assert_eq!(repaired_axis, Vector3::new(0.0, 0.0, 1.0));
@@ -1198,7 +1169,7 @@ fn generated_circle_refuses_a_zero_length_edge_span() {
         .expect("valid CircleCurve fixture"),
     ));
     let span = CurveSpan {
-        range: cadmpeg_ir::units::FiniteVector::new([0.5, 0.5]).expect("finite test range"),
+        range: cadmpeg_ir::scalar::FiniteVector::new([0.5, 0.5]).expect("finite test range"),
         start: Point3::new(0.0, 0.0, 0.0),
         end: Point3::new(0.0, 0.0, 0.0),
     };
@@ -1314,7 +1285,7 @@ fn unsupported_curves_are_refused_with_reason() {
     test_ctx!(ctx);
 
     let span = |range: [f64; 2], end_x: f64| CurveSpan {
-        range: cadmpeg_ir::units::FiniteVector::new(range).expect("finite test range"),
+        range: cadmpeg_ir::scalar::FiniteVector::new(range).expect("finite test range"),
         start: Point3::new(0.0, 0.0, 0.0),
         end: Point3::new(end_x, 0.0, 0.0),
     };

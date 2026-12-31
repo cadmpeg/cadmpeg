@@ -8,8 +8,8 @@ use super::legacy_cache::{
 use super::lofts::{CompoundLoftDirection, LoftPath, LoftProfileMember, LoftSectionEntry};
 use super::pcurve::PcurveGeometry;
 use crate::ids::{CurveId, SurfaceId};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::scalar::{FiniteReal, PositiveI64};
-use crate::units::{FinitePoint3, FiniteVector3};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -28,7 +28,7 @@ macro_rules! define_revision_surface_form {
         #[serde(bound(
             deserialize = "F: ::serde::de::DeserializeOwned + Default, R: ::serde::de::DeserializeOwned"
         ))]
-        #[derive(cadmpeg_derive::Identities)]
+        #[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
         pub struct $name<F: Default = Vec<bool>, R = f64> {
             $($(#[$field_meta])* pub $field: $ty,)*
         }
@@ -181,7 +181,7 @@ impl<P> RevisionCacheForm<P> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum VariableBlendCache<R = f64> {
     /// A nonzero approximation-current flag with an active fit contract.
     Current {
@@ -258,7 +258,7 @@ impl<R> VariableBlendCache<R> {
 #[serde(deny_unknown_fields)]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned"))]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct RevisionSurfaceParameterization<R = f64> {
     /// U parameter interval, an ordered `[lo, hi]` pair of optional bounds.
     /// `None` is a false bound-presence flag.
@@ -388,13 +388,13 @@ impl RevisionG2BlendConstruction {
             Some(second),
             Some(cache),
         ) = (
-            FiniteReal::array(wire.leading_parameters),
-            FiniteReal::optional(wire.center_range),
-            FiniteReal::array(wire.radii),
-            FiniteReal::optional(wire.u_range),
-            FiniteReal::optional(wire.v_range),
-            FiniteReal::array([wire.shape_parameter, wire.shape_length]),
-            FiniteReal::lanes(wire.discontinuities),
+            FiniteReal::admit(wire.leading_parameters),
+            FiniteReal::admit(wire.center_range),
+            FiniteReal::admit(wire.radii),
+            FiniteReal::admit(wire.u_range),
+            FiniteReal::admit(wire.v_range),
+            FiniteReal::admit([wire.shape_parameter, wire.shape_length]),
+            FiniteReal::admit(wire.discontinuities),
             first.admit(),
             second.admit(),
             wire.cache.admit(),
@@ -622,7 +622,7 @@ impl RevisionCompoundLoftConstruction {
             Some(entries),
             Some(direction),
         ) = (
-            FiniteReal::lanes(wire.discontinuities),
+            FiniteReal::admit(wire.discontinuities),
             wire.tail.admit(),
             wire.cache.admit(),
             wire.base_profile
@@ -783,7 +783,7 @@ impl<T> RevisionCompoundLoftTail<T> {
                 upper: FiniteReal::new(upper)?,
             },
             Self::Curve { interval, curve } => RevisionCompoundLoftTail::Curve {
-                interval: FiniteReal::array(interval)?,
+                interval: FiniteReal::admit(interval)?,
                 curve,
             },
         })

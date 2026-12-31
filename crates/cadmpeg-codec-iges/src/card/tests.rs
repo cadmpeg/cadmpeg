@@ -69,12 +69,7 @@ fn inspect_reports_sections_and_physical_line_endings() {
         b"\r",
     ));
 
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(bytes),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap();
+    let summary = crate::test_support::inspect_default(&bytes);
 
     assert_eq!(summary.format(), "iges");
     assert_eq!(summary.container_kind, "fixed-ascii");
@@ -91,22 +86,15 @@ fn inspect_recovers_a_terminate_count_from_the_card_census() {
     bytes.extend(card(b"1H,,1H;,,;", b'G', 1));
     bytes.extend(card(b"S0000001G0000002D0000000P0000000", b'T', 1));
 
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(bytes.clone()),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap();
+    let summary = crate::test_support::inspect_default(&bytes);
     assert_eq!(summary.entries[1].attributes["cards"], "1");
 
     let result = decode(bytes);
     assert_eq!(
-        result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == crate::loss::IgesLossCode::CardFramingRecovered.kind())
-            .count(),
+        crate::test_support::code_count(
+            result.report(),
+            crate::loss::IgesLossCode::CardFramingRecovered
+        ),
         1,
         "{:#?}",
         result.report().losses
@@ -119,12 +107,7 @@ fn terminate_card_remainder_is_retained_after_terminate() {
     let line_end = bytes.len() - 1;
     bytes.insert(line_end, b'x');
 
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(bytes.as_slice()),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap();
+    let summary = crate::test_support::inspect_default(&bytes);
     let post_terminate = summary
         .entries
         .iter()
@@ -135,10 +118,7 @@ fn terminate_card_remainder_is_retained_after_terminate() {
 
     let result = decode(bytes);
 
-    assert_eq!(
-        result.ir().native.namespace_any("iges").unwrap().arenas()["cards"].len(),
-        5
-    );
+    assert_eq!(crate::test_support::iges_arena(&result, "cards").len(), 5);
 }
 
 #[test]
@@ -155,9 +135,5 @@ fn decode_accepts_carriage_return_only_line_endings() {
 
     let result = decode(bytes);
     assert_eq!(result.ir().geometry.points.len(), 1);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    crate::test_support::assert_lossless(&result);
 }

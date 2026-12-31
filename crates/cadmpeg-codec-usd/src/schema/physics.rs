@@ -2,11 +2,29 @@
 //! The `UsdPhysics` schemas (spec §16): joints, rigid bodies, mass,
 //! collision, articulation roots, and physics materials, in scene units.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use crate::schema::physx::Freedom;
-use crate::schema::{boolean, real, token, vector, Issues};
+use crate::schema::{boolean, choice, real, token, vector, Issues};
 use crate::stage::Prim;
+
+/// The schema of the body between two joints that together are one joint
+/// (spec §16.4).
+pub(crate) const LINK_API: &str = "CadmpegJointLinkAPI";
+/// The mass of a link in kilograms: small beside that of a part, and large
+/// enough for the solvers, which refuse a body without a mass.
+pub(crate) const LINK_MASS: f64 = 1e-6;
+/// The moments of inertia of a link in kilogram square millimetres.
+pub(crate) const LINK_INERTIA: f64 = 1e-4;
+/// The schema of a body that does not collide with the bodies it names.
+pub(crate) const FILTERED_PAIRS_API: &str = "PhysicsFilteredPairsAPI";
+pub(crate) const FILTERED_PAIRS: &str = "physics:filteredPairs";
+
+/// A joint coordinate that is smaller is zero, in degrees or millimetres: a
+/// source states placements with six digits.
+pub(crate) const STILL: f64 = 1e-3;
 
 /// The joint prim types (spec §16.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +91,15 @@ pub(crate) struct Limit {
 }
 
 impl Limit {
+    pub(crate) const FREE: Self = Self {
+        low: None,
+        high: None,
+    };
+    pub(crate) const LOCKED: Self = Self {
+        low: Some(1.0),
+        high: Some(-1.0),
+    };
+
     fn read(
         prim: &Prim<'_>,
         [low, high]: [&str; 2],
@@ -121,9 +148,13 @@ pub(crate) struct JointData {
     pub(crate) drives: Vec<Drive>,
     pub(crate) limits: BTreeMap<String, Limit>,
     pub(crate) real_options: Vec<(String, f64)>,
-    pub(crate) bool_options: Vec<(String, bool)>,
+    /// The value of `physics:collisionEnabled`.
+    pub(crate) collision: Option<bool>,
+    /// The value of `physics:excludeFromArticulation`.
+    pub(crate) outside_articulation: Option<bool>,
     pub(crate) ratio: Option<f64>,
     pub(crate) coupled: Vec<Option<String>>,
+    pub(crate) coupled_ambiguous: bool,
     pub(crate) dropped: Vec<String>,
 }
 
@@ -178,22 +209,6 @@ fn magnitude(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<f64> {
     checked(prim, name, issues, nonnegative).map(|[value]| value)
 }
 
-/// Reads a token that must be one of `choices`, and names one that is not.
-fn choice<T: Copy>(
-    prim: &Prim<'_>,
-    name: &str,
-    choices: &[(&str, T)],
-    issues: &mut Issues,
-    unread: &mut Vec<String>,
-) -> Option<T> {
-    let stated = token(prim, name, issues)?;
-    let found = choices.iter().find(|(token, _)| *token == stated);
-    if found.is_none() {
-        unread.push(format!("{name} ({stated})"));
-    }
-    found.map(|(_, value)| *value)
-}
-
 fn tuple<const N: usize>(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<[f64; N]> {
     let values = vector(prim, name, N, issues)?;
     let mut out = [0.0; N];
@@ -203,19 +218,16 @@ fn tuple<const N: usize>(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Op
     Some(out)
 }
 
-fn single_target(prim: &Prim<'_>, name: &str) -> Option<String> {
-    match prim.relationship_targets(name).as_slice() {
-        [target] => Some(target.clone()),
-        _ => None,
+/// The single prim target that a relationship names, or `Err(())` when it
+/// names more than one target or leaves an authored target unmapped.
+fn single_target(prim: &Prim<'_>, name: &str) -> Result<Option<String>, ()> {
+    let (targets, unmapped) = prim.relationship_targets_checked(name);
+    if unmapped {
+        return Err(());
     }
-}
-
-/// The body that a side of a joint names, or the error that it does not name
-/// one prim of the stage.
-fn body(prim: &Prim<'_>, name: &str) -> Result<Option<String>, ()> {
-    match prim.relationship_targets(name).as_slice() {
+    match targets.as_slice() {
         [target] => Ok(Some(target.clone())),
-        [] if prim.authored_relationship_targets(name).is_empty() => Ok(None),
+        [] => Ok(None),
         _ => Err(()),
     }
 }
@@ -303,9 +315,22 @@ pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> Jo
         .map(str::to_owned)
         .collect();
     dropped.append(&mut unread);
+    let couple = |names: [&str; 2]| {
+        let pair = names.map(|name| single_target(prim, name));
+        let ambiguous = pair.iter().any(Result::is_err);
+        (
+            pair.into_iter().map(|r| r.ok().flatten()).collect(),
+            ambiguous,
+        )
+    };
+    let (coupled, coupled_ambiguous) = match kind {
+        JointType::Gear => couple(["physics:hinge0", "physics:hinge1"]),
+        JointType::RackPinion => couple(["physics:hinge", "physics:prismatic"]),
+        _ => (Vec::new(), false),
+    };
     JointData {
         kind,
-        bodies: match ["physics:body0", "physics:body1"].map(|name| body(prim, name)) {
+        bodies: match ["physics:body0", "physics:body1"].map(|name| single_target(prim, name)) {
             [Ok(first), Ok(second)] => Some([first, second]),
             _ => None,
         },
@@ -337,31 +362,16 @@ pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> Jo
         .filter_map(|name| real(prim, name, issues).map(|value| (name.to_owned(), value)))
         .filter(|(_, value)| value.is_finite())
         .collect(),
-        bool_options: [
-            "physics:collisionEnabled",
-            "physics:excludeFromArticulation",
-        ]
-        .into_iter()
-        .filter(|name| prim.property_names().contains(name))
-        .filter_map(|name| boolean(prim, name, issues).map(|value| (name.to_owned(), value)))
-        .collect(),
+        collision: boolean(prim, "physics:collisionEnabled", issues),
+        outside_articulation: boolean(prim, "physics:excludeFromArticulation", issues),
         ratio: match kind {
             JointType::Gear => checked(prim, "physics:gearRatio", issues, all_finite),
             JointType::RackPinion => checked(prim, "physics:ratio", issues, all_finite),
             _ => None,
         }
         .map(|[ratio]| ratio),
-        coupled: match kind {
-            JointType::Gear => vec![
-                single_target(prim, "physics:hinge0"),
-                single_target(prim, "physics:hinge1"),
-            ],
-            JointType::RackPinion => vec![
-                single_target(prim, "physics:hinge"),
-                single_target(prim, "physics:prismatic"),
-            ],
-            _ => Vec::new(),
-        },
+        coupled,
+        coupled_ambiguous,
         dropped,
     }
 }
@@ -424,7 +434,8 @@ pub(crate) fn unread_body_properties(prim: &Prim<'_>) -> Vec<String> {
     }
     prim.property_names()
         .into_iter()
-        .filter(|name| name.starts_with("physics:"))
+        // A filter is read with the joints.
+        .filter(|name| name.starts_with("physics:") && *name != FILTERED_PAIRS)
         .filter(|name| !applied.iter().any(|properties| properties.contains(name)))
         .map(str::to_owned)
         .collect()

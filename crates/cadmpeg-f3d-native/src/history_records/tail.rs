@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record content comparison and compacted tail records for revision checks.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::archive::HistoricalRecordArchive;
 use super::fast_map::FastMap;
@@ -34,55 +35,145 @@ impl TailRecord {
     }
 }
 
-pub fn compact(archive: &HistoricalRecordArchive) -> FastMap<i64, TailRecord> {
-    let mut rows = archive
-        .iter()
-        .map(|(revision, record)| (record.index, revision))
-        .collect::<Vec<_>>();
-    rows.sort_unstable_by_key(|&(slot, _)| slot);
-    let compact_chunk = |slice: &[(usize, i64)]| -> Vec<(i64, TailRecord)> {
+enum TailProbe {
+    HasNan,
+    Ordered,
+    Hash(u64),
+}
+
+type TailMeta = (usize, bool, Option<[i64; 5]>, TailProbe);
+
+trait TailBackend: Sync {
+    type Slot: Copy + Eq + Ord + Send + Sync;
+    type Key: Copy + Send + Sync;
+
+    fn collect_rows(&self) -> Vec<(Self::Slot, i64, Self::Key)>;
+    fn inspect(&self, key: Self::Key, hash: bool) -> Option<TailMeta>;
+    fn same_content(&self, left: Self::Key, right: Self::Key) -> bool;
+}
+
+impl TailBackend for HistoricalRecordArchive {
+    type Slot = usize;
+    type Key = i64;
+
+    fn collect_rows(&self) -> Vec<(Self::Slot, i64, Self::Key)> {
+        let mut rows = self
+            .iter()
+            .map(|(revision, record)| (record.index, revision, revision))
+            .collect::<Vec<_>>();
+        rows.sort_unstable_by_key(|&(slot, _, _)| slot);
+        rows
+    }
+
+    fn inspect(&self, revision: i64, hash: bool) -> Option<TailMeta> {
+        let record = self.get(revision)?;
+        let probe = if hash {
+            tail_content_hash(record).map_or(TailProbe::HasNan, TailProbe::Hash)
+        } else if tail_has_nan(tail_fields(record)) {
+            TailProbe::HasNan
+        } else {
+            TailProbe::Ordered
+        };
+        Some((
+            record.tokens.len(),
+            record.is_attribute(),
+            shape(record),
+            probe,
+        ))
+    }
+
+    fn same_content(&self, left: i64, right: i64) -> bool {
+        matches!(
+            (self.get(left), self.get(right)),
+            (Some(left), Some(right)) if same_tail_content(left, right)
+        )
+    }
+}
+
+impl TailBackend for ArchiveLease<'_> {
+    type Slot = i64;
+    type Key = ArchiveRecordKey;
+
+    fn collect_rows(&self) -> Vec<(Self::Slot, i64, Self::Key)> {
+        let archive = self.archive();
+        let mut rows = (0..archive.revision_count())
+            .filter_map(|index| {
+                let revision = i64::try_from(index).ok()?;
+                let key = archive.record_key(revision)?;
+                let slot = archive.slot_of(key)?;
+                Some((slot.get(), revision, key))
+            })
+            .collect::<Vec<_>>();
+        rows.sort_unstable_by_key(|&(slot, _, _)| slot);
+        rows
+    }
+
+    fn inspect(&self, key: ArchiveRecordKey, hash: bool) -> Option<TailMeta> {
+        let archive = self.archive();
+        let meta = archive.meta(key)?;
+        let name = archive.kind_name(meta.kind());
+        let probe = if hash {
+            stream_tail_content_hash(self, key, name).map_or(TailProbe::HasNan, TailProbe::Hash)
+        } else if stream_tail_cursor(self, key, name).is_none_or(stream_tail_has_nan) {
+            TailProbe::HasNan
+        } else {
+            TailProbe::Ordered
+        };
+        Some((
+            cadmpeg_core::decode::index_from_u32(meta.token_count()),
+            meta.has(RevisionMeta::IS_ATTRIBUTE),
+            stream_shape(self, key, meta, name),
+            probe,
+        ))
+    }
+
+    fn same_content(&self, left: ArchiveRecordKey, right: ArchiveRecordKey) -> bool {
+        same_stream_tail_content(self, left, right)
+    }
+}
+
+fn compact_with<B: TailBackend>(backend: &B) -> FastMap<i64, TailRecord> {
+    let rows = backend.collect_rows();
+    let compact_chunk = |slice: &[(B::Slot, i64, B::Key)]| -> Vec<(i64, TailRecord)> {
         let mut local = Vec::new();
-        let mut buckets: FastMap<u64, Vec<i64>> = FastMap::default();
+        let mut buckets: FastMap<u64, Vec<(i64, B::Key)>> = FastMap::default();
         for group in slice.chunk_by(|a, b| a.0 == b.0) {
             if group.len() == 1 {
-                let revision = group[0].1;
-                let Some(record) = archive.get(revision) else {
+                let (_, revision, key) = group[0];
+                let Some((tokens, attribute, shape, probe)) = backend.inspect(key, false) else {
                     continue;
                 };
-                let content = if tail_has_nan(tail_fields(record)) {
-                    Content::Unordered
-                } else {
-                    Content::Class(revision)
+                let content = match probe {
+                    TailProbe::HasNan => Content::Unordered,
+                    TailProbe::Ordered | TailProbe::Hash(_) => Content::Class(revision),
                 };
                 local.push((
                     revision,
                     TailRecord {
-                        tokens: record.tokens.len(),
-                        attribute: record.is_attribute(),
-                        shape: shape(record).map(Box::new),
+                        tokens,
+                        attribute,
+                        shape: shape.map(Box::new),
                         content,
                     },
                 ));
                 continue;
             }
             buckets.clear();
-            for &(_, revision) in group {
-                let Some(record) = archive.get(revision) else {
+            for &(_, revision, key) in group {
+                let Some((tokens, attribute, shape, probe)) = backend.inspect(key, true) else {
                     continue;
                 };
-                let content = match tail_content_hash(record) {
-                    None => Content::Unordered,
-                    Some(hash) => {
+                let content = match probe {
+                    TailProbe::HasNan | TailProbe::Ordered => Content::Unordered,
+                    TailProbe::Hash(hash) => {
                         let bucket = buckets.entry(hash).or_default();
-                        let equal = bucket.iter().find(|&&id| {
-                            archive
-                                .get(id)
-                                .is_some_and(|other| same_tail_content(record, other))
-                        });
-                        if let Some(&rep) = equal {
+                        let equal = bucket
+                            .iter()
+                            .find(|&&(_, other_key)| backend.same_content(key, other_key));
+                        if let Some(&(rep, _)) = equal {
                             Content::Class(rep)
                         } else {
-                            bucket.push(revision);
+                            bucket.push((revision, key));
                             Content::Class(revision)
                         }
                     }
@@ -90,9 +181,9 @@ pub fn compact(archive: &HistoricalRecordArchive) -> FastMap<i64, TailRecord> {
                 local.push((
                     revision,
                     TailRecord {
-                        tokens: record.tokens.len(),
-                        attribute: record.is_attribute(),
-                        shape: shape(record).map(Box::new),
+                        tokens,
+                        attribute,
+                        shape: shape.map(Box::new),
                         content,
                     },
                 ));
@@ -103,13 +194,27 @@ pub fn compact(archive: &HistoricalRecordArchive) -> FastMap<i64, TailRecord> {
     let workers = cadmpeg_core::parallelism();
     let mut out = FastMap::with_capacity_and_hasher(rows.len(), FastBuildHasher::default());
     if workers > 1 && rows.len() >= 16_384 {
-        let target = rows.len().div_ceil(workers * 2).max(2048);
+        let target = workers
+            .checked_mul(2)
+            .and_then(|divisor| super::checked_div_ceil(rows.len(), divisor))
+            .map_or(2048, |t| t.max(2048));
         let mut ranges = Vec::new();
         let mut start = 0_usize;
         while start < rows.len() {
-            let mut end = (start + target).min(rows.len());
-            while end < rows.len() && rows[end].0 == rows[end - 1].0 {
-                end += 1;
+            let mut end = start
+                .checked_add(target)
+                .map_or(rows.len(), |at| at.min(rows.len()));
+            while end < rows.len() {
+                let Some(prev) = end.checked_sub(1) else {
+                    break;
+                };
+                if rows[end].0 != rows[prev].0 {
+                    break;
+                }
+                let Some(next) = end.checked_add(1) else {
+                    break;
+                };
+                end = next;
             }
             ranges.push(&rows[start..end]);
             start = end;
@@ -128,111 +233,15 @@ pub fn compact(archive: &HistoricalRecordArchive) -> FastMap<i64, TailRecord> {
     out
 }
 
+pub fn compact(archive: &HistoricalRecordArchive) -> FastMap<i64, TailRecord> {
+    compact_with(archive)
+}
+
 /// Streaming variant of [`compact`] operating directly over a leased
 /// [`cadmpeg_asm::history::RawSabArchive`], without materializing
 /// `HistoricalRecordArchive` or `TokenSlice` slabs.
 pub fn compact_lease(lease: &ArchiveLease<'_>) -> FastMap<i64, TailRecord> {
-    let archive = lease.archive();
-    let mut rows = (0..archive.revision_count())
-        .filter_map(|index| {
-            let revision = i64::try_from(index).ok()?;
-            let key = archive.record_key(revision)?;
-            let slot = archive.slot_of(key)?;
-            Some((slot.get(), revision, key))
-        })
-        .collect::<Vec<_>>();
-    rows.sort_unstable_by_key(|&(slot, _, _)| slot);
-    let compact_chunk = |slice: &[(i64, i64, ArchiveRecordKey)]| -> Vec<(i64, TailRecord)> {
-        let mut local = Vec::new();
-        let mut buckets: FastMap<u64, Vec<(i64, ArchiveRecordKey)>> = FastMap::default();
-        for group in slice.chunk_by(|a, b| a.0 == b.0) {
-            if group.len() == 1 {
-                let (_, revision, key) = group[0];
-                let Some(meta) = archive.meta(key) else {
-                    continue;
-                };
-                let name = archive.kind_name(meta.kind());
-                let content = match stream_tail_cursor(lease, key, name) {
-                    Some(cursor) => {
-                        if stream_tail_has_nan(cursor) {
-                            Content::Unordered
-                        } else {
-                            Content::Class(revision)
-                        }
-                    }
-                    None => Content::Unordered,
-                };
-                local.push((
-                    revision,
-                    TailRecord {
-                        tokens: cadmpeg_core::decode::index_from_u32(meta.token_count()),
-                        attribute: meta.has(RevisionMeta::IS_ATTRIBUTE),
-                        shape: stream_shape(lease, key, meta, name).map(Box::new),
-                        content,
-                    },
-                ));
-                continue;
-            }
-            buckets.clear();
-            for &(_, revision, key) in group {
-                let Some(meta) = archive.meta(key) else {
-                    continue;
-                };
-                let name = archive.kind_name(meta.kind());
-                let content = match stream_tail_content_hash(lease, key, name) {
-                    None => Content::Unordered,
-                    Some(hash) => {
-                        let bucket = buckets.entry(hash).or_default();
-                        let equal = bucket.iter().find(|&&(_, other_key)| {
-                            same_stream_tail_content(lease, key, other_key)
-                        });
-                        if let Some(&(rep, _)) = equal {
-                            Content::Class(rep)
-                        } else {
-                            bucket.push((revision, key));
-                            Content::Class(revision)
-                        }
-                    }
-                };
-                local.push((
-                    revision,
-                    TailRecord {
-                        tokens: cadmpeg_core::decode::index_from_u32(meta.token_count()),
-                        attribute: meta.has(RevisionMeta::IS_ATTRIBUTE),
-                        shape: stream_shape(lease, key, meta, name).map(Box::new),
-                        content,
-                    },
-                ));
-            }
-        }
-        local
-    };
-    let workers = cadmpeg_core::parallelism();
-    let mut out = FastMap::with_capacity_and_hasher(rows.len(), FastBuildHasher::default());
-    if workers > 1 && rows.len() >= 16_384 {
-        let target = rows.len().div_ceil(workers * 2).max(2048);
-        let mut ranges = Vec::new();
-        let mut start = 0_usize;
-        while start < rows.len() {
-            let mut end = (start + target).min(rows.len());
-            while end < rows.len() && rows[end].0 == rows[end - 1].0 {
-                end += 1;
-            }
-            ranges.push(&rows[start..end]);
-            start = end;
-        }
-        let parts = Schedule::at_once(workers).map(ranges.len(), |i| compact_chunk(ranges[i]));
-        for part in parts {
-            for (rev, rec) in part {
-                out.insert(rev, rec);
-            }
-        }
-        return out;
-    }
-    for (rev, rec) in compact_chunk(&rows) {
-        out.insert(rev, rec);
-    }
-    out
+    compact_with(lease)
 }
 
 /// Advance past an embedded `End-of-ASM-History-Section` name-chain prefix
@@ -401,7 +410,7 @@ fn stream_tail_content_hash(
     for item in cursor {
         let token = item.ok()?;
         hash_token(&mut hasher, &token)?;
-        count += 1;
+        count = count.checked_add(1)?;
     }
     hasher.write_usize(count);
     Some(hasher.finish())
@@ -502,25 +511,7 @@ fn hash_f64(hasher: &mut IdentityHasher, value: f64) -> Option<()> {
 }
 
 fn tail_has_nan(tokens: &[Token]) -> bool {
-    tokens.iter().any(|token| match token {
-        Token::Float(value) => value.is_nan(),
-        Token::Double(value) => value.is_nan(),
-        Token::Position(values) | Token::Vector3(values) => values.iter().any(|v| v.is_nan()),
-        Token::Vector2(values) => values.iter().any(|v| v.is_nan()),
-        Token::Char(_)
-        | Token::Short(_)
-        | Token::Long(_)
-        | Token::Str(_)
-        | Token::True
-        | Token::False
-        | Token::Ref(_)
-        | Token::SubtypeOpen
-        | Token::SubtypeClose
-        | Token::Enum(_)
-        | Token::Int64(_)
-        | Token::Ident(_)
-        | Token::SubIdent(_) => false,
-    })
+    tokens.iter().any(token_has_nan)
 }
 
 fn tail_content_hash(record: &Record) -> Option<u64> {
@@ -529,78 +520,7 @@ fn tail_content_hash(record: &Record) -> Option<u64> {
     let tokens = tail_fields(record);
     hasher.write_usize(tokens.len());
     for token in tokens {
-        match token {
-            Token::Char(value) => {
-                hasher.write_u8(2);
-                hasher.write_u8(*value);
-            }
-            Token::Short(value) => {
-                hasher.write_u8(3);
-                hasher.write_i16(*value);
-            }
-            Token::Long(value) => {
-                hasher.write_u8(4);
-                hasher.write_i64(*value);
-            }
-            Token::Float(value) => {
-                if value.is_nan() {
-                    return None;
-                }
-                hasher.write_u8(5);
-                let normalized = if *value == 0.0 { 0.0 } else { *value };
-                hasher.write_u32(normalized.to_bits());
-            }
-            Token::Double(value) => {
-                hasher.write_u8(6);
-                hash_f64(&mut hasher, *value)?;
-            }
-            Token::Str(value) => {
-                hasher.write_u8(7);
-                hasher.write(value.as_bytes());
-            }
-            Token::True => hasher.write_u8(10),
-            Token::False => hasher.write_u8(11),
-            Token::Ref(value) => {
-                hasher.write_u8(12);
-                hasher.write_i64(*value);
-            }
-            Token::SubtypeOpen => hasher.write_u8(15),
-            Token::SubtypeClose => hasher.write_u8(16),
-            Token::Enum(value) => {
-                hasher.write_u8(21);
-                hasher.write_i64(*value);
-            }
-            Token::Position(values) => {
-                hasher.write_u8(19);
-                for value in values {
-                    hash_f64(&mut hasher, *value)?;
-                }
-            }
-            Token::Vector3(values) => {
-                hasher.write_u8(20);
-                for value in values {
-                    hash_f64(&mut hasher, *value)?;
-                }
-            }
-            Token::Vector2(values) => {
-                hasher.write_u8(22);
-                for value in values {
-                    hash_f64(&mut hasher, *value)?;
-                }
-            }
-            Token::Int64(value) => {
-                hasher.write_u8(23);
-                hasher.write_i64(*value);
-            }
-            Token::Ident(value) => {
-                hasher.write_u8(13);
-                hasher.write(value.as_str().as_bytes());
-            }
-            Token::SubIdent(value) => {
-                hasher.write_u8(14);
-                hasher.write(value.as_str().as_bytes());
-            }
-        }
+        hash_token(&mut hasher, token)?;
     }
     Some(hasher.finish())
 }

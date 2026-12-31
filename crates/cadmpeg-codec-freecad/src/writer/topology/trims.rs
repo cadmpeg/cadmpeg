@@ -14,12 +14,12 @@ use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
 use cadmpeg_ir::geometry::pcurve::image::CurveImage;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::periods::{pole_travel, LoopWalk};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::index::StandardIndex;
 use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{Coedge, Edge, Sense};
 use cadmpeg_lower::joined_knots::{knot_runs, Direction};
 use cadmpeg_lower::parameter_line::ParameterLine;
@@ -29,13 +29,6 @@ use super::{axes_text, spline_text, unsupported, Shapes, Source, EPS_VERTEX, MAX
 const EPS_ANGLE: f64 = 1.0e-9;
 const EPS_UNIT_SPEED: f64 = 1.0e-12;
 const EPS_REACH: f64 = 1.0e-9;
-
-fn reversed_if(sense: Sense, [start, end]: [f64; 2]) -> [f64; 2] {
-    match sense {
-        Sense::Forward => [start, end],
-        Sense::Reversed => [end, start],
-    }
-}
 
 #[derive(Clone)]
 enum Image {
@@ -112,7 +105,7 @@ impl Trim {
 
     /// The parameters where a use of the edge with `sense` starts and ends.
     fn ends(&self, sense: Sense) -> [[f64; 2]; 2] {
-        let [first, last] = match &self.image {
+        let ends = match &self.image {
             Image::Line { start, rate } => {
                 let length = self.range[1] - self.range[0];
                 [
@@ -129,10 +122,7 @@ impl Trim {
                 [first, points.next_back().unwrap_or(first)]
             }
         };
-        match sense {
-            Sense::Forward => [first, last],
-            Sense::Reversed => [last, first],
-        }
+        sense.along(ends)
     }
 
     /// The smallest and the largest value of one coordinate.
@@ -316,10 +306,7 @@ impl Seam {
         Use {
             edge: self.edge,
             sense,
-            vertices: match sense {
-                Sense::Forward => [low, high],
-                Sense::Reversed => [high, low],
-            },
+            vertices: sense.along([low, high]),
             trim,
             pole_after: false,
         }
@@ -364,7 +351,7 @@ impl Shapes<'_, '_, '_, '_> {
             None => self.source.uses.directed_range(coedge, pcurve)?,
         };
         let along = directed
-            .map(|range| reversed_if(coedge.sense, DirectedParameterRange::endpoints(range)))
+            .map(|range| coedge.sense.along(DirectedParameterRange::endpoints(range)))
             .or_else(|| pcurve.range_of(use_));
         let trim = along.filter(|[from, to]| from != to).and_then(|along| {
             let own = [along[0].min(along[1]), along[0].max(along[1])];

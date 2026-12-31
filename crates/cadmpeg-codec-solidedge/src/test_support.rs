@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+pub(crate) mod missing_readings;
+
 use cadmpeg_container::compound::CompoundClassId;
 use cadmpeg_test_support::bytes::{put_u16, put_u32};
 use std::io::Cursor;
@@ -13,7 +15,9 @@ use cadmpeg_test_support::design::bare_feature;
 
 use crate::SolidEdgeCodec;
 
+pub(crate) mod arcs;
 pub(crate) mod body_records;
+pub(crate) mod hole_positions;
 
 const SECTOR: usize = 512;
 const MINI_SECTOR: usize = 64;
@@ -596,6 +600,7 @@ pub(crate) enum Member2d {
     Circle([f64; 3]),
     Arc([f64; 5]),
     DirectedArc([f64; 5], u8),
+    ArcRecord(arcs::ArcRecord),
     EllipticalArc([f64; 7], u8),
     Constraint,
     Deleted,
@@ -647,6 +652,7 @@ pub(crate) fn profile_group(
             Member2d::Circle(values) => (9, curve_body(&values[..3], 34)),
             Member2d::Arc(values) => (10, arc_body(values, 1)),
             Member2d::DirectedArc(values, direction) => (10, arc_body(values, *direction)),
+            Member2d::ArcRecord(record) => (10, record.body()),
             Member2d::EllipticalArc(values, direction) => {
                 (18, elliptical_arc_body(values, *direction))
             }
@@ -685,7 +691,7 @@ fn curve_body(values: &[f64], size: usize) -> Vec<u8> {
     body
 }
 
-fn spline_body(poles: &[[f64; 2]], knots: &[(u32, f64)]) -> Vec<u8> {
+pub(crate) fn spline_body(poles: &[[f64; 2]], knots: &[(u32, f64)]) -> Vec<u8> {
     use crate::layout::{bsp_curve_2d, object_frame};
 
     let mut body = vec![0_u8; bsp_curve_2d::POLE_COUNT - object_frame::LEN];
@@ -706,14 +712,10 @@ fn spline_body(poles: &[[f64; 2]], knots: &[(u32, f64)]) -> Vec<u8> {
 }
 
 fn arc_body(values: &[f64; 5], direction: u8) -> Vec<u8> {
-    let mut body = vec![0_u8; 51 - 8];
-    put_reals(&mut body, 10, &values[..3]);
-    body[34 - 8] = direction;
-    put_reals(&mut body, 35, &values[3..]);
-    body
+    arcs::ArcRecord::short(*values, direction).body()
 }
 
-fn elliptical_arc_body(values: &[f64; 7], direction: u8) -> Vec<u8> {
+pub(crate) fn elliptical_arc_body(values: &[f64; 7], direction: u8) -> Vec<u8> {
     let mut body = vec![0_u8; 71 - 8];
     put_reals(&mut body, 10, &values[..5]);
     body[50 - 8] = direction;
@@ -865,6 +867,11 @@ pub(crate) struct Slots {
     pub(crate) angle: Slot,
 }
 
+/// A bare feature carrying the Solid Edge identifier for `object`.
+pub(crate) fn feature_of(object: u32, operation: FeatureOperation) -> DesignFeature {
+    bare_feature(crate::feature_list::feature_id(object), operation)
+}
+
 /// A document with these features in the active state and nothing else.
 pub(crate) fn design_of(features: impl IntoIterator<Item = (u32, FeatureOperation)>) -> CadIr {
     let mut ir = CadIr::empty();
@@ -873,7 +880,7 @@ pub(crate) fn design_of(features: impl IntoIterator<Item = (u32, FeatureOperatio
             .into_iter()
             .map(|(object, operation)| DesignFeature {
                 suppressed: Some(Dimension::Literal(false)),
-                ..bare_feature(crate::feature_list::feature_id(object), operation)
+                ..feature_of(object, operation)
             }),
     );
     ir
@@ -1174,6 +1181,7 @@ fn extent_document_in_form(
                 };
                 let mut proxy = vec![0_u8; 16];
                 if let Some(point) = point {
+                    proxy[7..11].copy_from_slice(&1_u32.to_le_bytes());
                     proxy.extend_from_slice(&[0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a]);
                     proxy
                         .extend_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0, 0x36, 0x9b, 0x41, 2]);
@@ -1255,6 +1263,31 @@ pub(crate) fn profile_run_document(
     profile_side: Slot,
     depth: Slot,
 ) -> Vec<u8> {
+    profile_run_document_with_set(function, profiles, duplicate, profile_side, depth, false)
+}
+
+pub(crate) fn profile_run_document_in_set(
+    function: &str,
+    profiles: &[(ProfileFrame, Vec<Member2d>)],
+) -> Vec<u8> {
+    profile_run_document_with_set(
+        function,
+        profiles,
+        false,
+        Slot::Empty,
+        Slot::Double(0.01),
+        true,
+    )
+}
+
+fn profile_run_document_with_set(
+    function: &str,
+    profiles: &[(ProfileFrame, Vec<Member2d>)],
+    duplicate: bool,
+    profile_side: Slot,
+    depth: Slot,
+    shared: bool,
+) -> Vec<u8> {
     let count = profiles.len();
     let mut body = part_body_with_profile(function, 72, run_profile(0));
     let end = body.len() - 72 - 4;
@@ -1271,6 +1304,16 @@ pub(crate) fn profile_run_document(
         let at = end + 72 + 20 * index;
         body[at..at + 4].copy_from_slice(&profile.to_le_bytes());
         extra.extend(profile_group(set, frame, 1, set + 100, members));
+    }
+    if shared {
+        let set = run_profile(0) - 1;
+        extra.retain(|object| object.form != 5 || object.id == set);
+        let ids = (0..count).map(run_profile).collect::<Vec<_>>();
+        extra
+            .iter_mut()
+            .find(|object| object.id == set)
+            .unwrap()
+            .body = profile_set_body(&ids, &[], true);
     }
     let mut classes = EXTENT_CLASSES.to_vec();
     number_profile_classes(&mut extra, &mut classes);
@@ -1365,6 +1408,7 @@ pub(crate) struct HoleProps {
     /// The thread block at object offset 1053: minor and major diameter in
     /// millimetres and the designation. `None` leaves the object 80 bytes.
     pub(crate) thread: Option<(f64, f64, &'static str)>,
+    pub(crate) tap_drill: Option<(f64, f64)>,
 }
 
 #[derive(Clone, Copy)]
@@ -1391,6 +1435,11 @@ pub(crate) enum Dress {
     },
     /// A `CLSID_JMHolePropData`.
     Props(HoleProps),
+    ModifiedProps(HoleProps, fn(&mut Vec<u8>)),
+    Plane {
+        point: [f64; 3],
+        normal: [f64; 3],
+    },
     /// The object that the bytes hold, from its 8-byte frame.
     Proxied(fn() -> Vec<u8>),
 }
@@ -1496,6 +1545,7 @@ fn slotted_document(
             }
             Dress::Vertex(point) => {
                 let mut bytes = proxy_geometry_prefix();
+                bytes[1..5].copy_from_slice(&1_u32.to_le_bytes());
                 for value in point {
                     bytes.extend_from_slice(&value.to_le_bytes());
                 }
@@ -1512,7 +1562,18 @@ fn slotted_document(
                 flags: 0,
                 body: bytes().split_off(8),
             }),
-            Dress::Props(props) => {
+            Dress::Plane { point, normal } => {
+                let mut bytes = vec![0; 61 - 8];
+                put_reals(&mut bytes, 13, point);
+                put_reals(&mut bytes, 37, normal);
+                Some(Object {
+                    id,
+                    form: 0,
+                    flags: 0,
+                    body: bytes,
+                })
+            }
+            Dress::Props(props) | Dress::ModifiedProps(props, _) => {
                 let mut bytes = vec![0_u8; 80 - 8];
                 put_words(&mut bytes, 8, &[props.kind]);
                 put_reals(&mut bytes, 12, &[props.diameter, props.head_diameter]);
@@ -1531,6 +1592,22 @@ fn slotted_document(
                         let at = 1073 - 8 + index * 2;
                         bytes[at..at + 2].copy_from_slice(&unit.to_le_bytes());
                     }
+                    if let Some((nominal, drill)) = props.tap_drill {
+                        put_reals(&mut bytes, 1045, &[nominal]);
+                        bytes.resize(bytes.len() + 98, 0);
+                        for name in ["ISO Metric", "Standard Thread", designation] {
+                            let units: Vec<u16> = name.encode_utf16().collect();
+                            bytes.extend_from_slice(
+                                &u32::try_from(units.len()).unwrap().to_le_bytes(),
+                            );
+                            bytes.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
+                        }
+                        bytes.resize(bytes.len() + 64, 0);
+                        bytes.extend_from_slice(&drill.to_le_bytes());
+                    }
+                }
+                if let Dress::ModifiedProps(_, modify) = dress {
+                    modify(&mut bytes);
                 }
                 Some(Object {
                     id,
@@ -1585,6 +1662,9 @@ pub(crate) use patterns::{
     FIRST_COPY, SECOND_MIRROR,
 };
 
+mod assembly_picks;
+pub(crate) use assembly_picks::{line_proxy_body, ref_plane_body};
+
 mod assembly;
 pub(crate) use assembly::{
     assembly_document, assembly_document_with_list, assembly_document_with_names,
@@ -1601,7 +1681,7 @@ pub(crate) use assembly::{
 mod flange;
 pub(crate) use flange::{flange_document, FlangeSpec};
 
-mod kinds;
+pub(crate) mod kinds;
 pub(crate) use kinds::{bends_proxy, edges_proxy, kind_document, BendSpec, EdgeSpec, Operand};
 
 mod helix;
@@ -1714,7 +1794,10 @@ pub(crate) use partitions::{
 use partitions::{integer, node, partition_header, pointer, pointers, real, vector};
 
 mod reference_planes;
-pub(crate) use reference_planes::reference_plane_document;
+pub(crate) use reference_planes::{
+    driven_plane_body, driven_planes_document, plane_proxy_body, reference_plane_document,
+    PlanePart,
+};
 pub(crate) mod standalone_profiles;
 
 pub(crate) fn drawing_text(id: u32, balloon: bool, text: &str) -> Object {
@@ -1740,7 +1823,10 @@ pub(crate) fn drawing_text(id: u32, balloon: bool, text: &str) -> Object {
     }
 }
 
+pub(crate) mod documents;
+pub(crate) mod open_limits;
 pub(crate) mod scale;
+pub(crate) mod second_extents;
 
 /// The name and links of an assembly copy definition (§9.16).
 pub(crate) fn assembly_copy_body(name: &str, reference: u32, plane: u32) -> Vec<u8> {
@@ -1860,3 +1946,11 @@ pub(crate) fn messages(result: &cadmpeg_ir::codec::DecodeResult, code: &str) -> 
         .map(str::to_owned)
         .collect()
 }
+
+pub(crate) mod bodies;
+
+pub(crate) mod pattern_tables;
+
+pub(crate) mod shorter_relations;
+
+pub(crate) mod sketch_items;

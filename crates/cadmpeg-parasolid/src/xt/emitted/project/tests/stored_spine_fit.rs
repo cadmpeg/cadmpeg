@@ -8,7 +8,7 @@ use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSuppo
 use cadmpeg_ir::geometry::legacy_cache::CacheContract;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
+use cadmpeg_ir::geometry::surface_payloads::{BlendSurfacePayload, LinearSweepSurfaceConstruction};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
@@ -18,11 +18,11 @@ use cadmpeg_ir::ids::{
     VertexId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
     Sense, Vertex,
 };
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::{key, plane};
 use crate::xt::emitted::project::site::{
@@ -108,8 +108,11 @@ pub(super) fn corners([low, high]: [f64; 2], side: f64) -> [Point3; 4] {
     [on_floor(low), on_floor(high), on_pipe(high), on_pipe(low)]
 }
 
-pub(super) fn add_face(brep: &mut ProjectedBrep, name: &str, [low, high]: [f64; 2], side: f64) {
-    let corners = corners([low, high], side);
+pub(super) fn add_face(brep: &mut ProjectedBrep, name: &str, span: [f64; 2], side: f64) {
+    add_face_over(brep, name, corners(span, side));
+}
+
+pub(super) fn add_face_over(brep: &mut ProjectedBrep, name: &str, corners: [Point3; 4]) {
     let surface = brep.surfaces.last().unwrap().id.clone();
     let vertices: Vec<_> = corners
         .iter()
@@ -209,4 +212,249 @@ fn a_rolling_ball_that_fails_on_a_refined_spine_rolls_along_its_stored_chart() {
         blend.map(|surface| &surface.geometry),
         Some(SurfaceGeometry::Procedural { cache: Some(_), .. })
     ));
+}
+
+/// The ball touches the floor at y = sqrt(11) from x = 0 to 10. The floor is a
+/// sweep along x whose section starts at `start`, and its face has vertices
+/// from x = 4 to 6 alone.
+#[test]
+fn a_ball_rolls_on_a_swept_wall_past_its_section_and_the_vertices_of_its_face() {
+    for start in [0.0, 3.5] {
+        let (mut brep, _) = corner_blend(chart(&[centre(0.0), centre(10.0)]));
+        let directrix = CurveId::mint(key("section")).unwrap();
+        let section = NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(5.0, start, 0.0), Point3::new(5.0, 9.0, 0.0)],
+            None,
+            false,
+        )
+        .unwrap();
+        brep.curves.push(Curve::new(
+            directrix.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(section)),
+        ));
+        let construction = ProceduralSurfaceId::mint(key("sweep-construction")).unwrap();
+        brep.procedural_surfaces.push(ProceduralSurface::new(
+            construction.clone(),
+            ProceduralSurfaceDefinition::LinearSweep(
+                LinearSweepSurfaceConstruction::try_new(directrix, Vector3::new(1.0, 0.0, 0.0))
+                    .unwrap(),
+            ),
+            None,
+        ));
+        brep.surfaces[0].geometry = SurfaceGeometry::Procedural {
+            construction,
+            cache: None,
+        };
+        let floor = brep.surfaces[0].id.clone();
+        add_face(&mut brep, "floor-face", [4.0, 6.0], 1.0);
+        brep.faces.last_mut().unwrap().surface = floor;
+        assert!(!unsolved(&mut brep, &StoredSpineCharts::new()));
+        let blend = brep
+            .surfaces
+            .iter()
+            .find(|surface| surface.id.as_str().ends_with(":blend"));
+        let Some(SurfaceGeometry::Procedural {
+            cache: Some(SolvedSurfaceGeometry::Nurbs(cache)),
+            ..
+        }) = blend.map(|surface| &surface.geometry)
+        else {
+            panic!("a solved cache");
+        };
+        for section in cache.pole_grid().raw_points() {
+            let contact =
+                |point: Point3| point.distance(Point3::new(point.x, 11.0_f64.sqrt(), 0.0));
+            let miss = contact(section[0]).min(contact(section[section.len() - 1]));
+            assert!(miss < 1.0e-5, "{start} {section:?}");
+        }
+    }
+}
+
+/// The floor is the offset of a swept wall one unit below it. No face lies on
+/// that wall. The normal of the sweep points down, so the floor is at -1.
+#[test]
+fn a_ball_rolls_on_the_offset_of_a_swept_wall_without_a_face() {
+    use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
+
+    for (distance, on_the_floor) in [(-1.0, true), (1.0, false)] {
+        let (mut brep, _) = corner_blend(chart(&[centre(0.0), centre(10.0)]));
+        // The straight edges across the fillet stand for its arcs. Without a range
+        // the fit does not have to reach their inner points.
+        for edge in &mut brep.edges {
+            edge.carrier = EdgeCarrier::new(edge.curve().cloned(), None).unwrap();
+        }
+        let directrix = CurveId::mint(key("section")).unwrap();
+        let section = [Point3::new(5.0, 0.0, -1.0), Point3::new(5.0, 9.0, -1.0)];
+        brep.curves.push(Curve::new(
+            directrix.clone(),
+            CurveGeometry::Solved(chart(&section)),
+        ));
+        let wall = SurfaceId::mint(key("hidden-wall")).unwrap();
+        let mut state = |name: &str, definition| {
+            let construction = ProceduralSurfaceId::mint(key(name)).unwrap();
+            brep.procedural_surfaces.push(ProceduralSurface::new(
+                construction.clone(),
+                definition,
+                None,
+            ));
+            SurfaceGeometry::Procedural {
+                construction,
+                cache: None,
+            }
+        };
+        let sweep = state(
+            "sweep-construction",
+            ProceduralSurfaceDefinition::LinearSweep(
+                LinearSweepSurfaceConstruction::try_new(directrix, Vector3::new(1.0, 0.0, 0.0))
+                    .unwrap(),
+            ),
+        );
+        let offset = state(
+            "offset-construction",
+            ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+                wall.clone(),
+                cadmpeg_ir::scalar::FiniteReal::new(distance).unwrap(),
+            )),
+        );
+        brep.surfaces[0].geometry = offset;
+        brep.surfaces.push(Surface::new(wall, sweep));
+        assert_eq!(
+            unsolved(&mut brep, &StoredSpineCharts::new()),
+            !on_the_floor,
+            "{distance}"
+        );
+    }
+}
+
+fn ruled_floor(transpose: bool) -> SurfaceGeometry {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+
+    let mut floor = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![
+                    Point3::new(1.0, 0.0, 0.0),
+                    Point3::new(1.0, 4.5, 0.0),
+                    Point3::new(1.0, 9.0, 0.0),
+                ],
+                vec![
+                    Point3::new(9.0, 0.0, 0.0),
+                    Point3::new(9.0, 4.5, 0.0),
+                    Point3::new(9.0, 9.0, 0.0),
+                ],
+            ],
+            None,
+        ),
+        false,
+    )
+    .unwrap();
+    if transpose {
+        floor.transpose_parameter_axes();
+    }
+    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(floor))
+}
+
+#[test]
+fn a_ball_touches_a_wall_past_both_of_its_ends() {
+    for transpose in [false, true] {
+        let (mut brep, _) = corner_blend(chart(&[centre(0.0), centre(10.0)]));
+        brep.surfaces[0].geometry = ruled_floor(transpose);
+        let stored_support = brep.surfaces[0].geometry.clone();
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+        let caches =
+            complete_blend_surface_caches(&ctx, None, &mut brep, &StoredSpineCharts::new())
+                .unwrap();
+        assert!(
+            !caches
+                .issues
+                .iter()
+                .any(|issue| matches!(issue, BlendCacheIssue::Unsolved { .. })),
+            "{:?}",
+            caches.issues
+        );
+        assert_eq!(brep.surfaces[0].geometry, stored_support);
+        let Some(SolvedSurfaceGeometry::Nurbs(cache)) = brep.surfaces[2].geometry.solved() else {
+            panic!("the blend has a solved cache");
+        };
+        let blend = crate::xt::emitted::blend_surface::BlendCache {
+            surface: cache.clone(),
+            fit_tolerance: 1.0e-5,
+        };
+        let spine =
+            crate::xt::emitted::blend_surface::ProjectedSpine::new(&brep.curves[0].geometry);
+        let miss = crate::xt::emitted::blend_surface::vertex_miss(
+            &ctx,
+            &blend,
+            &spine,
+            &corners([0.0, 10.0], 1.0),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(miss < 1.0e-5, "{miss}");
+    }
+}
+
+#[test]
+fn a_longer_wall_does_not_admit_a_wrong_blend_surface() {
+    use crate::xt::emitted::project::site::BlendUnsolved;
+
+    let (mut brep, _) = corner_blend(chart(&[centre(0.0), centre(10.0)]));
+    brep.surfaces[0].geometry = ruled_floor(false);
+    let mut wrong_vertex = brep.points[0].position().get();
+    wrong_vertex.y += 1.0;
+    brep.points[0].set_position(FinitePoint3::new(wrong_vertex).unwrap());
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let caches =
+        complete_blend_surface_caches(&ctx, None, &mut brep, &StoredSpineCharts::new()).unwrap();
+    assert!(matches!(
+        brep.surfaces[2].geometry,
+        SurfaceGeometry::Procedural { cache: None, .. }
+    ));
+    assert!(caches.issues.iter().any(|issue| matches!(
+        issue,
+        BlendCacheIssue::Unsolved {
+            why: BlendUnsolved::Missed { miss, allowed }, ..
+        } if *miss > *allowed && (*allowed - 0.25).abs() < 1.0e-12
+    )));
+}
+
+#[test]
+fn a_wall_that_cannot_go_on_keeps_the_construction_and_the_note() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+
+    let (mut brep, _) = corner_blend(chart(&[centre(0.0), centre(10.0)]));
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(floor)) = ruled_floor(false) else {
+        panic!("a NURBS floor");
+    };
+    let rational = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(floor.u_degree(), floor.u_knots().as_slice().to_vec(), false),
+        NurbsSurfaceAxis::new(floor.v_degree(), floor.v_knots().as_slice().to_vec(), false),
+        NurbsSurfaceLanes::new(
+            floor.control_grid(),
+            Some(vec![vec![1.0; 3], vec![2.0, 3.0, 4.0]]),
+        ),
+        false,
+    )
+    .unwrap();
+    brep.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(rational));
+    let construction = brep.surfaces[2].geometry.procedural_construction().cloned();
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let caches =
+        complete_blend_surface_caches(&ctx, None, &mut brep, &StoredSpineCharts::new()).unwrap();
+    assert_eq!(
+        brep.surfaces[2].geometry.procedural_construction(),
+        construction.as_ref()
+    );
+    assert!(brep.surfaces[2].geometry.solved_cache().is_none());
+    assert!(caches.issues.iter().any(|issue| matches!(
+        issue,
+        BlendCacheIssue::Unsolved { face, .. } if *face == brep.faces[0].id
+    )));
 }

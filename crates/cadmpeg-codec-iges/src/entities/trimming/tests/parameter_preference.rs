@@ -595,3 +595,154 @@ fn preferred_pcurve_with_coincident_overshoot_on_revolution_support_recovers_fac
         ) > 0
     );
 }
+
+#[test]
+fn collapsed_pole_pcurve_composite_detects_reversed_child_in_model_space() {
+    use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+
+    let build = |apex_v1: &str| {
+        owned_test_file(&[
+            // D1: Type 128 bilinear surface; u=1 collapses to (10, 5, 0) when apex_v1 == "10,5,0".
+            OwnedTestEntity::new(
+                128,
+                0,
+                "SURF",
+                "00010000",
+                format!(
+                    "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,10,5,0,0,10,0,{apex_v1},0,1,0,1;"
+                ),
+            ),
+            // D3..D7: Clean 3D triangular model-space loop
+            OwnedTestEntity::new(110, 0, "M1", "00010000", "110,0,10,0,10,5,0;"),
+            OwnedTestEntity::new(110, 0, "M2", "00010000", "110,10,5,0,0,0,0;"),
+            OwnedTestEntity::new(110, 0, "M3", "00010000", "110,0,0,0,0,10,0;"),
+            // D9: Model-space Type 102
+            OwnedTestEntity::new(102, 0, "MC", "00010000", "102,3,3,5,7;"),
+            // D11..D15: UV pcurve segments where P2 runs backward and (1,1)/(1,0) meet only at the collapsed apex
+            OwnedTestEntity::new(110, 0, "P1", "00010500", "110,0,1,0,1,1,0;"),
+            OwnedTestEntity::new(110, 0, "P2", "00010500", "110,0,0,0,1,0,0;"),
+            OwnedTestEntity::new(110, 0, "P3", "00010500", "110,0,0,0,0,1,0;"),
+            // D17: Parameter-space Type 102
+            OwnedTestEntity::new(102, 0, "PC", "00010500", "102,3,11,13,15;"),
+            // D19: Type 142 (PREF=2: model curve preferred)
+            OwnedTestEntity::new(142, 0, "ONS", "00010000", "142,0,1,17,9,2;"),
+            // D21: Type 144 trimmed surface
+            OwnedTestEntity::new(144, 0, "TRM", "00000000", "144,1,1,0,19;"),
+        ])
+    };
+
+    let joined = decode(build("10,5,0"));
+    assert_eq!(
+        reported_count(joined.report(), IgesLossCode::CompositeChildSenseAssumed),
+        1,
+        "losses={:#?}",
+        joined.report().losses
+    );
+    assert_eq!(
+        reported_count(joined.report(), IgesLossCode::CompositeCarrierDegraded),
+        0,
+        "losses={:#?}",
+        joined.report().losses
+    );
+    let composite = joined
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| curve.id.as_str() == "iges:model:curve#D17")
+        .expect("D17 composite curve");
+    let CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) =
+        &composite.geometry
+    else {
+        panic!("expected solved composite geometry for D17");
+    };
+    let senses: Vec<bool> = segments.iter().map(|segment| segment.same_sense).collect();
+    assert_eq!(senses, vec![true, false, true]);
+    let transitions: Vec<_> = segments.iter().map(|segment| segment.transition).collect();
+    assert_eq!(
+        transitions,
+        vec![cadmpeg_ir::geometry::CompositeCurveTransition::Continuous; 3]
+    );
+    let validation =
+        cadmpeg_check::validate::validate_neutral(joined.ir()).expect("validate neutral model");
+    assert!(validation.is_ok(), "{:#?}", validation.findings);
+
+    let gapped = decode(build("10,6,0"));
+    assert_eq!(
+        reported_count(gapped.report(), IgesLossCode::CompositeCarrierDegraded),
+        1,
+        "losses={:#?}",
+        gapped.report().losses
+    );
+    assert_eq!(
+        reported_count(gapped.report(), IgesLossCode::CompositeChildSenseAssumed),
+        0,
+        "losses={:#?}",
+        gapped.report().losses
+    );
+}
+
+#[test]
+fn collapsed_pole_pcurve_composite_forward_marks_transitions_continuous() {
+    use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+    use cadmpeg_ir::geometry::{CompositeCurveTransition, CurveGeometry, SolvedCurveGeometry};
+
+    let result = decode(owned_test_file(&[
+        // D1: Type 128 bilinear surface; u=1 collapses to (10, 5, 0).
+        OwnedTestEntity::new(
+            128,
+            0,
+            "SURF",
+            "00010000",
+            "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,10,5,0,0,10,0,10,5,0,0,1,0,1;",
+        ),
+        // D3..D7: Clean 3D triangular model-space loop
+        OwnedTestEntity::new(110, 0, "M1", "00010000", "110,0,10,0,10,5,0;"),
+        OwnedTestEntity::new(110, 0, "M2", "00010000", "110,10,5,0,0,0,0;"),
+        OwnedTestEntity::new(110, 0, "M3", "00010000", "110,0,0,0,0,10,0;"),
+        // D9: Model-space Type 102
+        OwnedTestEntity::new(102, 0, "MC", "00010000", "102,3,3,5,7;"),
+        // D11..D15: UV pcurve segments running forward, meeting only at the collapsed apex in 3D
+        OwnedTestEntity::new(110, 0, "P1", "00010500", "110,0,1,0,1,1,0;"),
+        OwnedTestEntity::new(110, 0, "P2", "00010500", "110,1,0,0,0,0,0;"),
+        OwnedTestEntity::new(110, 0, "P3", "00010500", "110,0,0,0,0,1,0;"),
+        // D17: Parameter-space Type 102
+        OwnedTestEntity::new(102, 0, "PC", "00010500", "102,3,11,13,15;"),
+        // D19: Type 142 (PREF=2: model curve preferred)
+        OwnedTestEntity::new(142, 0, "ONS", "00010000", "142,0,1,17,9,2;"),
+        // D21: Type 144 trimmed surface
+        OwnedTestEntity::new(144, 0, "TRM", "00000000", "144,1,1,0,19;"),
+    ]));
+    assert_eq!(
+        reported_count(result.report(), IgesLossCode::CompositeChildSenseAssumed),
+        0,
+        "losses={:#?}",
+        result.report().losses
+    );
+    assert_eq!(
+        reported_count(result.report(), IgesLossCode::CompositeCarrierDegraded),
+        0,
+        "losses={:#?}",
+        result.report().losses
+    );
+    let composite = result
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| curve.id.as_str() == "iges:model:curve#D17")
+        .expect("D17 composite curve");
+    let CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) =
+        &composite.geometry
+    else {
+        panic!("expected solved composite geometry for D17");
+    };
+    let senses: Vec<bool> = segments.iter().map(|segment| segment.same_sense).collect();
+    assert_eq!(senses, vec![true, true, true]);
+    let transitions: Vec<_> = segments.iter().map(|segment| segment.transition).collect();
+    assert_eq!(transitions, vec![CompositeCurveTransition::Continuous; 3]);
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate neutral model");
+    assert!(validation.is_ok(), "{:#?}", validation.findings);
+}

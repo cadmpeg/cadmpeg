@@ -2,11 +2,13 @@
 //! The bounded faces of a `NurbsPatch` prim (spec §14): the trim loops of
 //! the patch, or the four sides of its parameter range.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::design::regions::nesting::Nesting;
-use cadmpeg_ir::math::period::nearest_turn;
-use cadmpeg_ir::math::planar::{bounds, encloses};
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::numeric::planar::polygon_area_twice;
+use cadmpeg_ir::scalar::FiniteReal;
 
 use super::lift::lifted;
 use super::nurbs::Nurbs;
@@ -50,7 +52,7 @@ fn surface(patch: &PatchData) -> Result<NurbsSurfaceRecord, String> {
     let ordered = |knots: &[f64]| {
         knots.iter().all(|knot| knot.is_finite()) && knots.windows(2).all(|pair| pair[0] <= pair[1])
     };
-    if points.len() != u_count * v_count
+    if Some(points.len()) != u_count.checked_mul(v_count)
         || weights.len() != points.len()
         || !points.iter().flatten().all(|value| value.is_finite())
         || !weights
@@ -61,10 +63,14 @@ fn surface(patch: &PatchData) -> Result<NurbsSurfaceRecord, String> {
     {
         return Err("the surface is not finite and ordered".to_owned());
     }
-    let order = |degree: u32| usize::try_from(degree).map(|degree| degree + 1);
+    let order = |degree: u32| {
+        usize::try_from(degree)
+            .ok()
+            .and_then(|degree| degree.checked_add(1))
+    };
     Ok(NurbsSurfaceRecord {
-        u_order: order(patch.u_degree).map_err(|_| "the u degree overflows")?,
-        v_order: order(patch.v_degree).map_err(|_| "the v degree overflows")?,
+        u_order: order(patch.u_degree).ok_or("the u degree overflows")?,
+        v_order: order(patch.v_degree).ok_or("the v degree overflows")?,
         u_count,
         v_count,
         u_form: Form::Open,
@@ -86,10 +92,15 @@ fn segment(a: Uv, b: Uv) -> Nurbs<2> {
 }
 
 /// The sides of `range`, counterclockwise from `(u0, v0)`.
-fn natural_loop([u, v]: [Uv; 2]) -> Vec<Nurbs<2>> {
-    let corners = [[u[0], v[0]], [u[1], v[0]], [u[1], v[1]], [u[0], v[1]]];
+fn natural_loop(range: [Uv; 2]) -> Vec<Nurbs<2>> {
+    let corners = super::convert::natural_corners(range);
     (0..4)
-        .map(|side| segment(corners[side], corners[(side + 1) % 4]))
+        .map(|side| {
+            segment(
+                corners[side],
+                corners[side.checked_add(1).map_or(0, |n| n % 4)],
+            )
+        })
         .collect()
 }
 
@@ -197,7 +208,13 @@ pub(crate) fn check_trims(loops: &[Vec<Nurbs<2>>], range: [Uv; 2]) -> Result<(),
             return Err("a trim curve leaves the parameter range of the patch".to_owned());
         }
         for (position, curve) in curves.iter().enumerate() {
-            let next = &curves[(position + 1) % curves.len()];
+            let next_pos = position
+                .checked_add(1)
+                .and_then(|next| next.checked_rem(curves.len()))
+                .ok_or_else(|| "trim loop index overflows".to_owned())?;
+            let next = curves
+                .get(next_pos)
+                .ok_or_else(|| format!("trim loop {index} has no next curve"))?;
             let (Some(a), Some(b)) = (end(curve), start(next)) else {
                 return Err(format!("trim loop {index} has a curve with no ends"));
             };
@@ -221,16 +238,7 @@ fn trim_loops(patch: &PatchData, range: [Uv; 2]) -> Result<Vec<Vec<Nurbs<2>>>, S
 }
 
 fn area(polygon: &[Uv]) -> f64 {
-    (0..polygon.len())
-        .map(|index| {
-            let [a, b] = [polygon[index], polygon[(index + 1) % polygon.len()]];
-            a[0] * b[1] - b[0] * a[1]
-        })
-        .sum()
-}
-
-fn outside([low, high]: [Uv; 2], point: Uv) -> bool {
-    (0..2).any(|axis| point[axis] < low[axis] || point[axis] > high[axis])
+    polygon_area_twice(polygon).map_or(f64::NAN, FiniteReal::get)
 }
 
 /// Twice the signed area that the closed loop `curves` encloses in
@@ -246,18 +254,16 @@ pub(crate) fn reversed_loop(curves: &[Nurbs<2>]) -> Option<Vec<Nurbs<2>>> {
 
 /// The nesting of closed `polygons`, none of them empty, in a parameter
 /// plane that repeats with `periods`.
-pub(crate) fn nesting(polygons: &[Vec<Uv>], periods: [Option<f64>; 2]) -> Nesting {
-    let reaches: Vec<[Uv; 2]> = polygons.iter().map(|polygon| bounds(polygon)).collect();
-    Nesting::new(polygons.len(), |outer, inner| {
-        let [low, high] = reaches[outer];
-        let mut probe = polygons[inner][SPAN_SAMPLES / 2 % polygons[inner].len()];
-        for axis in 0..2 {
-            if let Some(period) = periods[axis] {
-                let middle = low[axis].midpoint(high[axis]);
-                probe[axis] = nearest_turn(probe[axis], middle, period);
-            }
-        }
-        !outside([low, high], probe) && encloses(polygons[outer].iter().copied(), probe)
+pub(crate) fn nesting(
+    polygons: &[Vec<Uv>],
+    periods: [Option<f64>; 2],
+) -> Result<Nesting, cadmpeg_ir::math::period::LiftError> {
+    Nesting::try_new(polygons.len(), |outer, inner| {
+        let probe_idx = const { SPAN_SAMPLES / 2 }
+            .checked_rem(polygons[inner].len())
+            .unwrap_or(0);
+        let probe = polygons[inner][probe_idx];
+        cadmpeg_ir::numeric::planar::encloses_periodic(&polygons[outer], probe, periods)
     })
 }
 
@@ -280,7 +286,8 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
     {
         return Err(format!("trim loop {index} encloses no area"));
     }
-    let nesting = nesting(&polygons, [None; 2]);
+    let nesting = nesting(&polygons, [None; 2])
+        .map_err(|_| "trim loop nesting exceeded periodic lift limits".to_owned())?;
     let depth = |index: usize| nesting.around(index).len();
     let mut assumed = false;
     let mut oriented = Vec::with_capacity(loops.len());
@@ -307,7 +314,7 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
             let parent = nesting
                 .around(index)
                 .iter()
-                .find(|holder| depth(**holder) + 1 == depth(index))
+                .find(|holder| depth(**holder).checked_add(1) == Some(depth(index)))
                 .ok_or_else(|| format!("trim loop {index} has no holding loop"))?;
             if let Some(slot) = slots[*parent] {
                 faces[slot].push(curves.clone());
@@ -333,14 +340,14 @@ fn midpoint(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|axis| f64::midpoint(a[axis], b[axis]))
 }
 
-fn record<const N: usize>(curve: &Nurbs<N>) -> NurbsCurveRecord<N> {
-    NurbsCurveRecord {
-        order: curve.degree + 1,
+fn record<const N: usize>(curve: &Nurbs<N>) -> Option<NurbsCurveRecord<N>> {
+    Some(NurbsCurveRecord {
+        order: curve.degree.checked_add(1)?,
         points: curve.points.clone(),
         weights: curve.weights.clone(),
         knots: curve.knots.clone(),
         form: Form::Open,
-    }
+    })
 }
 
 fn first_point(curve: &NurbsCurveRecord<3>) -> Option<[f64; 3]> {
@@ -362,8 +369,9 @@ impl Builder<'_> {
         {
             return found;
         }
+        let id = self.brep.vertices.len();
         self.brep.vertices.push(point);
-        self.brep.vertices.len() - 1
+        id
     }
 
     fn opposite(&self, known: &NurbsCurveRecord<3>, curve: &NurbsCurveRecord<3>) -> bool {
@@ -404,7 +412,12 @@ impl Builder<'_> {
         let mut joints = Vec::with_capacity(count);
         let mut gaps = Vec::with_capacity(count);
         for index in 0..count {
-            let before = last_point(&spaces[(index + count - 1) % count]).ok_or("no end")?;
+            let prev = index
+                .checked_add(count)
+                .and_then(|sum| sum.checked_sub(1))
+                .and_then(|prev| prev.checked_rem(count))
+                .ok_or("loop index overflow")?;
+            let before = last_point(&spaces[prev]).ok_or("no end")?;
             let after = first_point(&spaces[index]).ok_or("no start")?;
             joints.push(self.vertex(midpoint(before, after)));
             gaps.push(distance(before, after));
@@ -412,9 +425,16 @@ impl Builder<'_> {
         let mut oriented = Vec::new();
         let mut poles: Vec<(Option<usize>, usize, usize)> = Vec::new();
         for (index, (curve, space)) in curves.iter().zip(&spaces).enumerate() {
-            self.brep.nurbs_pcurves.push(record(curve));
-            let pcurve = (Catalog::Nurbs, self.brep.nurbs_pcurves.len() - 1);
-            let [from, to] = [joints[index], joints[(index + 1) % count]];
+            let pcurve_id = self.brep.nurbs_pcurves.len();
+            self.brep
+                .nurbs_pcurves
+                .push(record(curve).ok_or("a trim curve order overflows")?);
+            let pcurve = (Catalog::Nurbs, pcurve_id);
+            let next_index = index
+                .checked_add(1)
+                .and_then(|next| next.checked_rem(count))
+                .ok_or("loop index overflow")?;
+            let [from, to] = [joints[index], joints[next_index]];
             if space.collapsed(self.brep.tolerance) {
                 poles.push((oriented.len().checked_sub(1), from, pcurve.1));
                 continue;
@@ -435,31 +455,35 @@ impl Builder<'_> {
                 Some(edge) => edge,
                 None => {
                     let [low, high] = [
-                        *space.knots.get(space.order - 1).ok_or("no domain")?,
+                        *space
+                            .order
+                            .checked_sub(1)
+                            .and_then(|at| space.knots.get(at))
+                            .ok_or("no domain")?,
                         *space.knots.get(space.points.len()).ok_or("no domain")?,
                     ];
-                    let gap = gaps[index].max(gaps[(index + 1) % count]) / 2.0;
+                    let gap = gaps[index].max(gaps[next_index]) / 2.0;
+                    let curve_id = self.brep.nurbs_curves.len();
                     self.brep.nurbs_curves.push(space.clone());
+                    let edge_id = self.brep.edges.len();
                     self.brep.edges.push(EdgeRecord {
                         vertices: [from, to],
-                        curve: Some((Catalog::Nurbs, self.brep.nurbs_curves.len() - 1)),
+                        curve: Some((Catalog::Nurbs, curve_id)),
                         range: [low, high],
                         same_sense: true,
                         tolerance: (gap > self.brep.tolerance).then_some(gap),
                     });
-                    edges
-                        .entry([from, to])
-                        .or_default()
-                        .push(self.brep.edges.len() - 1);
-                    self.brep.edges.len() - 1
+                    edges.entry([from, to]).or_default().push(edge_id);
+                    edge_id
                 }
             };
+            let oriented_id = self.brep.oriented_edges.len();
             self.brep.oriented_edges.push(OrientedEdgeRecord {
                 edge,
                 orientation: seam.is_none(),
                 pcurve: Some(pcurve),
             });
-            oriented.push(self.brep.oriented_edges.len() - 1);
+            oriented.push(oriented_id);
         }
         let loop_record = if oriented.is_empty() {
             LoopRecord {
@@ -468,7 +492,7 @@ impl Builder<'_> {
                 poles: Vec::new(),
             }
         } else {
-            let last = oriented.len() - 1;
+            let last = oriented.len().checked_sub(1).ok_or("empty loop")?;
             LoopRecord {
                 poles: poles
                     .into_iter()
@@ -482,8 +506,9 @@ impl Builder<'_> {
                 vertex: None,
             }
         };
+        let loop_id = self.brep.loops.len();
         self.brep.loops.push(loop_record);
-        Ok(self.brep.loops.len() - 1)
+        Ok(loop_id)
     }
 }
 
@@ -547,8 +572,12 @@ fn parameter_range(
 pub(crate) fn bounded(patch: &PatchData) -> Result<Bounded, String> {
     let surface = surface(patch)?;
     let (range, range_ignored) = parameter_range(patch, &surface)?;
+    let full_domain = super::convert::surface_domain(&surface) == Some(range);
     let same_sense = !patch.left_handed;
     let natural = || -> Result<Brep, String> {
+        if full_domain {
+            return super::convert::natural_boundary_brep(&surface, same_sense);
+        }
         let (faces, _) = faces(vec![natural_loop(range)], same_sense)?;
         topology(&surface, &faces, same_sense)
     };

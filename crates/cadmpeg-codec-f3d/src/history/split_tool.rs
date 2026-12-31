@@ -24,7 +24,7 @@ use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 const SPLIT_PIECE_SIDE_TOLERANCE: f64 = 1.0e-6;
 
@@ -143,7 +143,7 @@ fn tool_faces_loss(operand: &str, faces: &[i64]) -> LossNote {
     F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
         "Face operand {operand} selects {} preceding face(s) as the tool of its Split, those that repeat every name of the first prefix operand of its recipe and lie in the plane in which the step cuts a body (DR-878): {slots}.",
         slots.count()
-    ))
+    )).about(operand)
 }
 
 /// Bind the member `operand` of the tool group. The group is at reference zero of
@@ -166,15 +166,19 @@ pub(super) fn bind_tool_faces(
     match tool_faces(operand, transition.topology, after, &work) {
         Ok(faces) if faces.is_empty() => {}
         Ok(faces) => {
-            withdrawals.losses.push(tool_faces_loss(&operand.id, &faces));
+            withdrawals
+                .losses
+                .push(tool_faces_loss(&operand.id, &faces));
             operand.resolved_face_slots = faces;
         }
-        Err(BudgetExhausted) => withdrawals.losses.push(
-            F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
-                "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the names of the faces that a Split cuts with; its source recipe is retained.",
-                operand.id
-            )),
-        ),
+        Err(BudgetExhausted) => {
+            withdrawals
+                .losses
+                .push(super::deleted_named_face::search_exhausted(
+                    &operand.id,
+                    "comparing the names of the faces that a Split cuts with",
+                ));
+        }
     }
 }
 

@@ -4,11 +4,14 @@
 //! §5.11, f3d.md §1.2), and the ids it renames in the configuration table
 //! documents written beside it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{record_residual_unavailable, value_unwritable};
+use cadmpeg_ir::codec::taken_names::TakenNames;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_lower::capacity::{TextCapacity, TextUnit};
@@ -158,17 +161,17 @@ pub(super) fn plan(
         })
         .cloned()
         .collect::<BTreeSet<_>>();
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes no active row for these active configurations: the document holds no such configuration",
         unmatched,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these configurations inactive, which the stored configuration table names active: a design scope states another row of their table active",
         overridden,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these active configurations inactive: the Design stream holds one DesignConfigurationRoot record, which names another row",
         inactive,
@@ -251,7 +254,7 @@ fn stated_root(
             unread,
         ),
     ] {
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             &format!("writes no DesignConfigurationRoot record that names the row these configuration table documents state active: {reason}"),
             entries,
@@ -275,7 +278,7 @@ fn root(
     let table_id = TABLE_ID.fit(&row.table.id);
     let row_id = ROW_ID.fit(row.row);
     if table_id.text.is_empty() || row_id.text.is_empty() {
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             &format!("writes no DesignConfigurationRoot record for this active configuration: the record stores its table id and row id as UTF-16 text of 1 to {ID_WIDTH} units, and an id is empty"),
             [format!(
@@ -309,8 +312,8 @@ fn root(
                 })
                 .map(|(_, table)| table.id.as_str())
                 .collect::<BTreeSet<_>>();
-            let unique = unique(&row.table.id, &taken);
-            losses.extend(value_unwritable(
+            let unique = unique(&row.table.id, &taken)?;
+            losses.extend(ListedExportLoss::ValueUnwritable.note(
                 "F3D",
                 "writes the table id of this active configuration renamed, in the DesignConfigurationRoot record and in its configuration table document: another configuration table document holds the id, and the record names its table by id alone",
                 [format!(
@@ -330,8 +333,8 @@ fn root(
         .map(|other| other.id.as_str())
         .collect::<BTreeSet<_>>();
     let written_row_id = if taken.contains(row_id.text) {
-        let unique = unique(row.row, &taken);
-        losses.extend(value_unwritable(
+        let unique = unique(row.row, &taken)?;
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             &format!("writes the row id of this active configuration renamed, in the DesignConfigurationRoot record and in its configuration table document: its cut to {ID_WIDTH} UTF-16 units names another row of its table"),
             [format!(
@@ -343,7 +346,7 @@ fn root(
     } else {
         row_id.text.to_owned()
     };
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         &format!("writes the ids of this active configuration cut at a character boundary to {ID_WIDTH} UTF-16 units, in the DesignConfigurationRoot record and in its configuration table document"),
         [
@@ -379,20 +382,25 @@ const _: () = assert!(ID_WIDTH > LONGEST_SUFFIX.len());
 /// `-n`, for `n` from 1, that `taken` does not hold. The text after the last
 /// `-` of a candidate is `n`, so the candidates are distinct, and one of the
 /// first `taken.len() + 1` is free.
-fn unique(stated: &str, taken: &BTreeSet<&str>) -> String {
-    let candidate = |ordinal: usize| {
-        let suffix = format!("-{ordinal}");
+fn unique(stated: &str, taken: &BTreeSet<&str>) -> Option<String> {
+    let mut names = TakenNames::default();
+    for name in taken {
+        names.take(name);
+    }
+    let mut next = 1_u64;
+    loop {
+        let suffix = format!("-{next}");
         let capacity = TextCapacity::new(
             "DesignConfigurationRoot id",
             TextUnit::Utf16CodeUnit,
-            ID_WIDTH - suffix.len(),
+            ID_WIDTH.checked_sub(suffix.len())?,
         );
-        format!("{}{suffix}", capacity.fit(stated).text)
-    };
-    (1..=taken.len())
-        .map(candidate)
-        .find(|candidate| !taken.contains(candidate.as_str()))
-        .unwrap_or_else(|| candidate(taken.len() + 1))
+        let candidate = format!("{}{suffix}", capacity.fit(stated).text);
+        if names.take(&candidate) {
+            return Some(candidate);
+        }
+        next = next.checked_add(1_u64)?;
+    }
 }
 
 impl Plan {
@@ -460,7 +468,7 @@ impl Plan {
         let class_tag = match stated {
             Some(class_tag) => class_tag,
             None => {
-                losses.extend(record_residual_unavailable(
+                losses.extend(ListedExportLoss::RecordResidualUnavailable.note(
                     "F3D",
                     &format!(
                         "writes the MetaStream type row of the DesignConfigurationRoot record that names the active row of these configurations or configuration table documents as the type {} the writer generates, with base type {}, version {} and add-in {}: f3d-open-items.md DR-1063 leaves that type row open",

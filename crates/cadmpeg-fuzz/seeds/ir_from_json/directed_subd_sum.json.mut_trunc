@@ -158,4 +158,8 @@
                 0.75
               ],
               "tag": "crease",
-              "sector_coeffici
+              "sector_coefficients": [
+                0.125,
+                0.875
+              ]
+            },

@@ -62,13 +62,15 @@ fn read(bytes: &[u8]) -> Option<DesignScopeTailFlags> {
 }
 
 fn read_with(bytes: &[u8], tables: &[u64]) -> Option<DesignScopeTailFlags> {
-    let mut types = HashMap::from([
-        (RESULTS, vec![RESULTS_TYPE_GUID]),
-        (COMPANION, vec![COMPANION_TYPE_GUID]),
-        (TIMESTAMPS, vec![TIMESTAMPS_TYPE_GUID]),
-        (OWNER, vec![OWNER_GUID]),
-    ]);
-    types.extend(tables.iter().map(|table| (*table, vec![RESULTS_TYPE_GUID])));
+    let types = [
+        (RESULTS, RESULTS_TYPE_GUID),
+        (COMPANION, COMPANION_TYPE_GUID),
+        (TIMESTAMPS, TIMESTAMPS_TYPE_GUID),
+        (OWNER, OWNER_GUID),
+    ]
+    .into_iter()
+    .chain(tables.iter().map(|table| (*table, RESULTS_TYPE_GUID)))
+    .collect();
     ItemTails {
         bytes,
         types: &types,
@@ -133,11 +135,11 @@ fn item_record(states: [u32; 2], kind: &str, label: &str, linked: &[u64]) -> Vec
 }
 
 fn unlinked_derive(bytes: &[u8], type_guid: &'static str) -> bool {
-    let types = HashMap::from([
-        (ITEM, vec![type_guid]),
-        (RESULTS, vec![RESULTS_TYPE_GUID]),
-        (COMPANION, vec![COMPANION_TYPE_GUID]),
-        (TIMESTAMPS, vec![TIMESTAMPS_TYPE_GUID]),
+    let types = RegisteredTypes::from_iter([
+        (ITEM, type_guid),
+        (RESULTS, RESULTS_TYPE_GUID),
+        (COMPANION, COMPANION_TYPE_GUID),
+        (TIMESTAMPS, TIMESTAMPS_TYPE_GUID),
     ]);
     let tails = ItemTails {
         bytes,
@@ -171,4 +173,42 @@ fn a_context_with_another_kind_or_a_history_state_is_not_unlinked() {
             );
         }
     }
+}
+
+#[test]
+fn a_tail_with_non_finite_duration_is_rejected() {
+    for bad in [f64::NAN, f64::INFINITY] {
+        let mut bytes = record([0, 1, 0], true, [1, 1], Some(ITEM));
+        let duration_at = 30 + 3 + LOCAL_REFERENCE_LEN + 1 + 8;
+        bytes[duration_at..duration_at + 8].copy_from_slice(&bad.to_le_bytes());
+        assert_eq!(read(&bytes), None, "{bad}");
+    }
+}
+
+#[test]
+fn a_tail_with_typed_local_references_decodes_its_flags() {
+    let typed_ref = |bytes: &mut Vec<u8>, target: u64, guid: &str| {
+        bytes.push(1);
+        bytes.extend_from_slice(&target.to_le_bytes());
+        bytes.extend_from_slice(&36_u32.to_le_bytes());
+        bytes.extend_from_slice(guid.as_bytes());
+        bytes.extend_from_slice(&[0, 0]);
+    };
+    let mut bytes = vec![0; 30];
+    bytes.extend_from_slice(&[0, 1, 0]);
+    typed_ref(&mut bytes, RESULTS, RESULTS_TYPE_GUID);
+    bytes.push(0);
+    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+    bytes.extend_from_slice(&260_u32.to_le_bytes());
+    bytes.extend_from_slice(&0.5_f64.to_le_bytes());
+    bytes.extend_from_slice(&260_u32.to_le_bytes());
+    typed_ref(&mut bytes, COMPANION, COMPANION_TYPE_GUID);
+    bytes.push(1);
+    bytes.extend_from_slice(&[1, 1]);
+    typed_ref(&mut bytes, TIMESTAMPS, TIMESTAMPS_TYPE_GUID);
+    bytes.push(0);
+    bytes.push(0);
+    let tail = read(&bytes).expect("typed tail decodes");
+    assert!(tail.suppressed() && tail.no_result && tail.rolled_back);
+    assert_eq!(tail.state_offset, 30);
 }

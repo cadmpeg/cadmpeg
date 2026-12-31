@@ -6,11 +6,11 @@
 
 use super::composite::close_with_tolerance;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
-use cadmpeg_ir::eval::decode::{curve_point_solved, outer_refusal};
+use cadmpeg_ir::eval::decode::{curve_point, outer_refusal};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum AgreedRange<T> {
@@ -58,8 +58,7 @@ pub(super) fn range_ends_at(
     tolerance: f64,
 ) -> Result<bool, ResourceLimit> {
     for (parameter, point) in range.get().into_iter().zip(points) {
-        let at_end =
-            finite_or_refusal(outer_refusal(curve_point_solved(ctx, geometry, parameter))?)?;
+        let at_end = finite_or_refusal(outer_refusal(curve_point(ctx, geometry, parameter))?)?;
         if !at_end.is_some_and(|at_end| close_with_tolerance(at_end.get(), point, Some(tolerance)))
         {
             return Ok(false);

@@ -2,7 +2,7 @@
 
 Command-line tool for inspecting native CAD containers, dumping models to CADIR JSON, validating and measuring geometry, comparing models, converting across formats, and editing parameters and configurations.
 
-Supported export formats include CADIR JSON, STEP Part 21 (AP203, AP214, AP242), IGES Fixed ASCII (4.0 through 5.3), OpenUSD (USDA, USDC, USDZ), Parasolid binary transmit (`.x_b`), and supported native subsets of `.FCStd`, `.f3d`, `.sldprt`/`.sldasm`, `.3dm`, and `.solidcraft`/`.sc`.
+Supported export formats include CADIR JSON, STEP Part 21 (AP203, AP214, AP242), IGES Fixed ASCII (4.0 through 5.3), OpenUSD (USDA, USDC, USDZ), Parasolid binary transmit (`.x_b`/`.xmt_bin`), and supported native subsets of `.FCStd`, `.f3d`, `.sldprt`/`.sldasm`, `.3dm`, and `.solidcraft`/`.sc`.
 
 Each codec transfers a specific subset of geometry, topology, design intent, presentation, and metadata. Consult [format support][support] before relying on a conversion path.
 
@@ -79,7 +79,9 @@ By default, `convert` writes output even when validation finds errors, leaves mo
 Additional decode and export flags:
 
 - `--missing-states=geometry-true|history-true` (default `geometry-true`): controls how writers represent features whose state is absent from the document.
-- `--full-decode`: forces full source decoding. By default, `convert` decodes only as deeply as the target format requires (STEP, IGES, Rhino, and Parasolid `.x_b` outputs decode geometry and skip design intent). Any `--reject-lossy` flag also triggers a full decode.
+- `--full-decode`: forces full source decoding. By default, `convert` decodes only as deeply as the target format requires (STEP, IGES, Rhino, and Parasolid `.x_b`/`.xmt_bin` outputs decode geometry and skip design intent). Any `--reject-lossy` flag also triggers a full decode.
+- `--simulation`: adds the physical records that a simulation needs and the source does not state: rigid bodies, mass and inertia, convex colliders, joints to the world for grounded parts, articulations, and a physics scene. It decodes the whole source. See [Simulation records](https://github.com/cadmpeg/cadmpeg/blob/main/docs/simulation.md).
+- `--density=VALUE`: the density in kg/m³ of a body that states none, with `--simulation` (default `1000`, reported as `mechanism/density.assumed`).
 - `--geometry-findings`: includes the orientation, loop-winding, and order warnings from `cadmpeg check`; these warnings change neither the output nor the exit status.
 
 ## Edit
@@ -368,7 +370,7 @@ Without `--evaluation` or `--config`, `measure` measures the document as loaded.
 
 ## Inputs and outputs
 
-Built-in decoders detect formats by content, covering `.f3d`/`.f3z`, `.FCStd`, `.ipt`/`.iam`, `.sldprt`/`.sldasm`, `.3dm`, `.CATPart`, IGES, STEP, bare ASM/ACIS (`.sat`/`.smt`/`.smb`/`.sab`), Parasolid (`.x_b`/`.x_t`), NX `.prt`, Creo `.prt`, Creo View `.pvz`, SolidWorks eDrawings `.eprt`/`.easm`/`.edrw`, Alibre `.AD_PRT`/`.AD_ASM`, Solid Edge `.par`/`.psm`/`.asm`, IronCAD `.ics`, Onshape bundles, OpenUSD (`.usda`/`.usdc`/`.usdz`), SolidCraft (`.solidcraft`/`.sc`), and CADIR JSON.
+Built-in decoders detect formats by content, covering `.f3d`/`.f3z`, `.FCStd`, `.ipt`/`.iam`, `.sldprt`/`.sldasm`, `.3dm`, `.CATPart`, IGES, STEP, bare ASM/ACIS (`.sat`/`.smt`/`.smb`/`.sab`), Parasolid (`.x_b`/`.x_t`/`.xmt_bin`/`.xmt_txt`), NX `.prt`, Creo `.prt`, Creo View `.pvz`, SolidWorks eDrawings `.eprt`/`.easm`/`.edrw`, Alibre `.AD_PRT`/`.AD_ASM`, Solid Edge `.par`/`.psm`/`.asm`, IronCAD `.ics`, Onshape bundles, OpenUSD (`.usda`/`.usdc`/`.usdz`), SolidCraft (`.solidcraft`/`.sc`), and CADIR JSON.
 
 - Pass `--input-format` (`--from`) to bypass format detection.
 - Single-file commands accept `--input FILE` as an alias for the positional input; two-file commands (`diff`, `inspect cmp`, `inspect extract`) and `query` views require positional arguments.
@@ -394,7 +396,7 @@ cadmpeg dump bracket.f3d -o bracket.cadir.json --report -
 
 - `inspect`, `check`, `diff`, and `measure` produce no separate CAD artifact and accept `--json` (stdout) or `--report FILE`; `--report -` is refused because stdout already carries their primary result.
 - When loading CADIR JSON with a matching decode sidecar, `read_report` contains the current read's losses, `decode_report` contains the original decode report, and stale sidecars populate `sidecar_stale`. In `diff` reports, per-input reports appear in `inputs` in argument order.
-- A `--dry-run` report of `convert` or `edit` sets `dry_run` to `true`, lists `planned_outputs` (the decode sidecar of a CADIR output included), and includes the planned `export` report. A report of a real run lists `written_outputs`: each file's `path`, `kind` (`cad` or `decode_sidecar`), and, for a CAD file, `sha256` and `entities`.
+- A `--dry-run` report of `convert` or `edit` sets `dry_run` to `true`, lists `planned_outputs` (the decode sidecar of a CADIR output included), and includes the planned `export` report. A report of a real run lists `written_outputs`: each file's `path`, `kind` (`cad`, `companion` for a file that a CAD file names, such as a mesh, or `decode_sidecar`), and `sha256` for the first two and `entities` for a CAD file.
 - `status` is `ok` (exit `0`), `refused` (exit `1`), or `failed` (exit `2`). A `failed` report of a typed failure, such as `decode_failed`, `encode_failed`, or `resource_limit`, holds the `refusal` object. `dump`, `convert`, and `edit` also write a `failed` report for any other failure, with `error` set to its message, except when the report destination itself is refused.
 
 Report guarantees:

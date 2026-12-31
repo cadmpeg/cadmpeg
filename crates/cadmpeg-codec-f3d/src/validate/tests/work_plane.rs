@@ -30,10 +30,17 @@ fn work_plane_validator_admits_only_a_constructed_plane_entity() {
                 service_ctx,
                 cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             );
+            let registrations =
+                crate::design::decode::operands::work_constructions::stream_registrations(
+                    &native.design_types,
+                    "Design/BulkStream.dat",
+                );
             super::super::work_geometry::valid_work_plane_construction(
                 &ctx,
                 &scope,
                 "f3d:Design/BulkStream.dat",
+                Some(&registrations),
+                &[],
             )
         };
         assert!(valid(Some(406), plane_entity_row(META, 406)));

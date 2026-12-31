@@ -5,7 +5,7 @@ use crate::geometry::sampled::PolylineCurve;
 use crate::geometry::SolvedCurveGeometry;
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
-use crate::units::OrthonormalFrame3;
+use crate::scalar::OrthonormalFrame3;
 
 use super::arc::RationalArc;
 use super::homogeneous::{HomogeneousSpline, RestrictionError, RANGE_ROUNDING};

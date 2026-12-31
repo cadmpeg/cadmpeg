@@ -20,6 +20,7 @@ use cadmpeg_ir::unknown::part::at_offset::PartsAtOffset;
 use cadmpeg_ir::unknown::part::{Cause, Part};
 use cadmpeg_ir::ContainerSummary;
 use cadmpeg_ir::{CadIr, RetainedSourceRecord, SourceFidelity, SourceMeta};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -133,34 +134,6 @@ fn push_occurrence_loss(
     }
 }
 
-fn attributed_sequences<'a>(losses: impl IntoIterator<Item = &'a LossNote>) -> BTreeSet<u32> {
-    fn rendered_sequence(rendered: &str) -> Option<u32> {
-        if rendered.len() > 1 && rendered.starts_with('0')
-            || !rendered.bytes().all(|byte| byte.is_ascii_digit())
-        {
-            return None;
-        }
-        rendered.parse::<u32>().ok()
-    }
-
-    let sequences = losses
-        .into_iter()
-        .filter_map(|loss| loss.provenance.as_ref()?.tag.as_deref())
-        .filter_map(|tag| {
-            tag.strip_prefix("directory_entry:D")
-                .and_then(rendered_sequence)
-                .or_else(|| {
-                    let (head, _) = tag.split_once(':')?;
-                    rendered_sequence(head.strip_prefix('D')?)
-                })
-        });
-    let mut attributed = BTreeSet::new();
-    for sequence in sequences {
-        attributed.insert(sequence);
-    }
-    attributed
-}
-
 fn projection_directory(
     directory: &[directory::DirectoryEntry],
     quarantined: &BTreeSet<u32>,
@@ -225,23 +198,16 @@ fn append_generic_losses(
             continue;
         }
 
-        let (code, message) = if admitted {
-            (
-                IgesLossCode::EntityRetainedUnprojected,
-                format!(
-                    "IGES entity type {} form {} retained without neutral projection",
-                    entry.entity_type, entry.form
-                ),
-            )
+        losses.push(if admitted {
+            entities::retained_note(entry)
         } else {
-            (
-                IgesLossCode::EntityOutsideEnvelope,
-                format!("IGES entity type {} form {} is outside the Fixed ASCII mechanical/document envelope",
-                entry.entity_type, entry.form),
-            )
-        };
-
-        losses.push(code.note(message).with_provenance(entry.loss_provenance()));
+            IgesLossCode::EntityOutsideEnvelope
+                .note(format!(
+                    "IGES entity type {} form {} is outside the Fixed ASCII mechanical/document envelope",
+                    entry.entity_type, entry.form
+                ))
+                .with_provenance(entry.loss_provenance())
+        });
     }
 }
 
@@ -473,17 +439,17 @@ impl<'a> PhysicalParse<'a> {
             let why = failed.why();
             losses.push(give_up(failed.part, why)?);
         }
-        let mut entries = BTreeMap::new();
+        let entries = OnceCell::new();
+        let owner = |sequence: u32| {
+            entries
+                .get_or_init(|| directory::seq_index(&self.directory))
+                .get(sequence)
+                .copied()
+                .ok_or_else(|| CodecError::malformed("IGES parameter field has no Directory owner"))
+        };
         for record in &self.parameters {
             record.for_each_unreadable_defect(|index, defect| {
-                if entries.is_empty() {
-                    for entry in &self.directory {
-                        entries.insert(entry.sequence, entry);
-                    }
-                }
-                let entry = entries.get(&record.directory_sequence).ok_or_else(|| {
-                    CodecError::malformed("IGES parameter literal has no Directory owner")
-                })?;
+                let entry = owner(record.directory_sequence)?;
                 let code = IgesLossCode::ParameterLiteralUnusable;
                 let message = format!(
                     "Parameter field {index} in D{} is unreadable: {}; exact field retained",
@@ -492,6 +458,20 @@ impl<'a> PhysicalParse<'a> {
                 );
 
                 losses.push(code.note(message).with_provenance(entry.loss_provenance()));
+                Ok(())
+            })?;
+            record.for_each_recovered_real(|index, source| {
+                let entry = owner(record.directory_sequence)?;
+                let message = format!(
+                    "Parameter field {index} in D{} uses noncanonical real syntax {source:?}; \
+                     the decoder recovered its finite value",
+                    record.directory_sequence,
+                );
+                losses.push(
+                    IgesLossCode::ParameterNumericSyntaxRecovered
+                        .note(message)
+                        .with_provenance(entry.loss_provenance()),
+                );
                 Ok(())
             })?;
         }
@@ -658,14 +638,18 @@ fn decode_with_limits(
             native::store_physical_cards(&mut ir, &parse.scan, ctx, token)?
         }
     };
-    ir.state_root_definition(
+    let root = ir.state_root_definition(
         ctx,
         cadmpeg_ir::ids::ProductDefinitionId::compose(
             &cadmpeg_ir::identity_namespace!("iges", "model", "product-definition"),
             cadmpeg_ir::identity_key!("root"),
         ),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     )?;
+    if let Some(root) = root {
+        root.occurrences
+            .extend(std::mem::take(&mut projection.root_occurrences));
+    }
     let (mut given_up, unplaced) = entities::give_up_entities(
         &mut projection.losses,
         &parse.directory,
@@ -867,7 +851,11 @@ fn decode_with_limits(
         );
     }
     let count_code = IgesLossCode::AttributeTableCountUnstatable;
-    let charged = attributed_sequences(losses.iter().filter(|loss| loss.code == count_code.kind()));
+    let charged = losses
+        .iter()
+        .filter(|loss| loss.code == count_code.kind())
+        .filter_map(directory::entry_named_by)
+        .collect::<BTreeSet<_>>();
     for (source_sequence, refusal) in unstatable_attribute_tables
         .into_iter()
         .filter(|(sequence, _)| !charged.contains(sequence))
@@ -886,7 +874,10 @@ fn decode_with_limits(
     };
     if !ctx.container_only() {
         if let Some(table) = global_table {
-            let mut attributed_before_generic = attributed_sequences(&losses);
+            let mut attributed_before_generic = losses
+                .iter()
+                .filter_map(directory::entry_named_by)
+                .collect::<BTreeSet<_>>();
             attributed_before_generic.extend(&given_up);
             append_generic_losses(
                 &mut losses,
@@ -901,8 +892,11 @@ fn decode_with_limits(
     let attributed = if ctx.container_only() {
         BTreeSet::new()
     } else {
-        let mut attributed = attributed_sequences(&losses);
-        attributed.append(&mut given_up);
+        let mut attributed = losses
+            .iter()
+            .filter_map(directory::entry_named_by)
+            .collect::<BTreeSet<_>>();
+        attributed.extend(&given_up);
         attributed
     };
     let mut transfer_ledger = TransferLedger::default();
@@ -922,10 +916,16 @@ fn decode_with_limits(
             "semantic projection emitted with an attributed loss"
         } else if projection.decoded.contains(&entry.sequence) {
             "semantic projection emitted"
+        } else if projection.consumed.contains(&entry.sequence)
+            && !given_up.contains(&entry.sequence)
+        {
+            if attributed_loss {
+                "record was consumed as construction support with an attributed loss"
+            } else {
+                "record was consumed as construction support"
+            }
         } else if attributed_loss {
             "semantic projection omitted with an attributed loss"
-        } else if projection.consumed.contains(&entry.sequence) {
-            "record was consumed as construction support"
         } else {
             "no standalone neutral projection was required"
         };
@@ -1044,7 +1044,8 @@ pub(crate) fn decode_with_test_limits(
     options: &DecodeOptions,
     limits: DecodeLimits,
 ) -> Result<cadmpeg_ir::codec::DecodeResult, cadmpeg_ir::codec::DecodeFailure> {
-    use cadmpeg_ir::codec::{Codec, CodecBackend, Confidence, FormatId};
+    use cadmpeg_ir::codec::{Codec, CodecBackend, Confidence};
+    use cadmpeg_ir::ids::FormatId;
 
     struct LimitedCodec(DecodeLimits);
 

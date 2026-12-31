@@ -246,7 +246,7 @@ fn text_plane_pcurves_reach_their_vertices_in_the_stream_unit() {
             };
             for uv in nurbs.control_points() {
                 let uv = uv.get();
-                let point = cadmpeg_ir::eval::decode::surface_point_solved(&ctx, plane, uv.u, uv.v)
+                let point = cadmpeg_ir::eval::decode::surface_point(&ctx, plane, uv.u, uv.v)
                     .expect("finite plane point")
                     .get();
                 let miss = vertices
@@ -1257,4 +1257,74 @@ fn sphere_losses_with(
     .unwrap()
     .body
     .losses
+}
+
+fn strip_acis_end_record(source: &mut Vec<u8>) {
+    const END: &[u8] = b"\x0d\x10End-of-ACIS-data";
+    assert!(
+        source.ends_with(END),
+        "fixture must end with End-of-ACIS-data"
+    );
+    source.truncate(source.len() - END.len());
+}
+
+#[test]
+fn binary_truncated_tail_keeps_records_and_reports_unread_loss() {
+    let mut source = binary_sphere_stream(BinaryFixtureKind::Acis);
+    strip_acis_end_record(&mut source);
+    source.extend_from_slice(b"\x0d\x05point\x06\x00\x01\x02");
+    let result = decode_bytes(&source);
+    let loss = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == SatLossCode::FramingRecordsUnread.kind())
+        .expect("unread tail loss must be reported");
+    assert!(loss.message.contains("truncated"), "{}", loss.message);
+}
+
+#[test]
+fn binary_missing_terminator_keeps_records_and_reports_terminator_missing() {
+    let mut source = binary_sphere_stream(BinaryFixtureKind::Acis);
+    strip_acis_end_record(&mut source);
+    let result = decode_bytes(&source);
+    assert!(
+        !result.ir().geometry.faces.is_empty(),
+        "expected earlier sphere face to remain decoded"
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == SatLossCode::FramingTerminatorMissing.kind()));
+}
+
+#[test]
+fn wire_only_closed_circle_reports_geometry_transferred() {
+    let source = b"700 0 1 0\n1 T 4 ACIS 1 D\n1 0.01 0.001\n\
+body $-1 -1 $-1 $1 $-1 $-1 #\n\
+lump $-1 -1 $-1 $-1 $2 $0 #\n\
+shell $-1 -1 $-1 $-1 $-1 $-1 $3 $1 #\n\
+wire $-1 -1 $-1 $-1 $4 $2 $-1 #\n\
+coedge $-1 -1 $-1 $4 $4 $-1 $5 forward $3 $-1 #\n\
+edge $-1 -1 $-1 $-1 0 $-1 6.283185307179586 $4 $6 forward @7 unknown #\n\
+ellipse-curve $-1 -1 $-1 0 0 0 0 0 1 10 0 0 1 I I #\n\
+End-of-ACIS-data\n";
+    let result = decode_bytes(source);
+    assert!(
+        result.ir().geometry.faces.is_empty()
+            && result.ir().geometry.surfaces.is_empty()
+            && result.ir().geometry.points.is_empty(),
+        "expected wire-only fixture with no faces, surfaces, or points"
+    );
+    assert!(
+        !result.ir().geometry.curves.is_empty(),
+        "expected decoded circle curve"
+    );
+    assert!(result.report().geometry_transferred());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code != SatLossCode::GeometryFramedWithoutCarriers.kind()));
 }

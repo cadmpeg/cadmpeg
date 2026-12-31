@@ -63,3 +63,28 @@ fn unlabeled_operation_header_still_bounds_adjacent_records() {
     assert_eq!(write.group_node().value(), 0x21);
     assert_eq!(write.body_image().value(), 0x22);
 }
+
+#[test]
+fn operation_header_scan_skips_accepted_header_bytes() {
+    // Embed the 5-byte operation header marker (80 cd 01 04 01) inside the
+    // 8-byte shifted binary64 scalar of a real header, with 0x2f at byte 11
+    // (shifted f64 lead byte) and two 2-byte references followed by two null
+    // references (`ff ff` at bytes 19..21) so the inner marker also parses as
+    // a valid header if the scanner steps byte-by-byte into the first frame.
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&[0x80, 0xcd, 0x01, 0x04, 0x01]);
+    bytes.extend_from_slice(&[0x2f, 0x80, 0xcd, 0x01, 0x04, 0x01, 0x2f, 0x00]);
+    bytes.extend_from_slice(&[0xff, 0xff]);
+    bytes.extend_from_slice(&[0x80, 0x11, 0x80, 0x22, 0xff, 0xff]);
+    bytes.extend_from_slice(b"\x03\x07BLOCK\0owned");
+
+    let headers = crate::om::validated_operation_headers(&bytes, 100);
+    assert_eq!(
+        headers.len(),
+        1,
+        "marker inside accepted header scalar must not split the header: {headers:?}"
+    );
+    let labels = operation_labels(&bytes, 100);
+    assert_eq!(labels.len(), 1);
+    assert_eq!(labels[0].value, "BLOCK");
+}

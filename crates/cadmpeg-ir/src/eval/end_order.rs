@@ -124,6 +124,27 @@ pub fn sense_at_vertices(
     Some(order.sense().or_else(nearer).unwrap_or(Sense::Forward))
 }
 
+/// Whether the images of a chain of ranges lead from the start to the end of an
+/// edge: the first image starts at the start, each image starts where the one
+/// before it ends, and the last one ends at the end. `meets` tells whether the
+/// two points at the joint with that index are one, where joint `n` lies before
+/// image `n`. A chain without an image leads nowhere.
+#[must_use]
+pub fn chain_follows(
+    images: &[[Point3; 2]],
+    [start, end]: [Point3; 2],
+    meets: impl Fn(usize, Point3, Point3) -> bool,
+) -> bool {
+    let mut at = start;
+    for (joint, [first, last]) in images.iter().enumerate() {
+        if !meets(joint, at, *first) {
+            return false;
+        }
+        at = *last;
+    }
+    !images.is_empty() && meets(images.len(), at, end)
+}
+
 /// The direction of a range along a closed edge, where the ends do not tell it.
 /// `probe` is the image of the range a fraction of its length from its first
 /// end; `early` and `late` are the edge points the same fraction from the start
@@ -131,6 +152,72 @@ pub fn sense_at_vertices(
 #[must_use]
 pub fn sense_from_inside(probe: Point3, [early, late]: [Point3; 2]) -> Option<Sense> {
     nearer(probe.distance(early), probe.distance(late))
+}
+
+/// Largest fraction of the shorter edge length that an edge-matching tolerance
+/// may reach, so distinct short edges do not match across their whole length.
+pub const EDGE_SNAP_LENGTH_FRACTION: f64 = 0.25;
+
+/// Clamps `base` to [`EDGE_SNAP_LENGTH_FRACTION`] of the shorter of two edge
+/// lengths.
+#[must_use]
+pub fn clamped_edge_tolerance(base: f64, left_length: f64, right_length: f64) -> f64 {
+    base.min(left_length.min(right_length) * EDGE_SNAP_LENGTH_FRACTION)
+}
+
+/// `divisions - 1` interior points along the polyline `samples` spaced at
+/// equal fractions of `length`.
+#[must_use]
+pub fn points_at_equal_lengths(samples: &[Point3], length: f64, divisions: usize) -> Vec<Point3> {
+    if divisions <= 1 || !length.is_finite() || length <= 0.0 {
+        return Vec::new();
+    }
+    let Ok(div_u32) = u32::try_from(divisions) else {
+        return Vec::new();
+    };
+    let part = length / f64::from(div_u32);
+    let mut points = Vec::with_capacity(divisions);
+    let mut to_next = part;
+    for ends in samples.windows(2) {
+        let chord = ends[1].vector_from(ends[0]);
+        let seg_len = chord.norm();
+        if seg_len <= 0.0 || !seg_len.is_finite() {
+            continue;
+        }
+        while to_next <= seg_len {
+            points.push(ends[0].translated(chord, to_next / seg_len));
+            to_next += part;
+            if points.len() >= divisions - 1 {
+                return points;
+            }
+        }
+        to_next -= seg_len;
+    }
+    points.truncate(divisions - 1);
+    points
+}
+
+/// Disambiguates the relative direction of two coincident edges whose ends
+/// match in either order by resampling both at equal arc-length intervals and
+/// comparing summed forward versus reversed distances. Returns `None` when the
+/// two sums are equal or cannot be compared.
+#[must_use]
+pub fn sense_from_arc_length(
+    left: &[Point3],
+    left_length: f64,
+    right: &[Point3],
+    right_length: f64,
+    divisions: usize,
+) -> Option<Sense> {
+    let left_pts = points_at_equal_lengths(left, left_length, divisions);
+    let right_pts = points_at_equal_lengths(right, right_length, divisions);
+    if left_pts.is_empty() || right_pts.is_empty() {
+        return None;
+    }
+    let apart = |(a, b): (&Point3, &Point3)| a.distance(*b);
+    let along: f64 = left_pts.iter().zip(&right_pts).map(apart).sum();
+    let back: f64 = left_pts.iter().zip(right_pts.iter().rev()).map(apart).sum();
+    nearer(along, back)
 }
 
 fn nearer(along: f64, against: f64) -> Option<Sense> {
@@ -226,5 +313,40 @@ mod tests {
             Some(Sense::Reversed)
         );
         assert_eq!(sense_from_inside(START, [early, late]), None);
+    }
+
+    #[test]
+    fn clamped_tolerance_and_arc_length_sense_distinguish_short_and_skewed_edges() {
+        let len = 1.5e-5;
+        let tol = super::clamped_edge_tolerance(2.0e-5, len, len);
+        assert_eq!(tol, len * super::EDGE_SNAP_LENGTH_FRACTION);
+        let left = [
+            point(0.0, 0.0),
+            point(2.0, 0.0),
+            point(4.0, 0.0),
+            point(4.0, 4.0),
+        ];
+        let right_rev = [
+            point(4.0, 4.0),
+            point(4.0, 3.0),
+            point(4.0, 0.0),
+            point(0.0, 0.0),
+        ];
+        assert_eq!(
+            super::sense_from_arc_length(&left, 8.0, &right_rev, 8.0, 8),
+            Some(Sense::Reversed)
+        );
+        let right_fwd = [
+            point(0.0, 0.0),
+            point(3.0, 0.0),
+            point(4.0, 0.0),
+            point(4.0, 4.0),
+        ];
+        assert_eq!(
+            super::sense_from_arc_length(&left, 8.0, &right_fwd, 8.0, 8),
+            Some(Sense::Forward)
+        );
+        let sym = [point(0.0, 0.0), point(4.0, 0.0), point(0.0, 0.0)];
+        assert_eq!(super::sense_from_arc_length(&sym, 8.0, &sym, 8.0, 8), None);
     }
 }

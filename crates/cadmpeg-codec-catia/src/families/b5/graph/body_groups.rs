@@ -2,6 +2,8 @@
 //! Bodies that class-`5b` groups own through their `65`, `60`, and `61`
 //! rosters.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::topology::Sense;

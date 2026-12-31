@@ -7,13 +7,14 @@
 //! scanners read one lane at a time; [`counted_lane_extents`] lists every lane
 //! an unframed scan admits so a caller can exclude bytes that a record family
 //! owns.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::ops::Range;
 
 use cadmpeg_core::decode::View;
 
-use crate::pointer;
 use crate::xmt::NonNullXmt;
+use crate::xt::framing::read_xmt_width as xmt_at;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ArrayValues<'a> {
@@ -30,7 +31,7 @@ impl ArrayValues<'_> {
         let ArrayValues::U16(raw) = self else {
             return None;
         };
-        self.u16_prefix(raw.len() / 2)
+        self.u16_prefix(raw.chunks_exact(2).len())
     }
 
     /// Every retained type-128 value.
@@ -39,7 +40,7 @@ impl ArrayValues<'_> {
         let ArrayValues::F64(raw) = self else {
             return None;
         };
-        self.f64_prefix(raw.len() / 8)
+        self.f64_prefix(raw.chunks_exact(8).len())
     }
 
     /// The first `count` type-127 values.
@@ -48,13 +49,7 @@ impl ArrayValues<'_> {
         let ArrayValues::U16(raw) = self else {
             return None;
         };
-        let raw = count.checked_mul(2).and_then(|end| raw.get(..end))?;
-
-        let mut values = Vec::new();
-        for bytes in raw.chunks_exact(2) {
-            values.push(View::u16_be_at(bytes, 0)?);
-        }
-        Some(values)
+        read_prefix(raw, count, 2, View::u16_be_at)
     }
 
     /// The first `count` type-128 values.
@@ -63,14 +58,62 @@ impl ArrayValues<'_> {
         let ArrayValues::F64(raw) = self else {
             return None;
         };
-        let raw = count.checked_mul(8).and_then(|end| raw.get(..end))?;
-
-        let mut values = Vec::new();
-        for bytes in raw.chunks_exact(8) {
-            values.push(View::f64_be_at(bytes, 0)?);
-        }
-        Some(values)
+        read_prefix(raw, count, 8, View::f64_be_at)
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ArrayHeader {
+    pub(crate) reference: u32,
+    pub(crate) count: usize,
+    pub(crate) data: usize,
+    pub(crate) end: usize,
+}
+
+/// Parses a counted binary array header (`[0x00, tag]`, optional `0xff`
+/// escape, big-endian `u32` count, and variable-width non-null XMT identity),
+/// checking `count > 0`, byte bounds, and finite values for 8-byte lanes.
+#[must_use]
+pub(crate) fn array_header_at(
+    bytes: &[u8],
+    pos: usize,
+    tag: u8,
+    stride: usize,
+) -> Option<ArrayHeader> {
+    use crate::layout::bspline_vertices_header as arr_hdr;
+
+    let tag_end = pos.checked_add(2)?;
+    (bytes.get(pos..tag_end) == Some(&[0, tag])).then_some(())?;
+    let body = tag_end.checked_add(usize::from(bytes.get(tag_end) == Some(&0xff)))?;
+    let count = usize::try_from(View::u32_be_at(bytes, body.checked_add(arr_hdr::COUNT)?)?).ok()?;
+    (count > 0).then_some(())?;
+    let xmt_start = body.checked_add(arr_hdr::XMT)?;
+    let (reference, len) = xmt_at(bytes, xmt_start)?;
+    NonNullXmt::try_from(reference).ok()?;
+    let data = xmt_start.checked_add(len)?;
+    let end = data.checked_add(count.checked_mul(stride)?)?;
+    let raw = bytes.get(data..end)?;
+    if stride == 8 {
+        finite_f64_bytes(raw)?;
+    }
+    Some(ArrayHeader {
+        reference,
+        count,
+        data,
+        end,
+    })
+}
+
+pub(crate) fn read_prefix<T>(
+    raw: &[u8],
+    count: usize,
+    stride: usize,
+    read: fn(&[u8], usize) -> Option<T>,
+) -> Option<Vec<T>> {
+    let raw = count.checked_mul(stride).and_then(|end| raw.get(..end))?;
+    raw.chunks_exact(stride)
+        .map(|bytes| read(bytes, 0))
+        .collect()
 }
 
 #[derive(Debug, Clone)]
@@ -90,7 +133,7 @@ pub(crate) struct Payload<'a> {
 impl Payload<'_> {
     #[must_use]
     pub(crate) fn value_count(self) -> usize {
-        self.raw.len() / 8
+        self.raw.chunks_exact(8).len()
     }
 
     #[must_use]
@@ -124,30 +167,23 @@ pub(crate) fn counted_lane_extents(bytes: &[u8]) -> Vec<Range<usize>> {
 
 #[must_use]
 pub(crate) fn array_record_at(bytes: &[u8], pos: usize) -> Option<ArrayRecord<'_>> {
-    let tag = *bytes.get(pos + 1)?;
-    let width = match bytes.get(pos..pos + 2)? {
-        [0, 127] => 2,
-        [0, 128] => 8,
+    let tag = *bytes.get(pos.checked_add(1)?)?;
+    let width = match tag {
+        127 => 2,
+        128 => 8,
         _ => return None,
     };
-    let escape = usize::from(bytes.get(pos + 2) == Some(&0xff));
-    let count = usize::try_from(View::u32_be_at(bytes, pos + 2 + escape)?).ok()?;
-    (count > 0).then_some(())?;
-    let (reference, reference_len) = xmt_at(bytes, pos + 6 + escape)?;
-    NonNullXmt::try_from(reference).ok()?;
-    let data = pos + 6 + escape + reference_len;
-    let end = data.checked_add(count.checked_mul(width)?)?;
-    let raw = bytes.get(data..end)?;
+    let header = array_header_at(bytes, pos, tag, width)?;
+    let raw = bytes.get(header.data..header.end)?;
     let values = if tag == 127 {
         ArrayValues::U16(raw)
     } else {
-        finite_f64_bytes(raw)?;
         ArrayValues::F64(raw)
     };
     Some(ArrayRecord {
-        reference,
+        reference: header.reference,
         values,
-        extent: pos..end,
+        extent: pos..header.end,
     })
 }
 
@@ -159,12 +195,19 @@ pub(crate) fn surface_payload_at(
     pos: usize,
 ) -> Option<(u32, Payload<'_>, Range<usize>)> {
     let (xmt, count_at) = counted_header(bytes, pos, 125, 91)?;
-    let nested_same_record = (pos + 2..count_at).any(|candidate| {
-        if bytes.get(candidate..candidate + 2) != Some(&[0, 125]) {
+    let scan_start = pos.checked_add(2)?;
+    let nested_same_record = (scan_start..count_at).any(|candidate| {
+        let Some(cand_end) = candidate.checked_add(2) else {
+            return false;
+        };
+        if bytes.get(candidate..cand_end) != Some(&[0, 125]) {
             return false;
         }
-        let escape = usize::from(bytes.get(candidate + 2) == Some(&0xff));
-        xmt_at(bytes, candidate + 2 + escape).is_some_and(|(candidate_xmt, _)| candidate_xmt == xmt)
+        let escape = usize::from(bytes.get(cand_end) == Some(&0xff));
+        cand_end
+            .checked_add(escape)
+            .and_then(|at| xmt_at(bytes, at))
+            .is_some_and(|(candidate_xmt, _)| candidate_xmt == xmt)
     });
     (!nested_same_record).then_some(())?;
     counted_payload(bytes, xmt, count_at)
@@ -178,17 +221,16 @@ pub(crate) fn inline_vertex_payload_at(
     bytes: &[u8],
     pos: usize,
 ) -> Option<(u32, Payload<'_>, Range<usize>)> {
-    (bytes.get(pos..pos + 2) == Some(&[0, 45])).then_some(())?;
-    let escape = usize::from(bytes.get(pos + 2) == Some(&0xff));
-    let count = usize::try_from(View::u32_be_at(bytes, pos + 2 + escape)?).ok()?;
-    (count > 0).then_some(())?;
-    let (vertices, len) = xmt_at(bytes, pos + 6 + escape)?;
-    NonNullXmt::try_from(vertices).ok()?;
-    let data = pos + 6 + escape + len;
-    let end = data.checked_add(count.checked_mul(8)?)?;
-    let raw = bytes.get(data..end)?;
-    finite_f64_bytes(raw)?;
-    Some((vertices, Payload { raw, vertices }, pos..end))
+    let header = array_header_at(bytes, pos, 45, 8)?;
+    let raw = bytes.get(header.data..header.end)?;
+    Some((
+        header.reference,
+        Payload {
+            raw,
+            vertices: header.reference,
+        },
+        pos..header.end,
+    ))
 }
 
 /// The type-135 curve payload that starts at `pos`, with the extent of its
@@ -203,13 +245,16 @@ pub(crate) fn curve_payload_at(
 }
 
 fn counted_header(bytes: &[u8], pos: usize, tag: u8, count_offset: usize) -> Option<(u32, usize)> {
-    (bytes.get(pos..pos + 2) == Some(&[0, tag])).then_some(())?;
-    let escape = usize::from(bytes.get(pos + 2) == Some(&0xff));
-    let (xmt, xmt_len) = xmt_at(bytes, pos + 2 + escape)?;
+    let tag_end = pos.checked_add(2)?;
+    (bytes.get(pos..tag_end) == Some(&[0, tag])).then_some(())?;
+    let escape = usize::from(bytes.get(tag_end) == Some(&0xff));
+    let xmt_start = tag_end.checked_add(escape)?;
+    let (xmt, xmt_len) = xmt_at(bytes, xmt_start)?;
     NonNullXmt::try_from(xmt).ok()?;
-    let shift = escape + xmt_len - 2;
-    let count_escape = usize::from(bytes.get(pos + count_offset + shift) == Some(&0xff));
-    Some((xmt, pos + count_offset + shift + count_escape))
+    let shift = escape.checked_add(xmt_len)?.checked_sub(2)?;
+    let count_base = pos.checked_add(count_offset)?.checked_add(shift)?;
+    let count_escape = usize::from(bytes.get(count_base) == Some(&0xff));
+    Some((xmt, count_base.checked_add(count_escape)?))
 }
 
 fn counted_payload(
@@ -219,18 +264,13 @@ fn counted_payload(
 ) -> Option<(u32, Payload<'_>, Range<usize>)> {
     let count = usize::try_from(View::u32_be_at(bytes, count_at)?).ok()?;
     (count > 0).then_some(())?;
-    let (vertices, len) = xmt_at(bytes, count_at + 4)?;
-    let data = count_at + 4 + len;
+    let xmt_start = count_at.checked_add(4)?;
+    let (vertices, len) = xmt_at(bytes, xmt_start)?;
+    let data = xmt_start.checked_add(len)?;
     let end = data.checked_add(count.checked_mul(8)?)?;
     let raw = bytes.get(data..end)?;
     finite_f64_bytes(raw)?;
     Some((xmt, Payload { raw, vertices }, count_at..end))
-}
-
-fn xmt_at(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
-    let mut end = at;
-    let value = pointer::read_at(bytes, &mut end)?;
-    Some((value, end.checked_sub(at)?))
 }
 
 /// Whether `raw` is a whole number of finite big-endian `f64` values.
@@ -239,8 +279,8 @@ pub(crate) fn finite_f64_bytes(raw: &[u8]) -> Option<()> {
     if !raw.len().is_multiple_of(8) {
         return None;
     }
-    for index in 0..raw.len() / 8 {
-        if View::f64_be_at(raw, index * 8).is_none_or(|value| !value.is_finite()) {
+    for chunk in raw.chunks_exact(8) {
+        if View::f64_be_at(chunk, 0).is_none_or(|value| !value.is_finite()) {
             return None;
         }
     }

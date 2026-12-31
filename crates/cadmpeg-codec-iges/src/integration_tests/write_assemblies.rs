@@ -5,17 +5,18 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::record_unreadable_kind;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_measure::test_support::round_trip::measured;
 use cadmpeg_measure::value::Quantity;
 use serde_json::Value;
 
 use crate::loss::IgesLossCode;
-use crate::test_support::{assert_valid_model, decode, plan_at};
+use crate::test_support::{assert_valid_model, decode, write_at};
 use crate::IgesVersion;
 
 fn definition_id(key: &str) -> ProductDefinitionId {
@@ -73,9 +74,7 @@ fn assembly() -> CadIr {
 }
 
 fn written(ir: &CadIr, version: IgesVersion) -> (Vec<u8>, Vec<LossNote>, DecodeResult) {
-    let plan = plan_at(version, ir, None).unwrap();
-    let mut bytes = Vec::new();
-    let report = plan.write_to(&mut bytes).unwrap();
+    let (report, bytes) = write_at(ir, version);
     let read = decode(bytes.clone());
     (bytes, report.losses, read)
 }
@@ -138,17 +137,11 @@ fn two_levels_three_uses_and_a_mirror_keep_world_places_and_volumes() {
         .unwrap();
     close(transformed.get().x, -13.);
     close(transformed.get().y, 22.);
-    let mirror = read
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .filter_map(|body| body.transform)
-        .find(|transform| transform.orientation().is_some_and(|d| d < 0.))
-        .unwrap();
-    let origin = mirror.apply_point(Point3::new(0., 0., 0.)).unwrap();
-    close(origin.get().x, -30.);
-    close(origin.get().y, 40.);
+    // The geometry of the mirrored body states its place.
+    let geometry = &read.ir().geometry;
+    assert!(geometry.bodies.iter().all(|body| body.transform.is_none()));
+    let corner = Point3::new(-30., 40., 0.);
+    assert!((geometry.points.iter()).any(|point| point.position().get().distance(corner) < 1.0e-8));
     let measures = measured("assembly bodies", read.ir()).unwrap();
     assert_eq!(measures.bodies().len(), 2);
     for body in measures.bodies() {
@@ -256,6 +249,44 @@ fn hidden_occurrences_are_blank_and_ascii_names_are_kept() {
             && p["value"]
                 == cadmpeg_ir::native::bytes::NativeBytes::<&[u8]>::from(b"parent placement")
                     .to_string()));
+}
+
+#[test]
+fn occurrence_names_and_order_survive_a_round_trip() {
+    let mut ir = assembly();
+    for (occurrence, name) in ir.model.occurrences.iter_mut().zip([
+        "parent placement",
+        "turned placement",
+        "shifted placement",
+        "mirrored placement",
+    ]) {
+        occurrence.name = Some(name.into());
+    }
+    let (_, _, read) = written(&ir, IgesVersion::V5_3);
+    assert_valid_model(read.ir());
+    let model = &read.ir().model;
+    let names = |definition: &ProductDefinition| {
+        definition
+            .occurrences
+            .iter()
+            .map(|id| {
+                let occurrence = model.occurrences.iter().find(|o| &o.id == id).unwrap();
+                occurrence.name.clone().unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    let root = model
+        .product_definitions
+        .iter()
+        .find(|d| d.is_root())
+        .unwrap();
+    let parent = model
+        .product_definitions
+        .iter()
+        .find(|d| d.source_name.as_deref() == Some("parent"))
+        .unwrap();
+    assert_eq!(names(root), ["parent placement"]);
+    assert_eq!(names(parent), ["turned placement", "shifted placement"]);
 }
 
 type Change = Box<dyn Fn(&mut CadIr)>;
