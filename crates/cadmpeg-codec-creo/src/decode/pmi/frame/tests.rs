@@ -288,3 +288,70 @@ fn readable_suffixes_do_not_hide_unknown_typed_attributes() {
         }
     }
 }
+
+#[test]
+fn share_datums_and_unit_area_display_accept_only_known_neutral_defaults() {
+    for (shared, unread) in [(false, false), (true, true)] {
+        let mut flags = Flags::default();
+        assert!(!flags.add(
+            b"PTC_GTOL_COMP_SHARE_DTM_REFS",
+            Value::Logical(Some(shared))
+        ));
+        let mut frame = read("0.02");
+        frame.attributes(&flags, Some(b"0.02"), 1.0);
+        assert_eq!(frame.unread, unread);
+    }
+    let mut flags = Flags::default();
+    flags.add(b"PTC_GTOL_COMP_SHARE_DTM_REFS", Value::Integer(Some(0)));
+    let mut frame = read("0.02");
+    frame.attributes(&flags, Some(b"0.02"), 1.0);
+    assert!(frame.unread);
+
+    for (value, unread) in [(b"DXD".as_slice(), false), (b"OTHER".as_slice(), true)] {
+        let mut flags = Flags::default();
+        assert!(!flags.add(b"PTC_GTOL_UNITAREA_DISP_TYPE", Value::Text(value)));
+        let mut frame = read("0.02");
+        frame.attributes(&flags, Some(b"0.02"), 1.0);
+        assert_eq!(frame.unread, unread);
+        assert_eq!(
+            frame.native_options.contains_key("creo:unit_area_display"),
+            unread
+        );
+    }
+    let mut flags = Flags::default();
+    flags.add(b"PTC_GTOL_UNITAREA_DISP_TYPE", Value::Integer(Some(1)));
+    let mut frame = read("0.02");
+    frame.attributes(&flags, Some(b"0.02"), 1.0);
+    assert!(frame.unread);
+}
+
+#[test]
+fn dual_unit_bracket_matches_converted_primary_magnitude() {
+    let inch = Frame::read(Some("⌀0.030 [0.76]".as_bytes()), 25.4, true);
+    assert!(!inch.unread);
+    assert_eq!(inch.zone, Some(ToleranceZoneForm::CylindricalOrCircular));
+
+    let mm = Frame::read(Some("⌀0.76 [0.030]".as_bytes()), 1.0, true);
+    assert!(!mm.unread);
+    assert_eq!(mm.zone, Some(ToleranceZoneForm::CylindricalOrCircular));
+
+    let modified = Frame::read(Some("⌀0.030 [0.76]Ⓜ".as_bytes()), 25.4, true);
+    assert!(!modified.unread);
+    assert_eq!(
+        modified.modifiers,
+        [ToleranceModifier::MaximumMaterialRequirement]
+    );
+
+    for bad in [
+        "⌀0.030 [0.99]",
+        "⌀0.030 [0.76] [0.76]",
+        "⌀0.030 [abc]",
+        "⌀0.030 [0.76",
+    ] {
+        let frame = Frame::read(Some(bad.as_bytes()), 25.4, true);
+        assert!(frame.unread, "{bad}");
+        assert!(frame.native_options.contains_key("creo:tolerance_text"));
+    }
+    let cm = Frame::read(Some("⌀0.030 [0.76]".as_bytes()), 10.0, true);
+    assert!(cm.unread);
+}

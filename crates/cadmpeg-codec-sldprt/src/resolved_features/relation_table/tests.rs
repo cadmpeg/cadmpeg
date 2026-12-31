@@ -639,6 +639,51 @@ fn a_point_can_halve_an_arc() {
     }
 }
 
+/// `docs/formats/sldprt.md`, "relation rows": two splines are symmetric where a line maps the
+/// control points of one onto those of the other.
+#[test]
+fn two_splines_are_symmetric_where_their_poles_mirror() {
+    use crate::design_read::sketches::SketchGeometry;
+    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+
+    let sketch = mint::<SketchId>("sldprt:model:sketch#test");
+    let id =
+        |name: &str| mint::<SketchEntityId>(&format!("sldprt:model:sketch-entity#test:{name}"));
+    let spline = |name: &str, poles: [[f64; 2]; 3]| {
+        let points = poles.map(|[u, v]| Point2::new(u, v)).to_vec();
+        let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let poles = PcurveNurbsPoles::Polynomial { points };
+        let curve = PcurveNurbs::new(2, knots, poles, false).unwrap();
+        SketchEntity::new(id(name), sketch.clone(), SketchGeometry::nurbs(curve))
+    };
+    let axis = SketchGeometryDefinition::Line {
+        start: Point2::new(0.0, -1.0),
+        end: Point2::new(0.0, 4.0),
+    };
+    let entities = [
+        spline("one", [[1.0, 0.0], [2.0, 1.0], [4.0, 3.0]]),
+        spline("image", [[-1.0, 0.0], [-2.0, 1.0], [-4.0, 3.0]]),
+        spline("other", [[-1.0, 0.0], [-2.0, 1.5], [-4.0, 3.0]]),
+        SketchEntity::new(
+            id("axis"),
+            sketch.clone(),
+            SketchGeometry::try_from(axis).unwrap(),
+        ),
+    ];
+    let entities = entities.iter().map(|entity| (entity.id(), entity));
+    let entities = entities.collect::<HashMap<_, _>>();
+    let symmetric = |second: &str| {
+        let definition = SketchConstraintDefinitionInput::Symmetric {
+            first: SketchLocus::Entity(id("one")),
+            second: SketchLocus::Entity(id(second)),
+            axis: id("axis"),
+        };
+        holds(&definition, &entities)
+    };
+    assert!(symmetric("image"));
+    assert!(!symmetric("other"));
+}
+
 /// The class map of a lane holds no wide class tag, and the walk reads the class of its object.
 #[test]
 fn a_wide_handle_tag_takes_the_class_that_the_walk_reads() {

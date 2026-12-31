@@ -291,6 +291,7 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) loop_arrays: LoopArrayScan,
     pub(crate) features: FeatureScan,
     pub(crate) plane_candidates: crate::plane::PlaneCandidateMemo,
+    pub(crate) surface_arrays: crate::surface::SurfaceArrayMemo,
 }
 
 #[derive(Clone)]
@@ -494,6 +495,19 @@ pub(crate) struct TopologyScan {
     pub(crate) vertices: Vec<TopologicalVertex>,
     pub(crate) half_edge_vertex_incidence: Vec<HalfEdgeVertexIncidence>,
     pub(crate) unstatable_vertex_orbits: Vec<crate::topology::HalfEdgeId>,
+    curve_end_faces: std::cell::OnceCell<crate::topology::CurveEndFaces>,
+}
+
+impl TopologyScan {
+    pub(crate) fn curve_end_faces(&self) -> &crate::topology::CurveEndFaces {
+        self.curve_end_faces.get_or_init(|| {
+            crate::topology::CurveEndFaces::new(
+                &self.vertices,
+                &self.half_edges,
+                &self.half_edge_vertex_incidence,
+            )
+        })
+    }
 }
 
 pub(crate) struct FeatureScan {
@@ -2035,6 +2049,24 @@ fn structural_feature_ids(
         .filter(|id| *id != 0)
     {
         ids.insert(id);
+    }
+    let list_owners = sections
+        .iter()
+        .filter(|section| section.section.name() == "MdlRefInfo")
+        .flat_map(|section| feature::operations::lists::owners(section.region))
+        .collect::<BTreeSet<_>>();
+    for section in sections
+        .iter()
+        .filter(|section| section.section.name() == "AllFeatur")
+    {
+        for row in feature::rows::rows(section.region, &list_owners, section.section.offset()) {
+            if row
+                .root_schema_class
+                .is_some_and(|class| matches!(class.code(), 1234 | 1242))
+            {
+                ids.insert(row.feature_id);
+            }
+        }
     }
     for section in sections
         .iter()
@@ -3833,6 +3865,7 @@ pub(crate) fn scan_bytes<'a>(
             vertices: vertex_orbits.vertices,
             half_edge_vertex_incidence: vertex_orbits.incidence,
             unstatable_vertex_orbits: vertex_orbits.unstatable_orbits,
+            curve_end_faces: std::cell::OnceCell::new(),
         },
         loop_arrays,
         features: FeatureScan {
@@ -3862,6 +3895,7 @@ pub(crate) fn scan_bytes<'a>(
             hole_places,
         },
         plane_candidates: crate::plane::PlaneCandidateMemo::default(),
+        surface_arrays: crate::surface::SurfaceArrayMemo::default(),
     })
 }
 

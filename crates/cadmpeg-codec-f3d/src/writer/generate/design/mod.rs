@@ -29,6 +29,8 @@
 //! construction planes and the sketches on them, the design without its
 //! `Sketch` items, then no design ([`dropped_records`]).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod base_feature;
 pub(super) mod configurations;
 pub(super) mod expression;
@@ -87,7 +89,7 @@ use parameters::ParameterPlan;
 use sketch::SketchPlan;
 
 pub(super) const MIN_LINEAR_TOLERANCE: f64 = 1e-5;
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 #[cfg(test)]
 thread_local! {
@@ -414,12 +416,29 @@ impl Fallback {
         limits: &ResourceLimits,
         reason: &str,
     ) -> Result<bool, CodecError> {
+        let Some(design) = self.planned(target, missing_states, limits)? else {
+            return Ok(false);
+        };
         for part in Part::ORDER {
-            if self.drop_part(target, missing_states, limits, part, reason)? {
+            if self.reason(part).is_none() && part_written(&design, part) {
+                self.dropped.push((part, reason.to_owned()));
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    fn planned<'a>(
+        &self,
+        target: &'a CadIr,
+        missing_states: MissingStateForm,
+        limits: &ResourceLimits,
+    ) -> Result<Option<NeutralDesign<'a>>, CodecError> {
+        match plan(target, missing_states, limits, self) {
+            Ok(design) => Ok(design),
+            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            Err(_) => Ok(None),
+        }
     }
 
     fn drop_part(
@@ -433,20 +452,22 @@ impl Fallback {
         if self.reason(part).is_some() {
             return Ok(false);
         }
-        let writes = match plan(target, missing_states, limits, self) {
-            Ok(design) => design.is_some_and(|design| match part {
-                Part::Dimensions => design.writes_dimensions(),
-                Part::Item => !design.item.items().is_empty() || !design.rolled.is_empty(),
-                Part::Planes => !design.sketches.planes.is_empty(),
-                Part::Sketches => design.writes_sketches(),
-            }),
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => false,
-        };
+        let writes = self
+            .planned(target, missing_states, limits)?
+            .is_some_and(|design| part_written(&design, part));
         if writes {
             self.dropped.push((part, reason.to_owned()));
         }
         Ok(writes)
+    }
+}
+
+fn part_written(design: &NeutralDesign<'_>, part: Part) -> bool {
+    match part {
+        Part::Dimensions => design.writes_dimensions(),
+        Part::Item => !design.item.items().is_empty() || !design.rolled.is_empty(),
+        Part::Planes => !design.sketches.planes.is_empty(),
+        Part::Sketches => design.writes_sketches(),
     }
 }
 
@@ -545,9 +566,9 @@ pub(super) fn plan_with_expressions<'a>(
         });
         let first_stateful = match missing_states {
             MissingStateForm::GeometryTrue => None,
-            MissingStateForm::HistoryTrue => features
-                .iter()
-                .position(|feature| !is_stateless(target, feature)),
+            MissingStateForm::HistoryTrue => features.iter().position(|feature| {
+                !is_stateless_in(target, feature, scope.active_configuration.as_ref())
+            }),
         };
         let mut decide = |run: Run<'a, '_>| {
             item::plan(
@@ -660,7 +681,7 @@ pub(super) fn plan_with_expressions<'a>(
         .iter()
         .map(|record| (&record.id, record))
         .collect::<BTreeMap<_, _>>();
-    let names = item_names(&sketches, item.items(), &rolled_items);
+    let names = item_names(&sketches, item.items(), &rolled_items)?;
     let unwritten = features
         .iter()
         .filter(|feature| !names.contains_key(*feature))
@@ -783,8 +804,12 @@ pub(super) fn plan_with_expressions<'a>(
         written_marker,
         !target.geometry.bodies.is_empty() || body_less.is_some(),
     ));
-    let mut base_feature =
-        base_feature::plan(target, sketches.items.len() + sketches.planes.len())?;
+    let preceding = sketches
+        .items
+        .len()
+        .checked_add(sketches.planes.len())
+        .ok_or_else(|| CodecError::NotImplemented("persistent identity overflow".into()))?;
+    let mut base_feature = base_feature::plan(target, preceding)?;
     if body_less.is_some() {
         base_feature = base_feature.without_bodies();
     }
@@ -824,15 +849,15 @@ fn item_names<'a>(
     sketches: &SketchPlan<'a>,
     items: &[Item<'a>],
     rolled: &[Item<'a>],
-) -> BTreeMap<&'a FeatureId, Vec<NonBlankString>> {
+) -> Result<BTreeMap<&'a FeatureId, Vec<NonBlankString>>, CodecError> {
     let geometry = || items.iter().chain(rolled);
-    let mut names = BTreeMap::<_, Vec<_>>::new();
-    for (position, planned) in sketches.items.iter().enumerate() {
+    let mut names = BTreeMap::<&'a FeatureId, Vec<NonBlankString>>::new();
+    for (number, planned) in (1_usize..).zip(&sketches.items) {
         if planned.kept && !geometry().any(|item| item.feature() == planned.owner) {
             continue;
         }
         let name = planned.name.map_or_else(
-            || format!("{}{}", roster::sketches::FAMILY, position + 1),
+            || format!("{}{}", roster::sketches::FAMILY, number),
             str::to_owned,
         );
         names
@@ -840,17 +865,20 @@ fn item_names<'a>(
             .or_default()
             .extend(NonBlankString::new(name));
     }
-    let mut counts = BTreeMap::<_, usize>::new();
+    let mut counts = BTreeMap::<&'static str, usize>::new();
     for item in geometry() {
         let family = item.family();
-        let count = counts.entry(family).or_default();
-        *count += 1;
+        let count: &mut usize = counts.entry(family).or_default();
+        let next = count.checked_add(1).ok_or_else(|| {
+            CodecError::NotImplemented("timeline item family count overflow".into())
+        })?;
+        *count = next;
         names
             .entry(item.feature())
             .or_default()
-            .extend(NonBlankString::new(format!("{family}{count}")));
+            .extend(NonBlankString::new(format!("{family}{next}")));
     }
-    names
+    Ok(names)
 }
 
 /// The freeze that the Base Feature writes: Fusion builds no feature on its
@@ -905,7 +933,7 @@ fn rolled_back_items<'a>(
     let mut ordinal = ordinal;
     for position in positions {
         let feature = &features[position];
-        if is_stateless(target, feature) {
+        if is_stateless_in(target, feature, scope.active_configuration.as_ref()) {
             continue;
         }
         let planned = ordinal.and_then(|next| {
@@ -948,7 +976,8 @@ fn history_reason(reason: &str) -> String {
 fn first_item_on<'a>(target: &'a CadIr, sketch: &SketchId) -> Option<&'a FeatureId> {
     let scope = target.root_scope()?;
     scope_features(target, scope).into_iter().find(|feature| {
-        !is_stateless(target, feature) && item::profile_sketch(target, feature) == Some(sketch)
+        !is_stateless_in(target, feature, scope.active_configuration.as_ref())
+            && item::profile_sketch(target, feature) == Some(sketch)
     })
 }
 
@@ -978,7 +1007,9 @@ fn run_end(
     let second = features
         .iter()
         .enumerate()
-        .filter(|(_, feature)| !is_stateless(target, feature))
+        .filter(|(_, feature)| {
+            !is_stateless_in(target, feature, scope.active_configuration.as_ref())
+        })
         .enumerate()
         .find_map(|(earlier, (at, feature))| {
             let reason = match ends.get(*feature) {
@@ -1044,10 +1075,9 @@ pub(in crate::writer::generate) fn state_at_marker(
     if !current.poses.is_empty() || !item::after_the_run(&current.at, run) {
         return Ok((None, None));
     }
-    let Some(last) = run
-        .iter()
-        .rposition(|feature| !is_stateless(target, feature))
-    else {
+    let Some(last) = run.iter().rposition(|feature| {
+        !is_stateless_in(target, feature, scope.active_configuration.as_ref())
+    }) else {
         return Ok((None, None));
     };
     let positions = run[last..]
@@ -1080,7 +1110,10 @@ pub(in crate::writer::generate) fn state_at_marker(
     let Evaluated::State(at) = &evaluation.of else {
         return Ok((None, None));
     };
-    if state.records().bodies.is_empty() {
+    if state.records().bodies.is_empty()
+        || !state.poses().is_empty()
+        || !state.instance_bodies().is_empty()
+    {
         return Ok((None, None));
     }
     let mut staged = target.clone();
@@ -1768,9 +1801,7 @@ fn unwritten_records(
             .design
             .containers
             .iter()
-            .filter(|container| {
-                !timeline.is_some_and(|timeline| std::ptr::eq(*container, timeline))
-            })
+            .filter(|container| timeline.is_none_or(|timeline| !std::ptr::eq(*container, timeline)))
             .map(|container| container.id().to_string()),
     ));
     if let Some(Container::Ordered {
@@ -1860,8 +1891,12 @@ fn member_id(member: &Member) -> &str {
     }
 }
 
-fn is_stateless(target: &CadIr, feature: &FeatureId) -> bool {
-    target.is_stateless(feature, None).unwrap_or(false)
+fn is_stateless_in(
+    target: &CadIr,
+    feature: &FeatureId,
+    configuration: Option<&cadmpeg_ir::design::ids::ConfigurationId>,
+) -> bool {
+    target.is_stateless(feature, configuration).unwrap_or(false)
 }
 
 /// Every feature of the scope's containers, in container order. Beside the
@@ -1888,7 +1923,8 @@ fn scope_features<'a>(target: &'a CadIr, scope: &'a DesignScope) -> Vec<&'a Feat
             .map(|at| at.feature)
             .collect::<BTreeSet<_>>();
         features.sort_by_cached_key(|feature| {
-            listed.contains(feature) || !is_stateless(target, feature)
+            listed.contains(feature)
+                || !is_stateless_in(target, feature, scope.active_configuration.as_ref())
         });
     }
     features

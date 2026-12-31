@@ -14,25 +14,63 @@ use super::ids::ProcessParameterId;
 use super::selection::OccurrencePath;
 use crate::design::ids::ParameterId;
 use crate::design::options::Hand;
-use crate::design::units::{Area, PositiveArea, Quantity, ValueKind};
+use crate::design::units::{AngularSpeed, Area, Duration, Feed, PositiveArea, Quantity, ValueKind};
 use crate::ids::ProductDefinitionId;
 use crate::scalar::{
     Angle, FiniteReal, Fraction, InteriorAngle, Length, NonNegativeLength, NonZeroLength,
     NonZeroReal, PositiveLength, PositiveReal, SlopeAngle,
 };
 
+/// The serde struct name used by [`Dimension<T, P>`] so streaming walkers can
+/// distinguish length, angle, and dimensionless dimensions without changing
+/// the wire JSON representation.
+#[doc(hidden)]
+pub trait DimensionStructName {
+    const DIMENSION_STRUCT: &'static str;
+}
+
+macro_rules! dimension_struct_name {
+    ($($type:ty => $name:literal;)*) => {$(
+        impl DimensionStructName for $type {
+            const DIMENSION_STRUCT: &'static str = $name;
+        }
+    )*};
+}
+
+dimension_struct_name! {
+    Length => "Dimension:length";
+    NonZeroLength => "Dimension:length";
+    PositiveLength => "Dimension:length";
+    NonNegativeLength => "Dimension:length";
+    Angle => "Dimension:angle";
+    SlopeAngle => "Dimension:angle";
+    InteriorAngle => "Dimension:angle";
+    FiniteReal => "Dimension:real";
+    NonZeroReal => "Dimension:real";
+    PositiveReal => "Dimension:real";
+    Fraction => "Dimension:real";
+    Area => "Dimension:real";
+    PositiveArea => "Dimension:real";
+    bool => "Dimension";
+    i64 => "Dimension";
+    u32 => "Dimension";
+    NonZeroU32 => "Dimension";
+    NonBlankString => "Dimension";
+    Hand => "Dimension";
+    AngularSpeed => "Dimension";
+    Duration => "Dimension";
+    Feed => "Dimension";
+}
+
 /// A value that a parameter can drive: a literal, or a binding to a
 /// parameter. A bound dimension stores no value.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[derive(Debug, Clone, PartialEq, cadmpeg_derive::DeserializeTagged)]
 #[serde(
     tag = "kind",
     content = "value",
     rename_all = "snake_case",
     deny_unknown_fields,
-    bound(
-        serialize = "T: Serialize, P: Serialize",
-        deserialize = "T: ::serde::de::DeserializeOwned, P: ::serde::de::DeserializeOwned"
-    )
+    bound(deserialize = "T: ::serde::de::DeserializeOwned, P: ::serde::de::DeserializeOwned")
 )]
 pub enum Dimension<T, P = ParameterId> {
     /// The value itself.
@@ -42,6 +80,28 @@ pub enum Dimension<T, P = ParameterId> {
     /// A binding to a parameter with the opposite sign, or the complement
     /// where `T` is `bool`. It occurs only where `T` is a quantity or `bool`.
     Negated(P),
+}
+
+impl<T: Serialize + DimensionStructName, P: Serialize> Serialize for Dimension<T, P> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut state = serializer.serialize_struct(T::DIMENSION_STRUCT, 2)?;
+        match self {
+            Self::Literal(value) => {
+                state.serialize_field("kind", "literal")?;
+                state.serialize_field("value", value)?;
+            }
+            Self::Parameter(parameter) => {
+                state.serialize_field("kind", "parameter")?;
+                state.serialize_field("value", parameter)?;
+            }
+            Self::Negated(parameter) => {
+                state.serialize_field("kind", "negated")?;
+                state.serialize_field("value", parameter)?;
+            }
+        }
+        state.end()
+    }
 }
 
 impl<T: Copy, P> Dimension<T, P> {

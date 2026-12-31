@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! F3Z manifest resolution and archive-member dialect classification.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeCheckpoint, DecodeContext};
@@ -310,12 +312,13 @@ fn member_metadata(
                 .map(|reference| reference.relative_path.as_str().to_owned()),
         );
         let selection = crate::design::decode::body::design_model_selection(member_scan)?;
-        crate::xref::is_assembly(
+        let kind = crate::xref::document_kind(
             &metadata_ctx,
             member_scan,
             Some(&table),
             selection.explicitly_empty,
-        )
+        )?;
+        Ok::<_, CodecError>(kind == crate::xref::DocumentKind::Assembly)
     })();
     match result {
         Ok(placement_only) => metadata.placement_only = placement_only,
@@ -454,7 +457,10 @@ pub(super) fn classify_members<'a>(
         };
         let (member_layers, mut member_losses, working_bytes, metadata, asset) = classified;
         if let Some(metadata) = &metadata {
-            let facts = u64_from_index(metadata.references.len() + 1);
+            let facts =
+                u64_from_index(metadata.references.len().checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("F3Z member metadata reference count overflow")
+                })?);
             ctx.charge_entities(facts, "cache F3Z member metadata")?;
         }
         for loss in &mut member_losses {
@@ -482,7 +488,7 @@ pub(super) fn classify_members<'a>(
     let allow_parallel = !crate::test_support::scan_counts::active();
     #[cfg(not(test))]
     let allow_parallel = true;
-    let mut done = 0;
+    let mut done = 0_usize;
     if workers > 1 && member_paths.len() > 1 && !crate::f3z_observer::installed() && allow_parallel
     {
         const CLASSIFY_INFLIGHT_WEIGHT: u64 = 128 << 20;
@@ -516,7 +522,9 @@ pub(super) fn classify_members<'a>(
             }
             let (opened, result) = fork.value;
             commit_one(member_path, checkpoint, opened, result)?;
-            done += 1;
+            done = done
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("F3Z classified member index overflow"))?;
         }
     }
     for &member_path in &member_paths[done..] {

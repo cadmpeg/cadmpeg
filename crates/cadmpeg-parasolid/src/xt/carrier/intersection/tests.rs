@@ -375,6 +375,16 @@ fn uncharted_intersection_requires_exact_topology_bounds() {
         .expect("edge record");
     stream[edge + 10..edge + 18].copy_from_slice(&f64::NAN.to_be_bytes());
     assert!(scan_partition(&stream).uncharted.is_empty());
+
+    stream[edge + 10..edge + 18].copy_from_slice(&crate::records::fields::NULL_REAL.to_be_bytes());
+    let null_tol_scan = scan_partition(&stream);
+    let [null_tol_uncharted] = null_tol_scan.uncharted.as_slice() else {
+        panic!("null-sentinel edge tolerance falls back to linear resolution");
+    };
+    assert_eq!(
+        null_tol_uncharted.tolerance.get(),
+        crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM
+    );
 }
 
 #[test]

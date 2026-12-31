@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Registered face operand frames and face operand decode.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::edge_operands::is_surface_untrim_face_group;
 use super::face_operand_frames::{parse_face_operand_with_index, RecipeIndex};
@@ -32,6 +33,112 @@ pub(crate) struct RegisteredFaceOperandFrame {
     pub(super) next_record_index: u32,
     pub(super) recipe_frame:
         Option<cadmpeg_f3d_native::records::topology::face::RegisteredFaceRecipeFrame>,
+}
+
+/// Whether `role` is one of the face-bearing or core operand-group roles shared
+/// between the decoder and validators for `family`.
+pub(crate) fn is_face_family_role(family: DesignFeatureFamily, role: DesignOperandRole) -> bool {
+    match family {
+        DesignFeatureFamily::OffsetFaces | DesignFeatureFamily::Shell => {
+            role == DesignOperandRole::ROLE_0X10
+        }
+        DesignFeatureFamily::Loft => {
+            matches!(
+                role,
+                DesignOperandRole::PROFILE | DesignOperandRole::ROLE_0X43
+            )
+        }
+        DesignFeatureFamily::Sweep => {
+            matches!(role, DesignOperandRole::FACES | DesignOperandRole::PROFILE)
+        }
+        DesignFeatureFamily::Revolve => {
+            matches!(
+                role,
+                DesignOperandRole::ROLE_0X21 | DesignOperandRole::ROLE_0X5
+            )
+        }
+        DesignFeatureFamily::CircularPattern | DesignFeatureFamily::RectangularPattern => {
+            role == DesignOperandRole::BODIES_B
+        }
+        DesignFeatureFamily::Mirror => {
+            matches!(
+                role,
+                DesignOperandRole::BODIES_B | DesignOperandRole::ROLE_0X5
+            )
+        }
+        DesignFeatureFamily::Hole => role == DesignOperandRole::BODIES_A,
+        _ => false,
+    }
+}
+
+pub(crate) fn is_revolve_profile_role(role: DesignOperandRole) -> bool {
+    role == DesignOperandRole::PROFILE
+}
+
+pub(crate) fn is_draft_face_role(role: DesignOperandRole) -> bool {
+    matches!(
+        role,
+        DesignOperandRole::ROLE_0X10 | DesignOperandRole::ROLE_0X21
+    )
+}
+
+pub(crate) fn is_emboss_profile_group(
+    scope: &DesignParameterScope,
+    group: &DesignConstructionOperandGroup,
+) -> bool {
+    group.role() == DesignOperandRole::PROFILE
+        && scope
+            .emboss_operand_construction()
+            .is_some_and(|construction| group.record_index == construction.profile_group.value)
+}
+
+pub(crate) fn face_group_role_admitted(
+    scope: &DesignParameterScope,
+    group: &DesignConstructionOperandGroup,
+) -> bool {
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind as Kind;
+    use DesignFeatureFamily as Fam;
+    let role = group.role();
+    match design_feature_family(&scope.kind()) {
+        Some(Fam::SurfaceOffset) => role == DesignOperandRole::PROFILE,
+        Some(Fam::SheetMetalConvert | Fam::SheetMetalBend | Fam::SheetMetalUnfold) => {
+            role == DesignOperandRole::ROLE_0X10
+        }
+        Some(Fam::ReplaceFace) => {
+            matches!(
+                role,
+                DesignOperandRole::ROLE_0X9 | DesignOperandRole::ROLE_0X10
+            )
+        }
+        Some(Fam::SheetMetalRip) => role == DesignOperandRole::BODIES_B,
+        Some(Fam::SurfaceTrim) => role == DesignOperandRole::ROLE_0X9,
+        Some(Fam::Thread) => {
+            role == DesignOperandRole::ROLE_0X10
+                && scope
+                    .thread_construction()
+                    .is_none_or(|c| c.face_group_record_indices.contains(&group.record_index))
+        }
+        Some(Fam::Emboss) => {
+            role == DesignOperandRole::ROLE_0X10
+                && scope
+                    .emboss_operand_construction()
+                    .is_some_and(|c| group.record_index == c.face_group.value)
+        }
+        None if scope.kind() == Kind::SplitFace => {
+            matches!(
+                role,
+                DesignOperandRole::ROLE_0X9 | DesignOperandRole::ROLE_0X10
+            )
+        }
+        None if matches!(
+            scope.kind(),
+            Kind::MoveFace | Kind::DeleteFace | Kind::SurfaceDeleteFace | Kind::UnStitch
+        ) =>
+        {
+            role == DesignOperandRole::ROLE_0X10
+        }
+        _ => false,
+    }
 }
 
 pub(super) fn registered_face_operand_frame(
@@ -226,100 +333,35 @@ pub(crate) fn decode_face_operands(
             group.extrude_role(),
             Some(DesignExtrudeOperandRole::Profile | DesignExtrudeOperandRole::Faces(_))
         );
-        let is_offset_faces_operand = design_feature_family(&scope.kind())
-            == Some(DesignFeatureFamily::OffsetFaces)
-            && group.role() == DesignOperandRole::ROLE_0X10;
-        let is_shell_operand = design_feature_family(&scope.kind())
-            == Some(DesignFeatureFamily::Shell)
-            && group.role() == DesignOperandRole::ROLE_0X10;
-        let is_loft_profile = design_feature_family(&scope.kind())
-            == Some(DesignFeatureFamily::Loft)
-            && matches!(
-                group.role(),
-                DesignOperandRole::PROFILE | DesignOperandRole::ROLE_0X43
-            );
-        let is_sweep_guide_surface = design_feature_family(&scope.kind())
-            == Some(DesignFeatureFamily::Sweep)
-            && group.role() == DesignOperandRole::FACES;
-        let is_sweep_profile = design_feature_family(&scope.kind())
-            == Some(DesignFeatureFamily::Sweep)
-            && group.role() == DesignOperandRole::PROFILE;
-        let is_revolve_axis = design_feature_family(&scope.kind())
-            == Some(DesignFeatureFamily::Revolve)
-            && matches!(
-                group.role(),
-                DesignOperandRole::ROLE_0X21 | DesignOperandRole::ROLE_0X5
-            );
-        let is_revolve_profile = design_feature_family(&scope.kind())
-            == Some(DesignFeatureFamily::Revolve)
-            && group.role() == DesignOperandRole::PROFILE;
+        let family = design_feature_family(&scope.kind());
+        let role = group.role();
+        let is_offset_faces_operand = family == Some(DesignFeatureFamily::OffsetFaces)
+            && is_face_family_role(DesignFeatureFamily::OffsetFaces, role);
+        let is_shell_operand = family == Some(DesignFeatureFamily::Shell)
+            && is_face_family_role(DesignFeatureFamily::Shell, role);
+        let is_sweep_profile = family == Some(DesignFeatureFamily::Sweep)
+            && is_face_family_role(DesignFeatureFamily::Sweep, role)
+            && role == DesignOperandRole::PROFILE;
+        let is_shared_family_role = family.is_some_and(|fam| is_face_family_role(fam, role));
+        let is_revolve_profile =
+            family == Some(DesignFeatureFamily::Revolve) && is_revolve_profile_role(role);
         let is_edge_treatment_support = matches!(
-            design_feature_family(&scope.kind()),
+            family,
             Some(DesignFeatureFamily::Fillet | DesignFeatureFamily::Chamfer)
         );
-        let is_pattern_body_b_seed = matches!(
-            design_feature_family(&scope.kind()),
-            Some(DesignFeatureFamily::CircularPattern | DesignFeatureFamily::RectangularPattern)
-        ) && group.role() == DesignOperandRole::BODIES_B;
-        let is_mirror_seed = design_feature_family(&scope.kind())
-            == Some(DesignFeatureFamily::Mirror)
-            && group.role() == DesignOperandRole::BODIES_B;
-        let is_mirror_plane = design_feature_family(&scope.kind())
-            == Some(DesignFeatureFamily::Mirror)
-            && group.role() == DesignOperandRole::ROLE_0X5;
         let is_pattern_face_seed = crate::design::is_pattern_face_seed_group(&scope.kind(), group);
-        let is_bend_stationary = matches!(
-            scope.kind(),
-            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Bend
-                | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Unfold
-                | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::ConvertToSheetMetal
-        ) && group.role() == DesignOperandRole::ROLE_0X10;
-        let is_rip_face = scope.kind()
-            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Rip
-            && group.role() == DesignOperandRole::BODIES_B;
+        let is_shared_face_group = face_group_role_admitted(scope, group)
+            && match family {
+                Some(DesignFeatureFamily::Emboss) => group.scope_reference_ordinal == 2,
+                Some(DesignFeatureFamily::SurfaceTrim) => group.members().len() == 1,
+                _ => true,
+            };
+        let is_surface_trim_tool =
+            family == Some(DesignFeatureFamily::SurfaceTrim) && is_shared_face_group;
         let is_split_face_operand = scope.kind()
             == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace
-            && matches!(
-                group.role(),
-                DesignOperandRole::ROLE_0X9 | DesignOperandRole::ROLE_0X10
-            );
-        let is_delete_face_operand = matches!(
-            scope.kind(),
-            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::MoveFace
-                | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DeleteFace
-                | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace
-                | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::UnStitch
-        );
-        let is_emboss_face = scope.kind()
-            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Emboss
-            && group.role() == DesignOperandRole::ROLE_0X10
-            && scope
-                .emboss_operand_construction()
-                .is_some_and(|construction| {
-                    group.record_index == construction.face_group.value
-                        && group.scope_reference_ordinal == 2
-                });
-        let is_thread_face = scope.kind()
-            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Thread
-            && group.role() == DesignOperandRole::ROLE_0X10;
-        let is_hole_face = scope.kind()
-            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole
-            && group.role() == DesignOperandRole::BODIES_A;
-        let is_draft_operand =
-            design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Draft);
-        let is_replace_face_operand = design_feature_family(&scope.kind())
-            == Some(DesignFeatureFamily::ReplaceFace)
-            && matches!(
-                group.role(),
-                DesignOperandRole::ROLE_0X9 | DesignOperandRole::ROLE_0X10
-            );
-        let is_surface_offset_operand = design_feature_family(&scope.kind())
-            == Some(DesignFeatureFamily::SurfaceOffset)
-            && group.role() == DesignOperandRole::PROFILE;
-        let is_surface_trim_tool = design_feature_family(&scope.kind())
-            == Some(DesignFeatureFamily::SurfaceTrim)
-            && group.role() == DesignOperandRole::ROLE_0X9
-            && group.members().len() == 1;
+            && is_shared_face_group;
+        let is_draft_operand = family == Some(DesignFeatureFamily::Draft);
         if scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace
             && !is_split_face_operand
         {
@@ -329,30 +371,13 @@ pub(crate) fn decode_face_operands(
             continue;
         }
         if !is_extrude_operand
-            && !is_offset_faces_operand
-            && !is_shell_operand
-            && !is_loft_profile
-            && !is_sweep_guide_surface
-            && !is_sweep_profile
-            && !is_revolve_axis
+            && !is_shared_family_role
             && !is_revolve_profile
             && !is_edge_treatment_support
-            && !is_pattern_body_b_seed
-            && !is_mirror_seed
-            && !is_mirror_plane
             && !is_pattern_face_seed
-            && !is_split_face_operand
-            && !is_bend_stationary
-            && !is_rip_face
-            && !is_delete_face_operand
+            && !is_shared_face_group
             && !is_surface_untrim_face_group(scope, group)
-            && !is_emboss_face
-            && !is_thread_face
-            && !is_hole_face
             && !is_draft_operand
-            && !is_replace_face_operand
-            && !is_surface_offset_operand
-            && !is_surface_trim_tool
         {
             continue;
         }
@@ -427,9 +452,9 @@ pub(crate) fn decode_face_operands(
             {
                 continue;
             }
-            let caller_next_byte_offset = group
-                .members()
-                .get(group_member_index + 1)
+            let next_member_index = group_member_index.checked_add(1_usize);
+            let caller_next_byte_offset = next_member_index
+                .and_then(|next| group.members().get(next))
                 .and_then(|record| header_index.get(&(stream, record.value)))
                 .copied()
                 .map(|header| header.byte_offset)
@@ -437,7 +462,7 @@ pub(crate) fn decode_face_operands(
                     if !is_offset_faces_operand
                         && !is_shell_operand
                         && !is_extrude_operand
-                        && group_member_index + 1 != group.members().len()
+                        && next_member_index != Some(group.members().len())
                     {
                         return None;
                     }
@@ -445,7 +470,8 @@ pub(crate) fn decode_face_operands(
                         .reference_members()
                         .values()
                         .position(|candidate| candidate == record_index)
-                        .and_then(|ordinal| scope.reference_members().values().nth(ordinal + 1))
+                        .and_then(|ordinal| ordinal.checked_add(1_usize))
+                        .and_then(|next| scope.reference_members().values().nth(next))
                         .and_then(|record_index| header_index.get(&(stream, *record_index)))
                         .map(|next| next.byte_offset)
                         .filter(|next| {
@@ -627,10 +653,9 @@ pub(crate) fn decode_face_operands(
             };
             let caller_next_byte_offset =
                 if crate::design::assembly::LegacyAsBuilt421Generation::for_scope(scope).is_some() {
-                    scope
-                        .reference_members()
-                        .values()
-                        .nth(ordinal + 1)
+                    ordinal
+                        .checked_add(1_usize)
+                        .and_then(|next| scope.reference_members().values().nth(next))
                         .and_then(|record_index| header_index.get(&(stream, *record_index)))
                         .map(|header| header.byte_offset)
                 } else {

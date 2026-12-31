@@ -27,7 +27,7 @@ fn quarantined_directory_file() -> Vec<u8> {
 fn a_quarantined_record_stub_is_written_as_an_omitted_native_record() {
     let decoded = decode(quarantined_directory_file());
     crate::test_support::given_up_part_bytes(&decoded, ("directory-entry", 3));
-    let stub = decoded.ir().native.namespace_any("iges").unwrap().arenas()["unknowns"][0]
+    let stub = crate::test_support::iges_arena(&decoded, "unknowns")[0]
         .id()
         .to_owned();
 

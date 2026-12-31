@@ -3,6 +3,8 @@
 //! collection
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_f3d_native::bytes::Utf16Controls;
 use std::num::NonZeroU32;
 

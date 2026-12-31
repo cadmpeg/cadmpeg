@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read a stored profile that names curves its Sketch no longer holds.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::own_rings::{self, sole_region, Coincident};
 use super::stored_rings::{member_selections, rings, Entry, Loop, StoredRegion};
 use super::{
@@ -201,7 +203,11 @@ fn line_cuts(region: &StoredRegion, one_sided: &[(usize, &Entry)]) -> bool {
         if !names.insert(entry.identity()) {
             return false;
         }
-        *counts.entry(*ring).or_default() += 1;
+        let count = counts.entry(*ring).or_default();
+        let Some(next) = count.checked_add(1_usize) else {
+            return false;
+        };
+        *count = next;
     }
     region
         .further
@@ -211,7 +217,7 @@ fn line_cuts(region: &StoredRegion, one_sided: &[(usize, &Entry)]) -> bool {
         .all(|(ring, stored)| {
             counts
                 .get(&ring)
-                .is_none_or(|count| count % 2 == 0 && *count < stored.entries.len())
+                .is_none_or(|count| (count & 1_usize) == 0_usize && *count < stored.entries.len())
         })
 }
 
@@ -228,7 +234,9 @@ fn lie_inside(
     for (ring, entry) in one_sided {
         let (curves, lost) = rings.entry(*ring).or_default();
         if !held.holds(entry.primary_id) {
-            *lost += 1;
+            *lost = lost
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("lost curve count overflows usize"))?;
             continue;
         }
         let curve = held
@@ -303,8 +311,7 @@ impl<'a> StoredProfile<'a> {
         let group = groups.next().filter(|_| groups.next().is_none())?;
         let mut owner = None;
         let mut regions = Vec::new();
-        for selection in member_selections(group, profile_curves) {
-            let selection = selection?;
+        for selection in member_selections(group, profile_curves)? {
             let named = selection.owner_text.parse::<u32>().ok()?;
             if owner.is_some_and(|owner| owner != named) {
                 return None;
@@ -533,10 +540,14 @@ fn chains(
         .filter(|curve| held.holds(curve.primary_id) && !taken.contains(&curve.primary_id))
         .collect::<Vec<_>>();
     let mut found = Vec::<Vec<Entry>>::new();
-    let mut steps = candidates.len().checked_mul(2)?;
+    let mut steps = candidates.len().checked_mul(2_usize)?;
     let mut open = vec![(run.before, None::<&[u64]>, Vec::<Entry>::new())];
     while let Some((previous, exits, path)) = open.pop() {
-        if !work.charge_walks(candidates.len().checked_mul(path.len() + 1)) {
+        if !work.charge_walks(
+            path.len()
+                .checked_add(1_usize)
+                .and_then(|len| candidates.len().checked_mul(len)),
+        ) {
             return None;
         }
         for curve in &candidates {
@@ -547,12 +558,12 @@ fn chains(
             {
                 continue;
             }
-            for entered in [0, 1] {
+            for (entered, other) in [(0_usize, 1_usize), (1_usize, 0_usize)] {
                 if !curve.ends[entered].contains(&previous) {
                     continue;
                 }
-                steps = steps.checked_sub(1)?;
-                let exits = curve.ends[1 - entered].as_slice();
+                steps = steps.checked_sub(1_usize)?;
+                let exits = curve.ends[other].as_slice();
                 let mut path = path.clone();
                 path.push(Entry {
                     primary_id: curve.primary_id,
@@ -652,15 +663,14 @@ impl CurrentLoop {
             .try_fold(self.held.entries.len(), usize::checked_add)
     }
 
-    fn reading(&self, index: &mut usize) -> Loop {
+    fn reading(&self, index: &mut usize) -> Option<Loop> {
         let mut reading = self.held.clone();
         for chains in &self.runs {
-            reading
-                .entries
-                .extend(chains[*index % chains.len()].iter().cloned());
-            *index /= chains.len();
+            let choice = index.checked_rem(chains.len())?;
+            reading.entries.extend(chains.get(choice)?.iter().cloned());
+            *index = index.checked_div(chains.len())?;
         }
-        reading
+        Some(reading)
     }
 }
 
@@ -685,10 +695,13 @@ fn current_region(
     };
     let mut found = None;
     for mut index in 0..readings {
-        let reading = part
+        let Some(reading) = part
             .iter()
             .map(|stored| stored.reading(&mut index))
-            .collect::<Vec<_>>();
+            .collect::<Option<Vec<_>>>()
+        else {
+            return Ok(None);
+        };
         match enclosed(&reading, held, entities, resolution)? {
             Some(_) if found.is_some() => return Ok(None),
             Some(region) => found = Some(region),

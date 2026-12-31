@@ -13,6 +13,7 @@ mod surface_extension;
 mod bounding_box_bodies;
 mod cut_list;
 mod display_objects;
+mod entity_groups;
 mod table_pattern;
 
 #[test]

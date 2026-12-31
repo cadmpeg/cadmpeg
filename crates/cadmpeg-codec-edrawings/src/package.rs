@@ -178,13 +178,35 @@ impl<'a> Package<'a> {
     pub(crate) fn materials(
         &self,
         ctx: &DecodeContext<'a>,
+        losses: &mut Vec<LossNote>,
     ) -> Result<Option<View<'a>>, CodecError> {
         match self {
             Self::Zip { archive, .. } => {
                 if archive.entry(MATERIALS_MEMBER).is_none() {
                     return Ok(None);
                 }
-                archive.open(ctx, MATERIALS_MEMBER).map(Some)
+                match archive.open(ctx, MATERIALS_MEMBER) {
+                    Ok(view) => Ok(Some(view)),
+                    Err(error) if error.is_fatal() => Err(error),
+                    Err(error) => {
+                        losses.push(EdrawingsLossCode::AppearanceMaterialsUnreadable.note(
+                            format!("materials.xml could not be opened from the package and was ignored ({error})"),
+                        ));
+                        Ok(None)
+                    }
+                }
+            }
+            Self::RawModel { .. } => Ok(None),
+        }
+    }
+
+    pub(crate) fn ole(&self, ctx: &DecodeContext<'a>) -> Result<Option<View<'a>>, CodecError> {
+        match self {
+            Self::Zip { archive, .. } => {
+                if archive.entry(OLE_MEMBER).is_none() {
+                    return Ok(None);
+                }
+                archive.open(ctx, OLE_MEMBER).map(Some)
             }
             Self::RawModel { .. } => Ok(None),
         }
@@ -235,6 +257,16 @@ impl<'a> Package<'a> {
                 .map(|note| EdrawingsLossCode::ContainerDirectoryRecovered.note(note)),
             Self::RawModel { .. } => None,
         }
+    }
+
+    /// The losses of an eDrawings package: recovery, differing repeated
+    /// members, and the dialect classification loss, in that order.
+    pub(crate) fn losses(&self, classification_loss: Option<LossNote>) -> Vec<LossNote> {
+        self.recovery_loss()
+            .into_iter()
+            .chain(self.duplicate_loss())
+            .chain(classification_loss)
+            .collect()
     }
 
     /// The loss charged when repeated ZIP central entry names carry differing

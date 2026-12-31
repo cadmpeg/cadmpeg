@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact source framing and complete native Pipe binding.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::point_data::exact_point_data_construction;
 use super::shared_frames::{
     exact_fixed_scalar, extrude_operation_at, marked_record_reference, MARKED_REFERENCE_LEN,
@@ -141,12 +143,17 @@ fn read_scope(
             .ok()?
             .checked_add(2)
     });
-    let prefix_references = after_prefix
-        .into_iter()
-        .flat_map(|after_prefix| after_prefix..table)
-        .filter(|at| at.checked_add(11).is_some_and(|end| end <= table))
-        .filter_map(|at| Some((marked_record_reference(bytes, at)?, u64_from_index(at + 1))))
-        .collect::<Vec<_>>();
+    let mut prefix_references = Vec::new();
+    if let Some(after_prefix) = after_prefix {
+        for at in after_prefix..table {
+            if at.checked_add(11).is_some_and(|end| end <= table) {
+                let Some(target) = marked_record_reference(bytes, at) else {
+                    continue;
+                };
+                prefix_references.push((target, u64_from_index(at.checked_add(1)?)));
+            }
+        }
+    }
 
     let actual = members.values().copied().collect::<HashSet<_>>();
     let section = match (after_prefix, lanes, &settings[..], &paths[..]) {
@@ -337,8 +344,9 @@ pub(crate) struct PipePrefix {
 pub(crate) fn pipe_prefix(bytes: &[u8], start: usize) -> Option<PipePrefix> {
     let frame = bytes.get(start..)?;
     let hollow_at = empty_prologue_end(frame, 0)?;
-    let operation_at = hollow_at + compact::OPERATION - compact::IS_HOLLOW;
-    let opaque_at = hollow_at + compact::OPAQUE_POST_OPERATION - compact::IS_HOLLOW;
+    let operation_at = hollow_at.checked_add(const { compact::OPERATION - compact::IS_HOLLOW })?;
+    let opaque_at =
+        hollow_at.checked_add(const { compact::OPAQUE_POST_OPERATION - compact::IS_HOLLOW })?;
     let at = |offset: usize| u64::try_from(start.checked_add(offset)?).ok();
     let opaque: Option<[u8; 2]> = frame
         .get(opaque_at..opaque_at.checked_add(2)?)
@@ -390,20 +398,21 @@ fn section_frame_shape(
     if frame.len() < shape.checked_add(4)? {
         return None;
     }
-    let mut named = (0..5)
-        .map(|ordinal| {
-            local_reference_target(frame, ordinal * (MARKED_REFERENCE_LEN + growth), typed)
-        })
+    let stride = MARKED_REFERENCE_LEN.checked_add(growth)?;
+    let mut named = (0_usize..5)
+        .map(|ordinal| local_reference_target(frame, ordinal.checked_mul(stride)?, typed))
         .collect::<Option<Vec<_>>>()?;
     named.sort_unstable();
     let mut expected = owners.to_vec();
     expected.push(settings);
     expected.sort_unstable();
+    let five_growth = 5_usize.checked_mul(growth)?;
     if named != expected
-        || frame.get(section_frame::ZERO_BYTE + 5 * growth) != Some(&section_frame::ZERO_BYTE_VALUE)
+        || frame.get(section_frame::ZERO_BYTE.checked_add(five_growth)?)
+            != Some(&section_frame::ZERO_BYTE_VALUE)
         || local_reference_target(
             frame,
-            section_frame::PATH_GROUP_REFERENCE + 5 * growth,
+            section_frame::PATH_GROUP_REFERENCE.checked_add(five_growth)?,
             typed,
         ) != Some(path)
     {

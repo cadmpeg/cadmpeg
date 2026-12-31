@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve stored profile rings as the area that their own curves enclose.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::stored_rings::{member_selections, operand_loops, rings, Ring, StoredRegion};
 use super::{
     native_stream, profile_curve_selection_curves, sole_named_curve_indexed, DesignOperandRole,
@@ -241,8 +243,8 @@ pub(super) fn group_regions(
 ) -> Option<Vec<Vec<Ring>>> {
     let mut named = named.into_iter();
     let mut regions = Vec::new();
-    for selection in member_selections(group, selections) {
-        for stored in &selection?.groups {
+    for selection in member_selections(group, selections)? {
+        for stored in &selection.groups {
             let region = StoredRegion::of_selection(stored)?;
             if region.further.is_empty() {
                 regions.push(rings(&region.first, |_| named.next())?);
@@ -489,7 +491,7 @@ fn whole_curve(ring: &[SketchProfileBoundaryUse]) -> Option<Vec<SketchProfileBou
     {
         return None;
     }
-    let (low, high) = (pieces[0][0], pieces[pieces.len() - 1][1]);
+    let (low, high) = (pieces.first()?[0], pieces.last()?[1]);
     let ends = if first.descends() {
         [high, low]
     } else {

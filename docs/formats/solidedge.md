@@ -377,6 +377,59 @@ and `Q` the flags of its space-map item. The class is declaration `f` when
 The legacy class names `PartObject` and `JMPartOwner` identify feature
 storage. `Feature Navigator View` identifies the legacy navigator view.
 
+### 3.4 Dynamic attribute clusters
+
+`PSMclustertable` (§3.1) can assign additional cluster streams alongside
+`PSMcluster0`. Each uses the same cluster header, object frame, and
+`PSMspacemap/0x%08x` framing:
+
+- `Dynamic Attributes Metadata` stores schema objects:
+  - `TypeLibLocater`: after the 8-byte object frame, a `u32` UTF-16LE
+    code-unit count `n` followed by `2n` bytes ending with one NUL code unit.
+  - `AttrSetTable`: a `u16` entry count `c` followed by `c` 20-byte entries,
+    each holding a 16-byte set GUID and a `u32` `AttrSetDef` object identifier.
+  - `AttrSetDef`: a `u32` set index, `u16` `0`, `u32` version `2`, a `u32`
+    field count `F`, and `F` 5-byte descriptors whose first byte is the field
+    tag (`0x03` and `0x13` are 4-byte scalars, `0x10` is NUL-terminated ASCII,
+    `0x12` is NUL-terminated UTF-16LE).
+- `Unclustered Dynamic Attributes`, `JAsmRefAttr`, and
+  `JAsmPhysicalPropertiesAttr` store value objects whose 18-byte prefix is the
+  8-byte frame, a `u32` owner object identifier, a `u16` set index, and a
+  `u32` payload byte length `L`:
+  - `AttrSetValues` payloads begin with `F` little-endian `u16` field
+    offsets into the `L`-byte payload (where `0` marks an absent field), in
+    non-decreasing order within `[2F, L]`.
+  - `CLSID_FreeFormAttrSet` uses set index `0xFFFF`. Its payload begins with
+    a `u16` entry count and the low 16 bits of `L`, followed by entries of
+    `(u16 type, u16 length, length - 4 bytes)` ending at offset `L`.
+
+Five canonical set GUIDs occur across part, sheet-metal, and assembly files:
+
+| GUID | Fields | Meaning |
+| --- | ---: | --- |
+| `42d31160-e2a9-11ce-951b-080036892c02` | 4 | ASCII object name (field 0) and metadata |
+| `79d23e30-2bc4-4fac-b8f1-86f194e53422` | 4 | UTF-16LE object name (field 0) and metadata |
+| `0452b1ef-80c5-4b77-a419-3bbb7a47716e` | 7 | Assembly reference label (`JAsmRefAttr`, field 4 UTF-16LE) |
+| `1df20990-c109-11ce-addf-08003601ec0e` | 14 | Assembly physical properties (`JAsmPhysicalPropertiesAttr`) |
+| `c7ccb2b0-9696-11ce-9946-0800368f1702` | 13 | Part mass properties (`CLSID_JMPhyProps`) |
+
+In the 13-field part mass-properties set (`c7ccb2b0-...`), fields 0..12 store
+volume (m³), center of volume (m), surface area (m²), origin inertia tensor
+(3×3 `f64`), principal moments about center of mass (3 `f64`), principal axes
+(3×3 `f64`), accuracy, radii of gyration (3 `f64`), computed flag (`u32`, `1`
+when valid), density (kg/m³), mass (kg), center of mass (m), and accuracy.
+When `computed == 1` and `volume * density` agrees with `mass` (and any
+existing variable-table density) within `1e-6`, the decoder fills missing
+`mass` and `center_of_mass` on the sole design body's `MassProperties`.
+Missing feature, sketch (including sole-member `CLSID_JProfileSet`), and
+occurrence names are filled from the corresponding name sets without
+overwriting existing names; where a sketch is owned by a sketch feature, the
+name goes on the owning feature instead of the sketch. An assembly
+physical-properties stream is
+accounted for only when all value fields are zero and fields 6..8 equal the
+identity frame. Any cluster whose schema or objects fail strict validation
+remains unaccounted for in `container.streams-undecoded`.
+
 ## 4. Feature order
 
 ### 4.1 Feature navigator object
@@ -1238,6 +1291,14 @@ of a sketch curve. In the tags below, `vv` is the variant byte of §7.6:
   412 naming a `CLSID_JMCoordinateSystem` whose 13-`f64` world transform (at
   111 bytes before the end of the coordinate-system object) projects onto
   `(0, 0)` of the sketch frame.
+- A proxy carrying the five-byte tag `0xC8 0x06 0xvv 0xC0 0x02` at offset 16
+  (or offset 20 when bit `0x80000000` is set in the offset-8 flags word) with
+  selector `0x40`, a `CLSID_JProfileSet` identifier immediately after the
+  five-byte tag, equal `CLSID_JProfile` identifiers in duplicated
+  `0x10 0x80000000` typed slots near the end of the proxy, and a unique
+  embedded 2D point marker (with no embedded line, circle or arc marker). It
+  projects as `Operand::Model` with a point witness in the sketch plane when
+  geometrically confirmed.
 - A proxy carrying the five-byte tag `0xC8 0x04 0xvv 0x48 0x00` at offset 16
   (or offset 20 when bit `0x80000000` is set in the offset-8 flags word) with
   selector `0x20` and equal source object identifiers either at offsets 368
@@ -2004,6 +2065,35 @@ and charges `feature.body-box-assumed` (DR-5494). The native points
 millimetres. The box is read independently of the face list. An unread box
 leaves these native points absent and keeps a readable closure.
 
+### 6.8 Multibody Boolean
+
+Let `p` be the offset after the counted function name
+`JMMultibodyBooleanFunction`, including its zero byte (§4.2). Each list header
+has the three `u32` words `(0x80000010, count, 0x80000000)`.
+
+| Offset from `p` | Content |
+| ---: | --- |
+| 60 | Target list header (`count = 1`) |
+| 72 | `u32` target `CLSID_JMTopologyProxy` whole-body pick (§7.6) |
+| 92 | Tool list header (`count = 2 * n`, `n >= 1`) |
+| 104 + 40·`k` | `u32` tool `k` `CLSID_JMTopologyProxy` whole-body pick (§7.6) |
+| 124 + 40·`k` | `u32` tool `k` `Double Value Object` flag |
+
+Three `0x10 0x80000000` typed single slots follow the tool list at
+`b = p + 104 + 40 * n`, `b + 28` and `b + 56`, each naming a
+`Double Value Object`:
+
+- `b` stores the Boolean operation code: `130` for subtraction (`Cut`), `131`
+  for union (`Join`) and `132` for intersection (`Intersect`).
+- `b + 28` and `b + 56` hold unread real flags retained as native options
+  `solidedge:boolean_option_1` and `solidedge:boolean_option_2`.
+
+The per-tool flag scalar is retained as `solidedge:boolean_tool_flag` when
+uniform across all tools, or as `solidedge:boolean_tool_flag_<k>` otherwise.
+Tool disposition (`tools_after`) remains unstated. Target and tool picks keep
+their body identifiers as native picks anchored at `Input` (§12.1), because
+intermediate bodies may be consumed before the saved final state.
+
 ## 7. Holes, rounds, chamfers and thin walls
 
 ### 7.1 Dimension values
@@ -2367,7 +2457,10 @@ A proxy starts with these fields:
 | 21 | `u32` body identifier (§12.1) for entity kind `15` |
 | 30 | `u32` count of named faces, `0` for entity kind `15` |
 
-A proxy of entity kind `15` holds no geometry record. The `u32` count of
+A proxy of entity kind `15` holds no geometry record. When bit `0x80000000` is
+set in the offset-8 flags word, the `0xC8` header, entity kind, body
+identifier and face-name count shift forward by four bytes (to offsets 20, 21,
+25 and 34). The `u32` count of
 geometry records is 9 bytes before the first geometry class identifier.
 
 A proxy of entity kind `8` selects several whole bodies and holds no geometry
@@ -2453,6 +2546,16 @@ The start vector of a circle or an arc is perpendicular to the axis, and its
 length is the radius. The point of the arc at angle `t` is the center plus the
 start vector turned by `t` radians about the axis in the right-handed sense.
 The arc starts at the start angle and ends at the end angle.
+
+For an arc record (`16`), the `f64` at record offset 73 is the ratio `r` of the
+minor radius to the major radius. When `r` equals `1`, the record is a circular
+arc with radius equal to the length of the start vector. When `0 < r < 1`, the
+record is an elliptic arc with major direction along the start vector, major
+radius equal to its length, and minor radius `r` times that length; the point at
+angle `t` is the center plus `cos(t)` times the start vector plus `sin(t) * r`
+times the cross product of the unit axis and the start vector. Records with a
+non-finite ratio, a ratio outside `(0, 1]`, or a full-circle record (`15`) with
+a ratio other than `1` do not read.
 
 Before the first geometry record, a proxy header starts right after its PSM
 object frame (`51 51`, form, object identifier, flags, an extra `u32` when
@@ -3038,9 +3141,10 @@ anchor point, and secondary curve slots. When any check fails, the group stays
 unresolved with `feature.pattern-unread`. See DR-4525.
 
 The group can store the fast-pattern seed list (§8.1) after its function name.
-When present, this list equals the earlier list in stored order. For an empty,
-malformed, or different list, the decoder assumes the earlier list and charges
-`feature.pattern-seeds-assumed`. The decoder takes
+When present, this list holds the same distinct seeds as the earlier list,
+though its stored order can differ; the earlier group-entry list matches the
+result-group order. For an empty, malformed, or different seed set, the decoder
+assumes the earlier list and charges `feature.pattern-seeds-assumed`. The decoder takes
 suppression from the pattern-2d occurrence table. When that table does not read,
 it uses the group entries when both run counts agree. A different distribution
 of the same total count keeps the layout and reports
@@ -4464,6 +4568,30 @@ active offset and no feature is rolled back, the decoder states the body in the
 native identifier only. When a record states no creator identifier, the decoder
 assumes that an offset in its feature list made the body, and charges
 `feature.construction-offset-assumed`.
+
+A construction object with the counted ASCII function name
+`SEFaceOffsetAssocFunction` stores an in-place face offset on an existing body.
+After the name (including its terminal zero byte), these slots hold object
+identifiers:
+
+| Offset after name | Field |
+| ---: | --- |
+| 40 | source feature (`CLSID_JMPart` or `CLSID_JMConstruction`) |
+| 68 | face topology proxy (`CLSID_JMTopologyProxy`) |
+| 124 | mode `Double Value Object` (retained as `face_offset_mode`) |
+| 152 | distance dimension or scalar |
+| 208 | option `Double Value Object` (retained as `face_offset_option_1`) |
+| 236 | option `Double Value Object` (retained as `face_offset_option_2`) |
+| 264 | option `Double Value Object` (retained as `face_offset_option_3`) |
+| 336 | side `Double Value Object` |
+
+The decoder reads `SEFaceOffsetAssocFunction` as an in-place face offset
+(`OffsetResult::Move`), assumes the same side convention as
+`JMOffsetSurfaceAssocFunc`, retains readable mode and option doubles in
+`native_options`, and charges `feature.construction-offset-assumed` (plus
+`feature.selection-unread` when the face selection is incomplete). Because it
+modifies an existing body rather than creating one, `result_body` is not
+attached from owner body records.
 
 A construction object with the counted ASCII function name
 `JMExtrudedSurfaceAssocFunc` stores an extruded surface. These slots hold

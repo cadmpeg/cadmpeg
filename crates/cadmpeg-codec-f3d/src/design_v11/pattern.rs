@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rectangular patterns in the v11 design layer (§6.5).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::construction::{AxisValue, Construction};
 use std::collections::HashMap;
 
@@ -254,11 +256,12 @@ pub(super) fn rectangular(
     let distribution = stored.distribution();
     let compute_option = distribution.map(|d| d.compute_option.value);
     let suppressed = distribution.map(|d| d.suppressed.value.as_slice());
+    let sides_stated = (0..2).all(|axis| !active[axis] || symmetric(stored, axis).is_some());
     if is_component_pattern {
         let mut native_options = NativeOptions::new();
         if let Some(option) = compute_option {
             insert_compute_option(&mut native_options, option);
-        } else {
+        } else if !sides_stated {
             source.unstated("the sides of the runs");
         }
         check_suppressed_in_run(run, suppressed, source);
@@ -293,7 +296,7 @@ pub(super) fn rectangular(
     if let Some(option) = compute_option {
         state_compute_option(option, &mut seeds, &mut options, source);
     }
-    if distribution.is_none() {
+    if distribution.is_none() && !sides_stated {
         source.unstated("the sides of the runs");
     }
     Some(super::pattern_layouts::pattern(
@@ -350,6 +353,15 @@ fn keyed_instance(
     instance(stored, suppressed_instance_position(key)?)
 }
 
+pub(super) fn alternating(steps: i32) -> i32 {
+    if steps % 2 == 0 {
+        steps / 2
+    } else {
+        // The negative of `steps / 2 + 1`.
+        !(steps / 2)
+    }
+}
+
 fn instance(
     stored: &DesignRectangularPatternConstruction,
     position: [u32; 2],
@@ -363,10 +375,10 @@ fn instance(
             return Some(0);
         }
         let symmetric = symmetric(stored, axis)?;
-        Some(match (symmetric, position % 2) {
-            (false, _) => position,
-            (true, 0) => -(position / 2),
-            (true, _) => position / 2 + 1,
+        Some(if symmetric {
+            alternating(position).checked_neg()?
+        } else {
+            position
         })
     });
     Some(InstanceIndex(vec![index[0]?, index[1]?]))
@@ -458,7 +470,7 @@ fn run(
         Length::new(extent)?,
         extent,
         Quantity::LENGTH,
-        stored.owner_record_indices[axis + 2],
+        stored.owner_record_indices[axis.checked_add(2)?],
     );
     let count = source.counted(count, stored.owner_record_indices[axis]);
     let selection = match record {

@@ -5,9 +5,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::serde_erase::json::to_value;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{record_ids, release_records, state_record_ids};
+use cadmpeg_ir::codec::write::{release_records, ReleasedRecords};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ContainerId;
@@ -18,7 +19,7 @@ use cadmpeg_ir::CadIr;
 use serde_json::{Map, Value};
 
 use super::text::{float, floats, quoted, real, Names, Reals};
-use super::Writer;
+use super::{FastMap, Writer};
 use crate::design::record::{encode, Data, Element, Link, Property, Targets};
 use crate::design::table::{self, Form, Operand};
 use crate::design::{
@@ -38,9 +39,9 @@ const PARAMETERS: &str = "Parameters";
 #[derive(Debug, Default)]
 pub(super) struct Scene {
     /// The prim of each record, and its part of the prim.
-    prims: BTreeMap<String, Place>,
+    prims: FastMap<String, Place>,
     /// The first prim that places each shared definition, by its prototype.
-    placements: BTreeMap<String, String>,
+    placements: FastMap<String, String>,
     /// The definition that is the stage and no prim.
     stage: Option<String>,
 }
@@ -331,25 +332,9 @@ fn kept_records(
     kept.model
         .declared_measures
         .clone_from(&ir.model.declared_measures);
-    let states = state_record_ids(ir);
-    left_out.states = !states.is_empty();
-    let held = record_ids(&kept);
-    let gone_states: BTreeSet<String> = states
-        .into_iter()
-        .filter(|id| !(held.contains(id) || scene.prims.contains_key(id)))
-        .chain(
-            ir.design
-                .evaluations
-                .iter()
-                .map(|state| state.id.to_string()),
-        )
-        .collect();
-    let gone_missing: BTreeSet<String> = record_ids(ir)
-        .into_iter()
-        .filter(|id| {
-            !(held.contains(id) || scene.prims.contains_key(id) || gone_states.contains(id))
-        })
-        .collect();
+    let (has_states, gone_states, gone_missing) =
+        ReleasedRecords::partition_absent_ids(ir, &kept, |id| scene.prims.contains_key(id));
+    left_out.states = has_states;
     if !gone_states.is_empty() {
         release_records(ctx, &mut kept, gone_states)?;
     }
@@ -368,8 +353,9 @@ fn kept_records(
 /// The references of one prim.
 struct Links<'s> {
     scene: &'s Scene,
-    drivers: &'s BTreeMap<String, (f64, String)>,
+    drivers: &'s FastMap<String, (f64, String)>,
     paths: Vec<String>,
+    path_index: FastMap<&'s str, usize>,
 }
 
 /// The texts of a record that names no other record.
@@ -388,11 +374,14 @@ impl Targets for Unlinked {
 impl Targets for Links<'_> {
     fn link(&mut self, text: &str) -> Option<Link> {
         let place = self.scene.prims.get(text)?;
-        let at = match self.paths.iter().position(|path| *path == place.path) {
+        let path_key = place.path.as_str();
+        let at = match self.path_index.get(path_key).copied() {
             Some(at) => at,
             None => {
+                let at = self.paths.len();
                 self.paths.push(place.path.clone());
-                self.paths.len() - 1
+                self.path_index.insert(path_key, at);
+                at
             }
         };
         Some(Link {
@@ -409,7 +398,7 @@ impl Targets for Links<'_> {
 /// The entities of one sketch and the parameters of its dimensions.
 struct Entities<'s> {
     scene: &'s Scene,
-    drivers: &'s BTreeMap<String, (f64, String)>,
+    drivers: &'s FastMap<String, (f64, String)>,
     path: &'s str,
 }
 
@@ -467,7 +456,7 @@ fn data_lines(property: Property, out: &mut Vec<Line>) {
 
 struct Builder {
     scene: Scene,
-    drivers: BTreeMap<String, (f64, String)>,
+    drivers: FastMap<String, (f64, String)>,
     millimetres: f64,
     prims: Vec<Prim>,
     names: BTreeMap<String, Names>,
@@ -596,12 +585,12 @@ fn records(value: &mut Value, home: &str, field: &str) -> Vec<Value> {
 /// roots of the scopes.
 fn owners(ir: &CadIr) -> BTreeMap<String, String> {
     use cadmpeg_ir::design::refs::Member;
-    let containers: BTreeMap<&str, &Container> = ir
-        .design
-        .containers
-        .iter()
-        .map(|container| (container.id().as_str(), container))
-        .collect();
+    let mut containers: BTreeMap<&str, &Container> = BTreeMap::new();
+    for container in &ir.design.containers {
+        containers
+            .entry(container.id().as_str())
+            .or_insert(container);
+    }
     let mut owners = BTreeMap::new();
     for scope in &ir.design.scopes {
         let mut open: Vec<&str> = scope.roots.iter().map(ContainerId::as_str).collect();
@@ -663,12 +652,34 @@ impl Writer<'_, '_> {
             }
         };
         let mut document = cadmpeg_core::json!({});
-        let homes = (
-            cadmpeg_core::serde_erase::json::to_value(&kept.design),
-            cadmpeg_core::serde_erase::json::to_value(&kept.model),
-            cadmpeg_core::serde_erase::json::to_value(&kept.process),
-        );
-        let (Ok(design), Ok(model), Ok(process)) = homes else {
+        let workers = cadmpeg_core::parallelism::parallelism();
+        let (design, model, process) = if workers <= 1 {
+            (
+                cadmpeg_core::serde_erase::json::to_value(&kept.design).map_err(|e| e.to_string()),
+                cadmpeg_core::serde_erase::json::to_value(&kept.model).map_err(|e| e.to_string()),
+                cadmpeg_core::serde_erase::json::to_value(&kept.process).map_err(|e| e.to_string()),
+            )
+        } else {
+            let homes = Schedule::at_once(workers).map(3, |idx| match idx {
+                0 => serialize_design_parallel(&kept.design, workers),
+                1 => cadmpeg_core::serde_erase::json::to_value(&kept.model)
+                    .map_err(|e| e.to_string()),
+                _ => cadmpeg_core::serde_erase::json::to_value(&kept.process)
+                    .map_err(|e| e.to_string()),
+            });
+            let mut iter = homes.into_iter();
+            let design = iter
+                .next()
+                .unwrap_or_else(|| Err("missing design home".to_owned()));
+            let model = iter
+                .next()
+                .unwrap_or_else(|| Err("missing model home".to_owned()));
+            let process = iter
+                .next()
+                .unwrap_or_else(|| Err("missing process home".to_owned()));
+            (design, model, process)
+        };
+        let (Ok(design), Ok(model), Ok(process)) = (design, model, process) else {
             self.left_out.failed = Some("a record has no JSON form".to_owned());
             return;
         };
@@ -677,7 +688,7 @@ impl Writer<'_, '_> {
         document["process"] = process;
         let mut builder = Builder {
             scene,
-            drivers: BTreeMap::new(),
+            drivers: FastMap::default(),
             millimetres: self.millimetres_per_unit,
             prims: Vec::new(),
             names: BTreeMap::new(),
@@ -785,21 +796,122 @@ impl Writer<'_, '_> {
         let bools = super::text::BoolToken("true", "false");
         match data {
             Data::Bools(values) => self.out.values(head, values, "", &bools),
-            Data::Integers(values) => {
-                let items: Vec<String> = values.iter().map(i64::to_string).collect();
-                self.out.array(head, &items, "");
-            }
+            Data::Integers(values) => self.out.integers(head, values, ""),
             Data::Reals(values) => self.out.values(head, values, "", &Reals),
-            Data::Texts(values) => {
-                let items: Vec<String> = values.iter().map(|value| quoted(value)).collect();
-                self.out.array(head, &items, "");
-            }
+            Data::Texts(values) => self.out.texts(head, values, ""),
             Data::Vectors(2, values) => self.out.values(head, &chunks::<2>(values), "", &Reals),
             Data::Vectors(3, values) => self.out.values(head, &chunks::<3>(values), "", &Reals),
             Data::Vectors(4, values) => self.out.values(head, &chunks::<4>(values), "", &Reals),
             _ => {}
         }
     }
+}
+
+fn serialize_design_parallel(
+    design: &cadmpeg_ir::document::Design,
+    workers: usize,
+) -> Result<Value, String> {
+    let cadmpeg_ir::document::Design {
+        sketch_entities,
+        sketch_constraints,
+        features,
+        parameters,
+        sketches,
+        containers,
+        spatial_sketch_entities,
+        spatial_sketch_constraints,
+        spatial_sketches,
+        names,
+        scopes,
+        spreadsheets,
+        sheet_metal_rules,
+        programs,
+        configurations,
+        arrangements,
+        publications,
+        evaluations,
+        welds,
+        cable_routes,
+        motion_studies,
+        motion_traces,
+        contact_sets,
+        configuration_rules,
+    } = design;
+    let mut map = Map::new();
+    let results: Vec<(&'static str, Result<Value, String>)> =
+        Schedule::at_once(workers).map(10, |idx| match idx {
+            0 => (
+                "sketch_entities",
+                serialize_slice_parallel(sketch_entities, workers),
+            ),
+            1 => (
+                "sketch_constraints",
+                serialize_slice_parallel(sketch_constraints, workers),
+            ),
+            2 => ("features", serialize_slice_parallel(features, workers)),
+            3 => ("parameters", serialize_slice_parallel(parameters, workers)),
+            4 => ("sketches", serialize_slice_parallel(sketches, workers)),
+            5 => ("containers", serialize_slice_parallel(containers, workers)),
+            6 => (
+                "spatial_sketch_entities",
+                serialize_slice_parallel(spatial_sketch_entities, workers),
+            ),
+            7 => (
+                "spatial_sketch_constraints",
+                serialize_slice_parallel(spatial_sketch_constraints, workers),
+            ),
+            8 => (
+                "spatial_sketches",
+                serialize_slice_parallel(spatial_sketches, workers),
+            ),
+            _ => ("names", to_value(names).map_err(|e| e.to_string())),
+        });
+    for (key, value) in results {
+        let value = value?;
+        map.insert(key.to_owned(), value);
+    }
+    for (key, value) in [
+        ("scopes", to_value(scopes)),
+        ("spreadsheets", to_value(spreadsheets)),
+        ("sheet_metal_rules", to_value(sheet_metal_rules)),
+        ("programs", to_value(programs)),
+        ("configurations", to_value(configurations)),
+        ("arrangements", to_value(arrangements)),
+        ("publications", to_value(publications)),
+        ("evaluations", to_value(evaluations)),
+        ("welds", to_value(welds)),
+        ("cable_routes", to_value(cable_routes)),
+        ("motion_studies", to_value(motion_studies)),
+        ("motion_traces", to_value(motion_traces)),
+        ("contact_sets", to_value(contact_sets)),
+        ("configuration_rules", to_value(configuration_rules)),
+    ] {
+        map.insert(key.to_owned(), value.map_err(|e| e.to_string())?);
+    }
+    Ok(Value::Object(map))
+}
+
+fn serialize_slice_parallel<T: serde::Serialize + Sync>(
+    items: &[T],
+    workers: usize,
+) -> Result<Value, String> {
+    if workers <= 1 || items.len() < 128 {
+        return to_value(items).map_err(|e| e.to_string());
+    }
+    let chunk_len = (items.len() / (workers * 4)).clamp(32, 256);
+    let chunks: Vec<&[T]> = items.chunks(chunk_len).collect();
+    let encoded: Vec<Result<Vec<Value>, String>> =
+        Schedule::at_once(workers).map(chunks.len(), |ci| {
+            chunks[ci]
+                .iter()
+                .map(|item| to_value(item).map_err(|e| e.to_string()))
+                .collect()
+        });
+    let mut out = Vec::with_capacity(items.len());
+    for chunk in encoded {
+        out.extend(chunk?);
+    }
+    Ok(Value::Array(out))
 }
 
 fn chunks<const N: usize>(values: &[f64]) -> Vec<[f64; N]> {
@@ -1159,10 +1271,36 @@ impl Builder {
     }
 
     fn finish(mut self) -> Layer {
-        for pending in std::mem::take(&mut self.order) {
-            let prim = self.properties(pending);
-            self.prims.push(prim);
-        }
+        let order = std::mem::take(&mut self.order);
+        let workers = cadmpeg_core::parallelism::parallelism();
+        let prims = if workers <= 1 || order.len() < 16 {
+            order
+                .into_iter()
+                .map(|pending| self.properties(pending))
+                .collect()
+        } else {
+            let chunk_len = (order.len() / (workers * 4)).clamp(4, 64);
+            let mut chunks = Vec::with_capacity(order.len().div_ceil(chunk_len));
+            let mut iter = order.into_iter();
+            loop {
+                let chunk: Vec<Pending> = iter.by_ref().take(chunk_len).collect();
+                if chunk.is_empty() {
+                    break;
+                }
+                chunks.push(chunk);
+            }
+            Schedule::at_once(workers)
+                .map_owned(chunks, |chunk| {
+                    chunk
+                        .into_iter()
+                        .map(|pending| self.properties(pending))
+                        .collect::<Vec<Prim>>()
+                })
+                .into_iter()
+                .flatten()
+                .collect()
+        };
+        self.prims = prims;
         Layer { prims: self.prims }
     }
 
@@ -1405,6 +1543,7 @@ impl Builder {
             scene: &self.scene,
             drivers: &self.drivers,
             paths: Vec::new(),
+            path_index: FastMap::default(),
         };
         let mut properties = Vec::new();
         encode(record, OPERANDS, &mut links, &mut properties);
@@ -1696,4 +1835,32 @@ fn grouped(items: Vec<Value>) -> BTreeMap<String, Vec<Value>> {
         out.entry(sketch).or_default().push(item);
     }
     out
+}
+
+#[cfg(test)]
+mod design_writer_tests {
+    use super::*;
+
+    #[test]
+    fn links_deduplicates_paths_in_first_seen_order() {
+        let mut scene = Scene::default();
+        scene.hold("id:a", "/Root/A", "face", Some(0));
+        scene.hold("id:b", "/Root/B", "edge", Some(1));
+        scene.hold("id:a2", "/Root/A", "face", Some(2));
+        scene.hold("id:c", "/Root/C", "vertex", None);
+        let drivers = FastMap::default();
+        let mut links = Links {
+            scene: &scene,
+            drivers: &drivers,
+            paths: Vec::new(),
+            path_index: FastMap::default(),
+        };
+        assert_eq!(links.link("id:a").map(|l| l.prim), Some(0));
+        assert_eq!(links.link("id:b").map(|l| l.prim), Some(1));
+        assert_eq!(links.link("id:a2").map(|l| l.prim), Some(0));
+        assert_eq!(links.link("id:a").map(|l| l.prim), Some(0));
+        assert_eq!(links.link("id:c").map(|l| l.prim), Some(2));
+        assert!(links.link("id:missing").is_none());
+        assert_eq!(links.paths, vec!["/Root/A", "/Root/B", "/Root/C"]);
+    }
 }

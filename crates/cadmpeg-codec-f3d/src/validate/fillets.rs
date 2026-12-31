@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of fillet radius groups, fillet sets, and fillet operand groups.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{design_stream, push_constant_finding, Ctx};
 use crate::design;
@@ -259,12 +260,12 @@ pub(super) fn validate_fillet_sets<'a>(
 /// Whether a Mirror scope owns an operand group of this role: faces or
 /// bodies to mirror, the mirror plane, or the `0x10` selection run.
 pub(super) fn mirror_group_role_admitted(role: DesignOperandRole) -> bool {
-    matches!(
+    super::construction_operands::is_face_family_role(
+        crate::design::DesignFeatureFamily::Mirror,
         role,
-        DesignOperandRole::BODIES_A
-            | DesignOperandRole::ROLE_0X5
-            | DesignOperandRole::BODIES_B
-            | DesignOperandRole::ROLE_0X10
+    ) || matches!(
+        role,
+        DesignOperandRole::BODIES_A | DesignOperandRole::ROLE_0X10
     )
 }
 
@@ -284,9 +285,9 @@ pub(super) fn mirror_operand_recipe_admitted(
 }
 
 pub(super) fn revolve_face_group_role_admitted(role: DesignOperandRole) -> bool {
-    matches!(
+    super::construction_operands::is_face_family_role(
+        crate::design::DesignFeatureFamily::Revolve,
         role,
-        DesignOperandRole::ROLE_0X21 | DesignOperandRole::ROLE_0X5
     )
 }
 
@@ -294,7 +295,7 @@ pub(super) fn revolve_profile_face_admitted(
     role: DesignOperandRole,
     kind: records::recipes::ConstructionRecipeKind,
 ) -> bool {
-    role == DesignOperandRole::PROFILE
+    super::construction_operands::is_revolve_profile_role(role)
         && kind == records::recipes::ConstructionRecipeKind::BoundedFace
 }
 
@@ -336,8 +337,8 @@ pub(super) fn validate_fillet_operand_groups<'a>(
     for candidate in &native.design_construction_operand_groups {
         let stream = design_stream(&candidate.id);
         let key = (stream, candidate.scope_record_index);
-        let count = counts.entry(key).or_insert((0usize, 0usize));
-        count.0 += 1;
+        let count = counts.entry(key).or_insert((Some(0_usize), Some(0_usize)));
+        count.0 = count.0.and_then(|value| value.checked_add(1));
         if !candidate.members().is_empty()
             && candidate.members().iter().all(|member| {
                 edges.contains(&(
@@ -347,7 +348,7 @@ pub(super) fn validate_fillet_operand_groups<'a>(
                 ))
             })
         {
-            count.1 += 1;
+            count.1 = count.1.and_then(|value| value.checked_add(1));
             fixed.insert((key, candidate.record_index));
         }
     }
@@ -387,7 +388,7 @@ pub(super) fn validate_fillet_operand_groups<'a>(
             fillet_radius_group_records.contains(&(native_stream, group.record_index));
         let has_parameter_owner = owners.contains(&key);
         let sole_compact_group_shape = scope.is_some_and(|scope| {
-            group_count == 1
+            group_count == Some(1)
                 && group
                     .members()
                     .iter()
@@ -526,7 +527,7 @@ pub(super) fn validate_fillet_operand_groups<'a>(
                                 .count()
                                 == 1
                         })
-                    && ((fixed_edge_group_count == fixed.groups.len() && is_fixed_edge_group)
+                    && ((fixed_edge_group_count == Some(fixed.groups.len()) && is_fixed_edge_group)
                         || (fixed.groups.len() == 1
                             && (sole_compact_group_shape || in_selection_pair)))
             });

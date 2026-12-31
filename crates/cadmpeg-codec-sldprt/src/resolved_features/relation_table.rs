@@ -27,6 +27,8 @@
 //! satisfies its relation. A flag-1 row is a relation that the sketch does not
 //! apply (open item DI-45): it is never typed, and the design leaves it out.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::stored::NATIVE_TO_IR;
 use crate::word::{CLASS_TAG_BIT, LONG_TAG_WORD};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -43,11 +45,14 @@ use cadmpeg_core::nonblank_literal;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::sketch_measure::{Residual, Tolerance};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 use super::assembly::is_supplemental_config_lane;
-use super::markers::{sketch_marker_offsets, sketch_marker_prefix_at};
+use super::markers::sketch_marker_offsets;
 use super::measure;
-use super::sketch_lists::{external_pointer, point_array_record};
+use super::sketch_lists::{external_pointer, point_record};
 use super::sketch_projection::is_profile_stream_sketch;
 use super::transforms::sketch_entity_locus_points;
 use crate::carchive::reader::{
@@ -260,33 +265,50 @@ fn marker_offsets(payload: &[u8]) -> Vec<usize> {
         .collect()
 }
 
+fn slice_at(payload: &[u8], base: usize, start: usize, end: usize) -> Option<&[u8]> {
+    payload.get(base.checked_add(start)?..base.checked_add(end)?)
+}
+
+fn bump_count<K: Ord>(counts: &mut BTreeMap<K, usize>, key: K) {
+    let count = counts.entry(key).or_insert(0_usize);
+    if let Some(next) = count.checked_add(1) {
+        *count = next;
+    }
+}
+
 /// A marker record: one of the three prefixes, `ff ff ff ff ?? ?? ff ff` at
 /// `+5`, and `f32` −1 at `+13`. The two middle bytes are `ff ff` in most
 /// records and `04 00` in construction lines kept in a line array.
 fn marker_at(payload: &[u8], offset: usize) -> bool {
-    sketch_marker_prefix_at(payload, offset)
-        && payload.get(offset + 5..offset + 9) == Some(&[0xff; 4])
-        && payload.get(offset + 11..offset + 13) == Some(&[0xff; 2])
-        && payload.get(offset + 13..offset + 17) == Some(&[0x00, 0x00, 0x80, 0xbf])
+    super::markers::has_sketch_marker_head(payload, offset)
+        && slice_at(payload, offset, 5, 9) == Some(&[0xff; 4])
+        && slice_at(payload, offset, 11, 13) == Some(&[0xff; 2])
 }
 
 fn curve_body(payload: &[u8], offset: usize) -> bool {
-    payload.get(offset + 48..offset + 56) == Some(&1.0f64.to_le_bytes())
-        && payload.get(offset + 72..offset + 80) == Some(&(-1.0f64).to_le_bytes())
+    slice_at(payload, offset, 48, 56) == Some(&1.0f64.to_le_bytes())
+        && slice_at(payload, offset, 72, 80) == Some(&(-1.0f64).to_le_bytes())
 }
 
 fn record_kind(payload: &[u8], offset: usize) -> Option<ArrayKind> {
     if curve_body(payload, offset) {
-        if payload.get(offset + 86..offset + 102) == Some(&ARC_TAIL) {
+        if slice_at(payload, offset, 86, 102) == Some(&ARC_TAIL) {
             return Some(ArrayKind::Arc);
         }
-        return (View::u16_le_at(payload, offset + 80) == Some(0)).then_some(ArrayKind::Line);
+        return (offset
+            .checked_add(80)
+            .and_then(|at| View::u16_le_at(payload, at))
+            == Some(0))
+        .then_some(ArrayKind::Line);
     }
-    point_array_record(payload, offset).then_some(ArrayKind::Point)
+    point_record(payload, offset).then_some(ArrayKind::Point)
 }
 
 fn external(payload: &[u8], offset: usize) -> bool {
-    offset >= 10 && View::u16_le_at(payload, offset - 10) == Some(1)
+    offset
+        .checked_sub(10)
+        .and_then(|at| View::u16_le_at(payload, at))
+        == Some(1)
 }
 
 fn array_kind(payload: &[u8], records: &[usize]) -> Option<ArrayKind> {
@@ -316,21 +338,32 @@ pub(crate) fn handle_cells(payload: &[u8], mut offset: usize) -> (Vec<RowOperand
                 let Some(declared) = crate::declaration::declaration_at(payload, offset) else {
                     break;
                 };
-                (
-                    HandleTag::Declared(declared.name.to_owned()),
-                    declared.body(),
-                )
-            }
-            LONG_TAG_WORD => {
-                let Some(index) = View::u32_le_at(payload, offset + 2) else {
+                let Some(body) = declared.body() else {
                     break;
                 };
-                (HandleTag::Wide(index), offset + 6)
+                (HandleTag::Declared(declared.name.to_owned()), body)
             }
-            tag if tag & CLASS_TAG_BIT != 0 => (HandleTag::Class(tag), offset + 2),
+            LONG_TAG_WORD => {
+                let Some(index_at) = offset.checked_add(2) else {
+                    break;
+                };
+                let Some(index) = View::u32_le_at(payload, index_at) else {
+                    break;
+                };
+                let Some(next) = offset.checked_add(6) else {
+                    break;
+                };
+                (HandleTag::Wide(index), next)
+            }
+            tag if tag & CLASS_TAG_BIT != 0 => {
+                let Some(next) = offset.checked_add(2) else {
+                    break;
+                };
+                (HandleTag::Class(tag), next)
+            }
             _ => break,
         };
-        if payload.get(slot_at + 2..slot_at + 10)
+        if slice_at(payload, slot_at, 2, 10)
             != Some(&[0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00])
         {
             break;
@@ -339,7 +372,10 @@ pub(crate) fn handle_cells(payload: &[u8], mut offset: usize) -> (Vec<RowOperand
             break;
         };
         cells.push(RowOperand { tag, slot });
-        offset = slot_at + 10;
+        let Some(next) = slot_at.checked_add(10) else {
+            break;
+        };
+        offset = next;
     }
     (cells, offset)
 }
@@ -348,8 +384,11 @@ fn rows_between(payload: &[u8], start: usize, end: usize) -> Vec<RelationRow> {
     let mut rows = Vec::new();
     let end = end.min(payload.len());
     let mut offset = start;
-    while offset + 14 <= end {
-        let header = payload.get(offset + 4..offset + 14);
+    while let Some(header_end) = offset.checked_add(14) {
+        if header_end > end {
+            break;
+        }
+        let header = slice_at(payload, offset, 4, 14);
         let candidate = header.is_some_and(|header| {
             header[..2] == ROW_HEADER_TAIL[..2]
                 && matches!(header[2], 0 | 1)
@@ -357,9 +396,12 @@ fn rows_between(payload: &[u8], start: usize, end: usize) -> Vec<RelationRow> {
         });
         if candidate {
             let code = View::u32_le_at(payload, offset).unwrap_or(0);
-            let flag = View::u16_le_at(payload, offset + 6).unwrap_or(0);
+            let flag = offset
+                .checked_add(6)
+                .and_then(|at| View::u16_le_at(payload, at))
+                .unwrap_or(0);
             if (1..=255).contains(&code) {
-                let (operands, after) = handle_cells(payload, offset + 14);
+                let (operands, after) = handle_cells(payload, header_end);
                 rows.push(RelationRow {
                     offset,
                     code,
@@ -367,11 +409,14 @@ fn rows_between(payload: &[u8], start: usize, end: usize) -> Vec<RelationRow> {
                     operands,
                     size: None,
                 });
-                offset = after.max(offset + 14);
+                offset = after.max(header_end);
                 continue;
             }
         }
-        offset += 1;
+        let Some(next) = offset.checked_add(1) else {
+            break;
+        };
+        offset = next;
     }
     rows
 }
@@ -395,17 +440,26 @@ pub(crate) fn lane_tables(payload: &[u8]) -> Vec<SketchTable> {
             let Ok(count) = usize::try_from(count) else {
                 break;
             };
-            if count == 0 || count > MAX_ARRAY || cursor + count > markers.len() {
+            if count == 0 || count > MAX_ARRAY {
                 break;
             }
-            let records = &markers[cursor..cursor + count];
+            let Some(next_cursor) = cursor.checked_add(count) else {
+                break;
+            };
+            if next_cursor > markers.len() {
+                break;
+            }
+            let Some(last_record) = next_cursor.checked_sub(1) else {
+                break;
+            };
+            let records = &markers[cursor..next_cursor];
             match array_kind(payload, records) {
                 Some(ArrayKind::Point) => {
                     sketches.push(SketchTable {
                         points: records.to_vec(),
                         ..SketchTable::default()
                     });
-                    last_records.push(cursor + count - 1);
+                    last_records.push(last_record);
                     in_sketch = true;
                 }
                 kind => {
@@ -422,27 +476,42 @@ pub(crate) fn lane_tables(payload: &[u8]) -> Vec<SketchTable> {
                                 *array = records.to_vec();
                             }
                         }
-                        *last = cursor + count - 1;
+                        *last = last_record;
                     }
                 }
             }
             chained = true;
-            cursor += count;
+            cursor = next_cursor;
         }
-        index = if chained { cursor } else { index + 1 };
+        index = if chained {
+            cursor
+        } else {
+            let Some(next_index) = index.checked_add(1) else {
+                break;
+            };
+            next_index
+        };
     }
     for (sketch, &last) in sketches.iter_mut().zip(&last_records) {
         let start = markers[last];
-        let end = markers.get(last + 1).copied().unwrap_or(payload.len());
+        let end = last
+            .checked_add(1)
+            .and_then(|next| markers.get(next).copied())
+            .unwrap_or(payload.len());
         sketch.rows = rows_between(payload, start, end);
     }
     sketches
 }
 
 fn point_cells(payload: &[u8], record: usize) -> Vec<RowOperand> {
-    for tag_at in [64usize, 56] {
-        if payload.get(record + tag_at..record + tag_at + 2) == Some(&[0x1e, 0]) {
-            return handle_cells(payload, record + tag_at + 22).0;
+    for tag_at in [64_usize, 56] {
+        if let Some(end_tag) = tag_at.checked_add(2) {
+            if slice_at(payload, record, tag_at, end_tag) == Some(&[0x1e, 0]) {
+                if let Some(cells_at) = record.checked_add(tag_at).and_then(|at| at.checked_add(22))
+                {
+                    return handle_cells(payload, cells_at).0;
+                }
+            }
         }
     }
     Vec::new()
@@ -450,8 +519,8 @@ fn point_cells(payload: &[u8], record: usize) -> Vec<RowOperand> {
 
 fn curve_ends(payload: &[u8], record: usize) -> Option<[u16; 2]> {
     curve_body(payload, record).then_some([
-        View::u16_le_at(payload, record + 64)?,
-        View::u16_le_at(payload, record + 66)?,
+        View::u16_le_at(payload, record.checked_add(64)?)?,
+        View::u16_le_at(payload, record.checked_add(66)?)?,
     ])
 }
 
@@ -489,11 +558,7 @@ fn tag_kinds_with_declarations<'a>(
                             .get(&(kind, cell.slot))
                             .is_some_and(|pair| pair.contains(&position))
                         {
-                            *votes
-                                .entry(cell.tag.clone())
-                                .or_default()
-                                .entry(key)
-                                .or_default() += 1;
+                            bump_count(votes.entry(cell.tag.clone()).or_default(), key);
                         }
                     }
                 }
@@ -504,7 +569,12 @@ fn tag_kinds_with_declarations<'a>(
     for (tag, counts) in votes {
         let total: usize = counts.values().sum();
         if let Some((&key, &best)) = counts.iter().max_by_key(|(_, &count)| count) {
-            if best >= 2 && best * 10 >= total * 9 {
+            if best >= 2
+                && best
+                    .checked_mul(10)
+                    .zip(total.checked_mul(9))
+                    .is_some_and(|(lhs, rhs)| lhs >= rhs)
+            {
                 kinds.insert(
                     tag,
                     if key == 1 {
@@ -597,7 +667,9 @@ fn tag_kinds_with_declarations<'a>(
                 low_tag.is_none_or(|low| tag > low) && high_tag.is_none_or(|high| tag < high)
             })
             .collect::<Vec<_>>();
-        let first = low_position.map_or(0, |position| position + 1);
+        let Some(first) = low_position.map_or(Some(0), |position| position.checked_add(1)) else {
+            continue;
+        };
         let last = high_position.unwrap_or(order.len());
         let classes = order.get(first..last).unwrap_or_default();
         if !tags.is_empty() && tags.len() == classes.len() {
@@ -656,11 +728,14 @@ fn point_coordinates(payload: &[u8], record: usize) -> Option<[f64; 2]> {
     if curve_body(payload, record) {
         return None;
     }
-    for tag_at in [64usize, 56] {
-        if payload.get(record + tag_at..record + tag_at + 2) == Some(&[0x1e, 0]) {
-            let u = View::f64_le_at(payload, record + tag_at + 2)?;
-            let v = View::f64_le_at(payload, record + tag_at + 10)?;
-            return (u.is_finite() && v.is_finite()).then_some([u, v]);
+    for tag_at in [64_usize, 56] {
+        if let Some(end_tag) = tag_at.checked_add(2) {
+            if slice_at(payload, record, tag_at, end_tag) == Some(&[0x1e, 0]) {
+                let base = record.checked_add(tag_at)?;
+                let u = View::f64_le_at(payload, base.checked_add(2)?)?;
+                let v = View::f64_le_at(payload, base.checked_add(10)?)?;
+                return (u.is_finite() && v.is_finite()).then_some([u, v]);
+            }
         }
     }
     None
@@ -680,8 +755,12 @@ impl CurveIndex {
             let Some(ends) = curve_ends(payload, curve) else {
                 continue;
             };
-            let centre = (payload.get(curve + 86..curve + 102) == Some(&ARC_TAIL))
-                .then(|| View::u16_le_at(payload, curve + 84))
+            let centre = (slice_at(payload, curve, 86, 102) == Some(&ARC_TAIL))
+                .then(|| {
+                    curve
+                        .checked_add(84)
+                        .and_then(|at| View::u16_le_at(payload, at))
+                })
                 .flatten();
             let mut slots = vec![ends[0], ends[1]];
             slots.extend(centre);
@@ -776,7 +855,7 @@ impl<'a> RecordEntities<'a> {
             .chain(&sketch.arcs)
         {
             if let Some(entity) = self.by_list_record.get(record) {
-                *counts.entry(&entity.sketch).or_default() += 1;
+                bump_count(&mut counts, &entity.sketch);
             }
         }
         most_named(&counts)
@@ -813,7 +892,7 @@ const DIRECTION_TOLERANCE: f64 = 1e-7;
 
 /// The codes of rows that the design states with operands outside the sketch, and those of its own
 /// rows that [`typed_definition`] does not type.
-const ROW_CODES: [u32; 22] = [
+const ROW_CODES: [u32; 23] = [
     4,
     5,
     6,
@@ -836,6 +915,7 @@ const ROW_CODES: [u32; 22] = [
     SKETCH_OFFSET,
     EQUAL_TANGENT,
     EQUAL_CURVATURE,
+    INTERSECTION,
 ];
 /// The codes of rows whose second curve is the offset of the first.
 pub(crate) const OFFSET_EDGE: u32 = 16;
@@ -846,7 +926,7 @@ pub(crate) const EQUAL_TANGENT: u32 = 62;
 /// The code of two curves with one tangent and one curvature at the end that they share.
 pub(crate) const EQUAL_CURVATURE: u32 = 80;
 /// The code between a curve that an intersection makes and a piece of it.
-const INTERSECTION: u32 = 56;
+pub(crate) const INTERSECTION: u32 = 56;
 
 const TYPED_CODES: [u32; 16] = [
     4,
@@ -984,7 +1064,7 @@ fn typed_definition(
     code: u32,
     operands: &[Resolved<'_>],
 ) -> Option<SketchConstraintDefinitionInput> {
-    use ArrayKind::{Arc, Ellipse, Line, Point};
+    use ArrayKind::{Arc, Ellipse, Line, Point, Spline};
     use SketchConstraintDefinitionInput as Def;
     if !TYPED_CODES.contains(&code) {
         return None;
@@ -1074,11 +1154,13 @@ fn typed_definition(
             second: locus(1)?,
             axis: entity(2)?,
         }),
-        (11, [Arc, Arc, Line] | [Ellipse, Ellipse, Line]) => Some(Def::Symmetric {
-            first: SketchLocus::Entity(entity(0)?),
-            second: SketchLocus::Entity(entity(1)?),
-            axis: entity(2)?,
-        }),
+        (11, [Arc, Arc, Line] | [Ellipse, Ellipse, Line] | [Spline, Spline, Line]) => {
+            Some(Def::Symmetric {
+                first: SketchLocus::Entity(entity(0)?),
+                second: SketchLocus::Entity(entity(1)?),
+                axis: entity(2)?,
+            })
+        }
         _ => None,
     }
 }
@@ -1104,8 +1186,70 @@ fn holds(
     let (_, relation) = definition.stated();
     let entity = |id: &SketchEntityId| entities.get(id).copied();
     let reach = measure::reach(&relation, entity);
+    if let Some(mirrored) = splines_mirror(definition, entity) {
+        return mirrored;
+    }
     measure::residual(&relation, None, entity, &SolvedRow { reach }).is_some_and(Residual::holds)
 }
+
+/// Whether the line of a symmetry of two splines maps each control point of one onto that of the
+/// other, with the same knots. `None` for another relation.
+fn splines_mirror<'a>(
+    definition: &SketchConstraintDefinitionInput,
+    entity: impl Fn(&SketchEntityId) -> Option<&'a SketchEntity>,
+) -> Option<bool> {
+    let SketchConstraintDefinitionInput::Symmetric {
+        first: SketchLocus::Entity(first),
+        second: SketchLocus::Entity(second),
+        axis,
+    } = definition
+    else {
+        return None;
+    };
+    let spline = |id: &SketchEntityId| match entity(id)?.geometry.definition() {
+        SketchGeometryDefinition::Nurbs { curve } => Some(curve),
+        _ => None,
+    };
+    let (first, second) = (spline(first)?, spline(second)?);
+    let SketchGeometryDefinition::Line { start, end } = entity(axis)?.geometry.definition() else {
+        return Some(false);
+    };
+    let along = Point2::new(end.u - start.u, end.v - start.v);
+    let length = along.u.hypot(along.v);
+    let image = |point: Point2| {
+        let (u, v) = (point.u - start.u, point.v - start.v);
+        let foot = 2.0 * (u * along.u + v * along.v) / length;
+        Point2::new(
+            start.u + foot * along.u / length - u,
+            start.v + foot * along.v / length - v,
+        )
+    };
+    let (
+        PcurveNurbsPoles::Polynomial {
+            points: first_poles,
+        },
+        PcurveNurbsPoles::Polynomial {
+            points: second_poles,
+        },
+    ) = (first.pole_rows(), second.pole_rows())
+    else {
+        return Some(false);
+    };
+    let near = |(one, other): (&FinitePoint2, &FinitePoint2)| {
+        let (one, other) = (image(one.get()), other.get());
+        (one.u - other.u).hypot(one.v - other.v) <= EPS_MIRRORED_POLE_MM
+    };
+    let same = first.degree() == second.degree() && first_poles.len() == second_poles.len();
+    let poles = first_poles.iter().zip(second_poles).all(near);
+    let knots = first.knots().iter().zip(second.knots());
+    let knots = knots
+        .clone()
+        .all(|(one, other)| (one - other).abs() <= RELATIVE_TOLERANCE);
+    Some(length > 0.0 && same && poles && knots)
+}
+
+/// The largest distance between a control point and the image of the one it mirrors, in millimetres.
+const EPS_MIRRORED_POLE_MM: f64 = 1.0e-6;
 
 fn resolution(definition: &SketchConstraintDefinitionInput) -> u8 {
     match definition {
@@ -1250,11 +1394,7 @@ pub(super) fn project_relation_tables_with_cache(
                 marker.feature_ref.as_deref(),
                 entity_by_ref.get(marker.id()),
             ) {
-                *lane_sketches
-                    .entry(feature)
-                    .or_default()
-                    .entry(&entity.sketch)
-                    .or_default() += 1;
+                bump_count(lane_sketches.entry(feature).or_default(), &entity.sketch);
             }
         }
         for sketch in sketches.as_ref() {
@@ -1279,7 +1419,8 @@ pub(super) fn project_relation_tables_with_cache(
             let block_sketch = block_feature.and_then(|feature| {
                 let bound = sketches_by_feature.get(feature).copied();
                 let own = lane_sketches.get(feature);
-                let own = own.filter(|_| !bound.is_some_and(is_profile_stream_sketch));
+                let own =
+                    own.filter(|_| bound.is_none_or(|sketch| !is_profile_stream_sketch(sketch)));
                 own.and_then(most_named).or(bound)
             });
             let shared = is_supplemental_config_lane(lane)
@@ -1294,6 +1435,10 @@ pub(super) fn project_relation_tables_with_cache(
                     entity.is_some_and(|entity| &entity.sketch == *bound)
                 })
             });
+            if let (Some(bound), Some(feature)) = (block_sketch, block_feature) {
+                let feature = feature.to_owned();
+                read.sketch_features.insert(bound.clone(), feature);
+            }
             if let Some(bound) = block_sketch {
                 for (kind, array) in [
                     (ArrayKind::Point, &sketch.points),
@@ -1467,7 +1612,7 @@ pub(super) fn project_relation_tables_with_cache(
                     let bound = sketches_by_feature.get(feature).copied();
                     let lane_sketch = lane_sketches
                         .get(feature)
-                        .filter(|_| !bound.is_some_and(is_profile_stream_sketch))
+                        .filter(|_| bound.is_none_or(|sketch| !is_profile_stream_sketch(sketch)))
                         .and_then(most_named);
                     lane_sketch.or(bound)
                 });
@@ -1552,7 +1697,7 @@ fn block_feature<'a>(sketch: &SketchTable, records: &RecordEntities<'a>) -> Opti
             .marker(record)
             .and_then(|marker| marker.feature_ref.as_deref());
         if let Some(feature) = feature {
-            *counts.entry(feature).or_default() += 1;
+            bump_count(&mut counts, feature);
         }
     }
     most_named(&counts)

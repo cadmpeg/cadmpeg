@@ -8,6 +8,8 @@
 //! `Physics` scope. A joint's bodies are rigid bodies: an occurrence that a
 //! joint connects and that no rigid body names applies `PhysicsRigidBodyAPI`.
 
+mod chain;
+mod coupling;
 mod primitive;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,10 +18,10 @@ use cadmpeg_ir::design::construction::FrameAxis as DesignAxis;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ops::joint::turn_within;
 use cadmpeg_ir::design::ops::shared::{
-    Alignment, AxisLimits, Bounds, Coupling, DriveAxis, DriveMode, Joint, JointKind, JointMotion,
+    Alignment, AxisLimits, Bounds, DriveAxis, DriveMode, Joint, JointDrive, JointKind, JointMotion,
 };
-use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::ids::{
     BodyId, ColliderId, MassPropertiesId, OccurrenceId, PhysicalMaterialId, PhysicsSceneId,
     ProductDefinitionId,
@@ -28,19 +30,21 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::physics::solver::SolverTarget;
 use cadmpeg_ir::physics::{ColliderShape, MassProperties, PhysicsTarget};
 use cadmpeg_ir::products::Occurrence;
-use cadmpeg_ir::queries::joint_sides::JointSides;
+use cadmpeg_ir::queries::joint_sides::{JointSides, ROTATION_TOLERANCE};
 use cadmpeg_ir::queries::joint_trees::joint_trees;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-use super::text::{api_schemas, float, floats, quoted, unsigned_zero, Names};
+use super::text::{api_schemas, float, floats, quoted, Names};
 use super::Writer;
+use crate::schema::physics::STILL;
+use cadmpeg_ir::math::normalize_zero;
+use chain::Chain;
+use coupling::Couplings;
 
 pub(super) const PHYSICS: &str = "Physics";
 const MESH_COLLISION: &str = "PhysicsMeshCollisionAPI";
-/// The rounding of a frame that a source states with six digits.
-const ROTATION_TOLERANCE: f64 = 1e-5;
 
 fn density_scale(length: f64) -> f64 {
     length.powi(3)
@@ -78,13 +82,13 @@ impl Velocity {
         if let Some(linear) = self.linear {
             lines.push(format!(
                 "vector3f physics:velocity = {}",
-                floats(&super::turned(turn, linear))
+                floats(&super::turned(turn, linear).map(normalize_zero))
             ));
         }
         if let Some(angular) = self.angular {
             lines.push(format!(
                 "vector3f physics:angularVelocity = {}",
-                floats(&super::turned(turn, angular))
+                floats(&super::turned(turn, angular).map(normalize_zero))
             ));
         }
         lines
@@ -128,6 +132,9 @@ pub(super) struct Plan {
     /// The joints of an articulation whose first connector is on the component
     /// that the joint holds.
     child_first: BTreeSet<FeatureId>,
+    /// The joints that are written as chains.
+    chained: BTreeSet<FeatureId>,
+    couplings: Couplings,
     joint_settings: BTreeMap<String, PrimPhysics>,
     material_settings: BTreeMap<PhysicalMaterialId, PrimPhysics>,
     scene_settings: BTreeMap<PhysicsSceneId, PrimPhysics>,
@@ -144,11 +151,33 @@ struct Attached {
     /// The place of the second frame in the first, in millimetres of the
     /// document, where the document places both.
     apart: Option<Transform>,
+    /// The place of each component in the document.
+    places: [Option<Transform>; 2],
+    /// The scale of each component where it stands.
+    scales: [f64; 2],
 }
 
-/// A joint coordinate that is smaller is zero, in degrees or millimetres: a
-/// source states placements with six digits.
-const STILL: f64 = 1e-3;
+/// `frame`, in the coordinates of a component that stands at `scale`, moved by
+/// `step`, whose lengths are those of the document.
+fn stepped(frame: Transform, step: Transform, scale: f64) -> Option<Transform> {
+    let mut rows = step.affine_rows();
+    for row in &mut rows {
+        row[3] /= scale;
+    }
+    frame.compose(Transform::affine(rows)?).ok()
+}
+
+/// `frame`, in the coordinates that `place` puts in the document, moved by
+/// `aside` in the document.
+fn aside_in(frame: Transform, aside: Vector3, place: Transform) -> Option<Transform> {
+    let inward = place.try_inverse_affine().ok()?;
+    let Vector3 { x, y, z } = inward.apply_vector(aside)?.get();
+    let mut rows = frame.affine_rows();
+    for (row, value) in rows.iter_mut().zip([x, y, z]) {
+        row[3] += value;
+    }
+    Transform::affine(rows)
+}
 
 /// The rotation of `transform`, which can also scale uniformly. `None` where
 /// it shears, mirrors or scales unequally.
@@ -216,7 +245,10 @@ fn mass_lines(
             Some(text) => lines.push(format!("float3 physics:diagonalInertia = {text}")),
             None => *unwritten_properties += 1,
         }
-        lines.push(format!("quatf physics:principalAxes = {}", floats(&axes)));
+        lines.push(format!(
+            "quatf physics:principalAxes = {}",
+            floats(&axes.map(normalize_zero))
+        ));
     } else {
         unwritten.push(mass.id.clone());
     }
@@ -226,6 +258,27 @@ fn mass_lines(
 type GenericAxisBounds = (&'static str, [Option<f64>; 2]);
 
 impl Plan {
+    /// The component that `joint` moves, with its frame: where it can be either
+    /// one, the one that `other` does not move against.
+    fn moving(&self, joint: &FeatureId, other: &FeatureId) -> Option<(&OccurrenceId, &Transform)> {
+        let [first, second] = &self.attached.get(joint)?.sides;
+        let base = |side: &&(Option<OccurrenceId>, Transform)| {
+            let other = self.attached.get(other);
+            other.is_some_and(|other| other.sides.iter().any(|(on, _)| *on == side.0))
+        };
+        let sides = if self.child_first.contains(joint) {
+            [first, second]
+        } else {
+            [second, first]
+        };
+        let mut held = sides
+            .into_iter()
+            .filter(|(component, _)| component.is_some());
+        let only = held.clone().find(|side| !base(side));
+        let (component, frame) = only.or_else(|| held.next())?;
+        Some((component.as_ref()?, frame))
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.occurrences.is_empty()
             && self.bodies.is_empty()
@@ -376,34 +429,34 @@ impl Plan {
         }
         let resolved = std::cell::LazyCell::new(|| JointSides::new(ir));
         let mut attached = BTreeMap::new();
+        let mut couplings = Couplings::new(ir, length);
         for feature in &joints {
             let FeatureOperation::Joint(joint) = &feature.definition.operation else {
                 continue;
             };
-            if joint_type(joint).is_none() {
+            if joint_type(joint).is_none() && couplings.prim(&feature.id).is_none() {
                 continue;
             }
             let Some(pair) = resolved.of(feature, joint) else {
                 continue;
             };
-            let placed = pair.map(|side| {
-                let placed = resolved.placement(side.component)?;
-                let placed = placed.compose(side.frame).ok()?;
-                Some(Transform::from(placed.scaled_rigid(ROTATION_TOLERANCE)?.0))
-            });
-            let pair = pair.map(|side| (side.component.cloned(), side.frame));
+            let place = |id: &OccurrenceId| resolved.placement(Some(id));
+            if joint.meeting(place).is_none() {
+                continue;
+            }
+            let places = pair.map(|side| resolved.placement(side.component));
             let sides = Attached {
-                sides: pair.clone(),
-                apart: match placed {
-                    [Some(first), Some(second)] => {
-                        let first = first.try_inverse_affine().ok();
-                        first.and_then(|first| first.compose(second).ok())
-                    }
-                    _ => None,
-                },
+                apart: resolved.apart(&pair),
+                places,
+                scales: places.map(|placed| {
+                    let rigid = placed.and_then(|placed| placed.scaled_rigid(ROTATION_TOLERANCE));
+                    rigid.map_or(1.0, |(_, scale)| scale.get())
+                }),
+                sides: pair.map(|side| (side.component.cloned(), side.frame)),
             };
+            let components = pair.map(|side| side.component.cloned());
             attached.insert(feature.id.clone(), sides);
-            for occurrence in pair.into_iter().filter_map(|(component, _)| component) {
+            for occurrence in components.into_iter().flatten() {
                 if rigid.insert(occurrence.clone()) {
                     add(
                         &PhysicsTarget::Occurrence { occurrence },
@@ -442,6 +495,34 @@ impl Plan {
                     .iter()
                     .filter(|held| held.child_side == 0)
                     .map(|held| held.feature.id.clone()),
+            );
+        }
+        let with_settings: BTreeSet<_> = model
+            .solver_settings
+            .iter()
+            .filter_map(|settings| match &settings.target.entity {
+                SolverTarget::Joint { joint } => Some(joint),
+                _ => None,
+            })
+            .collect();
+        let chained = chain::chained(ir, &trees, |joint| {
+            let placed = attached
+                .get(joint)
+                .is_some_and(|sides| sides.apart.is_some());
+            placed && !with_settings.contains(joint)
+        });
+        let mut filtered: BTreeMap<OccurrenceId, BTreeSet<OccurrenceId>> = BTreeMap::new();
+        for joint in &chained {
+            if let [(Some(first), _), (Some(second), _)] = &attached[joint].sides {
+                let others = filtered.entry(second.clone()).or_default();
+                others.insert(first.clone());
+            }
+        }
+        for (occurrence, others) in filtered {
+            add(
+                &PhysicsTarget::Occurrence { occurrence },
+                crate::schema::physics::FILTERED_PAIRS_API,
+                vec![chain::filter_line(&others)],
             );
         }
         let mut unwritten_inertias = Vec::new();
@@ -625,7 +706,31 @@ impl Plan {
         let mut material_settings: BTreeMap<PhysicalMaterialId, PrimPhysics> = BTreeMap::new();
         let mut scene_settings: BTreeMap<PhysicsSceneId, PrimPhysics> = BTreeMap::new();
         let mut unwritten_settings = 0;
-        for settings in &model.solver_settings {
+        let tree_of: BTreeMap<_, _> = trees
+            .iter()
+            .enumerate()
+            .flat_map(|(index, tree)| {
+                tree.joints
+                    .iter()
+                    .map(move |held| (&held.feature.id, index))
+            })
+            .collect();
+        if !attached.is_empty() {
+            couplings.put_beside(ir, &resolved, |joint| child_first.contains(joint));
+            couplings.follow(
+                ir,
+                length,
+                &resolved,
+                |joint| attached.contains_key(joint),
+                |first, second| {
+                    model.articulations.is_empty()
+                        || tree_of
+                            .get(first)
+                            .is_some_and(|tree| tree_of.get(second) == Some(tree))
+                },
+            );
+        }
+        for settings in model.solver_settings.iter().chain(&couplings.mimics) {
             if super::physx::settings_holder(settings).is_none() {
                 unwritten_settings += settings.values.len().max(1);
                 continue;
@@ -712,6 +817,8 @@ impl Plan {
             rigid,
             outside,
             child_first,
+            chained,
+            couplings,
             joint_settings,
             material_settings,
             scene_settings,
@@ -888,27 +995,6 @@ fn joint_type(joint: &Joint) -> Option<&'static str> {
             _ => return None,
         },
         JointKind::Distance { .. } => "PhysicsDistanceJoint",
-        JointKind::Coupling {
-            coupling,
-            joints: Some(selection),
-        } => {
-            let Picks::Named(members) = &selection.picks else {
-                return None;
-            };
-            if members.as_slice().len() != 2
-                || !members
-                    .as_slice()
-                    .iter()
-                    .all(|pick| matches!(pick.target, PickTarget::Feature(_)))
-            {
-                return None;
-            }
-            match coupling {
-                Coupling::Gear { .. } => "PhysxPhysicsGearJoint",
-                Coupling::RackPinion { .. } => "PhysxPhysicsRackAndPinionJoint",
-                _ => return None,
-            }
-        }
         _ => return None,
     })
 }
@@ -937,13 +1023,11 @@ fn generic_limits(joint: &Joint, scale: f64) -> Option<Vec<GenericAxisBounds>> {
                     Some(literals(limits.as_ref()?, |length| length.get() / scale))
                 }
             });
-        let Some(bound) = bound else {
-            continue;
-        };
-        if free.is_none() && bound == [Some(0.0); 2] {
+        if free.is_none() && bound == Some([Some(0.0); 2]) {
             result.push((name, LOCKED));
-        } else if bound.iter().any(Option::is_some) {
-            result.push((name, bound));
+        } else if free.is_some() || bound.iter().flatten().any(Option::is_some) {
+            // Newton locks a degree of freedom with no limit schema.
+            result.push((name, bound.unwrap_or_default()));
         }
     }
     Some(result)
@@ -1001,16 +1085,6 @@ fn positions(
         .collect()
 }
 
-/// `angle`, in degrees, or the same turn in `limits` where one is there.
-fn turned_within(angle: f64, limits: [Option<f64>; 2]) -> f64 {
-    let low = limits[0].unwrap_or(f64::NEG_INFINITY);
-    let high = limits[1].unwrap_or(f64::INFINITY);
-    [angle, angle + 360.0, angle - 360.0]
-        .into_iter()
-        .find(|turned| (low..=high).contains(turned))
-        .unwrap_or(angle)
-}
-
 fn literals<Q>(bounds: &Bounds<Q>, value: impl Fn(&Q) -> f64) -> [Option<f64>; 2] {
     [&bounds.min, &bounds.max].map(|bound| match bound {
         Some(Dimension::Literal(bound)) => Some(value(bound)),
@@ -1019,14 +1093,14 @@ fn literals<Q>(bounds: &Bounds<Q>, value: impl Fn(&Q) -> f64) -> [Option<f64>; 2
 }
 
 fn finite_float(value: f64) -> Option<String> {
-    value.is_finite().then(|| float(unsigned_zero(value)))
+    value.is_finite().then(|| float(normalize_zero(value)))
 }
 
 fn finite_floats<const N: usize>(values: [f64; N]) -> Option<String> {
     values
         .iter()
         .all(|value| value.is_finite())
-        .then(|| floats(&values.map(unsigned_zero)))
+        .then(|| floats(&values.map(normalize_zero)))
 }
 
 impl Writer<'_, '_> {
@@ -1034,6 +1108,61 @@ impl Writer<'_, '_> {
         match finite_float(value) {
             Some(text) => self.out.line(&format!("{line_prefix}{text}")),
             None => self.unwritten.joint_properties += 1,
+        }
+    }
+
+    /// Writes `drive` of a prim whose zero is at the coordinate `zero`.
+    fn drive_lines(&mut self, instance: &str, drive: &JointDrive, zero: f64) {
+        let factors =
+            crate::joint::DriveFactors::for_axis(drive.axis, self.millimetres_per_unit, 1.0);
+        let name = |field: &str| format!("drive:{instance}:physics:{field}");
+        if drive.mode == DriveMode::Acceleration {
+            self.out.line(&format!(
+                "uniform token {} = \"acceleration\"",
+                name("type")
+            ));
+        }
+        for (field, value, factor) in [
+            (
+                "targetPosition",
+                drive
+                    .target_position
+                    .map(cadmpeg_ir::scalar::FiniteReal::get)
+                    // A spring without a target pulls to zero.
+                    .or((zero != 0.0 && drive.stiffness.is_some()).then_some(0.0))
+                    .map(|position| position - zero),
+                factors.position,
+            ),
+            (
+                "targetVelocity",
+                drive
+                    .target_velocity
+                    .map(cadmpeg_ir::scalar::FiniteReal::get),
+                factors.position,
+            ),
+            (
+                "stiffness",
+                drive
+                    .stiffness
+                    .map(cadmpeg_ir::scalar::NonNegativeReal::get),
+                factors.response,
+            ),
+            (
+                "damping",
+                drive.damping.map(cadmpeg_ir::scalar::NonNegativeReal::get),
+                factors.response,
+            ),
+            (
+                "maxForce",
+                drive
+                    .max_force
+                    .map(cadmpeg_ir::scalar::NonNegativeReal::get),
+                factors.limit,
+            ),
+        ] {
+            if let Some(value) = value {
+                self.emit_joint_float(&format!("float {} = ", name(field)), value / factor);
+            }
         }
     }
 
@@ -1051,7 +1180,7 @@ impl Writer<'_, '_> {
         };
         self.out.line(&format!(
             "quatf physics:localRot{side} = {}",
-            floats(&rotation.map(unsigned_zero))
+            floats(&rotation.map(normalize_zero))
         ));
     }
 
@@ -1059,8 +1188,9 @@ impl Writer<'_, '_> {
         let FeatureOperation::Joint(joint) = &feature.definition.operation else {
             return false;
         };
-        let Some(joint_type) = joint_type(joint) else {
-            return false;
+        let coupling = self.physics.couplings.prim(&feature.id).cloned();
+        let Some(joint_type) = joint_type(joint).or(coupling.as_ref().map(|prim| prim.kind)) else {
+            return self.physics.couplings.holds(&feature.id);
         };
         let generic = joint_type == "PhysicsJoint"
             && !matches!(
@@ -1081,9 +1211,7 @@ impl Writer<'_, '_> {
             } if !generic => *axis,
             _ => DesignAxis::Z,
         };
-        let Some(meeting) =
-            crate::joint::Meeting::of(joint, |id| self.occurrences.get(id)?.transform)
-        else {
+        let Some(meeting) = joint.meeting(|id| self.occurrences.get(id)?.transform) else {
             return false;
         };
         let turn = crate::joint::alignment(axis);
@@ -1099,10 +1227,25 @@ impl Writer<'_, '_> {
             first.compose(apart).ok()?.compose(second).ok()
         });
         let mut sides = Vec::new();
-        for ((component, frame), step) in attached.sides.iter().zip([first, second]) {
-            let Ok(mut frame) = frame.compose(step) else {
+        let mut scales = attached.scales;
+        let mut places = attached.places;
+        let aside = self.physics.couplings.aside(&feature.id);
+        for ((((component, frame), step), scale), place) in attached
+            .sides
+            .iter()
+            .zip([first, second])
+            .zip(scales)
+            .zip(places)
+        {
+            let Some(mut frame) = stepped(*frame, step, scale) else {
                 return false;
             };
+            if let Some(aside) = aside {
+                let Some(moved) = place.and_then(|place| aside_in(frame, aside, place)) else {
+                    return false;
+                };
+                frame = moved;
+            }
             let body = match component {
                 Some(id) => match self.paths.get(id) {
                     Some(path) => Some(path.clone()),
@@ -1150,8 +1293,52 @@ impl Writer<'_, '_> {
                 half_turn.compose(back).ok()?.compose(half_turn).ok()
             });
         }
-        if child_first || (joint_type == "PhysicsFixedJoint" && sides[1].0.is_none()) {
+        let on = |side: usize, member: &FeatureId| {
+            let component = &attached.sides[side].0;
+            let member = self.physics.attached.get(member);
+            member.is_some_and(|member| member.sides.iter().any(|(on, _)| on == component))
+        };
+        let coupled_last = coupling
+            .as_ref()
+            .is_some_and(|prim| !on(0, &prim.members[0]) && on(1, &prim.members[0]));
+        if child_first
+            || coupled_last
+            || (joint_type == "PhysicsFixedJoint" && sides[1].0.is_none())
+        {
             sides.swap(0, 1);
+            scales.swap(0, 1);
+            places.swap(0, 1);
+        }
+        // PhysX couples nothing where a body is not on the joint of its side.
+        for (side, prim) in coupling.iter().flat_map(|prim| [(0, prim), (1, prim)]) {
+            let [own, other] = [&prim.members[side], &prim.members[1 - side]];
+            if on(if coupled_last { 1 - side } else { side }, own) {
+                continue;
+            }
+            let Some((component, frame)) = self.physics.moving(own, other) else {
+                return false;
+            };
+            let Some(path) = self.paths.get(component) else {
+                return false;
+            };
+            sides[side] = (Some(path.clone()), *frame);
+            apart = None;
+        }
+        // The coordinate that is the zero of the prim, and its value in the
+        // units of the limits.
+        let zero = self.physics.couplings.zero(&feature.id);
+        let turns = joint_type == "PhysicsRevoluteJoint";
+        let shown_zero = if turns {
+            zero.to_degrees()
+        } else {
+            zero / self.millimetres_per_unit
+        };
+        if zero != 0.0 {
+            let step = coupling::moved(zero, turns);
+            let Some(frame) = step.and_then(|step| stepped(sides[0].1, step, scales[0])) else {
+                return false;
+            };
+            sides[0].1 = frame;
         }
         let name = names.unique(feature.name.as_deref().unwrap_or("Joint"));
         let sense_unwritten = match &joint.alignment {
@@ -1162,7 +1349,7 @@ impl Writer<'_, '_> {
             Some(Alignment::Nearest | Alignment::Native(_)) => true,
         };
         self.unwritten.joint_properties +=
-            usize::from(sense_unwritten) + meeting.unwritten + joint.source_settings.len();
+            usize::from(sense_unwritten) + meeting.free_offsets + joint.source_settings.len();
         let mut applied = Vec::new();
         let mut drives = Vec::new();
         let mut angular = [None, None];
@@ -1303,12 +1490,8 @@ impl Writer<'_, '_> {
         } else {
             &[]
         };
-        let free_limits: Vec<(&str, [Option<f64>; 2])> = if !generic && joint_type == "PhysicsJoint"
-        {
-            [("rotZ", angular), ("transZ", linear)]
-                .into_iter()
-                .filter(|(_, bounds)| bounds.iter().any(Option::is_some))
-                .collect()
+        let free_limits: Vec<GenericAxisBounds> = if !generic && joint_type == "PhysicsJoint" {
+            vec![("rotZ", angular), ("transZ", linear)]
         } else {
             Vec::new()
         };
@@ -1326,7 +1509,7 @@ impl Writer<'_, '_> {
             .get(feature.id.as_str())
             .cloned()
             .unwrap_or_default();
-        let positions: Vec<(&str, f64)> = apart
+        let positions: Vec<(&'static str, f64)> = apart
             .map(|apart| positions(joint, joint_type, generic, &apart))
             .unwrap_or_default()
             .into_iter()
@@ -1339,8 +1522,12 @@ impl Writer<'_, '_> {
                         .map(|(_, bounds)| *bounds);
                     let bounds = bounds.chain((instance == "angular").then_some(angular));
                     let bounds = bounds.last().unwrap_or_default();
-                    (instance, turned_within(position, bounds))
+                    (instance, turn_within(position, bounds, 360.0))
                 }
+            })
+            .map(|(instance, position)| {
+                let zero = if turns { shown_zero } else { zero };
+                (instance, position - zero)
             })
             .filter(|(_, position)| position.abs() > STILL)
             .map(|(instance, position)| match instance {
@@ -1356,6 +1543,26 @@ impl Writer<'_, '_> {
                     .any(|stated| stated.contains(&schema))
             })
             .collect();
+        let first_place = places[0].filter(|_| self.physics.chained.contains(&feature.id));
+        if let Some(place) = first_place {
+            self.unwritten.joint_properties += joint.native_options.len();
+            let Ok(sides) = sides.try_into() else {
+                return false;
+            };
+            let limits = generic_limits.into_iter().flatten().chain(free_limits);
+            let chain = Chain {
+                id: &feature.id,
+                source_name: feature.name.as_deref(),
+                name,
+                joint,
+                sides,
+                place,
+                limits: limits.collect(),
+                positions,
+                drives,
+            };
+            return self.chain(&chain, names);
+        }
         applied.extend(
             positions
                 .iter()
@@ -1427,7 +1634,7 @@ impl Writer<'_, '_> {
                             crate::joint::real_option_factor(name, self.millimetres_per_unit, 1.0)
                                 .and_then(|factor| crate::joint::to_scene(v, factor))
                                 .map(|scene| {
-                                    format!("float {name} = {}", float(unsigned_zero(scene)))
+                                    format!("float {name} = {}", float(normalize_zero(scene)))
                                 })
                         })
                     }
@@ -1447,7 +1654,9 @@ impl Writer<'_, '_> {
                 u8::from(outside)
             ));
         }
-        self.coupling_lines(joint);
+        if let Some(prim) = &coupling {
+            self.coupling_lines(prim);
+        }
         let axis_limits = if joint_type == "PhysicsRevoluteJoint" {
             angular
         } else {
@@ -1483,11 +1692,11 @@ impl Writer<'_, '_> {
         };
         if matches!(joint_type, "PhysicsRevoluteJoint" | "PhysicsPrismaticJoint") {
             self.out.line("uniform token physics:axis = \"Z\"");
-            if let Some(lower) = axis_limits[0] {
-                self.emit_joint_float("float physics:lowerLimit = ", lower);
-            }
-            if let Some(upper) = axis_limits[1] {
-                self.emit_joint_float("float physics:upperLimit = ", upper);
+            for (bound, limit) in ["lower", "upper"].into_iter().zip(axis_limits) {
+                if let Some(limit) = limit {
+                    let name = format!("float physics:{bound}Limit = ");
+                    self.emit_joint_float(&name, limit - shown_zero);
+                }
             }
         }
         for (name, value) in ["physics:minDistance", "physics:maxDistance"]
@@ -1522,132 +1731,11 @@ impl Writer<'_, '_> {
                 position,
             );
         }
-        for (instance, drive) in drives {
-            let factors =
-                crate::joint::DriveFactors::for_axis(drive.axis, self.millimetres_per_unit, 1.0);
-            let name = |field: &str| format!("drive:{instance}:physics:{field}");
-            if drive.mode == DriveMode::Acceleration {
-                self.out.line(&format!(
-                    "uniform token {} = \"acceleration\"",
-                    name("type")
-                ));
-            }
-            for (field, value, factor) in [
-                (
-                    "targetPosition",
-                    drive
-                        .target_position
-                        .map(cadmpeg_ir::scalar::FiniteReal::get),
-                    factors.position,
-                ),
-                (
-                    "targetVelocity",
-                    drive
-                        .target_velocity
-                        .map(cadmpeg_ir::scalar::FiniteReal::get),
-                    factors.position,
-                ),
-                (
-                    "stiffness",
-                    drive
-                        .stiffness
-                        .map(cadmpeg_ir::scalar::NonNegativeReal::get),
-                    factors.response,
-                ),
-                (
-                    "damping",
-                    drive.damping.map(cadmpeg_ir::scalar::NonNegativeReal::get),
-                    factors.response,
-                ),
-                (
-                    "maxForce",
-                    drive
-                        .max_force
-                        .map(cadmpeg_ir::scalar::NonNegativeReal::get),
-                    factors.limit,
-                ),
-            ] {
-                if let Some(value) = value {
-                    self.emit_joint_float(&format!("float {} = ", name(field)), value / factor);
-                }
-            }
+        for (instance, drive) in &drives {
+            self.drive_lines(instance, drive, zero);
         }
         self.out.close();
         true
-    }
-
-    fn coupling_lines(&mut self, joint: &Joint) {
-        let JointKind::Coupling {
-            coupling,
-            joints: Some(selection),
-        } = &joint.kind
-        else {
-            return;
-        };
-        let Picks::Named(coupled) = &selection.picks else {
-            return;
-        };
-        let mut literal_ratio =
-            |value: &Option<Dimension<cadmpeg_ir::scalar::FiniteReal>>| match value {
-                Some(Dimension::Literal(value)) => Some(value.get()),
-                None => None,
-                Some(_) => {
-                    self.unwritten.joint_properties += 1;
-                    None
-                }
-            };
-        let (ratio, names) = match coupling {
-            Coupling::Gear { ratio, radii } => {
-                let ratio = literal_ratio(ratio);
-                let mut radius = |value: &Option<Dimension<cadmpeg_ir::scalar::Length>>| match value
-                {
-                    Some(Dimension::Literal(value)) => Some(value.get()),
-                    Some(_) => {
-                        self.unwritten.joint_properties += 1;
-                        None
-                    }
-                    None => None,
-                };
-                let first = radius(&radii[0]);
-                let second = radius(&radii[1]);
-                let ratio = ratio.map(|value| unsigned_zero(-value)).or_else(|| {
-                    let (first, second) = (first?, second?);
-                    (second != 0.0).then(|| (first / second).abs())
-                });
-                (
-                    ratio,
-                    ["physics:gearRatio", "physics:hinge0", "physics:hinge1"],
-                )
-            }
-            Coupling::RackPinion {
-                ratio,
-                pitch_radius,
-            } => {
-                let ratio = literal_ratio(ratio)
-                    .map(|value| unsigned_zero((value * self.millimetres_per_unit).to_degrees()));
-                if pitch_radius
-                    .as_ref()
-                    .is_some_and(|value| !matches!(value, Dimension::Literal(_)))
-                {
-                    self.unwritten.joint_properties += 1;
-                }
-                (
-                    ratio,
-                    ["physics:ratio", "physics:hinge", "physics:prismatic"],
-                )
-            }
-            _ => return,
-        };
-        match ratio.and_then(finite_float) {
-            Some(text) => self.out.line(&format!("float {} = {text}", names[0])),
-            None => self.unwritten.joint_properties += 1,
-        }
-        for (name, pick) in names[1..].iter().zip(coupled.as_slice()) {
-            if let PickTarget::Feature(feature) = &pick.target {
-                let key = super::physx::joint_placeholder(feature.as_str());
-                self.out.line(&format!("rel {name} = <{key}>"));
-            }
-        }
     }
 
     pub(super) fn joints(&mut self, names: &mut Names) {
@@ -1678,10 +1766,10 @@ impl Writer<'_, '_> {
                 let direction = cadmpeg_ir::math::Vector3::from(direction);
                 self.out.line(&format!(
                     "vector3f physics:gravityDirection = {}",
-                    floats(&super::turned(
-                        self.turn,
-                        [direction.x, direction.y, direction.z]
-                    ))
+                    floats(
+                        &super::turned(self.turn, [direction.x, direction.y, direction.z])
+                            .map(normalize_zero)
+                    )
                 ));
             }
             if let Some(magnitude) = scene.gravity_magnitude {
@@ -1768,6 +1856,7 @@ impl Writer<'_, '_> {
                 self.unwritten.joints += 1;
             }
         }
+        self.tendons(&mut children);
         self.out.close();
     }
 }

@@ -154,7 +154,7 @@ impl FeatureWalker<'_, '_> {
         }
     }
 
-    fn sole_fit(
+    pub(super) fn sole_fit(
         &self,
         input: &ConstructionInput,
         fits: &impl Fn(&Self, &ConstructionInput, &[&FaceId]) -> bool,
@@ -261,7 +261,7 @@ impl FeatureWalker<'_, '_> {
                     return false;
                 };
                 let (normal, face_normal) = (plane.normal.as_raw(), *face_normal.as_raw());
-                let expected = value.abs().rem_euclid(std::f64::consts::PI);
+                let expected = f64::rem_euclid(value.abs(), std::f64::consts::PI);
                 let found = normal
                     .cross(face_normal)
                     .norm()
@@ -270,6 +270,33 @@ impl FeatureWalker<'_, '_> {
                     .abs()
                     .min((std::f64::consts::PI - expected - found).abs())
                     <= self.angular_tolerance
+            }
+            (Some(Relation::Offset), [only]) => {
+                let Some(InlineSurface::Plane(expected_parent)) = input
+                    .reference
+                    .as_ref()
+                    .and_then(|reference| match reference {
+                        InputReference::Picks(selection) => match &selection.picks {
+                            Picks::Named(members) => members.as_slice().first(),
+                            _ => None,
+                        },
+                        InputReference::Built(_) => None,
+                    })
+                    .and_then(|pick| pick.witness.as_ref()?.surface.as_ref())
+                else {
+                    return false;
+                };
+                let expected = (
+                    expected_parent.origin().get(),
+                    *expected_parent.frame().axis(),
+                );
+                let sine = self.angular_tolerance.portable_sin();
+                face(only)
+                    .and_then(|face| parallel::planes(face, expected, sine))
+                    .is_some_and(|(sense, distance)| {
+                        sense == cadmpeg_ir::topology::Sense::Forward
+                            && distance.abs() <= self.linear_tolerance
+                    })
             }
             _ => false,
         }

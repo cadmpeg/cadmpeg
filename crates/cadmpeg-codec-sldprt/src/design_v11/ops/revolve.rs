@@ -572,9 +572,14 @@ struct OnAxis<'a> {
     along: bool,
 }
 
+fn sub_vec(a: Vector3, b: Vector3) -> Vector3 {
+    Vector3::new(a.x - b.x, a.y - b.y, a.z - b.z)
+}
+
 impl OnAxis<'_> {
     fn spans(&self, segment: [Vector3; 2]) -> bool {
-        let at = |point: Vector3, other: Vector3| (point - other).norm() <= LINEAR_RESOLUTION_MM;
+        let at =
+            |point: Vector3, other: Vector3| sub_vec(point, other).norm() <= LINEAR_RESOLUTION_MM;
         same_ends(self.ends, segment, at)
     }
 }
@@ -615,7 +620,7 @@ fn on_axis<'a>(
                 EntityDefinition::Defined { solved, .. } => solved.as_ref()?,
             };
             let ends = line_on_axis(&frame, curve, line)?;
-            let along = (ends[1] - ends[0]).dot(direction) > 0.0;
+            let along = sub_vec(ends[1], ends[0]).dot(direction) > 0.0;
             Some(OnAxis {
                 line: entity,
                 ends,
@@ -743,8 +748,13 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
             SurfaceGeometry::Procedural { .. } => None,
         });
     for (point, unit) in axes {
-        let point = point.get();
-        let direction = *unit.as_raw();
+        let Some((canon_origin, canon_unit)) =
+            parallel::canonical_axis_line(point.get(), unit, EPS_REVOLVE_ANGLE_RAD)
+        else {
+            continue;
+        };
+        let point = canon_origin.get();
+        let direction = *canon_unit.as_raw();
         let Some(distance) = LinearForm::toward_normal_in_plane(
             &frame,
             point,
@@ -757,7 +767,7 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
         let line = (Vector3::new(point.x, point.y, point.z), direction);
         if found.as_ref().is_some_and(|axis| {
             parallel::lines(
-                (point, unit),
+                (point, canon_unit),
                 (axis.origin.get(), axis.direction),
                 EPS_REVOLVE_ANGLE_RAD,
             )
@@ -776,8 +786,8 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
             return None;
         }
         found = Some(AxisValue {
-            origin: FinitePoint3::new(point)?,
-            direction: unit,
+            origin: canon_origin,
+            direction: canon_unit,
         });
     }
     found
@@ -805,13 +815,21 @@ fn line_on_axis(
     };
     let origin = from_origin(frame.origin);
     let (u, v) = (Vector3::from(frame.x_axis), Vector3::from(frame.y_axis));
-    let place = |p: cadmpeg_ir::scalar::FinitePoint2| origin + u.scale(p.u) + v.scale(p.v);
+    let place = |p: cadmpeg_ir::scalar::FinitePoint2| {
+        let du = u.scale(p.u);
+        let dv = v.scale(p.v);
+        Vector3::new(
+            origin.x + du.x + dv.x,
+            origin.y + du.y + dv.y,
+            origin.z + du.z + dv.z,
+        )
+    };
     let dist = |p: Vector3| {
-        let offset = p - line_origin;
-        (offset - direction.scale(offset.dot(direction))).norm()
+        let offset = sub_vec(p, line_origin);
+        sub_vec(offset, direction.scale(offset.dot(direction))).norm()
     };
     let (start, end) = (place(*start), place(*end));
-    ((end - start).norm() > LINEAR_RESOLUTION_MM
+    (sub_vec(end, start).norm() > LINEAR_RESOLUTION_MM
         && dist(start) <= LINEAR_RESOLUTION_MM
         && dist(end) <= LINEAR_RESOLUTION_MM)
         .then_some([start, end])

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Motion studies, motion traces, and contact sets.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use super::error;
@@ -88,7 +90,9 @@ fn check_track(id: &str, track: &JointTrack, last: u32, findings: &mut Vec<Findi
         true,
         findings,
     );
-    if !track.segments.is_empty() && track.segments.len() + 1 != track.keys.len() {
+    if !track.segments.is_empty()
+        && track.segments.len().checked_add(1_usize) != Some(track.keys.len())
+    {
         error(
             findings,
             id,

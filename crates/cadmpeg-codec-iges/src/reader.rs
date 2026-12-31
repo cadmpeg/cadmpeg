@@ -442,13 +442,8 @@ impl<'a> PhysicalParse<'a> {
         let entries = OnceCell::new();
         let owner = |sequence: u32| {
             entries
-                .get_or_init(|| {
-                    self.directory
-                        .iter()
-                        .map(|entry| (entry.sequence, entry))
-                        .collect::<BTreeMap<_, _>>()
-                })
-                .get(&sequence)
+                .get_or_init(|| directory::seq_index(&self.directory))
+                .get(sequence)
                 .copied()
                 .ok_or_else(|| CodecError::malformed("IGES parameter field has no Directory owner"))
         };
@@ -901,7 +896,7 @@ fn decode_with_limits(
             .iter()
             .filter_map(directory::entry_named_by)
             .collect::<BTreeSet<_>>();
-        attributed.append(&mut given_up);
+        attributed.extend(&given_up);
         attributed
     };
     let mut transfer_ledger = TransferLedger::default();
@@ -921,10 +916,16 @@ fn decode_with_limits(
             "semantic projection emitted with an attributed loss"
         } else if projection.decoded.contains(&entry.sequence) {
             "semantic projection emitted"
+        } else if projection.consumed.contains(&entry.sequence)
+            && !given_up.contains(&entry.sequence)
+        {
+            if attributed_loss {
+                "record was consumed as construction support with an attributed loss"
+            } else {
+                "record was consumed as construction support"
+            }
         } else if attributed_loss {
             "semantic projection omitted with an attributed loss"
-        } else if projection.consumed.contains(&entry.sequence) {
-            "record was consumed as construction support"
         } else {
             "no standalone neutral projection was required"
         };

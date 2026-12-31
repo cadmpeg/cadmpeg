@@ -14,7 +14,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
-use cadmpeg_core::decode::{u64_from_index, utf16le, utf16le_lossy, DecodeContext, View};
+use cadmpeg_core::decode::{u64_from_index, utf16le, utf16le_checked, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::pmi::TextStyle;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -345,6 +345,33 @@ pub(super) fn parse_unit_float(value: &str) -> Option<f64> {
         .map(|v| v.clamp(0.0, 1.0))
 }
 
+/// Returns the authored display name of a `layer*` segment from its
+/// `layername=` user option (narrow `U` or wide UTF-16LE `0x16`), falling back
+/// to the segment name when absent or blank. The boolean reports whether a
+/// narrow non-ASCII value assumed Latin-1 decoding.
+pub(super) fn layer_display_name(tree: &SegmentTree<'_>, seg_id: SegmentId) -> (String, bool) {
+    let Some(segment) = tree.segment(seg_id) else {
+        return (String::new(), false);
+    };
+    let mut from_option = None;
+    let mut option_assumed = false;
+    for record in &segment.records {
+        for_each_option(record.kind, |key, value, assumed| {
+            if from_option.is_none() && key == "layername" {
+                let trimmed = value.trim();
+                if !trimmed.is_empty() {
+                    from_option = Some(trimmed.to_owned());
+                    option_assumed = assumed && !trimmed.is_ascii();
+                }
+            }
+        });
+        if let Some(name) = from_option {
+            return (name, option_assumed);
+        }
+    }
+    (segment.name.clone(), false)
+}
+
 pub(super) fn segment_path(tree: &SegmentTree<'_>, seg_id: SegmentId) -> String {
     let mut parts = Vec::new();
     let mut cursor = Some(seg_id);
@@ -373,7 +400,10 @@ fn decode_option(kind: RecordKind<'_>) -> Option<(Cow<'_, str>, bool)> {
                 Some((Cow::Owned(latin1(bytes)), true))
             }
         }
-        RecordKind::UserOptionWide(bytes) => Some((Cow::Owned(utf16le_lossy(bytes)), false)),
+        RecordKind::UserOptionWide(bytes) => {
+            let (text, assumed) = utf16le_checked(bytes);
+            Some((Cow::Owned(text), assumed))
+        }
         _ => None,
     }
 }

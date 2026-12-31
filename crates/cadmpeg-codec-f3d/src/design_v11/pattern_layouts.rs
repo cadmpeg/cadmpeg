@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Circular, mirror and path patterns in the v11 design layer (§6.5).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::construction::{
     AxisValue, ConstructionInput, PlaneValue, PostStep, Relation, Subject,
@@ -560,12 +562,10 @@ fn travelled(stored: &DesignCircularPatternConstruction, full: bool, key: u32) -
         return None;
     }
     let steps = i32::try_from(key.checked_sub(1)?).ok()?;
-    Some(if !symmetric {
-        steps
-    } else if steps % 2 == 0 {
-        steps / 2
+    Some(if symmetric {
+        super::pattern::alternating(steps)
     } else {
-        -(steps / 2) - 1
+        steps
     })
 }
 
@@ -594,7 +594,8 @@ fn axis_input(
         Some(named) => {
             let agrees = |own: &AxisValue| line.is_some_and(|line| agree(own, line));
             let present = named.present_line();
-            let moved = !present.is_some_and(agrees) && named.line.as_ref().is_some_and(agrees);
+            let moved =
+                present.is_none_or(|own| !agrees(own)) && named.line.as_ref().is_some_and(agrees);
             let own = if moved {
                 named.line.as_ref()
             } else {
@@ -684,7 +685,7 @@ fn against_travel(stored: &DesignCircularPatternConstruction) -> bool {
 fn keyed_step(stored: &DesignCircularPatternConstruction, key: u32) -> Option<InstanceIndex> {
     let step = travelled(stored, full_turn(stored), key)?;
     Some(InstanceIndex(vec![if against_travel(stored) {
-        -step
+        step.checked_neg()?
     } else {
         step
     }]))
@@ -1002,7 +1003,7 @@ fn picked_path(path: &PathRef, read: &read::Read<'_>) -> Option<PickedPath> {
             PlanarCurve::Line { start, end } => (end.u - start.u).hypot(end.v - start.v),
             PlanarCurve::Arc {
                 radius, start, end, ..
-            } => radius.get() * (end.get() - start.get()).rem_euclid(std::f64::consts::TAU),
+            } => radius.get() * f64::rem_euclid(end.get() - start.get(), std::f64::consts::TAU),
             _ => return None,
         };
         ends.extend(curve.ends()?.map(|end| [end.u, end.v]));

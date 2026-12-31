@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The form, the faces and the tools of a split line (`moPLine_c`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::surfacefeature;
 use crate::carchive::reader::{
     Reader, Res, WalkedSplitForm, WalkedSplitLine, SPLIT_PROJECTION_CLASS, V,
@@ -56,13 +58,15 @@ pub(crate) fn split_line(r: &mut Reader<'_>) -> Res<V> {
 /// The byte of a projection in one direction, and the zero bytes after it that end the object of a
 /// split line.
 const SPLIT_LINE_TAIL: usize = 8;
+const SPLIT_LINE_TAIL_ZEROS: usize = SPLIT_LINE_TAIL - 1;
 
 /// Whether the split line that ends here projects in one direction. `None` where its tail starts
 /// before the end of its projection, which starts at `projection`, or has another form.
 fn one_way(r: &Reader<'_>, projection: usize) -> Option<bool> {
     let from = *r.ends.get(&projection)?;
     let at = r.p.checked_sub(SPLIT_LINE_TAIL).filter(|at| *at >= from)?;
-    if !r.zeros(at + 1, SPLIT_LINE_TAIL - 1) {
+    let zeros_at = at.checked_add(1)?;
+    if !r.zeros(zeros_at, SPLIT_LINE_TAIL_ZEROS) {
         return None;
     }
     match r.byte(at).ok()? {

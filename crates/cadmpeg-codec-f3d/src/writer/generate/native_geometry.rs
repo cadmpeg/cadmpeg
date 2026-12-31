@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native record writers for surfaces, curves, and pcurves.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use cadmpeg_asm::nurbs::proc_surface::NO_RECORDED_RANGE;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::Topology;
@@ -52,7 +55,10 @@ pub(super) fn native_smbh_header(target: &CadIr) -> Result<Vec<u8>, CodecError> 
     native_string(&mut bytes, "ASM 231.6.3.65535 OSX")?;
     native_string(&mut bytes, "Thu Jan  1 00:00:00 1970")?;
     native_f64(&mut bytes, 60.0);
-    native_f64(&mut bytes, target.tolerances.linear.get() / 10.0);
+    native_f64(
+        &mut bytes,
+        target.tolerances.linear.get() / DESIGN_LENGTH_TO_MILLIMETRE,
+    );
     native_f64(&mut bytes, target.tolerances.angular.get());
     Ok(bytes)
 }
@@ -2140,7 +2146,10 @@ fn native_law_expression(
             }
             native_string(bytes, operator)?;
             for operand in operands {
-                native_law_expression(bytes, model, operand, depth + 1)?;
+                let next_depth = depth.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::Malformed("native law expression depth overflows usize".into())
+                })?;
+                native_law_expression(bytes, model, operand, next_depth)?;
             }
         }
     }
@@ -3031,7 +3040,10 @@ fn native_variable_blend_value(
             native_f64(bytes, *radius / LEN_TO_MM);
             native_enum(bytes, *variable_chamfer);
             native_enum(bytes, *chamfer_type);
-            native_variable_blend_value(bytes, nested, followed_by_law, depth + 1)?;
+            let next_depth = depth.checked_add(1_usize).ok_or_else(|| {
+                CodecError::NotImplemented("variable blend-value depth overflows usize".into())
+            })?;
+            native_variable_blend_value(bytes, nested, followed_by_law, next_depth)?;
         }
         VariableBlendValuePayload::Interpolated {
             parameter,
@@ -4156,8 +4168,11 @@ fn native_cached_procedural_curve(
         }
         bytes.push(0x0b);
         for (ordinal, component) in components.iter().enumerate() {
+            let end = ordinal.checked_add(2_usize).ok_or_else(|| {
+                CodecError::Malformed("compound component parameter index overflows usize".into())
+            })?;
             let range = parameters
-                .get(ordinal..ordinal + 2)
+                .get(ordinal..end)
                 .map(|range| [range[0].get(), range[1].get()]);
             native_carrier_curve(bytes, model, &component.component, range)?;
         }
@@ -5110,7 +5125,12 @@ mod pcurve_chart_tests {
                 solved(SolvedSurfaceGeometry::Plane(
                     PlaneSurface::try_new(origin, axis, reference).unwrap(),
                 )),
-                neutral.map(|p| Point2::new(p.u / 10.0, p.v / 10.0)),
+                neutral.map(|p| {
+                    Point2::new(
+                        p.u / crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+                        p.v / crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+                    )
+                }),
             ),
             (
                 solved(SolvedSurfaceGeometry::Cylinder(
@@ -5593,7 +5613,13 @@ pub(super) fn native_ref_pcurve_companion(
 ) -> Result<(), CodecError> {
     let native_geometry = native_support_pcurve_with_offset(support, geometry, uv_offset, domain)?;
     let lifted = native_geometry
-        .lift(|point| Point3::new(point.u * 10.0, point.v * 10.0, 0.0))
+        .lift(|point| {
+            Point3::new(
+                point.u * DESIGN_LENGTH_TO_MILLIMETRE,
+                point.v * DESIGN_LENGTH_TO_MILLIMETRE,
+                0.0,
+            )
+        })
         .map_err(|error| CodecError::NotImplemented(error.to_string()))?;
     native_intcurve_base(bytes, false)?;
     native_nurbs_curve(bytes, &lifted)?;

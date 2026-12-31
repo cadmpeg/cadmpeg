@@ -815,6 +815,11 @@ pub(in super::super) fn schema_operation(
             return Ok(definition);
         }
     }
+    if let Some(operation) = schema_class.and_then(|class| {
+        super::class_steps::operation(scan, ir, source_carriers, feature_id, class.code())
+    }) {
+        return Ok(operation);
+    }
     Ok(Operation::Native {
         kind: kind.to_owned(),
     })
@@ -1016,8 +1021,10 @@ pub(in super::super) fn feature_allows_additive_linear_extrusion_with(
 }
 
 pub(in super::super) fn preceding_features_establish_body(features: &[FeatureRecord]) -> bool {
-    features.iter().any(|feature| {
-        !feature.outputs.is_empty()
+    use cadmpeg_core::body_count::{no_body_before, BodyEffect};
+
+    !no_body_before(features.iter().map(|feature| {
+        if !feature.outputs.is_empty()
             || matches!(
                 feature.operation,
                 Operation::Extrude(Extrude {
@@ -1026,9 +1033,15 @@ pub(in super::super) fn preceding_features_establish_body(features: &[FeatureRec
                 }) | Operation::Revolve(Revolve {
                     effect: Effect::NewBody,
                     ..
-                })
+                }) | Operation::Native { .. }
+                    | Operation::StoredGeometry
             )
-    })
+        {
+            BodyEffect::Unknown
+        } else {
+            BodyEffect::None
+        }
+    }))
 }
 
 pub(in super::super) fn section_sweep_boolean_operation(

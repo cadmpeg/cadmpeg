@@ -512,6 +512,26 @@ fn a_body_target_names_the_operand_and_the_faces_that_it_selects() {
     assert!(resolved.as_slice()[0].witness.is_some());
 }
 
+/// A body of several faces is one target, not a set of target faces.
+#[test]
+fn a_body_of_several_faces_is_one_target() {
+    let mut document = over_face(to(DesignExtrudeExtent::OneSidedToFace), UP, false);
+    document.records.design_face_operands.clear();
+    let mut body = group(1, 120, &[121], DesignOperandRole::ROLE_0X5);
+    body.selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Face,
+        state_id: 4,
+        member_slots: Vec::new(),
+        slots: vec![7, 8],
+        inferred: false,
+        member_evidence: Vec::new(),
+    });
+    let stated = document.groups([body]).stated();
+    let (faces, _) = target(limits(&stated).1);
+    assert_eq!(names(faces), [121]);
+    assert!(!stated.lost("the entities that a group selects"));
+}
+
 #[test]
 fn start_and_target_faces_carry_the_witness_of_their_input_face() {
     let surface = |faces: &SetSelection| {

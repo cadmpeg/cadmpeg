@@ -49,6 +49,7 @@ The reserved `_GLOBAL` object (`Major_Type = 2`, `Minor_Type = 0`, `Name = "_GLO
 | `3` | `ID_ELL` | Ellipsoid primitive. |
 | `4` | `ID_ARB8` | Arbitrary 8-vertex polyhedron. |
 | `6` | `ID_HALF` | Half-space primitive. |
+| `7` | `ID_REC` | Right elliptical cylinder primitive. |
 | `10` | `ID_SPH` | Sphere primitive. |
 | `14` | `ID_ARBN` | Arbitrary N-face convex polyhedron. |
 | `15` | `ID_PIPE` | Pipe / bent tube primitive. |
@@ -81,6 +82,31 @@ Non-empty combination bodies encode:
 2. `matrices`: `nmat` row-major 4x4 `f64` matrices (`16 * 8 = 128` bytes each) acting on column vectors `v' = M * v`, where `M[15]` is the homogeneous inverse scale factor.
 3. `leaves` (`leaf_bytes` bytes): `nleaf` NUL-terminated member names, each followed by a `wid`-sized matrix index when `nmat > 0` (all-ones sentinel denotes the identity matrix).
 4. `rpn` (`rpn_len` bytes): Reverse Polish Notation expression tokens (`1` leaf, `2` union, `3` intersect, `4` subtract, `5` xor, `6` not). When `rpn_len == 0`, all leaves are implicitly unioned.
+
+### 2.5 Analytic CSG primitive bodies
+
+All numeric fields in v5 analytic CSG primitive bodies are big-endian IEEE-754 `f64` values (millimeters) except `ID_ARBN`'s leading `u32` equation count:
+
+| Minor | Name | Size (bytes) | Body layout |
+| --- | --- | --- | --- |
+| `1` | `ID_TOR` | `64` | `V[3], H[3], r_a, r_h` (center, axis normal, major radius, minor radius; `r_a > r_h > 0`). |
+| `2` | `ID_TGC` | `144` | `V[3], H[3], A[3], B[3], C[3], D[3]` (base center, height vector, base semi-axes, top semi-axes). |
+| `3` | `ID_ELL` | `96` | `V[3], A[3], B[3], C[3]` (center, three semi-axis vectors). |
+| `4` | `ID_ARB8` | `192` | `V[3], d1[3]..d7[3]` (anchor vertex `p0 = V` and 7 offsets `pi = V + di`; repeated vertices encode ARB7/ARB6/ARB5/ARB4). |
+| `7` | `ID_REC` | `144` | Same `V, H, A, B, C, D` layout as `ID_TGC`. |
+| `10` | `ID_SPH` | `96` | Same `V, A, B, C` layout as `ID_ELL`. |
+| `14` | `ID_ARBN` | `4 + 32 * neqn` | `neqn: u32 BE` followed by `neqn` outward half-space planes `(nx, ny, nz, d)` with `n . p <= d`. |
+
+Supported right-circular/orthogonal/convex forms lower to closed, orientable, 2-manifold exact CADIR `BodyKind::Solid` B-reps (`PlaneSurface`, `CylinderSurface`, `ConeSurface`, `SphereSurface`, `TorusSurface`). General ellipsoids (`ID_ELL`) and elliptical/oblique `ID_TGC` solids lower to watertight closed `CornerShadedList` tessellations with outward unit normals. Unbounded, empty, degenerate, or unsupported primitive records emit `brlcad/csg.primitive-decode-pending`.
+
+### 2.6 `ID_PNTS` (`Minor_Type = 41`) point-cloud body
+
+| Offset | Type | Field | Meaning |
+| --- | --- | --- | --- |
+| 0 | `u32` BE | `count` | Number of points. |
+| 4 | `u32` BE | `point_type` | Attribute bitmask: `0` position only, bit `0x1` RGB color (`3 x f64` in `[0.0, 1.0]`), bit `0x2` scale (`1 x f64`), bit `0x4` normal (`3 x f64`). |
+| 8 | `f64` BE | `scale` | Default display scale. |
+| 16 | records | `points` | `count` interleaved records carrying `v[3]`, optional `rgb[3]`, optional `scale`, and optional `n[3]`, all big-endian `f64`. |
 
 ## 3. BRL-CAD v4 granule layout
 

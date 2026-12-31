@@ -5,6 +5,7 @@
 //! 100+ bytes to close: pinned markers, a rigid matrix, the counted path class,
 //! a checked pointer string and an even record-index run. This combined grammar
 //! prevents a name inside another payload from becoming a transform row.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -107,7 +108,7 @@ fn row(
     }
     SceneTransform::try_from(matrix).map_err(RowError::Grammar)?;
     for matrix_row in &mut matrix[..3] {
-        matrix_row[3] *= 10.0;
+        matrix_row[3] *= crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
     }
     let transform = SceneTransform(matrix);
     if fixed.req_take(prefix::PATH_MARKERS_VALUE.len())? != prefix::PATH_MARKERS_VALUE
@@ -197,7 +198,9 @@ fn read(
             }
             Err(RowError::Decode(error)) => return Err(error),
             Err(error) => {
-                refused += 1;
+                refused = refused
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("scene refusal count overflow"))?;
                 first.get_or_insert_with(|| format!("at byte {relative}: {error}"));
             }
         }
@@ -208,10 +211,15 @@ fn read(
             first.unwrap_or_default()
         )));
     }
-    let native_names = COUNTED_VISIBILITY_FINDER.find_iter(view.window()).count()
-        + COUNTED_OVERRIDE_VISIBILITY_FINDER
-            .find_iter(view.window())
-            .count();
+    let native_names = COUNTED_VISIBILITY_FINDER
+        .find_iter(view.window())
+        .count()
+        .checked_add(
+            COUNTED_OVERRIDE_VISIBILITY_FINDER
+                .find_iter(view.window())
+                .count(),
+        )
+        .ok_or_else(|| CodecError::malformed("scene visibility count overflow"))?;
     if native_names != 0 {
         losses.push(F3dLossCode::SceneVisibilityNative.note(format!(
             "{stream}: {native_names} saved scene visibility name(s) remain in the native source image with unresolved node framing and instance bindings (DR-252)."
@@ -310,17 +318,27 @@ pub(crate) fn bind(
     ) {
         Ok(expanded) => expanded,
         Err(error) if error.is_fatal() => return Err(error),
-        Err(_) => crate::tree::Expanded {
-            definitions: ir.model.product_definitions.clone(),
-            parents: crate::tree::parent_ids(&ir.model.product_definitions, &ir.model.occurrences),
-            occurrences: ir.model.occurrences.clone(),
-            occurrence_of: ir
-                .model
-                .occurrences
-                .iter()
-                .map(|record| (record.id.clone(), record.id.clone()))
-                .collect(),
-        },
+        Err(error) => {
+            if error.to_string().contains("cycle") {
+                losses.push(crate::loss::F3dLossCode::LocalOccurrenceOwnerCycle.note(format!(
+                    "instance tree could not be expanded for display poses ({error}); using unexpanded tree"
+                )));
+            }
+            crate::tree::Expanded {
+                definitions: ir.model.product_definitions.clone(),
+                parents: crate::tree::parent_ids(
+                    &ir.model.product_definitions,
+                    &ir.model.occurrences,
+                ),
+                occurrences: ir.model.occurrences.clone(),
+                occurrence_of: ir
+                    .model
+                    .occurrences
+                    .iter()
+                    .map(|record| (record.id.clone(), record.id.clone()))
+                    .collect(),
+            }
+        }
     };
     let occurrences = expanded
         .occurrences
@@ -441,7 +459,7 @@ fn continues_unread(
 ) -> bool {
     (1..path.len() / 2)
         .rev()
-        .find_map(|pairs| paths.get_key_value(&path[..pairs * 2]))
+        .find_map(|pairs| paths.get_key_value(&path[..pairs.checked_mul(2)?]))
         .is_some_and(|(prefix, occurrence)| occurrence.is_some() && unread_paths.contains(prefix))
 }
 

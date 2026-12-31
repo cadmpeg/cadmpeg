@@ -328,7 +328,7 @@ fn composite_join_uses_global_resolution_and_reports_degradation() {
         within_curve.geometry.solved(),
         Some(SolvedCurveGeometry::Nurbs(_))
     ));
-    assert!(within_resolution.report().losses.is_empty());
+    crate::test_support::assert_lossless(&within_resolution);
 
     let outside_resolution = decode(composite_curve_with_join_gap(0.001_001));
     let outside_curve = outside_resolution
@@ -442,13 +442,7 @@ fn decode_projects_mixed_degree_composite_pcurve() {
             .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, 2.0])
     );
-    let face = result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.id.as_str() == "iges:model:face#D11")
-        .unwrap_or_else(|| panic!("losses={:#?}", result.report().losses));
+    let face = crate::test_support::test_lookups::face_by_id(result.ir(), "iges:model:face#D11");
     assert_eq!(face.loops.stated().count(), 1);
     assert_eq!(result.ir().geometry.pcurves.len(), 1);
     let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } =
@@ -458,14 +452,8 @@ fn decode_projects_mixed_degree_composite_pcurve() {
     };
     assert_eq!(nurbs.degree(), 3);
     assert_eq!(result.ir().geometry.pcurves[0].fit_tolerance(), None);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-    let validation =
-        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    crate::test_support::assert_lossless(&result);
+    crate::test_support::assert_valid_model(result.ir());
 }
 
 #[test]

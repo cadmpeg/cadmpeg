@@ -154,7 +154,7 @@ fn unreadable_directory_metadata_preserves_independent_point_geometry() {
             "{field}"
         );
         assert_eq!(
-            decoded.ir().native.namespace_any("iges").unwrap().arenas()["entities"][0]
+            crate::test_support::iges_arena(&decoded, "entities")[0]
                 .fields()
                 .unwrap()[field],
             serde_json::Value::Null,

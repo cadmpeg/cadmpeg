@@ -10,13 +10,13 @@
 
 **Need.** Save an assembly containing a known non-symmetric rotation (for example, 90 degrees about X followed by 45 degrees about Z) and a known translation in both millimeter and inch sessions across 3DXML 4.3 and 3DEXPERIENCE `.3dxc`, then compare the twelve `<RelativeMatrix>` scalars against the resulting world coordinates of a reference vertex.
 
-### DX-02. XML `<XMLRepresentation>` tessellation vertex indexing and face groups
+### DX-02. XML `<XMLRepresentation>` tessellation edge cases and multi-channel layouts
 
-**Question.** How do `strips`, `fans`, and `triangles` index attributes on `<Face>` combine with `<VertexBuffer>` `<Positions>`, `<Normals>`, and `<TextureCoordinates>`, and how do `<PolygonalLOD>` levels select the primary high-detail mesh?
+**Question.** Beyond standard `triangles`, `strips` (alternating odd-triangle winding), `fans` (hub-anchored), `<Normals>`, `<TextureCoordinates dimension="2">`, `<Edges>/<Polyline>`, and finest-accuracy `<PolygonalLOD>` selection, do real-world 3DXML 4.x exports emit multi-dimensional texture coordinates, per-corner normal indexing, or `<PolygonalLOD>` levels whose `accuracy` semantics invert across exporter versions?
 
-**Known.** `format="TESSELLATED"` `.3DRep` files contain `<XMLRepresentation version="1.2">` with nested `<Rep xsi:type="PolygonalRepType">` elements holding optional `<PolygonalLOD accuracy="...">` elements alongside primary `<Faces>` and `<SurfaceAttributes>` elements. Index lists use comma-separated runs of space-separated non-negative integers.
+**Known.** `format="TESSELLATED"` `.3DRep` files contain `<XMLRepresentation version="1.2">` with nested `<Rep xsi:type="BagRepType">` and `<Rep xsi:type="PolygonalRepType">` elements holding optional `<PolygonalLOD accuracy="...">` elements alongside primary `<Faces>`, `<Edges>`, and `<SurfaceAttributes>` elements. Index lists use comma-separated runs of space-separated non-negative integers. The decoder lowers primary `<Faces>` (or the smallest positive `accuracy` `<PolygonalLOD>` when primary `<Faces>` are absent), vertex positions, unit shading normals, 2D UVs (`UV0`, vertex-indexed or `3 * triangle_count` per-corner indexed), wireframe polylines with `<LineAttributes>` color and width, and rep/face RGBA colors.
 
-**Need.** Save a single box and a cylinder with per-face colors and texture coordinates as XML tessellated 3DXML, and compare `<PolygonalLOD>` versus primary `<Faces>` indices, winding order, and `<VertexBuffer>` layouts.
+**Need.** Save a box and cylinder with per-face colors, multiple UV sets, and multiple `<PolygonalLOD>` levels from a reference exporter to confirm `accuracy` ordering, strip winding on closed shells, and any additional `<VertexBuffer>` attributes.
 
 ### DX-03. Binary `UVR` and `CGR` `.3DRep` framing and geometry streams
 
@@ -26,11 +26,11 @@
 
 **Need.** Save a minimal unit cube in both `UVR` and `CGR` 3DXML export modes and map the binary `.3DRep` framing headers, compression blocks, and tessellation or exact-geometry records.
 
-### DX-04. `<DefaultView>` material and appearance binding paths
+### DX-04. `<DefaultView>` `TECHREP` material payloads and `<CATRepImage>` texture binding
 
-**Question.** How do `<DefaultViewProperty>` occurrence paths bind `<CATMatReference>`, `<MaterialDomain>`, `TECHREP` `.3DRep` payloads, and `<CATRepImage>` textures to specific instances and faces?
+**Question.** What binary or XML parameter layout do `format="TECHREP"` `.3DRep` rendering domains carry, and how do `<PLMRelation>` texture links from `CATMaterialRef.3dxml` to `CATRepImage.3dxml` bind shader slots and UV transforms to specific instances and faces?
 
-**Known.** Auxiliary `CATMaterialRef.3dxml` and `CATRepImage.3dxml` documents declare `<CATMatReference>`, `<MaterialDomain format="TECHREP">`, `<PLMRelation>` texture links (`urn:3DXML:CATRepImage.3dxml#<id>`), and `<CATRepresentationImage>` image descriptors, while `<DefaultView>` attaches display properties at the assembly level.
+**Known.** The decoder parses `<DefaultView>` viewpoints (`<Viewpoint>`, `<Camera>`, `<View>`) into `CADIR` `SavedView` records, `<DefaultViewProperty>` occurrence paths (`<OccurenceId>` / `<OccurrenceId>`), `<GraphicProperties>` RGBA color overrides and `<Show>` visibility flags (`AppearancePrecedence::Outer`), and `<MaterialApplication>` links into `CATMaterialRef.3dxml` (`<CATMatReference>`, `<MaterialDomain>`, `<MaterialDomainInstance>`) and `CATRepImage.3dxml` (`<CATRepresentationImage>`). Validated PNG and JPEG archive image payloads are embedded as `CADIR` assets and bound onto `Appearance::textures` (`generic_diffuse`, `UV0`), and readable UTF-8 XML `TECHREP` material parameter files lower into `Appearance` properties. Binary/opaque `TECHREP` streams, unsupported image formats, missing archive image members, and corrupt image headers remain reported as `3dxml:material.decode-pending`.
 
 **Need.** Save a two-part assembly where one part uses a solid RGBA color override and the second part uses a textured material from `CATMaterialRef.3dxml`, then compare `<DefaultView>`, `CATMaterialRef.3dxml`, `CATRepImage.3dxml`, and the `TECHREP` `.3DRep` member.
 

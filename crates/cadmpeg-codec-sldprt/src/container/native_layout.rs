@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Admission of native cache ranges and ZIP directory ownership.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{
@@ -107,15 +109,21 @@ fn central_end(
     local_limit: usize,
 ) -> Option<(usize, Option<u64>)> {
     bytes.get(at..at.checked_add(central::LEN)?)?;
-    if bytes.get(at + central::VERSION_NEEDED..at + central::VERSION_NEEDED + MARKER.len())
-        != Some(MARKER.as_slice())
-    {
+    let version_needed = at.checked_add(central::VERSION_NEEDED)?;
+    let marker_end = version_needed.checked_add(MARKER.len())?;
+    if bytes.get(version_needed..marker_end) != Some(MARKER.as_slice()) {
         return None;
     }
-    let name_len = usize::from(View::u16_le_at(bytes, at + central::NAME_LEN)?);
-    let extra = usize::from(View::u16_le_at(bytes, at + central::EXTRA_LEN)?);
-    let comment = usize::from(View::u16_le_at(bytes, at + central::COMMENT_LEN)?);
-    let relative = index_from_u32(View::u32_le_at(bytes, at + central::LOCAL_OFFSET)?);
+    let name_len = usize::from(View::u16_le_at(bytes, at.checked_add(central::NAME_LEN)?)?);
+    let extra = usize::from(View::u16_le_at(bytes, at.checked_add(central::EXTRA_LEN)?)?);
+    let comment = usize::from(View::u16_le_at(
+        bytes,
+        at.checked_add(central::COMMENT_LEN)?,
+    )?);
+    let relative = index_from_u32(View::u32_le_at(
+        bytes,
+        at.checked_add(central::LOCAL_OFFSET)?,
+    )?);
     let local = relative.checked_add(outer_hdr::LEN)?.checked_add(4)?;
     let (member_end, member_name, member_oversized) =
         local_member(bytes, local, blocks, unreadable, oversized)?;
@@ -125,20 +133,19 @@ fn central_end(
     if !seen.insert(local)
         || extra != 0
         || comment != 0
-        || View::u16_le_at(bytes, at + central::DISK_START) != Some(0)
+        || View::u16_le_at(bytes, at.checked_add(central::DISK_START)?) != Some(0)
     {
         return None;
     }
     let name_start = at.checked_add(central::LEN)?;
     let end = name_start.checked_add(name_len)?;
     let name = nibble_swap_name(bytes.get(name_start..end)?)?;
+    let header_end = at.checked_add(central::EXTRA_LEN)?.checked_add(2)?;
+    let local_header_end = local.checked_add(block_hdr::LEN)?;
+    let local_name_end = local_header_end.checked_add(name_len)?;
     if member_name.as_deref() != Some(name.as_str())
-        || bytes.get(at + central::VERSION_NEEDED..at + central::EXTRA_LEN + 2)
-            != bytes.get(local..local.checked_add(block_hdr::LEN)?)
-        || bytes.get(name_start..end)
-            != bytes.get(
-                local + block_hdr::LEN..local.checked_add(block_hdr::LEN)?.checked_add(name_len)?,
-            )
+        || bytes.get(version_needed..header_end) != bytes.get(local..local_header_end)
+        || bytes.get(name_start..end) != bytes.get(local_header_end..local_name_end)
     {
         return None;
     }
@@ -161,32 +168,50 @@ fn tail_tiles(bytes: &[u8], end: usize, root: usize, count: u16) -> bool {
         .map_or(bytes.len(), |end| end.min(bytes.len()));
     if first < scan_end {
         for rel in memchr::memmem::find_iter(&bytes[first..scan_end], &MARKER) {
-            let marker = first + rel;
-            if marker > last_marker || View::u16_le_at(bytes, marker + named::EXTRA_LEN) != Some(0)
+            let Some(marker) = first.checked_add(rel) else {
+                continue;
+            };
+            if marker > last_marker
+                || marker
+                    .checked_add(named::EXTRA_LEN)
+                    .and_then(|pos| View::u16_le_at(bytes, pos))
+                    != Some(0)
             {
                 continue;
             }
-            let Some(length) = View::u32_le_at(bytes, marker + named::L).filter(|n| *n > 0) else {
+            let Some(length) = marker
+                .checked_add(named::L)
+                .and_then(|pos| View::u32_le_at(bytes, pos))
+                .filter(|n| *n > 0)
+            else {
                 continue;
             };
-            if length.checked_mul(2) != View::u32_le_at(bytes, marker + named::TWO_L)
-                || Some(length / 2) != View::u32_le_at(bytes, marker + named::HALF_L)
+            if marker
+                .checked_add(named::TWO_L)
+                .and_then(|pos| View::u32_le_at(bytes, pos))
+                != length.checked_mul(2)
+                || marker
+                    .checked_add(named::HALF_L)
+                    .and_then(|pos| View::u32_le_at(bytes, pos))
+                    != length.checked_div(2)
             {
                 continue;
             }
-            let Some(name_len) =
-                View::u16_le_at(bytes, marker + named::NAME_LEN).filter(|n| *n > 0)
+            let Some(name_len) = marker
+                .checked_add(named::NAME_LEN)
+                .and_then(|pos| View::u16_le_at(bytes, pos))
+                .filter(|n| *n > 0)
             else {
                 continue;
             };
-            let Some(record_end) = marker
-                .checked_add(named::LEN)
-                .and_then(|n| n.checked_add(usize::from(name_len)))
-            else {
+            let Some(record_start) = marker.checked_add(named::LEN) else {
+                continue;
+            };
+            let Some(record_end) = record_start.checked_add(usize::from(name_len)) else {
                 continue;
             };
             if bytes
-                .get(marker + named::LEN..record_end)
+                .get(record_start..record_end)
                 .and_then(nibble_swap_name)
                 .is_none()
             {
@@ -199,20 +224,20 @@ fn tail_tiles(bytes: &[u8], end: usize, root: usize, count: u16) -> bool {
         .iter()
         .filter_map(|&(marker, length, record_end)| {
             let displacement = marker.checked_sub(first).filter(|n| *n > 0)?;
-            if length % displacement != 0 {
+            if length.checked_rem(displacement) != Some(0) {
                 return None;
             }
-            let stride = length / displacement;
+            let stride = length.checked_div(displacement)?;
             (first
                 .checked_add(stride)
                 .is_some_and(|end| record_end <= end && end <= bytes.len()))
             .then_some(stride)
         })
         .collect();
-    let mut solutions = 0;
+    let mut solutions = 0_usize;
     for stride in strides {
         let mut at = first;
-        let mut named_count = 0;
+        let mut named_count = 0_usize;
         while let Some(next) = at.checked_add(stride).filter(|next| *next <= bytes.len()) {
             let matching = cells
                 .iter()
@@ -228,7 +253,9 @@ fn tail_tiles(bytes: &[u8], end: usize, root: usize, count: u16) -> bool {
             if matching != 1 {
                 break;
             }
-            named_count += 1;
+            if let Some(next_count) = named_count.checked_add(1) {
+                named_count = next_count;
+            }
             at = next;
         }
         if named_count == 0 {
@@ -251,18 +278,25 @@ fn tail_tiles(bytes: &[u8], end: usize, root: usize, count: u16) -> bool {
             return false;
         };
         for body in first_footer..=last_footer {
-            let displacement = body - ordinary;
-            let Some(five_l) = View::u32_le_at(bytes, body + footer::FIVE_L).map(index_from_u32)
+            let Some(displacement) = body.checked_sub(ordinary) else {
+                continue;
+            };
+            let Some(five_l) = body
+                .checked_add(footer::FIVE_L)
+                .and_then(|pos| View::u32_le_at(bytes, pos))
+                .map(index_from_u32)
             else {
                 continue;
             };
             let Some(divisor) = displacement.checked_mul(5) else {
                 continue;
             };
-            if five_l == 0 || five_l % divisor != 0 {
+            if five_l == 0 || five_l.checked_rem(divisor) != Some(0) {
                 continue;
             }
-            let q = five_l / divisor;
+            let Some(q) = five_l.checked_div(divisor) else {
+                continue;
+            };
             if displacement
                 .checked_add(footer::LEN)
                 .is_some_and(|n| n <= q)
@@ -273,11 +307,16 @@ fn tail_tiles(bytes: &[u8], end: usize, root: usize, count: u16) -> bool {
         }
         for q in footer_strides {
             let mut cursor = footer_start;
-            let mut roots = 0;
+            let mut roots = 0_usize;
             while cursor < bytes.len() {
                 if cursor == root {
-                    roots += 1;
-                    cursor += eocd::LEN;
+                    if let Some(next_roots) = roots.checked_add(1) {
+                        roots = next_roots;
+                    }
+                    let Some(next_cursor) = cursor.checked_add(eocd::LEN) else {
+                        break;
+                    };
+                    cursor = next_cursor;
                     continue;
                 }
                 let Some(next) = cursor.checked_add(q).filter(|next| *next <= bytes.len()) else {
@@ -293,7 +332,11 @@ fn tail_tiles(bytes: &[u8], end: usize, root: usize, count: u16) -> bool {
                     break;
                 };
                 let matching = (first_body..=last_body)
-                    .filter(|body| footer_fields(bytes, *body, count, stride, *body - cursor, q))
+                    .filter(|body| {
+                        body.checked_sub(cursor).is_some_and(|displacement| {
+                            footer_fields(bytes, *body, count, stride, displacement, q)
+                        })
+                    })
                     .count();
                 if matching != 1 {
                     break;
@@ -301,7 +344,9 @@ fn tail_tiles(bytes: &[u8], end: usize, root: usize, count: u16) -> bool {
                 cursor = next;
             }
             if cursor == bytes.len() && roots == 1 {
-                solutions += 1;
+                if let Some(next_solutions) = solutions.checked_add(1) {
+                    solutions = next_solutions;
+                }
                 if solutions > 1 {
                     return false;
                 }
@@ -319,13 +364,31 @@ fn footer_fields(
     displacement: usize,
     q: usize,
 ) -> bool {
-    View::u32_le_at(bytes, body + footer::DISK_FIELDS) == Some(0)
-        && View::u16_le_at(bytes, body + footer::ENTRIES_DISK) == Some(count)
-        && View::u16_le_at(bytes, body + footer::ENTRIES_TOTAL) == Some(count)
-        && View::u32_le_at(bytes, body + footer::NAMED_STRIDE).map(index_from_u32) == Some(stride)
-        && View::u32_le_at(bytes, body + footer::FIVE_L).map(index_from_u32)
+    body.checked_add(footer::DISK_FIELDS)
+        .and_then(|pos| View::u32_le_at(bytes, pos))
+        == Some(0)
+        && body
+            .checked_add(footer::ENTRIES_DISK)
+            .and_then(|pos| View::u16_le_at(bytes, pos))
+            == Some(count)
+        && body
+            .checked_add(footer::ENTRIES_TOTAL)
+            .and_then(|pos| View::u16_le_at(bytes, pos))
+            == Some(count)
+        && body
+            .checked_add(footer::NAMED_STRIDE)
+            .and_then(|pos| View::u32_le_at(bytes, pos))
+            .map(index_from_u32)
+            == Some(stride)
+        && body
+            .checked_add(footer::FIVE_L)
+            .and_then(|pos| View::u32_le_at(bytes, pos))
+            .map(index_from_u32)
             == displacement.checked_mul(q).and_then(|n| n.checked_mul(5))
-        && View::u16_le_at(bytes, body + footer::COMMENT_LEN) == Some(0)
+        && body
+            .checked_add(footer::COMMENT_LEN)
+            .and_then(|pos| View::u16_le_at(bytes, pos))
+            == Some(0)
 }
 
 pub(crate) fn source_envelope(
@@ -344,6 +407,10 @@ pub(super) fn envelope(
     unreadable: &[UnreadableFrame],
     oversized: &[OversizedFrame],
 ) -> Result<Option<Envelope>, CodecError> {
+    const MARKER_START: usize = outer_hdr::LEN + central::VERSION_NEEDED;
+    const MARKER_LEN: usize = central::VERSION_NEEDED + MARKER.len();
+    const CENTRAL_DISK_END: usize = eocd::CENTRAL_DISK + 2;
+    const COMMENT_LEN_END: usize = eocd::COMMENT_LEN + 2;
     if blocks.is_empty() && unreadable.is_empty() && oversized.is_empty() {
         return Ok(None);
     }
@@ -352,20 +419,26 @@ pub(super) fn envelope(
         return Ok(None);
     };
     let mut declared = false;
-    let marker_start = outer_hdr::LEN + central::VERSION_NEEDED;
     let marker_end = last_central
-        .checked_add(central::VERSION_NEEDED + MARKER.len())
+        .checked_add(MARKER_LEN)
         .map_or(bytes.len(), |end| end.min(bytes.len()));
-    if marker_start < marker_end {
-        for rel in memchr::memmem::find_iter(&bytes[marker_start..marker_end], &MARKER) {
-            let start = outer_hdr::LEN + rel;
+    if MARKER_START < marker_end {
+        for rel in memchr::memmem::find_iter(&bytes[MARKER_START..marker_end], &MARKER) {
+            let Some(start) = outer_hdr::LEN.checked_add(rel) else {
+                continue;
+            };
             if start > last_central
-                || View::u16_le_at(bytes, start + central::VERSION_MADE_BY) != Some(0)
+                || start
+                    .checked_add(central::VERSION_MADE_BY)
+                    .and_then(|pos| View::u16_le_at(bytes, pos))
+                    != Some(0)
             {
                 continue;
             }
-            let Some(relative) =
-                View::u32_le_at(bytes, start + central::LOCAL_OFFSET).map(index_from_u32)
+            let Some(relative) = start
+                .checked_add(central::LOCAL_OFFSET)
+                .and_then(|pos| View::u32_le_at(bytes, pos))
+                .map(index_from_u32)
             else {
                 continue;
             };
@@ -386,27 +459,45 @@ pub(super) fn envelope(
     let mut selected = None;
     let last_root = bytes.len().checked_sub(eocd::LEN).ok_or_else(malformed)?;
     for root in outer_hdr::LEN..=last_root {
-        let record = &bytes[root..root + eocd::LEN];
-        if record[eocd::DISK_NUMBER..eocd::CENTRAL_DISK + 2] != [0, 0, 0, 0]
-            || record[eocd::COMMENT_LEN..eocd::COMMENT_LEN + 2] != [0, 0]
+        let Some(record_end) = root.checked_add(eocd::LEN) else {
+            continue;
+        };
+        let record = &bytes[root..record_end];
+        if record[eocd::DISK_NUMBER..CENTRAL_DISK_END] != [0, 0, 0, 0]
+            || record[eocd::COMMENT_LEN..COMMENT_LEN_END] != [0, 0]
         {
             continue;
         }
-        let Some(count) =
-            View::u16_le_at(bytes, root + eocd::ENTRIES_TOTAL).filter(|count| *count > 0)
+        let Some(count) = root
+            .checked_add(eocd::ENTRIES_TOTAL)
+            .and_then(|pos| View::u16_le_at(bytes, pos))
+            .filter(|count| *count > 0)
         else {
             continue;
         };
-        if View::u16_le_at(bytes, root + eocd::ENTRIES_DISK) != Some(count)
-            || usize::from(count) > blocks.len() + unreadable.len() + oversized.len()
+        if root
+            .checked_add(eocd::ENTRIES_DISK)
+            .and_then(|pos| View::u16_le_at(bytes, pos))
+            != Some(count)
+            || blocks
+                .len()
+                .checked_add(unreadable.len())
+                .and_then(|n| n.checked_add(oversized.len()))
+                .is_none_or(|total| usize::from(count) > total)
         {
             continue;
         }
-        let Some(size) = View::u32_le_at(bytes, root + eocd::CENTRAL_SIZE).map(index_from_u32)
+        let Some(size) = root
+            .checked_add(eocd::CENTRAL_SIZE)
+            .and_then(|pos| View::u32_le_at(bytes, pos))
+            .map(index_from_u32)
         else {
             continue;
         };
-        let Some(offset) = View::u32_le_at(bytes, root + eocd::CENTRAL_OFFSET).map(index_from_u32)
+        let Some(offset) = root
+            .checked_add(eocd::CENTRAL_OFFSET)
+            .and_then(|pos| View::u32_le_at(bytes, pos))
+            .map(index_from_u32)
         else {
             continue;
         };
@@ -415,7 +506,10 @@ pub(super) fn envelope(
         };
         if start.checked_add(size) != Some(root)
             || start >= root
-            || bounded_len(u64::from(count), central::LEN, root - start).is_none()
+            || root
+                .checked_sub(start)
+                .and_then(|len| bounded_len(u64::from(count), central::LEN, len))
+                .is_none()
         {
             continue;
         }
@@ -429,7 +523,10 @@ pub(super) fn envelope(
             else {
                 break;
             };
-            let Some(entry) = full_directory_entry(bytes, at + central::VERSION_NEEDED, end) else {
+            let Some(entry) = at
+                .checked_add(central::VERSION_NEEDED)
+                .and_then(|marker| full_directory_entry(bytes, marker, end))
+            else {
                 break;
             };
             if let Some(member_declared) = member_oversized {
@@ -455,10 +552,15 @@ pub(super) fn envelope(
         if selected.is_some() {
             return Err(malformed());
         }
+        let tail_pad = bytes.len().checked_sub(record_end).ok_or_else(malformed)?;
+        let padding_bytes = root
+            .checked_sub(at)
+            .and_then(|n| n.checked_add(tail_pad))
+            .ok_or_else(malformed)?;
         selected = Some(Envelope {
             start,
             root,
-            padding_bytes: root - at + bytes.len() - (root + eocd::LEN),
+            padding_bytes,
             members: seen,
             entries,
             oversized_declared,
@@ -474,14 +576,14 @@ fn full_directory_entry(bytes: &[u8], marker: usize, end: usize) -> Option<Direc
     let at = marker.checked_sub(central::VERSION_NEEDED)?;
     let name_start = at.checked_add(central::LEN)?;
     let descriptor = bytes
-        .get(at + central::COMMENT_LEN..at + central::LEN)?
+        .get(at.checked_add(central::COMMENT_LEN)?..name_start)?
         .try_into()
         .ok()?;
     bytes.get(end..end.checked_add(6)?)?;
     Some(DirectoryEntry {
         offset: marker,
-        type_id: View::u32_le_at(bytes, marker + block_hdr::TYPE_ID)?,
-        size: View::u32_le_at(bytes, at + central::COMP_SZ)?,
+        type_id: View::u32_le_at(bytes, marker.checked_add(block_hdr::TYPE_ID)?)?,
+        size: View::u32_le_at(bytes, at.checked_add(central::COMP_SZ)?)?,
         name: nibble_swap_name(bytes.get(name_start..end)?)?,
         descriptor,
     })
@@ -514,7 +616,9 @@ fn valid_stride(
             .max()
             .unwrap_or(outer_hdr::LEN);
         let base = anchor.max(previous_end);
-        let displacement = index_from_u32(cell.logical_len) / stride;
+        let Some(displacement) = index_from_u32(cell.logical_len).checked_div(stride) else {
+            return false;
+        };
         let Some(end) = base.checked_add(stride).filter(|end| *end <= limit) else {
             return false;
         };
@@ -589,11 +693,16 @@ pub(super) fn validate(
     for displacement in 5..=14 {
         let logical = index_from_u32(first.logical_len);
         if logical.is_multiple_of(displacement) {
-            let stride = logical / displacement;
+            let Some(stride) = logical.checked_div(displacement) else {
+                continue;
+            };
             if stride > 0
                 && cells.iter().all(|cell| {
                     let logical = index_from_u32(cell.logical_len);
-                    logical.is_multiple_of(stride) && (5..=14).contains(&(logical / stride))
+                    logical.is_multiple_of(stride)
+                        && logical
+                            .checked_div(stride)
+                            .is_some_and(|d| (5..=14).contains(&d))
                 })
             {
                 candidates.insert(stride);
@@ -602,12 +711,10 @@ pub(super) fn validate(
     }
     let extents = member_extents(bytes, blocks, anchored_frames);
     candidates.retain(|stride| valid_stride(&extents, cells, limit, *stride));
-    let stride = if candidates.len() == 1 {
-        candidates.first().copied()
-    } else {
-        None
-    };
-    let Some(stride) = stride.filter(|stride| valid_stride(&extents, cells, limit, *stride)) else {
+    let stride = (candidates.len() == 1)
+        .then(|| candidates.first().copied())
+        .flatten();
+    let Some(stride) = stride else {
         cells.clear();
         given_up.push(ctx.give_up_part(
             directory_part(bytes, first_offset),

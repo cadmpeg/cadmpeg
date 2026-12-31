@@ -2,6 +2,8 @@
 //! The geometry of the entities that operands select in the states before
 //! their features.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -53,7 +55,7 @@ pub(crate) struct Sources<'a> {
     pub(crate) entities: &'a [DesignEntitySelectionOperand],
 }
 
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 const EPS_HOLE_PLACEMENT_MM: f64 = 1.0e-6;
 
@@ -119,7 +121,7 @@ pub(super) struct InputStateJob {
 pub(super) struct StagedInputState {
     position: usize,
     state: DesignInputState,
-    charge: u64,
+    charge: Option<u64>,
 }
 
 pub(super) struct PlacementPlaneJob {
@@ -213,7 +215,7 @@ pub(super) fn visit_input_state_group(
                         empty,
                         entities: Vec::new(),
                     },
-                    charge: 0,
+                    charge: Some(0),
                 });
             }
         }
@@ -250,8 +252,10 @@ pub(super) fn visit_input_state_group(
                 DesignGroupEntity::Face => Some(face(face_rows.get(&slot)?)),
             })
             .collect();
-        let charge: u64 = resolved.iter().map(copied).sum();
-        if empty || !resolved.is_empty() || charge > 0 {
+        let charge: Option<u64> = resolved
+            .iter()
+            .try_fold(0_u64, |total, entity| total.checked_add(copied(entity)?));
+        if empty || !resolved.is_empty() || charge.is_none_or(|c| c > 0) {
             out.push(StagedInputState {
                 position: job.position,
                 state: DesignInputState {
@@ -274,7 +278,12 @@ pub(super) fn finish_input_states(
     staged.sort_by_key(|item| (item.position, item.state.state_id));
     let mut charged = Ok(());
     for item in staged {
-        charged = ctx.charge_entities(item.charge, "copy F3D input state entities");
+        charged = match item.charge {
+            Some(charge) => ctx.charge_entities(charge, "copy F3D input state entities"),
+            None => Err(CodecError::malformed(
+                "F3D input state entity charge overflow",
+            )),
+        };
         if charged.is_err() {
             break;
         }
@@ -327,10 +336,10 @@ pub(super) fn collect_hole_followup_jobs(
         let missing: BTreeSet<(DesignGroupEntity, i64)> = entities
             .into_iter()
             .filter(|&(kind, slot)| {
-                !existing.is_some_and(|s| {
+                existing.is_none_or(|s| {
                     s.entities
                         .iter()
-                        .any(|e| e.entity == kind && e.slot == slot)
+                        .all(|e| e.entity != kind || e.slot != slot)
                 })
             })
             .collect();
@@ -360,7 +369,10 @@ pub(super) fn merge_hole_followup_states(
     let mut staged: Vec<StagedInputState> = staged.into_iter().collect();
     staged.sort_by_key(|item| (item.position, item.state.state_id));
     for item in staged {
-        ctx.charge_entities(item.charge, "copy F3D input state entities")?;
+        let charge = item
+            .charge
+            .ok_or_else(|| CodecError::malformed("F3D input state entity charge overflow"))?;
+        ctx.charge_entities(charge, "copy F3D input state entities")?;
         if item.state.entities.is_empty() {
             continue;
         }
@@ -590,12 +602,12 @@ pub(super) fn apply_placement_faces<T>(
     }
 }
 
-fn copied(entity: &DesignInputEntity) -> u64 {
+fn copied(entity: &DesignInputEntity) -> Option<u64> {
     match &entity.witness.surface {
         Some(InlineSurface::Nurbs(surface)) => {
-            u64_from_index(surface.u_count() * surface.v_count())
+            u64_from_index(surface.u_count()).checked_mul(u64_from_index(surface.v_count()))
         }
-        _ => 1,
+        _ => Some(1),
     }
 }
 

@@ -275,7 +275,7 @@ pub(super) fn solid_result_wrappers<'a>(
         };
         let new_body = property(0).is_some_and(|operation| {
             operation.identity.type_id.as_str()
-                == crate::pmdc::type_id_string(super::PART_OPERATION_TYPE)
+                == crate::pmdc::type_id_string(crate::pmdc::class_offsets::PART_OPERATION_TYPE)
                 && operation.part_operation() == Some(1)
         });
         let Some(PmDcFeaturePropertyKind::References {
@@ -693,10 +693,19 @@ pub(super) fn native_profile(
         return None;
     }
     let patch = super::slot_property(source, 1, index)?;
-    if !crate::pmdc::type_id_eq(patch.identity.type_id.as_str(), super::BOUNDARY_PATCH_TYPE) {
+    if !crate::pmdc::type_id_eq(
+        patch.identity.type_id.as_str(),
+        crate::pmdc::class_offsets::BOUNDARY_PATCH_TYPE,
+    ) {
         return None;
     }
-    super::boundary_selections(source, 1, index, true, Some(super::PROFILE_SELECTION_TYPE))?;
+    super::boundary_selections(
+        source,
+        1,
+        index,
+        true,
+        Some(crate::pmdc::class_offsets::PROFILE_SELECTION_TYPE),
+    )?;
     if !resolve_direction(source, 2, index)?.is_plain() {
         return None;
     }

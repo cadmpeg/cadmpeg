@@ -18,6 +18,7 @@ use crate::design::selection::{
 use crate::ids::OccurrenceId;
 use crate::math::portable::Portable;
 use crate::math::Vector3;
+use crate::scalar::{Angle, Length};
 use crate::transform::Transform;
 
 #[cfg(test)]
@@ -122,7 +123,92 @@ impl JointConnector {
     }
 }
 
+/// Two steps that move the connector frames of a joint to frames that coincide
+/// where each free coordinate of the joint is zero.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Meeting {
+    /// The step after the frame of the first connector: the offset that the
+    /// motion locks.
+    pub first: Transform,
+    /// The step after the frame of the second connector: the locked angle and
+    /// the half turn of opposed frames, both taken back.
+    pub second: Transform,
+    /// The number of offsets on coordinates that the motion leaves, which no
+    /// step holds.
+    pub free_offsets: usize,
+}
+
+/// The value of a literal, or `absent` where there is none. `None` for a value
+/// that a parameter holds.
+fn literal<Q: Copy>(
+    stated: Option<&Dimension<Q>>,
+    value: impl Fn(Q) -> f64,
+    absent: impl FnOnce() -> Option<f64>,
+) -> Option<f64> {
+    match stated {
+        None => absent(),
+        Some(Dimension::Literal(stated)) => Some(value(*stated)),
+        Some(Dimension::Parameter(_) | Dimension::Negated(_)) => None,
+    }
+}
+
 impl Joint {
+    /// How the connector frames of the joint meet, with the sense that
+    /// `placement`, the transform of an occurrence, shows where the joint
+    /// states none. `None` where a parameter holds a locked offset.
+    pub fn meeting(
+        &self,
+        placement: impl Fn(&OccurrenceId) -> Option<Transform>,
+    ) -> Option<Meeting> {
+        let JointKind::Motion { motion, offset, .. } = &self.kind else {
+            return Some(Meeting {
+                first: Transform::identity(),
+                second: Transform::identity(),
+                free_offsets: 0,
+            });
+        };
+        let along = |axis| DriveAxis::Translation { axis };
+        let about = DriveAxis::Rotation { axis: FrameAxis::Z };
+        let along_axis = |stated: &Option<Dimension<Length>>| {
+            literal(stated.as_ref(), Length::get, || Some(0.0))
+        };
+        let angle = literal(offset.angle.as_ref(), Angle::get, || Some(0.0));
+        let mut locked = [0.0; 4];
+        let mut free_offsets = 0;
+        for (slot, (freedom, stated)) in locked.iter_mut().zip([
+            (along(FrameAxis::X), along_axis(&offset.x)),
+            (along(FrameAxis::Y), along_axis(&offset.y)),
+            (along(FrameAxis::Z), along_axis(&offset.z)),
+            (about, angle),
+        ]) {
+            if motion.leaves(freedom) == Some(false) {
+                *slot = stated?;
+            } else {
+                free_offsets += usize::from(stated != Some(0.0));
+            }
+        }
+        let [x, y, z, angle] = locked;
+        let (sin, cos) = if self.half_turned(&placement) {
+            (0.0, -1.0)
+        } else {
+            angle.portable_sin_cos()
+        };
+        let over = if self.opposed(&placement) == Some(true) {
+            -1.0
+        } else {
+            1.0
+        };
+        Some(Meeting {
+            first: Transform::affine([[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]])?,
+            second: Transform::affine([
+                [cos, sin, 0.0, 0.0],
+                [-over * sin, over * cos, 0.0, 0.0],
+                [0.0, 0.0, over, 0.0],
+            ])?,
+            free_offsets,
+        })
+    }
+
     /// The frames of the two connectors where `placement`, the transform of
     /// an occurrence, puts them. `None` for a connector that states no frame
     /// in a component, and for a path with a step that has no transform.
@@ -326,7 +412,45 @@ impl AxisLimits {
     }
 }
 
+/// The rounding of an angle that a placement gives, in turns.
+const TURN_ROUNDING: f64 = 1e-6;
+
+/// `angle` with the whole turns, each of `turn`, that put it nearest to the
+/// range between the bounds `low` and `high`, and the fewest of them. An angle
+/// that a rounded placement puts just outside a bound is at the bound.
+#[must_use]
+pub fn turn_within(angle: f64, [low, high]: [Option<f64>; 2], turn: f64) -> f64 {
+    let rounding = turn * TURN_ROUNDING;
+    let below = low.map_or(0.0, |low| low - angle - rounding);
+    let above = high.map_or(0.0, |high| angle - high - rounding);
+    // The turns that bring the angle past the bound that it misses.
+    let past = if below > 0.0 {
+        (below / turn).ceil()
+    } else if above > 0.0 {
+        -(above / turn).ceil()
+    } else {
+        return angle;
+    };
+    let outside = |angle: f64| {
+        let below = low.map_or(0.0, |low| low - angle);
+        below.max(high.map_or(0.0, |high| angle - high)).max(0.0)
+    };
+    let before = angle + (past - past.signum()) * turn;
+    let past = angle + past * turn;
+    if outside(past) < outside(before) {
+        past
+    } else {
+        before
+    }
+}
+
 impl DriveAxis {
+    /// Whether the freedom is a rotation.
+    #[must_use]
+    pub const fn is_rotation(self) -> bool {
+        matches!(self, Self::Rotation { .. })
+    }
+
     /// The coordinate of this freedom where the second frame of a joint is at
     /// `placed` in the coordinates of the first and no other rotation
     /// parts them: radians in (-π, π], or millimetres.
@@ -364,6 +488,16 @@ impl JointMotion {
             Self::PinSlot { axis, slide } => along == if turns { *axis } else { *slide },
             Self::Native(_) => return None,
         })
+    }
+
+    /// The one rotation, or the one translation, that the motion leaves.
+    /// `None` where it leaves none or more than one.
+    #[must_use]
+    pub fn sole(&self, rotation: bool) -> Option<DriveAxis> {
+        let mut left = DriveAxis::ALL.into_iter().filter(|freedom| {
+            freedom.is_rotation() == rotation && self.leaves(*freedom) == Some(true)
+        });
+        left.next().filter(|_| left.next().is_none())
     }
 
     /// The motion that leaves the freedoms `free` holds and no other, or

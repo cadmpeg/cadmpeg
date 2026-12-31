@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature output binding, history states, and sweep result modes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::brep_source::historical_brep_source;
 use crate::design::stored_results::Producer;
 use cadmpeg_core::parallelism::Schedule;
@@ -23,11 +25,11 @@ use std::collections::{BTreeSet, HashMap};
 mod output_steps;
 
 /// What `feature.output-body-unbound` reports of a Base Feature.
-pub(crate) const UNBOUND_BINDING: &str =
+const UNBOUND_BINDING: &str =
     "a Base Feature body binding without a unique active body in its BREP namespace.";
 /// What `feature.output-body-unbound` reports of any other feature, after the
 /// number of its slots.
-pub(crate) const UNBOUND_SLOTS: &str =
+const UNBOUND_SLOTS: &str =
     " affected body slot(s) without a unique active body in its BREP namespace.";
 
 pub(crate) fn combine_deletes_solid(
@@ -291,7 +293,8 @@ pub(crate) fn bind_source_outputs(
             } else {
                 losses.push(
                     crate::loss::F3dLossCode::FeatureOutputBodyUnbound
-                        .note(format!("{} has {UNBOUND_BINDING}", producer.id)),
+                        .note(format!("{} has {UNBOUND_BINDING}", producer.id))
+                        .about(&producer.id),
                 );
                 None
             }
@@ -418,24 +421,31 @@ fn producer_outputs(
     let source = historical_brep_source(&histories[history].id);
     let mut resolved = Vec::new();
     let mut unbound = Vec::new();
-    let mut saved_edges = 0;
+    let mut saved_edges = 0_usize;
     for slot in &slots {
         if let Some(body) = active.resolve(&[*slot], source) {
             resolved.extend(body.iter().cloned());
         } else if active.is_saved_edge(*slot, source) {
-            saved_edges += 1;
+            saved_edges = saved_edges.checked_add(1).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("saved edge count overflows usize")
+            })?;
         } else {
             unbound.extend(active.stored(*slot, source));
         }
     }
-    let bound = resolved.len() + saved_edges;
+    let bound = resolved
+        .len()
+        .checked_add(saved_edges)
+        .ok_or_else(|| cadmpeg_core::CodecError::malformed("bound body count overflows usize"))?;
     if bound != slots.len() {
+        let missing = slots.len().checked_sub(bound).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("bound body count exceeds output slots")
+        })?;
         losses.push(
-            crate::loss::F3dLossCode::FeatureOutputBodyUnbound.note(format!(
-                "{} has {}{UNBOUND_SLOTS}",
-                producer.id,
-                slots.len() - bound
-            )),
+            crate::loss::F3dLossCode::FeatureOutputBodyUnbound
+                .note(format!("{} has {missing}{UNBOUND_SLOTS}", producer.id))
+                .about(&producer.id)
+                .with_tally(missing),
         );
     }
     Ok(Some(ProducerOutputs {

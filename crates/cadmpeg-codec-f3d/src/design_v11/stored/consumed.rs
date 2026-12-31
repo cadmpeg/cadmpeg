@@ -61,41 +61,54 @@ impl Restated {
         }
         let omitted = F3dLossCode::FeatureNativeValueOmitted.kind();
         for id in &self.derived {
-            let prefix = format!("feature {id}: ");
-            losses.retain(|loss| loss.code != omitted || !loss.message.starts_with(&prefix));
+            losses.retain(|loss| loss.code != omitted || !loss.is_about(id));
         }
     }
 }
 
-/// Rewrite comma-separated operand descriptions inside
-/// `FeatureDesignOperandOmitted` losses emitted for `id`. Returns whether any
-/// operand remains in a loss for `id`.
+/// The loss of the operands that the design operation of the feature `id` does
+/// not state.
+pub(crate) fn omitted_operands_loss<'o>(
+    id: &FeatureId,
+    operands: impl IntoIterator<Item = &'o str>,
+) -> LossNote {
+    let operands = operands.into_iter().collect::<Vec<_>>();
+    F3dLossCode::FeatureDesignOperandOmitted
+        .note(format!(
+            "feature {id}: the design operation does not state {}.",
+            operands.join(", ")
+        ))
+        .about(id)
+        .with_fields(operands)
+}
+
+/// Rewrite the operands that the `FeatureDesignOperandOmitted` losses of `id`
+/// name. Returns whether any operand remains in a loss of `id`.
 pub(crate) fn rewrite_omitted_operands(
     losses: &mut Vec<LossNote>,
     id: &FeatureId,
     mut rewrite: impl for<'s> FnMut(&'s str) -> Option<&'s str>,
 ) -> bool {
-    let omitted = F3dLossCode::FeatureDesignOperandOmitted;
-    let prefix = format!("feature {id}: the design operation does not state ");
+    let omitted = F3dLossCode::FeatureDesignOperandOmitted.kind();
     let mut others = false;
     losses.retain_mut(|loss| {
         let named = loss
-            .message
-            .strip_prefix(&prefix)
-            .and_then(|rest| rest.strip_suffix('.'));
-        let Some(named) = named.filter(|_| loss.code == omitted.kind()) else {
+            .fields()
+            .filter(|_| loss.code == omitted && loss.is_about(id));
+        let Some(named) = named else {
             return true;
         };
         let kept = named
-            .split(", ")
-            .filter_map(&mut rewrite)
-            .collect::<Vec<_>>()
-            .join(", ");
+            .iter()
+            .filter_map(|operand| rewrite(operand))
+            .collect::<Vec<_>>();
         if kept.is_empty() {
             return false;
         }
         others = true;
-        *loss = omitted.note(format!("{prefix}{kept}."));
+        if !kept.iter().copied().eq(named.iter().map(AsRef::as_ref)) {
+            *loss = omitted_operands_loss(id, kept);
+        }
         true
     });
     others
@@ -152,9 +165,7 @@ pub(in crate::design_v11) fn restate(
             native_options,
         };
         let Some(assumed) = assumed else {
-            losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-                "feature {id}: the design operation does not state {UNREAD_DERIVE}."
-            )));
+            losses.push(omitted_operands_loss(&id, [UNREAD_DERIVE]));
             restated.derived.insert(id);
             continue;
         };

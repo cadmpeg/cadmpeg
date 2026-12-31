@@ -27,7 +27,7 @@ use super::{Out, Reader};
 use crate::carchive::reader::{WalkedEntity, WalkedProjection};
 use crate::design_read::relations::{ArrayKind, RowRelations};
 use crate::resolved_features::relation_table::{
-    EQUAL_CURVATURE, EQUAL_TANGENT, OFFSET_EDGE, SKETCH_OFFSET,
+    EQUAL_CURVATURE, EQUAL_TANGENT, INTERSECTION, OFFSET_EDGE, SKETCH_OFFSET,
 };
 
 /// The end of the id of the second relation of a coradial row.
@@ -91,7 +91,8 @@ pub(in crate::design_v11) fn rows(
     let mut stated = Stated::default();
     let geometry_hole_profiles = std::collections::HashMap::new();
     for row in rows {
-        let feature = features.iter().find(|feature| feature.id == row.owner);
+        let feature = context.sketch_feature(features, &row.owner);
+        let at = context.sketch_anchor(&row.owner);
         let Some((feature, record)) =
             feature.and_then(|feature| Some((feature, context.read.record(feature)?)))
         else {
@@ -125,17 +126,21 @@ pub(in crate::design_v11) fn rows(
                         unnamed |= picked.is_none();
                         picked.map_or_else(
                             || stored.clone(),
-                            |picked| {
-                                Operand::Model(Box::new(Selection::one(Anchor::Input, picked)))
-                            },
+                            |picked| Operand::Model(Box::new(Selection::one(at.clone(), picked))),
                         )
                     }
                 };
                 (*kind, operand)
             });
         let operands = operands.collect::<Vec<_>>();
-        if [OFFSET_EDGE, SKETCH_OFFSET].contains(&row.code) {
-            let Some(offset) = reader.offset(operands, row.size.as_deref()) else {
+        let kinds = operands.iter().map(|(kind, _)| *kind);
+        if states_offset(row.code, kinds) {
+            let measure = if row.code == INTERSECTION {
+                piece_distance
+            } else {
+                offset_distance
+            };
+            let Some(offset) = reader.offset(operands, row.size.as_deref(), measure) else {
                 continue;
             };
             if row.size.is_some() && matches!(offset.distance, Dimension::Literal(_)) {
@@ -180,14 +185,25 @@ pub(super) fn place_operand(
     reader: &Reader<'_>,
     place: &Place,
     read: &RowRelations,
+    at: &Anchor,
 ) -> Option<Operand<Planar>> {
     match place {
         Place::Own(entity) => Some(Operand::Entity(kept(reader.context, entity).clone())),
         Place::Outside(projection) => {
             let picked = reader.projected(projection.as_ref()?, read)?;
-            let pick = Selection::one(Anchor::Input, picked);
+            let pick = Selection::one(at.clone(), picked);
             Some(Operand::Model(Box::new(pick)))
         }
+    }
+}
+
+/// Whether a row of code `code` between curves of `kinds` states an offset. An intersection and a
+/// piece of it do so where they are splines or ellipses, and have a relation of their own elsewhere.
+fn states_offset(code: u32, mut kinds: impl Iterator<Item = ArrayKind>) -> bool {
+    match code {
+        OFFSET_EDGE | SKETCH_OFFSET => true,
+        INTERSECTION => kinds.all(|kind| matches!(kind, ArrayKind::Spline | ArrayKind::Ellipse)),
+        _ => false,
     }
 }
 
@@ -363,7 +379,7 @@ pub(super) fn relation<S: SketchSpace + Clone>(
 /// The signed distance of `result` from `source` along the left normal of `source`, in
 /// millimetres, where the two are parallel lines or circles and arcs of one center.
 fn offset_distance(source: &PlanarCurve, result: &PlanarCurve) -> Option<f64> {
-    use PlanarCurve::{Arc, Circle, Line, Nurbs};
+    use PlanarCurve::{Arc, Circle, Ellipse, Line, Nurbs};
     match (source, result) {
         (
             Line { start, end },
@@ -399,8 +415,51 @@ fn offset_distance(source: &PlanarCurve, result: &PlanarCurve) -> Option<f64> {
             (apart <= EPS_OFFSET_MM).then(|| radius.get() - result.get())
         }
         (Nurbs(source), Nurbs(result)) => spline_offset(source, result),
+        (Ellipse { .. }, Ellipse { .. }) => pieces_of_one_ellipse(source, result).then_some(0.0),
         _ => None,
     }
+}
+
+/// The distance `0` where one of the two curves is a piece of the other.
+fn piece_distance(source: &PlanarCurve, result: &PlanarCurve) -> Option<f64> {
+    let pieces = match (source, result) {
+        (PlanarCurve::Nurbs(source), PlanarCurve::Nurbs(result)) => {
+            piece_of(result, source) || piece_of(source, result)
+        }
+        _ => pieces_of_one_ellipse(source, result),
+    };
+    pieces.then_some(0.0)
+}
+
+/// Whether the two curves are one ellipse and one of them runs along the other.
+fn pieces_of_one_ellipse(one: &PlanarCurve, other: &PlanarCurve) -> bool {
+    let carrier = |curve: &PlanarCurve| match curve {
+        PlanarCurve::Ellipse {
+            center,
+            major,
+            radii: [a, b],
+            range,
+        } => {
+            let (center, major, a) = (center.get(), major.get(), a.get());
+            // The end of the major axis, which the length of the axis scales.
+            let end = [center.u + a * major[0], center.v + a * major[1]];
+            Some(([center.u, center.v, end[0], end[1], b.get()], *range))
+        }
+        _ => None,
+    };
+    let (Some((one, range)), Some((other, across))) = (carrier(one), carrier(other)) else {
+        return false;
+    };
+    let one_carrier = one
+        .into_iter()
+        .zip(other)
+        .all(|(one, other)| (one - other).abs() <= EPS_OFFSET_MM);
+    let within = |inner: Option<[_; 2]>, outer: Option<[_; 2]>| match (inner, outer) {
+        (_, None) => true,
+        (None, Some(_)) => false,
+        (Some([start, end]), Some([low, high])) => low <= start && end <= high,
+    };
+    one_carrier && (within(range, across) || within(across, range))
 }
 
 /// The distance of `result` from `source` as [`offset_distance`] states it: that of their ends, or
@@ -451,11 +510,12 @@ fn piece_of(piece: &PcurveNurbs, whole: &PcurveNurbs) -> bool {
 
 impl Reader<'_> {
     /// The offset of the second operand from the first, which is the older curve. The distance is
-    /// bound to the dimension `size` where that has its value.
+    /// the one that `measure` gives, bound to the dimension `size` where that has its value.
     fn offset(
         &mut self,
         operands: Vec<(ArrayKind, Operand<Planar>)>,
         size: Option<&str>,
+        measure: fn(&PlanarCurve, &PlanarCurve) -> Option<f64>,
     ) -> Option<SketchOffset<Planar>> {
         let [(_, source), (_, result)] = <[_; 2]>::try_from(operands).ok()?;
         let (Operand::Entity(source), Operand::Entity(result)) = (source, result) else {
@@ -466,7 +526,7 @@ impl Reader<'_> {
         let [Some(from), Some(to)] = curves else {
             return None;
         };
-        let distance = offset_distance(from, to)?;
+        let distance = measure(from, to)?;
         let near = |value: f64| {
             let near = (value.abs() - distance.abs()).abs() <= EPS_OFFSET_MM;
             Length::new(value).filter(|_| near)
@@ -548,6 +608,7 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_ir::scalar::{Angle, PositiveLength, UnitVector2};
     use cadmpeg_test_support::ids::mint;
 
     fn entity(name: &str) -> SketchEntityId {
@@ -743,6 +804,40 @@ mod tests {
         let level = spline([[0.0, 0.0], [50.0, 0.0], [100.0, 0.0]], [0.0, 1.0]);
         let left = spline([[0.0, 5.0], [50.0, 5.0], [100.0, 5.0]], [0.0, 1.0]);
         assert_eq!(spline_offset(&level, &left), Some(5.0));
+        // A row of code 56 states pieces of one curve, and no other offset.
+        let [whole, half, level, left] = [whole, half, level, left].map(PlanarCurve::Nurbs);
+        assert_eq!(piece_distance(&whole, &half), Some(0.0));
+        assert_eq!(piece_distance(&half, &whole), Some(0.0));
+        assert_eq!(piece_distance(&level, &left), None);
+    }
+
+    #[test]
+    fn a_piece_of_an_ellipse_is_its_offset_of_no_distance() {
+        use ArrayKind::{Ellipse, Line, Spline};
+        for (code, kinds, stated) in [
+            (INTERSECTION, [Ellipse; 2], true),
+            (INTERSECTION, [Spline; 2], true),
+            (INTERSECTION, [Line; 2], false),
+            (OFFSET_EDGE, [Line; 2], true),
+            (6, [Ellipse; 2], false),
+        ] {
+            assert_eq!(states_offset(code, kinds.into_iter()), stated);
+        }
+        let ellipse = |minor: f64, [start, end]: [f64; 2]| PlanarCurve::Ellipse {
+            center: FinitePoint2::new(Point2::new(20.0, 10.0)).expect("a point"),
+            major: UnitVector2::new([0.6, 0.8]).expect("a direction"),
+            radii: [30.0, minor].map(|radius| PositiveLength::new(radius).expect("a radius")),
+            range: Some([start, end].map(|angle| Angle::new(angle).expect("an angle"))),
+        };
+        let whole = ellipse(5.0, [0.2, 1.4]);
+        let piece = ellipse(5.0, [0.9, 1.4]);
+        assert_eq!(offset_distance(&whole, &piece), Some(0.0));
+        assert_eq!(offset_distance(&piece, &whole), Some(0.0));
+        let apart = ellipse(5.0, [0.0, 0.8]);
+        assert_eq!(offset_distance(&piece, &apart), None);
+        assert_eq!(offset_distance(&whole, &ellipse(6.0, [0.9, 1.4])), None);
+        assert_eq!(piece_distance(&whole, &piece), Some(0.0));
+        assert_eq!(piece_distance(&piece, &apart), None);
     }
 
     #[test]

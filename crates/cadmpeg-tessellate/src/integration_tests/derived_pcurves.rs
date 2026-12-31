@@ -31,16 +31,8 @@ fn spline_point(curve: &DerivedPcurve, s: f64) -> [f64; 2] {
     let mut points: Vec<[f64; 2]> = (0..=degree)
         .map(|j| curve.control_points[span - degree + j])
         .collect();
-    for r in 1..=degree {
-        for j in (r..=degree).rev() {
-            let at = span - degree + j;
-            let alpha = (s - knots[at]) / (knots[at + 1 + degree - r] - knots[at]);
-            let previous = points[j - 1];
-            for (value, before) in points[j].iter_mut().zip(previous) {
-                *value = (1.0 - alpha) * before + alpha * *value;
-            }
-        }
-    }
+    cadmpeg_ir::eval::de_boor_blend(degree, knots, span - degree, s, &mut points, None, 0.0)
+        .unwrap();
     points[degree]
 }
 

@@ -1,4 +1,5 @@
 //! Hole construction, bore topology and hole axis projection.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::compact_reference_planes::{
     CompactReferencePlaneIndex, PlaneBinding, PlaneSource, PrincipalPlacement, SourceRoute,
@@ -47,15 +48,17 @@ fn hole_position_sketch_source(
         .source_value()
         .or_else(|| name.object_id.and_then(ObjectId::value))?;
     let offset = name.end()?;
-    if lane.native_payload.get(offset..offset + 8)
+    let o8 = offset.checked_add(8)?;
+    let o12 = offset.checked_add(12)?;
+    let body_start = offset.checked_add(16)?;
+    let body_end = offset.checked_add(144)?;
+    if lane.native_payload.get(offset..o8)
         != Some(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40])
-        || lane.native_payload.get(offset + 8..offset + 12) != Some(&source.to_le_bytes())
-        || lane.native_payload.get(offset + 12..offset + 16) != Some(&[0x00; 4])
+        || lane.native_payload.get(o8..o12) != Some(&source.to_le_bytes())
+        || lane.native_payload.get(o12..body_start) != Some(&[0x00; 4])
     {
         return None;
     }
-    let body_start = offset + 16;
-    let body_end = offset + 144;
     let body = lane.native_payload.get(body_start..body_end)?;
     let sources = body.windows(12).filter_map(|bytes| {
         (bytes[..2] == [0x00, 0xc0]
@@ -71,13 +74,14 @@ fn hole_position_sketch_source(
         }
         let child_source = child.object_id.and_then(ObjectId::value)?;
         let trailer = child.end()?;
-        if trailer.checked_add(12)? > body_end {
+        let t8 = trailer.checked_add(8)?;
+        let t12 = trailer.checked_add(12)?;
+        if t12 > body_end {
             return None;
         }
-        (lane.native_payload.get(trailer..trailer + 8)
+        (lane.native_payload.get(trailer..t8)
             == Some(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40])
-            && lane.native_payload.get(trailer + 8..trailer + 12)
-                == Some(&child_source.to_le_bytes()))
+            && lane.native_payload.get(t8..t12) == Some(&child_source.to_le_bytes()))
         .then_some(child_source)
     });
     unanimous(sources.chain(children))
@@ -134,7 +138,11 @@ pub(crate) fn hole_profiles<'a>(
             .or_insert((0, 0));
         match rank.cmp(&entry.0) {
             std::cmp::Ordering::Greater => *entry = (*rank, 1),
-            std::cmp::Ordering::Equal => entry.1 += 1,
+            std::cmp::Ordering::Equal => {
+                if let Some(next) = entry.1.checked_add(1) {
+                    entry.1 = next;
+                }
+            }
             std::cmp::Ordering::Less => {}
         }
     }
@@ -254,8 +262,9 @@ fn hole_profile_from_position_source<'a>(
             let mut skipped_threads = false;
             let mut successor = None;
             for (index, &(offset, candidate)) in successors.iter().enumerate() {
-                if successors
-                    .get(index + 1)
+                if index
+                    .checked_add(1)
+                    .and_then(|next| successors.get(next))
                     .is_some_and(|next| next.0 == offset)
                 {
                     return None;
@@ -391,9 +400,9 @@ pub(crate) fn serialized_hole_profiles<'a>(
                 source.min(position) < profile_source && profile_source < source.max(position);
             let preceding = position < source && profile_source.checked_add(1) == Some(position);
             let following = position < source
-                && source - position <= 2
+                && source.checked_sub(position).is_some_and(|d| d <= 2)
                 && profile_source > source
-                && (profile_source - source <= 2
+                && (profile_source.checked_sub(source).is_some_and(|d| d <= 2)
                     || position.checked_add(1) == Some(source)
                     || rank == 3);
             let following_position = source.checked_add(1) == Some(position)
@@ -534,6 +543,12 @@ fn inherited_thread_diameters(
                 let Some(diameter) = major else {
                     continue;
                 };
+                if inherited
+                    .get(thread.id.as_str())
+                    .is_some_and(|existing| existing.is_none() || *existing == Some(diameter))
+                {
+                    continue;
+                }
                 insert_consistent(&mut inherited, thread.id.clone(), diameter);
             }
         }
@@ -574,7 +589,14 @@ pub(crate) fn thread_major_diameter<'a>(
     }
     let length = |name: &str| {
         let text = hole.parameters.get(name)?;
-        crate::history::literals::parse_positive_length_mm(text)
+        let display = crate::history::literals::dimension_display(text);
+        if display == Some(crate::design_read::parameters::DimensionDisplay::Diameter) {
+            crate::history::literals::parse_positive_dimension_length_mm(text)
+        } else if display.is_some() {
+            None
+        } else {
+            crate::history::literals::parse_positive_length_mm(text)
+        }
     };
     let bore = length("Diameter").or_else(|| Some(profile?.1.diameter.value))?;
     let states_drill_point = hole

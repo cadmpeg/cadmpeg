@@ -1,6 +1,8 @@
 //! The favourite handle (`moFavoriteHandle_c`): a dimension's display
 //! placement, its strings, and the tail and view block its flag word selects.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::dimension::{display_object_at, DISPLAY};
 use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
@@ -14,16 +16,16 @@ use crate::layout::extrusion_start_block as extrusion_block;
 use crate::layout::favourite_drafted_block_lead as drafted_lead;
 pub(crate) fn favblock(reader: &Reader<'_>, pos: usize) -> Option<usize> {
     let second = reader.b;
-    if pos + 122 > second.len()
+    if pos.checked_add(122).is_none_or(|end| end > second.len())
         || !(reader.zeros(pos, 4) || reader.eq(pos, &[1, 0, 0, 0]))
-        || !reader.zeros(pos + 76, 8)
+        || !reader.zeros(pos.checked_add(76)?, 8)
     {
         return None;
     }
-    let end = frame_end(reader, pos + 84)?;
+    let end = frame_end(reader, pos.checked_add(84)?)?;
     let tails = [[0, 1, 0, 0, 0], [0; 5]];
     let tail = tails.iter().find(|tail| reader.eq(end, *tail))?;
-    Some(end + tail.len() - pos)
+    end.checked_add(tail.len())?.checked_sub(pos)
 }
 
 const FAV_FLAG_BYTES: usize = 4;
@@ -65,14 +67,16 @@ const FAV_FLAGGED_TAIL: usize = 50;
 /// Whether four zero bytes stand before a flag word that has bit 7 set, told by the string that
 /// the flag announces.
 fn led_string_flag(r: &Reader<'_>) -> bool {
-    let word = r.p + FAV_FLAG_WORD;
+    let Some(word) = r.p.checked_add(FAV_FLAG_WORD) else {
+        return false;
+    };
+    let Some(marker) = word.checked_add(FAV_FLAG_WORD + FAV_FLAGGED_TAIL + FAV_STRING_LEAD) else {
+        return false;
+    };
     ver_or(r, 0) >= FAV_LED_FLAG_VERSION
         && r.zeros(r.p, FAV_FLAG_WORD)
         && r.pu32(word).is_ok_and(|flag| flag & 0x80 != 0)
-        && r.eq(
-            word + FAV_FLAG_WORD + FAV_FLAGGED_TAIL + FAV_STRING_LEAD,
-            &STRING_MARKER,
-        )
+        && r.eq(marker, &STRING_MARKER)
 }
 
 const FAV_NEAR_DISPLAY: usize = 30;
@@ -95,7 +99,10 @@ const FAV_VIEW_STRING_GAP: usize = crate::layout::favourite_view_string_tail::LE
 /// of an object that follows the handle at once).
 fn short_favourite(r: &Reader<'_>) -> bool {
     sketch_favourite(r)
-        || (before_named_string(r) && r.pu32(r.p + FAV_SHORT_BLOCK).is_ok_and(|word| word != 0))
+        || (before_named_string(r)
+            && r.p
+                .checked_add(FAV_SHORT_BLOCK)
+                .is_some_and(|at| r.pu32(at).is_ok_and(|word| word != 0)))
 }
 
 /// Whether the favourite handle being read is a sketch dimension's handle in a file whose
@@ -108,8 +115,10 @@ fn sketch_favourite(r: &Reader<'_>) -> bool {
 fn object_list_at(r: &Reader<'_>, at: usize) -> bool {
     isclass(r, at, SUOBLIST).unwrap_or(false)
         && r.tagged_class_at(at).is_some()
-        && r.pu16(at + 2).is_ok_and(|count| count > 0)
-        && objat(r, at + 4)
+        && at
+            .checked_add(2)
+            .is_some_and(|p| r.pu16(p).is_ok_and(|count| count > 0))
+        && at.checked_add(4).is_some_and(|p| objat(r, p))
 }
 
 pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
@@ -171,12 +180,20 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
             short_form
         }
     };
-    if r.trace.len() > 1 && r.trace[r.trace.len() - 2].class.ends_with("PattCnt_c") {
+    if r.trace
+        .len()
+        .checked_sub(2)
+        .and_then(|i| r.trace.get(i))
+        .is_some_and(|entry| entry.class.ends_with("PattCnt_c"))
+    {
         return Ok(list(s));
     }
-    if r.trace.len() > 1
-        && &*r.trace[r.trace.len() - 2].class == "moSkDimHandleSpline_c"
-        && objat(r, r.p + 8)
+    if r.trace
+        .len()
+        .checked_sub(2)
+        .and_then(|i| r.trace.get(i))
+        .is_some_and(|entry| &*entry.class == "moSkDimHandleSpline_c")
+        && r.p.checked_add(8).is_some_and(|at| objat(r, at))
         && r.pf64(r.p)?.is_finite()
     {
         // A spline dimension's handle: an f64 in place of the flag word, then
@@ -187,26 +204,29 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     if objat(r, r.p) {
         return Ok(list(s));
     }
-    if r.eq(r.p, &[0, 0]) && objat(r, r.p + 2) {
+    if r.eq(r.p, &[0, 0]) && r.p.checked_add(2).is_some_and(|at| objat(r, at)) {
         r.skip(2);
         return Ok(list(s));
     }
     for l in [54_usize, 52, 50] {
-        if r.zeros(r.p, l) && is76(r, r.p + l) {
+        if r.zeros(r.p, l) && r.p.checked_add(l).is_some_and(|at| is76(r, at)) {
             r.skip(l);
             return Ok(list(s));
         }
     }
-    let block = r.p + drafted_lead::BLOCK_LEAD;
-    if version == EXTRUSION_OVERLAP_VERSION
-        && r.zeros(r.p, drafted_lead::WORD)
-        && r.eq(block, &drafted_lead::BLOCK_LEAD_VALUE)
-        && objat(r, block + extrusion_block::POINTER_SLOT)
-    {
-        // A zero flag word, 36 zero bytes and a u32 before a drafted extrusion block whose
-        // pointer slot holds an object.
-        r.p = block;
-        return Ok(list(s));
+    if let Some(block) = r.p.checked_add(drafted_lead::BLOCK_LEAD) {
+        if version == EXTRUSION_OVERLAP_VERSION
+            && r.zeros(r.p, drafted_lead::WORD)
+            && r.eq(block, &drafted_lead::BLOCK_LEAD_VALUE)
+            && block
+                .checked_add(extrusion_block::POINTER_SLOT)
+                .is_some_and(|at| objat(r, at))
+        {
+            // A zero flag word, 36 zero bytes and a u32 before a drafted extrusion block whose
+            // pointer slot holds an object.
+            r.p = block;
+            return Ok(list(s));
+        }
     }
     if fill_rings_at(r, r.p) {
         return Ok(list(s));
@@ -214,35 +234,56 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     if led_string_flag(r) {
         r.skip(FAV_FLAG_WORD);
     }
+    let fl_at = r.p;
     let fl = r.u32()?;
-    if let Some(name) = (r.p + FAV_ZERO_NAME_LEAD..r.p + FAV_ZERO_NAME_REACH).find(|&q| {
-        fl == FAV_ZERO_NAME_FLAG
-            && r.zeros(r.p, q - r.p)
-            && r.eq(q, &[0xff, 0xfe, 0xff, 0])
-            && r.zeros(q + 4, FAV_ZERO_NAME_TAIL)
-    }) {
-        // Zero bytes and an empty name, then zero bytes before the next object or the owner's
-        // fields.
-        r.p = name;
-        s.push(V::from(r.cstring()?));
-        if objat(r, r.p + FAV_ZERO_NAME_TAIL) {
-            r.skip(FAV_ZERO_NAME_TAIL);
+    if fl == FAV_ZERO_NAME_FLAG {
+        if let (Some(start), Some(end)) = (
+            r.p.checked_add(FAV_ZERO_NAME_LEAD),
+            r.p.checked_add(FAV_ZERO_NAME_REACH),
+        ) {
+            if let Some(name) = (start..end).find(|&q| {
+                q.checked_sub(r.p).is_some_and(|len| r.zeros(r.p, len))
+                    && r.eq(q, &[0xff, 0xfe, 0xff, 0])
+                    && q.checked_add(4)
+                        .is_some_and(|at| r.zeros(at, FAV_ZERO_NAME_TAIL))
+            }) {
+                // Zero bytes and an empty name, then zero bytes before the next object or the owner's
+                // fields.
+                r.p = name;
+                s.push(V::from(r.cstring()?));
+                if r.p
+                    .checked_add(FAV_ZERO_NAME_TAIL)
+                    .is_some_and(|at| objat(r, at))
+                {
+                    r.skip(FAV_ZERO_NAME_TAIL);
+                }
+                return Ok(list(s));
+            }
         }
-        return Ok(list(s));
     }
-    if fl == 0 && r.p + 8 <= r.len() && r.pu32(r.p)? == 8 && r.pu32(r.p + 4)? == 0x0100_0000 {
+    if fl == 0
+        && r.p.checked_add(8).is_some_and(|end| end <= r.len())
+        && r.pu32(r.p)? == 8
+        && r.p
+            .checked_add(4)
+            .is_some_and(|at| r.pu32(at).is_ok_and(|w| w == 0x0100_0000))
+    {
         // A view block follows; a top-level display dimension consumes it (`displaydim`).
-        r.favflag = Some(r.p - 4);
+        r.favflag = Some(fl_at);
     }
     if (fl == 0 && objat(r, r.p)) || isclass(r, r.p, DISPLAY)? {
         return Ok(list(s));
     }
-    if fl & FAV_VIEW_BLOCK != 0 && display_object_at(r, r.p + FAV_NEAR_DISPLAY)? {
+    if fl & FAV_VIEW_BLOCK != 0
+        && r.p
+            .checked_add(FAV_NEAR_DISPLAY)
+            .is_some_and(|at| display_object_at(r, at).unwrap_or(false))
+    {
         r.skip(FAV_NEAR_DISPLAY);
         return Ok(list(s));
     }
     if let Some(z) = (fl == 0)
-        .then(|| (1..=FAV_FLAG_BYTES).find(|&z| objat(r, r.p + z)))
+        .then(|| (1..=FAV_FLAG_BYTES).find(|&z| r.p.checked_add(z).is_some_and(|at| objat(r, at))))
         .flatten()
     {
         // A few bytes after the zero flag word before the next object.
@@ -250,57 +291,82 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         r.skip(z);
         return Ok(list(s));
     }
-    let name_at = r.p + FAV_VALUES_AT + 8 * FAV_VALUES + FAV_VALUES_GAP;
-    if fl & FAV_VALUES_FLAG != 0
-        && fl & 0x80 == 0
-        && r.zeros(r.p, FAV_VALUES_AT)
-        && r.eq(name_at, &STRING_MARKER)
+    if let Some(name_at) =
+        r.p.checked_add(FAV_VALUES_AT + 8 * FAV_VALUES + FAV_VALUES_GAP)
     {
-        // Zero bytes, five f64, zero bytes and a `CString`, then zero bytes up
-        // to the next object.
-        r.skip(FAV_VALUES_AT);
-        let values = f64s(r, FAV_VALUES)?;
-        r.p = name_at;
-        s.push(V::from(r.cstring()?));
-        r.p = object_after_zeros(r, r.p, FAV_TAIL_SHORTEST * 2)
-            .ok_or_else(|| bad(format!("favourite handle values tail at +{}", r.p)))?;
-        s.push(V::List(values));
-        return Ok(list(s));
+        if fl & FAV_VALUES_FLAG != 0
+            && fl & 0x80 == 0
+            && r.zeros(r.p, FAV_VALUES_AT)
+            && r.eq(name_at, &STRING_MARKER)
+        {
+            // Zero bytes, five f64, zero bytes and a `CString`, then zero bytes up
+            // to the next object.
+            r.skip(FAV_VALUES_AT);
+            let values = f64s(r, FAV_VALUES)?;
+            r.p = name_at;
+            s.push(V::from(r.cstring()?));
+            r.p = object_after_zeros(r, r.p, FAV_TAIL_SHORTEST * 2)
+                .ok_or_else(|| bad(format!("favourite handle values tail at +{}", r.p)))?;
+            s.push(V::List(values));
+            return Ok(list(s));
+        }
     }
     if let Some(end) = word_view_frames_end(r, fl) {
         // A small u32, three zero bytes and a pair of view frames.
         r.p = end;
         return Ok(list(s));
     }
-    if fl & 0x80 == 0 && r.eq(r.p + 2, &FAV_PLACED_MARK) && objat(r, r.p + FAV_PLACED_TAIL) {
+    if fl & 0x80 == 0
+        && r.p
+            .checked_add(2)
+            .is_some_and(|at| r.eq(at, &FAV_PLACED_MARK))
+        && r.p
+            .checked_add(FAV_PLACED_TAIL)
+            .is_some_and(|at| objat(r, at))
+    {
         r.skip(FAV_PLACED_TAIL);
         return Ok(list(s));
     }
-    if fl & 0x80 == 0 && r.eq(r.p + 2, &FAV_PLACED_MARK) {
-        if let Some(end) = (r.p + FAV_PLACED_TAIL..r.p + FAV_PLACED_TAIL + FAV_VIEW_REACH)
-            .find_map(|q| view_frames_end(r, q))
-        {
-            // The placed tail, words and the view frames.
-            r.p = end;
-            return Ok(list(s));
+    if fl & 0x80 == 0
+        && r.p
+            .checked_add(2)
+            .is_some_and(|at| r.eq(at, &FAV_PLACED_MARK))
+    {
+        if let (Some(start), Some(end_reach)) = (
+            r.p.checked_add(FAV_PLACED_TAIL),
+            r.p.checked_add(FAV_PLACED_TAIL + FAV_VIEW_REACH),
+        ) {
+            if let Some(end) = (start..end_reach).find_map(|q| view_frames_end(r, q)) {
+                // The placed tail, words and the view frames.
+                r.p = end;
+                return Ok(list(s));
+            }
         }
     }
-    if fl & 0x10080 == 0 && r.zeros(r.p, 6) && r.eq(r.p + 6, &STRING_MARKER) {
+    if fl & 0x10080 == 0
+        && r.zeros(r.p, 6)
+        && r.p
+            .checked_add(6)
+            .is_some_and(|at| r.eq(at, &STRING_MARKER))
+    {
         let q = r.p;
         r.skip(6);
         s.push(V::from(r.cstring()?));
-        if objat(r, r.p + 28) {
+        if r.p.checked_add(28).is_some_and(|at| objat(r, at)) {
             r.skip(28);
             return Ok(list(s));
         }
-        if r.back_ref_at(r.p + 28).is_some() && objat(r, r.tag_end(r.p + 28)) {
+        if r.p
+            .checked_add(28)
+            .is_some_and(|at| r.back_ref_at(at).is_some() && objat(r, r.tag_end(at)))
+        {
             r.skip(28);
             r.ptr(None)?;
             return Ok(list(s));
         }
         r.p = q;
     }
-    let l = if ver_or(r, 99999) < 15000 && fl & 0x10080 == 0 {
+    let l: usize = if ver_or(r, 99999) < 15000 && fl & 0x10080 == 0 {
         46
     } else {
         50
@@ -308,20 +374,28 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     let short = if fl == 0
         && ver_or(r, 99999) < FAVOURITE_LAST_STRING_VERSION
         && r.zeros(r.p, FAV_OLD_DISPLAY_TAIL)
-        && object_list_at(r, r.p + FAV_OLD_DISPLAY_TAIL)
+        && r.p
+            .checked_add(FAV_OLD_DISPLAY_TAIL)
+            .is_some_and(|at| object_list_at(r, at))
     {
         // The list's first entry stands four bytes after its tag, where the longer tail ends.
         Some(FAV_OLD_DISPLAY_TAIL)
-    } else if fl & 0x10080 == 0 && !objat(r, r.p + l) {
+    } else if fl & 0x10080 == 0 && r.p.checked_add(l).is_none_or(|at| !objat(r, at)) {
         [28_usize, 30]
             .into_iter()
-            .find(|&k| objat(r, r.p + k))
-            .or_else(|| (fl == 0 && r.zeros(r.p, l + 1) && objat(r, r.p + l + 1)).then_some(l + 1))
+            .find(|&k| r.p.checked_add(k).is_some_and(|at| objat(r, at)))
+            .or_else(|| {
+                let l1 = l.checked_add(1)?;
+                (fl == 0 && r.zeros(r.p, l1) && r.p.checked_add(l1).is_some_and(|at| objat(r, at)))
+                    .then_some(l1)
+            })
             .or_else(|| {
                 (fl == 0
                     && ver_or(r, 99999) < FAVOURITE_LAST_STRING_VERSION
                     && r.zeros(r.p, FAV_OLD_DISPLAY_ZEROS)
-                    && isclass(r, r.p + FAV_OLD_DISPLAY_TAIL, DISPLAY).unwrap_or(false))
+                    && r.p
+                        .checked_add(FAV_OLD_DISPLAY_TAIL)
+                        .is_some_and(|at| isclass(r, at, DISPLAY).unwrap_or(false)))
                 .then_some(FAV_OLD_DISPLAY_TAIL)
             })
     } else {
@@ -330,12 +404,17 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     // Files of `swVersion` 20000 write four more zero bytes before the next object.
     let later = (ver_or(r, 0) >= 20000
         && fl & 0x10080 == 0
-        && !objat(r, r.p + l)
-        && r.zeros(r.p + l, 4)
-        && objat(r, r.p + l + 4))
-    .then_some(l + 4);
+        && r.p.checked_add(l).is_some_and(|at| {
+            !objat(r, at) && r.zeros(at, 4) && at.checked_add(4).is_some_and(|next| objat(r, next))
+        }))
+    .then(|| l.checked_add(4))
+    .flatten();
     let tail = short.or(later).unwrap_or(l);
-    if r.p + tail > r.len() && r.zeros(r.p, r.len() - r.p) {
+    if r.p.checked_add(tail).is_none_or(|end| end > r.len())
+        && r.len()
+            .checked_sub(r.p)
+            .is_some_and(|rest| r.zeros(r.p, rest))
+    {
         r.p = r.len();
         return Ok(list(s));
     }
@@ -345,7 +424,10 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         if fl & 1 != 0 && r.eq(r.p, &[0, 0, 0, 0, 0xff, 0xfe, 0xff]) {
             r.skip(4);
             s.push(V::from(r.cstring()?));
-        } else if fl & 1 != 0 && r.byte(r.p)? == 1 && objat(r, r.p + 1) {
+        } else if fl & 1 != 0
+            && r.byte(r.p)? == 1
+            && r.p.checked_add(1).is_some_and(|at| objat(r, at))
+        {
             // The view fields of a flag with bit 0 can end with byte `1`
             // before the next object.
             r.skip(1);
@@ -353,15 +435,20 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         }
     }
     if fl & 0x80 != 0 {
-        let shortest = r.p + FAV_STRING_LEAD;
+        let shortest =
+            r.p.checked_add(FAV_STRING_LEAD)
+                .ok_or_else(|| bad("favourite handle string lead overflow"))?;
         r.p = r
             .string_after_zeros(r.p, FAV_STRING_REACH - 1)
             .map_or(shortest, |string| string.max(shortest));
         s.push(V::from(r.cstring()?));
-        let mut l = if ver_or(r, 0) >= 16000 || r.ver.is_none() {
+        let mut l: usize = if ver_or(r, 0) >= 16000 || r.ver.is_none() {
             18
         } else if (13000..14000).contains(&ver_or(r, 0)) {
-            if r.zeros(r.p, 14) && !objat(r, r.p + 12) && objat(r, r.p + 14) {
+            if r.zeros(r.p, 14)
+                && r.p.checked_add(12).is_some_and(|at| !objat(r, at))
+                && r.p.checked_add(14).is_some_and(|at| objat(r, at))
+            {
                 14
             } else {
                 12
@@ -373,22 +460,24 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
             l = FAV_SHORT_STRING_GAP;
         } else if ver_or(r, 99999) < 12000 {
             for l2 in [12_usize, 13, 14] {
-                if r.zeros(r.p, l2) && objat(r, r.p + l2) {
+                if r.zeros(r.p, l2) && r.p.checked_add(l2).is_some_and(|at| objat(r, at)) {
                     l = l2;
                     break;
                 }
             }
-            if !objat(r, r.p + l)
+            if r.p.checked_add(l).is_none_or(|at| !objat(r, at))
                 && r.zeros(r.p, FAV_OLD_SKETCH_TAIL + 4)
-                && r.pu16(r.p + FAV_OLD_SKETCH_TAIL + 4)
-                    .is_ok_and(|count| (1..=FAV_SKETCH_GROUPS).contains(&count))
+                && r.p.checked_add(FAV_OLD_SKETCH_TAIL + 4).is_some_and(|at| {
+                    r.pu16(at)
+                        .is_ok_and(|count| (1..=FAV_SKETCH_GROUPS).contains(&count))
+                })
             {
                 // Twelve zero bytes before the sketch's settings word and group count.
                 l = FAV_OLD_SKETCH_TAIL;
             }
-        } else if !objat(r, r.p + l) || !r.zeros(r.p, l) {
-            if let Some(l2) =
-                (FAV_TAIL_SHORTEST..l).find(|&l2| r.zeros(r.p, l2) && objat(r, r.p + l2))
+        } else if r.p.checked_add(l).is_none_or(|at| !objat(r, at)) || !r.zeros(r.p, l) {
+            if let Some(l2) = (FAV_TAIL_SHORTEST..l)
+                .find(|&l2| r.zeros(r.p, l2) && r.p.checked_add(l2).is_some_and(|at| objat(r, at)))
             {
                 l = l2;
             }
@@ -396,8 +485,12 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         if matches!(r.ver, Some(10000 | 11000 | 12000))
             && fl & 0x8800 == 0x8800
             && r.zeros(r.p, FAV_VIEW_STRING_GAP)
-            && favblock(r, r.p + l).is_none()
-            && favblock(r, r.p + FAV_VIEW_STRING_GAP).is_some()
+            && r.p
+                .checked_add(l)
+                .is_none_or(|at| favblock(r, at).is_none())
+            && r.p
+                .checked_add(FAV_VIEW_STRING_GAP)
+                .is_some_and(|at| favblock(r, at).is_some())
         {
             l = FAV_VIEW_STRING_GAP;
         }
@@ -426,8 +519,13 @@ const FAV_FRAMES_WORD_LEAD: usize = 7;
 fn word_view_frames_end(r: &Reader<'_>, fl: u32) -> Option<usize> {
     (fl == 1
         && r.pu32(r.p).is_ok_and(|w| w <= FAV_FRAMES_WORD_MAX)
-        && r.zeros(r.p + 4, FAV_FRAMES_WORD_LEAD - 4))
-    .then(|| view_frames_end(r, r.p + FAV_FRAMES_WORD_LEAD))
+        && r.p
+            .checked_add(4)
+            .is_some_and(|at| r.zeros(at, FAV_FRAMES_WORD_LEAD - 4)))
+    .then(|| {
+        r.p.checked_add(FAV_FRAMES_WORD_LEAD)
+            .and_then(|at| view_frames_end(r, at))
+    })
     .flatten()
 }
 
@@ -442,14 +540,27 @@ const FAV_SHORT_TAIL: usize = 64;
 /// tail); or the head and u32 `0` alone.
 fn short_favhandle(r: &mut Reader<'_>) -> Res<Option<V>> {
     let start = r.p;
-    let bare = start + FAV_SHORT_HEAD.len() + 4;
-    if r.eq(start, &FAV_SHORT_HEAD) && r.zeros(start + FAV_SHORT_HEAD.len(), 4) && objat(r, bare) {
+    let Some(bare) = start.checked_add(const { FAV_SHORT_HEAD.len() + 4 }) else {
+        return Ok(None);
+    };
+    if r.eq(start, &FAV_SHORT_HEAD)
+        && start
+            .checked_add(FAV_SHORT_HEAD.len())
+            .is_some_and(|at| r.zeros(at, 4))
+        && objat(r, bare)
+    {
         // The head and u32 `0`, with no frame.
         r.p = bare;
         return Ok(Some(V::map([("frame", V::None)])));
     }
-    let flag_at = start + FAV_SHORT_HEAD.len() + FAV_SHORT_ZEROS;
-    if !r.eq(start, &FAV_SHORT_HEAD) || !r.zeros(start + FAV_SHORT_HEAD.len(), FAV_SHORT_ZEROS) {
+    let Some(flag_at) = start.checked_add(const { FAV_SHORT_HEAD.len() + FAV_SHORT_ZEROS }) else {
+        return Ok(None);
+    };
+    if !r.eq(start, &FAV_SHORT_HEAD)
+        || !start
+            .checked_add(FAV_SHORT_HEAD.len())
+            .is_some_and(|at| r.zeros(at, FAV_SHORT_ZEROS))
+    {
         return Ok(None);
     }
     let Some(from) = frame_end(r, flag_at) else {
@@ -485,10 +596,10 @@ const VIEW_FRAMES_HEAD: [u8; 6] = [1, 0, 0, 0, 0, 0];
 const DISPLAY_VIEW_FRAMES: usize = 2;
 
 pub(crate) fn view_block_end(r: &Reader<'_>, fp: usize) -> Option<usize> {
-    if r.pu32(fp).ok()? != 0 || r.pu32(fp + 4).ok()? != 8 {
+    if r.pu32(fp).ok()? != 0 || r.pu32(fp.checked_add(4)?).ok()? != 8 {
         return None;
     }
-    view_frames_end(r, fp + DISPLAY_VIEW_HEAD)
+    view_frames_end(r, fp.checked_add(DISPLAY_VIEW_HEAD)?)
 }
 
 /// Where a pair of view frames at `at` ends: u32 `1`, u16 `0`, then each frame is a flag byte, twelve f64 (three
@@ -497,13 +608,13 @@ pub(crate) fn view_frames_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     if !r.eq(at, &VIEW_FRAMES_HEAD) {
         return None;
     }
-    let mut q = at + VIEW_FRAMES_HEAD.len();
+    let mut q = at.checked_add(VIEW_FRAMES_HEAD.len())?;
     for index in 0..DISPLAY_VIEW_FRAMES {
         if index != 0 {
             if r.byte(q).ok()? != 0 {
                 return None;
             }
-            q += 1;
+            q = q.checked_add(1)?;
         }
         q = frame_end(r, q)?;
     }

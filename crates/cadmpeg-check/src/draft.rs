@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Atomic staging for neutral entity transfer.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::BorrowMut;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::BuildHasher;
@@ -278,8 +280,12 @@ impl<A> ModelDraft<A> {
                     retained.then_some(kept),
                 ));
             }
-            position += 1;
-            kept += usize::from(retained);
+            if let Some(next) = position.checked_add(1_usize) {
+                position = next;
+            }
+            if let Some(next) = kept.checked_add(usize::from(retained)) {
+                kept = next;
+            }
             retained
         });
         let Some(index) = &mut self.insertion_index else {
@@ -996,8 +1002,11 @@ fn index_committed_identities(
     unknowns: &[cadmpeg_ir::native::unknown::UnknownRecord],
     unknown_namespace: Option<&str>,
 ) -> CommittedIdentityIndex {
-    let mut identities =
-        CommittedIdentityIndex::with_capacity(base.entity_count() + unknowns.len());
+    let mut identities = if let Some(cap) = base.entity_count().checked_add(unknowns.len()) {
+        CommittedIdentityIndex::with_capacity(cap)
+    } else {
+        CommittedIdentityIndex::with_capacity(base.entity_count())
+    };
     macro_rules! collect_model_identities {
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
             $(for (index, entity) in base.$home.$field.iter().enumerate() {
@@ -1117,8 +1126,9 @@ fn stage_committed_identities(
     macro_rules! stage_model {
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {$(
             for (offset, entity) in candidate.$home.$field.iter().enumerate() {
-                let index = base.$home.$field.len() + offset;
-                staged.push((identity_hash(entity.identity()), CommittedIdentity::entity(<$ty as EntitySchema>::KIND, index)));
+                if let Some(index) = base.$home.$field.len().checked_add(offset) {
+                    staged.push((identity_hash(entity.identity()), CommittedIdentity::entity(<$ty as EntitySchema>::KIND, index)));
+                }
             }
         )*};
     }
@@ -1142,15 +1152,16 @@ fn stage_committed_identities(
                     .and_then(|namespace| namespace.arenas().get(arena))
                     .map_or(0, Vec::len);
                 for (offset, record) in records.iter().enumerate() {
-                    let record_position = start + offset;
-                    staged.push((
-                        identity_hash(record.id()),
-                        CommittedIdentity::Native {
-                            namespace_hash,
-                            arena_hash,
-                            record: record_position,
-                        },
-                    ));
+                    if let Some(record_position) = start.checked_add(offset) {
+                        staged.push((
+                            identity_hash(record.id()),
+                            CommittedIdentity::Native {
+                                namespace_hash,
+                                arena_hash,
+                                record: record_position,
+                            },
+                        ));
+                    }
                 }
             }
         }
@@ -1218,7 +1229,10 @@ impl<D: BorrowMut<CadIr>> CommitState<'_, D> {
                 ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {$(
                     let start = starts[<$ty as EntitySchema>::KIND.index()];
                     for (offset, entity) in self.base.borrow().$home.$field.get(start..).ok_or_else(|| CodecError::malformed("append-only staging removed an arena prefix"))?.iter().enumerate() {
-                        identities.insert(identity_hash(entity.identity()), CommittedIdentity::entity(<$ty as EntitySchema>::KIND, start + offset));
+                        let index = start
+                            .checked_add(offset)
+                            .ok_or_else(|| CodecError::malformed("committed entity index overflow"))?;
+                        identities.insert(identity_hash(entity.identity()), CommittedIdentity::entity(<$ty as EntitySchema>::KIND, index));
                     }
                 )*};
             }
@@ -1262,10 +1276,10 @@ impl<D: BorrowMut<CadIr>> CommitState<'_, D> {
         let lengths = ModelCheckpoint::capture(base).lengths;
         let transferred = before_apply();
         for (hash, slot) in staged {
-            identities.insert(
-                hash,
-                CommittedIdentity::entity(slot.kind, lengths[slot.kind.index()] + slot.index),
-            );
+            let index = lengths[slot.kind.index()]
+                .checked_add(slot.index)
+                .ok_or_else(|| CodecError::malformed("committed entity index overflow"))?;
+            identities.insert(hash, CommittedIdentity::entity(slot.kind, index));
         }
         base.geometry.append(draft.staged.geometry);
         base.model.append(draft.staged.model);

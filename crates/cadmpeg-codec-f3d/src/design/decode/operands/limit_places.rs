@@ -2,6 +2,7 @@
 //! The components that the start, termination and profile groups of an Extrude,
 //! and the operand groups of the other features that sweep a profile, name
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -334,20 +335,19 @@ impl<'a> Reader<'a> {
     fn place(&self, scope: u32, index: u32) -> Option<LimitPlace> {
         let (start, end, version) =
             self.frame(index, LOCATOR_TYPE, |version| matches!(version, 2 | 3 | 5))?;
-        let mut at = start
-            + match version {
-                2 => typed_locator::CONSTRUCTION_REFERENCE,
-                3 => locator::NONZERO_RECORD_REFERENCE,
-                _ => wide_locator::NONZERO_RECORD_REFERENCE,
-            };
+        let mut at = start.checked_add(match version {
+            2 => typed_locator::CONSTRUCTION_REFERENCE,
+            3 => locator::NONZERO_RECORD_REFERENCE,
+            _ => wide_locator::NONZERO_RECORD_REFERENCE,
+        })?;
         take_record_reference(self.bytes, &mut at)?;
         let identity = *self.bytes.get(at)?;
-        at += 1;
+        at = at.checked_add(1_usize)?;
         let placement = match identity {
             1 => SketchPlacementMatrix::IDENTITY,
             0 => {
                 let matrix = rigid_transform_at(self.bytes, at)?;
-                at += MATRIX_LEN;
+                at = at.checked_add(MATRIX_LEN)?;
                 matrix
             }
             _ => return None,
@@ -356,7 +356,7 @@ impl<'a> Reader<'a> {
             if self.bytes.get(at) != Some(&0) {
                 return None;
             }
-            at += 1;
+            at = at.checked_add(1_usize)?;
         }
         let (backlink, _) = take_record_reference(self.bytes, &mut at)?;
         let (wrapper, _) = take_record_reference(self.bytes, &mut at)?;
@@ -395,10 +395,13 @@ impl<'a> Reader<'a> {
     fn body_context(&self, index: u32) -> Option<DesignRelaxedGuidText> {
         let (start, end, _) = self.frame(index, BODY_SELECTION_TYPE, |version| version == 1)?;
         let bytes = self.bytes.get(..end)?;
-        let count_at = start + body_selection::REFERENCE_COUNT;
+        let count_at = start.checked_add(body_selection::REFERENCE_COUNT)?;
         let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
         let pairs = count.checked_mul(persistent_pair::LEN)?;
-        let context_at = context_at(bytes, (count_at + size_of::<u32>()).checked_add(pairs)?)?;
+        let context_at = context_at(
+            bytes,
+            count_at.checked_add(size_of::<u32>())?.checked_add(pairs)?,
+        )?;
         let (text, _) = lp_utf16_bounded(bytes, context_at, 36..=38)?;
         let (text, _) = unbraced_guid(text, context_at)?;
         (text.len() == 36).then_some(text)?.try_into().ok()
@@ -414,7 +417,7 @@ impl<'a> Reader<'a> {
         } else {
             selection_v3::NESTED_REFERENCE
         };
-        Some(guid(bytes, context_at(bytes, start + nested)?)?.0)
+        Some(guid(bytes, context_at(bytes, start.checked_add(nested)?)?)?.0)
     }
 }
 
@@ -425,7 +428,7 @@ fn context_at(bytes: &[u8], mut at: usize) -> Option<usize> {
     if View::u32_le_at(bytes, at)? != 1 {
         return None;
     }
-    Some(guid(bytes, at + 4)?.1)
+    Some(guid(bytes, at.checked_add(4_usize)?)?.1)
 }
 
 fn guid(bytes: &[u8], at: usize) -> Option<(DesignRelaxedGuidText, usize)> {

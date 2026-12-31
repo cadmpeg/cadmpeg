@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic dimension records stored in `PMISemanticDataDB`.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -22,7 +23,7 @@ use crate::records::PmiDimension;
 use crate::stored::NATIVE_TO_IR;
 
 mod patch_slots;
-use patch_slots::{BooleanPatchSlot, FloatPatchSlot, IntegerPatchSlot};
+use patch_slots::{write_bool, write_f64, write_i64};
 
 fn exact_count(value: f64) -> Option<i64> {
     // resource-cap: MAX_EXCLUSIVE_COUNT = N
@@ -310,16 +311,20 @@ pub(crate) fn patch_payload(
                 continue;
             }
         };
-        FloatPatchSlot::read(payload, record.offset, ctx)?.write(native_value);
-        IntegerPatchSlot::read(payload, record.offset, "valPrecision", ctx)?
-            .write(semantic.precision)
-            .map_err(cadmpeg_core::CodecError::malformed)?;
+        write_f64(payload, record.offset, native_value, ctx)?;
+        write_i64(
+            payload,
+            record.offset,
+            "valPrecision",
+            semantic.precision,
+            ctx,
+        )?;
         for (field, value) in [
             ("isBasic", semantic.basic),
             ("isInspection", semantic.inspection),
             ("isReferenceOnly", semantic.reference_only),
         ] {
-            BooleanPatchSlot::read(payload, record.offset, field, ctx)?.write(value);
+            write_bool(payload, record.offset, field, value, ctx)?;
         }
         if semantic.display_text.as_deref() != record.display_text() {
             let (Some((previous, offset)), Some(text)) = (
@@ -333,45 +338,30 @@ pub(crate) fn patch_payload(
                 );
                 continue;
             };
-            if text.len() != previous.len() {
-                keep(
-                    parameter,
-                    &record.id,
-                    "display text; the record cannot change the display-text width",
-                );
-                continue;
+            match cadmpeg_core::bytes::replace_same_length(
+                payload,
+                *offset,
+                previous.len(),
+                text.as_bytes(),
+            ) {
+                Ok(()) => {}
+                Err(cadmpeg_core::bytes::FixedWriteError::Resize) => {
+                    keep(
+                        parameter,
+                        &record.id,
+                        "display text; the record cannot change the display-text width",
+                    );
+                }
+                Err(cadmpeg_core::bytes::FixedWriteError::Range(error)) => {
+                    return Err(cadmpeg_core::CodecError::malformed(format_args!(
+                        "SLDPRT PMI record {} {error}",
+                        record.id
+                    )));
+                }
             }
-            patch_bytes(payload, *offset, text.as_bytes(), &record.id)?;
         }
     }
     Ok(kept)
-}
-
-fn patch_bytes(
-    payload: &mut [u8],
-    offset: u64,
-    bytes: &[u8],
-    record: &str,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let start = usize::try_from(offset).map_err(|_| {
-        cadmpeg_core::CodecError::malformed(format_args!(
-            "SLDPRT PMI record {record} exceeds address space"
-        ))
-    })?;
-    let end = start.checked_add(bytes.len()).ok_or_else(|| {
-        cadmpeg_core::CodecError::malformed(format_args!(
-            "SLDPRT PMI record {record} offset overflows"
-        ))
-    })?;
-    payload
-        .get_mut(start..end)
-        .ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed(format_args!(
-                "SLDPRT PMI record {record} lies outside its block"
-            ))
-        })?
-        .copy_from_slice(bytes);
-    Ok(())
 }
 
 #[derive(Debug, Clone)]
@@ -640,7 +630,7 @@ pub(crate) fn dimensions(
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<PmiDimension>, CodecError> {
     let mut records = Vec::new();
-    let mut seen = HashSet::<String>::new();
+    let mut seen = HashMap::<String, Vec<PmiDimension>>::new();
     for source in scan.sections() {
         let Some(section) = source.name() else {
             continue;
@@ -672,7 +662,7 @@ pub(crate) fn parse_payload(
 ) -> Result<Vec<PmiDimension>, CodecError> {
     let mut annotations = Annotations::default();
     let mut records = Vec::new();
-    let mut seen = HashSet::<String>::new();
+    let mut seen = HashMap::<String, Vec<PmiDimension>>::new();
     let stream = cadmpeg_ir::stream_name!("Contents/PMISemanticDataDB");
     collect_dimensions(
         ctx,
@@ -692,7 +682,7 @@ pub(crate) fn parse_payload(
 
 struct DimensionOutput<'a> {
     records: &'a mut Vec<PmiDimension>,
-    seen: &'a mut HashSet<String>,
+    seen: &'a mut HashMap<String, Vec<PmiDimension>>,
 }
 
 fn collect_dimensions(
@@ -716,11 +706,24 @@ fn collect_dimensions(
     let work = WorkBudget::new(work_limit);
     while let Some((guid, offset)) = candidates.next() {
         let normalized = guid.to_ascii_lowercase();
-        if seen.contains(&normalized) {
-            continue;
-        }
         match extract_dimension(ctx, payload, offset, &normalized, parent, &work) {
-            Ok(Some(record)) => {
+            Ok(Some(mut record)) => {
+                if let Some(existing) = seen.get_mut(&normalized) {
+                    if existing
+                        .iter()
+                        .any(|prior| equivalent_dimensions(prior, &record))
+                    {
+                        continue;
+                    }
+                    record.id = format!("sldprt:pmi:dimension#{normalized}:{offset}");
+                    losses.push(SldprtLossCode::PmiDimensionUnbound.note(format!(
+                        "PMISemanticDataDB map at offset {offset} (guid {normalized}) conflicts \
+                         with an earlier record for the same GUID; both records are kept."
+                    )));
+                    existing.push(record.clone());
+                } else {
+                    seen.insert(normalized, vec![record.clone()]);
+                }
                 crate::annotations::note(
                     annotations,
                     crate::annotations::native_key(&record.id)?,
@@ -752,13 +755,15 @@ fn collect_dimensions(
                 );
             }
             Err(PmiParseError::Capped) => {
-                let skipped = candidates.count() + 1;
+                let skipped = candidates
+                    .count()
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("PMI candidate count overflows"))?;
                 losses.push(parse_capped_loss(parent, payload.len(), offset, skipped));
                 return Ok(());
             }
             Err(PmiParseError::Resource(error)) => return Err(error),
         }
-        seen.insert(normalized);
     }
     Ok(())
 }
@@ -925,20 +930,21 @@ fn contains_fixstr_key(window: &[u8], key: &str) -> bool {
     let Ok(key_len) = u8::try_from(key.len()) else {
         return false;
     };
-    let mut encoded = Vec::with_capacity(key.len() + 1);
+    let mut encoded = Vec::with_capacity(32);
     encoded.push(0xa0 | key_len);
     encoded.extend_from_slice(key.as_bytes());
     memchr::memmem::find(window, &encoded).is_some()
 }
 
 fn candidate_maps(payload: &[u8]) -> impl Iterator<Item = (&str, usize)> {
-    let scan = if payload.len() > 36 {
-        &payload[23..payload.len() - 13]
-    } else {
-        &[][..]
-    };
+    let scan = payload
+        .len()
+        .checked_sub(13)
+        .filter(|&end| end > 23)
+        .and_then(|end| payload.get(23..end))
+        .unwrap_or(&[]);
     memchr::memchr_iter(b'-', scan).filter_map(move |rel| {
-        let offset = rel + 36;
+        let offset = rel.checked_add(36)?;
         let marker = *payload.get(offset)?;
         if matches!(
             Marker::from_u8(marker),
@@ -1051,35 +1057,35 @@ fn parse_scalar<'a>(
         }),
         Marker::Bin8 => {
             let len = usize::from(take_u8(bytes, cursor)?);
-            skip_bytes(bytes, cursor, len)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, len)?;
             Some(opaque(start))
         }
         Marker::Bin16 => {
             let len = usize::from(take_u16(bytes, cursor)?);
-            skip_bytes(bytes, cursor, len)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, len)?;
             Some(opaque(start))
         }
         Marker::Bin32 => {
             let len = usize::try_from(take_u32(bytes, cursor)?).ok()?;
-            skip_bytes(bytes, cursor, len)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, len)?;
             Some(opaque(start))
         }
         Marker::Ext8 => {
             let len = usize::from(take_u8(bytes, cursor)?);
             let _typeid = take_u8(bytes, cursor)?;
-            skip_bytes(bytes, cursor, len)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, len)?;
             Some(opaque(start))
         }
         Marker::Ext16 => {
             let len = usize::from(take_u16(bytes, cursor)?);
             let _typeid = take_u8(bytes, cursor)?;
-            skip_bytes(bytes, cursor, len)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, len)?;
             Some(opaque(start))
         }
         Marker::Ext32 => {
             let len = usize::try_from(take_u32(bytes, cursor)?).ok()?;
             let _typeid = take_u8(bytes, cursor)?;
-            skip_bytes(bytes, cursor, len)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, len)?;
             Some(opaque(start))
         }
         Marker::F32 => {
@@ -1087,7 +1093,7 @@ fn parse_scalar<'a>(
             Some(SpannedValue {
                 kind: ValueKind::Float(f64::from(f32::from_bits(bits))),
                 start,
-                data_offset: start + 1,
+                data_offset: start.checked_add(1)?,
             })
         }
         Marker::F64 => {
@@ -1095,75 +1101,75 @@ fn parse_scalar<'a>(
             Some(SpannedValue {
                 kind: ValueKind::Float(f64::from_bits(bits)),
                 start,
-                data_offset: start + 1,
+                data_offset: start.checked_add(1)?,
             })
         }
         Marker::U8 => Some(SpannedValue {
             kind: ValueKind::Int(i64::from(take_u8(bytes, cursor)?)),
             start,
-            data_offset: start + 1,
+            data_offset: start.checked_add(1)?,
         }),
         Marker::U16 => Some(SpannedValue {
             kind: ValueKind::Int(i64::from(take_u16(bytes, cursor)?)),
             start,
-            data_offset: start + 1,
+            data_offset: start.checked_add(1)?,
         }),
         Marker::U32 => Some(SpannedValue {
             kind: ValueKind::Int(i64::from(take_u32(bytes, cursor)?)),
             start,
-            data_offset: start + 1,
+            data_offset: start.checked_add(1)?,
         }),
         Marker::U64 => {
             let value = take_u64(bytes, cursor)?;
             Some(SpannedValue {
                 kind: i64::try_from(value).map_or(ValueKind::Opaque, ValueKind::Int),
                 start,
-                data_offset: start + 1,
+                data_offset: start.checked_add(1)?,
             })
         }
         Marker::I8 => Some(SpannedValue {
             kind: ValueKind::Int(i64::from(take_u8(bytes, cursor)?.cast_signed())),
             start,
-            data_offset: start + 1,
+            data_offset: start.checked_add(1)?,
         }),
         Marker::I16 => Some(SpannedValue {
             kind: ValueKind::Int(i64::from(take_u16(bytes, cursor)?.cast_signed())),
             start,
-            data_offset: start + 1,
+            data_offset: start.checked_add(1)?,
         }),
         Marker::I32 => Some(SpannedValue {
             kind: ValueKind::Int(i64::from(take_u32(bytes, cursor)?.cast_signed())),
             start,
-            data_offset: start + 1,
+            data_offset: start.checked_add(1)?,
         }),
         Marker::I64 => Some(SpannedValue {
             kind: ValueKind::Int(take_u64(bytes, cursor)?.cast_signed()),
             start,
-            data_offset: start + 1,
+            data_offset: start.checked_add(1)?,
         }),
         Marker::FixExt1 => {
             let _typeid = take_u8(bytes, cursor)?;
-            skip_bytes(bytes, cursor, 1)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, 1)?;
             Some(opaque(start))
         }
         Marker::FixExt2 => {
             let _typeid = take_u8(bytes, cursor)?;
-            skip_bytes(bytes, cursor, 2)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, 2)?;
             Some(opaque(start))
         }
         Marker::FixExt4 => {
             let _typeid = take_u8(bytes, cursor)?;
-            skip_bytes(bytes, cursor, 4)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, 4)?;
             Some(opaque(start))
         }
         Marker::FixExt8 => {
             let _typeid = take_u8(bytes, cursor)?;
-            skip_bytes(bytes, cursor, 8)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, 8)?;
             Some(opaque(start))
         }
         Marker::FixExt16 => {
             let _typeid = take_u8(bytes, cursor)?;
-            skip_bytes(bytes, cursor, 16)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, 16)?;
             Some(opaque(start))
         }
         Marker::Str8
@@ -1202,7 +1208,9 @@ fn parse_map<'a>(
         return Ok(None);
     };
     let mut values = BTreeMap::new();
-    let next_depth = depth + 1;
+    let next_depth = depth
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("PMI MsgPack depth overflows"))?;
     for _ in 0..len {
         let Some(key_value) =
             parse_value(ctx, bytes, cursor, next_depth, parse.with(Shape::Scalar))?
@@ -1249,7 +1257,9 @@ fn parse_array<'a>(
     };
     let items = parse.shape == Shape::Items;
     let mut first = None;
-    let next_depth = depth + 1;
+    let next_depth = depth
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("PMI MsgPack depth overflows"))?;
     for index in 0..len {
         let keep = items && index == 0;
         let shape = if keep { Shape::Item } else { Shape::Skip };
@@ -1280,8 +1290,7 @@ fn parse_string<'a>(
     parse: Parse<'_>,
 ) -> Option<SpannedValue<'a>> {
     let data_offset = *cursor;
-    let end = cursor.checked_add(len)?;
-    let value = bytes.get(*cursor..end)?;
+    let value = cadmpeg_core::bytes::take_at(bytes, cursor, len)?;
     let kind = if parse.shape == Shape::Skip {
         ValueKind::Opaque
     } else {
@@ -1290,7 +1299,6 @@ fn parse_string<'a>(
         }
         std::str::from_utf8(value).map_or(ValueKind::Opaque, ValueKind::String)
     };
-    *cursor = end;
     Some(SpannedValue {
         kind,
         start,
@@ -1298,17 +1306,9 @@ fn parse_string<'a>(
     })
 }
 
-fn skip_bytes(bytes: &[u8], cursor: &mut usize, len: usize) -> Option<()> {
-    let end = cursor.checked_add(len)?;
-    // discarded-value: the skipped range is proven to lie in the record; ? states the refusal and the slice has no reader
-    let _ = bytes.get(*cursor..end)?;
-    *cursor = end;
-    Some(())
-}
-
 fn take_u8(bytes: &[u8], cursor: &mut usize) -> Option<u8> {
     let value = *bytes.get(*cursor)?;
-    *cursor += 1;
+    *cursor = cursor.checked_add(1)?;
     Some(value)
 }
 

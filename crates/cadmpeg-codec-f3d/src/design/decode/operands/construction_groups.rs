@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Construction operand groups, paths, transforms, and identities.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::extrude_roles::{assign_extrude_face_roles, assign_slotted_extrude_face_targets};
 use super::extrude_selections::parse_extrude_identity_member;
@@ -411,22 +412,33 @@ pub(super) fn parse_construction_operand_group_in_stream(
     };
     // The indexed header is the three-digit class tag, the u64 entity id whose
     // low word is the record index, and the record's own empty name.
-    if bytes.get(start + 11..start + 19) != Some(&[0; 8]) {
+    let (Some(header_end), Some(empty_name_end)) =
+        (start.checked_add(11_usize), start.checked_add(19_usize))
+    else {
+        return NotAGroup;
+    };
+    if bytes.get(header_end..empty_name_end) != Some(&[0; 8]) {
         return NotAGroup;
     }
-    let end = next_indexed_record_offset_with_index(bytes, start + 1, header.record_index)
+    let Some(search_start) = start.checked_add(1_usize) else {
+        return NotAGroup;
+    };
+    let end = next_indexed_record_offset_with_index(bytes, search_start, header.record_index)
         .unwrap_or(bytes.len());
     let Some(record_bytes) = bytes.get(..end) else {
         return NotAGroup;
     };
-    let Some(mut cursor) = payload_prologue(record_bytes, start + 19, end) else {
+    let Some(mut cursor) = payload_prologue(record_bytes, empty_name_end, end) else {
         return NotAGroup;
     };
     let member_count_at = cursor;
     let Some(member_count) = View::u32_le_at(record_bytes, cursor) else {
         return NotAGroup;
     };
-    cursor += 4;
+    let Some(next) = cursor.checked_add(4_usize) else {
+        return NotAGroup;
+    };
+    cursor = next;
     if end
         .checked_sub(cursor)
         .is_none_or(|remaining| index_from_u32(member_count) > remaining)
@@ -446,7 +458,10 @@ pub(super) fn parse_construction_operand_group_in_stream(
         .zip(&mut auxiliary_slots)
     {
         if record_bytes.get(cursor) == Some(&0) {
-            cursor += 1;
+            let Some(next) = cursor.checked_add(1_usize) else {
+                return NotAGroup;
+            };
+            cursor = next;
             continue;
         }
         *present = true;
@@ -462,7 +477,10 @@ pub(super) fn parse_construction_operand_group_in_stream(
     let Some(trailing_count) = View::u32_le_at(record_bytes, cursor) else {
         return NotAGroup;
     };
-    cursor += 4;
+    let Some(next) = cursor.checked_add(4_usize) else {
+        return NotAGroup;
+    };
+    cursor = next;
     if end
         .checked_sub(cursor)
         .is_none_or(|remaining| index_from_u32(trailing_count) > remaining)
@@ -487,7 +505,10 @@ pub(super) fn parse_construction_operand_group_in_stream(
         if record_bytes.get(cursor) != Some(&0) {
             return NotAGroup;
         }
-        cursor += 1;
+        let Some(next) = cursor.checked_add(1_usize) else {
+            return NotAGroup;
+        };
+        cursor = next;
     }
     let role_at = cursor;
     let (Some(0), Some(role)) = (
@@ -497,15 +518,24 @@ pub(super) fn parse_construction_operand_group_in_stream(
         return NotAGroup;
     };
     let role = DesignOperandRole::from_raw(role);
-    cursor += 8;
-    if record_bytes.get(cursor..cursor + 10) != Some(&[0; 10]) {
+    let Some(next) = cursor.checked_add(8_usize) else {
+        return NotAGroup;
+    };
+    cursor = next;
+    let Some(zero_end) = cursor.checked_add(10_usize) else {
+        return NotAGroup;
+    };
+    if record_bytes.get(cursor..zero_end) != Some(&[0; 10]) {
         return NotAGroup;
     }
-    cursor += 10;
+    cursor = zero_end;
     let opaque_index_at = cursor;
+    let Some(opaque_scalar_at) = cursor.checked_add(4_usize) else {
+        return NotAGroup;
+    };
     let (Some(opaque_index), Some(opaque_scalar)) = (
         View::u32_le_at(record_bytes, cursor),
-        View::f64_le_at(record_bytes, cursor + 4),
+        View::f64_le_at(record_bytes, opaque_scalar_at),
     ) else {
         return NotAGroup;
     };
@@ -515,7 +545,10 @@ pub(super) fn parse_construction_operand_group_in_stream(
     let Some(opaque_scalar) = cadmpeg_ir::scalar::FiniteReal::new(opaque_scalar) else {
         return NotAGroup;
     };
-    cursor += 12;
+    let Some(next) = cursor.checked_add(12_usize) else {
+        return NotAGroup;
+    };
+    cursor = next;
 
     let Some(nested_index) = header.record_index.checked_add(1) else {
         return Unclosed;
@@ -538,7 +571,10 @@ pub(super) fn parse_construction_operand_group_in_stream(
             if View::u32_le_at(record_bytes, tail) != Some(opaque_index.get()) {
                 continue;
             }
-            tail += 4;
+            let Some(next) = tail.checked_add(4_usize) else {
+                continue;
+            };
+            tail = next;
         }
         let Some(close) =
             super::tail_marker::selection_close(record_bytes, tail, header.record_index, Some(end))
@@ -549,11 +585,14 @@ pub(super) fn parse_construction_operand_group_in_stream(
             continue;
         }
         let flags = close.separator;
-        if flags[flags.len() - 2] > 1 || flags[flags.len() - 1] > 1 {
+        let &[.., variant_flag, closing_byte] = flags else {
+            continue;
+        };
+        if variant_flag > 1 || closing_byte > 1 {
             continue;
         }
-        let variant = flags[flags.len() - 2] != 0;
-        let closing_flag = flags[flags.len() - 1] != 0;
+        let variant = variant_flag != 0;
+        let closing_flag = closing_byte != 0;
         let ordinary = Some(close.status) == header.record_index.checked_add(2);
         let Some((paired_class_tag, after_tag)) =
             lp_ascii_filtered_view(bytes, end, 3..=3, u8::is_ascii_digit)
@@ -572,6 +611,9 @@ pub(super) fn parse_construction_operand_group_in_stream(
                 super::split_groups::registered_companion(bytes, meta, header, close.status)
             });
         if !ordinary && !compact {
+            let Some(marker_after) = after_tag.checked_add(size_of::<u32>()) else {
+                continue;
+            };
             let separate_marker = repeats_ordinal
                 && close.status > nested_index
                 && offsets.is_some_and(|offsets| {
@@ -579,7 +621,7 @@ pub(super) fn parse_construction_operand_group_in_stream(
                         bytes,
                         offsets.get_or_init(|| IndexedRecordOffsets::build(bytes)),
                         close.status,
-                        after_tag + size_of::<u32>(),
+                        marker_after,
                     )
                 });
             if !separate_marker {
@@ -636,12 +678,15 @@ pub(super) fn parse_construction_operand_group_in_stream(
         };
         members.push(cadmpeg_f3d_native::records::identity::Located { value, offset });
     }
+    let Some(member_take) = members.len().checked_add(1_usize) else {
+        return Unclosed;
+    };
     if compact
         && !scope
             .reference_members()
             .values()
             .skip(index_from_u32(scope_reference_ordinal))
-            .take(members.len() + 1)
+            .take(member_take)
             .copied()
             .eq(std::iter::once(header.record_index)
                 .chain(members.iter().map(|member| member.value)))
@@ -657,6 +702,9 @@ pub(super) fn parse_construction_operand_group_in_stream(
         };
         trailing_records.push(cadmpeg_f3d_native::records::identity::Located { value, offset });
     }
+    let Some(opaque_scalar_offset) = opaque_index_offset.checked_add(4_u64) else {
+        return Unclosed;
+    };
     let Ok(frame) = DesignConstructionOperandGroupFrame::from_parts(
         cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
             member_count_offset,
@@ -669,7 +717,7 @@ pub(super) fn parse_construction_operand_group_in_stream(
             opaque_index,
             opaque_index_offset,
             opaque_scalar,
-            opaque_scalar_offset: opaque_index_offset + 4,
+            opaque_scalar_offset,
             variant,
             closing_flag,
         },
@@ -802,13 +850,14 @@ pub(super) fn parse_construction_operand_flag(
     header: &DesignRecordHeader,
 ) -> Option<cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandFlag> {
     let start = usize::try_from(header.byte_offset).ok()?;
-    if bytes.get(start + 11..start + 21)? != [0; 10]
-        || bytes.get(start + 21) != Some(&1)
-        || bytes.get(start + 23) != Some(&0)
+    let value_at = start.checked_add(22_usize)?;
+    if bytes.get(start.checked_add(11_usize)?..start.checked_add(21_usize)?)? != [0; 10]
+        || bytes.get(start.checked_add(21_usize)?) != Some(&1)
+        || bytes.get(start.checked_add(23_usize)?) != Some(&0)
     {
         return None;
     }
-    let value = match bytes.get(start + 22)? {
+    let value = match bytes.get(value_at)? {
         0 => false,
         1 => true,
         _ => return None,
@@ -819,7 +868,7 @@ pub(super) fn parse_construction_operand_flag(
             byte_offset: header.byte_offset,
             class_tag: header.class_tag.clone(),
             value,
-            value_offset: u64::try_from(start + 22).ok()?,
+            value_offset: u64::try_from(value_at).ok()?,
         },
     )
 }
@@ -881,39 +930,43 @@ pub(super) fn parse_construction_operand_path(
     header: &DesignRecordHeader,
 ) -> Option<cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandPath> {
     let start = usize::try_from(header.byte_offset).ok()?;
-    let entity_at =
-        if bytes.get(start + 11..start + 21)? == [0; 10] && bytes.get(start + 21) == Some(&1) {
-            start + 22
-        } else if extended_construction_path_prefix(bytes, start)? {
-            start + extended_path::ENTITY_REFERENCE
-        } else {
-            return None;
-        };
+    let entity_at = if bytes.get(start.checked_add(11_usize)?..start.checked_add(21_usize)?)?
+        == [0; 10]
+        && bytes.get(start.checked_add(21_usize)?) == Some(&1)
+    {
+        start.checked_add(22_usize)?
+    } else if extended_construction_path_prefix(bytes, start)? {
+        start.checked_add(extended_path::ENTITY_REFERENCE)?
+    } else {
+        return None;
+    };
     let entity_ref = View::u64_le_at(bytes, entity_at)?;
     let entity_ref_offset = u64::try_from(entity_at).ok()?;
-    let placement_at = entity_at + 8;
-    let (placement, mut cursor) = if bytes.get(placement_at..placement_at + 3)? == [0; 3] {
-        let transform = rigid_transform_at(bytes, placement_at + 3)?;
-        if bytes.get(placement_at + 131) != Some(&0) {
+    let placement_at = entity_at.checked_add(8_usize)?;
+    let (placement, mut cursor) = if bytes.get(placement_at..placement_at.checked_add(3_usize)?)?
+        == [0; 3]
+    {
+        let transform = rigid_transform_at(bytes, placement_at.checked_add(3_usize)?)?;
+        if bytes.get(placement_at.checked_add(131_usize)?) != Some(&0) {
             return None;
         }
         (
-            cadmpeg_f3d_native::records::topology::construction::DesignConstructionPathPlacement::Transform(
-                transform,
-            ),
-            placement_at + 132,
-        )
+                cadmpeg_f3d_native::records::topology::construction::DesignConstructionPathPlacement::Transform(
+                    transform,
+                ),
+                placement_at.checked_add(132_usize)?,
+            )
     } else {
-        let variant = match bytes.get(placement_at..placement_at + 4)? {
+        let variant = match bytes.get(placement_at..placement_at.checked_add(4_usize)?)? {
             [0, 0, variant @ (0 | 1), 0] => *variant != 0,
             _ => return None,
         };
         (
-            cadmpeg_f3d_native::records::topology::construction::DesignConstructionPathPlacement::Compact(
-                variant,
-            ),
-            placement_at + 4,
-        )
+                cadmpeg_f3d_native::records::topology::construction::DesignConstructionPathPlacement::Compact(
+                    variant,
+                ),
+                placement_at.checked_add(4_usize)?,
+            )
     };
     let (scope_record_index, scope_record_index_offset) =
         take_record_reference(bytes, &mut cursor)?;
@@ -923,7 +976,7 @@ pub(super) fn parse_construction_operand_path(
     let (nested_record_index, nested_record_index_offset) =
         take_record_reference(bytes, &mut cursor)?;
     if nested_record_index != header.record_index.checked_add(2)?
-        || bytes.get(cursor..cursor + 6)? != [0; 6]
+        || bytes.get(cursor..cursor.checked_add(6_usize)?)? != [0; 6]
     {
         return None;
     }
@@ -958,21 +1011,19 @@ pub(super) fn parse_construction_operand_path(
 }
 
 pub(super) fn extended_construction_path_prefix(bytes: &[u8], start: usize) -> Option<bool> {
-    let zero_run = start + extended_path::ZERO_RUN;
-    let trailing_zero_run = start + extended_path::TRAILING_ZERO_RUN;
+    let zero_run = start.checked_add(extended_path::ZERO_RUN)?;
+    let prefix_value_at = start.checked_add(extended_path::PREFIX_VALUE)?;
+    let trailing_zero_run = start.checked_add(extended_path::TRAILING_ZERO_RUN)?;
+    let entity_marker_at = start.checked_add(extended_path::ENTITY_MARKER)?;
     Some(
-        zeros_in(bytes, zero_run..start + extended_path::PREFIX_VALUE)
+        zeros_in(bytes, zero_run..prefix_value_at)
             && matches!(
-                View::u32_le_at(bytes, start + extended_path::PREFIX_VALUE)?,
+                View::u32_le_at(bytes, prefix_value_at)?,
                 crate::layout::assembly_locator_prefix_two::WORD_VALUE
                     | extended_path::PREFIX_VALUE_VALUE
             )
-            && zeros_in(
-                bytes,
-                trailing_zero_run..start + extended_path::ENTITY_MARKER,
-            )
-            && *bytes.get(start + extended_path::ENTITY_MARKER)?
-                == extended_path::ENTITY_MARKER_VALUE,
+            && zeros_in(bytes, trailing_zero_run..entity_marker_at)
+            && *bytes.get(entity_marker_at)? == extended_path::ENTITY_MARKER_VALUE,
     )
 }
 
@@ -982,15 +1033,15 @@ pub(super) fn parse_construction_operand_transform(
 ) -> Option<cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandTransform>
 {
     let start = usize::try_from(header.byte_offset).ok()?;
-    if bytes.get(start + indexed_header::LEN..start + trailing_affine::MATRIX)?
+    let transform_at = start.checked_add(trailing_affine::MATRIX)?;
+    let following_at = start.checked_add(trailing_affine::LEN)?;
+    if bytes.get(start.checked_add(indexed_header::LEN)?..transform_at)?
         != [0; trailing_affine::MATRIX - indexed_header::LEN]
-        || bytes.get(start + trailing_affine::TRAILER..start + trailing_affine::LEN)? != [1, 0]
+        || bytes.get(start.checked_add(trailing_affine::TRAILER)?..following_at)? != [1, 0]
     {
         return None;
     }
-    let transform_at = start.checked_add(trailing_affine::MATRIX)?;
     let transform = rigid_transform_at(bytes, transform_at)?;
-    let following_at = start.checked_add(trailing_affine::LEN)?;
     let (following_class_tag, after_tag) =
         lp_ascii_filtered_view(bytes, following_at, 3..=3, u8::is_ascii_digit)?;
     let following_record_index = View::u32_le_at(bytes, after_tag)?;
@@ -1022,7 +1073,9 @@ pub(super) fn parse_construction_operand_dual_transform(
     cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandDualTransform,
 > {
     let start = usize::try_from(header.byte_offset).ok()?;
-    if bytes.get(start + 11..start + 21)? != [0; 10] || bytes.get(start + 277) != Some(&0) {
+    if bytes.get(start.checked_add(11_usize)?..start.checked_add(21_usize)?)? != [0; 10]
+        || bytes.get(start.checked_add(277_usize)?) != Some(&0)
+    {
         return None;
     }
     let first_at = start.checked_add(21)?;
@@ -1081,7 +1134,7 @@ pub(crate) fn decode_construction_operand_identities(
         {
             if identity
                 .tracking_path()
-                .is_some_and(|path| !registry.is_some_and(|registry| registry.supports(path)))
+                .is_some_and(|path| registry.is_none_or(|registry| !registry.supports(path)))
             {
                 untyped.push(&group.id);
                 continue;
@@ -1167,8 +1220,8 @@ pub(crate) fn bind_lost_edge_groups(
             continue;
         };
         let mut start = terminal;
-        while start > 0 {
-            let previous = stream_edges[start - 1];
+        while let Some(previous_index) = start.checked_sub(1_usize) {
+            let previous = stream_edges[previous_index];
             let current = stream_edges[start];
             if previous.next_byte_offset() != current.record_byte_offset()
                 || previous.next_record_index != current.record_index
@@ -1176,7 +1229,7 @@ pub(crate) fn bind_lost_edge_groups(
             {
                 break;
             }
-            start -= 1;
+            start = previous_index;
         }
         let run = &stream_edges[start..=terminal];
         if run.len() != group.members().len() {
@@ -1198,7 +1251,7 @@ pub(super) fn parse_construction_operand_identity(
     let mut chain_started = false;
     if let Some(transform) = parse_construction_operand_transform(bytes, wrapper_header) {
         if transform.record_index().checked_add(1) != Some(transform.following_record_index())
-            && !registry.is_some_and(|registry| registry.supports_transform(&transform))
+            && registry.is_none_or(|registry| !registry.supports_transform(&transform))
         {
             return None;
         }
@@ -1217,8 +1270,10 @@ pub(super) fn parse_construction_operand_identity(
             &current_class_tag,
         )
         .is_some()
-            || bytes.get(current_at + 11..current_at + 21)? != [0; 10]
-            || bytes.get(current_at + 21..current_at + 24)? != [1, 1, 0]
+            || bytes.get(current_at.checked_add(11_usize)?..current_at.checked_add(21_usize)?)?
+                != [0; 10]
+            || bytes.get(current_at.checked_add(21_usize)?..current_at.checked_add(24_usize)?)?
+                != [1, 1, 0]
         {
             break;
         }
@@ -1300,34 +1355,42 @@ pub(super) fn parse_construction_tracking_path(
     wrapper_record_index: u32,
     wrapper_class_tag: &cadmpeg_f3d_native::records::references::DesignClassTag,
 ) -> Option<DesignConstructionTrackingPath> {
-    if bytes.get(wrapper_at + 11..wrapper_at + 21)? != [0; 10]
-        || bytes.get(wrapper_at + 21) != Some(&1)
-        || View::u64_le_at(bytes, wrapper_at + 22)?
+    if bytes.get(wrapper_at.checked_add(11_usize)?..wrapper_at.checked_add(21_usize)?)? != [0; 10]
+        || bytes.get(wrapper_at.checked_add(21_usize)?) != Some(&1)
+        || View::u64_le_at(bytes, wrapper_at.checked_add(22_usize)?)?
             != u64::from(wrapper_record_index.checked_add(1)?)
-        || bytes.get(wrapper_at + 30..wrapper_at + 33)? != [0; 3]
+        || bytes.get(wrapper_at.checked_add(30_usize)?..wrapper_at.checked_add(33_usize)?)?
+            != [0; 3]
     {
         return None;
     }
-    let carrier_at = wrapper_at.checked_add(33)?;
+    let carrier_at = wrapper_at.checked_add(33_usize)?;
     let (carrier_class_tag, after_carrier_tag) =
         lp_ascii_filtered_view(bytes, carrier_at, 3..=3, u8::is_ascii_digit)?;
     let carrier_record_index = View::u32_le_at(bytes, after_carrier_tag)?;
+    let primary_identity_at = carrier_at.checked_add(37_usize)?;
+    let selector_at = carrier_at.checked_add(57_usize)?;
+    let kind_at = carrier_at.checked_add(61_usize)?;
     if carrier_record_index != wrapper_record_index.checked_add(1)?
-        || bytes.get(carrier_at + 11..carrier_at + 21)? != [0; 10]
-        || View::u32_le_at(bytes, carrier_at + 21)? != 1
-        || View::u32_le_at(bytes, carrier_at + 25)? != 0
-        || View::u32_le_at(bytes, carrier_at + 29)? != 1
-        || !matches!(View::u32_le_at(bytes, carrier_at + 33)?, 2 | 3)
-        || View::u64_le_at(bytes, carrier_at + 45)? != 0
-        || View::u32_le_at(bytes, carrier_at + 53)? != 1
-        || View::u64_le_at(bytes, carrier_at + 65)? != 0
+        || bytes.get(carrier_at.checked_add(11_usize)?..carrier_at.checked_add(21_usize)?)?
+            != [0; 10]
+        || View::u32_le_at(bytes, carrier_at.checked_add(21_usize)?)? != 1
+        || View::u32_le_at(bytes, carrier_at.checked_add(25_usize)?)? != 0
+        || View::u32_le_at(bytes, carrier_at.checked_add(29_usize)?)? != 1
+        || !matches!(
+            View::u32_le_at(bytes, carrier_at.checked_add(33_usize)?)?,
+            2 | 3
+        )
+        || View::u64_le_at(bytes, carrier_at.checked_add(45_usize)?)? != 0
+        || View::u32_le_at(bytes, carrier_at.checked_add(53_usize)?)? != 1
+        || View::u64_le_at(bytes, carrier_at.checked_add(65_usize)?)? != 0
     {
         return None;
     }
-    let primary_identity = View::u64_le_at(bytes, carrier_at + 37)?;
-    let selector = View::i32_le_at(bytes, carrier_at + 57)?;
-    let kind = View::u32_le_at(bytes, carrier_at + 61)?;
-    let mut cursor = carrier_at.checked_add(73)?;
+    let primary_identity = View::u64_le_at(bytes, primary_identity_at)?;
+    let selector = View::i32_le_at(bytes, selector_at)?;
+    let kind = View::u32_le_at(bytes, kind_at)?;
+    let mut cursor = carrier_at.checked_add(73_usize)?;
     let first_related_identity = match take_optional_tracking_identity(bytes, &mut cursor) {
         TrackingIdentityField::Invalid => return None,
         TrackingIdentityField::Absent => None,
@@ -1355,11 +1418,11 @@ pub(super) fn parse_construction_tracking_path(
             carrier_class_tag: crate::design::decode::text::class_tag_from_view(carrier_class_tag)
                 .ok()?,
             primary_identity,
-            primary_identity_offset: u64::try_from(carrier_at + 37).ok()?,
+            primary_identity_offset: u64::try_from(primary_identity_at).ok()?,
             selector,
-            selector_offset: u64::try_from(carrier_at + 57).ok()?,
+            selector_offset: u64::try_from(selector_at).ok()?,
             kind,
-            kind_offset: u64::try_from(carrier_at + 61).ok()?,
+            kind_offset: u64::try_from(kind_at).ok()?,
             first_related_identity,
             second_related_identity,
             following_record_index,

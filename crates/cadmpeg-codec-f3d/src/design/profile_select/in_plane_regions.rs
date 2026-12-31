@@ -9,6 +9,8 @@
 //! Sketch take the regions, and the curves around the regions state the profile,
 //! each with the piece that bounds them.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -289,6 +291,7 @@ impl<'a> InPlaneSketch<'a> {
             None,
             &mut notes,
         )?;
+        resolution.profile_work.note_skips_of(&work);
         let ProfileRef::Planar(PlanarProfileRef::SketchRegions { sketch, regions }) =
             &planar.profile
         else {
@@ -308,8 +311,7 @@ impl<'a> InPlaneSketch<'a> {
             return Ok(());
         };
         let feature = &extrusion.feature;
-        let kept = format!("Feature {feature} keeps its profile as ");
-        losses.retain(|loss| loss.code != unresolved || !loss.message.starts_with(&kept));
+        losses.retain(|loss| loss.code != unresolved || !loss.is_about(feature));
         losses.extend(notes);
         losses.push(F3dLossCode::FeatureSpatialProfileTransitionAssumed.note(format!(
             "Feature {feature} selects regions between the curves of a spatial Sketch that lie on the Sketch plane; its stored selection names pieces of these curves, and no curve off the plane is read as a boundary (DR-780)."
@@ -430,8 +432,9 @@ impl<'a> InPlaneSketch<'a> {
         let mut joint = |point: Point2| {
             let near = |held: &Point2| (held.u - point.u).hypot(held.v - point.v) <= reach;
             joints.iter().position(near).unwrap_or_else(|| {
+                let index = joints.len();
                 joints.push(point);
-                joints.len() - 1
+                index
             })
         };
         let (open, closed): (Vec<_>, Vec<_>) =
@@ -597,14 +600,14 @@ fn interval(curve: &SketchCurveGeometry, [start, end]: [Point2; 2]) -> Option<[F
                 [end, start]
             }
             .map(angle);
-            let turn = (first - start_angle.get()).rem_euclid(TAU);
+            let turn = f64::rem_euclid(first - start_angle.get(), TAU);
             let turn = if TAU - turn <= EPS_ARC_START {
                 0.0
             } else {
                 turn
             };
             let low = start_angle.get() + turn;
-            [low, low + (last - first).rem_euclid(TAU)]
+            [low, low + f64::rem_euclid(last - first, TAU)]
         }
         _ => return None,
     };

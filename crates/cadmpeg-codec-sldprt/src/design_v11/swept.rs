@@ -11,7 +11,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{Planar, PlanarCurve, SketchEntity};
-use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, SketchRegion};
+use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, SketchRegion};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::{FaceId, SurfaceId};
@@ -37,6 +37,9 @@ pub(super) struct Context<'a> {
     pub(super) named: RefCell<Vec<(FeatureId, FeatureId)>>,
     pub(super) sketch_of: HashMap<FeatureId, SketchId>,
     pub(super) sketch_aliases: HashMap<FeatureId, FeatureId>,
+    /// The feature of the timeline that draws in one configuration the sketch of an owner outside
+    /// the timeline.
+    pub(super) drawn_by: HashMap<FeatureId, FeatureId>,
     pub(super) spatial: &'a [super::sketch::spatial::Restated],
     pub(super) stated_profiles: HashMap<String, crate::design_read::nodes::Profile>,
     pub(super) entities: &'a [SketchEntity<Planar>],
@@ -65,6 +68,26 @@ pub(super) struct Context<'a> {
 }
 
 impl<'a> Context<'a> {
+    /// The feature of `features` whose object holds the sketch of `owner`.
+    pub(super) fn sketch_feature<'f>(
+        &self,
+        features: &'f [Feature],
+        owner: &FeatureId,
+    ) -> Option<&'f Feature> {
+        let owner = self.drawn_by.get(owner).unwrap_or(owner);
+        features.iter().find(|feature| &feature.id == owner)
+    }
+
+    /// The state in which a sketch of `owner` picks what lies outside it: a feature of the timeline
+    /// has an input state, and another has none.
+    pub(super) fn sketch_anchor(&self, owner: &FeatureId) -> Anchor {
+        if self.drawn_by.contains_key(owner) {
+            Anchor::Current
+        } else {
+            Anchor::Input
+        }
+    }
+
     pub(super) fn face(&self, face: &FaceId) -> Option<&'a Face> {
         self.face_by_id.get(face).copied()
     }
@@ -139,7 +162,7 @@ pub(super) fn changes_body(feature: &Feature, read: &Read<'_>) -> bool {
         .and_then(|record| record.input_class.as_deref());
     (class == Some(MODELED_THREAD_CLASS) || operation_changes_body(&feature.definition.operation))
         && !feature.is_suppressed()
-        && !class.is_some_and(|class| BODILESS_CLASSES.contains(&class))
+        && class.is_none_or(|class| !BODILESS_CLASSES.contains(&class))
 }
 
 pub(super) const MODELED_THREAD_CLASS: &str = "moSweepThread_c";

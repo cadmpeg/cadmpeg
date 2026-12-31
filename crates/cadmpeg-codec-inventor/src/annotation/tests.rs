@@ -906,7 +906,7 @@ fn feature_fixture(top: &FeatureRecord) -> Fixture {
         .put(FEATURE_AT, TOLERANCE_FEATURE, top.bytes())
         .put(
             FEATURE_LABEL_AT,
-            crate::label::FEATURE_LABEL_TYPE,
+            crate::pmdc::class_offsets::FEATURE_LABEL_TYPE,
             Vec::new(),
         )
         .put(
@@ -920,7 +920,11 @@ fn feature_fixture(top: &FeatureRecord) -> Fixture {
             crate::feature::FACE_COLLECTION_TYPE,
             Vec::new(),
         )
-        .put(FACE_ITEM_AT, crate::feature::FACE_ITEM_TYPE, Vec::new())
+        .put(
+            FACE_ITEM_AT,
+            crate::pmdc::class_offsets::FACE_ITEM_TYPE,
+            Vec::new(),
+        )
         .put(
             FEATURE_SELECTOR_AT,
             FEATURE_FACE_SELECTOR,
@@ -1011,4 +1015,23 @@ fn owner_listed_by_two_tolerance_features_gives_no_target() {
         resolved_feature_outcome().unresolved_targets + 1
     );
     assert!(has_note(&outcome, InventorLossCode::PmiTargetUnresolved));
+}
+
+#[test]
+fn malformed_annotation_relation_records_ordinal_and_error_detail() {
+    let mut fixture = feature_fixture(&FeatureRecord::new(&[ATTACHMENT_AT], Some(COLLECTION_AT)));
+    let bad_ordinal = 999_u32;
+    fixture.put(bad_ordinal, SIZE_RELATION, vec![0_u8; 2]);
+    let (_targets, outcome) = run_features(&fixture, &[FEATURE_AT]);
+    let malformed = outcome
+        .malformed
+        .iter()
+        .find(|entry| entry.record_ordinal == bad_ordinal)
+        .expect("expected malformed entry for bad SIZE_RELATION");
+    let static_only = "annotation relation is outside the established grammar";
+    assert!(
+        malformed.detail.starts_with(static_only) && malformed.detail.len() > static_only.len(),
+        "expected underlying CodecError detail appended, got {:?}",
+        malformed.detail
+    );
 }

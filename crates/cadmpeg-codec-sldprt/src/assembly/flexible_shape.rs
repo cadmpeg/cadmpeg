@@ -5,6 +5,7 @@
 //! The assembly stores no solid for such an instance. It stores each reference
 //! that the part's features follow in this instance, with the geometry of its
 //! new entity, and a display mesh of the instance.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -268,10 +269,15 @@ impl<'a> Sections<'a> {
             .filter(|other| *other > start)
             .min()
             .unwrap_or(payload.len());
-        if !work.charge_by(end - start) {
+        let Some(work_units) = end.checked_sub(start) else {
+            return Ok(None);
+        };
+        if !work.charge_by(work_units) {
             return Ok(None);
         }
-        let head = start + MeshEntry::KEY_LEN;
+        let Some(head) = start.checked_add(MeshEntry::KEY_LEN) else {
+            return Ok(None);
+        };
         let (Some(faces), Some(block)) = (View::u32_le_at(payload, head), payload.get(head..end))
         else {
             return Ok(None);
@@ -282,11 +288,17 @@ impl<'a> Sections<'a> {
             .get(at..)
             .and_then(|rest| memmem::find(rest, &TABLE_LEAD))
         {
-            at += lead;
+            let Some(found_at) = at.checked_add(lead) else {
+                break;
+            };
+            at = found_at;
             let (table, next) = match crate::tessellation::face_table(ctx, block, at) {
                 Ok(Some(table)) => table,
                 Ok(None) => {
-                    at += 1;
+                    let Some(next) = at.checked_add(1) else {
+                        break;
+                    };
+                    at = next;
                     continue;
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -334,8 +346,13 @@ fn framed_strings(ctx: &DecodeContext<'_>, payload: &[u8]) -> Result<Vec<Text>, 
         .get(from..)
         .and_then(|rest| memmem::find(rest, &STRING_MARKER))
     {
-        let start = from + found;
-        from = start + 1;
+        let Some(start) = from.checked_add(found) else {
+            break;
+        };
+        let Some(next) = start.checked_add(1) else {
+            break;
+        };
+        from = next;
         let mut view = View::over_retained(payload);
         if view.seek(start).is_none() {
             break;
@@ -379,7 +396,7 @@ fn component_record(payload: &[u8], strings: &[Text], name: &str) -> Option<Comp
                 && before.next().is_some_and(|text| text.value == name)
         });
     let (index, shape) = sole(named)?;
-    let after = strings.get(index + 1..)?;
+    let after = strings.get(index.checked_add(1)?..)?;
     let end = after
         .iter()
         .position(|text| text.value.starts_with(DISPLAY_STATE_LEAD) || is_shape(text))?;
@@ -424,9 +441,12 @@ fn references(payload: &[u8], strings: &[Text], end: usize) -> Option<Vec<ShapeR
         .iter()
         .enumerate()
         .map(|(index, (_, feature, entity, start))| {
-            let end = heads.get(index + 1).map_or(end, |(tag, ..)| *tag);
+            let end = index
+                .checked_add(1)
+                .and_then(|next| heads.get(next))
+                .map_or(end, |(tag, ..)| *tag);
             Some(ShapeReference {
-                feature_source_id: View::u32_le_at(payload, feature.start - 4)?,
+                feature_source_id: View::u32_le_at(payload, feature.start.checked_sub(4)?)?,
                 feature: feature.value.clone(),
                 entity: entity.value.clone(),
                 circle: (entity.value == EDGE_KIND)
@@ -442,7 +462,8 @@ fn references(payload: &[u8], strings: &[Text], end: usize) -> Option<Vec<ShapeR
 fn reference_tag(before: &[u8]) -> Option<usize> {
     if before.ends_with(REFERENCE_CLASS) {
         // The marker, the u16 class schema, and the u16 length of the name.
-        let start = before.len().checked_sub(REFERENCE_CLASS.len() + 6)?;
+        const REFERENCE_PREFIX_LEN: usize = REFERENCE_CLASS.len() + 6;
+        let start = before.len().checked_sub(REFERENCE_PREFIX_LEN)?;
         return before
             .get(start..)?
             .starts_with(&NEW_CLASS)
@@ -457,10 +478,10 @@ fn reference_tag(before: &[u8]) -> Option<usize> {
 /// the axis and the radius as seven f64 in metres, a u32 flag `0` or `1`, and
 /// a zero u32 or the next object.
 fn circle(record: &[u8]) -> Option<ReferenceCircle> {
-    sole(
-        memmem::find_iter(record, &CIRCLE_MARK)
-            .filter_map(|at| circle_at(record, at + CIRCLE_MARK.len())),
-    )
+    sole(memmem::find_iter(record, &CIRCLE_MARK).filter_map(|at| {
+        at.checked_add(CIRCLE_MARK.len())
+            .and_then(|start| circle_at(record, start))
+    }))
 }
 
 fn circle_at(record: &[u8], at: usize) -> Option<ReferenceCircle> {

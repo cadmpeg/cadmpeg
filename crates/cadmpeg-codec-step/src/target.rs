@@ -83,6 +83,31 @@ pub(crate) fn plan(
         schema,
         codec.options.configuration_control_policy.refuse_lossy(),
     )?;
+    let kinematics = crate::export::kinematics::load_records(input.ir.native.own(token));
+    let kinematics_losses = crate::export::kinematics::plan_losses(
+        &kinematics,
+        schema,
+        codec.options.kinematics_policy.refuse_lossy(),
+    )?;
+    let harness = crate::export::harness::load_records(input.ir.native.own(token));
+    let harness_losses = crate::export::harness::plan_losses(
+        &harness,
+        schema,
+        codec.options.harness_policy.refuse_lossy(),
+    )?;
+    let additive_manufacturing =
+        crate::export::additive_manufacturing::load_records(input.ir.native.own(token));
+    let additive_losses = crate::export::additive_manufacturing::plan_losses(
+        &additive_manufacturing,
+        schema,
+        codec.options.additive_manufacturing_policy.refuse_lossy(),
+    )?;
+    let laminate = crate::export::laminate::load_records(input.ir.native.own(token));
+    let laminate_losses = crate::export::laminate::plan_losses(
+        &laminate,
+        schema,
+        codec.options.laminate_policy.refuse_lossy(),
+    )?;
     let (placed, placement_losses) = placed_bodies(context, input.ir, schema)?;
     let placed = uses_on_pieces(context, placed, schema.supports_operator_3d())?;
     let recovered = recover_tolerant_edges_overlay(&placed, context)?;
@@ -92,6 +117,10 @@ pub(crate) fn plan(
         manufacturing_histories: &mfg_histories,
         design_recipes: &design_recipes,
         configuration_control: &configuration_control,
+        kinematics: &kinematics,
+        harness: &harness,
+        additive_manufacturing: &additive_manufacturing,
+        laminate: &laminate,
     };
     let (outcome, spooled_digest) = if let Some(spool) = input.spool {
         let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
@@ -123,6 +152,10 @@ pub(crate) fn plan(
     losses.extend(mfg_losses);
     losses.extend(design_recipe_losses);
     losses.extend(configuration_control_losses);
+    losses.extend(kinematics_losses);
+    losses.extend(harness_losses);
+    losses.extend(additive_losses);
+    losses.extend(laminate_losses);
     losses.extend(sampled.losses(
         |text| StepLossCode::EdgePcurveAgreementSampled.note(text),
         |text| StepLossCode::EdgePcurveSampledToBspline.note(text),
@@ -160,6 +193,34 @@ pub(crate) fn plan(
             native_dispositions.arena(
                 "step",
                 crate::native::CONFIGURATION_CONTROL_ARENA,
+                NativeDisposition::Regenerated,
+            );
+        }
+        if !kinematics.is_empty() && schema.supports_kinematics() {
+            native_dispositions.arena(
+                "step",
+                crate::native::KINEMATICS_ARENA,
+                NativeDisposition::Regenerated,
+            );
+        }
+        if !harness.is_empty() && schema.supports_harness() {
+            native_dispositions.arena(
+                "step",
+                crate::native::HARNESS_ARENA,
+                NativeDisposition::Regenerated,
+            );
+        }
+        if !additive_manufacturing.is_empty() && schema.supports_additive_manufacturing() {
+            native_dispositions.arena(
+                "step",
+                crate::native::ADDITIVE_MANUFACTURING_ARENA,
+                NativeDisposition::Regenerated,
+            );
+        }
+        if !laminate.is_empty() && schema.supports_laminate_tables() {
+            native_dispositions.arena(
+                "step",
+                crate::native::LAMINATE_ARENA,
                 NativeDisposition::Regenerated,
             );
         }

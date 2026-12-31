@@ -150,12 +150,11 @@ fn slot(bytes: &[u8], mut at: usize, wide: bool) -> Option<(Slot, usize)> {
         0x100 | 0x200 => 4,
         _ => return None,
     };
+    let is_array = kind & ARRAY != 0;
     let values = match flags {
         UNSET => None,
-        0 if elements == count => {
-            let end = at.checked_add(count.checked_mul(width)?)?;
-            let stored = bytes.get(at..end)?;
-            at = end;
+        0 if elements == count || (is_array && count <= elements) => {
+            let stored = cadmpeg_core::bytes::take_at(bytes, &mut at, count.checked_mul(width)?)?;
             Some(if width == 8 {
                 Values::Real(
                     stored
@@ -230,30 +229,25 @@ pub(crate) fn frame(table: &ParameterTable, scale: f64) -> Option<Transform> {
 
 /// The rotation by `angle` about `axis`, the identity where either is zero.
 fn rotation(axis: [f64; 3], angle: f64) -> [[f64; 3]; 3] {
+    let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     let norm = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
     if norm < EPS_AXIS || angle.abs() < EPS_AXIS {
-        return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        return identity;
     }
-    let [ax, ay, az] = [axis[0] / norm, axis[1] / norm, axis[2] / norm];
-    let (sin_a, cos_a) = angle.sin_cos();
-    let one_minus_cos = 1.0 - cos_a;
-    [
-        [
-            one_minus_cos * ax * ax + cos_a,
-            one_minus_cos * ax * ay - sin_a * az,
-            one_minus_cos * ax * az + sin_a * ay,
-        ],
-        [
-            one_minus_cos * ax * ay + sin_a * az,
-            one_minus_cos * ay * ay + cos_a,
-            one_minus_cos * ay * az - sin_a * ax,
-        ],
-        [
-            one_minus_cos * ax * az - sin_a * ay,
-            one_minus_cos * ay * az + sin_a * ax,
-            one_minus_cos * az * az + cos_a,
-        ],
-    ]
+    let Some(unit) = cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(
+        axis[0] / norm,
+        axis[1] / norm,
+        axis[2] / norm,
+    )) else {
+        return identity;
+    };
+    let Some(rigid) = cadmpeg_ir::transform::Turn::new(unit, angle)
+        .transform(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+    else {
+        return identity;
+    };
+    let rows = Transform::from(rigid).affine_rows();
+    [0, 1, 2].map(|row| [rows[row][0], rows[row][1], rows[row][2]])
 }
 
 #[cfg(test)]

@@ -21,14 +21,21 @@ fn section() -> FeatureDefinition {
         .extend_from_slice(&[5, 4, 0, 0xf3, 0xf7, 0x5b, 0xf8, 4, 2, 3, 4, 5, 0xeb]);
     section.order_table = Some(FeatureOrderTable {
         declared_count: 2,
-        has_prototype: true,
         entity_ref: Some(0x58),
-        rows: vec![FeatureOrderRow {
-            external_id: 5,
-            internal_id: 4,
-            bitmask: 0,
-            offset: at,
-        }],
+        rows: vec![
+            FeatureOrderRow {
+                external_id: 1,
+                internal_id: 3,
+                bitmask: 0,
+                offset: 0,
+            },
+            FeatureOrderRow {
+                external_id: 5,
+                internal_id: 4,
+                bitmask: 0,
+                offset: at,
+            },
+        ],
         offset: 0,
     });
     let relation = |dimension_id, first, second| FeatureRelation {

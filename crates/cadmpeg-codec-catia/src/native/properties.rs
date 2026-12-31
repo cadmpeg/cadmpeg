@@ -197,10 +197,7 @@ impl<'a> Reader<'a> {
     }
 
     fn take(&mut self, length: usize) -> Option<&'a [u8]> {
-        let end = self.at.checked_add(length)?;
-        let bytes = self.payload.get(self.at..end)?;
-        self.at = end;
-        Some(bytes)
+        cadmpeg_core::bytes::take_at(self.payload, &mut self.at, length)
     }
 
     fn take_if(&mut self, bytes: &[u8]) -> bool {

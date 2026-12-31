@@ -1910,6 +1910,7 @@ mod tests {
             offset: 0,
         });
         definition.segments = Some(crate::test_support::segment_table(vec![FeatureSegment {
+            construction: false,
             kind: FeatureSegmentKind::Line([10, 11]),
             directions: [None; 3],
             center_id: None,
@@ -2045,6 +2046,7 @@ mod tests {
     #[test]
     fn segment_radius_rows_name_constraint_for_segment() {
         let segment = crate::feature::definitions::FeatureSegment {
+            construction: false,
             kind: crate::feature::definitions::FeatureSegmentKind::Line([7, 9]),
             directions: [None; 3],
             center_id: None,

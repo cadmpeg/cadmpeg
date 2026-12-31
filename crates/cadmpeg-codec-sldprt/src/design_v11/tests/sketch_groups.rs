@@ -35,20 +35,35 @@ fn pattern(
     Option<Operand<cadmpeg_ir::design::ops::sketch::Planar>>,
     bool,
 ) {
-    let (stated, assumed) = applied_pattern(instances, sides, at, point, sides);
+    pattern_of(instances, sides, at, point, false)
+}
+
+/// [`pattern`], of the sketch of the feature or, where `configured`, of a sketch that only another
+/// configuration draws.
+fn pattern_of(
+    instances: &[[f64; 2]],
+    sides: u16,
+    at: [f64; 2],
+    point: Option<[f64; 2]>,
+    configured: bool,
+) -> (
+    Option<Operand<cadmpeg_ir::design::ops::sketch::Planar>>,
+    bool,
+) {
+    let (stated, assumed) = applied_pattern(instances, (sides, sides), at, point, configured);
     let (center, copies) = stated.unzip();
     assert!(copies.is_none_or(|copies| copies == instances.len() - 1));
     (center, assumed)
 }
 
-/// [`pattern`] with the count of its copies, where the sketch applies the relations of the first
+/// [`pattern_of`] with the count of its copies, where the sketch applies the relations of the first
 /// `applied` copies.
 fn applied_pattern(
     instances: &[[f64; 2]],
-    sides: u16,
+    (sides, applied): (u16, u16),
     at: [f64; 2],
     point: Option<[f64; 2]>,
-    applied: u16,
+    configured: bool,
 ) -> (
     Option<(Operand<cadmpeg_ir::design::ops::sketch::Planar>, usize)>,
     bool,
@@ -71,7 +86,21 @@ fn applied_pattern(
     read.sketch_entities.clear();
     read.sketch_constraints.clear();
     let native = crate::test_support::native::sldprt_native(&ir);
-    let sketch = read.sketches[0].id.clone();
+    let mut sketch = read.sketches[0].id.clone();
+    if configured {
+        let mut nodes = read.nodes.iter();
+        let holder = nodes.find(|node| node.owned_sketch().is_some_and(|(id, _)| id == &sketch));
+        let record = holder
+            .expect("the feature of the sketch")
+            .native_ref
+            .clone();
+        let mut drawn = read.sketches[0].clone();
+        drawn.id = mint("sldprt:model:sketch#configured");
+        sketch = drawn.id.clone();
+        read.sketches.push(drawn);
+        let held = (sketch.clone(), record);
+        read.row_relations.sketch_features.extend([held]);
+    }
     let planar = |[u, v]: [f64; 2]| FinitePoint2::new(Point2::new(u, v)).unwrap();
     let mut entity = |key: String, geometry| {
         let id: SketchEntityId = mint(&format!("sldprt:model:sketch-entity#test:{key}"));
@@ -195,7 +224,17 @@ fn a_pattern_about_the_origin_of_its_sketch_turns_about_the_origin() {
 #[test]
 fn a_member_relation_that_the_sketch_does_not_apply_binds_no_copy() {
     let center = [30.0, 20.0];
-    let (stated, _) = applied_pattern(&INSTANCES, 4, center, Some(center), 2);
+    let (stated, _) = applied_pattern(&INSTANCES, (4, 2), center, Some(center), false);
     let point: SketchEntityId = mint("sldprt:model:sketch-entity#test:center");
     assert_eq!(stated, Some((Operand::Entity(point), 2)));
+}
+
+/// The rows and the groups of a sketch that only another configuration draws read from the feature
+/// whose object holds it.
+#[test]
+fn a_pattern_of_the_sketch_of_another_configuration_is_stated() {
+    let instances = INSTANCES.map(|[u, v]| [u - 30.0, v - 20.0]);
+    let origin = Some(Operand::Frame(PrincipalEntity::Origin));
+    let stated = pattern_of(&instances, 4, [0.0; 2], None, true);
+    assert_eq!(stated, (origin, true));
 }

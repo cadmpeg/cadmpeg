@@ -2,6 +2,8 @@
 //! Two-level history walk memoization, `WalkArena` ownership, deferred scope
 //! projections, and pre-captured `ReplayReceipt` spilling for owning scopes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
@@ -172,6 +174,7 @@ pub(crate) struct StoredWalkSteps {
     pub(crate) unnamed: bool,
     pub(crate) changes: Vec<StoredChange>,
     pub(crate) stops_at: Option<usize>,
+    pub(crate) stops_chain: bool,
 }
 
 impl StoredWalkSteps {
@@ -193,6 +196,7 @@ impl StoredWalkSteps {
             unnamed: steps.unnamed,
             changes,
             stops_at: steps.stops_at,
+            stops_chain: steps.stops_chain,
         }
     }
 
@@ -217,6 +221,7 @@ impl StoredWalkSteps {
             unnamed: walk.steps.unnamed,
             changes,
             stops_at: walk.steps.stops_at,
+            stops_chain: walk.steps.stops_chain,
         }
     }
 
@@ -248,6 +253,8 @@ impl StoredWalkSteps {
                 changes,
                 unnamed: self.unnamed,
                 stops_at: self.stops_at,
+                #[cfg(test)]
+                stops_chain: self.stops_chain,
             },
         }
     }
@@ -409,7 +416,9 @@ impl WalkArena {
             let is_memo = memo_roots.contains(&id);
             if !is_mandatory && !is_memo {
                 if slot.take().is_some() {
-                    swept += 1;
+                    if let Some(next) = swept.checked_add(1) {
+                        swept = next;
+                    }
                 }
                 continue;
             }
@@ -488,6 +497,17 @@ impl WalkArena {
         } else {
             None
         }
+    }
+}
+
+#[inline]
+fn sub_floor_zero(total: &mut usize, delta: usize) {
+    if delta >= *total {
+        *total = 0;
+        return;
+    }
+    if let Some(left) = total.checked_sub(delta) {
+        *total = left;
     }
 }
 
@@ -589,7 +609,7 @@ impl HistoryWalkMemo {
                 .get(existing)
                 .and_then(|walk| usize::try_from(walk.reservation.bytes()).ok())
                 .unwrap_or(0);
-            self.memo_bytes -= old_bytes.min(self.memo_bytes);
+            sub_floor_zero(&mut self.memo_bytes, old_bytes);
             self.order.retain(|queued| queued != &key);
         }
         while self
@@ -605,7 +625,7 @@ impl HistoryWalkMemo {
                     .get(evicted_id)
                     .and_then(|walk| usize::try_from(walk.reservation.bytes()).ok())
                     .unwrap_or(0);
-                self.memo_bytes -= evicted_bytes.min(self.memo_bytes);
+                sub_floor_zero(&mut self.memo_bytes, evicted_bytes);
                 if let Some(next) = self.evictions.checked_add(1) {
                     self.evictions = next;
                 }
@@ -634,7 +654,7 @@ impl HistoryWalkMemo {
         self.entries.retain(|_, id| {
             if *id == walk_id {
                 removed = true;
-                self.memo_bytes -= walk_bytes.min(self.memo_bytes);
+                sub_floor_zero(&mut self.memo_bytes, walk_bytes);
                 false
             } else {
                 true
@@ -658,7 +678,7 @@ impl HistoryWalkMemo {
                     .get(*walk_id)
                     .and_then(|walk| usize::try_from(walk.reservation.bytes()).ok())
                     .unwrap_or(0);
-                self.memo_bytes -= walk_bytes.min(self.memo_bytes);
+                sub_floor_zero(&mut self.memo_bytes, walk_bytes);
                 if let Some(next) = self.evictions.checked_add(1) {
                     self.evictions = next;
                 }
@@ -692,11 +712,13 @@ impl HistoryWalkMemo {
                 .get(walk_id)
                 .and_then(|walk| usize::try_from(walk.reservation.bytes()).ok())
                 .unwrap_or(0);
-            self.memo_bytes -= walk_bytes.min(self.memo_bytes);
+            sub_floor_zero(&mut self.memo_bytes, walk_bytes);
             if let Some(next) = self.evictions.checked_add(1) {
                 self.evictions = next;
             }
-            evicted += 1;
+            if let Some(next) = evicted.checked_add(1) {
+                evicted = next;
+            }
         }
         self.order = kept_order;
         if evicted > 0 {
@@ -724,9 +746,30 @@ pub(crate) struct EvaluationHeader {
     pub(crate) native_ref: Option<Identity>,
 }
 
+/// One net history change inside [`DeferredDelta`]: an uncopied arena slot in
+/// the usual single-step case, or a per-history folded delta when sibling
+/// failures caused a history to skip intermediate steps.
+#[derive(Clone)]
+pub(crate) enum DeferredChange {
+    Arena(ChangeRef),
+    Folded(Arc<CompactChangeDelta>),
+}
+
+impl DeferredChange {
+    pub(crate) fn delta_ref<'a>(
+        &'a self,
+        arena: &'a WalkArena,
+    ) -> Option<&'a Arc<CompactChangeDelta>> {
+        match self {
+            Self::Arena(change_ref) => arena.delta_ref(*change_ref),
+            Self::Folded(delta) => Some(delta),
+        }
+    }
+}
+
 /// Deferred delta referencing [`WalkArena`] changes instead of cloning `Topology`.
 pub(crate) struct DeferredDelta {
-    pub(crate) changes: Vec<ChangeRef>,
+    pub(crate) changes: Vec<DeferredChange>,
     pub(crate) owners: BTreeMap<BodyId, Option<ProductDefinitionId>>,
     pub(crate) names: BTreeMap<EntityRef, Option<NameEntry>>,
     pub(crate) unknown_rewrites: FastMap<String, UnknownId>,
@@ -783,7 +826,9 @@ impl DeferredScopeProjection {
         for item in &self.items {
             if let DeferredItem::Stepped(step) = item {
                 for change in &step.delta.changes {
-                    roots.insert(change.walk);
+                    if let DeferredChange::Arena(change) = change {
+                        roots.insert(change.walk);
+                    }
                 }
             }
         }
@@ -795,14 +840,16 @@ impl DeferredScopeProjection {
         for item in &self.items {
             if let DeferredItem::Stepped(step) = item {
                 for change in &step.delta.changes {
-                    let needed = match change.change.checked_add(1) {
-                        Some(next) => next,
-                        None => usize::MAX,
-                    };
-                    max_used
-                        .entry(change.walk)
-                        .and_modify(|cur| *cur = (*cur).max(needed))
-                        .or_insert(needed);
+                    if let DeferredChange::Arena(change) = change {
+                        let needed = match change.change.checked_add(1) {
+                            Some(next) => next,
+                            None => usize::MAX,
+                        };
+                        max_used
+                            .entry(change.walk)
+                            .and_modify(|cur| *cur = (*cur).max(needed))
+                            .or_insert(needed);
+                    }
                 }
             }
         }
@@ -820,19 +867,39 @@ impl DeferredScopeProjection {
                 None => usize::MAX,
             };
         }
+        fn mul_usize(count: usize, per_item: usize) -> usize {
+            let mut out = usize::MAX;
+            if let Some(product) = count.checked_mul(per_item) {
+                out = product;
+            }
+            out
+        }
         let mut total = std::mem::size_of::<Self>();
         add_usize(
             &mut total,
-            self.items.len() * std::mem::size_of::<DeferredItem>(),
+            mul_usize(self.items.len(), std::mem::size_of::<DeferredItem>()),
         );
         add_usize(
             &mut total,
-            self.stated_bodies.len() * std::mem::size_of::<BodyId>(),
+            mul_usize(self.stated_bodies.len(), std::mem::size_of::<BodyId>()),
         );
         for unknown in &self.carried {
             add_usize(&mut total, std::mem::size_of::<UnknownRecord>());
             add_usize(&mut total, unknown.id().as_str().len());
             add_usize(&mut total, unknown.data().map_or(0, <[u8]>::len));
+        }
+        for item in &self.items {
+            if let DeferredItem::Stepped(step) = item {
+                for change in &step.delta.changes {
+                    if let DeferredChange::Folded(delta) = change {
+                        let bytes = match usize::try_from(estimate_delta_bytes(delta)) {
+                            Ok(bytes) => bytes,
+                            Err(_) => usize::MAX,
+                        };
+                        add_usize(&mut total, bytes);
+                    }
+                }
+            }
         }
         for loss in &self.losses {
             add_usize(&mut total, std::mem::size_of::<LossNote>());
@@ -873,8 +940,14 @@ impl DeferredScopeProjection {
             match item {
                 DeferredItem::Stepped(step) => {
                     let mut deltas = Vec::with_capacity(step.delta.changes.len());
-                    for change_ref in step.delta.changes {
-                        if let Some(arc) = arena.take_change_delta(change_ref) {
+                    for change in step.delta.changes {
+                        let arc = match change {
+                            DeferredChange::Arena(change_ref) => {
+                                arena.take_change_delta(change_ref)
+                            }
+                            DeferredChange::Folded(delta) => Some(delta),
+                        };
+                        if let Some(arc) = arc {
                             deltas.push(arc);
                         }
                     }
@@ -944,7 +1017,12 @@ impl DeferredScopeProjection {
                         if rest.is_empty() {
                             Ok(MaterializedItem::One(Box::new(first_eval)))
                         } else {
-                            let mut group = Vec::with_capacity(1 + rest.len());
+                            let group_cap = rest.len().checked_add(1).ok_or_else(|| {
+                                CodecError::malformed(
+                                    "F3D deferred evaluation group exceeds usize capacity",
+                                )
+                            })?;
+                            let mut group = Vec::with_capacity(group_cap);
                             group.push(first_eval);
                             for header in rest {
                                 group.push(Evaluation {
@@ -1314,12 +1392,12 @@ pub(crate) fn estimate_compact_edits_bytes(edits: &CompactTopologyEdits) -> u64 
 pub(crate) fn estimate_delta_bytes(delta: &CompactChangeDelta) -> u64 {
     let mut total = u64_from_index(std::mem::size_of::<CompactChangeDelta>());
     add_bytes(&mut total, estimate_compact_edits_bytes(&delta.records));
+    let mut per_removed =
+        u64_from_index(std::mem::size_of::<cadmpeg_ir::design::refs::RecordRef>());
+    add_bytes(&mut per_removed, 32);
     add_bytes(
         &mut total,
-        mul_bytes(
-            u64_from_index(delta.removed.len()),
-            u64_from_index(std::mem::size_of::<cadmpeg_ir::design::refs::RecordRef>()) + 32,
-        ),
+        mul_bytes(u64_from_index(delta.removed.len()), per_removed),
     );
     if let Some(referenced) = &delta.referenced {
         for id in referenced {
@@ -1332,12 +1410,11 @@ pub(crate) fn estimate_delta_bytes(delta: &CompactChangeDelta) -> u64 {
 
 pub(crate) fn estimate_target_bytes(target: &StoredTargetMeta) -> u64 {
     let mut total = u64_from_index(std::mem::size_of::<StoredTargetMeta>());
+    let mut per_body = u64_from_index(std::mem::size_of::<BodyId>());
+    add_bytes(&mut per_body, 32);
     add_bytes(
         &mut total,
-        mul_bytes(
-            u64_from_index(target.bodies.len()),
-            u64_from_index(std::mem::size_of::<BodyId>()) + 32,
-        ),
+        mul_bytes(u64_from_index(target.bodies.len()), per_body),
     );
     for name in target.named.iter() {
         add_bytes(&mut total, u64_from_index(name.len()));
@@ -1359,12 +1436,11 @@ pub(crate) fn estimate_target_bytes(target: &StoredTargetMeta) -> u64 {
                 u64_from_index(unknown.data().map_or(0, <[u8]>::len)),
             );
         }
+        let mut per_note = u64_from_index(std::mem::size_of::<Note>());
+        add_bytes(&mut per_note, 32);
         add_bytes(
             &mut total,
-            mul_bytes(
-                u64_from_index(source.notes.len()),
-                u64_from_index(std::mem::size_of::<Note>()) + 32,
-            ),
+            mul_bytes(u64_from_index(source.notes.len()), per_note),
         );
     }
     total
@@ -1386,10 +1462,23 @@ pub(crate) fn estimate_walk_bytes_with_trace_estimate(
                 &mut total,
                 u64_from_index(std::mem::size_of::<StoredWalkSteps>()),
             );
-            let head_entries = u64_from_index(steps.read.head_consumed.len())
-                + u64_from_index(steps.read.head_unnamed.len())
-                + u64_from_index(steps.read.head_working.len())
-                + u64_from_index(steps.read.head_key_lost.len());
+            let mut head_entries = 0_u64;
+            add_bytes(
+                &mut head_entries,
+                u64_from_index(steps.read.head_consumed.len()),
+            );
+            add_bytes(
+                &mut head_entries,
+                u64_from_index(steps.read.head_unnamed.len()),
+            );
+            add_bytes(
+                &mut head_entries,
+                u64_from_index(steps.read.head_working.len()),
+            );
+            add_bytes(
+                &mut head_entries,
+                u64_from_index(steps.read.head_key_lost.len()),
+            );
             add_bytes(&mut total, mul_bytes(head_entries, 64));
             if let Some(unread) = &steps.read.head_unread {
                 add_bytes(&mut total, u64_from_index(unread.len()));

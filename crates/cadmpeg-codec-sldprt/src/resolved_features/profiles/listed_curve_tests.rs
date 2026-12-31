@@ -81,9 +81,26 @@ fn projection(
     HeldMarkerGeometry,
     Vec<LossNote>,
 ) {
+    projection_beside(payload, curve, sketch, None)
+}
+
+/// [`projection`], where another feature owns the marker at `other`.
+fn projection_beside(
+    payload: Vec<u8>,
+    curve: usize,
+    sketch: Option<SketchId>,
+    other: Option<usize>,
+) -> (
+    SketchInputKind,
+    String,
+    Vec<SketchEntity>,
+    HeldMarkerGeometry,
+    Vec<LossNote>,
+) {
     let mut markers = sketch_input_entities(&payload, "lane");
     for marker in &mut markers {
-        marker.feature_ref = Some("feature-native".into());
+        let other = other.is_some_and(|other| usize::try_from(marker.offset()) == Ok(other));
+        marker.feature_ref = Some(if other { "other" } else { "feature-native" }.into());
     }
     let marker = markers
         .iter()
@@ -203,6 +220,25 @@ fn an_unmarked_open_curve_record_is_charged() {
             "{}",
             notes[0]
         );
+    }
+}
+
+/// A curve of the record list whose marker belongs to another feature is no curve of this one.
+#[test]
+fn a_listed_curve_with_the_marker_of_another_feature_stays_with_that_feature() {
+    for (owned, count) in [(true, 1), (false, 2)] {
+        let (mut payload, curve) = sketch_with_line(0, 4, [0, 1], 0, 7);
+        let second = line(&mut payload, 0, 4, [1, 0], 0, 8);
+        payload.extend_from_slice(&[0; 36]);
+        let other = owned.then_some(second);
+        let (_, _, entities, _, _) = projection_beside(payload, curve, None, other);
+        let lines = entities.iter().filter(|entity| {
+            matches!(
+                entity.geometry.definition(),
+                SketchGeometryDefinition::Line { .. }
+            )
+        });
+        assert_eq!(lines.count(), count);
     }
 }
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The edges and faces a record stores, as picks.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::View;
@@ -150,6 +152,7 @@ impl<'a> Reader<'a> {
             WalkedEntity::Body(list) => return self.made_by(NameKind::Body, list.as_ref()?),
             WalkedEntity::BodyBy(hop) => return self.made_with(NameKind::Body, hop),
             WalkedEntity::SketchCurve { .. } => return None,
+            WalkedEntity::BodyIds(ids) => return self.numbered(NameKind::Body, ids),
             WalkedEntity::Edge(lists) => (self.edge_name(lists)?, lists),
             WalkedEntity::Identity(hop) => {
                 let mut picked = Picked::new(PickTarget::Entity(self.identity_name(hop)?));
@@ -272,6 +275,15 @@ impl<'a> Reader<'a> {
         Some(picked)
     }
 
+    /// The body with the identifiers `ids`, as what the feature that lists the last of them makes.
+    /// The last identifier is the first one that the body had.
+    fn numbered(&self, kind: NameKind, ids: &[u32]) -> Option<Picked> {
+        let maker = self.context.read.body_maker(self.record, *ids.last()?)?;
+        let mut picked = self.made_by(kind, &[0, maker.source_value()?])?;
+        picked.native = Some(native(ids));
+        Some(picked)
+    }
+
     /// [`Self::made_by`] for a body whose face has the identity `hop` and no list.
     fn made_with(&self, kind: NameKind, hop: &WalkedFaceHop) -> Option<Picked> {
         let mut picked = self.made_by(kind, &[0, hop.fid])?;
@@ -286,6 +298,7 @@ impl<'a> Reader<'a> {
         match entity {
             WalkedEntity::Body(list) => self.made_by(NameKind::Face, list.as_ref()?),
             WalkedEntity::BodyBy(hop) => self.made_with(NameKind::Face, hop),
+            WalkedEntity::BodyIds(ids) => self.numbered(NameKind::Face, ids),
             _ => self.entity(entity),
         }
     }
@@ -767,8 +780,10 @@ pub(super) fn text(name: &str, within: Option<NativeOwner>) -> Option<Picked> {
 fn identity_words(hop: &WalkedFaceHop) -> Vec<u32> {
     match &hop.wraps {
         Some((_, words)) => words.clone(),
-        None => (0..hop.own.len() / 4)
-            .filter_map(|index| View::u32_le_at(&hop.own, 4 * index))
+        None => hop
+            .own
+            .chunks_exact(4)
+            .filter_map(|chunk| View::u32_le_at(chunk, 0))
             .collect(),
     }
 }
@@ -787,7 +802,7 @@ fn identity_texts(hops: &[WalkedFaceHop]) -> Option<NativeName> {
     })
 }
 
-fn identity_text(hop: &WalkedFaceHop) -> String {
+pub(super) fn identity_text(hop: &WalkedFaceHop) -> String {
     let mut parts = vec!["sldprt:identity".to_owned()];
     let mut next = Some(hop);
     while let Some(hop) = next {

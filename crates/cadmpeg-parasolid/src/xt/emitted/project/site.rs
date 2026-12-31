@@ -3712,7 +3712,7 @@ impl<'a> RollingIndex<'a> {
         use cadmpeg_ir::geometry::SurfaceGeometry;
         let Ok(result) = walk_offset_lineage(
             surface,
-            MAX_BLEND_NESTING + 1,
+            cadmpeg_ir::eval::swept::MAX_OFFSET_DEPTH + 1,
             |current| -> Result<_, std::convert::Infallible> {
                 Ok(match self.surfaces.get(current) {
                     Some(geometry @ SurfaceGeometry::Solved(_)) => OffsetStep::Base(*geometry),

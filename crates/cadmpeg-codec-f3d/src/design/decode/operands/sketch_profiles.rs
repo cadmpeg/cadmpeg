@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch profile frames, regions, and profile curve selections.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::extrude_selections::utf16_decimal_u64;
 use super::face_sources::{indexed_operand_headers, OperandHeaderIndex};
@@ -78,7 +79,7 @@ pub(crate) fn unresolved_profile_group_loss(
 ) -> cadmpeg_ir::report::loss::LossNote {
     crate::loss::F3dLossCode::FeatureExtrudeProfileGroupNative.note(format!(
         "Feature {owner}: {profile_count} Sketch-profile operands remain native because their group composition is unresolved.",
-    ))
+    )).about(owner)
 }
 
 pub(crate) fn composable_sketch_profiles(profiles: &[DesignSketchProfileOperand]) -> bool {
@@ -179,7 +180,7 @@ pub(crate) fn bind_sketch_profiles(
                         .count();
                     losses.push(crate::loss::F3dLossCode::FeatureExtrudeProfileSketchAbsent.note(
                         format!("Feature {feature}: {absent} Sketch-profile operand(s) name a Sketch that the Design stream does not register; the profile stays native."),
-                    ));
+                    ).about(&feature));
                     slot.get_or_insert_with(Default::default)
                         .extrude_native_profiles = Some(profiles);
                     continue;
@@ -330,13 +331,17 @@ fn parse_indexed_frame<'a>(
     let names_marker = |at| {
         separate_marker || marked_record_reference(bytes, at) == header.record_index.checked_add(2)
     };
-    if bytes.get(start + 11..start + 21)? != [0; 10] || View::u32_le_at(bytes, start + 32)? != 1 {
+    let header_end = start.checked_add(11_usize)?;
+    if bytes.get(header_end..start.checked_add(21_usize)?)? != [0; 10]
+        || View::u32_le_at(bytes, start.checked_add(32_usize)?)? != 1
+    {
         return None;
     }
-    relaxed_guid_end(bytes, start + 36)?;
-    let (asset_id, after_asset_id) = lp_utf16_bounded(bytes, start + 36, 1..=256)?;
+    let asset_start = start.checked_add(36_usize)?;
+    relaxed_guid_end(bytes, asset_start)?;
+    let (asset_id, after_asset_id) = lp_utf16_bounded(bytes, asset_start, 1..=256)?;
     let (entity_suffix, after_entity_suffix) = utf16_decimal_u64(bytes, after_asset_id)?;
-    let paired_at = next_indexed_record_offset(bytes, start + 11)?;
+    let paired_at = next_indexed_record_offset(bytes, header_end)?;
     let (paired_class_tag, after_paired_tag) =
         lp_ascii_filtered_view(bytes, paired_at, 0..=2000, u8::is_ascii_graphic)?;
     let tail_length = paired_at.checked_sub(after_entity_suffix)?;
@@ -351,13 +356,14 @@ fn parse_indexed_frame<'a>(
         // zero or one.
         let tail = after_entity_suffix;
         if View::u32_le_at(bytes, tail)? != 1
-            || !matches!(View::u32_le_at(bytes, tail + 4)?, 0 | 1)
-            || bytes.get(tail + 8..tail + 16)? != [0; 8]
-            || View::u32_le_at(bytes, tail + 16)? != 0x41
-            || !names_marker(tail + 46)
-            || marked_record_reference(bytes, tail + 60) != header.record_index.checked_add(1)
-            || bytes.get(tail + 71) != Some(&0)
-            || marked_record_reference(bytes, tail + 72).is_none()
+            || !matches!(View::u32_le_at(bytes, tail.checked_add(4_usize)?)?, 0 | 1)
+            || bytes.get(tail.checked_add(8_usize)?..tail.checked_add(16_usize)?)? != [0; 8]
+            || View::u32_le_at(bytes, tail.checked_add(16_usize)?)? != 0x41
+            || !names_marker(tail.checked_add(46_usize)?)
+            || marked_record_reference(bytes, tail.checked_add(60_usize)?)
+                != header.record_index.checked_add(1)
+            || bytes.get(tail.checked_add(71_usize)?) != Some(&0)
+            || marked_record_reference(bytes, tail.checked_add(72_usize)?).is_none()
         {
             return None;
         }
@@ -367,22 +373,26 @@ fn parse_indexed_frame<'a>(
         // The 82-byte tail is the 83-byte tail with the nested-one reference
         // one byte earlier: two flag bytes that are zero or one precede it.
         let tail = after_entity_suffix;
+        let &[first_flag, second_flag] =
+            bytes.get(tail.checked_add(57_usize)?..tail.checked_add(59_usize)?)?
+        else {
+            return None;
+        };
         if View::u32_le_at(bytes, tail)? != 1
-            || !matches!(View::u32_le_at(bytes, tail + 4)?, 0 | 1)
-            || bytes.get(tail + 8..tail + 16)? != [0; 8]
-            || View::u32_le_at(bytes, tail + 16)? != 0x41
-            || !names_marker(tail + 46)
-            || !bytes
-                .get(tail + 57..tail + 59)?
-                .iter()
-                .all(|&flag| flag <= 1)
-            || marked_record_reference(bytes, tail + 59) != header.record_index.checked_add(1)
-            || bytes.get(tail + 70) != Some(&0)
-            || marked_record_reference(bytes, tail + 71).is_none()
+            || !matches!(View::u32_le_at(bytes, tail.checked_add(4_usize)?)?, 0 | 1)
+            || bytes.get(tail.checked_add(8_usize)?..tail.checked_add(16_usize)?)? != [0; 8]
+            || View::u32_le_at(bytes, tail.checked_add(16_usize)?)? != 0x41
+            || !names_marker(tail.checked_add(46_usize)?)
+            || first_flag > 1
+            || second_flag > 1
+            || marked_record_reference(bytes, tail.checked_add(59_usize)?)
+                != header.record_index.checked_add(1)
+            || bytes.get(tail.checked_add(70_usize)?) != Some(&0)
+            || marked_record_reference(bytes, tail.checked_add(71_usize)?).is_none()
         {
             return None;
         }
-        compact_tail_flags = Some([bytes[tail + 57] != 0, bytes[tail + 58] != 0]);
+        compact_tail_flags = Some([first_flag != 0, second_flag != 0]);
     }
     if matches!(tail_length, 89 | 93) {
         let tail = after_entity_suffix;
@@ -391,27 +401,29 @@ fn parse_indexed_frame<'a>(
         } else {
             (compact_tail::STATUS_RECORD_REFERENCE, 70, 82)
         };
-        marked_record_reference(bytes, tail + scope_at)?;
-        if bytes.get(tail..tail + 8) != Some(&[1, 0, 0, 0, 0, 0, 0, 0])
-            || View::u32_le_at(bytes, tail + 8) != Some(1)
-            || !bytes
-                .get(tail + nested_one_at - 2..tail + nested_one_at)?
-                .iter()
-                .all(|&flag| flag <= 1)
-            || marked_record_reference(bytes, tail + nested_one_at)
-                != header.record_index.checked_add(1)
-            || bytes.get(tail + scope_at - 1) != Some(&0)
-            || View::u32_le_at(bytes, tail + 41) == Some(0)
-            || !names_marker(tail + nested_two_at)
+        let nested_one_pos = tail.checked_add(nested_one_at)?;
+        let scope_pos = tail.checked_add(scope_at)?;
+        let &[first_flag, second_flag] =
+            bytes.get(nested_one_pos.checked_sub(2_usize)?..nested_one_pos)?
+        else {
+            return None;
+        };
+        marked_record_reference(bytes, scope_pos)?;
+        if bytes.get(tail..tail.checked_add(8_usize)?) != Some(&[1, 0, 0, 0, 0, 0, 0, 0])
+            || View::u32_le_at(bytes, tail.checked_add(8_usize)?) != Some(1)
+            || first_flag > 1
+            || second_flag > 1
+            || marked_record_reference(bytes, nested_one_pos) != header.record_index.checked_add(1)
+            || bytes.get(scope_pos.checked_sub(1_usize)?) != Some(&0)
+            || View::u32_le_at(bytes, tail.checked_add(41_usize)?) == Some(0)
+            || !names_marker(tail.checked_add(nested_two_at)?)
             || (tail_length == 93
-                && View::u32_le_at(bytes, tail + 41) != View::u32_le_at(bytes, tail + 53))
+                && View::u32_le_at(bytes, tail.checked_add(41_usize)?)
+                    != View::u32_le_at(bytes, tail.checked_add(53_usize)?))
         {
             return None;
         }
-        compact_tail_flags = Some([
-            bytes[tail + nested_one_at - 2] != 0,
-            bytes[tail + nested_one_at - 1] != 0,
-        ]);
+        compact_tail_flags = Some([first_flag != 0, second_flag != 0]);
     }
     let (ids, prefixes) = index.get_or_init(|| {
         let mut ids = HashMap::new();
@@ -454,12 +466,12 @@ fn parse_indexed_frame<'a>(
             byte_offset: header.byte_offset,
             class_tag: header.class_tag.clone(),
             asset_id: asset_id.try_into().ok()?,
-            asset_id_offset: u64::try_from(start + 40).ok()?,
+            asset_id_offset: u64::try_from(start.checked_add(40_usize)?).ok()?,
             entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
                 entity_id_text,
             )
             .ok()?,
-            entity_reference_offset: u64::try_from(after_asset_id + 4).ok()?,
+            entity_reference_offset: u64::try_from(after_asset_id.checked_add(4_usize)?).ok()?,
             compact_tail_flags,
             region_selection,
             text_record_index,
@@ -515,16 +527,16 @@ pub(super) fn parse_sketch_profile_region_selection_frame(
         lp_ascii_filtered_view(bytes, selection_at, 0..=2000, u8::is_ascii_graphic)?;
     if View::u32_le_at(bytes, after_class_tag)? != selection_record_index
         || bytes.get(
-            selection_at + region_selection::ZERO_RUN_10
-                ..selection_at + region_selection::PROFILE_REFERENCE_MARKER,
+            selection_at.checked_add(region_selection::ZERO_RUN_10)?
+                ..selection_at.checked_add(region_selection::PROFILE_REFERENCE_MARKER)?,
         )? != [0; 10]
         || marked_record_reference(
             bytes,
-            selection_at + region_selection::PROFILE_REFERENCE_MARKER,
+            selection_at.checked_add(region_selection::PROFILE_REFERENCE_MARKER)?,
         ) != Some(profile_record_index)
         || bytes.get(
-            selection_at + region_selection::ZERO_RUN_6
-                ..selection_at + region_selection::REGION_COUNT,
+            selection_at.checked_add(region_selection::ZERO_RUN_6)?
+                ..selection_at.checked_add(region_selection::REGION_COUNT)?,
         )? != [0; 6]
     {
         return None;
@@ -532,7 +544,10 @@ pub(super) fn parse_sketch_profile_region_selection_frame(
     if selection_at.checked_add(region_selection::LEN)? > bytes.len() {
         return None;
     }
-    let region_count = View::u32_le_at(bytes, selection_at + region_selection::REGION_COUNT)?;
+    let region_count = View::u32_le_at(
+        bytes,
+        selection_at.checked_add(region_selection::REGION_COUNT)?,
+    )?;
     let region_count_end = selection_at.checked_add(region_selection::LOOP_COUNT)?;
     if region_count == 0 || !fits(region_count, region_count_end) {
         return None;
@@ -766,7 +781,10 @@ pub(crate) fn decode_profile_curve_selections(
             let Ok(start) = usize::try_from(header.byte_offset) else {
                 continue;
             };
-            let mut reference_end = start + typed_selection::IDENTITY_REFERENCE;
+            let Some(mut reference_end) = start.checked_add(typed_selection::IDENTITY_REFERENCE)
+            else {
+                continue;
+            };
             if take_reference(bytes, &mut reference_end)
                 .and_then(|reference| reference.local().map(|(target, _)| target))
                 != record_index.checked_add(3).map(u64::from)
@@ -834,7 +852,7 @@ pub(super) fn parse_profile_curve_selection_prefix(
     else {
         return None;
     };
-    let mut after_reference = start + compact_profile_selection::IDENTITY_REFERENCE;
+    let mut after_reference = start.checked_add(compact_profile_selection::IDENTITY_REFERENCE)?;
     let reference = take_reference(bytes, &mut after_reference)?;
     let (target, inline_type) = reference.local()?;
     let typed = inline_type.is_some();
@@ -882,40 +900,44 @@ pub(super) fn parse_profile_curve_selection_prefix(
         let (target, inline_type) = reference.local()?;
         (inline_type.is_some() == typed).then_some((u32::try_from(target).ok()?, end))
     };
-    if bytes.get(start + selection_zero..start + selection_reference) != Some(&[0; 10][..])
+    let constant_one_at = start.checked_add(constant_one)?;
+    if bytes.get(start.checked_add(selection_zero)?..start.checked_add(selection_reference)?)
+        != Some(&[0; 10][..])
         || target != u64::from(identity_index)
-        || after_reference != start + constant_one
-        || View::u32_le_at(bytes, start + constant_one) != Some(1)
+        || after_reference != constant_one_at
+        || View::u32_le_at(bytes, constant_one_at) != Some(1)
     {
         return None;
     }
-    let (_, after_asset) = lp_utf16_bounded(bytes, start + asset_at, 36..=36)?;
+    let (_, after_asset) = lp_utf16_bounded(bytes, start.checked_add(asset_at)?, 36..=36)?;
     let (owner_text, _) = lp_utf16_bounded(bytes, after_asset, 1..=20)?;
     if !owner_text.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
     let &scope_at = records.offsets(scope_index).first()?;
-    if bytes.get(scope_at + chain_zero..scope_at + chain_marker) != Some(&[0; 14][..])
-        || bytes.get(scope_at + chain_marker..scope_at + sketch_reference)
-            != Some(&TYPED_PROFILE_CHAIN_MARKER[..])
+    let chain_marker_at = scope_at.checked_add(chain_marker)?;
+    let sketch_reference_at = scope_at.checked_add(sketch_reference)?;
+    if bytes.get(scope_at.checked_add(chain_zero)?..chain_marker_at) != Some(&[0; 14][..])
+        || bytes.get(chain_marker_at..sketch_reference_at) != Some(&TYPED_PROFILE_CHAIN_MARKER[..])
     {
         return None;
     }
-    let (sketch_scope_record_index, _) = reference_target(scope_at + sketch_reference)?;
+    let (sketch_scope_record_index, _) = reference_target(sketch_reference_at)?;
     let scope_sketch_containers = match records.offsets(sketch_scope_record_index).first() {
         Some(&at) if typed => typed_sketch_container_references(bytes, at),
         _ => Vec::new(),
     };
     let &identity_at = records.offsets(identity_index).first()?;
-    let (identity_target, groups_start) = reference_target(identity_at + selection_back_reference)?;
-    if bytes.get(identity_at + identity_zero..identity_at + selection_back_reference)
-        != Some(&[0; 10][..])
+    let identity_zero_at = identity_at.checked_add(identity_zero)?;
+    let selection_back_at = identity_at.checked_add(selection_back_reference)?;
+    let (identity_target, groups_start) = reference_target(selection_back_at)?;
+    if bytes.get(identity_zero_at..selection_back_at) != Some(&[0; 10][..])
         || identity_target != record_index
-        || groups_start != identity_at + group_count
+        || groups_start != identity_at.checked_add(group_count)?
     {
         return None;
     }
-    let identity_end = next_indexed_record_offset(bytes, identity_at + identity_zero)?;
+    let identity_end = next_indexed_record_offset(bytes, identity_zero_at)?;
     if !typed && indexed_record_header_at(bytes, identity_end)?.record_index != identity_index {
         return None;
     }
@@ -942,11 +964,13 @@ pub(super) fn parse_profile_curve_selection_prefix(
             group_member_ordinal,
             record_index,
             byte_offset: header.byte_offset,
-            owner_text_offset: cadmpeg_core::decode::u64_from_index(after_asset + 4),
+            owner_text_offset: cadmpeg_core::decode::u64_from_index(
+                after_asset.checked_add(4_usize)?,
+            ),
             owner_text,
             sketch_scope_record_index,
             sketch_scope_offset: cadmpeg_core::decode::u64_from_index(
-                scope_at + sketch_reference + 1,
+                sketch_reference_at.checked_add(1_usize)?,
             ),
             scope_sketch_containers,
             identity_record_offset: cadmpeg_core::decode::u64_from_index(identity_at),
@@ -967,12 +991,17 @@ pub(super) fn parse_profile_curve_selection_prefix(
 pub(super) fn typed_sketch_container_references(bytes: &[u8], record_at: usize) -> Vec<u32> {
     use cadmpeg_f3d_native::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
     let mut containers = Vec::new();
-    let Some(end) = next_indexed_record_offset(bytes, record_at + indexed_header::LEN) else {
+    let Some(mut at) = record_at.checked_add(indexed_header::LEN) else {
         return containers;
     };
-    let mut at = record_at + indexed_header::LEN;
-    while at + TYPED_LOCAL_REFERENCE_LEN <= end {
-        if bytes[at] == 1 {
+    let Some(end) = next_indexed_record_offset(bytes, at) else {
+        return containers;
+    };
+    while at
+        .checked_add(TYPED_LOCAL_REFERENCE_LEN)
+        .is_some_and(|ref_end| ref_end <= end)
+    {
+        if bytes.get(at) == Some(&1) {
             if let Some((target, guid)) = typed_local_reference(bytes, at) {
                 if guid
                     .eq_ignore_ascii_case(crate::design::decode::sketch::SKETCH_CONTAINER_TYPE_GUID)
@@ -980,12 +1009,18 @@ pub(super) fn typed_sketch_container_references(bytes: &[u8], record_at: usize) 
                     if !containers.contains(&target) {
                         containers.push(target);
                     }
-                    at += TYPED_LOCAL_REFERENCE_LEN;
+                    let Some(next) = at.checked_add(TYPED_LOCAL_REFERENCE_LEN) else {
+                        break;
+                    };
+                    at = next;
                     continue;
                 }
             }
         }
-        at += 1;
+        let Some(next) = at.checked_add(1_usize) else {
+            break;
+        };
+        at = next;
     }
     containers
 }
@@ -1075,11 +1110,10 @@ pub(super) fn parse_profile_region(
             if !entry_kinds.contains(&raw.kind) {
                 return Ok(None);
             }
+            let primary_id_offset = field!(raw.offset.checked_add(region_member::CURVE_PRIMARY_ID));
             *entry = DesignProfileCurveEntry {
                 primary_id: raw.primary_id,
-                primary_id_offset: cadmpeg_core::decode::u64_from_index(
-                    raw.offset + region_member::CURVE_PRIMARY_ID,
-                ),
+                primary_id_offset: cadmpeg_core::decode::u64_from_index(primary_id_offset),
                 secondary_id: raw.secondary_id,
                 entry_fields: raw.words,
                 assumed_kind: (raw.kind == ASSUMED_ENTRY_KIND).then_some(raw.kind),
@@ -1115,7 +1149,11 @@ pub(super) fn parse_profile_region_groups(
     }
     let mut view = field!(View::over_retained(bytes).child(start, end));
     let count = field!(view.u32_le());
-    let count = field!(view.counted(u64::from(count), MIN_PROFILE_REGION_BYTES + 4)).get();
+    let count = field!(view.counted(
+        u64::from(count),
+        field!(MIN_PROFILE_REGION_BYTES.checked_add(4_usize)),
+    ))
+    .get();
     if count == 0 {
         return Ok(None);
     }
@@ -1158,7 +1196,7 @@ fn sketchless_profile_selection(
         Some((target, inline_type.is_some(), end))
     };
     let (target, typed, after_reference) =
-        local_target(start + typed_selection::IDENTITY_REFERENCE)?;
+        local_target(start.checked_add(typed_selection::IDENTITY_REFERENCE)?)?;
     let (constant_one, asset_at, zero_run, marker, selection_reference) = if typed {
         (
             typed_selection::CONSTANT_ONE,
@@ -1176,15 +1214,18 @@ fn sketchless_profile_selection(
             compact_chain::SELECTION_REFERENCE,
         )
     };
-    if bytes.get(start + typed_selection::ZERO_RUN_10..start + typed_selection::IDENTITY_REFERENCE)
-        != Some(&[0; 10][..])
+    let constant_one_at = start.checked_add(constant_one)?;
+    if bytes.get(
+        start.checked_add(typed_selection::ZERO_RUN_10)?
+            ..start.checked_add(typed_selection::IDENTITY_REFERENCE)?,
+    ) != Some(&[0; 10][..])
         || target != u64::from(identity_index)
-        || after_reference != start + constant_one
-        || View::u32_le_at(bytes, start + constant_one) != Some(1)
+        || after_reference != constant_one_at
+        || View::u32_le_at(bytes, constant_one_at) != Some(1)
     {
         return None;
     }
-    let (asset_guid, after_asset) = lp_utf16_bounded(bytes, start + asset_at, 36..=36)?;
+    let (asset_guid, after_asset) = lp_utf16_bounded(bytes, start.checked_add(asset_at)?, 36..=36)?;
     let (owner_text, _) = lp_utf16_bounded(bytes, after_asset, 1..=36)?;
     if !(owner_text.len() <= 20 && owner_text.bytes().all(|byte| byte.is_ascii_digit())
         || cadmpeg_core::text::is_guid_hyphenated(&owner_text))
@@ -1192,9 +1233,11 @@ fn sketchless_profile_selection(
         return None;
     }
     let &chain_at = records.offsets(chain_index).first()?;
-    let chain_reference = local_target(chain_at + selection_reference)?;
-    if bytes.get(chain_at + zero_run..chain_at + marker) != Some(&[0; 14][..])
-        || bytes.get(chain_at + marker..chain_at + selection_reference)
+    let chain_marker_at = chain_at.checked_add(marker)?;
+    let chain_selection_at = chain_at.checked_add(selection_reference)?;
+    let chain_reference = local_target(chain_selection_at)?;
+    if bytes.get(chain_at.checked_add(zero_run)?..chain_marker_at) != Some(&[0; 14][..])
+        || bytes.get(chain_marker_at..chain_selection_at)
             != Some(&SKETCHLESS_PROFILE_CHAIN_MARKER[..])
         || chain_reference.0 != u64::from(record_index)
         || chain_reference.1 != typed
@@ -1405,8 +1448,8 @@ fn sketchless_rings_span(
 ) -> Option<(usize, usize)> {
     let identity_index = record_index.checked_add(3)?;
     let &identity_at = records.offsets(identity_index).first()?;
-    let zeros = identity_at + compact_profile_identity::ZERO_RUN_10;
-    let mut start = identity_at + compact_profile_identity::SELECTION_REFERENCE;
+    let zeros = identity_at.checked_add(compact_profile_identity::ZERO_RUN_10)?;
+    let mut start = identity_at.checked_add(compact_profile_identity::SELECTION_REFERENCE)?;
     if bytes.get(zeros..start) != Some(&[0; 10][..]) {
         return None;
     }
@@ -1436,7 +1479,9 @@ pub(super) fn sketchless_profile_selection_loss(
             "Feature {feature}: profile selection record {selection_record} has a chain record that names no Sketch, and the profile stays native."
         )
     };
-    crate::loss::F3dLossCode::FeatureExtrudeProfileSketchAbsent.note(message)
+    crate::loss::F3dLossCode::FeatureExtrudeProfileSketchAbsent
+        .note(message)
+        .about(feature)
 }
 
 pub(crate) fn sketchless_profile_selection_losses(

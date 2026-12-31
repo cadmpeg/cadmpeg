@@ -235,24 +235,28 @@ impl OwnerIndex {
                 .map(|item| item.radius)
                 .fold(f64::INFINITY, f64::min);
             let mut nodes = Vec::new();
-            let count = items.len();
-            build_cyl_node(&mut items, 0, count, &mut nodes);
-            cylinder_clusters.push(CylinderCluster {
-                inverse,
-                identity_inverse,
-                axis,
-                u,
-                v,
-                max_eps,
-                max_origin_norm,
-                min_r,
-                items,
-                nodes,
-            });
+            if build_cyl_node(&mut items, 0, &mut nodes).is_some() {
+                cylinder_clusters.push(CylinderCluster {
+                    inverse,
+                    identity_inverse,
+                    axis,
+                    u,
+                    v,
+                    max_eps,
+                    max_origin_norm,
+                    min_r,
+                    items,
+                    nodes,
+                });
+            } else {
+                for item in items {
+                    fallback.push(item.candidate_index);
+                }
+            }
         }
 
+        let bounded_3d = Box3dBvh::build(bounded_items, &mut fallback);
         fallback.sort_unstable();
-        let bounded_3d = Box3dBvh::build(bounded_items);
         Self {
             cylinder_clusters,
             bounded_3d,
@@ -320,7 +324,7 @@ impl OwnerIndex {
                 }
                 match node.kind {
                     NodeKind::Leaf { start, len } => {
-                        for item in &cluster.items[start..start + len] {
+                        for item in cluster.items[start..].iter().take(len) {
                             if item.may_contain(p_u, p_v, p_norm, quantization_tolerance) {
                                 out.push(item.candidate_index);
                             } else {
@@ -366,7 +370,7 @@ impl OwnerIndex {
                     }
                     match node.kind {
                         NodeKind::Leaf { start, len } => {
-                            for item in &self.bounded_3d.items[start..start + len] {
+                            for item in self.bounded_3d.items[start..].iter().take(len) {
                                 if box3d_may_contain(
                                     item.min,
                                     item.max,
@@ -513,7 +517,7 @@ impl OwnerIndex {
                 }
                 match node.kind {
                     NodeKind::Leaf { start, len } => {
-                        for item in &cluster.items[start..start + len] {
+                        for item in cluster.items[start..].iter().take(len) {
                             if item.distance_lb(p_u, p_v, p_norm) <= limit {
                                 out.push(item.candidate_index);
                             } else {
@@ -610,7 +614,7 @@ impl OwnerIndex {
                 }
                 match node.kind {
                     NodeKind::Leaf { start, len } => {
-                        for item in &cluster.items[start..start + len] {
+                        for item in cluster.items[start..].iter().take(len) {
                             let d = item.distance_lb(p_u, p_v, p_norm);
                             if best.is_none_or(|(bd, bi)| (d, item.candidate_index) < (bd, bi)) {
                                 best = Some((d, item.candidate_index));
@@ -668,12 +672,10 @@ fn canonical_axis(axis: Vector3) -> Option<Vector3> {
 }
 
 fn orthonormal_perp(axis: Vector3) -> Option<(Vector3, Vector3)> {
-    let helper = if axis.x.abs() < 0.9 {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else {
-        Vector3::new(0.0, 1.0, 0.0)
-    };
-    let u = axis.cross(helper).unit()?;
+    let unit = cadmpeg_ir::scalar::UnitVector3::normalized(axis)?;
+    let u = *cadmpeg_ir::scalar::reference::ReferenceRule::SLDPRT_OWNER_INDEX
+        .direction(unit)
+        .as_raw();
     let v = axis.cross(u).unit()?;
     (u.is_finite() && v.is_finite()).then_some((u, v))
 }
@@ -783,9 +785,9 @@ impl CylNode {
 fn build_cyl_node(
     items: &mut [CylinderItem],
     start: usize,
-    len: usize,
     nodes: &mut Vec<CylNode>,
-) -> usize {
+) -> Option<usize> {
+    let len = items.len();
     let mut min_u = f64::INFINITY;
     let mut max_u = f64::NEG_INFINITY;
     let mut min_v = f64::INFINITY;
@@ -795,7 +797,7 @@ fn build_cyl_node(
     let mut max_o_norm = 0.0_f64;
     let mut max_origin_norm = 0.0_f64;
     let mut max_r = 0.0_f64;
-    for item in &items[start..start + len] {
+    for item in items.iter() {
         min_u = min_u.min(item.o_u - item.radius);
         max_u = max_u.max(item.o_u + item.radius);
         min_v = min_v.min(item.o_v - item.radius);
@@ -821,30 +823,36 @@ fn build_cyl_node(
         kind: NodeKind::Leaf { start, len },
     });
     if len <= BVH_LEAF_SIZE {
-        return idx;
+        return Some(idx);
     }
     let split_u = (max_u - min_u) >= (max_v - min_v);
     let mid = len / 2;
-    let slice = &mut items[start..start + len];
-    slice.select_nth_unstable_by(mid, |a, b| {
+    items.select_nth_unstable_by(mid, |a, b| {
         let key_a = if split_u { a.o_u } else { a.o_v };
         let key_b = if split_u { b.o_u } else { b.o_v };
         key_a
             .total_cmp(&key_b)
             .then_with(|| a.candidate_index.cmp(&b.candidate_index))
     });
-    let left = build_cyl_node(items, start, mid, nodes);
-    let right = build_cyl_node(items, start + mid, len - mid, nodes);
+    let right_start = start.checked_add(mid)?;
+    let (left_items, right_items) = items.split_at_mut(mid);
+    let left = build_cyl_node(left_items, start, nodes)?;
+    let right = build_cyl_node(right_items, right_start, nodes)?;
     nodes[idx].kind = NodeKind::Internal { left, right };
-    idx
+    Some(idx)
 }
 
 impl Box3dBvh {
-    fn build(mut items: Vec<Box3dItem>) -> Self {
+    fn build(mut items: Vec<Box3dItem>, fallback: &mut Vec<usize>) -> Self {
         let mut nodes = Vec::new();
-        if !items.is_empty() {
-            let count = items.len();
-            build_box3d_node(&mut items, 0, count, &mut nodes);
+        if !items.is_empty() && build_box3d_node(&mut items, 0, &mut nodes).is_none() {
+            for item in items {
+                fallback.push(item.candidate_index);
+            }
+            return Self {
+                items: Vec::new(),
+                nodes: Vec::new(),
+            };
         }
         Self { items, nodes }
     }
@@ -853,14 +861,14 @@ impl Box3dBvh {
 fn build_box3d_node(
     items: &mut [Box3dItem],
     start: usize,
-    len: usize,
     nodes: &mut Vec<Box3dNode>,
-) -> usize {
+) -> Option<usize> {
+    let len = items.len();
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
     let mut max_tol = 0.0_f64;
     let mut max_tol_scale = 1.0_f64;
-    for item in &items[start..start + len] {
+    for item in items.iter() {
         for axis in 0..3 {
             min[axis] = min[axis].min(item.min[axis]);
             max[axis] = max[axis].max(item.max[axis]);
@@ -878,7 +886,7 @@ fn build_box3d_node(
         kind: NodeKind::Leaf { start, len },
     });
     if len <= BVH_LEAF_SIZE {
-        return idx;
+        return Some(idx);
     }
     let mut split_axis = 0_usize;
     let mut best_extent = max[0] - min[0];
@@ -890,17 +898,18 @@ fn build_box3d_node(
         }
     }
     let mid = len / 2;
-    let slice = &mut items[start..start + len];
-    slice.select_nth_unstable_by(mid, |a, b| {
+    items.select_nth_unstable_by(mid, |a, b| {
         let ca = a.min[split_axis] + a.max[split_axis];
         let cb = b.min[split_axis] + b.max[split_axis];
         ca.total_cmp(&cb)
             .then_with(|| a.candidate_index.cmp(&b.candidate_index))
     });
-    let left = build_box3d_node(items, start, mid, nodes);
-    let right = build_box3d_node(items, start + mid, len - mid, nodes);
+    let right_start = start.checked_add(mid)?;
+    let (left_items, right_items) = items.split_at_mut(mid);
+    let left = build_box3d_node(left_items, start, nodes)?;
+    let right = build_box3d_node(right_items, right_start, nodes)?;
     nodes[idx].kind = NodeKind::Internal { left, right };
-    idx
+    Some(idx)
 }
 
 fn box3d_may_contain(

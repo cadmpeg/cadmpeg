@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The places and the extent codes of the current reference-aware Extrude
 //! prologue (§3.1), for its decoder and for the native check.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{index_from_u64, u64_from_index};
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
@@ -111,7 +112,9 @@ pub(super) fn plain_anchor(
     record_index: u32,
 ) -> Option<DesignExtrudePrologueReference> {
     let offset = |place: usize| start.checked_add(place).map(u64_from_index);
-    let padding = marker.unwrap_or(operation) - PLAIN_ANCHOR_PADDING;
+    let padding = marker
+        .unwrap_or(operation)
+        .checked_sub(PLAIN_ANCHOR_PADDING)?;
     Some(DesignExtrudePrologueReference {
         record_index,
         type_guid: None,
@@ -146,7 +149,7 @@ fn prefix_stores(
                     prefix.operation == operation
                         && prefix
                             .group
-                            .and_then(|group| start.checked_add(group + 1))
+                            .and_then(|group| start.checked_add(group.checked_add(1)?))
                             .map(u64_from_index)
                             == Some(reference.record_index_offset)
                 })
@@ -234,11 +237,12 @@ pub(super) fn stores(
         opaque_distance_word,
     };
 
-    let slot = if is_typed {
+    let slot = (if is_typed {
         TYPED_LOCAL_REFERENCE_LEN
     } else {
         MARKED_REFERENCE_LEN
-    } - 1;
+    })
+    .checked_sub(1)?;
     let slots = operation_at
         .checked_add(extrude_fields::LEN + 7)?
         .checked_add(if target {
@@ -269,7 +273,7 @@ pub(super) fn stores(
     Some(
         prefix_stores(start, is_typed, operation, reference)
             && reference.is_none_or(|reference| scope.names_record(reference.record_index))
-            && present <= 7 * slot
+            && present <= slot.checked_mul(7)?
             && present.is_multiple_of(slot)
             && second_side == Some(second)
             && second.checked_add(4)? <= count_at

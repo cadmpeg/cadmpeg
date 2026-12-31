@@ -17,7 +17,7 @@ pub(in super::super) fn section_entity_external_ids(
     };
     let ambiguous_segment_ids = ambiguous_section_segment_external_ids(definition);
     let unique_saved_ids = unique_saved_section_internal_ids(definition);
-    for external_id in semantic_saved_section_entities(definition)
+    for external_id in saved_section_entities(definition)
         .filter_map(|entity| saved_section_entity_identity(entity).0)
         .filter_map(|internal_id| {
             saved_section_external_id(
@@ -222,7 +222,7 @@ pub(in super::super) fn unique_saved_section_internal_ids(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> BTreeSet<u32> {
     cadmpeg_core::decode::unique_keys(
-        semantic_saved_section_entities(definition)
+        saved_section_entities(definition)
             .filter_map(|entity| saved_section_entity_identity(entity).0),
     )
     .into_iter()
@@ -233,45 +233,20 @@ pub(in super::super) fn saved_section_internal_id_is_unique(
     definition: &crate::feature::definitions::FeatureDefinition,
     internal_id: u32,
 ) -> bool {
-    semantic_saved_section_entities(definition)
+    saved_section_entities(definition)
         .filter(|entity| saved_section_entity_identity(entity).0 == Some(internal_id))
         .take(2)
         .count()
         == 1
 }
 
-fn saved_section_entity_is_elided_prototype(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    entity: &crate::feature::definitions::FeatureSavedEntity,
-) -> bool {
-    let Some(internal_id) = saved_section_entity_identity(entity).0 else {
-        return false;
-    };
-    definition
-        .segments
-        .as_ref()
-        .is_some_and(|segments| segments.has_elided_prototype)
-        && definition
-            .order_table
-            .as_ref()
-            .is_some_and(|order| order.has_prototype)
-        && definition.saved_section.as_ref().is_some_and(|saved| {
-            crate::feature::definitions::saved_entity_offset(entity) == saved.offset
-                && saved.entities.iter().any(|candidate| {
-                    crate::feature::definitions::saved_entity_offset(candidate) > saved.offset
-                        && saved_section_entity_identity(candidate).0 == Some(internal_id)
-                })
-        })
-}
-
-pub(in super::super) fn semantic_saved_section_entities(
+pub(in super::super) fn saved_section_entities(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> impl Iterator<Item = &crate::feature::definitions::FeatureSavedEntity> {
     definition
         .saved_section
         .iter()
         .flat_map(|saved| &saved.entities)
-        .filter(|entity| !saved_section_entity_is_elided_prototype(definition, entity))
 }
 
 pub(in super::super) fn materialized_saved_section_external_ids(
@@ -281,7 +256,7 @@ pub(in super::super) fn materialized_saved_section_external_ids(
     let unique_saved_ids = unique_saved_section_internal_ids(definition);
     let ambiguous_segment_ids = ambiguous_section_segment_external_ids(definition);
     let mut external_ids = BTreeSet::new();
-    for entity in semantic_saved_section_entities(definition) {
+    for entity in saved_section_entities(definition) {
         let materializes = match entity {
             crate::feature::definitions::FeatureSavedEntity::Spline(spline) => {
                 saved_spline_sketch_geometry(ctx, spline)?.is_ok()
@@ -409,7 +384,6 @@ mod tests {
     fn segment_table() -> crate::feature::definitions::FeatureSegmentTable {
         crate::feature::definitions::FeatureSegmentTable {
             declared_count: 0,
-            has_elided_prototype: false,
             entity_ref: None,
             rows: crate::feature::segment_rows::SegmentRows::default(),
             offset: 0,
@@ -426,6 +400,7 @@ mod tests {
 
     fn circle(external_id: u32) -> crate::feature::definitions::FeatureCircleSegment {
         crate::feature::definitions::FeatureCircleSegment {
+            construction: false,
             center_id: 1,
             radius_ref: 2,
             external_id,

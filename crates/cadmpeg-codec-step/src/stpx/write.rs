@@ -281,6 +281,10 @@ pub(crate) fn write_stpx_package(
                 manufacturing_links_policy: opts.manufacturing_links_policy,
                 design_recipe_policy: opts.design_recipe_policy,
                 configuration_control_policy: opts.configuration_control_policy,
+                kinematics_policy: opts.kinematics_policy,
+                harness_policy: opts.harness_policy,
+                additive_manufacturing_policy: opts.additive_manufacturing_policy,
+                laminate_policy: opts.laminate_policy,
                 add_periodic_seams: opts.add_periodic_seams,
                 xml: opts.xml.clone(),
             };

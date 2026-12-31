@@ -371,3 +371,39 @@ fn a_freedom_reads_its_coordinate_from_the_place_of_the_second_frame() {
     let x = DriveAxis::Rotation { axis: FrameAxis::X };
     assert!((x.coordinate(&turned) - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
 }
+
+#[test]
+fn a_motion_names_the_one_rotation_or_translation_it_leaves() {
+    let [axis, slide] = [FrameAxis::X, FrameAxis::Y];
+    let [about, along] = [
+        DriveAxis::Rotation { axis },
+        DriveAxis::Translation { axis: slide },
+    ];
+    let both = JointMotion::PinSlot { axis, slide };
+    assert_eq!(
+        [true, false].map(|turns| both.sole(turns)),
+        [Some(about), Some(along)]
+    );
+    let plane = JointMotion::Planar { axis };
+    assert_eq!(
+        [true, false].map(|turns| plane.sole(turns)),
+        [Some(about), None]
+    );
+    assert_eq!(JointMotion::Ball.sole(true), None);
+    assert_eq!(JointMotion::Rigid.sole(true), None);
+}
+
+#[test]
+fn an_angle_takes_the_turn_nearest_to_its_range() {
+    let within = |angle, low, high| turn_within(angle, [low, high], 360.0);
+    assert_eq!(within(-170.0, Some(0.0), Some(270.0)), 190.0);
+    assert_eq!(within(170.0, None, Some(-90.0)), -190.0);
+    // The range holds it, or no turn is nearer.
+    assert_eq!(within(20.0, None, None), 20.0);
+    assert_eq!(within(20.0, Some(0.0), Some(720.0)), 20.0);
+    assert_eq!(within(20.0, Some(30.0), Some(40.0)), 20.0);
+    assert_eq!(within(0.0, Some(760.0), Some(1100.0)), 1080.0);
+    assert_eq!(within(0.0, None, Some(-900.0)), -1080.0);
+    // A rounded placement at the lower bound.
+    assert_eq!(within(-1e-6, Some(0.0), Some(360.0)), -1e-6);
+}

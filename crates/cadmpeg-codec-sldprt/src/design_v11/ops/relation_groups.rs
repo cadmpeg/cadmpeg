@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The polygons and the patterns that the relation groups of the sketches state.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -66,7 +68,15 @@ pub(in crate::design_v11) fn state(
     let owners = owners.collect::<HashMap<_, _>>();
     let geometry_hole_profiles = HashMap::new();
     for group in &read.groups {
-        let Some(&feature) = owners.get(&group.sketch) else {
+        // Only another configuration draws a sketch that no feature of the timeline states.
+        let holder = || {
+            let record = read.sketch_features.get(&group.sketch)?;
+            let holder = context.features.get(record)?;
+            features.iter().find(|feature| &feature.id == holder)
+        };
+        let owner = owners.get(&group.sketch).copied();
+        let anchor = owner.map_or(Anchor::Current, |_| Anchor::Input);
+        let Some(feature) = owner.or_else(holder) else {
             continue;
         };
         let Some(record) = context.read.record(feature) else {
@@ -115,7 +125,7 @@ pub(in crate::design_v11) fn state(
                     let at = at.map(|value| value * NATIVE_TO_IR);
                     let named = center
                         .as_ref()
-                        .and_then(|center| reader.center(center, read))
+                        .and_then(|center| reader.center(center, read, &anchor))
                         .filter(|center| centers(context, center, at));
                     let placed = || point_at(context, &group.sketch, at);
                     let (center, placed) = match named {
@@ -150,9 +160,9 @@ pub(in crate::design_v11) fn state(
             let Some(first) = relations.next() else {
                 continue;
             };
-            let further = relations.enumerate();
-            let further =
-                further.map(|(index, relation)| (format!("pattern-{}", index + 1), relation));
+            let further = (1_usize..)
+                .zip(relations)
+                .map(|(index, relation)| (format!("pattern-{index}"), relation));
             let statement = Statement::Relations(first, further.collect());
             let mut rows = members.into_iter().map(|member| member.row);
             if let Some(row) = rows.next() {
@@ -275,8 +285,9 @@ fn patterns(
         }
         let known = seeds.iter().position(|(seed, _)| *seed == &member.from);
         let at = known.unwrap_or_else(|| {
+            let idx = seeds.len();
             seeds.push((&member.from, Copies::new()));
-            seeds.len() - 1
+            idx
         });
         seeds[at].1.insert(member.steps, member.to.clone());
     }
@@ -397,17 +408,19 @@ impl Reader<'_> {
     }
 
     /// The point that `place` states, or the pick of the one outside the sketch.
-    fn center(&self, place: &RowPlace, read: &RowRelations) -> Option<Operand<Planar>> {
+    fn center(
+        &self,
+        place: &RowPlace,
+        read: &RowRelations,
+        at: &Anchor,
+    ) -> Option<Operand<Planar>> {
         match place {
             RowPlace::Own(point) => {
                 Some(Operand::Entity(kept(self.context, point.entity()).clone()))
             }
             RowPlace::Outside(projection) => {
                 let picked = self.projected(projection.as_ref()?, read)?;
-                Some(Operand::Model(Box::new(Selection::one(
-                    Anchor::Input,
-                    picked,
-                ))))
+                Some(Operand::Model(Box::new(Selection::one(at.clone(), picked))))
             }
         }
     }

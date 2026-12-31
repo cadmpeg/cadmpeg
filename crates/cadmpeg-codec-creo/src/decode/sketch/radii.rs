@@ -562,6 +562,27 @@ pub(in crate::decode) fn section_segment_intersection_carrier_with_missing_line(
         segment,
         missing_line,
     ) {
+        if let SectionGeometry::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } = geometry
+        {
+            if let Some(stored) = segment.radius_ref.and_then(|key| radii.get(&key).copied()) {
+                let scale = radius.get().abs().max(stored.abs()).max(1.0);
+                if (radius.get() - stored).abs() > EPS_RADIUS_AGREEMENT * scale {
+                    return None;
+                }
+                let radius = PositiveLength::new(stored)?;
+                return Some(SectionGeometry::Arc {
+                    center,
+                    radius,
+                    start_angle,
+                    end_angle,
+                });
+            }
+        }
         return Some(geometry);
     }
     if let Some(geometry) = section_proven_axis_line_carrier(definition, variable_points, segment) {
@@ -670,10 +691,10 @@ mod tests {
         let mut definition = arc_radius_definition([0.0, 0.0]);
         definition.segments = Some(FeatureSegmentTable {
             declared_count: 1,
-            has_elided_prototype: false,
             entity_ref: None,
             rows: vec![crate::feature::segment_rows::SegmentRow::Circle(
                 FeatureCircleSegment {
+                    construction: false,
                     center_id: 1,
                     radius_ref: 0,
                     external_id: 10,
@@ -847,9 +868,9 @@ mod tests {
             )),
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: 2,
-                has_elided_prototype: false,
                 entity_ref: None,
                 rows: (vec![crate::feature::definitions::FeatureSegment {
+                    construction: false,
                     kind: crate::feature::definitions::FeatureSegmentKind::Arc([2, 3]),
                     directions: [None; 3],
                     center_id: Some(1),

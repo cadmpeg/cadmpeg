@@ -48,11 +48,7 @@ fn decode_uses_type144_entity_boundary_for_form0_association() {
     ]));
 
     assert!(!reports_ambiguous_boundary(&result));
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    crate::test_support::assert_lossless(&result);
     assert_eq!(result.ir().geometry.faces.len(), 1);
     assert_eq!(
         association_links(&result, "iges:entity:directory#15"),

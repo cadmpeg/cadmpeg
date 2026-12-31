@@ -5,6 +5,8 @@
 //! A coordinate is extreme on such a patch on its boundary, or at a point of
 //! the patch where the normal of the torus lies along that coordinate.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::geometry::analytic::{CircleCurve, TorusSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Sense;
@@ -38,7 +40,15 @@ impl Side {
         let axis = *circle.frame().axis().as_raw();
         let u = *circle.frame().reference().as_raw();
         let v = axis.cross(u);
-        let at = |t: f64| center.translated(u.scale(t.cos()) + v.scale(t.sin()), radius);
+        let at = |t: f64| {
+            let (cosine, sine) = (t.cos(), t.sin());
+            let dir = Vector3::new(
+                u.x * cosine + v.x * sine,
+                u.y * cosine + v.y * sine,
+                u.z * cosine + v.z * sine,
+            );
+            center.translated(dir, radius)
+        };
         let enters = |t: f64| at(t).distance(from) <= LENGTH_TOLERANCE;
         let direction = match (enters(low), enters(high)) {
             (true, false) => 1.0,
@@ -46,12 +56,19 @@ impl Side {
             _ => return None,
         };
         let middle = f64::midpoint(low, high);
+        let (cosine, sine) = (middle.cos(), -middle.sin());
+        let along = Vector3::new(
+            v.x * cosine + u.x * sine,
+            v.y * cosine + u.y * sine,
+            v.z * cosine + u.z * sine,
+        )
+        .scale(direction);
         Some(Self {
             center,
             axis,
             radius,
             middle: at(middle),
-            along: (v.scale(middle.cos()) + u.scale(-middle.sin())).scale(direction),
+            along,
             half_sweep: sweep / 2.0,
         })
     }
@@ -59,7 +76,7 @@ impl Side {
 
 /// `angle` between minus and plus half a turn.
 fn wrapped(angle: f64) -> f64 {
-    (angle + PI).rem_euclid(TAU) - PI
+    f64::rem_euclid(angle + PI, TAU) - PI
 }
 
 fn agree(a: f64, b: f64) -> bool {
@@ -78,12 +95,23 @@ struct Chart {
 impl Chart {
     /// The direction from the axis at the turn `turn`.
     fn radial(&self, turn: f64) -> Vector3 {
-        self.u.scale(turn.cos()) + self.v.scale(turn.sin())
+        let (cosine, sine) = (turn.cos(), turn.sin());
+        Vector3::new(
+            self.u.x * cosine + self.v.x * sine,
+            self.u.y * cosine + self.v.y * sine,
+            self.u.z * cosine + self.v.z * sine,
+        )
     }
 
     /// The direction out of the tube.
     fn outward(&self, [turn, tube]: [f64; 2]) -> Vector3 {
-        self.radial(turn).scale(tube.cos()) + self.axis.scale(tube.sin())
+        let radial = self.radial(turn);
+        let (cosine, sine) = (tube.cos(), tube.sin());
+        Vector3::new(
+            radial.x * cosine + self.axis.x * sine,
+            radial.y * cosine + self.axis.y * sine,
+            radial.z * cosine + self.axis.z * sine,
+        )
     }
 
     fn point(&self, angles: [f64; 2]) -> Point3 {

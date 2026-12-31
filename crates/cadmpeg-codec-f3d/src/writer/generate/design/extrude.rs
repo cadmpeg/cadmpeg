@@ -5,6 +5,8 @@
 //! the rows of an extrude after the shared rows of [`super::item`], and the
 //! names of its result.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -29,7 +31,7 @@ use profile::{ProfileLoop, ProfileRegion};
 
 pub(super) mod profile;
 
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 #[derive(Debug)]
 pub(super) struct ExtrudePlan<'a> {
@@ -70,14 +72,13 @@ pub(super) fn entries(
 ) -> impl Iterator<Item = (&ProfileLoop, usize)> {
     profile.iter().flat_map(move |profile_loop| {
         let count = profile_loop.entries.len();
-        (0..count).map(move |step| {
-            let at = if reversed {
-                (count - step) % count
-            } else {
-                step
-            };
-            (profile_loop, at)
-        })
+        let forward = 0..(if reversed { 0 } else { count });
+        let backward_head = (reversed && count > 0).then_some(0).into_iter();
+        let backward_tail = (1..(if reversed { count } else { 1 })).rev();
+        forward
+            .chain(backward_head)
+            .chain(backward_tail)
+            .map(move |at| (profile_loop, at))
     })
 }
 
@@ -461,11 +462,14 @@ impl<'a, 'p> Faces<'a, 'p> {
     }
 }
 
-/// The sense of two parallel directions. `cosine` limits how far the cosine of
-/// their angle is from one.
-pub(super) fn parallel(left: [f64; 3], right: [f64; 3], cosine: f64) -> Option<Sense> {
+/// The sense of two parallel directions within `angular` radians.
+pub(super) fn parallel(left: [f64; 3], right: [f64; 3], angular: f64) -> Option<Sense> {
     let unit = |[x, y, z]: [f64; 3]| UnitVector3::normalized(Vector3::new(x, y, z));
-    let sine = (cosine * (2.0 - cosine)).max(0.0).sqrt();
+    let sine = if angular >= std::f64::consts::FRAC_PI_2 {
+        1.0
+    } else {
+        angular.max(0.0).sin()
+    };
     cadmpeg_ir::topology::parallel::directions(unit(left)?, unit(right)?, sine)
 }
 
@@ -585,9 +589,7 @@ pub(super) fn name_result<'f>(
     native: &mut cadmpeg_f3d_native::native::F3dNative,
 ) -> Result<(), cadmpeg_core::CodecError> {
     use cadmpeg_core::CodecError;
-    use cadmpeg_f3d_native::records::sketch_links::{
-        DesignPersistentIdText, PersistentDesignLink, PersistentSubentityTag,
-    };
+    use cadmpeg_f3d_native::records::sketch_links::{DesignPersistentIdText, PersistentDesignLink};
     use cadmpeg_ir::attributes::AttributeTarget;
     let identity = super::base_feature::persistent_id(preceding)?;
     let reference = i64::try_from(identity)
@@ -601,21 +603,13 @@ pub(super) fn name_result<'f>(
         ordinal: 0,
     });
     for (token, face) in faces {
-        let text = token.to_string();
-        native
-            .persistent_subentity_tags
-            .push(PersistentSubentityTag {
-                id: format!("f3d:generated:{family}-face#{identity}.{token}"),
-                target: AttributeTarget::Face(face.clone()),
-                selector: i64::try_from(text.len())
-                    .map_err(|_| CodecError::NotImplemented("face token".into()))?,
-                token: cadmpeg_core::text::NonBlankString::new(text)
-                    .ok_or_else(|| CodecError::Malformed("face token".into()))?,
-                token_integer: 0,
-                discriminator: 0,
-                design_references: vec![reference],
-                ordinal: 0,
-            });
+        super::base_feature::push_face_tag(
+            native,
+            format!("f3d:generated:{family}-face#{identity}.{token}"),
+            face,
+            token,
+            reference,
+        )?;
     }
     Ok(())
 }

@@ -1422,7 +1422,11 @@ A bounded rotation-matrix cylinder stores four parameter bounds in the order
 `u0`, `v0`, `u1`, `v1`, followed by two XYZ envelope corners. Both parameter
 intervals have increasing finite bounds. The ten scalars use the signed
 first-coordinate lane and the compact rotation scalar forms in §4.1. They also
-admit the surface-row tiny-magnitude literals of §2.3. `18` is zero, and `e4`,
+admit the surface-row tiny-magnitude literals of §2.3. Alternatively, the ten
+envelope scalars, the `e3`-separated twelve-slot `local_sys`, and the trailing
+radius may use the §9.1 `frame_scalar` lattice (with `0d` denoting `0.25` and
+`e4..e6` repeat runs, requiring at least one grouped-lattice token `19..4a` in
+the envelope). `18` is zero, and `e4`,
 `e5`, and `e6` repeat the preceding scalar one, two, and three times.
 Repetition carries across the four parameter bounds and across the six corner
 coordinates; each group must be complete.
@@ -4549,11 +4553,11 @@ The `var_arr` header retains its declared count and table-class reference when
 no variable row body validates; its derived point set is then empty.
 The `segtab_ptr` header retains its declared count and table-class reference
 when no segment row body validates.
-After the positional table prototype closes, each replay row begins either
+After the class close of a positional table, each later row begins either
 immediately, after one `e3`, or after a structural trailer. A trailer is an
 optional attribute head, then `e3 e2 <values> e2`, and holds no other `e2`.
 Other bytes between two rows are a damaged row, and the table is incomplete
-even when the number of decoded rows equals the declared count. A replay
+even when the number of decoded rows equals the declared count. A later
 row is admitted only when its complete fixed field sequence and final
 compound-close decode within the table extent.
 A type-10 `segtab` row is a full circle. It has no endpoint identifiers;
@@ -4570,11 +4574,11 @@ The unique type-10 circle and selected dimension transfer as a neutral radius
 constraint for type three and a neutral diameter constraint for type four.
 Other dimension types do not define the circle size or a circular-size
 constraint.
-A type-one `segtab` row is a construction point. Its first point slot is null,
+A type-one `segtab` row is a point entity. Its first point slot is null,
 its second point slot is the structural value one, and `cntrid` selects the
 point key in `var_arr`. Complete point coordinates define the neutral sketch
-point. Sense zero selects the whole point in solver incidences. Construction
-points do not participate in `ent_tab` profile chains. Sense four selects the
+point. Sense zero selects the whole point in solver incidences. Point
+entities do not participate in `ent_tab` profile chains. Sense four selects the
 same point as a point locus.
 A type-47 `segtab` row is a centered construction line when `dir=[0,0,0]`,
 the point slots are `[null,1]`, `cntrid` is present, `arcorient=0`, `verhor=0`, the
@@ -4586,7 +4590,7 @@ distinct. Sense zero selects the line, senses two and three select its start
 and end, and sense four selects its center. Other type-47 layouts remain
 opaque.
 The `order_table` header retains its declared count and table-class reference
-when its prototype or positional identity rows do not validate.
+when its first row or its later rows do not validate.
 The `relat_ptr` header and its independent `skamp_ptr` and `triples_ptr` tables
 remain present when a relation row body does not validate; preceding complete
 relation rows remain ordered.
@@ -4641,7 +4645,7 @@ incidence record.
 
 For a two-item type-zero incidence, sense `2` selects the native first endpoint
 and sense `3` selects the native second endpoint. Sense `4` selects an arc or
-circle center. Sense zero on a type-1 construction-point `segtab` row selects
+circle center. Sense zero on a type-1 point `segtab` row selects
 that point as a whole-point locus. The two selected point loci coincide and map
 to a neutral coincident-loci constraint. When both loci are arc or circle
 centers, the same incidence maps to the neutral concentric constraint for those
@@ -5036,21 +5040,50 @@ A non-linear or schema-defined selected dimension does not define a neutral
 circular-size constraint.
 
 The named `segtab` row before its schema close is likewise a data row. Its `type`, `dir`, `pointid`, `cntrid`, `arcorient`, `verhor`, radius, and `ext_id` fields contribute one segment to the declared table count.
-In a positional replay, `f2 f7 <table-class> e2` after the array header closes
-the inherited prototype without repeating its fields. That elided prototype
-contributes one entry to the declared count but does not create another segment
-entity. A positional segment table is complete when the elided prototype plus
-its complete replay rows equals the declared count.
+A positional `segtab` stores its first row between the array header and the
+class close:
+
+```
+S2D<N> 00 f8 <count> f7 <table-class> fb e2
+f7 <row-class> <row> <gen_info> e3 e2 <known_ent_info> f2 f7 <table-class> e2
+<later rows>
+```
+
+`<row>` has the fields and the `e2` close of each later row, and is a data row.
+`<gen_info>` is empty or a sequence of these tokens: a compact integer, `f0`,
+`f1`, `f7 <reference>`, `f8 <count>`, `ea` with three bytes, `eb` with four
+bytes, and `e0 <byte> <name> 00`. `<known_ent_info>` is a compact integer
+followed by a compact integer or `f6`. The first row is read only when
+`<known_ent_info>` ends at the class close. A first row that does not end there
+is not read, and its table is not complete. A positional segment table is
+complete when the number of its rows, the first row included, equals the
+declared count.
 Positional rows may insert the two-byte `c0 80` or `c1 00` wrapper before
-`type`. The wrapper does not change the following field layout. A compact
-`ext_id` value of zero is an identifier; the `f6` control sentinel represents
-an absent value.
-The `c0 80` wrapper may also precede the named row's scalar `type`. Segment
+`type`. Either wrapper states construction class. A plain `type` states real
+geometry. Named and positional rows use the same class and field layout.
+Line, arc, point, and full-circle rows retain this class independently of
+coordinates, `ent_tab` membership, and generated surfaces. A construction row
+joins no profile chain, including a row listed in `ent_tab`. A compact `ext_id`
+value of zero is an identifier; the `f6` control sentinel represents an absent
+value. An unknown or truncated type wrapper leaves the row unread.
+
+Rows with a shared `ext_id`, centered type-47 rows, type-25 reference rows,
+and type-5 symmetry axes retain their stored class. A line row whose endpoints
+do not resolve to a finite extent keeps its stored class and forms no profile.
+A synthesized section endpoint is assumed to be construction only when at
+least one row ends at its point record and every incident row states
+construction. A real or unread incident class leaves the synthesized point
+class unread. A center or endpoint without a point record also leaves its
+class unread. On neutral projection, an entity with unread stored class is
+assumed to be real when it belongs to the outline, and construction otherwise.
+These assumptions report `feature.section-construction-inferred` once per
+definition, only when applied.
+A point entity with its own segment row retains that row's stored class.
 Segment layouts outside the defined families retain the same fields and count
 toward table completeness, but do not define neutral geometry.
 `ext_id` is the neutral section-entity identity when exactly one `segtab` row
-stores that value. Rows sharing an `ext_id` remain independent construction
-entities identified by their row offsets and do not participate in profile,
+stores that value. Rows sharing an `ext_id` remain independent
+entities with their stored classes identified by their row offsets and do not participate in profile,
 trim, generated-carrier, or solver-incidence joins through that value.
 Only uniquely identified segments propagate solved section coordinates.
 Segment type `5` is an isolated point entity. It stores one defined `pointid`;
@@ -5132,8 +5165,7 @@ one `var_arr` row with the point key and coordinate type, or repeated rows
 whose defined values agree.
 Complementary coordinate rows combine by point key. Conflicting values leave
 the point identity unresolved. Type-3 radius keys do not define section-point
-identities. It is construction geometry when its `ext_id` is
-absent from `ent_tab`.
+identities. The segment type wrapper supplies the entity class.
 Every `segtab` row remains a section design entity when its carrier coordinates
 are incomplete; incomplete coordinates affect evaluation, not entity identity
 or attached constraints.
@@ -5153,11 +5185,12 @@ Connected components of this incidence graph are profile chains. A component
 is closed when every vertex has degree two and open when exactly two vertices
 have degree one; any other degree pattern is not a profile chain.
 
-When `ent_tab` is absent, emitted line and arc `segtab` rows use their two
+When `ent_tab` is absent or its bucket frame is incomplete, emitted real line
+and arc `segtab` rows in a complete segment table use their two
 `pointid` values as the incidence graph. A connected component is a profile
 loop only when every point has degree two and traversal consumes every row and
 returns to its starting point. Open, branched, isolated, and incompletely
-decoded components remain construction geometry. For `arcorient=0`, profile
+decoded components retain their stored class and form no profile. For `arcorient=0`, profile
 traversal from the first `pointid` to the second uses the analytic arc forward.
 The `reversed` flag records traversal against that order.
 
@@ -7465,9 +7498,9 @@ or sibling section records are not segment rows.
 
 In an instantiated positional definition, the `S2D<N>` name terminator is
 followed immediately by the unlabeled `segtab_ptr` array body. Its `f8` extent
-bounds the section-entry table. Its first declared entry is the inherited
-prototype closed by `f2 f7 <table-class> e2`; subsequent entries are replay
-rows. Decoded line, arc, and point rows are the entries with segment type `2`,
+bounds the section-entry table. Its first declared entry is the row that
+precedes `f2 f7 <table-class> e2`; the later entries follow that close. Decoded line,
+arc, and point rows are the entries with segment type `2`,
 `3`, and `5`. A positional replay row body begins with its optional `c1 00`
 type wrapper or its segment-type field and includes the terminal `e2` row
 close. Type `12` is a bounded section curve. Both point fields are
@@ -7613,7 +7646,23 @@ defines the section origin and axes. Coincident centers, nonparallel or
 oppositely directed cylinder axes, distance disagreement, or more than one
 rigid map leaves the frame unresolved.
 
-`order_table` entries are `ext_id`, `int_id`, and orientation-flag tuples. `ext_id` references a section entity and `int_id` is the section's internal ordering index. The declared count includes one structural prototype followed by exactly `count - 1` stored rows. Named tables encode the prototype as named `ext_id`, `int_id`, and `bitmask` fields; positional tables encode the same three fields positionally. One `ext_id` and `int_id` pair can occur on two stored rows that differ in `bitmask`; both rows count toward the declared count. A table that pairs one identifier with two partners, or states one row twice, is incomplete at that row. An incomplete table retains its complete row prefix but establishes no semantic joins. A semantic join requires that every row for the selected `ext_id` names one `int_id` and that every row for that `int_id` names the selected `ext_id`; conflicting keys do not select a first row. A class-200 feature-generated-table entry stores the same `ext_id` as its source identifier and stores the generated surface identifier as its leading entity identifier. This explicit equality joins line, arc, and spline section entities to their generated carriers; table position and family order do not define the join.
+`order_table` entries are `ext_id`, `int_id`, and orientation-flag tuples. `ext_id`
+references a section entity and `int_id` is the section's internal ordering index. The
+table opener contains the first row, and exactly `count - 1` rows follow it. The first
+row states a pair as each later row does, and the declared count includes it. Named
+tables encode the first row as named `ext_id`, `int_id`, and `bitmask` fields;
+positional tables encode the same three fields positionally. A first row with a null
+field states no pair, and its table is incomplete. One `ext_id` and `int_id` pair can
+occur on two rows that differ in `bitmask`; both rows count toward the declared count. A
+table that pairs one identifier with two partners, or states one row twice, is
+incomplete at that row, including a repeat or contradiction of the first row. An
+incomplete table retains its complete row prefix but establishes no semantic joins. A
+semantic join requires that every row for the selected `ext_id` names one `int_id` and
+that every row for that `int_id` names the selected `ext_id`; conflicting keys do not
+select a first row. A class-200 feature-generated-table entry stores the same `ext_id`
+as its source identifier and stores the generated surface identifier as its leading
+entity identifier. This explicit equality joins line, arc, and spline section entities
+to their generated carriers; table position and family order do not define the join.
 
 A saved entity with a unique internal identifier takes the corresponding unique
 `order_table.ext_id` as its section-entity identity even when no `segtab` row
@@ -7685,19 +7734,19 @@ its magnitude is the blind extent.
 The generated-table source identifier remains part of the owning feature's design record even when the corresponding positional section entity is not decoded. It identifies the source section entity; it is not a global geometry identifier or a generated-table ordinal.
 
 The positional `order_table` opener is `f8 <count> f7 <table_class> fb e2 f7
-<entry_class>`. The first tuple is the entry prototype and closes with `f1 f7
-<table_class> e2`; the following `count - 1` tuples are stored entries.
-Stored tuples are separated by `e2`. The final tuple may end directly at the
+<entry_class>`. The first tuple is the first row and closes with `f1 f7
+<table_class> e2`; the following `count - 1` tuples are the later rows.
+Later tuples are separated by `e2`. The final tuple may end directly at the
 following named field or `f2 f7` table separator without an `e2` separator; the
 separator is not part of the tuple.
 
-An extended order-table prototype stores the additional field
-`e0 01 rg_ref_id\0 f6` immediately after `bitmask`. Its positional prototype
+The first row of an extended order table stores the additional field
+`e0 01 rg_ref_id\0 f6` immediately after `bitmask`. Its positional form
 stores the same `f6` immediately after the three ordinary fields and before
-`f1 f7 <table_class> e2`. In this form every stored row has exactly one
+`f1 f7 <table_class> e2`. In this form every later row has exactly one
 additional `f6` slot after `bitmask`. The slot is a null reference and supplies
 no reference operand. It does not change the count, identifier join, or flag
-semantics. The prototype selects the three-field or extended form for the
+semantics. The first row selects the three-field or extended form for the
 whole table. A missing, non-null, repeated, or undeclared reference slot does
 not form a complete row. An incomplete table has only its complete row prefix
 and establishes no semantic join. Creo 11 through 13 ND
@@ -7715,7 +7764,9 @@ A resolved `gsec3d` frame places every complete `var_arr` section point in model
 
 The placed section is the owning sweep feature's profile input. For `protextrude`, the resolved section normal is the model-space sweep direction. Each solved sketch entity references the model-space carrier produced from the same `segtab` row.
 
-`ent_tab` membership identifies solved trimmed section entities. `segtab` entities outside `ent_tab` are construction or envelope entities.
+`ent_tab` membership identifies solved trimmed section entities. The `segtab`
+type wrapper supplies their construction class. A real row outside the trim
+profile retains its class without becoming an outline row.
 
 The positional `ent_tab.chains` opener is `f8 <bucket_count> f7
 <table_class> fb e2`. Its first entry in a bucket repeats the entry class as
@@ -7789,7 +7840,8 @@ entity row is complete. Saved line rows may contain `f0 f7 <ref>`,
 `f1 f7 <ref>`, or bare `f7 <ref>` references between their identity, attribute,
 and coordinate fields. A replayed `save_entity_ptr(line)` row stores its
 `gen_info` value `08` before the first coordinate; that byte occupies no
-coordinate slot. A saved line retains its identity, references,
+coordinate slot. A saved line row stores its identity as `<int_id> e2` or as
+`<int_id> f7 <ref> e2`. A saved line retains its identity, references,
 attributes, and ordered coordinate prefix when a structural boundary occurs
 before all six endpoint-coordinate slots.
 The saved line body begins at the row's first reference, attribute, or entity
@@ -7856,13 +7908,12 @@ the row may carry six-byte `82..8f` state tokens and standalone `0f`, `18`, or
 stored XYZ endpoints. In this lane, `18 e0` stores a standalone zero followed
 by a named-record opener and is not dictionary index `e0`.
 
-A saved entity identifier is an `order_table.int_id`; joining through that row's `ext_id` binds its evaluated geometry to the corresponding `segtab` entity. A join requires a complete order table whose rows pair the internal and external identifiers one to one. The internal identifier must occur on exactly one saved entity before this join applies. Saved rows sharing an internal identifier remain independent construction entities identified by their row offsets. A saved line with two complete section-space XY endpoints supplies that entity's line geometry when its `var_arr` endpoints are relation-backed. The saved-entity and solved-`segtab` sets are one-to-one by entity family. After explicit `order_table` joins, exactly one unmatched saved entity and one unmatched solved entity of the same family bind as the unique remaining pair; multiple unmatched pairs remain unresolved.
+A saved entity identifier is an `order_table.int_id`; joining through that row's `ext_id` binds its evaluated geometry to the corresponding `segtab` entity. A join requires a complete order table whose rows pair the internal and external identifiers one to one. The internal identifier must occur on exactly one saved entity before this join applies. Saved rows sharing an internal identifier remain independent entities identified by their row offsets, with unread construction class. A saved line with two complete section-space XY endpoints supplies that entity's line geometry when its `var_arr` endpoints are relation-backed. The saved-entity and solved-`segtab` sets are one-to-one by entity family. After explicit `order_table` joins, exactly one unmatched saved entity and one unmatched solved entity of the same family bind as the unique remaining pair; multiple unmatched pairs remain unresolved.
 
-When both `segtab` and `order_table` declare an elided prototype, the saved
-record at the saved-result table origin is that prototype if a later saved row
-has the same internal identifier. The prototype does not participate in the
-entity join. A table-origin row without a later same-identifier instance
-remains an ordinary saved entity.
+The first positional saved row is the evaluated geometry of the entity that its
+internal identifier selects, as is each later row. When the first `segtab` row
+and the first `order_table` row have the same external identifier, that saved
+row belongs to the first `segtab` row.
 
 When a unique decoded `segtab` row and a unique `order_table` join bind a
 complete saved line, arc, circle, or spline to an opaque segment family, the
@@ -7872,8 +7923,9 @@ the complete saved geometry. A complete `segtab` table and a compatible
 same-feature generated surface binding make that entity profile geometry.
 A solved type-10 `segtab` circle with a unique external identity is likewise a
 closed one-entity profile when a same-feature generated cylinder binds that
-identity. Without that generated-cylinder binding, it remains construction
-geometry.
+identity. The stored class must be real before this binding forms a profile.
+Without that generated-cylinder binding, the circle retains its stored class
+and forms no profile through this rule.
 
 A saved line, arc, or circle with complete section-space geometry and an
 `order_table` join defines a neutral sketch entity under that row's `ext_id`.
@@ -7881,10 +7933,11 @@ Every saved-section row remains a sketch design entity when its analytic
 coordinates are incomplete. Its decoded family and unique internal or joined
 external identity select native sketch geometry; incomplete coordinates do not
 remove the entity or constraints that reference it.
-Without an `order_table` join, the saved entity retains its internal identifier
-and is a construction sketch entity. A complete model-space section frame maps
-that construction entity to a placed line or circle curve, but does not make it
-a profile member or a generated surface.
+A saved entity without a joined segment row has unread construction class.
+Saved evaluated coordinates and generated surfaces supply no stored class.
+Without an `order_table` join, the entity retains its internal identifier.
+A complete model-space section frame maps it to a placed line or circle curve;
+profile membership requires its separate topology or generated-carrier binding.
 Under a complete model-space section frame, saved line endpoints and saved arc
 or circle centers map through the section axes; saved arcs and circles define
 model-space circle carriers with the section normal and stored radius.
@@ -7892,16 +7945,18 @@ Under a resolved coplanar revolution axis, a circular section centered on the
 axis generates a sphere and an offset circular section generates a torus.
 It is a profile entity when a class-200 entry with the same `ext_id` binds it to
 a same-feature generated plane or cylinder of the corresponding family. Without
-that generated-carrier binding, the evaluated geometry remains a construction
-entity and does not establish solved trim membership.
+that generated-carrier binding, the evaluated geometry retains its joined
+segment class, or an unread class without that row, and establishes no profile
+through this rule. A joined construction segment prevents the profile binding.
 A generated saved circle is a closed one-entity profile. Its traversal uses the
 stored increasing full-turn parameterization.
 Generated saved lines and arcs use their evaluated section-space endpoints as
 an incidence graph. A connected component is a closed profile when every
 endpoint has exactly one coincident endpoint on another entity and traversal
 consumes the component before returning to its starting endpoint. Open,
-branched, self-incident, and incomplete components remain construction
-geometry. Traversal reversal is recorded independently for each entity.
+branched, self-incident, and incomplete components retain their entity classes
+and form no profile. Traversal reversal is recorded independently for each
+entity.
 
 The named `entity(arc)` record is followed by positional generated-entity
 rows. A locally supported row header follows the saved entity identifier with
@@ -7950,9 +8005,14 @@ endpoint distance uniquely determines the missing center ordinate and radius.
 The endpoint chord must vary along the missing center axis; a stored radius,
 when present, must equal the derived radius.
 
-When an `order_table` omission lies between adjacent stored `segtab` rows whose internal identifiers differ by two, the omitted row has the intervening internal identifier if a saved entity of the same family carries that identifier. For an evaluated saved line, if one `ent_tab` trim endpoint equals exactly one saved endpoint, the other saved endpoint determines the opposite trim endpoint. A line without an inline carrier is then determined by its two trim endpoints only when they satisfy its stored horizontal or vertical selector.
+When no `order_table` row, the first row included, names a `segtab` row that lies between stored `segtab` rows whose internal identifiers differ by two, the omitted row has the intervening internal identifier if a saved entity of the same family carries that identifier. For an evaluated saved line, if one `ent_tab` trim endpoint equals exactly one saved endpoint, the other saved endpoint determines the opposite trim endpoint. A line without an inline carrier is then determined by its two trim endpoints only when they satisfy its stored horizontal or vertical selector.
 
-The `segtab` positional replay stores `type`, three direction fields, two endpoint point identifiers, `cntrid`, `arcorient`, `verhor`, two radii, and `ext_id`. Within each fixed-width field group, `e4` expands to one, `e5` expands to two zero values, `e6` expands to three zero values, and `f6` expands to one absent value. Expansion must end exactly at the field-group width. A raw `verhor` value of `f5` adds one field before `radius`.
+The `segtab` positional replay stores `type`, three direction fields, two endpoint point
+identifiers, `cntrid`, `arcorient`, `verhor`, two radii, and `ext_id`. Within each
+fixed-width field group, `e4` expands to one, `e5` expands to two zero values, `e6`
+expands to three zero values, and `f6` expands to one absent value. Expansion must end
+exactly at the field-group width. A raw `verhor` value of `f5` adds one field before
+`radius`.
 
 `segtab` and `ent_tab` compact identifiers may use `e3` as the tail byte of a two-byte compact integer. Such a tail is data, not a row delimiter. A `segtab` replay row is accepted only when its complete positional fields end at `e2`. An `ent_tab` replay row begins after a structural `e3`, ends with its zero field, and its external identifier joins a decoded `segtab` row.
 
@@ -8577,11 +8637,12 @@ row or a dimensional row with a null `ref_id` or `ref_type` is a
 `pmi-attribute-row` part. The section record retains the bytes of both parts,
 so each part keeps only their length and digest.
 
-In the attribute real lane, the single-byte tokens `09`, `0a`, `0b`, `0c`,
-`0d`, `0e`, and `0f` encode 0.005, 0.01, 0.06, 0.1, 0.25, 0.5, and 1.0, and `07`
-encodes 0.001.
-Tokens `00`, `01`, and `02` select a constant and replace its low one, two,
-or three IEEE bytes. Other real tokens follow the scalar grammar in §9.1.
+In the attribute real lane, the single-byte tokens `07`, `08`, `09`, `0a`,
+`0b`, `0c`, `0d`, `0e`, and `0f` encode 0.001, 0.003, 0.005, 0.01, 0.06, 0.1,
+0.25, 0.5, and 1.0.
+Tokens `00`, `01`, and `02` select a constant (including `12` for pi/2) and
+replace its low one, two, or three IEEE bytes. Other real tokens follow the
+scalar grammar in §9.1.
 
 The `BasFullData` or `FullMData` `annot_elems` array stores annotation-element
 identities. Each row has an `AE_Id`, `AE_Type`, `Annot_Id`, and `Annot_Type`.
@@ -8602,7 +8663,10 @@ tolerance-zone symbols.
 
 `PTC_GTOL_1_TOL_STRING` stores the first segment's displayed value. One leading
 `e8` is a font marker. A leading `⌀` states a cylindrical or circular zone;
-`S⌀` states a spherical zone. The decimal magnitude follows. The suffix symbols
+`S⌀` states a spherical zone. The decimal magnitude follows. An optional
+dual-unit bracket ` [<value>]` immediately after the magnitude is accepted when
+its value matches the primary magnitude converted between millimetres and inches
+within half of its displayed decimal unit. The suffix symbols
 `Ⓜ`, `Ⓛ`, `Ⓕ`, `Ⓣ`, and U+E002 state maximum material, least material, free
 state, tangent plane, and statistical tolerance. `Ⓟ<length>` states a projected
 zone. `Ⓤ<length>` states profile displacement. After a material symbol,
@@ -8631,8 +8695,17 @@ lengths read.
 
 `PTC_GTOL_ALLAROUND_SYMBOL` is a logical attribute. Integer `0` clears the
 all-around symbol and integer `1` enables it for the owning tolerance frame.
-`PTC_GTOL_TEXT_BELOW` is the formatted text below that frame. Its owner is
-the same `ref_id` and `ref_type` pair as the tolerance attributes.
+`PTC_GTOL_COMP_SHARE_DTM_REFS` is a logical attribute. Integer `0` leaves each
+composite segment with its own datum-reference labels; integer `1` or another
+attribute type charges `pmi.modifiers-unresolved`.
+`PTC_GTOL_UNITAREA_DISP_TYPE` is a text attribute. `DXD` is accepted as the
+default display format; any other text retains `creo:unit_area_display` and
+charges `pmi.modifiers-unresolved`, as does any other attribute type.
+`PTC_GTOL_TEXT_ON_LEFT`, `PTC_GTOL_TEXT_ON_RIGHT`, and `PTC_GTOL_TEXT_BELOW`
+are the formatted text placed to the left, right, and below that frame. Their
+owner is the same `ref_id` and `ref_type` pair as the tolerance attributes.
+They transfer as owner-linked presentation records with suffixes `:text-left`,
+`:text-right`, and `:text-below`.
 
 `Annot_Type` 8 identifies a dimension. Its neutral attributes include
 `PTC_DIM_TYPE`, `PTC_DIM_NOMINAL_VAL`, and `PTC_TOLERANCE_MODE`.
@@ -8771,15 +8844,23 @@ integers. `note_att` stores the attachment fields of a tolerance placement:
 named in its first occurrence, then `e3 [f0] [f7 <class>] <type> <attach_id>`.
 Attachment type `25` selects a surface. Type `5` selects a `dim_array` slot.
 
-The `Notes` section owns the counted `notes` array. Its first populated row
-labels `dtl_named_item.dtl_item.name`, `type`, `attr_arr`, and
+The `Notes` section owns the counted `notes` array. An empty `Sld_Notes`
+section without a `notes` field (`e0 00 Sld_Notes 00 e3 f1`) holds no note
+rows. A `notes` array section closes with `f2` or `f3` immediately before the
+section terminator `#\n` (or with the last `f3` otherwise). Its first populated
+row labels `dtl_named_item.dtl_item.name`, `type`, `attr_arr`, and
 `note_text.wrap_width`, `origin_line`, and `line_array`. Later rows replay
 these fields positionally. Each line has a counted `text_array`. Text type
 `12` stores literal characters, `10` a displayed dimension value, `2e` a
-displayed parameter value, `823` a tolerance frame, and `86` the line end.
+displayed parameter value, `81` a parameter-note text run followed by its
+`owner_id`, `823` a tolerance frame, `845` a
+geometric-characteristic symbol, and `86` the line end.
 Type `823` separates frame cells with U+0001, `|`, and U+0002. One leading
 `e8` is a font marker. Line boundaries supply line feeds. Text type `10`
-stores its `dim_array` slot after the text attributes. The trailing text
+stores its `dim_array` slot after the text attributes. Text elements that carry
+`txt_attrib` can also carry an inline `00 0c 98` or `00 0c 9a` height scalar
+immediately before `format_info`, and text elements without a height field can
+proceed directly to `format_info`. The trailing text
 format stores the vertical extents.
 
 An annotation element of type `44` selects its zero-based `notes` slot.
@@ -8842,6 +8923,70 @@ it belongs to the feature its definition record names, where no other
 definition names that feature and its operation names no section. A section
 that none of these places is the sketch of a feature without a name, in the
 unordered group `creo:model:sections#root`.
+
+A class-`1242` row whose identifier owns a positional `MdlRefInfo` list has
+model-feature identity even without materialized geometry or a stored name.
+Its leading identity can use the packed three-byte form. The row marks a
+designated area. Every curve of that feature
+bounds only surfaces owned by the feature. One class-`214` generated-entity
+entry with state `00` relates its new surface to a surface of another feature.
+A missing or ambiguous relation leaves the face unread. The operation is
+native `creo:designated_area`. Its options retain the face and new surface ids.
+
+A positional `MdlRefInfo` list starts with `<feature> f6`, an optional `f7`
+class reference, and `f8 <count> f7 <array-class> fb e3 f7 <array-class + 1>`.
+Only a complete counted list supplies operands. Each name entry stores
+`<entity> <reference-type> <source-feature> <name> 00`
+and repeats the entity id twice before its attribute. Identity lanes accept
+packed three-byte integers. Type `180`, attribute `00`, names a sketch loop;
+type `62`, attribute `08`, names a curve of the loops. Distinct entries from
+one sketch state `creo:sketch_loop_feature`, `creo:sketch_loop_ids` and
+`creo:sketch_loop_curve_ids` in stored order. An unlisted sketch feature is
+retained as its integer id. A missing face or loop operand charges
+`creo/feature.class-operands-unresolved`. A curve that bounds another
+feature's surface leaves the whole row on the previous native path.
+
+Class-only rules run after all existing name, recipe and datum rules. They
+use the existing timeline listings and sketch joins. A class-`932` row with
+owned surfaces states imported stored geometry. A retained body belongs to
+that import only when every face of the body has one surface owner and that
+owner is the import. A missing wholly owned body remains unread.
+
+A class-`962` row with exactly one state-`00` class-`214` entry states a face split.
+The source of that entry must resolve to one surface of another feature
+and its new surface belongs to this feature. Type-`5`, attribute-`00` references,
+when present, must name only the source surface. A curve of the split bounding
+both surfaces establishes that both face pieces remain. Assumption: the only
+type-`3`, attribute-`00` reference supplies the dividing sketch, through the
+existing unique feature-section join. This path charges
+`creo/feature.divide-tool-inferred`. An absent sketch, unread target selection
+or unread kept pieces charge `creo/feature.class-operands-unresolved`.
+
+A class-`1266` row with the same surface relation states an unresolved split.
+Its face and new surface ids remain in native options. The region boundary
+remains unread. A class-`920` row with owned surfaces states a rib. Its profile
+uses the existing unique section join; thickness, material side and growth
+remain unread. These incomplete operands charge
+`creo/feature.class-operands-unresolved`. A class-`1234` row can use its
+reference-list owner for model identity. A class-`1234` feature that owns no
+visible or nonvisible surface, curve or generated surface table states an
+annotation tree node. A failed class condition keeps the previous native operation.
+
+A class-`1070` row with exactly one owned cylinder of boundary type `01`
+states a cosmetic thread with `modeled = false`. Assumption: the two external
+type-`5`, attribute-`00` surface references supply the threaded cylinder and
+start plane by their surface kinds. This path alone charges
+`creo/feature.thread-faces-inferred`. Other reference sets leave the faces
+unread. The feature-owned `LargeText` symbol set starts with
+`<feature> 03 e1 00`, an optional class reference and a counted symbol array.
+A symbol row stores `<name> 00 27 <flags> e3 <value-class>`. Classes `32` and
+`35` store real and logical values, with optional named or positional class
+references before the value. Token `0e` in this real-value lane stores one
+half. One complete set with distinct names supplies `MAJOR_DIAMETER`,
+`MINOR_DIAMETER` and `PITCH` only when `METRIC` is true and the model unit is
+millimetres. Only positive finite lengths transfer. Other units or incomplete
+sets leave these lengths unread. Hand, length and standard remain unread and
+charge `creo/feature.class-operands-unresolved`.
 
 A native operation has the kind `creo:<schema class>`. Without an established
 class the kind is the family of the stored display name, else `creo:feature`.
@@ -8979,8 +9124,18 @@ is not known (open item PP-4071). The decoder leaves such a result out and charg
 `name`, and integer `unit_type`. Kinds 0, 1, and 2 identify length, mass, and time.
 The first row labels its fields. Later rows use field references and field
 successors. `p_unit_info` follows the array. The unit name states the unit;
-the stored factor is not used. An unknown name charges
+the stored factor is not used. Recognized time unit names are `SECS` and `HOURS`.
+An unknown name charges
 `metadata.unit-unresolved`. No scale is selected from an unknown name.
+
+In legacy ASCII files whose `BasicText` section carries the `@Sld_BasicText`
+object tree instead of the binary field-linked stream, the decoder reads the
+same fields from the parsed persistence tree. In `assem_mass_prop_ptr`,
+`mass_prop_ptr`, and `p_calc_obj_mp`, a revision value of `-1` is the unset
+sentinel; any other revision or any nonzero measure states a calculated result.
+When `p_unit_info` is absent from a legacy ASCII `Sld_BasicText` record, a
+`unit_arr` with kinds `0` and `1` (length and mass) is complete and leaves the
+time unit unset.
 
 The reading of `init_dens = 1` as a set absolute density is an assumption. It
 requires `init_rel_dens = 0`, zero relative density, a positive finite density,

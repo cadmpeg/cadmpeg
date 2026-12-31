@@ -32,6 +32,7 @@ pub(crate) mod text;
 mod texture;
 mod trims;
 
+use cadmpeg_ir::math::normalize_zero;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -75,8 +76,8 @@ use crate::brep::nurbs::Nurbs;
 use crate::loss::UsdLossCode;
 use crate::text::syntax::Value;
 use text::{
-    float, floats, past_binary32, point32, quoted, real, tuple, tuple32, unsigned_zero, Constant,
-    Emitter, Integers, Names, API_SCHEMAS_PREFIX,
+    float, floats, past_binary32, point32, quoted, real, tuple, tuple32, Constant, Emitter,
+    Integers, Names, API_SCHEMAS_PREFIX,
 };
 
 const AHEAD_FACES: usize = 16384;
@@ -1104,15 +1105,11 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             self.prototypes_with_workers(workers);
         }
         if !root_design_done {
+            self.release_mesh_state();
             self.design_layer(None, self.turn.is_none(), &names);
         }
         self.design_prims("");
-        self.positions.clear();
-        self.body_tessellations.clear();
-        self.definition_meshes.clear();
-        self.mesh_options.clear();
-        self.tessellator =
-            cadmpeg_tessellate::Tessellator::new(self.ir, cadmpeg_tessellate::Options::default());
+        self.release_mesh_state();
         let physics = physics || !self.physics.is_empty();
         let header_changed =
             |actual: Option<&str>| actual != first.as_deref() || kilograms != physics;
@@ -1778,6 +1775,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 let unmoved = occurrence
                     .transform
                     .is_none_or(|transform| transform == Transform::identity());
+                self.release_mesh_state();
                 self.design_layer(Some((root, &occurrence.prototype)), unmoved, &child_names);
                 self.design_prims(&format!("/{root}"));
                 root_design_done = true;
@@ -1841,6 +1839,15 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                     )
                     .is_some()
                 })
+    }
+
+    fn release_mesh_state(&mut self) {
+        self.positions.clear();
+        self.body_tessellations.clear();
+        self.definition_meshes.clear();
+        self.mesh_options.clear();
+        self.tessellator =
+            cadmpeg_tessellate::Tessellator::new(self.ir, cadmpeg_tessellate::Options::default());
     }
 
     fn definition_meshes(&self, definition: &ProductDefinitionId) -> Vec<&'ir Tessellation> {
@@ -1983,9 +1990,9 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 let [r0, r1, r2] = rows;
                 let matrix = format!(
                     "({}, {}, {}, {})",
-                    tuple(&[r0[0], r1[0], r2[0], 0.0].map(unsigned_zero)),
-                    tuple(&[r0[1], r1[1], r2[1], 0.0].map(unsigned_zero)),
-                    tuple(&[r0[2], r1[2], r2[2], 0.0].map(unsigned_zero)),
+                    tuple(&[r0[0], r1[0], r2[0], 0.0].map(normalize_zero)),
+                    tuple(&[r0[1], r1[1], r2[1], 0.0].map(normalize_zero)),
+                    tuple(&[r0[2], r1[2], r2[2], 0.0].map(normalize_zero)),
                     tuple(
                         &[
                             r0[3] / self.millimetres_per_unit,
@@ -1993,7 +2000,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                             r2[3] / self.millimetres_per_unit,
                             1.0
                         ]
-                        .map(unsigned_zero)
+                        .map(normalize_zero)
                     ),
                 );
                 self.out
@@ -2004,7 +2011,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         if placement.scale != [1.0; 3] {
             self.out.line(&format!(
                 "double3 xformOp:scale = {}",
-                tuple(&placement.scale)
+                tuple(&placement.scale.map(normalize_zero))
             ));
             order.push("\"xformOp:scale\"".to_owned());
         }
@@ -3187,6 +3194,18 @@ impl<'ir> Writer<'ir, '_> {
             &self.index.ir().geometry,
             "it is written as its complete faces, with no B-rep solid",
         );
+        losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                "USD",
+                "places occurrences without a stated placement at the origin",
+                self.ir
+                    .model
+                    .occurrences
+                    .iter()
+                    .filter(|occurrence| occurrence.transform.is_none())
+                    .map(|occurrence| occurrence.id.as_str()),
+            ),
+        );
         for occurrence in &self.ir.model.occurrences {
             for nested in &occurrence.overrides {
                 let mut prototype = &occurrence.prototype;
@@ -3378,8 +3397,8 @@ impl<'ir> Writer<'ir, '_> {
         }
         if unwritten.joint_properties > 0 {
             losses.push(UsdLossCode::ExportJointNotWritten.note(format!(
-                "{} joint properties, such as the ratio of a rack and pinion stated only by \
-                 its radii, have no attribute and were not written",
+                "{} joint properties, such as the ratio of a coupling that a parameter holds, \
+                 have no attribute and were not written",
                 unwritten.joint_properties
             )));
         }

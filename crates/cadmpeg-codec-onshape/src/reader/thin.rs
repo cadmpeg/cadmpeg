@@ -78,9 +78,10 @@ pub(super) fn feature(
     if features::value(source, "domain") != Some("MODEL") {
         return Err("thin construction has no stored MODEL domain".into());
     }
+    features::check_symmetric_bound(source)?;
     let midplane = features::required_boolean(source, "midplane")?;
     let flip = features::required_boolean(source, "flipWall")?;
-    let reversed = features::required_boolean(source, features::extrude_reversal_key(source))?;
+    let reversed = features::extrude_reversal(source, true)?;
     usage.account(&[
         "bodyType",
         "domain",

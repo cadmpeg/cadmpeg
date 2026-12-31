@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The edges and faces a record stores.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -388,6 +390,14 @@ impl Read<'_> {
         })
     }
 
+    /// The parts that the object of the structural member `record` holds.
+    pub(in crate::design_v11) fn member_parts(
+        &self,
+        record: &records::Feature,
+    ) -> &[(usize, crate::carchive::reader::MemberPart)] {
+        self.listed(record, ExactProfiles::member_parts)
+    }
+
     pub(in crate::design_v11) fn combine_word(&self, record: &records::Feature) -> Option<u32> {
         self.held(record, ExactProfiles::combine_word)
     }
@@ -398,6 +408,18 @@ impl Read<'_> {
         record: &records::Feature,
     ) -> Option<&crate::carchive::reader::WalkedDraft> {
         self.by_source(record, ExactProfiles::draft)
+    }
+
+    /// Whether the closing option bytes of the dome `record` are zero in the lane that holds its
+    /// object.
+    pub(in crate::design_v11) fn plain_dome(&self, record: &records::Feature) -> bool {
+        let Some(feature) = record.source_value() else {
+            return false;
+        };
+        self.object_span(record).is_some_and(|(lane, _)| {
+            let exact = self.objects.witnessed.exact_profiles;
+            exact.plain_dome(&lane.id, feature)
+        })
     }
 
     /// The closing words of the object of the surface feature `record`.
@@ -433,6 +455,32 @@ impl Read<'_> {
             let after = from.clamp(span.start, span.end)..span.end;
             exact.piece_boxes(lane, &after)
         })
+    }
+
+    /// The groups of entities that the object of `record` names.
+    pub(in crate::design_v11) fn walked_groups(
+        &self,
+        record: &records::Feature,
+    ) -> Vec<&[crate::carchive::reader::WalkedEntity]> {
+        let Some((lane, span)) = self.object_span(record) else {
+            return Vec::new();
+        };
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.groups_in(&lane.id, &span)
+    }
+
+    /// The one feature whose object lists the body `id` among those that it leaves, in the lane
+    /// that holds the object of `record`.
+    pub(in crate::design_v11) fn body_maker(
+        &self,
+        record: &records::Feature,
+        id: u32,
+    ) -> Option<&records::Feature> {
+        let (lane, _) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        let name = exact.maker_of(&lane.id, id)?;
+        let records = self.histories.iter().flat_map(|history| &history.features);
+        crate::sole::sole(records.filter(|record| record.name == name))
     }
 
     pub(in crate::design_v11) fn walked_children(&self, record: &records::Feature) -> Vec<u32> {
@@ -1015,16 +1063,21 @@ fn post_stop_plane_face_markers(
             continue;
         };
         if h < start
-            || payload.get(h..h + 8) != Some(&[1, 0, 0, 0, 0, 0, 0, 0])
+            || h.checked_add(8).and_then(|end_h| payload.get(h..end_h))
+                != Some(&[1, 0, 0, 0, 0, 0, 0, 0])
             || component_vector_at(payload, marker).is_none()
         {
             continue;
         }
-        let inline_face_ref = h >= start + INLINE_FACE_REF.len()
-            && &payload[h - INLINE_FACE_REF.len()..h] == INLINE_FACE_REF;
-        let tag_before = (h >= start + 2)
-            .then(|| cadmpeg_core::decode::View::u16_le_at(payload, h - 2))
-            .flatten()
+        let inline_face_ref = h
+            .checked_sub(INLINE_FACE_REF.len())
+            .filter(|&from| from >= start)
+            .and_then(|from| payload.get(from..h))
+            == Some(INLINE_FACE_REF);
+        let tag_before = h
+            .checked_sub(2)
+            .filter(|&at| at >= start)
+            .and_then(|at| cadmpeg_core::decode::View::u16_le_at(payload, at))
             .filter(|&tag| is_class_token(tag));
         if !inline_face_ref && tag_before.is_none() {
             continue;
@@ -1061,22 +1114,25 @@ fn post_stop_plane_face_markers(
         } else {
             h.checked_sub(2).unwrap_or(h)
         };
-        let compface_in_refplane = body_before_tag >= start + 24 && {
+        let has_room_24 = start
+            .checked_add(24)
+            .is_some_and(|min| body_before_tag >= min);
+        let compface_in_refplane = has_room_24 && {
             let win_start = body_before_tag
                 .checked_sub(96)
                 .map_or(start, |w| w.max(start));
-            let window = &payload[win_start..body_before_tag];
+            let window = payload.get(win_start..body_before_tag).unwrap_or_default();
             window.ends_with(&[0; 16])
                 && window
                     .windows(REFPLN_TRAILER.len())
                     .any(|w| w == REFPLN_TRAILER)
                 && window.windows(4).any(|w| w == [2, 0, 0, 0])
         };
-        let trailer_in_planetrailer = body_before_tag >= start + 24 && {
+        let trailer_in_planetrailer = has_room_24 && {
             let win_start = body_before_tag
                 .checked_sub(72)
                 .map_or(start, |w| w.max(start));
-            let window = &payload[win_start..body_before_tag];
+            let window = payload.get(win_start..body_before_tag).unwrap_or_default();
             window.ends_with(&[0; 16]) && window.windows(12).any(|w| w == [0xff; 12])
         };
         if has_known_plane_context || compface_in_refplane || trailer_in_planetrailer {

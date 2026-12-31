@@ -4,8 +4,11 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::assembly::RigidGroup;
-use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind, JointMotion, JointOffset};
-use cadmpeg_ir::design::selection::{Anchor, Picked, Selection};
+use cadmpeg_ir::design::ops::shared::{
+    Cam, CamFollower, Coupling, DriveAxis, Joint, JointConnector, JointKind, JointMotion,
+    JointOffset,
+};
+use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, Selection};
 use cadmpeg_ir::ids::{
     BodyId, MassPropertiesId, OccurrenceId, PhysicalMaterialId, ProductDefinitionId, TessellationId,
 };
@@ -14,7 +17,7 @@ use cadmpeg_ir::physics::{ColliderShape, MassProperties, PhysicalMaterial, Physi
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::queries::joint_trees::joint_trees;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FinitePoint3, NonNegativeReal, PositiveReal};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, NonNegativeReal, PositiveReal};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::transform::Transform;
@@ -23,6 +26,9 @@ use cadmpeg_measure::Density;
 use cadmpeg_test_support::assembly::{part_definition, translation, two_cubes};
 use cadmpeg_test_support::design::{bare_feature, feature_id};
 use cadmpeg_test_support::model::{quarter_turn_z, scale_xyz};
+
+mod mates;
+mod robot;
 
 /// The mass of the 10 mm cube at 1000 kg/m³, in kilograms.
 const CUBE_MASS: f64 = 1e-3;
@@ -329,6 +335,53 @@ fn grounded_parts_that_joints_connect_have_one_base() {
 }
 
 #[test]
+fn a_coupling_puts_the_joints_that_it_couples_in_one_articulation() {
+    let gear = Coupling::Gear {
+        ratio: FiniteReal::new(-2.0).map(Dimension::Literal),
+        radii: [None, None],
+    };
+    let about = DriveAxis::Rotation { axis: FrameAxis::Z };
+    let cam = Coupling::Cam(Box::new(Cam::new(CamFollower::Unread, about, false)));
+    for coupling in [gear, cam] {
+        couple_two_mechanisms(coupling);
+    }
+}
+
+fn couple_two_mechanisms(coupling: Coupling) {
+    let mut ir = assembly(&[
+        ("", "a", "cube", translation(1.0, 2.0, 3.0)),
+        ("", "b", "spare", translation(31.0, 2.0, 3.0)),
+        ("", "c", "cube", translation(61.0, 2.0, 3.0)),
+        ("", "d", "spare", translation(91.0, 2.0, 3.0)),
+    ]);
+    for key in ["a", "c"] {
+        ground(&mut ir, "", key);
+    }
+    hinge(&mut ir, "", "first", [&["a"], &["b"]]);
+    hinge(&mut ir, "", "second", [&["c"], &["d"]]);
+    let gear = Joint::new(
+        [(); 2]
+            .map(|()| JointConnector::on_component(None, Anchor::Current, Transform::identity())),
+        JointKind::Coupling {
+            coupling,
+            joints: OrderedSelection::named(
+                Anchor::Current,
+                ["first", "second"]
+                    .map(|key| Picked::new(PickTarget::Feature(feature_id(key))))
+                    .to_vec(),
+            )
+            .ok(),
+        },
+    );
+    relate(&mut ir, "", "gear", FeatureOperation::Joint(Box::new(gear)));
+    complete(&mut ir, None);
+    let fixed = [("", "a"), ("a", "c")];
+    let fixed = fixed.map(|(first, second)| (first.to_owned(), second.to_owned()));
+    assert_eq!(rigid(&ir), fixed);
+    assert_eq!(ir.model.articulations.len(), 1);
+}
+
+#[test]
 fn a_grounded_member_holds_its_rigid_group() {
     let mut ir = pair();
     ground(&mut ir, "", "b");
@@ -351,6 +404,19 @@ fn an_articulation_without_a_grounded_part_is_free() {
     assert!(rigid(&ir).is_empty());
     assert_eq!(ir.model.articulations.len(), 1);
     assert_eq!(ir.model.articulations[0].joint, None);
+}
+
+#[test]
+fn a_base_that_a_hinge_holds_to_the_world_is_the_root_without_that_joint() {
+    let mut ir = pair();
+    hinge(&mut ir, "", "first", [&[], &["a"]]);
+    hinge(&mut ir, "", "second", [&["a"], &["b"]]);
+    complete(&mut ir, None);
+    let [articulation] = ir.model.articulations.as_slice() else {
+        panic!("one articulation");
+    };
+    assert_eq!(articulation.root.entity, on("a"));
+    assert_eq!(articulation.joint, None);
 }
 
 #[test]
