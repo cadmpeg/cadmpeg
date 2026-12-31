@@ -652,6 +652,30 @@ mod tests {
     }
 
     #[test]
+    fn a_plane_triplet_at_the_first_source_ids_has_principal_plane_identity() {
+        let triplet = |first: u32| {
+            [0, 1, 2].map(|offset| Feature {
+                source_id: FeatureSource::from_value(first + offset),
+                ..feature("Feature", "Plane", "Plane", Some("moRefPlane_c"))
+            })
+        };
+        let roles = |planes: &[Feature]| {
+            planes
+                .iter()
+                .map(|plane| principal_plane_with_siblings(plane, planes))
+                .collect::<Vec<_>>()
+        };
+        let named = [
+            Some(PrincipalPlane::Front),
+            Some(PrincipalPlane::Top),
+            Some(PrincipalPlane::Right),
+        ];
+        assert_eq!(roles(&triplet(1)), named);
+        assert_eq!(roles(&triplet(2)), named);
+        assert_eq!(roles(&triplet(3)), [None; 3]);
+    }
+
+    #[test]
     fn conflicting_native_identities_are_not_classified() {
         assert_eq!(
             classify(&feature(

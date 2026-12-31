@@ -140,6 +140,7 @@ pub(crate) struct ExactProfiles {
     /// The parameters of `Contents/Config-N` outside the feature objects, each with its length.
     pub(crate) loose_parameters: Vec<(String, f64)>,
     pub(crate) measured_lengths: HashMap<String, Vec<super::setbacks::MeasuredLength>>,
+    pub(crate) draft_points: HashMap<String, Vec<super::setbacks::DraftPoints>>,
 }
 
 /// The items in `span`, where `before` tells whether an item stands before an offset.
@@ -177,6 +178,10 @@ impl ExactProfiles {
         let read = self.walks.iter();
         read.map(|(lane, walk)| (lane.clone(), of(walk).clone()))
             .collect()
+    }
+
+    pub(crate) fn draft_points(&self, lane: &str) -> &[super::setbacks::DraftPoints] {
+        self.draft_points.get(lane).map_or(&[], Vec::as_slice)
     }
 
     pub(crate) fn measured_lengths(&self, lane: &str) -> &[super::setbacks::MeasuredLength] {
@@ -357,6 +362,17 @@ impl ExactProfiles {
         beads.get(first..last).unwrap_or_default()
     }
 
+    /// The sole part of the macro feature `object`.
+    pub(crate) fn macro_part(
+        &self,
+        lane: &str,
+        object: u32,
+    ) -> Option<&crate::carchive::reader::WalkedMacro> {
+        let parts = self.walks.get(lane)?.macros.iter();
+        let (_, part) = sole::sole(parts.filter(|(number, _)| *number == object))?;
+        Some(part)
+    }
+
     pub(crate) fn lines(
         &self,
         lane: &str,
@@ -373,6 +389,18 @@ impl ExactProfiles {
         name: &str,
     ) -> Option<&crate::carchive::reader::WalkedChamfer> {
         sole::sole_in(&self.walks.get(lane)?.chamfers, |held| held.name == name)
+    }
+
+    /// The lists of the two faces that bound `edge`, which has a reference without a list, where
+    /// every component of the lane `lane` that names it gives the same two.
+    pub(crate) fn unlisted_edge_faces(
+        &self,
+        lane: &str,
+        edge: &crate::carchive::reader::WalkedEntity,
+    ) -> Option<&[Vec<u32>]> {
+        let edges = self.walks.get(lane)?.unlisted_edges.iter();
+        let named = edges.filter(|(held, _)| held == edge);
+        sole::unanimous(named.map(|(_, faces)| faces.as_slice()))
     }
 
     /// The lengths, in metres, of the parameters named `name` that stand
@@ -966,6 +994,7 @@ impl ExactProfiles {
                 target: Some(place(false)?),
                 own: place(true),
             }),
+            plane: None,
         })
     }
 
