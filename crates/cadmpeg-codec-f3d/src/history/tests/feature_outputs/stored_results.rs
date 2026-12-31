@@ -122,10 +122,13 @@ fn a_scope_that_changes_no_active_body_has_inactive_outputs() {
             &[],
         )
         .unwrap();
-        let expected = inactive.then(|| scope.id.clone());
+        let made = bound.made.of(&scope.id);
         assert_eq!(
-            bound.inactive,
-            expected.into_iter().collect(),
+            matches!(
+                made,
+                crate::design::made::Made::Changed { inactive: true, .. }
+            ),
+            inactive,
             "{slots:?} {}",
             active.len()
         );
@@ -190,8 +193,8 @@ fn history_only_base_bindings_require_one_active_body_in_their_namespace() {
             )
             .unwrap();
             assert_eq!(
-                bound.bodies.get(&scope.id),
-                (mode == 0).then(|| vec![body.id.clone()]).as_ref()
+                bound.made.of(&scope.id).bodies(),
+                (mode == 0).then_some(std::slice::from_ref(&body.id))
             );
             assert_eq!(
                 bound

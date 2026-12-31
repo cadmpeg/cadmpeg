@@ -59,27 +59,6 @@ pub(crate) fn read<'a>(
         .collect()
 }
 
-pub(crate) fn body_producers(native: &cadmpeg_f3d_native::native::F3dNative) -> HashSet<FeatureId> {
-    let scopes = &native.design_parameter_scopes;
-    let timelines = &native.design_feature_timelines;
-    read(
-        scopes,
-        timelines,
-        &super::features::ordinals(scopes, timelines),
-        &BodyRows::new(&native.design_body_bindings),
-    )
-    .into_iter()
-    .filter(|producer| {
-        !producer.scope.output_bodies.is_empty()
-            || producer
-                .results
-                .as_ref()
-                .is_some_and(|results| !results.is_empty())
-    })
-    .map(|producer| producer.id)
-    .collect()
-}
-
 fn results(
     scope: &DesignParameterScope,
     group: Option<&[&DesignParameterScope]>,

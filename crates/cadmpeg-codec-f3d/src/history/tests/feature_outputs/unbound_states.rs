@@ -326,8 +326,8 @@ fn a_derived_base_group_reads_the_linked_previous_state_of_its_first_scope() {
     .unwrap();
     let losses = bound.losses;
     assert_eq!(
-        bound.bodies[&scopes[0].id].as_slice(),
-        bodies.each_ref().map(|body| body.id.clone())
+        bound.made.of(&scopes[0].id).bodies(),
+        Some(bodies.each_ref().map(|body| body.id.clone()).as_slice())
     );
     assert!(losses
         .iter()
@@ -344,7 +344,7 @@ fn a_derived_base_group_reads_the_linked_previous_state_of_its_first_scope() {
     )
     .unwrap();
     let losses = unbound.losses;
-    assert!(unbound.bodies.get(&scopes[0].id).is_none_or(Vec::is_empty));
+    assert!(!unbound.made.of(&scopes[0].id).makes_a_body());
     assert_eq!(
         losses
             .iter()
@@ -483,13 +483,9 @@ fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
             &[],
         )
         .unwrap();
-        let outputs = producers[0]
-            .results
-            .clone()
-            .or_else(|| result.bodies.get(&scopes[0].id).cloned());
         assert_eq!(
-            outputs.as_deref(),
-            Some(std::slice::from_ref(&bodies[1].id)),
+            *result.made.of(&scopes[0].id),
+            crate::design::made::Made::Named(vec![bodies[1].id.clone()])
         );
         assert!(result.losses.iter().all(|loss| loss.code
             != F3dLossCode::FeatureOutputStateChainUnbound.kind()

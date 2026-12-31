@@ -66,8 +66,8 @@ fn a_history_only_binding_of_an_ordinal_body_map_selects_by_ordinal() {
         .unwrap();
         let expected = if ordinal { &by_ordinal } else { &by_key };
         assert_eq!(
-            bound.bodies.get(&scope.id),
-            Some(&vec![expected.clone()]),
+            *bound.made.of(&scope.id),
+            crate::design::made::Made::NamedInHistory(vec![expected.clone()]),
             "{ordinal}"
         );
     }

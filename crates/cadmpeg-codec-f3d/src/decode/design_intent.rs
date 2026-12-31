@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::made::MadeBodies;
 use crate::design::scope_histories::{HistoryDraft, ScopeHistories};
 use crate::history::BindingBudget;
 use cadmpeg_core::container::ContainerRole;
@@ -111,7 +112,7 @@ pub(super) struct DesignNative {
     pub(super) parameters: Vec<crate::design::parameters::Parameter>,
     pub(super) body_history_tails: crate::history::body_history_tail::BodyHistoryTails,
     pub(super) scope_histories: ScopeHistories,
-    pub(super) inactive_outputs: std::collections::BTreeSet<String>,
+    pub(super) made: MadeBodies,
     asm_histories: Vec<AsmHistory>,
     asm_face_boundaries: Vec<AsmFaceBoundary>,
     persistent_references: Vec<PersistentReference>,
@@ -169,7 +170,7 @@ impl DesignNative {
         let Self {
             body_history_tails: _,
             scope_histories: _,
-            inactive_outputs: _,
+            made: _,
             parameters: _,
             asm_histories,
             asm_face_boundaries,
@@ -290,6 +291,14 @@ pub(super) fn decode_non_history_design_intent(
     let configurations =
         crate::design::configurations::decode_configurations(ctx, scan, &mut given_up)?;
     let scopes = &prereqs.design_parameter_scopes;
+    let made = MadeBodies::named(crate::design::stored_results::read(
+        scopes,
+        timelines,
+        &crate::design::features::ordinals(scopes, timelines),
+        &cadmpeg_f3d_native::records::bodies::by_entity::BodyRows::new(
+            &prereqs.design_body_bindings,
+        ),
+    ));
     let parameters = crate::design::parameters::read(
         &crate::design::parameters::Inputs {
             parameters: &prereqs.design_parameters,
@@ -305,6 +314,7 @@ pub(super) fn decode_non_history_design_intent(
     Ok(DesignOutputs {
         tail_nodes: None,
         native: DesignNative {
+            made,
             parameters,
             design_parameter_scopes: scopes.clone(),
             design_decal_images,
@@ -1843,10 +1853,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                     let scope = producer.scope;
                     let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
                     let ordinal = *ordinals.positions.get(&(stream, scope.record_index))?;
-                    let bodies = producer
-                        .results
-                        .as_deref()
-                        .or_else(|| bound_outputs.bodies.get(&scope.id).map(Vec::as_slice))?;
+                    let bodies = bound_outputs.made.of(&scope.id).bodies()?;
                     let change = crate::history::body_history_tail::Change {
                         feature: &producer.id,
                         ordinal,
@@ -2467,8 +2474,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     );
     drop(operand_headers);
     for scope in &mut design.design_parameter_scopes {
-        scope.output_bodies = bound_outputs.bodies.remove(&scope.id).unwrap_or_default();
-        scope.unbound_outputs = bound_outputs.unbound.remove(&scope.id).unwrap_or_default();
+        (scope.output_bodies, scope.unbound_outputs) = bound_outputs.made.of(&scope.id).published();
         scope.history_inferred = scope_histories.is_inferred(&scope.id);
         if timeline_scopes.contains(&scope.id) {
             continue;
@@ -2631,7 +2637,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         .design_record_headers
         .retain(|header| !phase_one_headers.contains(header.id.as_str()));
     design.scope_histories = scope_histories;
-    design.inactive_outputs = bound_outputs.inactive;
+    design.made = bound_outputs.made;
     Ok(DesignOutputs {
         tail_nodes: Some(tails.nodes),
         native: design,

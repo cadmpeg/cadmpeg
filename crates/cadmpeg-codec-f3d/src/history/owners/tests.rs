@@ -97,7 +97,9 @@ impl Document {
 
     fn read(&self) -> (Vec<Owned>, Vec<LossNote>) {
         let mut losses = Vec::new();
+        let made = crate::test_support::producers::made_bodies(&self.native);
         let sources = Sources {
+            made: &made,
             sketches: &self.sketches,
             definitions: &self.definitions,
             bodies: &[],
@@ -623,12 +625,19 @@ fn changed(
             )
         })
         .collect();
-    let inactive_outputs = document
+    let made = document
         .native
         .design_parameter_scopes
         .iter()
         .filter(|scope| inactive.contains(&scope.record_index))
-        .map(|scope| scope.id.clone())
+        .map(|scope| {
+            let made = Made::Changed {
+                bodies: Vec::new(),
+                unbound: Vec::new(),
+                inactive: true,
+            };
+            (scope.id.clone(), made)
+        })
         .collect();
     changed_histories(
         &document.native,
@@ -638,7 +647,7 @@ fn changed(
             sketches: &document.sketches,
             parameters: &[],
             scope_histories: &scope_histories,
-            inactive_outputs: &inactive_outputs,
+            made: &made,
             history_owners: &history_owners,
         },
     )

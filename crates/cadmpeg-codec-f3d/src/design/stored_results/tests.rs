@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{body_producers, read};
+use super::read;
 use crate::design::feature_project::paste_copy::tests::{component_body, paste_scope};
 use crate::design::features::ordinals;
 use crate::design::test_support::synthetic_feature_timelines;
@@ -77,33 +77,6 @@ fn a_scope_outside_the_timeline_is_no_producer() {
         .map(|producer| producer.scope.record_index)
         .collect::<Vec<_>>();
     assert_eq!(ids, [11]);
-}
-
-#[test]
-fn a_feature_produces_bodies_by_its_records_or_by_the_history() {
-    let stated = paste_scope(&[], &[20]);
-    let extrude = |record: u32| {
-        DesignParameterScope::try_empty(
-            &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record}"),
-            DesignFeatureKind::Extrude,
-            record,
-        )
-        .unwrap()
-    };
-    let mut bound = extrude(11);
-    bound.output_bodies = vec![body("f3d:model:body#7")];
-    let scopes = vec![stated, bound, extrude(12)];
-    let expected = scopes[..2]
-        .iter()
-        .map(crate::record_ids::neutral_feature_id)
-        .collect();
-    let native = cadmpeg_f3d_native::native::F3dNative {
-        design_feature_timelines: synthetic_feature_timelines(&scopes),
-        design_parameter_scopes: scopes,
-        design_body_bindings: vec![component_body(20, "f3d:model:body#1", 3)],
-        ..Default::default()
-    };
-    assert_eq!(body_producers(&native), expected);
 }
 
 #[test]

@@ -82,6 +82,7 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
         &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
         &[],
     );
+    let made = crate::test_support::producers::made_bodies(&native);
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         crate::decode::attach_design(
             scan,
@@ -90,7 +91,7 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
                 sketches: &crate::design::sketches::Sketches::default(),
                 parameters: &[],
                 scope_histories: &ScopeHistories::default(),
-                inactive_outputs: &std::collections::BTreeSet::new(),
+                made: &made,
                 history_owners: &std::collections::HashMap::new(),
             },
             &mut ir,
