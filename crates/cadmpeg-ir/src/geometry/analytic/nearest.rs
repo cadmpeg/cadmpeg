@@ -520,7 +520,7 @@ mod tests {
     fn a_far_origin_adds_no_rounding_to_a_foot_on_a_cylinder() {
         let cylinder = SolvedSurfaceGeometry::Cylinder(
             CylinderSurface::try_new(
-                Point3::new(-499_999.9995, 123.5, 152.5),
+                Point3::new(-499_999.999_5, 123.5, 152.5),
                 Vector3::new(-1.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 7.0,

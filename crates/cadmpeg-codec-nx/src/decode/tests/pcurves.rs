@@ -751,7 +751,7 @@ fn adaptive_bezier_root_isolation_fails_closed_when_the_work_slice_is_empty() {
         };
 
         let roots =
-            cadmpeg_parasolid::xt::carrier::blend::scalar_bezier_roots_with_budget(span, &budget);
+            cadmpeg_parasolid::xt::carrier::blend::scalar_bezier_roots_with_budget(&span, &budget);
         assert!(roots.is_none());
         assert!(budget.exhausted());
         assert!(geometry_ctx.resource_refusal().is_none());

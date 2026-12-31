@@ -3582,7 +3582,7 @@ fn stationary_rational_distance_candidates<const DIMENSION: usize>(
     for span in &homogeneous.extraction {
         let derivative = rational_squared_distance_derivative(&span.controls)?;
         let roots = scalar_bezier_roots_with_budget(
-            ScalarBezierSpan {
+            &ScalarBezierSpan {
                 domain: span.domain,
                 controls: derivative,
             },
@@ -3716,7 +3716,7 @@ pub struct ScalarBezierSpan {
 
 /// Return the isolated roots of one scalar Bezier span within the geometry budget.
 pub fn scalar_bezier_roots_with_budget(
-    span: ScalarBezierSpan,
+    span: &ScalarBezierSpan,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Option<ScalarBezierRoots> {
     if span.controls.iter().all(|value| *value == 0.0) {
@@ -3728,11 +3728,6 @@ pub fn scalar_bezier_roots_with_budget(
         *parameter = cadmpeg_ir::scalar::interpolate(low, high, *parameter)?.get();
     }
     Some(ScalarBezierRoots::Isolated(parameters))
-}
-
-fn scalar_bezier_value(controls: &[f64], parameter: f64, domain: [f64; 2]) -> f64 {
-    let [value] = bezier_control(controls.as_chunks::<1>().0, parameter, domain);
-    value
 }
 
 pub(crate) fn homogeneous_residual_distance<const DIMENSION: usize>(

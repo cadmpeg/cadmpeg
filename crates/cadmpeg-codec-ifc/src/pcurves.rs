@@ -208,7 +208,7 @@ pub(crate) fn eval_curve_meta_3d(meta: &CurveMeta, t: f64) -> Option<Vec3> {
             rx,
             ry,
         } => {
-            let [[x, y], _] = ellipse::offsets([rx, ry], t);
+            let [[x, y], _] = ellipse::offsets([*rx, *ry], t);
             Some([
                 center[0] + x * x_axis[0] + y * y_axis[0],
                 center[1] + x * x_axis[1] + y * y_axis[1],
