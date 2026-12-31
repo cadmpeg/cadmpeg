@@ -67,10 +67,10 @@ impl DecodeContext<'_> {
                 Ok(()) => claimed.extend(definition.members.iter().copied()),
                 Err(refusal) => {
                     if let Some(refusal) = refusal {
-                        self.report.phase_warnings.push(format_args!(
-                            "unplaced instance definition {}: {refusal}",
-                            definition.id()
-                        ));
+                        self.report.warn(
+                            format_args!("unplaced instance definition {}", definition.id()),
+                            refusal,
+                        );
                     }
                 }
             }

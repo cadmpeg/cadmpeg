@@ -87,22 +87,17 @@ const LEGACY_HEADER_LEN: usize = 48;
 const LEGACY_ENTRY_COUNT: usize = 4;
 const CM_PER_M: f64 = 100.0;
 
-pub(crate) fn scene_units(payload: &[u8]) -> SceneUnits {
+/// `None` where the stream holds no unit entry.
+pub(crate) fn scene_units(payload: &[u8]) -> Option<SceneUnits> {
     let modern = entries(payload);
     let (entries, length_in_cm) = if !modern.is_empty() {
         (modern, false)
     } else if let Some((version, legacy)) = legacy_entries(payload) {
         (legacy, version == LEGACY_VERSION_CM)
     } else {
-        (Vec::new(), false)
+        return None;
     };
     let mut scene = SceneUnits::default();
-    if entries.is_empty() {
-        scene
-            .unrecognized
-            .push("the stream holds no unit entry; the units are not stated".to_owned());
-        return scene;
-    }
     let mut resolved = [None; 3];
     for ((position, quantity), slot) in SCENE_ENTRIES.into_iter().zip(&mut resolved) {
         let Some(entry) = entries.get(position) else {
@@ -154,7 +149,7 @@ pub(crate) fn scene_units(payload: &[u8]) -> SceneUnits {
         mass,
         ..UnitSystem::new(length)
     });
-    scene
+    Some(scene)
 }
 
 fn unit_of_scale(scale: f64, quantity: Quantity) -> Option<UnitSymbol> {
