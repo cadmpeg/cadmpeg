@@ -617,7 +617,7 @@ pub(super) fn emit(
 
     let body = ids.body();
     let mut region_shells: BTreeMap<usize, Vec<ShellId>> = BTreeMap::new();
-    let mut closed = 0;
+    let mut closed = 0_usize;
     for (shell, record) in brep.shells.iter().enumerate() {
         let members = match record {
             NativeShell::Faces { wires, .. } => wires
@@ -640,7 +640,7 @@ pub(super) fn emit(
                 id: ids.vertex(index(*vertex, positions.len(), "vertex")?),
             }],
         };
-        closed += usize::from(owner[shell] != 0);
+        closed = closed.saturating_add(usize::from(owner[shell] != 0));
         sink.geometry.shells.push(Shell {
             id: ids.shell(shell),
             region: ids.region(owner[shell]),
