@@ -28,7 +28,7 @@ Observed chunk tags:
 
 - `JSON`: UTF-8 JSON scene manifest. Appears as the first chunk.
 - `BIN\0`: Binary buffer store indexed by `bufferViews` entries in the JSON manifest.
-- `THMB`: Optional embedded PNG thumbnail (`89 50 4E 47 0D 0A 1A 0A`).
+- `THMB`: Optional embedded PNG thumbnail (`89 50 4E 47 0D 0A 1A 0A`). When a PNG header does not read, the size is not stated and `metadata.preview-unreadable` reports it.
 
 ## 3. JSON manifest dialects
 

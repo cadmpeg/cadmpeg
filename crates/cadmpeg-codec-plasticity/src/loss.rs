@@ -18,6 +18,7 @@ pub(crate) enum PlasticityLossCode {
     MaterialColorAssumed,
     MaterialColorRefused,
     ExtrasNotTransferred,
+    PreviewUnreadable,
 }
 }
 
@@ -48,6 +49,10 @@ impl PlasticityLossCode {
             Self::ExtrasNotTransferred => {
                 ("extras.not-transferred", LossTaxonomy::AssetNotTransferred)
             }
+            Self::PreviewUnreadable => (
+                "metadata.preview-unreadable",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
         }
     }
 
@@ -99,6 +104,10 @@ mod tests {
             (
                 PlasticityLossCode::ExtrasNotTransferred,
                 "extras.not-transferred",
+            ),
+            (
+                PlasticityLossCode::PreviewUnreadable,
+                "metadata.preview-unreadable",
             ),
         ];
         assert_eq!(PlasticityLossCode::ALL.len(), expected.len());

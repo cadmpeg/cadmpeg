@@ -1011,7 +1011,7 @@ impl Walk<'_, '_> {
                 &sketch_id,
                 geometry,
                 Vec::new(),
-                (flag("construction") || flag("infinite")).then_some(true),
+                Some(flag("construction") || flag("infinite") || flag("centerline")),
                 flag("centerline").then_some(true),
             ));
         }

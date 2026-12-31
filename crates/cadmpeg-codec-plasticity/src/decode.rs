@@ -65,6 +65,12 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 cadmpeg_core::nonblank_const!("plasticity.thumbnail_format"),
                 if info.is_png { "png" } else { "unknown" }.to_owned(),
             );
+            if info.is_png && (info.width.is_none() || info.height.is_none()) {
+                losses.push(
+                    PlasticityLossCode::PreviewUnreadable
+                        .note("the THMB preview header does not read; its size is not stated"),
+                );
+            }
             if !info.is_png {
                 losses.push(
                     PlasticityLossCode::ContainerNoncanonical

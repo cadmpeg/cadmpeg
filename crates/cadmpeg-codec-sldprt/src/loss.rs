@@ -42,6 +42,8 @@ pub(crate) enum SldprtLossCode {
     MetadataDefaultValueUnsupported,
     MetadataSummaryUnsupported,
     MetadataMassPropertiesNotCompared,
+    /// A stored preview image has a header that does not read.
+    MetadataPreviewUnreadable,
     MetadataConfigurationPropertyOwnerAmbiguous,
     MetadataConfigurationPropertyCarrierUnsupported,
     MetadataConfigurationPropertyAliasAmbiguous,
@@ -982,6 +984,7 @@ impl SldprtLossCode {
             Self::MetadataDefaultValueUnsupported => "metadata.default-value-unsupported",
             Self::MetadataSummaryUnsupported => "metadata.summary-unsupported",
             Self::MetadataMassPropertiesNotCompared => "metadata.mass-properties-not-compared",
+            Self::MetadataPreviewUnreadable => "metadata.preview-unreadable",
             Self::MetadataConfigurationPropertyOwnerAmbiguous => {
                 "metadata.configuration-property-owner-ambiguous"
             }
@@ -1471,7 +1474,9 @@ impl SldprtLossCode {
             | Self::MetadataConfigurationPropertyValueUnsupported
             | Self::MetadataDefaultValueUnsupported
             | Self::MetadataSummaryUnsupported => Severity::Warning,
-            Self::MetadataMassPropertiesNotCompared => Severity::Warning,
+            Self::MetadataMassPropertiesNotCompared | Self::MetadataPreviewUnreadable => {
+                Severity::Warning
+            }
             Self::AssemblyMatesNotTransferred
             | Self::AssemblyMateUnread
             | Self::AssemblyMateFlipAssumed
@@ -1730,7 +1735,9 @@ impl SldprtLossCode {
             | Self::MetadataConfigurationPropertyValueUnsupported
             | Self::MetadataDefaultValueUnsupported
             | Self::MetadataSummaryUnsupported => LossTaxonomy::AttributesNotTransferred,
-            Self::MetadataMassPropertiesNotCompared => LossTaxonomy::AttributesNotTransferred,
+            Self::MetadataMassPropertiesNotCompared | Self::MetadataPreviewUnreadable => {
+                LossTaxonomy::AttributesNotTransferred
+            }
             Self::AssemblyComponentsExternal
             | Self::DrawingModelsExternal
             | Self::AssemblyVirtualComponentsNotTransferred

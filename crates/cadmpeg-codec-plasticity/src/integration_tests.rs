@@ -318,3 +318,14 @@ fn classifies_legacy_and_v2_1_manifests() {
         "plasticity:unknown"
     );
 }
+
+#[test]
+fn a_thumbnail_whose_header_does_not_read_is_reported() {
+    let doc = minimal_document("{}", None, Some(b"\x89PNG\r\n\x1a\n\0\0"));
+    let decoded = decode_bytes(&doc, DecodeDepth::Design);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "metadata.preview-unreadable"));
+}
