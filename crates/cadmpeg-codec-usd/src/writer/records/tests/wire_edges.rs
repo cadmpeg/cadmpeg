@@ -227,3 +227,101 @@ fn an_edge_against_its_parabola_runs_between_its_vertices() {
     assert!(near(points[0], [0.0, 0.0, 0.0]), "{points:?}");
     assert!(near(points[8], [2.0, 2.0, 0.0]), "{points:?}");
 }
+
+#[test]
+fn an_unranged_nurbs_edge_shifted_away_from_its_vertices_is_refused() {
+    let shifted = SolvedCurveGeometry::Nurbs(
+        NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(0.0, 100.0, 0.0), Point3::new(1.0, 100.0, 0.0)],
+            None,
+            false,
+        )
+        .expect("spline"),
+    );
+    let ir = wire_edge(
+        shifted,
+        &[Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+    );
+    assert!(reports(&ir, UsdLossCode::ExportCurveNotWritten));
+}
+
+#[test]
+fn an_unranged_placed_nurbs_edge_on_its_vertices_is_written() {
+    let base = SolvedCurveGeometry::Nurbs(
+        NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+            None,
+            false,
+        )
+        .expect("spline"),
+    );
+    let shift = Transform::from_finite_rows([
+        [
+            cadmpeg_ir::scalar::FiniteReal::ONE,
+            cadmpeg_ir::scalar::FiniteReal::ZERO,
+            cadmpeg_ir::scalar::FiniteReal::ZERO,
+            cadmpeg_ir::scalar::FiniteReal::ZERO,
+        ],
+        [
+            cadmpeg_ir::scalar::FiniteReal::ZERO,
+            cadmpeg_ir::scalar::FiniteReal::ONE,
+            cadmpeg_ir::scalar::FiniteReal::ZERO,
+            cadmpeg_ir::scalar::FiniteReal::new(100.0).expect("finite"),
+        ],
+        [
+            cadmpeg_ir::scalar::FiniteReal::ZERO,
+            cadmpeg_ir::scalar::FiniteReal::ZERO,
+            cadmpeg_ir::scalar::FiniteReal::ONE,
+            cadmpeg_ir::scalar::FiniteReal::ZERO,
+        ],
+    ]);
+    let placed = SolvedCurveGeometry::Transformed(
+        PlacedCurve::try_new(Box::new(base), shift).expect("placement"),
+    );
+    let ir = wire_edge(
+        placed,
+        &[Point3::new(0.0, 100.0, 0.0), Point3::new(1.0, 100.0, 0.0)],
+    );
+    let points = read_back(&ir);
+    let close = |got: Point3, want: [f64; 3]| {
+        got.distance(Point3::new(want[0], want[1], want[2])) <= 1.0e-5
+    };
+    assert!(close(points[0], [0.0, 100.0, 0.0]), "{points:?}");
+    assert!(
+        close(points[points.len() - 1], [1.0, 100.0, 0.0]),
+        "{points:?}"
+    );
+}
+
+#[test]
+fn an_unranged_nurbs_edge_within_linear_tolerance_is_written() {
+    let base = SolvedCurveGeometry::Nurbs(
+        NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+            None,
+            false,
+        )
+        .expect("spline"),
+    );
+    let mut ir = wire_edge(
+        base,
+        &[Point3::new(0.0, 0.001, 0.0), Point3::new(1.0, 0.001, 0.0)],
+    );
+    ir.tolerances.linear = PositiveLength::new(0.01).expect("positive");
+    ir.geometry.edges[0].tolerance = None;
+    for vertex in &mut ir.geometry.vertices {
+        vertex.tolerance = None;
+    }
+    let points = read_back(&ir);
+    assert!(near(points[0], [0.0, 0.0, 0.0]), "{points:?}");
+    assert!(
+        near(points[points.len() - 1], [1.0, 0.0, 0.0]),
+        "{points:?}"
+    );
+}

@@ -1,21 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{group, recipe_edge_operand, treatment_edges, GroupEdges};
+use super::{group_with_members, recipe_edge_operand, treatment_edges, GroupEdges};
 
 #[test]
 fn standard_recipe_group_keeps_proven_members_and_unresolved_recipe_identity() {
-    let mut selection_group = group(2, 10);
-    selection_group
-        .try_set_members(vec![
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 10,
-                offset: 0,
-            },
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 11,
-                offset: 11,
-            },
-        ])
-        .unwrap();
+    let selection_group = group_with_members(2, &[10, 11]);
     let mut first = recipe_edge_operand(10, &[], &[]);
     first.recipe_state_id = Some(7);
     first.recipe_structure = Some(

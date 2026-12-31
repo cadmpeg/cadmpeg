@@ -145,7 +145,7 @@ fn load(relative: &str) -> Design {
     )
     .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     assert!(loaded.decode_report().unwrap().geometry_transferred());
-    Design::measure(loaded.ir)
+    Design::measure(loaded.into_ir())
 }
 
 fn diagonal(design: &Design) -> f64 {

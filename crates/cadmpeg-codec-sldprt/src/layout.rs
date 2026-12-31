@@ -6371,6 +6371,50 @@ pub(crate) mod face_move_frame_tail {
     ];
 }
 
+/// Byte offsets for the `stored_face_head` record.
+///
+/// Spec §2.3. Record length 50 B.
+pub(crate) mod stored_face_head {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 50;
+    /// Offset of `minus_one` (`bytes[4]`). Spec §2.3.
+    pub(crate) const MINUS_ONE: usize = 0;
+    /// Stated value of `minus_one` (`bytes[4]`). Spec §2.3.
+    pub(crate) const MINUS_ONE_VALUE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
+    /// Offset of `first_sign` (`f64`, little-endian). Spec §2.3.
+    pub(crate) const FIRST_SIGN: usize = 4;
+    /// Stated value of `first_sign` (`f64`). Spec §2.3.
+    pub(crate) const FIRST_SIGN_VALUE: f64 = -1.0;
+    /// Offset of `first_unit` (`f64`, little-endian). Spec §2.3.
+    pub(crate) const FIRST_UNIT: usize = 12;
+    /// Stated value of `first_unit` (`f64`). Spec §2.3.
+    pub(crate) const FIRST_UNIT_VALUE: f64 = 1.0;
+    /// Offset of `second_unit` (`f64`, little-endian). Spec §2.3.
+    pub(crate) const SECOND_UNIT: usize = 20;
+    /// Stated value of `second_unit` (`f64`). Spec §2.3.
+    pub(crate) const SECOND_UNIT_VALUE: f64 = 1.0;
+    /// Offset of `second_sign` (`f64`, little-endian). Spec §2.3.
+    pub(crate) const SECOND_SIGN: usize = 28;
+    /// Stated value of `second_sign` (`f64`). Spec §2.3.
+    pub(crate) const SECOND_SIGN_VALUE: f64 = -1.0;
+    /// Offset of `one` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const ONE: usize = 36;
+    /// Stated value of `one` (`u32`). Spec §2.3.
+    pub(crate) const ONE_VALUE: u32 = 0x0000_0001;
+    /// Offset of `first_zero` (`u8`). Spec §2.3.
+    pub(crate) const FIRST_ZERO: usize = 40;
+    /// Stated value of `first_zero` (`u8`). Spec §2.3.
+    pub(crate) const FIRST_ZERO_VALUE: u8 = 0;
+    /// Offset of `outer_length` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const OUTER_LENGTH: usize = 41;
+    /// Offset of `second_zero` (`u8`). Spec §2.3.
+    pub(crate) const SECOND_ZERO: usize = 45;
+    /// Stated value of `second_zero` (`u8`). Spec §2.3.
+    pub(crate) const SECOND_ZERO_VALUE: u8 = 0;
+    /// Offset of `inner_length` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const INNER_LENGTH: usize = 46;
+}
+
 /// Byte offsets for the `held_point` record.
 ///
 /// Spec §Structural members. Record length 60 B.

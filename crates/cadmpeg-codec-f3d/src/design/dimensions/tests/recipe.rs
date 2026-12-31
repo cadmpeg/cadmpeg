@@ -3,6 +3,7 @@ use super::project_dimension_constraints;
 use crate::design::sketches::SketchConstraintDefinition;
 use crate::design::sketches::SketchEntity;
 use crate::design::sketches::SketchGeometry;
+use crate::design::test_support::millimetre_parameter;
 use crate::record_ids::neutral_sketch_id;
 use cadmpeg_f3d_native::ids::neutral_parameter_id_parts;
 use cadmpeg_f3d_native::records::dimensions::DesignDimensionLocus;
@@ -49,38 +50,13 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
         )
         .unwrap(),
     };
-    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
-        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
-            id: format!("{stream}:design-parameter#20"),
-            byte_offset: 0,
-            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
-                .unwrap(),
-            record_index: 20,
-            source_ordinal: 4,
-            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
-                "Linear Dimension-4".into(),
-                Some(21),
-                Some(cadmpeg_f3d_native::records::identity::Located {
-                    value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
-                    offset: 22,
-                }),
-            )
-            .unwrap(),
-            expression: "thickness".into(),
-            expression_offset: 40,
-            source_kind_offset: 60,
-
-            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
-                value: "mm".into(),
-                offset: 70,
-            }),
-            name: "d4".into(),
-            name_offset: 80,
-            evaluated_value: 0.2,
-            evaluated_value_offset: 90,
-        },
-    )
-    .unwrap();
+    let parameter = crate::design::test_support::millimetre_parameter(
+        4,
+        "Linear Dimension-4",
+        "thickness",
+        "d4",
+        0.2,
+    );
     let owner = cadmpeg_f3d_native::records::parameters::DesignParameterOwner::try_from(
         cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
             id: format!("{stream}:design-parameter-owner#21"),
@@ -927,38 +903,7 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
             if entities.as_slice() == [SketchEntityId::mint("synthetic:test:id#first").unwrap(), SketchEntityId::mint("synthetic:test:id#second").unwrap()]
     ));
 
-    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
-        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
-            id: "f3d:A:design-parameter#1".into(),
-            byte_offset: 0,
-            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
-                .unwrap(),
-            record_index: 1,
-            source_ordinal: 1,
-            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
-                "Linear Dimension-2".into(),
-                Some(2),
-                Some(cadmpeg_f3d_native::records::identity::Located {
-                    value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
-                    offset: 22,
-                }),
-            )
-            .unwrap(),
-            expression: "2 mm".into(),
-            expression_offset: 40,
-            source_kind_offset: 60,
-
-            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
-                value: "mm".into(),
-                offset: 70,
-            }),
-            name: "d1".into(),
-            name_offset: 80,
-            evaluated_value: 0.2,
-            evaluated_value_offset: 90,
-        },
-    )
-    .unwrap();
+    let parameter = millimetre_parameter(1, "Linear Dimension-2", "2 mm", "d1", 0.2);
     assert!(matches!(
         crate::design::dimensions::unique_parallel_line_dimension_definition(&entities, &sketch, &parameter, parameter.evaluated_value().get(), &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 0.0),
         Some(SketchConstraintDefinition::Distance {
@@ -1089,7 +1034,7 @@ fn recipe_dimension_resolves_unique_axis_aligned_extension_point() {
     );
     assert!(candidates.len() > 2);
     assert!(matches!(
-        crate::design::dimensions::recipe_extension_point_dimension(&candidates, &entities, &sketch),
+        crate::design::dimensions::recipe_extension_point_dimension(&candidates, &entities, &sketch, 0.0),
         Some(SketchConstraintDefinition::HorizontalDistance { first, second, parameter: actual })
             if first == cadmpeg_ir::design::stated_relation::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#carrier-start").unwrap())
                 && second == cadmpeg_ir::design::stated_relation::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#extension").unwrap())
@@ -1112,7 +1057,8 @@ fn recipe_dimension_resolves_unique_axis_aligned_extension_point() {
     assert!(crate::design::dimensions::recipe_extension_point_dimension(
         &candidates,
         &ambiguous,
-        &sketch
+        &sketch,
+        0.0
     )
     .is_none());
 }
@@ -1120,38 +1066,7 @@ fn recipe_dimension_resolves_unique_axis_aligned_extension_point() {
 #[test]
 fn concentric_circle_dimensions_require_disjoint_matching_pairs() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
-        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
-            id: "f3d:A:design-parameter#1".into(),
-            byte_offset: 0,
-            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
-                .unwrap(),
-            record_index: 1,
-            source_ordinal: 1,
-            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
-                "Linear Dimension-2".into(),
-                Some(2),
-                Some(cadmpeg_f3d_native::records::identity::Located {
-                    value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
-                    offset: 22,
-                }),
-            )
-            .unwrap(),
-            expression: "2 mm".into(),
-            expression_offset: 40,
-            source_kind_offset: 60,
-
-            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
-                value: "mm".into(),
-                offset: 70,
-            }),
-            name: "d1".into(),
-            name_offset: 80,
-            evaluated_value: 0.2,
-            evaluated_value_offset: 90,
-        },
-    )
-    .unwrap();
+    let parameter = millimetre_parameter(1, "Linear Dimension-2", "2 mm", "d1", 0.2);
     let circle = |name: &str, center, radius| {
         SketchEntity::new(
             SketchEntityId::mint(name).unwrap(),
@@ -1224,3 +1139,35 @@ mod candidate_entities;
 mod extension_points;
 
 mod presentation_precedence;
+
+#[test]
+fn points_within_the_tolerance_of_two_line_ends_add_no_candidate() {
+    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let entity = |name: &str, geometry| {
+        SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
+            sketch.clone(),
+            geometry,
+        )
+    };
+    let line = |v: f64| SketchGeometry::line(Point2::new(0.0, v), Point2::new(4.0, v)).unwrap();
+    let point = |v: f64| SketchGeometry::point(Point2::new(0.0, v + 1.0e-7)).unwrap();
+    let entities = [
+        entity("low", line(0.0)),
+        entity("high", line(2.0)),
+        entity("on-low", point(0.0)),
+        entity("on-high", point(2.0)),
+    ];
+    let parameter = cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter")
+        .expect("identity grammar");
+    let candidates = crate::design::dimensions::recipe_linear_dimension_candidates(
+        &entities, &sketch, 2.0, &parameter, 1.0e-5,
+    );
+    assert!(
+        matches!(
+            candidates.as_slice(),
+            [SketchConstraintDefinition::Distance { .. }]
+        ),
+        "{candidates:#?}"
+    );
+}

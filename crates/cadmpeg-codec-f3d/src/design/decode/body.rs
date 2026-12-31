@@ -1037,7 +1037,7 @@ fn flagged_selection_loss(stream: &str, edited: Option<&[BodyMapRecord]>) -> Opt
     Some(
         F3dLossCode::FlaggedBaseFeatureBodySelected.note(format!(
             "Design stream `{stream}` has only empty modern body maps and a `Base Feature` result-body frame with flag byte 1; its snapshot body maps select the model bodies: body entities {}.",
-            entities.join(", ")
+            entities.iter().collect::<crate::loss::named_records::NamedRecords>()
         )),
     )
 }
@@ -1832,9 +1832,10 @@ mod tests {
     use cadmpeg_f3d_native::records::presentation::{
         APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_TYPE_GUID,
         BODY_PRESENTATION_TYPE_VERSION, BODY_SCENE_NODE_TYPE_GUID, BODY_SCENE_NODE_TYPE_VERSION,
-        BREP_CONTAINER_TYPE_GUID, BREP_CONTAINER_TYPE_VERSION, BROWSER_NODE_BASE_TYPE_GUID,
-        BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
+        BREP_CONTAINER_TYPE_GUID, BREP_CONTAINER_TYPE_VERSION, BROWSER_NODE_TYPE_GUID,
+        BROWSER_NODE_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
     };
+    use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 
     #[test]
     fn body_display_reads_one_run_with_admitted_neighbours() {
@@ -2418,7 +2419,7 @@ mod tests {
                 ),
                 (
                     BROWSER_NODE_TYPE_GUID,
-                    BROWSER_NODE_BASE_TYPE_GUID,
+                    DATA_MODEL_BASE_TYPE_GUID,
                     BROWSER_NODE_TYPE_VERSION,
                     DESIGN_MODULE_FUSION,
                     &[100],
@@ -2732,7 +2733,7 @@ mod tests {
                 ),
                 design_type(
                     BROWSER_NODE_TYPE_GUID,
-                    Some(BROWSER_NODE_BASE_TYPE_GUID),
+                    Some(DATA_MODEL_BASE_TYPE_GUID),
                     BROWSER_NODE_TYPE_VERSION,
                     DESIGN_MODULE_FUSION,
                     vec![100, 101],
@@ -2780,7 +2781,7 @@ mod tests {
                 ),
                 design_type(
                     BROWSER_NODE_TYPE_GUID,
-                    Some(BROWSER_NODE_BASE_TYPE_GUID),
+                    Some(DATA_MODEL_BASE_TYPE_GUID),
                     BROWSER_NODE_TYPE_VERSION,
                     DESIGN_MODULE_FUSION,
                     vec![100, 101],

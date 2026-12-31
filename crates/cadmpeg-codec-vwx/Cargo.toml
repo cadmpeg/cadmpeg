@@ -14,6 +14,7 @@ readme = "README.md"
 cadmpeg-core.workspace = true
 cadmpeg-ir.workspace = true
 cadmpeg-parasolid.workspace = true
+cadmpeg-tessellate.workspace = true
 encoding_rs.workspace = true
 memchr.workspace = true
 serde_json.workspace = true
