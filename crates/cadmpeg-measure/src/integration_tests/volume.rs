@@ -235,6 +235,18 @@ fn a_wedge_inside_another_at_a_shared_edge_stays_open() {
 }
 
 #[test]
+fn prisms_joined_along_a_whole_face_stay_open() {
+    // At both ends of the side y = 0, each prism has a face that leaves the
+    // edge along that side. The coedges of the two have opposite senses, so
+    // only the equal directions tell that no space lies between them.
+    let below: [[f64; 2]; 3] = [[0.0, 0.0], [0.0, -4.0], [4.0, 0.0]];
+    for sense in [Sense::Forward, Sense::Reversed] {
+        assert_open(&prisms_in_one_shell(&[&CORNER, &below], sense), 2);
+        assert_open(&prisms_in_one_shell(&[&below, &CORNER], sense), 2);
+    }
+}
+
+#[test]
 fn wedges_beside_each_other_at_a_shared_edge_are_closed() {
     for sense in [Sense::Forward, Sense::Reversed] {
         // The corner has the area 8, the wedge 0.375.

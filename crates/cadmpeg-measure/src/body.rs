@@ -421,9 +421,10 @@ const ORDER_SAMPLES: [f64; 3] = [0.25, 0.5, 0.75];
 /// directions, their coedge senses alternate from each to the next, and their
 /// order is the same.
 ///
-/// A face stated twice, two solids that overlap from the edge on, and faces
-/// tangent to each other on the same side leave in one direction. `false` also
-/// where a direction has no closed form.
+/// A face stated twice and faces tangent to each other on the same side leave
+/// in one direction. Of two solids that overlap from the edge on, the senses do
+/// not alternate or two faces leave in one direction. `false` also where a
+/// direction has no closed form.
 fn sectors_alternate<'ir>(
     owners: &Owners<'_, 'ir>,
     edge: &EdgeGeometry<'_>,
