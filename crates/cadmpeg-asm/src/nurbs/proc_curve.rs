@@ -2786,12 +2786,25 @@ pub(super) fn cache_chart(
     (!reparameterized).then_some(SupportChart::Canonical)
 }
 
-fn skip_cone_bound(cur: &mut Cur<'_>) -> Option<()> {
-    if cur.take_bool()? {
-        cur.take_f64()?;
+/// Consume the two bounds of a cone record that has no chart, where it states
+/// them. A record without bounds has its sine and cosine here, which a bare
+/// bound value would take: the bounds are read only where a sine and cosine
+/// follow them.
+fn skip_stated_cone_bounds(cur: &mut Cur<'_>) {
+    let mark = cur.pos();
+    let followed = cur.take_optional_range().is_some()
+        && cur
+            .take_f64()
+            .zip(cur.take_f64())
+            .is_some_and(|(sine, cosine)| (sine.hypot(cosine) - 1.0).abs() <= UNIT_PAIR_EPSILON);
+    cur.set_pos(mark);
+    if followed {
+        let _ = cur.take_optional_range();
     }
-    Some(())
 }
+
+/// How far the hypotenuse of a stored sine and cosine may be from one.
+const UNIT_PAIR_EPSILON: f64 = 1.0e-6;
 
 /// Decode the ordered fields of an analytic surface `kind` from its origin
 /// through its last geometric scalar (and sense logical when `with_chart` is
@@ -2824,8 +2837,7 @@ pub(crate) fn parse_analytic_surface(
             let major = cur.take_vector3()?;
             let (ratio, sine, cosine, u_scale) = if with_chart {
                 let ratio = cur.take_f64()?;
-                skip_cone_bound(cur)?;
-                skip_cone_bound(cur)?;
+                cur.take_optional_range()?;
                 let sine = cur.take_f64()?;
                 let cosine = cur.take_f64()?;
                 let u_scale = cur.take_f64()?;
@@ -2833,11 +2845,7 @@ pub(crate) fn parse_analytic_surface(
             } else {
                 let ratio = cur.take_f64().unwrap_or(1.0);
                 // Short/legacy cone records omit optional bound flags and `u_scale`.
-                for _ in 0..2 {
-                    if cur.take_bool() == Some(true) {
-                        cur.take_f64()?;
-                    }
-                }
+                skip_stated_cone_bounds(cur);
                 let sine = cur.take_f64().unwrap_or(0.0);
                 let cosine = cur.take_f64().unwrap_or(1.0);
                 (ratio, sine, cosine, None)

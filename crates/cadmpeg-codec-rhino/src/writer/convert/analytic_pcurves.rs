@@ -575,7 +575,7 @@ impl FaceChart<'_, '_> {
         let Some(range) = edge.param_range().map(FiniteVector::get) else {
             return Ok(Err("it states no parameter range".into()));
         };
-        if let Some((line, _)) = ParameterLine::on_revolved(&self.form, solved, range) {
+        if let Some((line, _)) = ParameterLine::on_revolved(&self.form, solved, range, range[0]) {
             if line.follows(
                 EvaluationAdmission::Write(ctx),
                 self.index,

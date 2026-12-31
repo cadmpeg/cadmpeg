@@ -637,3 +637,20 @@ fn skips_degenerate_viewpoints_safely() {
         ViewProjection::Orthographic { height } if (height.get() - 50.0).abs() < 1e-9
     ));
 }
+
+#[test]
+fn an_inline_representation_keeps_its_bytes_in_a_document_with_an_undeclared_entity() {
+    let section = r#"<XMLRepresentation version="1.2"><Root/></XMLRepresentation>"#;
+    let model = format!(
+        r#"<!DOCTYPE Model_3dxml SYSTEM "x.dtd"><Model_3dxml><Header><Title>&undeclared;</Title></Header>{section}</Model_3dxml>"#
+    );
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        b"",
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .unwrap();
+    let inventory = crate::xml::parse_model_xml(&ctx, model.as_bytes()).unwrap();
+    assert_eq!(inventory.inline_xml_reps[0].xml, section);
+}

@@ -337,3 +337,38 @@ fn the_mapped_pcurve_search_finds_the_foot_inside_the_tolerance() {
         assert!((found.get() - 0.5).abs() < 1e-9, "{}", found.get());
     });
 }
+
+#[test]
+fn a_stale_trim_does_not_bound_the_mapped_pcurve_search() {
+    let line = PcurveGeometry::Line(
+        crate::geometry::pcurve::LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))
+            .unwrap(),
+    );
+    let trimmed = PcurveGeometry::Trimmed(
+        crate::geometry::pcurve::TrimmedPcurve::from_finite_parts(
+            [0.0, 0.5].map(|end| crate::scalar::FiniteReal::new(end).unwrap()),
+            true,
+            Box::new(line),
+        )
+        .unwrap(),
+    );
+    on_surface(level_plane(Point3::new(0.0, 0.0, 0.0)), |context| {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            b"",
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        )
+        .unwrap();
+        let found = mapped_pcurve_parameter_near_point(
+            &ctx,
+            context,
+            &trimmed,
+            Point3::new(1.0, 0.0, 0.0),
+            crate::scalar::FiniteReal::new(0.25).unwrap(),
+            1.0e-9,
+        )
+        .unwrap();
+        assert!(found.is_some_and(|parameter| (parameter.get() - 1.0).abs() < 1.0e-9));
+    });
+}

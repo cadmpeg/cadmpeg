@@ -171,32 +171,51 @@ pub fn recover_edge_curves<'a>(
     if tolerant.replaced().is_empty() {
         return recover_with_workers(ir, context, workers);
     }
-    let mut working = ir.clone();
-    for &ordinal in tolerant.replaced() {
-        working.geometry.edges[ordinal].carrier = EdgeCarrier::Free;
-    }
-    let recovered = recover_with_workers(&working, context, workers)?;
-    let mut recovered_edges = recovered.recovered_edges;
-    let mut sampled = recovered.sampled;
-    let mut document = recovered.document.into_owned();
     let pairs: Vec<_> = tolerant
         .replaced()
         .iter()
         .map(|&ordinal| (ordinal, ordinal))
         .collect();
-    tolerant.verify(
-        ir,
-        &pairs,
-        &mut document,
-        &mut recovered_edges,
-        &mut sampled,
-        context,
-    )?;
-    Ok(EdgeRecovery {
-        document: Cow::Owned(document),
-        recovered_edges,
-        sampled,
-    })
+    tolerant.recover_replacing(ir, &pairs, ir.clone(), context)
+}
+
+impl TolerantEdges<'_> {
+    /// Recover the edge carriers of `working`, in which the replaced edges of
+    /// `ir` are freed first, and give each of them its carrier in `ir` back
+    /// where the recovered curve does not hold. `replaced_pairs` states the
+    /// place of each replaced edge in `ir` and in `working`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ResourceLimit`] when an evaluation refuses to continue.
+    pub fn recover_replacing(
+        &self,
+        ir: &CadIr,
+        replaced_pairs: &[(usize, usize)],
+        mut working: CadIr,
+        context: &DecodeContext<'_>,
+    ) -> Result<EdgeRecovery<'static>, ResourceLimit> {
+        for &(_, ordinal) in replaced_pairs {
+            working.geometry.edges[ordinal].carrier = EdgeCarrier::Free;
+        }
+        let recovered = recover_with_workers(&working, context, cadmpeg_core::parallelism())?;
+        let mut recovered_edges = recovered.recovered_edges;
+        let mut sampled = recovered.sampled;
+        let mut document = recovered.document.into_owned();
+        self.verify(
+            ir,
+            replaced_pairs,
+            &mut document,
+            &mut recovered_edges,
+            &mut sampled,
+            context,
+        )?;
+        Ok(EdgeRecovery {
+            document: Cow::Owned(document),
+            recovered_edges,
+            sampled,
+        })
+    }
 }
 
 fn recover_with_workers<'a>(

@@ -11,7 +11,6 @@ use cadmpeg_core::decode::{index_from_u32, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
 use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
-use cadmpeg_ir::geometry::pcurve::image::CurveImage;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::periods::{pole_travel, LoopWalk};
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
@@ -385,29 +384,22 @@ impl Shapes<'_, '_, '_, '_> {
         ) else {
             return Ok(None);
         };
-        let Some(CurveImage {
-            pcurve: PcurveGeometry::Line(line),
-            ..
-        }) = curve
+        let Some((image, _)) = curve
             .geometry
             .solved()
-            .and_then(|curve| form.image(curve, range[0]))
+            .and_then(|curve| ParameterLine::on_revolved(&form, curve, range, range[0]))
         else {
             return Ok(None);
         };
-        let image = ParameterLine::of(&line, range, range[0]);
         let [start, end] = image.ends(Sense::Forward);
-        let within_poles = !matches!(form.profile, RevolvedProfile::Circular { offset: 0.0, .. })
-            || start.v.abs().max(end.v.abs()) <= FRAC_PI_2 + EPS_ANGLE;
         let tolerance = edge.tolerance.unwrap_or(ir.tolerances.linear).get();
-        let follows = within_poles
-            && image.follows(
-                *admission,
-                index,
-                &surface.geometry,
-                &curve.geometry,
-                tolerance,
-            )?;
+        let follows = image.follows(
+            *admission,
+            index,
+            &surface.geometry,
+            &curve.geometry,
+            tolerance,
+        )?;
         Ok(follows.then(|| Trim::line(range, start.into(), end.into())))
     }
 

@@ -20,7 +20,6 @@
 use crate::assembly::root_definition_id;
 use crate::brep::site::append_topology_record_losses;
 use crate::brep::site::bind_opaque_geometry;
-use crate::brep::site::visit_opaque_records;
 use crate::container::active_configuration_position;
 use crate::container::order_partition_streams;
 use crate::native::SldprtNative;
@@ -30,6 +29,7 @@ use crate::writer::sort_arenas;
 use crate::writer::RetainedSource;
 use cadmpeg_core::decode::DecodeArena;
 use cadmpeg_ir::codec::write::kept_source::ReadOnce;
+use cadmpeg_ir::geometry::visit_record_links;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
@@ -4245,7 +4245,7 @@ fn build_ir(
         }
     }
     let mut opaque_links = BTreeMap::<String, Vec<String>>::new();
-    visit_opaque_records(
+    visit_record_links(
         &mut ir.geometry.surfaces,
         &mut ir.geometry.curves,
         &mut ir.geometry.procedural_curves,

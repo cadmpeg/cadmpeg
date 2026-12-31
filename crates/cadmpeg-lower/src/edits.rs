@@ -382,10 +382,13 @@ pub fn identity(record: &Value) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
+/// The records of `arena` by identity. The first record of a repeated identity
+/// wins, as in the diff.
 fn records(arena: &Value) -> Option<BTreeMap<&str, &Value>> {
     arena
         .as_array()?
         .iter()
+        .rev()
         .map(|record| Some((identity(record)?, record)))
         .collect()
 }

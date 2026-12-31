@@ -780,19 +780,15 @@ fn reload_arena_for_validate<T: serde::de::DeserializeOwned>(
             .arena_as_for_decode(decode, name)
             .map_err(Into::into);
     }
-    let mut records = Vec::new();
-    for record in namespace.arena_iter_as_for_decode(decode, name) {
-        match record {
-            Ok(record) => records.push(record),
-            Err(error) => {
-                let error = cadmpeg_core::CodecError::from(error);
-                if matches!(error, cadmpeg_core::CodecError::ResourceLimit(_)) {
-                    return Err(error);
-                }
-            }
-        }
-    }
-    Ok(records)
+    // [`F3dNative::load_fragment`] names the records that this drops.
+    let mut skipped = Vec::new();
+    arenas::collect_rows(
+        decode,
+        name,
+        namespace.arena_iter_as_for_decode(decode, name),
+        Some(&mut skipped),
+    )
+    .map_err(Into::into)
 }
 
 pub fn load_face_operands_for_validate(

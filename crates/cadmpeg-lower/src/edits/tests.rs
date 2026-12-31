@@ -191,3 +191,11 @@ fn the_first_record_of_a_repeated_identity_holds_the_edit() {
         unwritten_edits(&edited.design, &stored.design, &stored.design, Vec::new()).unwrap();
     assert!(!found.is_empty());
 }
+
+#[test]
+fn the_first_record_of_a_repeated_identity_holds_the_residue() {
+    let stored = json!({"features": [{"id": "boss", "depth": 1}, {"id": "boss", "depth": 1}]});
+    let read = json!({"features": [{"id": "boss", "depth": 2}, {"id": "boss", "depth": 1}]});
+    assert_eq!(differences_in(DOCUMENT, &stored, &stored), [""; 0]);
+    assert!(!DOCUMENT.residue(&read, &stored, &stored).is_empty());
+}

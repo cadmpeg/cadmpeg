@@ -620,7 +620,6 @@ pub(crate) fn recover_tolerant_edges_overlay(
 ) -> Result<EdgeRecoveryOverlayPlan, cadmpeg_core::decode::ResourceLimit> {
     use cadmpeg_ir::geometry::{CurveGeometry, SurfaceGeometry};
     use cadmpeg_ir::identity_hash::FastBuildHasher;
-    use cadmpeg_ir::topology::EdgeCarrier;
     use cadmpeg_lower::edge_recovery::needs_curve;
     use std::collections::HashSet;
 
@@ -665,9 +664,8 @@ pub(crate) fn recover_tolerant_edges_overlay(
     let mut replaced_pairs = Vec::with_capacity(prep.replaced().len());
     subset.geometry.edges.reserve(candidate_ordinals.len());
     for (doc_ordinal, &orig_ordinal) in candidate_ordinals.iter().enumerate() {
-        let mut edge = ir.geometry.edges[orig_ordinal].clone();
+        let edge = ir.geometry.edges[orig_ordinal].clone();
         if replaced_flags[orig_ordinal] {
-            edge.carrier = EdgeCarrier::Free;
             replaced_pairs.push((orig_ordinal, doc_ordinal));
         }
         candidate_edge_ids.insert(&ir.geometry.edges[orig_ordinal].id);
@@ -812,9 +810,9 @@ pub(crate) fn recover_tolerant_edges_overlay(
     }
 
     let initial_curve_len = subset.geometry.curves.len();
-    let recovered = cadmpeg_lower::edge_recovery::recover_edge_curves(&subset, context)?;
-    let mut recovered_edges = recovered.recovered_edges;
-    let mut sampled = recovered.sampled;
+    let recovered = prep.recover_replacing(ir, &replaced_pairs, subset, context)?;
+    let recovered_edges = recovered.recovered_edges;
+    let sampled = recovered.sampled;
     if recovered_edges.is_empty() {
         return Ok(EdgeRecoveryOverlayPlan {
             overlay: EdgeRecoveryOverlay {
@@ -826,15 +824,7 @@ pub(crate) fn recover_tolerant_edges_overlay(
             sampled,
         });
     }
-    let mut document = recovered.document.into_owned();
-    prep.verify(
-        ir,
-        &replaced_pairs,
-        &mut document,
-        &mut recovered_edges,
-        &mut sampled,
-        context,
-    )?;
+    let document = recovered.document.into_owned();
     let edge_overrides = document
         .geometry
         .edges

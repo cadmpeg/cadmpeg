@@ -25,41 +25,6 @@ use cadmpeg_ir::unknown::part::GivenUpPart;
 
 use super::{attrib, entity};
 
-pub(crate) fn visit_opaque_records(
-    surfaces: &mut [Surface],
-    curves: &mut [Curve],
-    procedural_curves: &mut [ProceduralCurve],
-    procedural_surfaces: &mut [ProceduralSurface],
-    mut f: impl FnMut(&str, &mut Option<UnknownId>),
-) {
-    for surface in surfaces {
-        if let Some(record) = surface.geometry.record_link_mut() {
-            f(surface.id.as_str(), record);
-        }
-    }
-    for curve in curves {
-        if let Some(record) = curve.geometry.record_link_mut() {
-            f(curve.id.as_str(), record);
-        }
-    }
-    for procedural in procedural_curves {
-        let carrier = procedural.id.clone();
-        procedural.edit_definition(|definition| {
-            if let Some(record) = definition.record_link_mut() {
-                f(carrier.as_str(), record);
-            }
-        });
-    }
-    for procedural in procedural_surfaces {
-        let carrier = procedural.id.clone();
-        procedural.edit_definition(|definition| {
-            if let Some(record) = definition.record_link_mut() {
-                f(carrier.as_str(), record);
-            }
-        });
-    }
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct OwnedFaceColor {
     pub(crate) value: entity::FaceColor,
@@ -553,7 +518,7 @@ impl Brep {
 }
 
 pub(crate) fn bind_opaque_geometry(brep: &mut Brep, source: &UnknownId) {
-    visit_opaque_records(
+    cadmpeg_ir::geometry::visit_record_links(
         &mut brep.surfaces,
         &mut brep.curves,
         &mut brep.procedural_curves,

@@ -4,11 +4,13 @@
 use super::{EmbeddedBlendSurface, EmbeddedVariableBlend};
 use crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
+use cadmpeg_ir::eval::fraction_agreement::agree_at_fractions;
 use cadmpeg_ir::eval::{decode, EvaluationFailure};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::revision_forms::VariableBlendCache;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::scalar::FinitePoint3;
 
 const SUPPORT_CACHE_ROUNDOFF_MM: f64 = 1.0e-7;
 
@@ -40,14 +42,14 @@ pub(super) fn agrees(
             .pcurve
             .clone()
             .map(|nurbs| PcurveGeometry::Nurbs { nurbs });
-        for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
-            let parameter = (1.0 - fraction) * lower + fraction * upper;
-            let Some(cached) =
-                evaluated(decode::nurbs_surface_point(ctx, cache, boundary, parameter))?
-            else {
-                return Ok(false);
-            };
-            let expected = match &support.surface {
+        let parameter = |fraction: f64| (1.0 - fraction) * lower + fraction * upper;
+        let cached_at = |fraction: f64| {
+            let point = decode::nurbs_surface_point(ctx, cache, boundary, parameter(fraction));
+            Ok::<_, CodecError>(evaluated(point)?.map(FinitePoint3::get))
+        };
+        let support_at = |fraction: f64| {
+            let parameter = parameter(fraction);
+            Ok(Some(match &support.surface {
                 EmbeddedBlendSurface::Extrusion(extrusion) => {
                     let (
                         Some(pcurve),
@@ -59,14 +61,14 @@ pub(super) fn agrees(
                         },
                     ) = (&pcurve, extrusion.definition())
                     else {
-                        return Ok(false);
+                        return Ok(None);
                     };
                     let Some(uv) = evaluated(decode::pcurve_uv(ctx, pcurve, parameter))? else {
-                        return Ok(false);
+                        return Ok(None);
                     };
                     let uv = uv.get();
                     let Some(&reversed) = form.flags.first() else {
-                        return Ok(false);
+                        return Ok(None);
                     };
                     let Some(point) = evaluated(decode::nurbs_curve_point_at(
                         ctx,
@@ -74,34 +76,37 @@ pub(super) fn agrees(
                         if reversed { -uv.u } else { uv.u },
                     ))?
                     else {
-                        return Ok(false);
+                        return Ok(None);
                     };
                     point.get().translated(*direction, uv.v)
                 }
                 EmbeddedBlendSurface::Solved(SurfaceGeometry::Solved(surface)) => {
                     if let Some(pcurve) = &pcurve {
                         let Some(uv) = evaluated(decode::pcurve_uv(ctx, pcurve, parameter))? else {
-                            return Ok(false);
+                            return Ok(None);
                         };
                         let uv = uv.get();
                         let Some(point) =
                             evaluated(decode::surface_point(ctx, surface, uv.u, uv.v))?
                         else {
-                            return Ok(false);
+                            return Ok(None);
                         };
                         point.get()
                     } else if let SolvedSurfaceGeometry::Plane(plane) = surface {
-                        let (uv, _) = plane.project(cached.get());
+                        let Some(cached) = cached_at(fraction)? else {
+                            return Ok(None);
+                        };
+                        let (uv, _) = plane.project(cached);
                         plane.point(uv)
                     } else {
-                        return Ok(false);
+                        return Ok(None);
                     }
                 }
-                EmbeddedBlendSurface::Solved(_) => return Ok(false),
-            };
-            if !expected.is_finite() || expected.distance(cached.get()) > tolerance {
-                return Ok(false);
-            }
+                EmbeddedBlendSurface::Solved(_) => return Ok(None),
+            }))
+        };
+        if agree_at_fractions(cached_at, support_at, tolerance)? != Some(true) {
+            return Ok(false);
         }
     }
     Ok(true)

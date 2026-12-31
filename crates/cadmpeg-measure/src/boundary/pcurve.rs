@@ -18,10 +18,10 @@
 
 use cadmpeg_ir::eval::decode::pcurve_uv;
 use cadmpeg_ir::eval::end_order::{chain_follows, EndMisses, EndOrder};
-use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::foot::{curve_foot, nearest_starts, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::pcurve_interval::{
-    across_closing_point, candidate_intervals, chain_interval, middle_across_closing_point,
-    search_seeds, untrimmed,
+    across_closing_point, candidate_intervals, chain_interval, closes, follows_middle,
+    search_seeds, untrimmed, untrimmed_domain,
 };
 use cadmpeg_ir::eval::{pcurve_point_and_tangent, EvaluationFailure};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
@@ -46,6 +46,8 @@ use crate::reason::UnavailableReason;
 // resource-cap: MAX_PCURVE_RECOVERY_STEPS = 4
 const MAX_PCURVE_RECOVERY_STEPS: usize = 32;
 const PCURVE_RECOVERY_TRIALS: usize = 8;
+/// The most seeds, the nearest first, that a search of all seeds starts from.
+const PCURVE_RECOVERY_STARTS: usize = 4;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Span<'ir> {
@@ -402,29 +404,28 @@ impl<'ir> UseFrame<'_, 'ir> {
         let Some((curve, [c0, c1])) = self.curve else {
             return Ok(None);
         };
-        let Some(domain) = span([from, to]).geometry.parameter_domain(eval.ctx)? else {
+        let Some([low, high]) = untrimmed_domain(eval.ctx, span([from, to]).geometry)? else {
             return Ok(None);
         };
-        let [low, high] = domain.endpoints();
         let ends = span([low, high]);
-        let (Some(first), Some(last)) = (soft(ends.uv(eval, low))?, soft(ends.uv(eval, high))?)
-        else {
-            return Ok(None);
-        };
-        if self.map(eval, first)?.distance(self.map(eval, last)?) > self.alpha.max(ends.fit) {
+        if !closes(
+            [low, high],
+            self.alpha.max(ends.fit),
+            |parameter| match soft(ends.uv(eval, parameter))? {
+                Some(uv) => self.map(eval, uv).map(Some),
+                None => Ok(None),
+            },
+        )? {
             return Ok(None);
         }
         // The direct interval decides where its middle is the nearer one to
         // the middle of the edge's curve. The witness reads the whole interval.
-        let target = curve.point(eval, c0.midpoint(c1))?;
-        let distance = |parameter: f64| -> Measure<f64> {
+        let middle = curve.point(eval, c0.midpoint(c1))?;
+        let direct = follows_middle([low, high], [from, to], middle, |parameter| {
             let uv = span([from, to]).uv(eval, parameter)?;
-            Ok(self.map(eval, uv)?.distance(target))
-        };
-        let across = middle_across_closing_point([low, high], [from, to]);
-        if distance(from.midpoint(to))? < distance(across)?
-            || soft(self.witness(eval, &[span([from, to])]))?.is_some()
-        {
+            self.map(eval, uv).map(Some)
+        })?;
+        if direct || soft(self.witness(eval, &[span([from, to])]))?.is_some() {
             return Ok(None);
         }
         let pieces: Vec<Span<'ir>> = across_closing_point([low, high], [from, to])
@@ -448,26 +449,61 @@ impl<'ir> UseFrame<'_, 'ir> {
         if let Some([low, high]) = candidates.last().map(|candidate| candidate.range) {
             seeds.push(low.midpoint(high));
         }
-        seeds.extend(search_seeds(
-            eval.ctx,
-            &self.owners.index,
-            &self.surface.id,
-            &self.surface.geometry,
-            template.geometry,
-        )?);
-        let start = self.solve(eval, template, self.start, &seeds)?;
-        let end = self.solve(eval, template, self.end, &seeds)?;
-        Ok(match (start, end) {
-            (Some(a), Some(b)) if a != b => Some([a, b]),
-            _ => None,
-        })
+        let mut images = None;
+        let Some(start) = self.solve(eval, template, self.start, &seeds, &mut images)? else {
+            return Ok(None);
+        };
+        let end = self.solve(eval, template, self.end, &seeds, &mut images)?;
+        Ok(end.filter(|&end| end != start).map(|end| [start, end]))
+    }
+
+    /// The parameter of the mapped pcurve's point nearest `target`, from the
+    /// first of `seeds` whose search ends within the allowance, else from the
+    /// seeds of [`search_seeds`] whose images are the nearest to `target`.
+    /// `images` holds those images once one search has needed them.
+    fn solve(
+        &self,
+        eval: &Eval<'_, '_>,
+        template: &Span<'ir>,
+        target: Point3,
+        seeds: &[f64],
+        images: &mut Option<Vec<(Point3, f64)>>,
+    ) -> Measure<Option<f64>> {
+        if let Some(parameter) = self.solve_from(eval, template, target, seeds)? {
+            return Ok(Some(parameter));
+        }
+        let images = match images {
+            Some(images) => images,
+            None => {
+                let mut mapped = Vec::new();
+                for seed in search_seeds(
+                    eval.ctx,
+                    &self.owners.index,
+                    &self.surface.id,
+                    &self.surface.geometry,
+                    template.geometry,
+                )? {
+                    if let Some((point, _)) = soft(self.mapped_jet(eval, template, seed))? {
+                        mapped.push((point, seed));
+                    }
+                }
+                images.insert(mapped)
+            }
+        };
+        let nearest = nearest_starts(
+            images
+                .iter()
+                .map(|&(point, seed)| (point.distance(target), seed)),
+            PCURVE_RECOVERY_STARTS,
+        );
+        self.solve_from(eval, template, target, &nearest)
     }
 
     /// The parameter of the mapped pcurve's point nearest `target`, from the
     /// first seed whose search ends within the allowance. A search does not
     /// stop at the first place within the allowance: that place moves with
     /// every rounding of the map.
-    fn solve(
+    fn solve_from(
         &self,
         eval: &Eval<'_, '_>,
         template: &Span<'ir>,

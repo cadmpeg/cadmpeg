@@ -882,7 +882,7 @@ fn release_retained_streams(decode: &mut cadmpeg_parasolid::xt::XtDecode) {
             .iter()
             .map(|record| record.id().as_str())
             .collect();
-    super::site::visit_opaque_records(
+    cadmpeg_ir::geometry::visit_record_links(
         &mut decode.ir.geometry.surfaces,
         &mut decode.ir.geometry.curves,
         &mut decode.ir.geometry.procedural_curves,

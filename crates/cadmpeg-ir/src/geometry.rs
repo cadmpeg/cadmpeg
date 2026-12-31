@@ -274,6 +274,43 @@ pub enum SolvedSurfaceGeometry {
     },
 }
 
+/// Calls `visit` with the identity of each carrier and construction among the
+/// four arenas that links a kept source record, and with that link.
+pub fn visit_record_links(
+    surfaces: &mut [Surface],
+    curves: &mut [Curve],
+    procedural_curves: &mut [ProceduralCurve],
+    procedural_surfaces: &mut [ProceduralSurface],
+    mut visit: impl FnMut(&str, &mut Option<UnknownId>),
+) {
+    for surface in surfaces {
+        if let Some(record) = surface.geometry.record_link_mut() {
+            visit(surface.id.as_str(), record);
+        }
+    }
+    for curve in curves {
+        if let Some(record) = curve.geometry.record_link_mut() {
+            visit(curve.id.as_str(), record);
+        }
+    }
+    for procedural in procedural_curves {
+        let carrier = procedural.id.clone();
+        procedural.edit_definition(|definition| {
+            if let Some(record) = definition.record_link_mut() {
+                visit(carrier.as_str(), record);
+            }
+        });
+    }
+    for procedural in procedural_surfaces {
+        let carrier = procedural.id.clone();
+        procedural.edit_definition(|definition| {
+            if let Some(record) = definition.record_link_mut() {
+                visit(carrier.as_str(), record);
+            }
+        });
+    }
+}
+
 impl SolvedSurfaceGeometry {
     /// The link to a kept source record that an unknown surface holds, also
     /// under placements, to change it.

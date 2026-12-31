@@ -3308,11 +3308,12 @@ fn pcurve_domain(pcurve: &PcurveGeometry) -> Option<([f64; 2], bool)> {
     let PcurveGeometry::Nurbs { nurbs } = pcurve else {
         return None;
     };
-    let degree = usize::try_from(nurbs.degree()).ok()?;
-    let count = nurbs.pole_rows().count();
-    let domain = [*nurbs.knots().get(degree)?, *nurbs.knots().get(count)?];
-    (domain[0].is_finite() && domain[1].is_finite() && domain[0] < domain[1])
-        .then_some((domain, nurbs.periodic()))
+    let domain = cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
+        nurbs.degree(),
+        nurbs.knots(),
+        nurbs.pole_rows().count(),
+    )?;
+    Some((domain.endpoints(), nurbs.periodic()))
 }
 
 fn closest_pcurve_parameter_from_coarse_grid(

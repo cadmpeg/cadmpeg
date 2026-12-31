@@ -17,6 +17,7 @@
 //! the nearest one.
 
 use super::{decode, finite_or_refusal, pcurve_point_and_tangent, SurfacePartials};
+use crate::eval::pcurve_interval::untrimmed;
 use crate::geometry::nurbs::{KnotVector, NurbsSurface};
 use crate::geometry::pcurve::PcurveGeometry;
 use crate::geometry::CurveGeometry;
@@ -1226,7 +1227,8 @@ fn newton_step_along(
 }
 
 /// The foot of `target` on `pcurve` lifted through a surface, from `seed`,
-/// within the parameter domain of the pcurve. The search does not stop at a
+/// within the parameter domain of the pcurve without its trims: a stale trim
+/// does not bound it. The search does not stop at a
 /// distance from the target that an allowance accepts.
 ///
 /// `point_at` and `partials_at` evaluate the surface.
@@ -1245,7 +1247,7 @@ pub fn pcurve_foot(
     )
         -> Result<Option<SurfacePartials<FinitePoint3, FiniteVector3>>, ResourceLimit>,
 ) -> Result<Option<Foot<1>>, ResourceLimit> {
-    let axis = pcurve
+    let axis = untrimmed(pcurve)
         .parameter_domain(ctx)?
         .map_or(FootAxis::Free, |domain| FootAxis::Within(domain.into()));
     let search = FootSearch {

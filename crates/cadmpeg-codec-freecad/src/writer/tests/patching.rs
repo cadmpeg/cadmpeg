@@ -1205,3 +1205,30 @@ fn reading_back_written_xml_charges_nothing_to_the_caller_session() {
         .expect("the written document reads")
         .is_some());
 }
+
+#[test]
+fn a_touched_mark_is_written_into_a_document_with_an_undeclared_entity() {
+    let source = r#"<!DOCTYPE Document SYSTEM "x.dtd"><Document><Label>&undeclared;</Label><Objects><Object type="App::Feature" name="Bag" Touched="0"/></Objects></Document>"#;
+    let object = crate::native::ObjectRecord {
+        identity: crate::native::object_identity::ObjectIdentity::from_name("Bag".to_owned()),
+        type_name: "App::Feature".to_owned(),
+        persistent_id: None,
+        view_type: None,
+        attributes: std::collections::BTreeMap::from([("Touched".to_owned(), "1".to_owned())]),
+        dependencies: Vec::new(),
+        dependency_allow_partial: None,
+        order: 0,
+        data: None,
+    };
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        b"",
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .unwrap();
+    let written = crate::writer::patch_object_touches(&ctx, source, &[object])
+        .unwrap()
+        .unwrap();
+    assert_eq!(written, source.replace(r#"Touched="0""#, r#"Touched="1""#));
+}

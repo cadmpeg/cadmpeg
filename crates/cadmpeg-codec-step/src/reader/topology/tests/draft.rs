@@ -612,3 +612,27 @@ fn a_pcurve_seed_within_the_coincidence_tolerance_is_still_refined() {
         "{parameter}"
     );
 }
+
+#[test]
+fn a_stale_trim_that_ends_short_of_the_edge_is_searched_past() {
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace("#53=VECTOR('',#52,1.);", "#53=VECTOR('',#52,10.);")
+        .replace(
+            "#54=LINE('',#51,#53);",
+            "#54=TRIMMED_CURVE('',#71,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(0.5)),.T.,.PARAMETER.);\n#71=LINE('',#51,#53);",
+        );
+    let decoded = decode_source(source);
+    let use_ = decoded
+        .ir()
+        .geometry
+        .coedges
+        .iter()
+        .flat_map(|coedge| &coedge.pcurves)
+        .find(|use_| use_.pcurve.as_str() == "step:data:pcurve#56")
+        .expect("stale trimmed pcurve use");
+    assert_eq!(
+        use_.parameter_range
+            .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints),
+        Some([1.0, 0.0])
+    );
+}

@@ -94,7 +94,7 @@ impl<'a> TolerantEdges<'a> {
     /// # Errors
     ///
     /// Returns [`ResourceLimit`] when an evaluation refuses to continue.
-    pub fn verify(
+    pub(super) fn verify(
         &self,
         ir: &cadmpeg_ir::CadIr,
         replaced_pairs: &[(usize, usize)],

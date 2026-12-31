@@ -29,7 +29,8 @@ use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::eval::pcurve_interval::{
-    break_fractions, curve_parameter_domain, search_seeds, surface_parameter_domains,
+    break_fractions, closes, curve_parameter_domain, follows_middle, search_seeds,
+    surface_parameter_domains, untrimmed_domain,
 };
 use cadmpeg_ir::eval::swept::{model_surface_periods, SweptSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
@@ -4559,17 +4560,8 @@ fn select_associated_pcurve(
     let curve_interval = if whole_is_the_edge {
         None
     } else {
-        let seeds = cached_pcurve_selection_seeds(
-            index,
-            &surface_id,
-            &pcurve.id,
-            geometry,
-            &surface.geometry,
-            seed_cache,
-            ctx,
-        )?;
         let middle = || edge_middle(ctx, index, exchange, edge, witness);
-        pcurve_interval_of_edge(ctx, index, &surface_id, geometry, witness, middle, &seeds)?
+        pcurve_interval_of_edge(ctx, index, &surface_id, geometry, witness, middle)?
     };
     let is_proved = match edge
         .curve()
@@ -4642,7 +4634,6 @@ fn pcurve_interval_of_edge(
     geometry: &PcurveGeometry,
     witness: PcurveWitness,
     middle: impl FnOnce() -> Result<Option<Point3>, CodecError>,
-    seeds: &[f64],
 ) -> Result<Option<[f64; 2]>, CodecError> {
     let PcurveWitness {
         endpoint,
@@ -4651,37 +4642,32 @@ fn pcurve_interval_of_edge(
         bound,
     } = witness;
     let [start, end] = [endpoint.start_parameter, endpoint.end_parameter];
+    let point_at =
+        |parameter: f64| mapped_pcurve_point(ctx, index, surface_id, geometry, parameter);
     let meet = |first: f64, second: f64| -> Result<bool, ResourceLimit> {
-        let first = mapped_pcurve_point(ctx, index, surface_id, geometry, first)?;
-        let second = mapped_pcurve_point(ctx, index, surface_id, geometry, second)?;
-        Ok(first
-            .zip(second)
+        Ok(point_at(first)?
+            .zip(point_at(second)?)
             .is_some_and(|(first, second)| first.distance(second) <= bound))
     };
-    let closed = match geometry.parameter_domain(ctx)? {
-        Some(domain) => {
-            let [low, high] = domain.endpoints();
-            meet(low, high)?.then_some([low, high])
-        }
+    let closed = match untrimmed_domain(ctx, geometry)? {
+        Some(domain) => closes(domain, bound, point_at)?.then_some(domain),
         None => None,
     };
     let admitted = if let Some([low, high]) = closed {
-        let candidates = match [meet(start, low)?, meet(end, low)?] {
-            [false, false] => [[start, end]; 3],
-            [true, false] => [[start, end], [low, end], [high, end]],
-            [false, true] => [[start, end], [start, low], [start, high]],
+        let (either, or) = match [meet(start, low)?, meet(end, low)?] {
+            [false, false] => ([start, end], None),
+            [true, false] => ([low, end], Some([high, end])),
+            [false, true] => ([start, low], Some([start, high])),
             [true, true] => return Ok(None),
         };
         let Some(middle) = middle()? else {
             return Ok(None);
         };
-        pcurve_surface_closest(ctx, index, surface_id, geometry, middle, seeds)?
-            .filter(|(miss, _)| *miss <= bound)
-            .and_then(|(_, inside)| {
-                candidates
-                    .into_iter()
-                    .find(|[first, last]| first.min(*last) < inside && inside < first.max(*last))
-            })
+        if follows_middle([low, high], either, middle, point_at)? {
+            Some(either)
+        } else {
+            or
+        }
     } else {
         Some([start, end])
     };

@@ -47,7 +47,6 @@ pub(super) type V3 = [f64; 3];
 
 const DIFFERENCE_STEP: f64 = 1.0e-6;
 const ANALYTIC_PCURVE_FIT_TOLERANCE: f64 = 1.0e-5;
-const ANALYTIC_PCURVE_AXIS_EPSILON: f64 = 1.0e-9;
 const ANALYTIC_PCURVE_RADIAL_FLOOR: f64 = 1.0e-6;
 const SEAM_SNAP_TOLERANCE: f64 = 1.0e-10;
 const SEAM_DEDUP_EPSILON: f64 = 1.0e-12;
@@ -720,27 +719,25 @@ fn find_seam_splits(
     splits
 }
 
-/// The parameter line of a parallel or a meridian of a sphere or a torus.
-fn circle_on_revolved(
+/// The parameter line of a line or a circle on a surface of revolution, within
+/// the fit tolerance of the curve where its departure is a length.
+fn parameter_line(
     surface: &SolvedSurfaceGeometry,
     curve: &SolvedCurveGeometry,
-    interval: [f64; 2],
-) -> Option<Vec<(PcurveGeometry, [f64; 2])>> {
-    let [t0, t1] = interval;
-    if !matches!(curve, SolvedCurveGeometry::Circle(_))
-        || !t0.is_finite()
-        || !t1.is_finite()
-        || t0 >= t1
-    {
+    [t0, t1]: [f64; 2],
+) -> Option<ParameterLine> {
+    if !t0.is_finite() || !t1.is_finite() || t0 >= t1 {
         return None;
     }
     let form = RevolvedForm::of(surface)?;
-    let (line, departure) = ParameterLine::on_revolved(&form, curve, interval)?;
-    if departure.offset >= ANALYTIC_PCURVE_FIT_TOLERANCE
-        || departure.radius >= ANALYTIC_PCURVE_FIT_TOLERANCE
-    {
-        return None;
-    }
+    let (line, departure) = ParameterLine::on_revolved(&form, curve, [t0, t1], t0)?;
+    (departure.offset < ANALYTIC_PCURVE_FIT_TOLERANCE
+        && departure.radius < ANALYTIC_PCURVE_FIT_TOLERANCE)
+        .then_some(line)
+}
+
+/// `line` as one piece over `interval`.
+fn line_piece(line: &ParameterLine, interval: [f64; 2]) -> Option<Vec<(PcurveGeometry, [f64; 2])>> {
     let nurbs = line.spline()?;
     Some(vec![(PcurveGeometry::Nurbs { nurbs }, interval)])
 }
@@ -782,7 +779,10 @@ pub(super) fn analytic_pcurves(
             )
         }
         SolvedSurfaceGeometry::Sphere(_) | SolvedSurfaceGeometry::Torus(_) => {
-            return circle_on_revolved(surface, curve, interval);
+            if !matches!(curve, SolvedCurveGeometry::Circle(_)) {
+                return None;
+            }
+            return line_piece(&parameter_line(surface, curve, interval)?, interval);
         }
         _ => return None,
     };
@@ -823,13 +823,40 @@ pub(super) fn analytic_pcurves(
             .ok()
             .map(|nurbs| PcurveGeometry::Nurbs { nurbs })
     };
-    let eval_edge: Option<[V3; 3]> = match curve {
-        SolvedCurveGeometry::Line(line) => {
-            let lo: V3 = line.origin().get().into();
-            let ld: V3 = (*line.direction().as_raw()).into();
-            let eval = |t: f64| [lo[0] + t * ld[0], lo[1] + t * ld[1], lo[2] + t * ld[2]];
-            Some([eval(t0), eval(0.5 * (t0 + t1)), eval(t1)])
+    if matches!(
+        curve,
+        SolvedCurveGeometry::Line(_) | SolvedCurveGeometry::Circle(_)
+    ) {
+        let mut line = parameter_line(surface, curve, interval)?;
+        if line.at(t0).u < 0.0 {
+            line.shift([TAU, 0.0]);
         }
+        if let SolvedCurveGeometry::Line(edge) = curve {
+            let origin: V3 = edge.origin().get().into();
+            let direction: V3 = (*edge.direction().as_raw()).into();
+            let fits = agree_at_fractions(
+                |frac| {
+                    let uv = line.at(t0 + frac * (t1 - t0));
+                    Ok::<_, Infallible>(Some(point(eval_surface(uv.u, uv.v))))
+                },
+                |frac| {
+                    let t = t0 + frac * (t1 - t0);
+                    Ok(Some(point([
+                        origin[0] + t * direction[0],
+                        origin[1] + t * direction[1],
+                        origin[2] + t * direction[2],
+                    ])))
+                },
+                ANALYTIC_PCURVE_FIT_TOLERANCE,
+            );
+            if fits != Ok(Some(true)) {
+                return None;
+            }
+        }
+        return line_piece(&line, interval);
+    }
+    // A spline of two points over its own two knots is a ruling.
+    let eval_edge: Option<[V3; 3]> = match curve {
         SolvedCurveGeometry::Nurbs(_) => match native_edge_curve {
             Curve::Spline { knots, points }
                 if points.len() == 2
@@ -870,49 +897,6 @@ pub(super) fn analytic_pcurves(
         }
         return linear_pcurve(Point2::new(u0, v0), Point2::new(u0, v1))
             .map(|geometry| vec![(geometry, interval)]);
-    }
-    if let SolvedCurveGeometry::Circle(circle) = curve {
-        let c_origin: V3 = circle.center().get().into();
-        let c_z: V3 = (*circle.frame().axis().as_raw()).into();
-        let c_x: V3 = (*circle.frame().reference().as_raw()).into();
-        let c_y = cross(c_z, c_x);
-        let c_r = circle.radius().get();
-        let axis_dot = dot(c_z, axis);
-        if axis_dot.abs() > 1.0 - ANALYTIC_PCURVE_AXIS_EPSILON {
-            let sign = if axis_dot >= 0.0 { 1.0 } else { -1.0 };
-            let delta = sub(c_origin, origin);
-            let v0 = dot(delta, axis);
-            let perp = sub(delta, scale(axis, v0));
-            let expected_r = radius_at(v0);
-            if norm(perp) < ANALYTIC_PCURVE_FIT_TOLERANCE
-                && expected_r > ANALYTIC_PCURVE_RADIAL_FLOOR
-                && (c_r - expected_r).abs() < ANALYTIC_PCURVE_FIT_TOLERANCE
-            {
-                let eval_edge = |param: f64| -> V3 {
-                    let (ct, st) = (param.portable_cos(), param.portable_sin());
-                    [
-                        c_origin[0] + c_r * (ct * c_x[0] + st * c_y[0]),
-                        c_origin[1] + c_r * (ct * c_x[1] + st * c_y[1]),
-                        c_origin[2] + c_r * (ct * c_x[2] + st * c_y[2]),
-                    ]
-                };
-                let (u0, _) = angle_of(eval_edge(t0))?;
-                let u1 = u0 + sign * (t1 - t0);
-                let fits = agree_at_fractions(
-                    |frac| {
-                        let angle = u0 + sign * frac * (t1 - t0);
-                        Ok::<_, Infallible>(Some(point(eval_surface(angle, v0))))
-                    },
-                    |frac| Ok(Some(point(eval_edge(t0 + frac * (t1 - t0))))),
-                    ANALYTIC_PCURVE_FIT_TOLERANCE,
-                );
-                if fits == Ok(Some(true)) {
-                    return linear_pcurve(Point2::new(u0, v0), Point2::new(u1, v0))
-                        .map(|geometry| vec![(geometry, interval)]);
-                }
-            }
-        }
-        return None;
     }
     let form = RevolvedForm::of(surface)?;
     match curve {

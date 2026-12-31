@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::act::ActTableReference;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -272,8 +273,20 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
         .map(|native| &native.act_table_references[..])
         .unwrap_or_default();
     if baseline_act_table_references != target_act_table_references {
-        return Err(CodecError::NotImplemented(
-            "F3D ACT table-reference edits require regeneration of the complete table graph".into(),
+        let changed = |side: &[ActTableReference], other: &[ActTableReference]| {
+            side.iter()
+                .filter(|reference| !other.contains(reference))
+                .map(|reference| reference.id().clone())
+                .collect::<BTreeSet<_>>()
+        };
+        let mut records = changed(baseline_act_table_references, target_act_table_references);
+        records.extend(changed(
+            target_act_table_references,
+            baseline_act_table_references,
+        ));
+        return Err(edits::naming(
+            "F3D ACT table-reference edits require regeneration of the complete table graph",
+            records,
         ));
     }
     let configuration_edits = validate_configuration_edits(
@@ -762,13 +775,34 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
         patch_member,
     )?;
     if !user_knot_edits.is_empty() {
-        return Err(CodecError::NotImplemented(
-            "one or more edited T-spline surfaces have no writable TSM member".into(),
+        return Err(edits::naming(
+            "one or more edited T-spline surfaces have no writable TSM member",
+            target
+                .geometry
+                .subds
+                .iter()
+                .filter(|surface| {
+                    surface.source_object.as_ref().is_some_and(|source| {
+                        user_knot_edits.contains_key(source.object_id.as_str())
+                    })
+                })
+                .map(|surface| surface.id.as_str()),
         ));
     }
     if patched_protein_appearances.len() != protein_appearance_edits.len() {
-        return Err(CodecError::NotImplemented(
-            "one or more edited F3D appearances have no writable Protein carrier".into(),
+        return Err(edits::naming(
+            "one or more edited F3D appearances have no writable Protein carrier",
+            target
+                .model
+                .appearances
+                .iter()
+                .filter(|appearance| {
+                    appearance.visual_guid.as_ref().is_some_and(|guid| {
+                        protein_appearance_edits.contains_key(guid)
+                            && !patched_protein_appearances.contains(guid)
+                    })
+                })
+                .map(|appearance| appearance.id.as_str()),
         ));
     }
     let destination = tables.as_ref().map(|tables| &tables.destination);

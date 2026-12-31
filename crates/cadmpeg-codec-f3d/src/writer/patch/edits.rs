@@ -65,7 +65,8 @@ fn maps_by_id<'a, T, K: Ord, V>(
     let [baseline, target] =
         [baseline, target].map(|side| side.iter().map(&entry).collect::<BTreeMap<_, _>>());
     if baseline.keys().ne(target.keys()) {
-        return Err(CodecError::NotImplemented(changed_ids.into()));
+        let [before, after] = [&baseline, &target].map(|side| side.keys().collect::<BTreeSet<_>>());
+        return Err(naming(changed_ids, before.symmetric_difference(&after)));
     }
     Ok([baseline, target])
 }
@@ -90,13 +91,26 @@ pub(super) fn edited<'a, T: Clone + PartialEq, K: Ord + Display>(
     changed_elsewhere: &str,
     restore: impl Fn(&mut T, &T) -> Result<(), CodecError>,
 ) -> Result<EditedRecords<'a, K, T>, CodecError> {
-    edited_records(baseline, target, key, restore).map_err(|refused| match refused {
-        UnwritableEdit::Records => CodecError::NotImplemented(changed_ids.into()),
+    edited_records(baseline, target, &key, restore).map_err(|refused| match refused {
+        UnwritableEdit::Records => {
+            let [before, after] =
+                [baseline, target].map(|side| side.iter().map(&key).collect::<BTreeSet<_>>());
+            naming(changed_ids, before.symmetric_difference(&after))
+        }
         UnwritableEdit::Field(key) => {
             CodecError::NotImplemented(format!("{changed_elsewhere}: {key}"))
         }
         UnwritableEdit::Restore(error) => error,
     })
+}
+
+/// The refusal `reason` with the records that it refuses.
+pub(super) fn naming(reason: &str, records: impl IntoIterator<Item: Display>) -> CodecError {
+    let records: Vec<String> = records
+        .into_iter()
+        .map(|record| record.to_string())
+        .collect();
+    CodecError::NotImplemented(format!("{reason}: {}", records.join(", ")))
 }
 
 fn record_index_of(id: &str) -> Option<i64> {
@@ -904,8 +918,16 @@ pub(super) fn validate_act_appearance_bindings(
     let target_native = native.target;
     let [baseline_entities, target_entities] = native.rows(|native| &native.act_entities);
     if baseline.model.appearance_bindings.len() != target.model.appearance_bindings.len() {
-        return Err(CodecError::NotImplemented(
-            "F3D ACT regeneration requires the unchanged appearance-binding count".into(),
+        let [before, after] = [baseline, target].map(|ir| {
+            ir.model
+                .appearance_bindings
+                .iter()
+                .map(|binding| binding.id.as_str())
+                .collect::<BTreeSet<_>>()
+        });
+        return Err(naming(
+            "F3D ACT regeneration requires the unchanged appearance-binding count",
+            before.symmetric_difference(&after),
         ));
     }
     let target_bindings = target

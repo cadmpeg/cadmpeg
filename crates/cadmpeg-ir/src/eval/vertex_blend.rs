@@ -21,9 +21,9 @@ use super::{
     admit_lanes, admit_point, model_curve_differential_by_id, pcurve_point_and_tangent,
     EvaluationFailure, SurfaceFirstOrder, UNREACHED_POINT,
 };
+use crate::eval::pcurve_interval::with_nesting;
 use crate::geometry::blends::{VertexBlendBoundary, VertexBlendBoundaryGeometry};
-use crate::geometry::nurbs::{nurbs_curve_parameter_domain, nurbs_pcurve_parameter_domain};
-use crate::geometry::pcurve::PcurveGeometry;
+use crate::geometry::nurbs::nurbs_curve_parameter_domain;
 use crate::geometry::surface_payloads::VertexBlendSurfacePayload;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry};
 use crate::index::ModelIndex;
@@ -227,29 +227,6 @@ fn eval_curve_at(
     Ok((diff.point.get(), tangent))
 }
 
-fn pcurve_range(pcurve: &PcurveGeometry) -> Option<[f64; 2]> {
-    match pcurve {
-        PcurveGeometry::Nurbs { nurbs } => {
-            nurbs_pcurve_parameter_domain(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())
-                .map(crate::scalar::IncreasingParameterInterval::endpoints)
-        }
-        PcurveGeometry::PolarNurbs { nurbs } => {
-            nurbs_pcurve_parameter_domain(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())
-                .map(crate::scalar::IncreasingParameterInterval::endpoints)
-        }
-        PcurveGeometry::Trimmed(trimmed) => {
-            let [start, end] = trimmed.parameter_range().finite_endpoints();
-            let (a, b) = (start.get(), end.get());
-            if a.is_finite() && b.is_finite() && (b - a).abs() > 0.0 {
-                Some([a, b])
-            } else {
-                pcurve_range(trimmed.basis())
-            }
-        }
-        _ => None,
-    }
-}
-
 fn eval_boundary_raw(
     admission: EvaluationAdmission<'_, '_>,
     index: &ModelIndex<'_>,
@@ -296,7 +273,9 @@ fn eval_boundary_raw(
             surface, pcurve, ..
         } => {
             let pcurve = pcurve.as_ref().ok_or(EvaluationFailure::NoValue)?;
-            let range = pcurve_range(pcurve).ok_or(EvaluationFailure::NoValue)?;
+            let range = with_nesting(admission, |ctx| pcurve.parameter_domain(ctx))?
+                .map(crate::scalar::IncreasingParameterInterval::endpoints)
+                .ok_or(EvaluationFailure::NoValue)?;
             let span = range[1] - range[0];
             let t = if s <= 0.0 {
                 range[0]

@@ -285,8 +285,11 @@ fn canonical(design: &Value) -> (Value, HashMap<String, usize>) {
         records.sort_by_cached_key(|record| ordered(identity(record).unwrap_or_default()));
         for (place, record) in records.iter().enumerate() {
             if let Some(id) = identity(record) {
-                places.insert(id.to_owned(), place);
-                names.insert(id.to_owned(), format!("{arena}#{place}"));
+                // The first record of a repeated identity wins, as in the diff.
+                places.entry(id.to_owned()).or_insert(place);
+                names
+                    .entry(id.to_owned())
+                    .or_insert_with(|| format!("{arena}#{place}"));
             }
         }
         arenas.insert(arena.to_owned(), Value::Array(records));
@@ -368,5 +371,15 @@ fn rename(value: &mut Value, names: &HashMap<String, String>) {
                 .collect();
         }
         Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_repeated_identity_takes_the_place_of_its_first_record() {
+        let design = cadmpeg_core::json!({"features": [{"id": "boss"}, {"id": "boss"}]});
+        let (_, places) = super::canonical(&design);
+        assert_eq!(places.get("boss"), Some(&0));
     }
 }

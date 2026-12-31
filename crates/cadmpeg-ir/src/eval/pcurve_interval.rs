@@ -14,6 +14,7 @@ use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::ids::{CurveId, SurfaceId};
 use crate::index::{ModelIndex, StandardIndex};
+use crate::math::Point3;
 use crate::scalar::{
     interpolate, DirectedParameterRange, FiniteReal, FiniteVector, IncreasingParameterInterval,
 };
@@ -45,6 +46,11 @@ pub fn search_seeds(
         .map(IncreasingParameterInterval::endpoints)
     {
         push_domain_seeds(pcurve, domain, &mut seeds);
+    }
+    // A stale trim does not bound the search.
+    let whole = untrimmed(pcurve);
+    if let Some(domain) = untrimmed_domain(ctx, pcurve)? {
+        push_domain_seeds(whole, domain, &mut seeds);
     }
     if pcurve.has_angular_parameterization() {
         seeds.extend([
@@ -363,6 +369,44 @@ pub fn middle_across_closing_point(domain: [f64; 2], [from, to]: [f64; 2]) -> f6
     } else {
         far + (half - before).copysign(to - far)
     }
+}
+
+/// Whether the images of the two ends of `domain`, a curve's parameter domain,
+/// lie within `allowance` of one another.
+///
+/// # Errors
+///
+/// Returns the error of `point_at`.
+pub fn closes<E>(
+    [low, high]: [f64; 2],
+    allowance: f64,
+    mut point_at: impl FnMut(f64) -> Result<Option<Point3>, E>,
+) -> Result<bool, E> {
+    Ok(match (point_at(low)?, point_at(high)?) {
+        (Some(first), Some(last)) => first.distance(last) <= allowance,
+        _ => false,
+    })
+}
+
+/// Whether an edge whose curve has its middle at `middle` runs over `interval`
+/// of a closed curve with the domain `domain`, and not across the closing
+/// point: the image of the middle of `interval` is nearer to `middle` than
+/// that of [`middle_across_closing_point`].
+///
+/// # Errors
+///
+/// Returns the error of `point_at`.
+pub fn follows_middle<E>(
+    domain: [f64; 2],
+    [from, to]: [f64; 2],
+    middle: Point3,
+    mut point_at: impl FnMut(f64) -> Result<Option<Point3>, E>,
+) -> Result<bool, E> {
+    let across = middle_across_closing_point(domain, [from, to]);
+    Ok(match (point_at(from.midpoint(to))?, point_at(across)?) {
+        (Some(direct), Some(other)) => middle.distance(direct) < middle.distance(other),
+        _ => false,
+    })
 }
 
 /// The parameter domain of a curve that states a bounded one.

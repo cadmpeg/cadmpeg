@@ -34,8 +34,9 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::pcurve_interval::{
-    candidate_intervals, middle_across_closing_point, untrimmed, untrimmed_domain, with_nesting,
+    candidate_intervals, closes, follows_middle, untrimmed, untrimmed_domain, with_nesting,
 };
+use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{LoopId, SurfaceId, VertexId};
@@ -382,32 +383,21 @@ pub(crate) fn interval_reaching(
             .is_some())
     };
     let domain = with_nesting(admission, |ctx| untrimmed_domain(ctx, geometry))?;
+    let point_at = |parameter: f64| surface_point(admission, surface, geometry, parameter);
     let closed = match domain {
-        Some([low, high]) => match (
-            surface_point(admission, surface, geometry, low)?,
-            surface_point(admission, surface, geometry, high)?,
-        ) {
-            (Some(first), Some(last)) => first.distance(last) <= allowance,
-            _ => false,
-        },
+        Some(domain) => closes(domain, allowance, point_at)?,
         None => false,
     };
     // Whether the edge runs over `interval` and not over the rest of a closed
     // curve.
     let follows = |[from, to]: [f64; 2]| -> Result<bool, ResourceLimit> {
-        let Some([low, high]) = domain.filter(|&[low, high]| closed && [from, to] != [low, high])
-        else {
+        let Some(domain) = domain.filter(|&[low, high]| closed && [from, to] != [low, high]) else {
             return Ok(true);
         };
-        let across = middle_across_closing_point([low, high], [from, to]);
-        let (Some(middle), Some(direct), Some(other)) = (
-            middle,
-            surface_point(admission, surface, geometry, 0.5 * (from + to))?,
-            surface_point(admission, surface, geometry, across)?,
-        ) else {
-            return Ok(false);
-        };
-        Ok(middle.distance(direct) < middle.distance(other))
+        match middle {
+            Some(middle) => follows_middle(domain, [from, to], middle, point_at),
+            None => Ok(false),
+        }
     };
     let stated = [
         pcurve
@@ -592,8 +582,8 @@ fn line_span_on_nurbs(surface: &Surface, geometry: &PcurveGeometry) -> Option<[f
         return None;
     };
     let knot_domain = |knots: &[f64], degree: u32, count: usize| {
-        let degree = usize::try_from(degree).ok()?;
-        Some([*knots.get(degree)?, *knots.get(count)?])
+        nurbs_pcurve_parameter_domain(degree, knots, count)
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
     };
     let (Some(u_domain), Some(v_domain)) = (
         knot_domain(

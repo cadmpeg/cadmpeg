@@ -2,6 +2,7 @@
 
 use cadmpeg_ir::changes::Literal;
 use cadmpeg_ir::design::expr::{parse, Expression, Neutral};
+use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Unit, UnitSymbol};
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -154,4 +155,14 @@ fn an_edited_joint_is_named() {
             "design.features[{id}].definition.operation.value.alignment"
         )]
     );
+}
+
+#[test]
+fn a_repeated_parameter_identity_is_compared_by_its_first_records() {
+    let (decoded, _) = fixture(true);
+    let mut stored = decoded.ir().design.clone();
+    let mut second = stored.parameters[0].clone();
+    second.value = Some(ParameterValue::Number(FiniteReal::new(123.0).unwrap()));
+    stored.parameters.push(second);
+    assert_eq!(parameter_edits(&stored, &stored.clone()), []);
 }

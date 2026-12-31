@@ -104,8 +104,13 @@ pub(super) fn leaves_out(dropped: &[DesignEdit], parameter: &ParameterId) -> boo
 
 pub(super) fn parameter_edits<'a>(before: &Design, after: &'a Design) -> Vec<Edit<'a>> {
     let stored = by_id(&before.parameters);
+    let edited = by_id(&after.parameters);
     let mut edits = Vec::new();
-    for parameter in &after.parameters {
+    for parameter in after.parameters.iter().filter(|parameter| {
+        edited
+            .get(parameter.record_identity())
+            .is_some_and(|first| std::ptr::eq(*first, *parameter))
+    }) {
         let Some(before) = stored.get(parameter.record_identity()) else {
             continue;
         };
@@ -119,9 +124,12 @@ pub(super) fn parameter_edits<'a>(before: &Design, after: &'a Design) -> Vec<Edi
     edits
 }
 
+/// The records by identity. The first record of a repeated identity wins, as
+/// in the diff.
 fn by_id<T: ArenaRecord>(records: &[T]) -> BTreeMap<&str, &T> {
     records
         .iter()
+        .rev()
         .map(|record| (record.record_identity(), record))
         .collect()
 }

@@ -649,7 +649,10 @@ fn without_properties(
             if elements.is_empty() {
                 continue;
             }
-            edits.push((count.range_value(), lowered.to_string()));
+            edits.push((
+                parsed.source_range(count.range_value()),
+                lowered.to_string(),
+            ));
             for (range, id) in elements {
                 edits.push((range, String::new()));
                 removed.insert(id.clone());
@@ -1060,7 +1063,7 @@ fn patch_object_touches(
                 continue;
             }
             if let Some(attribute) = node.attribute_node("Touched") {
-                edits.push((attribute.range_value(), "1".to_owned()));
+                edits.push((xml.source_range(attribute.range_value()), "1".to_owned()));
             } else {
                 let insert =
                     xml.source_range(node.range()).start + 1 + node.tag_name().name().len();

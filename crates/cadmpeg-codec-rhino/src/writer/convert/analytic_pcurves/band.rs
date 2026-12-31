@@ -149,7 +149,7 @@ pub(super) fn seam(
         return Ok(None);
     };
     let carried = SolvedCurveGeometry::Line(line);
-    let Some((outward, _)) = ParameterLine::on_revolved(&chart.form, &carried, [0.0, length])
+    let Some((outward, _)) = ParameterLine::on_revolved(&chart.form, &carried, [0.0, length], 0.0)
     else {
         return Ok(None);
     };

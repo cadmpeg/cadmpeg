@@ -459,3 +459,30 @@ fn an_embedded_curved_support_consumes_its_stated_bounds() {
     assert!(embedded_support(&mut cur).is_some());
     assert_eq!(cur.pos(), tokens.len());
 }
+
+#[test]
+fn a_cone_reads_bounds_stored_as_bare_values() {
+    let record = |bounds: &[f64]| {
+        let mut record = vec![
+            Token::Position([0.0, 0.0, 0.0]),
+            Token::Vector3([0.0, 0.0, 1.0]),
+            Token::Vector3([1.0, 0.0, 0.0]),
+            Token::Double(1.0),
+        ];
+        record.extend(bounds.iter().copied().map(Token::Double));
+        record.extend([Token::Double(0.6), Token::Double(0.8)]);
+        record
+    };
+    let mut charted = record(&[2.0, 3.0]);
+    charted.extend([Token::Double(1.0), Token::True]);
+    assert!(parse_analytic_surface("cone", &mut Cur::at(&charted, 0), true).is_some());
+    for bounds in [&[2.0, 3.0][..], &[]] {
+        let tokens = record(bounds);
+        let mut cur = Cur::at(&tokens, 0);
+        let plain = parse_analytic_surface("cone", &mut cur, false).expect("a cone");
+        let expected = parse_analytic_surface("cone", &mut Cur::at(&record(&[]), 0), false)
+            .expect("a cone without bounds");
+        assert_eq!(plain.0, expected.0);
+        assert_eq!(cur.pos(), tokens.len());
+    }
+}

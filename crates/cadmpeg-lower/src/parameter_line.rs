@@ -57,18 +57,20 @@ impl ParameterLine {
     }
 
     /// The line that `curve` follows on the surface of revolution `form` over
-    /// `range`, and the departure of the curve from it. `None` when the image
+    /// `range`, stated from its place at the parameter `near`, and the
+    /// departure of the curve from it. `None` when the image
     /// is not a line, a circle is tilted, or the line leaves the surface.
     #[must_use]
     pub fn on_revolved(
         form: &RevolvedForm,
         curve: &SolvedCurveGeometry,
         range: [f64; 2],
+        near: f64,
     ) -> Option<(Self, Departure)> {
         let CurveImage {
             pcurve: PcurveGeometry::Line(line),
             departure,
-        } = form.image(curve, range[0])?
+        } = form.image(curve, near)?
         else {
             return None;
         };
@@ -77,7 +79,7 @@ impl ParameterLine {
         {
             return None;
         }
-        let line = Self::of(&line, range, range[0]);
+        let line = Self::of(&line, range, near);
         let ends = line.ends(Sense::Forward);
         match form.profile {
             RevolvedProfile::Ruled { .. } => ends.iter().any(|end| form.radius_at(end.v) > 0.0),

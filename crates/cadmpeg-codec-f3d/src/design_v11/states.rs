@@ -124,6 +124,7 @@ use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+use cadmpeg_ir::geometry::visit_record_links;
 use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::{native_record_id, NativeToken};
@@ -7398,30 +7399,13 @@ fn rewrite_unknown_references(records: &mut Topology, rewrites: &FastMap<&str, U
             }
         }
     };
-    for surface in &mut records.surfaces {
-        if let Some(record) = surface.geometry.record_link_mut() {
-            rewrite(record);
-        }
-    }
-    for curve in &mut records.curves {
-        if let Some(record) = curve.geometry.record_link_mut() {
-            rewrite(record);
-        }
-    }
-    for surface in &mut records.procedural_surfaces {
-        surface.edit_definition(|definition| {
-            if let Some(record) = definition.record_link_mut() {
-                rewrite(record);
-            }
-        });
-    }
-    for curve in &mut records.procedural_curves {
-        curve.edit_definition(|definition| {
-            if let Some(record) = definition.record_link_mut() {
-                rewrite(record);
-            }
-        });
-    }
+    visit_record_links(
+        &mut records.surfaces,
+        &mut records.curves,
+        &mut records.procedural_curves,
+        &mut records.procedural_surfaces,
+        |_, record| rewrite(record),
+    );
 }
 
 trait CarrierRecordView {

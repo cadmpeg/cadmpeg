@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
@@ -646,7 +647,7 @@ pub(crate) fn parse_model_xml(
                 }
                 walk_product_container(
                     section,
-                    text,
+                    &doc,
                     &mut inline_bytes_used,
                     &mut inventory,
                     &mut visited_nodes,
@@ -663,7 +664,7 @@ pub(crate) fn parse_model_xml(
                 }
                 walk_product_container(
                     section,
-                    text,
+                    &doc,
                     &mut inline_bytes_used,
                     &mut inventory,
                     &mut visited_nodes,
@@ -699,7 +700,7 @@ pub(crate) fn parse_model_xml(
             }
             "XMLRepresentation" => {
                 push_unique(&mut inventory.root_sections, section_name);
-                record_inline_xml_rep(section, text, None, &mut inline_bytes_used, &mut inventory);
+                record_inline_xml_rep(section, &doc, None, &mut inline_bytes_used, &mut inventory);
             }
             // Direct VPM / Product3D / CATPart / CAT3DRepReference / AuthoringStream at root level.
             "Reference3D" | "Product3D" | "VPMReference" | "CATProduct" | "Instance3D"
@@ -709,7 +710,7 @@ pub(crate) fn parse_model_xml(
                 push_unique(&mut inventory.root_sections, section_name);
                 inspect_structure_element(
                     section,
-                    text,
+                    &doc,
                     &mut inline_bytes_used,
                     &mut inventory,
                     false,
@@ -750,7 +751,7 @@ fn parse_header(header_node: Node<'_, '_>, inventory: &mut ModelInventory) {
 
 fn walk_product_container(
     container: Node<'_, '_>,
-    source_text: &str,
+    doc: &XmlDocument<'_>,
     inline_bytes_used: &mut usize,
     inventory: &mut ModelInventory,
     visited_nodes: &mut usize,
@@ -810,7 +811,7 @@ fn walk_product_container(
                 stack.extend(children);
             }
             _ => {
-                inspect_structure_element(node, source_text, inline_bytes_used, inventory, in_auth);
+                inspect_structure_element(node, doc, inline_bytes_used, inventory, in_auth);
             }
         }
     }
@@ -818,7 +819,7 @@ fn walk_product_container(
 
 fn inspect_structure_element(
     node: Node<'_, '_>,
-    source_text: &str,
+    doc: &XmlDocument<'_>,
     inline_bytes_used: &mut usize,
     inventory: &mut ModelInventory,
     in_authoring_section: bool,
@@ -882,7 +883,7 @@ fn inspect_structure_element(
                 if child.tag_name().name() == "XMLRepresentation" {
                     record_inline_xml_rep(
                         child,
-                        source_text,
+                        doc,
                         Some(record.id.clone()),
                         inline_bytes_used,
                         inventory,
@@ -1210,13 +1211,12 @@ fn parse_relative_matrix(text: &str) -> Option<[f64; 12]> {
 
 fn record_inline_xml_rep(
     node: Node<'_, '_>,
-    source_text: &str,
+    doc: &XmlDocument<'_>,
     owner_rep_id: Option<String>,
     inline_bytes_used: &mut usize,
     inventory: &mut ModelInventory,
 ) {
-    let range = node.range();
-    let Some(slice) = source_text.get(range.start..range.end) else {
+    let Some(slice) = doc.source().get(doc.source_range(node.range())) else {
         return;
     };
     let Some(next_total) = inline_bytes_used.checked_add(slice.len()) else {
