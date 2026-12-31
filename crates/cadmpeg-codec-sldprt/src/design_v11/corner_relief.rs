@@ -7,16 +7,12 @@
 //! feature.
 //! A relief whose cut is not read stays native.
 
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::Feature;
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sheet_metal::{
     CornerRelief as Relief, CornerReliefCentre, SheetMetalKind,
 };
-use cadmpeg_ir::design::selection::{
-    Anchor, Members, NativeOwner, PickTarget, Picked, Picks, SetSelection,
-};
+use cadmpeg_ir::design::selection::{Anchor, Members, NativeOwner, Picks, SetSelection};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 

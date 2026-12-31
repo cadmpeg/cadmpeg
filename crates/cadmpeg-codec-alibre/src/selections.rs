@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{
-    GenerationRole, Generator, NameEntry, NameKind, NativeName, NativeNameValue, TopoName,
+    GenerationRole, Generator, NameEntry, NameKind, NativeName, TopoName,
 };
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picked};
@@ -29,8 +29,6 @@ use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::parallel;
-
-use cadmpeg_core::text::NonBlankString;
 
 use crate::autograph::{Autograph, FaceCode, FaceRecord, Target, EXTRUSION_KIND, REVOLUTION_KIND};
 use crate::frame::Frame;

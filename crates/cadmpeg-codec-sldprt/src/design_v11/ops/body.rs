@@ -984,8 +984,6 @@ mod tests {
     use super::super::super::names::native;
     use super::{piece_owners, PieceBox, PieceNumbers};
     use crate::carchive::reader::WalkedFaceHop;
-    use cadmpeg_core::text::NonBlankString;
-    use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
     use cadmpeg_ir::design::selection::{PickTarget, Picked};
 
     /// The owners of pieces, each with its number and the lists of its faces,

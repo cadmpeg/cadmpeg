@@ -10,11 +10,11 @@ use cadmpeg_ir::design::ids::{
     CableRouteId, ConfigurationRulesId, ContactSetId, ContainerId, FeatureId, MotionStudyId,
     MotionTraceId, ParameterId, SketchConstraintId, SketchEntityId, SketchId, WeldId,
 };
-use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::{CodecName, NativeName};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, Targets,
 };
-use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Picks, Selection};
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Selection};
 use cadmpeg_ir::ids::{AttributeId, IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
@@ -171,6 +171,10 @@ pub(super) fn selection<O: MemberOrder>(picks: Vec<Picked>) -> Option<Selection<
 
 pub(super) fn named<O: MemberOrder>(targets: Vec<PickTarget>) -> Option<Selection<O>> {
     selection(targets.into_iter().map(Picked::new).collect())
+}
+
+pub(super) fn unread<O: MemberOrder>(source: String) -> Option<Selection<O>> {
+    Selection::unread_native(Anchor::Input, source).ok()
 }
 
 pub(super) fn boolean_op(record: &Value) -> Option<BooleanOp> {

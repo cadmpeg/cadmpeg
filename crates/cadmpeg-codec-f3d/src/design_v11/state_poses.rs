@@ -25,7 +25,7 @@ use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{EvaluationId, FeatureId};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+use cadmpeg_ir::design::selection::{OccurrencePath, PathStep};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;

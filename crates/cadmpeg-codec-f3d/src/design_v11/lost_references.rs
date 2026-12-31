@@ -8,7 +8,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{
     MemberOrder, Members, PickContext, PickResolution, PickTarget, Picked, Picks, Selection,
 };

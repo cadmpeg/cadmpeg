@@ -8,7 +8,6 @@
 //! surface. A dimension without points leaves the solid: the end cap lies the
 //! distance before or after the plane of the face.
 
-use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{Picks, SetSelection};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;

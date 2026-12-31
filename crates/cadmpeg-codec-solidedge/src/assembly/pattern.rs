@@ -23,10 +23,7 @@ use cadmpeg_ir::design::names::{CodecName, InstanceIndex};
 use cadmpeg_ir::design::ops::assembly::{ComponentInstance, ComponentPattern};
 use cadmpeg_ir::design::ops::shared::{PatternLayout, Spacing};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::{
-    Anchor, Members, OccurrencePath, OrderedSelection, PathStep, PickContext, PickTarget, Picked,
-    Picks, Selection, StepRef,
-};
+use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, Picked, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;

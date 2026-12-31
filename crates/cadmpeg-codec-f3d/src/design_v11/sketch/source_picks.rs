@@ -7,7 +7,6 @@ use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm, SketchEntity, SketchSpace};
 use cadmpeg_ir::design::selection::{Members, PickContext, PickTarget, Picks};
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};

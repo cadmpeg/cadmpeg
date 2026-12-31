@@ -48,7 +48,7 @@ use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionKind, In
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId, ParameterId};
-use cadmpeg_ir::design::names::{NameKind, NativeNameValue, TopoName};
+use cadmpeg_ir::design::names::{NameKind, TopoName};
 use cadmpeg_ir::design::ops::body::{
     Kept, PatternSeeds, PieceForm, SplitMode, SplitTool, TransformStep,
 };

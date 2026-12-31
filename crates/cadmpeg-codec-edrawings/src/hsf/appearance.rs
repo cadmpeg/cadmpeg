@@ -28,7 +28,7 @@ use cadmpeg_ir::appearance::{
 use cadmpeg_ir::assets::AssetId;
 use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::configuration::{ArrangementAppearance, InstanceAppearance};
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, BodyId, FaceId, OccurrenceId, ProductDefinitionId,

@@ -11,11 +11,11 @@
 //! the document does not state. A conversion with a bend of its own radius
 //! stays native.
 
-use cadmpeg_core::text::{NamedCount, NonBlankString};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendSpec, Convert, ConvertBend, ConvertFrom, RadiusSide, SheetMetalKind,
 };

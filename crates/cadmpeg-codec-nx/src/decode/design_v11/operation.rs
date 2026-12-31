@@ -19,8 +19,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, Link, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::names::{
-    CodecName, GenerationRole, Generator, InstanceIndex, NameKind, NativeName, NativeNameValue,
-    TopoName,
+    CodecName, GenerationRole, Generator, InstanceIndex, NameKind, NativeName, TopoName,
 };
 use cadmpeg_ir::design::ops::body::{
     DeleteFaces, Pattern, PatternInstances, PatternMember, PatternSeeds,

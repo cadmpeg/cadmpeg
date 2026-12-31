@@ -767,7 +767,7 @@ fn vertex_of(feature: &FeatureId, class: &str, edge: TopoName, native: NativeNam
     picked
 }
 
-pub(super) fn text(name: &str, within: Option<NativeOwner>) -> Option<Picked> {
+pub(in crate::design_v11) fn text(name: &str, within: Option<NativeOwner>) -> Option<Picked> {
     Picked::native_text(
         PickTarget::Native { within },
         cadmpeg_ir::codec_id!("sldprt"),

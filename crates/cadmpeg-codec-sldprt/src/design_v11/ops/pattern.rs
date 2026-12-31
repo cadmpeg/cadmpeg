@@ -13,7 +13,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::{CodecName, InstanceIndex, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::{CodecName, InstanceIndex};
 use cadmpeg_ir::design::ops::body::{
     InstanceChange, InstanceOverride, Pattern, PatternInstances, PatternSeeds,
 };

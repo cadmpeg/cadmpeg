@@ -10,9 +10,7 @@ use cadmpeg_ir::design::ops::shared::{
     AxisLimits, Bounds, Coupling, DriveAxis, Joint, JointConnector, JointDrive, JointKind,
     JointMotion, JointOffset,
 };
-use cadmpeg_ir::design::selection::{
-    Anchor, OccurrencePath, OrderedSelection, PickTarget, Picked, Selection,
-};
+use cadmpeg_ir::design::selection::{Anchor, OccurrencePath, OrderedSelection};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::JointId;

@@ -59,7 +59,9 @@ fn identities(state: &HeldState) -> Vec<NativeIdentity<FaceId>> {
         let EntityRef::Face(face) = entity else {
             return None;
         };
-        let values = entry.native_integers()?;
+        let NativeNameValue::Integers(values) = &entry.native.as_ref()?.value else {
+            return None;
+        };
         Some(NativeIdentity {
             target: face.clone(),
             values: values

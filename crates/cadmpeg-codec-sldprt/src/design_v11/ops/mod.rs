@@ -18,7 +18,7 @@ mod mold;
 mod offset_witness;
 pub(super) mod outside;
 mod pattern;
-mod picks;
+pub(super) mod picks;
 pub(super) mod relation_groups;
 pub(super) mod revolve;
 mod sizes;

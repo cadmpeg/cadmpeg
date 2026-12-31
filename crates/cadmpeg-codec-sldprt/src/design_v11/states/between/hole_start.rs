@@ -11,7 +11,6 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
-use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::dressup::{Hole, HolePositions};
 use cadmpeg_ir::design::ops::sketch::{Planar, Sketch, SketchEntity, SketchPlane};
 use cadmpeg_ir::design::refs::EntityRef;

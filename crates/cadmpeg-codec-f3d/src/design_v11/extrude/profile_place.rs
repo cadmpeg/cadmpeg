@@ -3,7 +3,6 @@
 //! another component (f3d.md §3.1).
 
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
-use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Members, OrderedSelection, PickContext, Picked, Picks};
 use cadmpeg_ir::report::loss::LossNote;

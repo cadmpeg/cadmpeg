@@ -3,13 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, ConstructionKind, InputReference,
 };
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchId};
-use cadmpeg_ir::design::names::{CodecName, NameKind, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::{CodecName, NameKind};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{

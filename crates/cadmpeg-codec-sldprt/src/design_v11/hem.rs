@@ -12,18 +12,14 @@
 use std::collections::HashSet;
 use std::f64::consts::PI;
 
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sheet_metal::{
     Hem as HemOperation, HemForm, HemLengthBasis, HemSide, SheetMetalKind,
 };
 use cadmpeg_ir::design::parameter::DesignParameter;
-use cadmpeg_ir::design::selection::{
-    Anchor, NativeOwner, OrderedSelection, PickTarget, Picked, Picks,
-};
+use cadmpeg_ir::design::selection::{Anchor, NativeOwner, OrderedSelection, Picks};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::index::records::TopologyRecords;

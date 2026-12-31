@@ -19,7 +19,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::{CodecName, NativeName};
 use cadmpeg_ir::design::ops::assembly::RigidGroup;
 use cadmpeg_ir::design::ops::shared::{
     Alignment, AxisLimits, Bounds, Coupling, Joint, JointConnector, JointKind, JointMotion,
@@ -27,8 +27,8 @@ use cadmpeg_ir::design::ops::shared::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{
-    Anchor, DefinitionRef, Members, OccurrencePath, OrderedSelection, PathStep, PickContext,
-    PickTarget, Picked, Picks, Selection, StepRef,
+    Anchor, DefinitionRef, OccurrencePath, OrderedSelection, PathStep, PickContext, PickTarget,
+    Picked, Selection, StepRef,
 };
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::portable::Portable;
