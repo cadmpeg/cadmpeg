@@ -699,14 +699,7 @@ fn cap_pcurve(
     }
     let mut knots = Vec::new();
     knots.extend_from_slice(curve.knots());
-    let weights = match curve.pole_rows() {
-        NurbsPoles3::Polynomial { .. } => None,
-        NurbsPoles3::Rational { points } => {
-            let mut weights = Vec::new();
-            weights.extend(points.iter().map(|pole| pole.weight.get()));
-            Some(weights)
-        }
-    };
+    let weights = curve.pole_rows().weights();
     Ok(CapPcurve {
         degree: curve.degree(),
         knots,

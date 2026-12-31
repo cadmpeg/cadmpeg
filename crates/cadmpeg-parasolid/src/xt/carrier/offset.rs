@@ -17,7 +17,7 @@ use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::eval::swept::{
     model_surface_periods, offset_base, offset_keeps_sides, walk_offset_lineage, OffsetStep,
-    MAX_OFFSET_DEPTH,
+    SweptSurface, MAX_OFFSET_DEPTH,
 };
 use cadmpeg_ir::eval::{
     analytic_surface_parameters, finite_or_refusal, nurbs_surface_closest_parameter_with_budget,
@@ -1258,6 +1258,31 @@ pub fn refine_offset_surface_parameters_with_index_and_budget(
         .map(|(parameters, _)| parameters))
 }
 
+/// The axes of a search on `surface` from `seed`: the domain where there is one.
+/// Without a domain, each parameter of a sweep, or of an offset of one, that
+/// repeats stays in the one period around `seed`. A step near a place without a
+/// partial can go any number of turns, and each turn costs the parameter digits.
+pub(super) fn foot_axes(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    seed: Point2,
+    domain: Option<[[f64; 2]; 2]>,
+) -> [FootAxis; 2] {
+    if let Some(domain) = domain {
+        return domain.map(FootAxis::between);
+    }
+    if SweptSurface::of(index, surface).is_none() {
+        return [FootAxis::Free; 2];
+    }
+    let [u_period, v_period] = model_surface_periods(index, surface);
+    let around = |period: Option<f64>, seed: f64| {
+        period.map_or(FootAxis::Free, |period| {
+            FootAxis::around([seed - 0.5 * period, seed + 0.5 * period])
+        })
+    };
+    [around(u_period, seed.u), around(v_period, seed.v)]
+}
+
 pub(super) fn model_surface_foot(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -1266,7 +1291,8 @@ pub(super) fn model_surface_foot(
     domain: Option<[[f64; 2]; 2]>,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<(Point2, f64)>, cadmpeg_core::decode::ResourceLimit> {
-    let foot = model_surface_foot_by(target, seed, domain, geometry_budget, |at| {
+    let axes = foot_axes(index, surface, seed, domain);
+    let foot = model_surface_foot_by(target, seed, axes, geometry_budget, |at| {
         model_surface_jet(index, surface, at, domain, geometry_budget)
     })?;
     let Some((foot, (base, _))) = foot.zip(offset_base(index, surface)) else {
@@ -1289,7 +1315,7 @@ pub(super) fn model_surface_foot(
 pub(super) fn model_surface_foot_by(
     target: Point3,
     seed: Point2,
-    domain: Option<[[f64; 2]; 2]>,
+    axes: [FootAxis; 2],
     geometry_budget: &GeometryWorkBudget<'_>,
     mut jet: impl FnMut(Point2) -> Result<Option<FootJet<2>>, cadmpeg_core::decode::ResourceLimit>,
 ) -> Result<Option<Foot<2>>, cadmpeg_core::decode::ResourceLimit> {
@@ -1297,7 +1323,7 @@ pub(super) fn model_surface_foot_by(
         return Ok(None);
     };
     let search = FootSearch {
-        axes: domain.map_or([FootAxis::Free; 2], |domain| domain.map(FootAxis::between)),
+        axes,
         steps: 32,
         trials: 8,
         reach: 0.0,

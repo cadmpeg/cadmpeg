@@ -234,6 +234,30 @@ fn a_component_stored_in_the_document_states_its_part_number() {
 }
 
 #[test]
+fn an_assumption_about_an_instance_names_its_occurrence() {
+    let data = stream(frame());
+    let entities = |admission| {
+        let mut losses = Vec::new();
+        record_losses(&mut losses, admission, V5DocumentKind::CatProduct);
+        let recorded = CatiaLossCode::AssemblyInstancePartNumberAssumed.kind();
+        losses
+            .into_iter()
+            .filter(|loss| loss.code == recorded)
+            .map(|loss| loss.entity)
+            .collect::<Vec<_>>()
+    };
+    let (ir, transferred) = transfer_admitted(&data, None, &[]);
+    let named = entities(transferred);
+    assert!(!named.is_empty());
+    for entity in named {
+        let mut occurrences = ir.model.occurrences.iter();
+        assert!(occurrences.any(|occurrence| Some(occurrence.id.as_str()) == entity.as_deref()));
+    }
+    let container_only = admission(V5DocumentKind::CatProduct, &data);
+    assert_eq!(entities(container_only), [None]);
+}
+
+#[test]
 fn an_unread_instance_states_a_loss() {
     assert_eq!(
         loss_codes(vec![definition(2, "Frame", &[3])]),

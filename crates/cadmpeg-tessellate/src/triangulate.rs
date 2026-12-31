@@ -13,6 +13,8 @@ use cadmpeg_ir::tessellation::fan_indices;
 use crate::plane::{cross, cross2, signed_area, sub, Uv};
 use crate::refusal::Refusal;
 
+mod monotone;
+
 /// Share of the area of a polygon that its triangles may cover twice, for the
 /// rounding of collinear vertices.
 const OVERLAP_SHARE: f64 = 1e-9;
@@ -100,8 +102,22 @@ fn in_wedge(at: Uv, next: Uv, previous: Uv, point: Uv) -> bool {
     }
 }
 
-fn bridge(
-    points: &[Uv],
+/// The one ring that joins each hole to `outer` by a bridge to a visible
+/// vertex, as indices into `points`. The ring repeats both ends of each
+/// bridge, so a triangulation of it covers the outline without the holes.
+///
+/// `outer` runs counterclockwise and each hole clockwise. A hole with no
+/// vertex is passed over.
+///
+/// # Errors
+///
+/// Refuses a hole that no vertex of the ring can see.
+///
+/// # Panics
+///
+/// Panics on an index past `points`.
+pub fn bridge_holes(
+    points: &[[f64; 2]],
     mut outer: Vec<usize>,
     holes: Vec<Vec<usize>>,
 ) -> Result<Vec<usize>, Refusal> {
@@ -117,6 +133,7 @@ fn bridge(
     };
     let mut holes: Vec<_> = holes
         .into_iter()
+        .filter(|ring| !ring.is_empty())
         .map(|ring| {
             let at = rightmost(&ring);
             (ring, at)
@@ -223,7 +240,7 @@ pub(crate) fn triangulate(rings: Rings<'_>) -> Result<Vec<[usize; 3]>, Refusal> 
             hole
         })
         .collect();
-    let mut ring = bridge(points, outer, holes)?;
+    let mut ring = bridge_holes(points, outer, holes)?;
     ring.dedup_by(|a, b| points[*a] == points[*b]);
     while ring.len() > 3
         && ring
@@ -247,8 +264,10 @@ pub(crate) fn triangulate(rings: Rings<'_>) -> Result<Vec<[usize; 3]>, Refusal> 
 /// about its first vertex there gives that fan, and another ring gives the ears
 /// that are clipped from it. A ring that encloses no area gives the fan.
 ///
-/// The work of clipping grows with the square of the vertex count, so a ring of
-/// more than `limit` vertices that is no fan gives the fan too.
+/// The work of ear clipping grows with the square of the vertex count, so a
+/// simple ring of more than `limit` vertices that is no fan is triangulated by
+/// y-monotone decomposition. A ring that crosses itself gives the fan and
+/// returns `false`.
 pub fn polygon(ring: &[Point3], limit: usize, out: &mut Vec<[usize; 3]>) -> bool {
     let Some(first) = ring.first() else {
         return true;
@@ -284,16 +303,28 @@ pub fn polygon(ring: &[Point3], limit: usize, out: &mut Vec<[usize; 3]>) -> bool
     let origin = flat(first);
     let is_fan = |[_, b, c]: [usize; 3]| cross2(origin, flat(&ring[b]), flat(&ring[c])) >= 0.0;
     let covered = normal[axis] == 0.0 || fan().all(is_fan);
-    if covered || ring.len() > limit {
+    if covered {
         out.extend(fan());
-        return covered;
+        return true;
     }
     let points: Vec<Uv> = ring.iter().map(flat).collect();
     let count = points.len();
     let kept: Vec<usize> = (0..count)
         .filter(|at| points[*at] != points[prev_idx(*at, count)])
         .collect();
-    let mut triangles = clip(&points, &kept);
+    let mut triangles = if ring.len() > limit {
+        if !simple(&points, &kept) {
+            out.extend(fan());
+            return false;
+        }
+        let Some(triangles) = monotone::triangulate_simple(&points, &kept) else {
+            out.extend(fan());
+            return false;
+        };
+        triangles
+    } else {
+        clip(&points, &kept)
+    };
     let reversed: f64 = triangles
         .iter()
         .map(|[a, b, c]| cross2(points[*a], points[*b], points[*c]).min(0.0))

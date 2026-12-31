@@ -177,7 +177,7 @@ pub(crate) fn apply(
     loaded: &mut LoadedDocument,
     request: &EditRequest<'_>,
 ) -> Result<EditOutcome, ApplicationError> {
-    let original = &loaded.ir;
+    let original = loaded.ir();
     let (edited, outcome) = match request {
         EditRequest::Parameters(sets) => {
             let edits = resolve_parameters(original, sets)?;

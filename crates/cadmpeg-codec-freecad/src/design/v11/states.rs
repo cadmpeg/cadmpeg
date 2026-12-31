@@ -131,15 +131,27 @@ impl Design {
         let scope = ir.design.scopes.first()?;
         let mut current_by_feature = HashMap::default();
         let mut current_by_container = HashMap::default();
+        // Of two current states of one feature or container, neither is read.
+        let (mut features_twice, mut containers_twice) = (Vec::new(), Vec::new());
         for (index, state) in scope.current.iter().enumerate() {
             match &state.at {
                 Position::After(Member::Feature(feature)) => {
-                    current_by_feature.entry(feature).or_insert(index);
+                    if current_by_feature.insert(feature, index).is_some() {
+                        features_twice.push(feature);
+                    }
                 }
                 Position::Start(container) | Position::After(Member::Container(container)) => {
-                    current_by_container.entry(container).or_insert(index);
+                    if current_by_container.insert(container, index).is_some() {
+                        containers_twice.push(container);
+                    }
                 }
             }
+        }
+        for feature in features_twice {
+            current_by_feature.remove(feature);
+        }
+        for container in containers_twice {
+            current_by_container.remove(container);
         }
         let mut bodies = Vec::new();
         let mut member_of = HashMap::default();
@@ -906,27 +918,8 @@ fn drain<'a>(geometry: &mut Topology, keys: &HashSet<&'a str>) -> HashMap<&'a st
     out
 }
 
-fn record_count(topology: &Topology) -> usize {
-    let mut count = 0;
-    macro_rules! count {
-        ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
-            count += topology.$arena.len();
-        )*};
-    }
-    with_arenas!(count);
-    count
-}
-
 pub(crate) fn record_ids(topology: &Topology) -> RecordIds<'_> {
-    let mut ids =
-        HashSet::with_capacity_and_hasher(record_count(topology), FastBuildHasher::default());
-    macro_rules! collect {
-        ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
-            ids.extend(topology.$arena.iter().map(|record| record.id.as_str()));
-        )*};
-    }
-    with_arenas!(collect);
-    ids
+    topology.identities().collect()
 }
 
 /// A record of an arena of a `Topology`.
@@ -1210,7 +1203,7 @@ fn missing_carriers(
             .copied()
             .filter(|other| !std::ptr::eq(*other, topology))
     };
-    let mut records: Vec<&(dyn Names + Sync)> = Vec::with_capacity(record_count(topology));
+    let mut records: Vec<&(dyn Names + Sync)> = Vec::with_capacity(topology.entity_count());
     macro_rules! records {
         ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
             for record in &topology.$arena {
@@ -1288,7 +1281,7 @@ impl<T: RewriteIdentities> Names for T {
 }
 
 fn append_carriers(topology: &mut Topology, mut extra: Topology) {
-    if record_count(&extra) == 0 {
+    if extra.entity_count() == 0 {
         return;
     }
     macro_rules! extend {
@@ -1920,7 +1913,7 @@ fn matches(topology: &Topology, base: &mut Resolved) -> Result<IdMap, CodecError
         }
     }
 
-    let records = record_count(topology);
+    let records = topology.entity_count();
     let mut map = IdMap::with_capacity_and_hasher(records, FastBuildHasher::default());
     let mut used = RecordIds::with_capacity_and_hasher(records, FastBuildHasher::default());
 

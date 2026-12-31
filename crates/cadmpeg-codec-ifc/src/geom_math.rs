@@ -6,8 +6,8 @@
 
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::tessellation::fan_indices;
 use cadmpeg_ir::transform::Transform;
+use std::cell::Cell;
 use std::f64::consts::TAU;
 
 use crate::parse::{EntityGraph, EntityRecord, IfcValue};
@@ -23,8 +23,6 @@ pub(crate) const MAX_MESH_TRIANGLES: usize = 4_000_000;
 const FULL_REVOLVE_TOL_RAD: f64 = 1e-6;
 const MIN_UNIT_VECTOR_LEN: f64 = 1e-12;
 const MIN_NORMAL_LEN: f64 = 1e-15;
-const MIN_EAR_CROSS_2D: f64 = 1e-12;
-const BARYCENTRIC_EDGE_TOLERANCE: f64 = 1e-12;
 const COINCIDENT_POINT_SQ_2D: f64 = 1e-18;
 
 pub(crate) type Vec3 = [f64; 3];
@@ -110,135 +108,47 @@ pub(crate) fn axis2_placement_2d(
     (origin, x, y)
 }
 
-/// Bridges CW hole rings into a CCW outer ring using rightmost-vertex visibility.
-pub(crate) fn bridge_holes_2d(
-    mut outer: Vec<Vec2>,
-    mut outer_ids: Vec<usize>,
-    mut holes: Vec<(Vec<Vec2>, Vec<usize>)>,
-) -> (Vec<Vec2>, Vec<usize>) {
-    holes.sort_by(|a, b| {
-        let max_a = a.0.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
-        let max_b = b.0.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
-        max_b.total_cmp(&max_a)
-    });
-
-    for (hole, hole_ids) in holes {
-        let Some((h_max_idx, _)) = hole
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1[0].total_cmp(&b.1[0]))
-        else {
-            continue;
-        };
-        let m = hole[h_max_idx];
-        let bridge_idx = outer
-            .iter()
-            .enumerate()
-            .min_by(|(_, p1), (_, p2)| {
-                let d1 = dist_sq_2d(m, **p1);
-                let d2 = dist_sq_2d(m, **p2);
-                d1.total_cmp(&d2)
-            })
-            .map(|(idx, _)| idx);
-        let Some(b_idx) = bridge_idx else {
-            continue;
-        };
-        let Some(insert_pos) = b_idx.checked_add(1) else {
-            continue;
-        };
-        let mut new_outer = Vec::with_capacity(
-            outer
-                .len()
-                .checked_add(hole.len())
-                .and_then(|v| v.checked_add(2))
-                .unwrap_or(outer.len()),
-        );
-        let mut new_ids = Vec::with_capacity(new_outer.capacity());
-        new_outer.extend_from_slice(&outer[..insert_pos]);
-        new_ids.extend_from_slice(&outer_ids[..insert_pos]);
-        for offset in 0..hole.len() {
-            let Some(idx) = h_max_idx
-                .checked_add(offset)
-                .and_then(|s| s.checked_rem(hole.len()))
-            else {
-                continue;
-            };
-            new_outer.push(hole[idx]);
-            new_ids.push(hole_ids[idx]);
-        }
-        new_outer.push(hole[h_max_idx]);
-        new_ids.push(hole_ids[h_max_idx]);
-        new_outer.push(outer[b_idx]);
-        new_ids.push(outer_ids[b_idx]);
-        new_outer.extend_from_slice(&outer[insert_pos..]);
-        new_ids.extend_from_slice(&outer_ids[insert_pos..]);
-        outer = new_outer;
-        outer_ids = new_ids;
+/// [`cadmpeg_tessellate::polygon`] of `ring`, counting in `off_outline` a ring
+/// whose triangles leave its outline.
+pub(crate) fn cut_ring(ring: &[Point3], off_outline: &Cell<usize>) -> Vec<[usize; 3]> {
+    let mut tris = Vec::new();
+    if !cadmpeg_tessellate::polygon(ring, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut tris) {
+        count_off_outline(off_outline);
     }
-    (outer, outer_ids)
+    tris
 }
 
-/// Triangulates a simple CCW 2D polygon using ear-clipping with fan fallback.
-pub(crate) fn ear_clip_2d(pts: &[Vec2]) -> Vec<[usize; 3]> {
-    let n = pts.len();
-    if n < 3 {
-        return Vec::new();
+fn count_off_outline(off_outline: &Cell<usize>) {
+    if let Some(next) = off_outline.get().checked_add(1) {
+        off_outline.set(next);
     }
-    if n == 3 {
-        return vec![[0, 1, 2]];
-    }
-    let mut indices: Vec<usize> = (0..n).collect();
-    let mut tris = Vec::new();
-    if let Some(cap) = n.checked_sub(2) {
-        tris.reserve(cap);
-    }
-    let mut guard = n.checked_mul(n).unwrap_or(n);
+}
 
-    while indices.len() > 3 && guard > 0 {
-        let Some(next_guard) = guard.checked_sub(1) else {
-            break;
-        };
-        guard = next_guard;
-        let len = indices.len();
-        let mut clipped = false;
-        for pos in 0..len {
-            let prev_pos = pos
-                .checked_add(len)
-                .and_then(|v| v.checked_sub(1))
-                .and_then(|v| v.checked_rem(len))
-                .unwrap_or(0);
-            let prev = indices[prev_pos];
-            let curr = indices[pos];
-            let next_pos = pos
-                .checked_add(1)
-                .and_then(|v| v.checked_rem(len))
-                .unwrap_or(0);
-            let next = indices[next_pos];
-            let a = pts[prev];
-            let b = pts[curr];
-            let c = pts[next];
-            if cross_2d(a, b, c) <= MIN_EAR_CROSS_2D {
-                continue;
-            }
-            let any_inside = indices.iter().any(|&other| {
-                other != prev
-                    && other != curr
-                    && other != next
-                    && point_in_triangle_2d(pts[other], a, b, c)
-            });
-            if !any_inside {
-                tris.push([prev, curr, next]);
-                indices.remove(pos);
-                clipped = true;
-                break;
-            }
-        }
-        if !clipped {
-            break;
-        }
-    }
-    tris.extend(fan_indices(indices));
-    tris
+/// [`cut_ring`] of a CCW polygon in a plane.
+pub(crate) fn ear_clip_2d(pts: &[Vec2], off_outline: &Cell<usize>) -> Vec<[usize; 3]> {
+    let ring: Vec<Point3> = pts.iter().map(|p| Point3::new(p[0], p[1], 0.0)).collect();
+    cut_ring(&ring, off_outline)
+}
+
+/// [`ear_clip_2d`] of a CCW ring with CW holes, as indices into `points`. A
+/// hole that the outline cannot be joined to is counted in `off_outline`, and
+/// the outline is cut alone.
+pub(crate) fn ear_clip_holed(
+    points: &[Vec2],
+    outer: Vec<usize>,
+    holes: Vec<Vec<usize>>,
+    off_outline: &Cell<usize>,
+) -> Vec<[usize; 3]> {
+    let ring =
+        cadmpeg_tessellate::bridge_holes(points, outer.clone(), holes).unwrap_or_else(|_| {
+            count_off_outline(off_outline);
+            outer
+        });
+    let joined: Vec<Vec2> = ring.iter().map(|&at| points[at]).collect();
+    ear_clip_2d(&joined, off_outline)
+        .into_iter()
+        .map(|corners| corners.map(|at| ring[at]))
+        .collect()
 }
 
 pub(crate) fn project_polygon_to_2d(pts: &[Vec3]) -> Option<(Vec<Vec2>, Vec3, Vec3, Vec3)> {
@@ -482,15 +392,6 @@ pub(crate) fn signed_area_2d(pts: &[Vec2]) -> f64 {
 
 pub(crate) fn cross_2d(a: Vec2, b: Vec2, c: Vec2) -> f64 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-}
-
-fn point_in_triangle_2d(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
-    let c1 = cross_2d(a, b, p);
-    let c2 = cross_2d(b, c, p);
-    let c3 = cross_2d(c, a, p);
-    c1 >= -BARYCENTRIC_EDGE_TOLERANCE
-        && c2 >= -BARYCENTRIC_EDGE_TOLERANCE
-        && c3 >= -BARYCENTRIC_EDGE_TOLERANCE
 }
 
 fn dist_sq_2d(a: Vec2, b: Vec2) -> f64 {

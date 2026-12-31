@@ -43,6 +43,8 @@ mod query_support;
 mod refusals;
 #[cfg(feature = "rhino")]
 mod registry;
+#[cfg(feature = "fcstd")]
+mod released_wire;
 mod reports;
 mod repro;
 mod resource_refusals;

@@ -265,10 +265,16 @@ fn the_changed_slots_without_an_active_body_keep_the_ids_of_their_history_blob()
         None,
     )
     .unwrap();
-    assert_eq!(bound.bodies[&scope.id], [active.id]);
     let unbound =
         [2, 3].map(|slot| BodyId::mint(format!("f3d:brep/first.smbh/brep:entity#{slot}")).unwrap());
-    assert_eq!(bound.unbound[&scope.id], unbound);
+    assert_eq!(
+        *bound.made.of(&scope.id),
+        crate::design::made::Made::Changed {
+            bodies: vec![active.id],
+            unbound: unbound.to_vec(),
+            inactive: false,
+        }
+    );
 }
 
 #[test]

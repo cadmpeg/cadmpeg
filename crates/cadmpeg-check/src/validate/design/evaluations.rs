@@ -9,8 +9,8 @@ use cadmpeg_core::CodecError;
 
 use super::parameters;
 use super::selections::check_path;
+use cadmpeg_ir::design::configuration::Overrides;
 use cadmpeg_ir::design::container::Container;
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{EvaluationStatus, StateBase};
 use cadmpeg_ir::design::feature::{builds_tool_body, Feature, FeatureOperation, NativeGeometry};
 use cadmpeg_ir::design::ids::ConfigurationId;
@@ -511,27 +511,15 @@ pub(super) fn is_stateless(
 ) -> Option<bool> {
     let scope = index.scope_of(MemberKey::Feature(feature.id.as_str()));
     let chain = index.configuration_chain(scope, configuration)?;
-    let suppressed = chain
-        .iter()
-        .find_map(|configuration| {
-            configuration
-                .overrides
-                .features
-                .get(&feature.id)?
-                .suppressed
-        })
-        .or_else(|| match feature.suppressed.as_ref()? {
-            Dimension::Literal(value) => Some(*value),
-            Dimension::Parameter(parameter) => parameters::boolean_in(index, &chain, parameter),
-            Dimension::Negated(parameter) => {
-                parameters::boolean_in(index, &chain, parameter).map(|value| !value)
-            }
-        });
-    if suppressed == Some(true) {
-        return Some(true);
-    }
-    let definition = index.definition_in(feature, configuration, None)?;
-    Some(definition.operation.cannot_change_state())
+    let levels = chain.iter().map(|configuration| &configuration.overrides);
+    feature
+        .stateless_under(
+            Overrides::feature_states(levels, &feature.id),
+            |parameter| {
+                Ok::<_, std::convert::Infallible>(parameters::boolean_in(index, &chain, parameter))
+            },
+        )
+        .ok()
 }
 
 pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
@@ -562,8 +550,20 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
             .active_configuration
             .as_ref()
             .map(ConfigurationId::as_str);
+        let mut stood = BTreeSet::new();
         for current in &scope.current {
             check_current_position(index, &current.at, entity, active, findings);
+            if !stood.insert(PositionKey::of(&current.at)) {
+                super::error(
+                    findings,
+                    entity,
+                    cadmpeg_ir::rule!(
+                        "design.two-current-states-stand-one-position",
+                        "two current states of a scope stand at {}",
+                        PositionKey::of(&current.at)
+                    ),
+                );
+            }
             for body in &current.bodies {
                 let slot = listed.entry(body.as_str()).or_default();
                 if let Some(next) = slot.checked_add(1_usize) {

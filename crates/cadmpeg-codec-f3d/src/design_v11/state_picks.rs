@@ -664,8 +664,7 @@ fn walk_feature_in_scope(
         let slots = assumed
             .iter()
             .map(i64::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
+            .collect::<crate::loss::named_records::NamedRecords>();
         losses.push(code.note(format!(
             "feature {}: the input state omits the slots {slots} of its operands; they are assumed to belong to {owner} that the input state omits too, and the picks name the entities of the other slots",
             feature.id
@@ -2728,11 +2727,18 @@ impl<'a> ScopeStates<'a> {
         let mut extents = FastMap::default();
         let mut current_union = LiveState::default();
         let mut has_current = false;
+        // Of two current states at one position, a pick reads neither.
+        let mut twice = Vec::new();
         for state in &scope.current {
             let live = reach.extent(&state.bodies, &mut pool);
             merge_live(&mut current_union, &live);
             has_current = true;
-            extents.insert(PosKey::of(&state.at), live);
+            if extents.insert(PosKey::of(&state.at), live).is_some() {
+                twice.push(PosKey::of(&state.at));
+            }
+        }
+        for at in &twice {
+            extents.remove(at);
         }
         if !scope.unproduced.is_empty() {
             let live = reach.extent(&scope.unproduced, &mut pool);

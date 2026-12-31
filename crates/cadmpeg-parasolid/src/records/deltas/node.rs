@@ -7,8 +7,8 @@ use crate::records::{DataType, SchemaPlan};
 use cadmpeg_core::decode::View;
 use std::ops::Range;
 
-/// One Deltas node instance with field access by schema name. A pointer field
-/// element is a target node index and a status byte.
+/// One Deltas node instance with field access by schema name. A pointer or tag
+/// field element is a target node index and a status byte.
 #[derive(Debug, Clone)]
 pub struct DeltasNode<'r> {
     source: &'r [u8],
@@ -157,13 +157,16 @@ impl<'r> DeltasNode<'r> {
         let identity_end = fields.first().map_or(self.range.end, |field| field.start);
         out.extend_from_slice(self.source.get(self.instance.identity_at()..identity_end)?);
         for (index, (field, range)) in self.plan().fields.iter().zip(fields).enumerate() {
-            if !matches!(field.data_type, DataType::Pointer | DataType::Hvec) {
+            if !matches!(
+                field.data_type,
+                DataType::Pointer | DataType::Tag | DataType::Hvec
+            ) {
                 out.extend_from_slice(self.source.get(range.clone())?);
                 continue;
             }
             for value in self.values_at(index)? {
                 match value {
-                    FieldValue::Pointer { target, .. } => {
+                    FieldValue::Pointer { target, .. } | FieldValue::Tag { target, .. } => {
                         crate::pointer::write(&mut out, target.get())?;
                     }
                     FieldValue::HvecBits(row) => {

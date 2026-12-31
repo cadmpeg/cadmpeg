@@ -175,7 +175,6 @@
       ],
       "occurrences": [],
       "drawings": [],
-      "saved_views": [],
       "tessellations": [],
       "appearances": [],
       "appearance_bindings": [],
@@ -193,11 +192,6 @@
       "point_clouds": []
     },
     "design": {
-      "cable_routes": [],
-      "configuration_rules": [],
-      "contact_sets": [],
-      "motion_studies": [],
-      "motion_traces": [],
       "scopes": [],
       "containers": [],
       "features": [],
@@ -215,8 +209,7 @@
       "arrangements": [],
       "publications": [],
       "evaluations": [],
-      "names": [],
-      "welds": []
+      "names": []
     },
     "process": {
       "setups": [],
@@ -329,6 +322,12 @@
         "f3d:brep:entity#11": {
           "fields": {
             "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "f3d:brep:entity#6": {
+          "fields": {
+            "carrier.param_range": "derived"
           },
           "kind": "fields"
         }

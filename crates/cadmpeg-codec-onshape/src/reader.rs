@@ -128,29 +128,27 @@ fn loss(report: &mut Report, subject: &str, reason: &str, has_step: bool, code: 
 }
 
 pub(super) fn part_studio_bodies(model: &mut Model) {
-    use cadmpeg_ir::products::owner;
+    use cadmpeg_ir::products::first_listing;
     let rows = &model.ir.model;
     if rows.occurrences.len() < 2 {
         return;
     }
+    let owners: std::collections::HashMap<_, _> =
+        first_listing(&rows.product_definitions, |definition| {
+            &definition.occurrences
+        });
     let owner = rows
         .occurrences
         .first()
-        .and_then(|o| owner(&rows.product_definitions, &o.id));
+        .and_then(|o| owners.get(&o.id).copied());
     if owner.is_some_and(|root| !root.is_root() || root.occurrences.len() != rows.occurrences.len())
     {
         return;
     }
     let owner_id = owner.map(|root| root.id.clone());
     let mut placed = std::collections::BTreeSet::new();
-    let mut owners = std::collections::HashMap::new();
-    for definition in &rows.product_definitions {
-        for id in &definition.occurrences {
-            owners.entry(id).or_insert(&definition.id);
-        }
-    }
     for occurrence in &rows.occurrences {
-        if owners.get(&occurrence.id).copied() != owner_id.as_ref()
+        if owners.get(&occurrence.id).map(|held| &held.id) != owner_id.as_ref()
             || occurrence.transform != Some(cadmpeg_ir::transform::Transform::identity())
             || occurrence.suppressed == Some(true)
             || occurrence.visible == Some(false)

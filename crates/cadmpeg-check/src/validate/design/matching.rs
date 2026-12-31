@@ -271,9 +271,9 @@ impl<'a> StateTopology<'a> {
         let chain = states.chain(evaluation)?;
         let mut collected = Collected::default();
         let mut hidden: HashMap<&'a str, u16, FastBuildHasher> = HashMap::default();
-        for &(records, removed) in &chain.layers {
+        for &(delta, removed) in &chain.layers {
             collected.add(
-                records,
+                &delta.records,
                 &|arena, id| hidden.get(id).is_none_or(|m| m & arena.bit() == 0),
                 &|arena, id| hidden.get(id).is_none_or(|m| m & arena.bit() == 0),
             );

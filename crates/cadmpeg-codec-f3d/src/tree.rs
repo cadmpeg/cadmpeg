@@ -239,13 +239,7 @@ pub(crate) fn is_top_level(definitions: &[ProductDefinition], occurrence: &Occur
 }
 
 fn owners(definitions: &[ProductDefinition]) -> HashMap<&OccurrenceId, &ProductDefinition> {
-    let mut owners = HashMap::new();
-    for definition in definitions {
-        for child in &definition.occurrences {
-            owners.entry(child).or_insert(definition);
-        }
-    }
-    owners
+    cadmpeg_ir::products::first_listing(definitions, |definition| &definition.occurrences)
 }
 
 fn placement_of(

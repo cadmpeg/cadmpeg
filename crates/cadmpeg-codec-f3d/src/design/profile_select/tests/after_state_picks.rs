@@ -181,7 +181,7 @@ fn bind_cap_pick(
                 members: &[],
                 sketches: &sketches,
                 curve_resolution: &super::super::SketchCurveSelectionResolution {
-                    groups: &[],
+                    groups: &crate::design::scope_members::ScopeGroups::of(&[]),
                     paths: super::super::EntitySelectionPathResolution {
                         operands: Operands::held(&[]),
                         profile_curves: &[],

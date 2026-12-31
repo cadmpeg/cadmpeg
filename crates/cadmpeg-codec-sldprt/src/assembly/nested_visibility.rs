@@ -8,7 +8,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::insert_unique;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -548,18 +548,14 @@ struct Instances<'a> {
 
 impl<'a> Instances<'a> {
     fn of(projection: &'a AssemblyProjection) -> Self {
-        let mut owners = BTreeMap::new();
-        for definition in &projection.definitions {
-            for occurrence in &definition.occurrences {
-                owners.insert(occurrence.as_str(), definition.id.as_str());
-            }
-        }
+        let owners: HashMap<_, _> =
+            cadmpeg_ir::products::first_listing(&projection.definitions, |definition| {
+                &definition.occurrences
+            });
         let mut named = BTreeMap::new();
         for (index, occurrence) in projection.occurrences.iter().enumerate() {
-            if let (Some(owner), Some(name)) =
-                (owners.get(occurrence.id.as_str()), &occurrence.name)
-            {
-                insert_unique(&mut named, (*owner, name.as_str()), index);
+            if let (Some(owner), Some(name)) = (owners.get(&occurrence.id), &occurrence.name) {
+                insert_unique(&mut named, (owner.id.as_str(), name.as_str()), index);
             }
         }
         Self {

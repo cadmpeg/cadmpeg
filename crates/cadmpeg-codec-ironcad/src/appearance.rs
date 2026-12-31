@@ -14,12 +14,14 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId, TessellationId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::tessellation::{fan_indices, Meshed, ShadedVertex, Tessellation, TessellationMesh};
+use cadmpeg_ir::tessellation::{Meshed, ShadedVertex, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
 
 use crate::container::{self, Spare};
+use crate::loss::IronCadLossCode;
 use crate::placement::M_TO_MM;
 
 pub(crate) const PUBLIC_ACCESS_DATA: &str = "Public Access Data";
@@ -58,7 +60,6 @@ const LEGACY_FACET_EDGE_LEN: usize = 28;
 const LEGACY_FACET_POLY_HEADER_BITS: u16 = 0xc000;
 const LEGACY_FACET_INDEX_MASK: u16 = 0x3fff;
 const LEGACY_FACET_OFFSET_ENTRY_LEN: usize = 6;
-const EAR_EPS: f64 = 1.0e-12;
 
 // Offsets inside a 297-byte SmartPaint record (starting at SMARTPAINT_GUID).
 const DIFFUSE_RGB_OFFSET: usize = 20;
@@ -84,6 +85,8 @@ pub(crate) struct SmartPaint {
 pub(crate) struct FacetMesh {
     pub(crate) vertices: Vec<ShadedVertex>,
     pub(crate) triangles: Vec<[u32; 3]>,
+    /// Polygons with triangles outside their outline.
+    pub(crate) off_outline: usize,
 }
 
 struct PartData {
@@ -102,6 +105,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     spare: &mut Spare,
 ) -> Result<(), CodecError> {
+    let mut losses = Vec::new();
     container::partial_stream(ctx, snapshot, PUBLIC_ACCESS_DATA, spare, |stream| {
         let binding_count: usize = result_bodies.iter().map(Vec::len).sum();
         if binding_count == 0 {
@@ -143,9 +147,11 @@ pub(crate) fn project(
             return Ok(Err(container::unheld(&limit, "the appearances")));
         }
         bind(unique, &part_appearance_index, result_bodies, ir);
-        admit_facets(ctx, facets, result_bodies, ir);
+        admit_facets(ctx, facets, result_bodies, ir, &mut losses);
         Ok(Ok(()))
-    })
+    })?;
+    spare.losses.append(&mut losses);
+    Ok(())
 }
 
 fn admit_facets(
@@ -153,7 +159,9 @@ fn admit_facets(
     facets: Vec<Option<FacetMesh>>,
     result_bodies: &[Vec<BodyId>],
     ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
 ) {
+    let mut off_outline = 0_usize;
     for (part_index, (facet, bodies)) in facets.into_iter().zip(result_bodies).enumerate() {
         let (Some(facet), [body_id]) = (facet, bodies.as_slice()) else {
             continue;
@@ -185,6 +193,7 @@ fn admit_facets(
             &cadmpeg_ir::identity_namespace!("ironcad", "model", "tessellation"),
             u64_from_index(part_index),
         );
+        let refused = facet.off_outline;
         let mesh = TessellationMesh::ShadedList {
             vertices: facet.vertices,
             triangles: facet.triangles,
@@ -196,7 +205,13 @@ fn admit_facets(
                     body: body_id.clone(),
                     faces: Vec::new(),
                 }));
+            if let Some(next) = off_outline.checked_add(refused) {
+                off_outline = next;
+            }
         }
+    }
+    if let Some(message) = cadmpeg_tessellate::outside_outline(off_outline) {
+        losses.push(IronCadLossCode::FaceCutApproximated.note(message));
     }
 }
 
@@ -396,6 +411,7 @@ pub(crate) fn parse_facet_mesh(bytes: &[u8], face_count: usize) -> Option<FacetM
     let mut pos = 0_usize;
     let mut vertices = Vec::new();
     let mut triangles = Vec::new();
+    let mut off_outline = 0_usize;
 
     for _ in 0..face_count {
         let ver = View::u32_le_at(bytes, pos)?;
@@ -473,7 +489,7 @@ pub(crate) fn parse_facet_mesh(bytes: &[u8], face_count: usize) -> Option<FacetM
                 }
                 polygon.push(index);
             }
-            for [a, b, c] in ear_clip_polygon(&face_verts, &polygon) {
+            for [a, b, c] in ear_clip_polygon(&face_verts, &polygon, &mut off_outline) {
                 let i0 = base_vertex.checked_add(u32::try_from(a).ok()?)?;
                 let i1 = base_vertex.checked_add(u32::try_from(b).ok()?)?;
                 let i2 = base_vertex.checked_add(u32::try_from(c).ok()?)?;
@@ -510,6 +526,7 @@ pub(crate) fn parse_facet_mesh(bytes: &[u8], face_count: usize) -> Option<FacetM
     (pos == bytes.len()).then_some(FacetMesh {
         vertices,
         triangles,
+        off_outline,
     })
 }
 
@@ -581,6 +598,7 @@ fn parse_legacy_face_records(bytes: &[u8], active_faces: usize) -> Option<FacetM
     let mut pos = 0_usize;
     let mut vertices = Vec::new();
     let mut triangles = Vec::new();
+    let mut off_outline = 0_usize;
 
     for _ in 0..active_faces {
         let ver = View::u32_le_at(bytes, pos)?;
@@ -635,7 +653,7 @@ fn parse_legacy_face_records(bytes: &[u8], active_faces: usize) -> Option<FacetM
                 }
                 polygon.push(index);
             }
-            for [a, b, c] in ear_clip_polygon(&face_verts, &polygon) {
+            for [a, b, c] in ear_clip_polygon(&face_verts, &polygon, &mut off_outline) {
                 let i0 = base_vertex.checked_add(u32::try_from(a).ok()?)?;
                 let i1 = base_vertex.checked_add(u32::try_from(b).ok()?)?;
                 let i2 = base_vertex.checked_add(u32::try_from(c).ok()?)?;
@@ -690,6 +708,7 @@ fn parse_legacy_face_records(bytes: &[u8], active_faces: usize) -> Option<FacetM
     (pos == bytes.len()).then_some(FacetMesh {
         vertices,
         triangles,
+        off_outline,
     })
 }
 
@@ -719,98 +738,36 @@ fn validate_strip_cache(bytes: &[u8], n_vertices: usize) -> Option<()> {
     Some(())
 }
 
-/// Triangulates a simple polygon (convex or concave) by ear clipping projected
-/// onto the dominant axis of its average vertex normal, preserving winding.
-fn ear_clip_polygon(verts: &[ShadedVertex], polygon: &[usize]) -> Vec<[usize; 3]> {
+/// Triangulates a polygon (convex or concave) with `cadmpeg_tessellate::polygon`,
+/// counting a ring whose triangles leave its outline.
+fn ear_clip_polygon(
+    verts: &[ShadedVertex],
+    polygon: &[usize],
+    off_outline: &mut usize,
+) -> Vec<[usize; 3]> {
     if polygon.len() < 3 {
         return Vec::new();
     }
     if polygon.len() == 3 {
         return vec![[polygon[0], polygon[1], polygon[2]]];
     }
-    let (mut nx, mut ny, mut nz) = (0.0_f64, 0.0_f64, 0.0_f64);
-    for &idx in polygon {
-        let n = verts[idx].normal;
-        nx += n.x;
-        ny += n.y;
-        nz += n.z;
-    }
-    let (ax, ay, az) = (nx.abs(), ny.abs(), nz.abs());
-    let (axis, sign) = if ax >= ay && ax >= az {
-        (0_u8, if nx >= 0.0 { 1.0_f64 } else { -1.0_f64 })
-    } else if ay >= az {
-        (1_u8, if ny >= 0.0 { 1.0_f64 } else { -1.0_f64 })
-    } else {
-        (2_u8, if nz >= 0.0 { 1.0_f64 } else { -1.0_f64 })
-    };
-    let project = |idx: usize| -> [f64; 2] {
-        let p = verts[idx].position;
-        match axis {
-            0 => [p.y, p.z],
-            1 => [p.z, p.x],
-            _ => [p.x, p.y],
-        }
-    };
-    let cross = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
-        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-    };
-    let in_tri = |p: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
-        cross(a, b, p) * sign >= -EAR_EPS
-            && cross(b, c, p) * sign >= -EAR_EPS
-            && cross(c, a, p) * sign >= -EAR_EPS
-    };
-    let mut rem = polygon.to_vec();
-    let mut tris = Vec::with_capacity(polygon.get(2..).map_or(0, <[usize]>::len));
-    let Some(max_steps) = polygon.len().checked_mul(polygon.len()) else {
-        tris.extend(fan_indices(rem.iter().copied()));
-        return tris;
-    };
-    let mut steps = 0_usize;
-    while rem.len() > 3 && steps < max_steps {
-        let Some(next_steps) = steps.checked_add(1) else {
-            break;
-        };
-        steps = next_steps;
-        let len = rem.len();
-        let mut clipped = false;
-        for k in 0..len {
-            let prev = match k.checked_sub(1) {
-                Some(p) => p,
-                None => match len.checked_sub(1) {
-                    Some(last) => last,
-                    None => return tris,
-                },
-            };
-            let next = match k.checked_add(1) {
-                Some(n) if n < len => n,
-                _ => 0,
-            };
-            let (ia, ib, ic) = (rem[prev], rem[k], rem[next]);
-            let (a, b, c) = (project(ia), project(ib), project(ic));
-            if cross(a, b, c) * sign <= EAR_EPS {
-                continue;
-            }
-            let contains = (0..len)
-                .filter(|&m| m != prev && m != k && m != next)
-                .any(|m| in_tri(project(rem[m]), a, b, c));
-            if contains {
-                continue;
-            }
-            tris.push([ia, ib, ic]);
-            rem.remove(k);
-            clipped = true;
-            break;
-        }
-        if !clipped {
-            // Fall back to fan on degenerate near-collinear polygons.
-            tris.extend(fan_indices(rem.iter().copied()));
-            return tris;
+    let ring: Vec<cadmpeg_ir::math::Point3> = polygon
+        .iter()
+        .map(|&idx| {
+            let p = verts[idx].position;
+            cadmpeg_ir::math::Point3::new(p.x, p.y, p.z)
+        })
+        .collect();
+    let mut local: Vec<[usize; 3]> = Vec::new();
+    if !cadmpeg_tessellate::polygon(&ring, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local) {
+        if let Some(next) = off_outline.checked_add(1) {
+            *off_outline = next;
         }
     }
-    if rem.len() == 3 {
-        tris.push([rem[0], rem[1], rem[2]]);
-    }
-    tris
+    local
+        .into_iter()
+        .map(|[a, b, c]| [polygon[a], polygon[b], polygon[c]])
+        .collect()
 }
 
 /// Parses a legacy 185-byte `SmartPaint` record stored at a part's
@@ -838,6 +795,7 @@ pub(crate) fn project_legacy(
     facets: Vec<Option<FacetMesh>>,
     result_bodies: &[Vec<BodyId>],
     ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
 ) {
     if paints.len() == result_bodies.len() {
         let mut unique: Vec<SmartPaint> = Vec::new();
@@ -882,7 +840,7 @@ pub(crate) fn project_legacy(
         }
     }
     if facets.len() == result_bodies.len() {
-        admit_facets(ctx, facets, result_bodies, ir);
+        admit_facets(ctx, facets, result_bodies, ir, losses);
     }
 }
 

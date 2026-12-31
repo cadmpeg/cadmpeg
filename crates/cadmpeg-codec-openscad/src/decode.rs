@@ -3,7 +3,6 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_ir::tessellation::fan_indices;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
@@ -1981,6 +1980,8 @@ impl Lowerer<'_> {
         let flip_winding = xform.det3() < 0.0;
         let vertex_count = vertices.len();
         let mut triangles: Vec<[u32; 3]> = Vec::new();
+        let mut pts: Vec<Point3> = Vec::new();
+        let mut local: Vec<[usize; 3]> = Vec::new();
         let mut invalid_faces = 0usize;
 
         for face in raw_faces {
@@ -2021,8 +2022,22 @@ impl Lowerer<'_> {
                 checked_inc(&mut invalid_faces, "OpenSCAD invalid face counter")?;
                 continue;
             }
-            // Fan triangulation of face polygon [v0, v1, ..., v_{k-1}].
-            for [a, b, c] in fan_indices(face_idx.iter().copied()) {
+            pts.clear();
+            pts.extend(
+                face_idx
+                    .iter()
+                    .filter_map(|&idx| vertices.get(usize::try_from(idx).ok()?).copied()),
+            );
+            local.clear();
+            if pts.len() != face_idx.len() {
+                checked_inc(&mut invalid_faces, "OpenSCAD invalid face counter")?;
+                continue;
+            }
+            if !cadmpeg_tessellate::polygon(&pts, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local)
+            {
+                checked_inc(&mut invalid_faces, "OpenSCAD invalid face counter")?;
+            }
+            for [a, b, c] in local.iter().copied() {
                 if self
                     .counts
                     .total_triangles
@@ -2032,7 +2047,11 @@ impl Lowerer<'_> {
                     self.counts.capped = true;
                     break;
                 }
-                let tri = if flip_winding { [a, c, b] } else { [a, b, c] };
+                let tri = if flip_winding {
+                    [face_idx[a], face_idx[c], face_idx[b]]
+                } else {
+                    [face_idx[a], face_idx[b], face_idx[c]]
+                };
                 if tri[0] != tri[1] && tri[1] != tri[2] && tri[2] != tri[0] {
                     triangles.push(tri);
                 }

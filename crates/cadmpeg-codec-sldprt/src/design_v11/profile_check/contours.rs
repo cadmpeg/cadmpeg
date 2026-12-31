@@ -10,6 +10,7 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::options::LoopNesting;
 use cadmpeg_ir::design::regions::{Arrangement, Face, FaceUse, TrimmedUse};
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, SketchRegion};
 use cadmpeg_ir::math::Point2;
@@ -221,19 +222,15 @@ pub(in crate::design_v11) fn chosen_regions(
     }
     regions.sort_unstable();
     regions.dedup();
-    let held = |picks: Vec<PickTarget>| {
-        let held = taken(&arrangement, picks.into_iter())?;
-        Some(held.into_iter().flatten().collect::<BTreeSet<_>>())
-    };
     let picks = regions.iter().map(|region| PickTarget::SketchRegion {
         sketch: sketch.clone(),
         region: region.clone(),
     });
-    let chosen = held(picks.collect())?;
-    if chosen.is_empty() {
+    let chosen = taken(&arrangement, picks)?;
+    if chosen.iter().all(BTreeSet::is_empty) {
         return None;
     }
-    let whole = held(vec![PickTarget::Sketch(sketch.clone())]) == Some(chosen);
+    let whole = arrangement.takes_whole(&chosen, LoopNesting::Alternate) == Ok(true);
     Some(Chosen {
         regions,
         whole,

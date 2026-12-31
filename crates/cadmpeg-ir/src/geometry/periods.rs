@@ -271,7 +271,7 @@ pub fn sphere_pole_cap(
     if !is_full_turn(u, slack) || v.abs() > slack {
         return None;
     }
-    let pole = if (u > 0.0) == same_sense {
+    let pole = if band_above(0, u > 0.0, !same_sense) {
         std::f64::consts::FRAC_PI_2
     } else {
         -std::f64::consts::FRAC_PI_2

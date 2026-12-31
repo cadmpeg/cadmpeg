@@ -5,9 +5,10 @@ use super::{
 };
 use crate::brep::dense::{
     IdCache, ReachableBits, RecordTableView, NONE_POS, R_EMITTED_ENTITY, R_EMITTED_UNKNOWN,
+    R_RANGED_EDGE,
 };
 use crate::brep::{AsmBrep, Carriers};
-use crate::sab::Record;
+use crate::sab::{Record, Token};
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 
 fn emit(
@@ -162,6 +163,51 @@ fn synthetic_annotations_use_record_keys_independent_of_id_text() {
     assert!(!wire.contains_key(&serde_value::Value::String(
         "procedural_curve_child_sources".into()
     )));
+}
+
+/// The range of an edge on a line is multiplied by the length of the stored
+/// direction. The range of an edge on a circle moves by whole turns only.
+#[test]
+fn only_an_edge_on_a_line_states_a_derived_range() {
+    let record = |index, name: &str, tokens: Vec<Token>| Record {
+        index,
+        name: name.into(),
+        tokens: tokens.into(),
+        offset: 0,
+        len: 0,
+    };
+    let edge_on = |curve| {
+        let mut tokens = vec![Token::Ref(-1); 8];
+        tokens.push(Token::Ref(curve));
+        tokens
+    };
+    let records = [
+        record(0, "edge", edge_on(2)),
+        record(1, "edge", edge_on(3)),
+        record(2, "straight", Vec::new()),
+        record(3, "ellipse", Vec::new()),
+    ];
+    let mut out = AsmBrep::default();
+    let ranged = R_EMITTED_ENTITY | R_RANGED_EDGE;
+    crate::test_support::with_service_context(&[], |ctx| {
+        emit(
+            ctx,
+            &mut out,
+            &records,
+            (&[ranged, ranged, 0, 0], &[NONE_POS; 4]),
+            &Carriers::default(),
+            "BREP.test.smbh",
+            crate::asm_format!("f3d"),
+        )
+    })
+    .unwrap()
+    .unwrap();
+    let fields: Vec<_> = out
+        .annotation_records
+        .iter()
+        .map(|record| record.derived_fields.as_slice())
+        .collect();
+    assert_eq!(fields, [&["carrier.param_range"][..], &[]]);
 }
 
 #[test]

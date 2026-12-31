@@ -646,6 +646,13 @@ pub(crate) fn note_side<K: Ord>(sides: &mut BTreeMap<K, &'static str>, key: K, s
         .or_insert(side);
 }
 
+/// The angle, in radians, of one side of a revolve: more than nothing and at
+/// most a full turn.
+pub(crate) fn stated_turn(angle: f64) -> Option<f64> {
+    let angle = rounded_turn(angle);
+    (angle > 0.0 && angle <= TAU).then_some(angle)
+}
+
 pub(crate) fn curve_side(geometry: Option<&PlanarCurve>, reversed: bool) -> Option<&'static str> {
     match geometry {
         Some(PlanarCurve::Line { .. }) => Some(if reversed { "right" } else { "left" }),
@@ -1743,10 +1750,7 @@ const DUPLICATE_LINE_TOLERANCE: f64 = 1.0e-9;
 fn line_endpoints(
     entity: &SketchEntity<Planar>,
 ) -> Option<(cadmpeg_ir::math::Point2, cadmpeg_ir::math::Point2)> {
-    let geometry = match &entity.definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-    }?;
+    let geometry = entity.definition.solved_curve()?;
     match geometry {
         PlanarCurve::Line { start, end } => Some((start.get(), end.get())),
         _ => None,
@@ -1831,10 +1835,7 @@ pub(super) fn decode_profile(
                     valid = false;
                     break;
                 };
-                let geometry = match &entity.definition {
-                    EntityDefinition::Free(curve) => Some(curve),
-                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-                };
+                let geometry = entity.definition.solved_curve();
                 let Some(side) = curve_side(geometry, usage.reversed) else {
                     valid = false;
                     break;
@@ -2273,8 +2274,7 @@ fn revolve(
         angle = -angle;
     }
     let turn = |expr: &Value, angle: f64| {
-        let angle = rounded_turn(angle);
-        (angle > 0.0 && angle <= TAU).then(|| linked_angle(scope, expr, angle))?
+        stated_turn(angle).and_then(|angle| linked_angle(scope, expr, angle))
     };
     let (span, total_turn) = if record.get("symmetric").and_then(Value::as_bool) == Some(true) {
         (

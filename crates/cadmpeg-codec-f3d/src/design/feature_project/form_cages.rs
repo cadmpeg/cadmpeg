@@ -5,6 +5,7 @@
 pub(crate) mod construction;
 
 use crate::container::ContainerScan;
+use crate::design::registrations::{RESULT_OWNER_TYPE, TRACKED_RECORD_TYPE};
 use crate::layout::compact_selection_envelope_prefix as selection_prefix;
 use crate::layout::{
     form_class_325_cage_entry, form_class_325_cage_table, form_class_328_cage_group,
@@ -21,6 +22,7 @@ use cadmpeg_f3d_native::ids::{self, native_stream};
 use cadmpeg_f3d_native::records::feature::form_evidence as native;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::identity::located_references_at;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 
 use crate::loss::F3dLossCode;
 use cadmpeg_ir::ids::{NativeId, SubdId};
@@ -653,7 +655,6 @@ impl<'scan> FormProjection<'scan> {
             .collect();
         let evidence = native::DesignFormEvidence {
             direct_references: inputs.references.clone(),
-            reference_runs: inputs.reference_runs.clone(),
             lists,
             positions,
             orders,
@@ -895,11 +896,10 @@ fn merge_memberships(left: FormMembership, right: FormMembership) -> FormMembers
     };
     let mut conflicting = FastSet::default();
     let mut members: Vec<FormMember> = Vec::new();
+    let mut places = FastMap::default();
     for member in first.into_iter().chain(more) {
-        if let Some(existing) = members
-            .iter_mut()
-            .find(|existing| existing.observation == member.observation)
-        {
+        if let Some(&place) = places.get(&member.observation) {
+            let existing: &mut FormMember = &mut members[place];
             match (existing.ordinal, member.ordinal) {
                 (None, Some(ordinal)) => existing.ordinal = Some(ordinal),
                 (Some(a), Some(b)) if a != b => {
@@ -909,19 +909,27 @@ fn merge_memberships(left: FormMembership, right: FormMembership) -> FormMembers
                 _ => {}
             }
         } else {
+            places.insert(member.observation, members.len());
             members.push(member);
         }
     }
-    for index in 0..members.len() {
-        if members[index].ordinal.is_some_and(|ordinal| {
-            members
-                .iter()
-                .enumerate()
-                .any(|(other, member)| other != index && member.ordinal == Some(ordinal))
-        }) {
-            conflicting.insert(members[index].observation);
+    let mut held = FastSet::default();
+    let mut shared = FastSet::default();
+    for ordinal in members.iter().filter_map(|member| member.ordinal) {
+        if !held.insert(ordinal) {
+            shared.insert(ordinal);
         }
     }
+    conflicting.extend(
+        members
+            .iter()
+            .filter(|member| {
+                member
+                    .ordinal
+                    .is_some_and(|ordinal| shared.contains(&ordinal))
+            })
+            .map(|member| member.observation),
+    );
     for member in &mut members {
         if conflicting.contains(&member.observation)
             || cardinality
@@ -963,13 +971,14 @@ fn compatible_with_complete(complete: &FormMembership, other: &FormMembership) -
         return false;
     };
     let (count, order, claims) = membership_parts(other.clone());
+    let mut positions = FastMap::default();
+    for (position, member) in members.iter().enumerate() {
+        positions.entry(*member).or_insert(position);
+    }
     let mut previous = None;
     let relative_order = order == FormOrder::Unknown
         || claims.iter().all(|claim| {
-            let Some(position) = members
-                .iter()
-                .position(|member| *member == claim.observation)
-            else {
+            let Some(&position) = positions.get(&claim.observation) else {
                 return false;
             };
             let valid = previous.is_none_or(|last| last < position);
@@ -981,14 +990,11 @@ fn compatible_with_complete(complete: &FormMembership, other: &FormMembership) -
         && count.is_none_or(|count| usize::try_from(count).ok() == Some(members.len()))
         && relative_order
         && claims.iter().all(|claim| {
-            members
-                .iter()
-                .position(|index| *index == claim.observation)
-                .is_some_and(|ordinal| {
-                    claim
-                        .ordinal
-                        .is_none_or(|claimed| usize::try_from(claimed).ok() == Some(ordinal))
-                })
+            positions.get(&claim.observation).is_some_and(|&ordinal| {
+                claim
+                    .ordinal
+                    .is_none_or(|claimed| usize::try_from(claimed).ok() == Some(ordinal))
+            })
         })
 }
 
@@ -1127,26 +1133,37 @@ impl FormFacts {
                 self.inputs.cardinality_evidence.push(count);
             }
         }
+        let mut listed = FastMap::<_, Vec<_>>::default();
+        for list in &self.inputs.lists {
+            for native in &list.members {
+                listed
+                    .entry(native.ordinal)
+                    .or_default()
+                    .push((&list.source, &native.reference));
+            }
+        }
+        let mut held = self
+            .inputs
+            .position_evidence
+            .iter()
+            .cloned()
+            .collect::<FastSet<_>>();
         for member in members {
             let Some(ordinal) = member.ordinal else {
                 continue;
             };
             let observation = &self.observations[member.observation.0];
-            let sources = self
-                .inputs
-                .lists
-                .iter()
-                .filter(|list| {
-                    list.members.iter().any(|native| {
-                        native.ordinal == ordinal
-                            && observation.paths.iter().any(|path| {
-                                path.references
-                                    .starts_with(list.source.references.as_slice())
-                                    && path.references.contains(&native.reference)
-                            })
+            let sources = listed
+                .get(&ordinal)
+                .into_iter()
+                .flatten()
+                .filter(|(source, reference)| {
+                    observation.paths.iter().any(|path| {
+                        path.references.starts_with(source.references.as_slice())
+                            && path.references.contains(reference)
                     })
                 })
-                .map(|list| Some(list.source.clone()))
+                .map(|(source, _)| Some((*source).clone()))
                 .collect::<Vec<_>>();
             for source in if sources.is_empty() {
                 vec![None]
@@ -1158,7 +1175,7 @@ impl FormFacts {
                     observation: member.observation,
                     ordinal,
                 };
-                if !self.inputs.position_evidence.contains(&evidence) {
+                if held.insert(evidence.clone()) {
                     self.inputs.position_evidence.push(evidence);
                 }
             }
@@ -1264,21 +1281,23 @@ impl FormFacts {
         if membership_evidence_conflicts(&self.inputs) {
             if let FormMembership::Partial { order, members, .. } = &mut membership {
                 *order = FormOrder::Unknown;
+                let mut positions = FastMap::<_, FastSet<_>>::default();
+                let mut claimants = FastMap::<_, FastSet<_>>::default();
+                for evidence in &self.inputs.position_evidence {
+                    positions
+                        .entry(evidence.observation)
+                        .or_default()
+                        .insert(evidence.ordinal);
+                    claimants
+                        .entry(evidence.ordinal)
+                        .or_default()
+                        .insert(evidence.observation);
+                }
                 for member in members.iter_mut() {
-                    let positions = self
-                        .inputs
-                        .position_evidence
-                        .iter()
-                        .filter(|e| e.observation == member.observation)
-                        .map(|e| e.ordinal)
-                        .collect::<FastSet<_>>();
-                    if positions.len() > 1
-                        || positions.iter().any(|ordinal| {
-                            self.inputs.position_evidence.iter().any(|e| {
-                                e.ordinal == *ordinal && e.observation != member.observation
-                            })
-                        })
-                    {
+                    let held = positions.get(&member.observation);
+                    if held.is_some_and(|held| {
+                        held.len() > 1 || held.iter().any(|ordinal| claimants[ordinal].len() > 1)
+                    }) {
                         member.ordinal = None;
                     }
                 }
@@ -1317,11 +1336,11 @@ impl FormFacts {
                 };
                 *order = certainty;
                 if let Some(sequence) = sequence {
-                    members.sort_by_key(|member| {
-                        sequence
-                            .iter()
-                            .position(|index| *index == member.observation)
-                    });
+                    let mut places = FastMap::default();
+                    for (place, index) in sequence.iter().enumerate() {
+                        places.entry(*index).or_insert(place);
+                    }
+                    members.sort_by_key(|member| places.get(&member.observation).copied());
                 }
             }
         }
@@ -1694,29 +1713,32 @@ impl FormFacts {
             .map(|(index, target)| FormObservationIndex(compact[target.unwrap_or(index)]))
             .collect::<Vec<_>>();
         let mut positions = Vec::new();
+        let mut seen = FastSet::default();
         for mut evidence in std::mem::take(&mut self.inputs.position_evidence) {
             evidence.observation = mapping[evidence.observation.0];
-            if !positions.contains(&evidence) {
+            if seen.insert(evidence.clone()) {
                 positions.push(evidence);
             }
         }
         self.inputs.position_evidence = positions;
         let mut orders = Vec::new();
+        let mut seen = FastSet::default();
         for mut evidence in std::mem::take(&mut self.inputs.order_evidence) {
             for member in &mut evidence.members {
                 *member = mapping[member.0];
             }
-            if !orders.contains(&evidence) {
+            if seen.insert(evidence.clone()) {
                 orders.push(evidence);
             }
         }
         self.inputs.order_evidence = orders;
         let mut closures = Vec::new();
+        let mut seen = FastSet::default();
         for mut claim in std::mem::take(&mut self.inputs.closure_evidence) {
             for member in &mut claim.members {
                 *member = mapping[member.0];
             }
-            if !closures.contains(&claim) {
+            if seen.insert(claim.clone()) {
                 closures.push(claim);
             }
         }
@@ -2074,7 +2096,7 @@ impl FormFacts {
                             Some((target, inline)) => {
                                 let valid = types.reference_matches(
                                     target,
-                                    Some("C46D3EEB-40E1-43FA-83DC-9CB204335417"),
+                                    Some(TRACKED_RECORD_TYPE),
                                     inline,
                                 );
                                 if !valid {
@@ -2452,6 +2474,31 @@ fn retain_unbound_serializers(
     Ok(())
 }
 
+/// The record types and cage serializers of a Design stream, which every Form
+/// scope of the stream reads.
+struct StreamForms {
+    types: Option<FormRecordTypes>,
+    serializers: FormCageSerializers,
+}
+
+fn stream_records(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    source: FormSource<'_>,
+) -> Result<std::sync::Arc<StreamForms>, CodecError> {
+    let held = scan.cached_optional(source.stream, || {
+        let types = match crate::design::decode::meta::metadata_for_bulk_stream(scan, source.stream)
+        {
+            Ok(Some(meta)) => Some(FormRecordTypes::of(&meta)),
+            Ok(None) | Err(CodecError::Malformed(_)) => None,
+            Err(error) => return Err(error),
+        };
+        let serializers = form_serializers(ctx, source.bytes, source.records, types.as_ref())?;
+        Ok(Some(StreamForms { types, serializers }))
+    })?;
+    held.ok_or_else(|| CodecError::malformed("F3D Form stream records are not held"))
+}
+
 fn collect_membership(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -2465,17 +2512,13 @@ fn collect_membership(
         bytes,
         records,
         scope,
-        stream,
         ..
     } = source;
-    let types = match crate::design::decode::meta::metadata_for_bulk_stream(scan, stream) {
-        Ok(Some(meta)) => Some(FormRecordTypes::of(&meta)),
-        Ok(None) | Err(CodecError::Malformed(_)) => None,
-        Err(error) => return Err(error),
-    };
-    let mut serializers = form_serializers(ctx, bytes, records, types.as_ref())?;
+    let held = stream_records(ctx, scan, source)?;
+    let types = &held.types;
+    let mut serializers = held.serializers.clone();
     bind_serializers(ctx, source, &mut serializers, groups)?;
-    if let Some(types) = &types {
+    if let Some(types) = types {
         facts.tracking(ctx, source, types, losses)?;
     }
     retain_unbound_serializers(ctx, scan, source, &serializers, facts, losses)?;
@@ -2706,7 +2749,7 @@ fn collect_membership(
         ctx,
         scan,
         source,
-        (&types, &serializers, &stream_form_scopes(scope, scopes)),
+        (types, &serializers, &stream_form_scopes(scope, scopes)),
         (facts, groups),
         ordinary,
         losses,
@@ -3004,7 +3047,7 @@ fn body_membership(
             && !types.unsupported_serializers
             && serializers_have_one_frame(types, serializers, source.records)
             && declares_no_tracking_member(ctx, source, types)?
-            && no_cage_object_names_scope(ctx, source, types, form_scopes)?
+            && no_cage_object_names_scope(ctx, scan, source, types, form_scopes)?
         {
             cage_entries_of_other_owners(scan, types, serializers, &foreign_surfaces)
                 .filter(|cages| !cages.is_empty())
@@ -3018,7 +3061,7 @@ fn body_membership(
                 &scope.id,
                 &format!(
                     "no Form body record names the scope, its tracking selections declare zero members, and Form body records of other owners name the cage entries {}; read the scope as owning no cage",
-                    foreign_cages.join(", ")
+                    foreign_cages.iter().collect::<crate::loss::named_records::NamedRecords>()
                 ),
             );
             return facts.membership(
@@ -3095,8 +3138,12 @@ fn declares_no_tracking_member(
     Ok(tracked && result_owner)
 }
 
+/// The objects that the cage lists of one Form scope name.
+struct ScopeCageObjects(Vec<Option<u64>>);
+
 fn no_cage_object_names_scope(
     ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
     source: FormSource<'_>,
     types: &FormRecordTypes,
     form_scopes: &[&DesignParameterScope],
@@ -3107,19 +3154,22 @@ fn no_cage_object_names_scope(
         if let Some(limit) = ctx.resource_refusal() {
             return Err(CodecError::ResourceLimit(limit));
         }
-        let lists = form_cage_lists(
-            ctx,
-            source.bytes,
-            source.records,
-            other
-                .reference_members()
-                .values()
-                .copied()
-                .filter(|record| !types.selection_groups.contains_key(record)),
-            other.record_index,
-        )?;
-        for object in lists.iter().flat_map(|list| &list.objects) {
-            let Some(object) = *object else {
+        let key = format!("{}\0{}", source.stream, other.record_index);
+        let held = scan.cached_optional(&key, || {
+            let references = other.reference_members().values().copied();
+            let lists = form_cage_lists(
+                ctx,
+                source.bytes,
+                source.records,
+                references.filter(|record| !types.selection_groups.contains_key(record)),
+                other.record_index,
+            )?;
+            let objects = lists.into_iter().flat_map(|list| list.objects).collect();
+            Ok(Some(ScopeCageObjects(objects)))
+        })?;
+        let held = held.ok_or_else(|| CodecError::malformed("F3D Form cage lists are not held"))?;
+        for &object in &held.0 {
+            let Some(object) = object else {
                 return Ok(false);
             };
             if !objects.insert(object) {
@@ -3318,7 +3368,6 @@ const FORM_BODY_TYPE_VERSIONS: [u32; 3] = [9, 10, 11];
 const FORM_SERIALIZER_TYPE_GUID: &str = "830A2A2B-0AA9-4D6A-ACA1-F7A2B2A06571";
 const FORM_SURFACE_TYPE_GUID: &str = "22709494-9149-4A70-A829-7D748A7B5DB1";
 const FORM_SELECTION_GROUP_TYPE_GUID: &str = "E079B079-016A-43C2-ACC7-9627B32A8960";
-const FORM_RESULT_OWNER_TYPE_GUID: &str = "493A89BA-E146-498D-9033-2783FE727AF4";
 const FORM_RESULT_OWNER_TYPE_VERSIONS: [u32; 2] = [1, 2];
 const FORM_BODY_REFERENCE_COUNT: usize = 4;
 
@@ -3365,7 +3414,7 @@ impl FormRecordTypes {
                 if FORM_BODY_TYPE_VERSIONS.contains(&version)
                     && design_type.module
                         == cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION
-                    && design_type.has_base("CB844AB6-240D-4FC9-9C9F-3679DC896D6F")
+                    && design_type.has_base(DATA_MODEL_BASE_TYPE_GUID)
                 {
                     for entity in entities {
                         match u32::try_from(entity) {
@@ -3383,7 +3432,7 @@ impl FormRecordTypes {
                         _ => types.unsupported_serializers = true,
                     }
                 }
-            } else if guid.eq_ignore_ascii_case(FORM_RESULT_OWNER_TYPE_GUID) {
+            } else if guid.eq_ignore_ascii_case(RESULT_OWNER_TYPE) {
                 if FORM_RESULT_OWNER_TYPE_VERSIONS.contains(&version) {
                     types.result_owners.extend(entities);
                 } else {
@@ -4216,6 +4265,7 @@ fn form_cage_surface(
     Some((u64_le_offset(bytes, carrier_at, 318_usize)?, surface))
 }
 
+#[derive(Clone)]
 struct FormSerializer {
     record: u32,
     offset: usize,
@@ -4359,6 +4409,7 @@ fn bind_body_runs(
     }
     Ok(())
 }
+#[derive(Clone)]
 struct FormCageSerializers {
     ordered: Vec<u64>,
     entries: FastMap<u64, Vec<FormSerializer>>,

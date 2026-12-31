@@ -3,15 +3,10 @@
     "ir": {
       "design": {
         "arrangements": [],
-        "cable_routes": [],
-        "configuration_rules": [],
         "configurations": [],
-        "contact_sets": [],
         "containers": [],
         "evaluations": [],
         "features": [],
-        "motion_studies": [],
-        "motion_traces": [],
         "names": [],
         "parameters": [],
         "programs": [],
@@ -24,8 +19,7 @@
         "spatial_sketch_constraints": [],
         "spatial_sketch_entities": [],
         "spatial_sketches": [],
-        "spreadsheets": [],
-        "welds": []
+        "spreadsheets": []
       },
       "fragment": false,
       "geometry": {
@@ -202,7 +196,6 @@
           }
         ],
         "rigid_bodies": [],
-        "saved_views": [],
         "solver_settings": [],
         "tessellations": []
       },
@@ -370,27 +363,9 @@
             "fields": {},
             "kind": "entity"
           },
-          "nx:s0:crv#0": {
-            "fields": {
-              "geometry": "derived"
-            },
-            "kind": "fields"
-          },
-          "nx:s0:pt#0": {
-            "fields": {
-              "position": "derived"
-            },
-            "kind": "fields"
-          },
           "nx:s0:region#12": {
             "fields": {
               "body": "derived"
-            },
-            "kind": "fields"
-          },
-          "nx:s0:surf#0": {
-            "fields": {
-              "geometry": "derived"
             },
             "kind": "fields"
           }
