@@ -1002,27 +1002,72 @@ fn state_root_definition_reports_conflicting_root_version_and_fills_absent() {
 
 #[test]
 fn a_captured_position_follows_its_occurrence_when_the_tree_is_folded() {
+    use cadmpeg_f3d_native::records::feature::assembly::{
+        DesignAssemblyOperandPath, DesignAssemblyOperandPathLink, TYPED_OCCURRENCE_PATH_TYPE_GUID,
+    };
+    use cadmpeg_f3d_native::records::feature::position::{
+        DesignCapturedPosition, DesignCapturedPositions, DesignCapturedPrefix,
+        DesignPositionVersion,
+    };
+    use cadmpeg_f3d_native::records::identity::Located;
+    use cadmpeg_f3d_native::records::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
+    use cadmpeg_f3d_native::records::references::DesignClassTag;
     let mut ir = shared_bracket();
-    let (mut bytes, mut scope, mut types) = crate::test_support::position::fixture(&[None]);
-    crate::test_support::position::append_identity_locator_path(
-        &mut bytes,
-        &mut types,
-        6,
-        &["11111111-2222-4333-8444-555555555555"],
-    );
-    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+    let (_, mut scope, _) = crate::test_support::position::fixture(&[None]);
+    let locator_at = scope.paired_byte_offset() + 20;
+    let path_at = locator_at + 100;
+    let guid = |text: &str| DesignRelaxedGuidText::try_from(text.to_owned()).unwrap();
+    let tag = |text: &str| DesignClassTag::try_from(text.to_owned()).unwrap();
+    let path = DesignAssemblyOperandPath::try_new_typed(
+        DesignAssemblyOperandPathLink {
+            locator_reference_offset: 35,
+            locator_record_index: 700,
+            locator_class_tag: tag("259"),
+            locator_byte_offset: locator_at,
+            locator_scope_reference_offset: locator_at + 50,
+            wrapper_record_index: 702,
+            wrapper_reference_offset: locator_at + 60,
+            wrapper_class_tag: tag("261"),
+            wrapper_byte_offset: locator_at + 80,
+            path_reference_offset: locator_at + 90,
+        },
+        701,
+        tag("260"),
+        Some(guid(TYPED_OCCURRENCE_PATH_TYPE_GUID)),
+        path_at,
+        vec![Located {
+            value: DesignOccurrenceKey::try_from("11111111-2222-4333-8444-555555555555".to_owned())
+                .unwrap(),
+            offset: path_at + 10,
+        }],
+        (0..4_u64)
+            .map(|step| Located {
+                value: guid("00000000-0000-0000-0000-000000000000"),
+                offset: path_at + 20 + step * 10,
+            })
+            .collect(),
+    )
+    .unwrap();
+    scope.captured_positions = Some(Box::new(DesignCapturedPositions {
+        class_version: DesignPositionVersion::V6,
+        operation_base_version: None,
+        prefix: Some(DesignCapturedPrefix::default()),
+        rows: vec![DesignCapturedPosition {
+            flag: false,
+            target: Located {
+                value: 700,
+                offset: 35,
+            },
+            matrix: None,
+            path_index: Some(0),
+            occurrence: Some(occurrence_id("f3d:model:occurrence#b:bolt")),
+        }],
+        paths: vec![path],
+    }));
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let mut captured = crate::design::decode::scopes::position::decode(
-        &ctx, &bytes, &records, &scope, &types, None,
-    )
-    .unwrap()
-    .unwrap()
-    .0;
-    captured.rows[0].occurrence = Some(occurrence_id("f3d:model:occurrence#b:bolt"));
-    scope.captured_positions = Some(Box::new(captured));
     cadmpeg_f3d_native::native::set_parameter_scopes_arena(
         &ctx,
         ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
