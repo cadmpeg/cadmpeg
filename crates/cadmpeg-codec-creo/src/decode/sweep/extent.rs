@@ -1169,21 +1169,19 @@ pub(in super::super) fn report_extent_conflicts(
             continue;
         };
         let before = losses.len();
-        let mut report = |message: String| {
-            losses.push(
-                CreoLossCode::FeatureSweepIncomplete
-                    .note(format!("Extrusion feature {feature_id} takes {message}.")),
-            );
+        let note = |message: String| {
+            CreoLossCode::FeatureSweepIncomplete
+                .note(format!("Extrusion feature {feature_id} takes {message}."))
         };
         let cylinders =
             generated_arc_cylinder_extent(scan, ir, source_carriers, definition, transform);
         let caps = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
         let cylinders = match cylinders {
             Some((_, direction)) if caps_oppose(caps, direction) => {
-                report(
+                losses.push(note(
                     "its direction from its cap planes; its cylinders state the opposite direction"
                         .to_owned(),
-                );
+                ));
                 None
             }
             cylinders => cylinders,
@@ -1199,9 +1197,9 @@ pub(in super::super) fn report_extent_conflicts(
                 let length = length.get().abs();
                 if let Some((caps, _)) = cap_length {
                     if extents_differ(length, caps) {
-                        report(format!(
+                        losses.push(note(format!(
                             "its length {length} from its cylinders; its cap planes are {caps} apart"
-                        ));
+                        )));
                     }
                 }
                 (length, direction, "cylinders")
@@ -1228,13 +1226,13 @@ pub(in super::super) fn report_extent_conflicts(
         };
         let length = span.upper() - span.lower();
         if !span_leaves_along(span, normal, direction) {
-            report(format!(
+            losses.push(note(format!(
                 "its direction from its {source}; its section planes state another direction"
-            ));
+            )));
         } else if extents_differ(kept, length) {
-            report(format!(
+            losses.push(note(format!(
                 "its length {kept} from its {source}; its section planes are {length} apart"
-            ));
+            )));
         }
     }
     Ok(())
