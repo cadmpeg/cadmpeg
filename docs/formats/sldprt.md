@@ -3620,6 +3620,14 @@ A structural member (`moWeldMemberFeat_c`) holds a `moWeldmentContours_c` object
 
 A line reference holds its line as an extrusion's reference does. A reference that holds a point writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1` and the point as three f64 in metres, in model coordinates. A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point.
 
+#### Weld beads and gussets
+
+A weld bead (`moWeldBeadFeat_c`) writes, after the frame of its faces, the pointers to its first and its second side and a `suObList` of the edges that it follows. A bead of one side writes u16 `0` for the second pointer. A side (`weldBeadSideData_c`) writes three `suObList` objects: the faces of its first set, the faces of its second set and the edges that start the path. After the last of these edges it writes 62 zero bytes, two little-endian u32 and a little-endian f64. The first u32 is `1` in a bead of two sides and `0` in a bead of one side. The meaning of the second u32 (`0`, `1` or `2`) and of the f64 is open (`DI-6295`). The components of each list stand one after another.
+
+The decoder states the edges of the last list as the spine of the bead. The face sets, the edges that start the path and the values of each side are the native option `sides`, and each dimension is an option of its own name (`design.weld-bead-native`). A dimension without a unit is a number, and a dimension that has neither a kind nor a value has no option (`design.operand-unread`).
+
+A gusset (`moGusset_c`) is an extrusion of its sketch. `D1` is its thickness. The decoder keeps the other dimensions, which give the shape of the sketch, as native options of their own names (`design.gusset-shape-native`).
+
 ## 3. Parasolid stream
 
 [`parasolid.md`](parasolid.md) gives the transmit-stream grammar that SLDPRT shares with NX: the binary transmit header, the XMT index encoding, and the schema self-description.

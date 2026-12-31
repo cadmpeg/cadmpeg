@@ -390,6 +390,14 @@ impl Read<'_> {
         })
     }
 
+    /// The sides and the path that the object of the weld bead `record` holds.
+    pub(in crate::design_v11) fn weld_beads(
+        &self,
+        record: &records::Feature,
+    ) -> &[(usize, Option<crate::carchive::references::WalkedBead>)] {
+        self.listed(record, ExactProfiles::weld_beads)
+    }
+
     /// The parts that the object of the structural member `record` holds.
     pub(in crate::design_v11) fn member_parts(
         &self,

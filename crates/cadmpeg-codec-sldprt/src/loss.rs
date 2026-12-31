@@ -526,6 +526,10 @@ pub(crate) enum SldprtLossCode {
     DesignDeformationNative,
     /// A structural member keeps its profile placement, segment words and trims as native options.
     DesignMemberLayoutNative,
+    /// A weld bead keeps its face sets, sizes and side words as native options.
+    DesignWeldBeadNative,
+    /// A gusset keeps the dimensions of its shape as native options.
+    DesignGussetShapeNative,
 
     DesignExtrudeProfileUnresolved,
     DesignOperandNative,
@@ -1099,6 +1103,8 @@ impl SldprtLossCode {
             Self::DesignPatternLayoutNative => "design.pattern-layout-native",
             Self::DesignDeformationNative => "design.deformation-native",
             Self::DesignMemberLayoutNative => "design.member-layout-native",
+            Self::DesignWeldBeadNative => "design.weld-bead-native",
+            Self::DesignGussetShapeNative => "design.gusset-shape-native",
 
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
@@ -1534,6 +1540,8 @@ impl SldprtLossCode {
             | Self::DesignPatternLayoutNative
             | Self::DesignDeformationNative
             | Self::DesignMemberLayoutNative
+            | Self::DesignWeldBeadNative
+            | Self::DesignGussetShapeNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
@@ -1827,6 +1835,8 @@ impl SldprtLossCode {
             | Self::DesignPatternLayoutNative
             | Self::DesignDeformationNative
             | Self::DesignMemberLayoutNative
+            | Self::DesignWeldBeadNative
+            | Self::DesignGussetShapeNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
@@ -2566,6 +2576,8 @@ mod tests {
                 "design.pattern-layout-native",
                 "design.deformation-native",
                 "design.member-layout-native",
+                "design.weld-bead-native",
+                "design.gusset-shape-native",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.in-context-copy-unread",
