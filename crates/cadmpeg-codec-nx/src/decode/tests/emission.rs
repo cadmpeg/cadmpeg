@@ -1209,6 +1209,52 @@ fn a_swept_or_spun_surface_with_a_null_profile_is_charged() {
 }
 
 #[test]
+fn a_record_with_a_null_support_or_basis_is_charged() {
+    // The node type, its length, and where each needed reference is.
+    for (kind, len, references) in [
+        (60, 31, &[21][..]),
+        (56, 66, &[20, 22]),
+        (137, 33, &[19, 21]),
+        (133, 85, &[19]),
+    ] {
+        for &null in references {
+            let mut stream = topology_partition_stream();
+            let mut node = record(kind, len);
+            put_ref(&mut node, 2, 200);
+            node[18] = b'+';
+            for &at in references {
+                put_ref(&mut node, at, if at == null { 1 } else { 6 });
+            }
+            match kind {
+                60 => {
+                    node[19] = b'V';
+                    node[20] = 1;
+                    put_f64(&mut node, 23, 0.002_5);
+                }
+                56 => {
+                    node[19] = b'R';
+                    put_ref(&mut node, 20, if null == 20 { 1 } else { 6 });
+                    put_f64(&mut node, 26, -0.003);
+                    put_f64(&mut node, 34, 0.003);
+                }
+                _ => {}
+            }
+            stream.extend(node);
+            let result = decode_prt(prt_with_partition(&stream));
+            assert!(
+                result
+                    .report()
+                    .losses
+                    .iter()
+                    .any(|loss| loss.code == NxLossCode::CarrierReferenceNull.kind()),
+                "node type {kind}, reference at {null}: {:?}",
+                result.report().losses
+            );
+        }
+    }
+}
+
+#[test]
 fn a_swept_surface_whose_scale_is_not_finite_is_refused() {
     let mut stream = record(67, 53);
     put_ref(&mut stream, 2, 11);

@@ -1059,34 +1059,75 @@ impl Graph {
     /// Decode validated type-56 rolling-ball blend surfaces.
     pub(crate) fn blend_surfaces(&self) -> Vec<BlendSurface> {
         self.of_kind(NodeKind::BlendSurface)
-            .filter_map(|node| {
-                let mut at = node.common_header()?.1;
-                let subtype = *node.bytes.get(at)?;
-                matches!(subtype, b'R' | b'E').then_some(())?;
-                at += 1;
-                let refs = read_sequence_at::<3>(&node.bytes, &mut at)?;
-                let values = [
-                    View::f64_be_at(&node.bytes, at)?,
-                    View::f64_be_at(&node.bytes, at + 8)?,
-                    View::f64_be_at(&node.bytes, at + 16)?,
-                    View::f64_be_at(&node.bytes, at + 24)?,
-                ];
-                at = at.checked_add(32)?;
-                let _tail = read_sequence_at::<4>(&node.bytes, &mut at)?;
-                Some(BlendSurface {
-                    xmt: node.xmt(),
-                    subtype,
-                    state: BlendSurfaceState::from_metres(
-                        [refs[0], refs[1]],
-                        refs[2],
-                        [values[0], values[1]],
-                        [values[2], values[3]],
-                    )
-                    .ok()?,
-                    pos: node.pos(),
-                })
-            })
+            .filter_map(Self::blend_surface)
+            .filter_map(Result::ok)
             .collect()
+    }
+
+    fn blend_surface(node: &Node) -> Option<Result<BlendSurface, NullReference>> {
+        let mut at = node.common_header()?.1;
+        let subtype = *node.bytes.get(at)?;
+        matches!(subtype, b'R' | b'E').then_some(())?;
+        at += 1;
+        let refs = read_sequence_at::<3>(&node.bytes, &mut at)?;
+        let values = [
+            View::f64_be_at(&node.bytes, at)?,
+            View::f64_be_at(&node.bytes, at + 8)?,
+            View::f64_be_at(&node.bytes, at + 16)?,
+            View::f64_be_at(&node.bytes, at + 24)?,
+        ];
+        at = at.checked_add(32)?;
+        let _tail = read_sequence_at::<4>(&node.bytes, &mut at)?;
+        if [refs[0], refs[1]]
+            .into_iter()
+            .any(|reference| NonNullXmt::try_from(reference).is_err())
+        {
+            return Some(Err(NullReference {
+                record: "BLENDED_EDGE",
+                pos: node.pos(),
+            }));
+        }
+        Some(Ok(BlendSurface {
+            xmt: node.xmt(),
+            subtype,
+            state: BlendSurfaceState::from_metres(
+                [refs[0], refs[1]],
+                refs[2],
+                [values[0], values[1]],
+                [values[2], values[3]],
+            )
+            .ok()?,
+            pos: node.pos(),
+        }))
+    }
+}
+
+/// A record that states the null token for a reference that it needs.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NullReference {
+    /// Record type name.
+    pub(crate) record: &'static str,
+    /// Byte offset of the record in the inflated stream.
+    pub(crate) pos: usize,
+}
+
+impl Graph {
+    /// The offset, blend, surface-curve and trimmed-curve records that no
+    /// decoder returns, because a reference that they need is null.
+    pub(crate) fn null_references(&self) -> impl Iterator<Item = NullReference> + '_ {
+        let offsets = self
+            .of_kind(NodeKind::OffsetSurface)
+            .filter_map(|node| Self::offset_surface(node)?.err());
+        let blends = self
+            .of_kind(NodeKind::BlendSurface)
+            .filter_map(|node| Self::blend_surface(node)?.err());
+        let surface_curves = self
+            .of_kind(NodeKind::SpCurve)
+            .filter_map(|node| Self::surface_curve(node)?.err());
+        let trimmed = self
+            .of_kind(NodeKind::TrimmedCurve)
+            .filter_map(|node| Self::trimmed_curve(node)?.err());
+        offsets.chain(blends).chain(surface_curves).chain(trimmed)
     }
 }
 
@@ -1099,30 +1140,39 @@ impl Graph {
     /// Decode validated type-60 offset-surface records.
     pub fn offset_surfaces(&self) -> Vec<OffsetSurface> {
         self.of_kind(NodeKind::OffsetSurface)
-            .filter_map(|node| {
-                let (sense, mut at) = node.common_header()?;
-                let discriminator =
-                    OffsetSurfaceDiscriminator::try_from(char::from(*node.bytes.get(at)?)).ok()?;
-                at += 1;
-                let true_offset = match node.bytes.get(at)? {
-                    0 => false,
-                    1 => true,
-                    _ => return None,
-                };
-                at += 1;
-                let support = pointer::read_at(&node.bytes, &mut at)?;
-                let distance = View::f64_be_at(&node.bytes, at)?;
-                let distance = distance * MM_PER_METRE;
-                Some(OffsetSurface {
-                    xmt: node.xmt(),
-                    discriminator,
-                    true_offset,
-                    state: OffsetSurfaceState::new(support, distance).ok()?,
-                    sense,
-                    pos: node.pos(),
-                })
-            })
+            .filter_map(Self::offset_surface)
+            .filter_map(Result::ok)
             .collect()
+    }
+
+    fn offset_surface(node: &Node) -> Option<Result<OffsetSurface, NullReference>> {
+        let (sense, mut at) = node.common_header()?;
+        let discriminator =
+            OffsetSurfaceDiscriminator::try_from(char::from(*node.bytes.get(at)?)).ok()?;
+        at += 1;
+        let true_offset = match node.bytes.get(at)? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        at += 1;
+        let support = pointer::read_at(&node.bytes, &mut at)?;
+        let distance = View::f64_be_at(&node.bytes, at)?;
+        let distance = distance * MM_PER_METRE;
+        if NonNullXmt::try_from(support).is_err() {
+            return Some(Err(NullReference {
+                record: "OFFSET_SURF",
+                pos: node.pos(),
+            }));
+        }
+        Some(Ok(OffsetSurface {
+            xmt: node.xmt(),
+            discriminator,
+            true_offset,
+            state: OffsetSurfaceState::new(support, distance).ok()?,
+            sense,
+            pos: node.pos(),
+        }))
     }
 }
 
@@ -1234,17 +1284,29 @@ impl Graph {
     /// Decode validated type-137 surface-curve records.
     pub(crate) fn surface_curves(&self) -> Vec<SurfaceCurve> {
         self.of_kind(NodeKind::SpCurve)
-            .filter_map(|node| {
-                let mut at = node.common_header()?.1;
-                let refs = read_sequence_at::<3>(&node.bytes, &mut at)?;
-                let tolerance = View::f64_be_at(&node.bytes, at)?;
-                Some(SurfaceCurve {
-                    xmt: node.xmt(),
-                    state: SurfaceCurveState::new(refs[0], refs[1], refs[2], tolerance).ok()?,
-                    pos: node.pos(),
-                })
-            })
+            .filter_map(Self::surface_curve)
+            .filter_map(Result::ok)
             .collect()
+    }
+
+    fn surface_curve(node: &Node) -> Option<Result<SurfaceCurve, NullReference>> {
+        let mut at = node.common_header()?.1;
+        let refs = read_sequence_at::<3>(&node.bytes, &mut at)?;
+        let tolerance = View::f64_be_at(&node.bytes, at)?;
+        if [refs[0], refs[1]]
+            .into_iter()
+            .any(|reference| NonNullXmt::try_from(reference).is_err())
+        {
+            return Some(Err(NullReference {
+                record: "SP_CURVE",
+                pos: node.pos(),
+            }));
+        }
+        Some(Ok(SurfaceCurve {
+            xmt: node.xmt(),
+            state: SurfaceCurveState::new(refs[0], refs[1], refs[2], tolerance).ok()?,
+            pos: node.pos(),
+        }))
     }
 }
 
@@ -1260,21 +1322,29 @@ impl Graph {
     /// Decode validated type-133 trimmed-curve records.
     pub(crate) fn trimmed_curves(&self) -> Vec<TrimmedCurve> {
         self.of_kind(NodeKind::TrimmedCurve)
-            .filter_map(|node| {
-                let mut at = node.common_header()?.1;
-                let basis = pointer::read_at(&node.bytes, &mut at)?;
-                let point_0 = vec3_be_at(&node.bytes, at)?;
-                let point_1 = vec3_be_at(&node.bytes, at + 24)?;
-                let p0 = View::f64_be_at(&node.bytes, at + 48)?;
-                let p1 = View::f64_be_at(&node.bytes, at + 56)?;
-                Some(TrimmedCurve {
-                    xmt: node.xmt(),
-                    state: TrimmedCurveState::from_metres(basis, [point_0, point_1], [p0, p1])
-                        .ok()?,
-                    pos: node.pos(),
-                })
-            })
+            .filter_map(Self::trimmed_curve)
+            .filter_map(Result::ok)
             .collect()
+    }
+
+    fn trimmed_curve(node: &Node) -> Option<Result<TrimmedCurve, NullReference>> {
+        let mut at = node.common_header()?.1;
+        let basis = pointer::read_at(&node.bytes, &mut at)?;
+        let point_0 = vec3_be_at(&node.bytes, at)?;
+        let point_1 = vec3_be_at(&node.bytes, at + 24)?;
+        let p0 = View::f64_be_at(&node.bytes, at + 48)?;
+        let p1 = View::f64_be_at(&node.bytes, at + 56)?;
+        if NonNullXmt::try_from(basis).is_err() {
+            return Some(Err(NullReference {
+                record: "TRIMMED_CURVE",
+                pos: node.pos(),
+            }));
+        }
+        Some(Ok(TrimmedCurve {
+            xmt: node.xmt(),
+            state: TrimmedCurveState::from_metres(basis, [point_0, point_1], [p0, p1]).ok()?,
+            pos: node.pos(),
+        }))
     }
 }
 

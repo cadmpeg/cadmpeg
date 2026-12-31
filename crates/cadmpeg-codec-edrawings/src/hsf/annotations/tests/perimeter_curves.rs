@@ -6,9 +6,13 @@ use super::{push_f32s, side_line, side_polyline};
 use crate::dialect::Grammar;
 use crate::hsf::structure::Structure;
 use crate::hsf::tree::{ClaimedSide, SegmentTree};
+use crate::loss::EdrawingsLossCode;
+use crate::test_support::assembly_package;
 use crate::test_support::hsf::{translation, Stream};
+use crate::EdrawingsCodec;
 use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
@@ -67,8 +71,9 @@ fn collect_tree_and_structure<'a>(
     (ctx, tree, structure)
 }
 
-#[test]
-fn assembly_projects_a_perim_from_inactive_config_body_for_each_active_occurrence() {
+/// Two active instances of one body, which `first` and a translation place.
+/// The body of the inactive configuration states two `a_perim` slots.
+fn shared_body_assembly(first: [f32; 3]) -> Vec<u8> {
     let mut s = Stream::new();
     s.header(0).user_option("model_units=25.4");
     // Inactive config1 defines shared/body0 with two a_perim slots:
@@ -109,7 +114,7 @@ fn assembly_projects_a_perim_from_inactive_config_body_for_each_active_occurrenc
         .open("includes")
         .open("assempart1")
         .open("part")
-        .modelling_matrix(&translation([1.0, 0.0, 0.0]))
+        .modelling_matrix(&translation(first))
         .include("/include library/shared/body0")
         .close()
         .close()
@@ -142,8 +147,34 @@ fn assembly_projects_a_perim_from_inactive_config_body_for_each_active_occurrenc
         ],
     );
     s.separator().trailer_and_end();
+    s.into_bytes()
+}
 
-    let bytes = s.into_bytes();
+#[test]
+fn an_instance_with_a_non_finite_matrix_takes_no_a_perim_from_the_others() {
+    let bytes = shared_body_assembly([f32::NAN, 0.0, 0.0]);
+    let result = EdrawingsCodec
+        .decode(
+            &mut std::io::Cursor::new(assembly_package(&bytes)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+
+    // The finite instance takes the three curves of the two slots.
+    assert_eq!(result.ir().geometry.curves.len(), 3);
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == EdrawingsLossCode::StructurePlacementInvalid.kind()
+                && loss.message.contains("a_perim")
+        }),
+        "{:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn assembly_projects_a_perim_from_inactive_config_body_for_each_active_occurrence() {
+    let bytes = shared_body_assembly([1.0, 0.0, 0.0]);
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, tree, structure) = collect_tree_and_structure(&bytes, &arena, &policy);
