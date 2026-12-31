@@ -2116,7 +2116,7 @@ fn merge_standard_population_outputs(
                 .cloned()
                 .unwrap_or_else(|| rescope_standard_id(id, &scope))
         };
-        let mapped = crate::decode::map_ids(ctx, &mut output, &mut |id| Ok(renamed(id)));
+        let mapped = crate::families::map_ids(ctx, &mut output, &mut |id| Ok(renamed(id)));
         let Some(mapped) = readable(mapped)? else {
             refusal.extend([CatiaLossCode::TopologyFbbRowsWithheld.note(
                 "A standard population failed to merge and was withheld while other decoded populations were retained.",

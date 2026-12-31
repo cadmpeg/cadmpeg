@@ -58,43 +58,6 @@ pub(crate) fn decode(
     decode_over_routes(ctx, token, root, families::ROUTES, &mut refusal)
 }
 
-pub(crate) type MapId<'a> = dyn FnMut(&str) -> Result<String, CodecError> + 'a;
-
-pub(crate) struct EntityIds<'a, 'b, 'c> {
-    pub(crate) ctx: &'a DecodeContext<'b>,
-    pub(crate) map: &'a mut MapId<'c>,
-}
-
-impl cadmpeg_ir::arenas::home::EntityRewrite for EntityIds<'_, '_, '_> {
-    type Error = CodecError;
-
-    fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
-        &mut self,
-        entity: T,
-    ) -> Result<T, Self::Error> {
-        cadmpeg_ir::schema::rewrite::identities(self.ctx, entity, &mut self.map)
-    }
-}
-
-/// Passes each id of the records and annotations of `output` through `map`.
-pub(crate) fn map_ids(
-    ctx: &DecodeContext<'_>,
-    output: &mut families::FamilyOutput,
-    map: &mut MapId<'_>,
-) -> Result<Result<(), cadmpeg_ir::annotations::AnnotationIdentityCollision>, CodecError> {
-    let geometry = std::mem::take(&mut output.ir.geometry);
-    let model = std::mem::take(&mut output.ir.model);
-    let mut entities = EntityIds { ctx, map };
-    output
-        .ir
-        .geometry
-        .extend_rewritten(geometry, &mut entities)?;
-    output.ir.model.extend_rewritten(model, &mut entities)?;
-    let unknowns = std::mem::take(&mut output.unknowns);
-    output.unknowns = cadmpeg_ir::schema::rewrite::identities(ctx, unknowns, &mut *map)?;
-    output.annotations.map_ids(map)
-}
-
 fn merge_standard_with_wire(
     ctx: &DecodeContext<'_>,
     mut standard: families::FamilyOutput,
@@ -103,7 +66,7 @@ fn merge_standard_with_wire(
     let vertices = standard.ir.geometry.vertices.len();
     let points = standard.ir.geometry.points.len();
     let mut occupied = BTreeSet::new();
-    map_ids(ctx, &mut standard, &mut |id| {
+    families::map_ids(ctx, &mut standard, &mut |id| {
         occupied.insert(id.to_owned());
         Ok(id.to_owned())
     })?
@@ -130,7 +93,7 @@ fn merge_standard_with_wire(
     let mut annotations = cadmpeg_ir::annotations::AnnotationBuilder::resume(fallback.annotations);
     annotations.retain_exactness(|id| !shared_curves.contains(id));
     fallback.annotations = annotations.build();
-    map_ids(ctx, &mut fallback, &mut |id| {
+    families::map_ids(ctx, &mut fallback, &mut |id| {
         if let Some(target) = ids.get(id) {
             return Ok(target.clone());
         }

@@ -121,7 +121,7 @@ fn standard_population_scope_preserves_a_body_name_that_spells_its_identity() {
         ..Body::new(BodyId::mint(source_id).unwrap(), BodyKind::Solid)
     };
     let scoped = crate::test_support::with_service_context(|ctx| {
-        crate::decode::EntityIds {
+        crate::families::EntityIds {
             ctx,
             map: &mut |id| Ok(super::super::rescope_standard_id(id, "population-1")),
         }

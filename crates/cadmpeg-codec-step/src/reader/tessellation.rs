@@ -335,16 +335,22 @@ pub(super) fn decode(
             let zero_based = |index: u32| {
                 index
                     .checked_sub(1)
-                    .map_or(usize::MAX, cadmpeg_core::decode::index_from_u32)
+                    .map(cadmpeg_core::decode::index_from_u32)
             };
             let used = UsedVertices::in_table_order(
                 vertices.len(),
-                triangles.iter().flatten().map(|&index| zero_based(index)),
+                triangles
+                    .iter()
+                    .flatten()
+                    .filter_map(|&index| zero_based(index)),
             );
             let Some((used, local_triangles)) = used.and_then(|mut used| {
                 let local = triangles
                     .iter()
-                    .map(|triangle| used.triangle(triangle.map(zero_based)))
+                    .map(|triangle| {
+                        let [a, b, c] = triangle.map(zero_based);
+                        used.triangle([a?, b?, c?])
+                    })
                     .collect::<Option<Vec<_>>>()?;
                 Some((used, local))
             }) else {

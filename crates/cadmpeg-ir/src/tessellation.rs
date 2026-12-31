@@ -337,14 +337,14 @@ impl UsedVertices {
         table_rows: usize,
         corners: impl IntoIterator<Item = usize>,
     ) -> Option<Self> {
-        let mut named = vec![false; table_rows];
-        for corner in corners {
-            *named.get_mut(corner)? = true;
-        }
         let mut used = Self::new(table_rows);
-        for (row, named) in named.into_iter().enumerate() {
-            if named {
-                used.number(row)?;
+        for corner in corners {
+            *used.numbers.get_mut(corner)? = Some(0);
+        }
+        for (row, number) in used.numbers.iter_mut().enumerate() {
+            if number.is_some() {
+                *number = Some(u32::try_from(used.rows.len()).ok()?);
+                used.rows.push(row);
             }
         }
         Some(used)

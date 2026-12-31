@@ -182,6 +182,43 @@ pub(in crate::families) fn attach_unbound_point_owner(
     Ok(())
 }
 
+pub(crate) type MapId<'a> = dyn FnMut(&str) -> Result<String, CodecError> + 'a;
+
+pub(crate) struct EntityIds<'a, 'b, 'c> {
+    pub(crate) ctx: &'a DecodeContext<'b>,
+    pub(crate) map: &'a mut MapId<'c>,
+}
+
+impl cadmpeg_ir::arenas::home::EntityRewrite for EntityIds<'_, '_, '_> {
+    type Error = CodecError;
+
+    fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
+        &mut self,
+        entity: T,
+    ) -> Result<T, Self::Error> {
+        cadmpeg_ir::schema::rewrite::identities(self.ctx, entity, &mut self.map)
+    }
+}
+
+/// Passes each id of the records and annotations of `output` through `map`.
+pub(crate) fn map_ids(
+    ctx: &DecodeContext<'_>,
+    output: &mut FamilyOutput,
+    map: &mut MapId<'_>,
+) -> Result<Result<(), cadmpeg_ir::annotations::AnnotationIdentityCollision>, CodecError> {
+    let geometry = std::mem::take(&mut output.ir.geometry);
+    let model = std::mem::take(&mut output.ir.model);
+    let mut entities = EntityIds { ctx, map };
+    output
+        .ir
+        .geometry
+        .extend_rewritten(geometry, &mut entities)?;
+    output.ir.model.extend_rewritten(model, &mut entities)?;
+    let unknowns = std::mem::take(&mut output.unknowns);
+    output.unknowns = cadmpeg_ir::schema::rewrite::identities(ctx, unknowns, &mut *map)?;
+    output.annotations.map_ids(map)
+}
+
 #[cfg(test)]
 mod tests {
     use super::pass_or_limit;
