@@ -647,3 +647,26 @@ fn an_edge_with_an_identity_of_its_own_keeps_the_two_faces_that_bound_it() {
     assert_eq!(reader.edge_faces_in(10..20), None);
     assert_eq!(reader.edge_faces_in(20..30), None);
 }
+
+/// A walk that lost its place reads any bytes as a declaration. Its stop names the position only.
+#[test]
+fn a_declaration_without_a_class_name_stops_the_walk_without_its_bytes() {
+    let ctx = service_decode_context();
+    let read = |schema: u16, length: u16, name: &[u8]| {
+        let mut bytes = u16::MAX.to_le_bytes().to_vec();
+        bytes.extend(schema.to_le_bytes());
+        bytes.extend(length.to_le_bytes());
+        bytes.extend_from_slice(name);
+        bytes.extend([0; 16]);
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        reader.declared_class(0).map(|class| (class, reader.p))
+    };
+    assert_eq!(read(1, 6, b"moPart"), Ok(("moPart".into(), 12)));
+    let nameless = || Err(Stop::Bad("no class name at 0".into()));
+    assert_eq!(read(1, 6, b"mo\0art"), nameless());
+    assert_eq!(read(1, 6, b"3dPart"), nameless());
+    assert_eq!(read(1, 0, b""), nameless());
+    assert_eq!(read(1, 64, &[b'a'; 64]), nameless());
+    assert_eq!(read(u16::MAX, 6, b"moPart"), nameless());
+    assert_eq!(read(1, 60, b"moPart"), Err(Stop::End(0)));
+}
