@@ -600,6 +600,9 @@ mod tests {
             Confidence::No
         );
         assert!(!starts_with_step_magic(b"/* incomplete ISO-10303-21;"));
+        assert!(starts_with_step_magic(
+            b"/\n* split comment *\n/ISO-10303-21;"
+        ));
     }
     #[test]
     fn inspection_counts_data_populations_by_source_extent() {

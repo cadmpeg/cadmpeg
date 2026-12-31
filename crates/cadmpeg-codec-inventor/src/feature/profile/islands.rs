@@ -17,12 +17,13 @@ use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::nesting::Nesting;
+use cadmpeg_ir::design::regions::{ArrangedEntity, EntityRole};
 use cadmpeg_ir::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::segment::loop_winding;
 use cadmpeg_ir::numeric::planar::{
-    circle_intersections, circle_touch, line_circle_intersections, line_circle_touch,
-    line_crossing, same_circle,
+    circle_intersections, circle_touch, line_circle_contacts, line_circle_touch, line_crossing,
+    same_circle, LineCircleContacts,
 };
 use cadmpeg_ir::scalar::FinitePoint2;
 
@@ -335,10 +336,11 @@ impl ProfileIndex<'_> {
                 || split_encloses(outer_ring, curve.middle())
         };
         let outside = self.by_id.values().any(|entity| {
+            let mut arranged = ArrangedEntity::from(*entity);
+            arranged.point = entity.is_point();
+            arranged.non_curve = self.non_curves.contains(entity.id.as_str());
             entity.sketch == context.sketch.id
-                && !entity.is_construction()
-                && !entity.is_point()
-                && !self.non_curves.contains(entity.id.as_str())
+                && arranged.role() == EntityRole::Curve
                 && !context.used.contains(&entity.id)
                 && affects(SplitCurve::of_entity(entity, false))
         }) || context
@@ -514,11 +516,14 @@ fn curve_crossings(left: LoopCurve, right: LoopCurve) -> Vec<Point2> {
             else {
                 return Vec::new();
             };
-            line_circle_intersections(start, end, center, radius.get())
-                .into_iter()
-                .flatten()
-                .map(|(_, p)| p.get())
-                .collect()
+            match line_circle_contacts(start, end, center, radius.get(), EPS_PROFILE_WIRE_POINT_MM)
+            {
+                LineCircleContacts::None => Vec::new(),
+                LineCircleContacts::Touch(_, point) => vec![point.get()],
+                LineCircleContacts::Crossings(hits) => {
+                    hits.into_iter().map(|(_, p)| p.get()).collect()
+                }
+            }
         }
         _ => {
             let (
@@ -546,6 +551,9 @@ fn curve_crossings(left: LoopCurve, right: LoopCurve) -> Vec<Point2> {
             };
             if distance(a, b) <= EPS_PROFILE_WIRE_POINT_MM {
                 return Vec::new();
+            }
+            if let Some(point) = circle_touch(a, ra.get(), b, rb.get(), EPS_PROFILE_WIRE_POINT_MM) {
+                return vec![point.get()];
             }
             circle_intersections(a, ra.get(), b, rb.get())
                 .into_iter()

@@ -277,11 +277,13 @@ fn inspects_and_decodes_legacy_dwf_stream() {
             .map(String::as_str),
         Some("true")
     );
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| DwfLossCode::W2dGeometryDecodePending.matches(loss)));
+    assert!(
+        decoded.report().losses.is_empty(),
+        "expected legacy ASCII W2D stream to decode cleanly, got {:?}",
+        decoded.report().losses
+    );
+    assert!(!decoded.ir().geometry.bodies.is_empty());
+    assert!(!decoded.ir().design.sketches.is_empty());
 }
 
 #[test]
@@ -406,18 +408,28 @@ fn inspects_and_decodes_prefixed_dwf_v6_archive() {
     );
 
     let losses = &decoded.report().losses;
-    assert!(losses
-        .iter()
-        .any(|loss| DwfLossCode::W2dGeometryDecodePending.matches(loss)));
+    assert!(
+        !losses
+            .iter()
+            .any(|loss| DwfLossCode::W2dGeometryDecodePending.matches(loss)),
+        "expected W2D header/viewport/end stream to decode cleanly"
+    );
     assert!(losses
         .iter()
         .any(|loss| DwfLossCode::W3dGeometryDecodePending.matches(loss)));
-    assert!(losses
-        .iter()
-        .any(|loss| DwfLossCode::ObjectDataDecodePending.matches(loss)));
-    assert!(losses
-        .iter()
-        .any(|loss| DwfLossCode::ThumbnailDecodePending.matches(loss)));
+    assert!(
+        !losses
+            .iter()
+            .any(|loss| DwfLossCode::ObjectDataDecodePending.matches(loss)),
+        "expected empty ObjectDefinition XML to decode cleanly"
+    );
+    assert!(
+        !losses
+            .iter()
+            .any(|loss| DwfLossCode::ThumbnailDecodePending.matches(loss)),
+        "expected valid PNG magic thumbnail to embed cleanly"
+    );
+    assert_eq!(decoded.ir().model.assets.len(), 1);
 }
 
 #[test]
@@ -510,9 +522,12 @@ fn inspects_and_decodes_dwfx_opc_archive() {
     assert!(losses
         .iter()
         .any(|loss| DwfLossCode::W3dGeometryDecodePending.matches(loss)));
-    assert!(losses
-        .iter()
-        .any(|loss| DwfLossCode::XpsGeometryDecodePending.matches(loss)));
+    assert!(
+        !losses
+            .iter()
+            .any(|loss| DwfLossCode::XpsGeometryDecodePending.matches(loss)),
+        "expected empty XPS FixedPage to decode cleanly"
+    );
 }
 
 #[test]

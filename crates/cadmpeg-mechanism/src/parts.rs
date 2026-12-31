@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ops::shared::{JointKind, JointMotion};
+use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind, JointMotion};
 use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::physics::PhysicsTarget;
@@ -293,6 +293,13 @@ struct Relations {
     mates: Vec<FeatureId>,
 }
 
+/// Whether `joint` holds the origins of two frames at a distance, as a joint of
+/// USD does. Another distance is a mate.
+pub(crate) fn ranges(joint: &Joint) -> bool {
+    let mut frames = joint.connectors.iter().map(JointConnector::component_frame);
+    matches!(joint.kind, JointKind::Distance { .. }) && frames.all(|frame| frame.is_some())
+}
+
 impl Relations {
     fn of(ir: &CadIr, components: &BTreeMap<Chain, Component>) -> Self {
         let mut chains: BTreeMap<&OccurrenceId, Vec<&Chain>> = BTreeMap::new();
@@ -373,15 +380,12 @@ impl Relations {
                             ..
                         }
                     );
-                    let moves = matches!(
-                        &joint.kind,
-                        JointKind::Motion { .. } | JointKind::Distance { .. }
-                    );
+                    let moves = matches!(&joint.kind, JointKind::Motion { .. });
                     match (attached, framed) {
                         ([Some(first), Some(second)], [false, _] | [_, false]) if rigid => {
                             relations.group([first, second]);
                         }
-                        (_, [true, true]) if moves => {}
+                        (_, [true, true]) if moves || ranges(joint) => {}
                         _ => relations.mates.push(feature.id.clone()),
                     }
                 }

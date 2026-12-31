@@ -28,18 +28,162 @@ use super::{B5Support, CurvePlan, SurfacePlan, TransferPlan, POINT_TOLERANCE};
 use crate::assemble::cgm_source;
 use crate::math::distance;
 
+fn point_on_analytic(p: Point3, analytic: &CurveGeometry) -> bool {
+    match analytic {
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) => {
+            let offset = p.vector_from(line.origin().get());
+            let along = offset.dot(*line.direction().as_raw());
+            let perp = cadmpeg_ir::math::array::sub(
+                offset.into(),
+                line.direction().as_raw().scale(along).into(),
+            );
+            cadmpeg_ir::math::array::norm(perp) <= POINT_TOLERANCE
+        }
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) => {
+            let offset = p.vector_from(circle.center().get());
+            let axial = offset.dot(*circle.frame().axis().as_raw());
+            let radial = cadmpeg_ir::math::array::norm(cadmpeg_ir::math::array::sub(
+                offset.into(),
+                circle.frame().axis().as_raw().scale(axial).into(),
+            ));
+            axial.abs() <= POINT_TOLERANCE
+                && (radial - circle.radius().get()).abs() <= POINT_TOLERANCE
+        }
+        _ => false,
+    }
+}
+
+fn nurbs_lies_on_analytic(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    analytic: &CurveGeometry,
+) -> Result<bool, cadmpeg_core::CodecError> {
+    // resource-cap: MAX_SPAN_SAMPLES = 4
+    const MAX_SPAN_SAMPLES: usize = 256;
+    if matches!(
+        analytic,
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
+    ) && nurbs.weighted_poles().all(|(_, weight)| weight > 0.0)
+    {
+        return Ok(nurbs
+            .weighted_poles()
+            .all(|(point, _)| point_on_analytic(point, analytic)));
+    }
+    let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs) else {
+        return Ok(false);
+    };
+    let [dom_lo, dom_hi] = domain.endpoints();
+    if !dom_lo.is_finite() || !dom_hi.is_finite() || dom_hi <= dom_lo {
+        return Ok(false);
+    }
+    let steps_per_span = nurbs.degree().max(3).checked_add(1).unwrap_or(4);
+    let mut checked = 0_usize;
+    let knots = nurbs.knots().as_slice();
+    for pair in knots.windows(2) {
+        let (lo, hi) = (pair[0].max(dom_lo), pair[1].min(dom_hi));
+        if !hi.is_finite() || !lo.is_finite() || hi <= lo {
+            continue;
+        }
+        let span = hi - lo;
+        for step in 0..=steps_per_span {
+            if checked >= MAX_SPAN_SAMPLES {
+                return Ok(false);
+            }
+            let t = lo + span * (f64::from(step) / f64::from(steps_per_span));
+            let Some(point) = finite_or_refusal(decode::nurbs_curve_point_at(ctx, nurbs, t))?
+            else {
+                return Ok(false);
+            };
+            if !point_on_analytic(point.get(), analytic) {
+                return Ok(false);
+            }
+            checked = checked.checked_add(1).unwrap_or(MAX_SPAN_SAMPLES);
+        }
+    }
+    Ok(checked > 0)
+}
+
+fn arcs_match_endpoints(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    nurbs_range: Option<[f64; 2]>,
+    analytic: &CurveGeometry,
+    analytic_range: Option<[f64; 2]>,
+) -> Result<bool, cadmpeg_core::CodecError> {
+    let Some(nurbs_domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+    else {
+        return Ok(false);
+    };
+    let [n0, n1] = nurbs_range.unwrap_or_else(|| nurbs_domain.endpoints());
+    let (Some(np0), Some(np1)) = (
+        finite_or_refusal(decode::nurbs_curve_point_at(ctx, nurbs, n0))?,
+        finite_or_refusal(decode::nurbs_curve_point_at(ctx, nurbs, n1))?,
+    ) else {
+        return Ok(false);
+    };
+    let Some([a0, a1]) = analytic_range else {
+        return Ok(false);
+    };
+    let (Some(ap0), Some(ap1)) = (
+        finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(ctx, analytic, a0))?,
+        finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(ctx, analytic, a1))?,
+    ) else {
+        return Ok(false);
+    };
+    let (np0, np1, ap0, ap1) = (np0.get(), np1.get(), ap0.get(), ap1.get());
+    let fwd = np0.distance(ap0) <= POINT_TOLERANCE && np1.distance(ap1) <= POINT_TOLERANCE;
+    let rev = np0.distance(ap1) <= POINT_TOLERANCE && np1.distance(ap0) <= POINT_TOLERANCE;
+    if !(fwd || rev) {
+        return Ok(false);
+    }
+    if let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) = analytic {
+        let span = (a1 - a0).abs();
+        let radius = circle.radius().get();
+        let ang_tol = if radius > 0.0 {
+            POINT_TOLERANCE / radius
+        } else {
+            0.0
+        };
+        if span < std::f64::consts::TAU - ang_tol {
+            let start = a0.min(a1);
+            let ref_x = circle.frame().reference().as_raw();
+            let ref_y = circle.frame().binormal();
+            let center = circle.center().get();
+            for fraction in [0.25_f64, 0.5, 0.75] {
+                let Some(sample) = finite_or_refusal(decode::nurbs_curve_point_at(
+                    ctx,
+                    nurbs,
+                    n0 + (n1 - n0) * fraction,
+                ))?
+                else {
+                    return Ok(false);
+                };
+                let delta = cadmpeg_ir::math::array::sub(sample.get().into(), center.into());
+                let angle = cadmpeg_ir::math::array::dot(delta, (*ref_y.as_raw()).into())
+                    .atan2(cadmpeg_ir::math::array::dot(delta, (*ref_x).into()));
+                let offset = (angle - start).rem_euclid(std::f64::consts::TAU);
+                if offset > span + ang_tol && offset < std::f64::consts::TAU - ang_tol {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    Ok(true)
+}
+
 pub(super) fn merge_curve_plan(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     plans: &mut HashMap<u32, CurvePlan>,
     conflicts: &mut HashSet<u32>,
     edge: u32,
     candidate: CurvePlan,
-) {
+) -> Result<(), cadmpeg_core::CodecError> {
     if conflicts.contains(&edge) {
-        return;
+        return Ok(());
     }
     let Some(existing) = plans.get_mut(&edge) else {
         plans.insert(edge, candidate);
-        return;
+        return Ok(());
     };
     let range_conflict = existing
         .parameter_range
@@ -49,10 +193,55 @@ pub(super) fn merge_curve_plan(
         .cache_fit_tolerance
         .zip(candidate.cache_fit_tolerance)
         .is_some_and(|(left, right)| left != right);
-    if existing.geometry != candidate.geometry || range_conflict || cache_tolerance_conflict {
+    if cache_tolerance_conflict {
         conflicts.insert(edge);
         plans.remove(&edge);
-        return;
+        return Ok(());
+    }
+    if existing.geometry != candidate.geometry || range_conflict {
+        let is_exact = |geom: &CurveGeometry| {
+            matches!(
+                geom,
+                CurveGeometry::Solved(
+                    SolvedCurveGeometry::Line(_) | SolvedCurveGeometry::Circle(_)
+                )
+            )
+        };
+        match (&existing.geometry, &candidate.geometry) {
+            (CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)), analytic)
+                if is_exact(analytic)
+                    && nurbs_lies_on_analytic(ctx, nurbs, analytic)?
+                    && (!range_conflict
+                        || arcs_match_endpoints(
+                            ctx,
+                            nurbs,
+                            existing.parameter_range,
+                            analytic,
+                            candidate.parameter_range,
+                        )?) =>
+            {
+                *existing = candidate;
+                return Ok(());
+            }
+            (analytic, CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)))
+                if is_exact(analytic)
+                    && nurbs_lies_on_analytic(ctx, nurbs, analytic)?
+                    && (!range_conflict
+                        || arcs_match_endpoints(
+                            ctx,
+                            nurbs,
+                            candidate.parameter_range,
+                            analytic,
+                            existing.parameter_range,
+                        )?) =>
+            {
+                return Ok(());
+            }
+            _ => {}
+        }
+        conflicts.insert(edge);
+        plans.remove(&edge);
+        return Ok(());
     }
     if existing.parameter_range.is_none() {
         existing.parameter_range = candidate.parameter_range;
@@ -60,6 +249,7 @@ pub(super) fn merge_curve_plan(
     if existing.cache_fit_tolerance.is_none() {
         existing.cache_fit_tolerance = candidate.cache_fit_tolerance;
     }
+    Ok(())
 }
 
 fn curve_plan_parameter_range(plan: &CurvePlan) -> Option<[f64; 2]> {
@@ -563,5 +753,221 @@ mod endpoint_admission_tests {
             );
             assert_eq!(ctx.resource_refusal(), Some(limit));
         });
+    }
+
+    #[test]
+    fn merge_curve_plan_keeps_exact_circle_over_matching_nurbs() {
+        use super::{merge_curve_plan, CurvePlan};
+        use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+        use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+        use cadmpeg_ir::math::Vector3;
+        use std::collections::{HashMap, HashSet};
+
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        let circle = crate::test_support::test_geometry::circle_curve(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        );
+        let nurbs = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            NurbsCurve::from_lanes(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![
+                    Point3::new(1.0, 0.0, 0.0),
+                    Point3::new(1.0, 1.0, 0.0),
+                    Point3::new(0.0, 1.0, 0.0),
+                ],
+                Some(vec![1.0, half, 1.0]),
+                false,
+            )
+            .expect("quarter circle nurbs"),
+        ));
+        let mut plans = HashMap::new();
+        let mut conflicts = HashSet::new();
+        crate::test_support::with_service_context(|ctx| {
+            merge_curve_plan(
+                ctx,
+                &mut plans,
+                &mut conflicts,
+                7,
+                CurvePlan {
+                    geometry: nurbs,
+                    parameter_range: Some([0.0, 1.0]),
+                    cache_fit_tolerance: None,
+                },
+            )
+            .expect("merge nurbs");
+            merge_curve_plan(
+                ctx,
+                &mut plans,
+                &mut conflicts,
+                7,
+                CurvePlan {
+                    geometry: circle.clone(),
+                    parameter_range: Some([0.0, std::f64::consts::FRAC_PI_2]),
+                    cache_fit_tolerance: None,
+                },
+            )
+            .expect("merge circle");
+        });
+        assert!(
+            !conflicts.contains(&7),
+            "matching circle and NURBS rim must not conflict"
+        );
+        assert_eq!(plans.get(&7).map(|p| &p.geometry), Some(&circle));
+
+        // Conflicting cache fit tolerances must conflict instead of replacing.
+        let mut tol_plans = HashMap::new();
+        let mut tol_conflicts = HashSet::new();
+        let nurbs2 = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            NurbsCurve::from_lanes(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![
+                    Point3::new(1.0, 0.0, 0.0),
+                    Point3::new(1.0, 1.0, 0.0),
+                    Point3::new(0.0, 1.0, 0.0),
+                ],
+                Some(vec![1.0, half, 1.0]),
+                false,
+            )
+            .expect("quarter circle nurbs"),
+        ));
+        crate::test_support::with_service_context(|ctx| {
+            let tol =
+                |v: f64| cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(v).expect("tol");
+            merge_curve_plan(
+                ctx,
+                &mut tol_plans,
+                &mut tol_conflicts,
+                8,
+                CurvePlan {
+                    geometry: nurbs2,
+                    parameter_range: Some([0.0, 1.0]),
+                    cache_fit_tolerance: Some(tol(1.0e-5)),
+                },
+            )
+            .expect("merge nurbs");
+            merge_curve_plan(
+                ctx,
+                &mut tol_plans,
+                &mut tol_conflicts,
+                8,
+                CurvePlan {
+                    geometry: circle,
+                    parameter_range: Some([0.0, std::f64::consts::FRAC_PI_2]),
+                    cache_fit_tolerance: Some(tol(2.0e-5)),
+                },
+            )
+            .expect("merge circle");
+        });
+        assert!(tol_conflicts.contains(&8));
+        assert!(!tol_plans.contains_key(&8));
+
+        // Different arc span on the same circle must conflict.
+        let mut arc_plans = HashMap::new();
+        let mut arc_conflicts = HashSet::new();
+        let nurbs3 = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            NurbsCurve::from_lanes(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![
+                    Point3::new(1.0, 0.0, 0.0),
+                    Point3::new(1.0, 1.0, 0.0),
+                    Point3::new(0.0, 1.0, 0.0),
+                ],
+                Some(vec![1.0, half, 1.0]),
+                false,
+            )
+            .expect("quarter circle nurbs"),
+        ));
+        let circle_arc = crate::test_support::test_geometry::circle_curve(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        );
+        crate::test_support::with_service_context(|ctx| {
+            merge_curve_plan(
+                ctx,
+                &mut arc_plans,
+                &mut arc_conflicts,
+                9,
+                CurvePlan {
+                    geometry: nurbs3,
+                    parameter_range: Some([0.0, 1.0]),
+                    cache_fit_tolerance: None,
+                },
+            )
+            .expect("merge nurbs");
+            merge_curve_plan(
+                ctx,
+                &mut arc_plans,
+                &mut arc_conflicts,
+                9,
+                CurvePlan {
+                    geometry: circle_arc,
+                    parameter_range: Some([0.0, std::f64::consts::PI]),
+                    cache_fit_tolerance: None,
+                },
+            )
+            .expect("merge half circle");
+        });
+        assert!(arc_conflicts.contains(&9));
+        assert!(!arc_plans.contains_key(&9));
+
+        // Same endpoints on opposite arcs (quarter circle NURBS vs three-quarter circle) must conflict.
+        let mut opp_plans = HashMap::new();
+        let mut opp_conflicts = HashSet::new();
+        let nurbs4 = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            NurbsCurve::from_lanes(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![
+                    Point3::new(1.0, 0.0, 0.0),
+                    Point3::new(1.0, 1.0, 0.0),
+                    Point3::new(0.0, 1.0, 0.0),
+                ],
+                Some(vec![1.0, half, 1.0]),
+                false,
+            )
+            .expect("quarter circle nurbs"),
+        ));
+        let three_quarter = crate::test_support::test_geometry::circle_curve(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        );
+        crate::test_support::with_service_context(|ctx| {
+            merge_curve_plan(
+                ctx,
+                &mut opp_plans,
+                &mut opp_conflicts,
+                10,
+                CurvePlan {
+                    geometry: nurbs4,
+                    parameter_range: Some([0.0, 1.0]),
+                    cache_fit_tolerance: None,
+                },
+            )
+            .expect("merge nurbs");
+            merge_curve_plan(
+                ctx,
+                &mut opp_plans,
+                &mut opp_conflicts,
+                10,
+                CurvePlan {
+                    geometry: three_quarter,
+                    parameter_range: Some([std::f64::consts::FRAC_PI_2, std::f64::consts::TAU]),
+                    cache_fit_tolerance: None,
+                },
+            )
+            .expect("merge three-quarter circle");
+        });
+        assert!(opp_conflicts.contains(&10));
+        assert!(!opp_plans.contains_key(&10));
     }
 }

@@ -175,6 +175,7 @@ pub(crate) enum SolidEdgeLossCode {
     AssemblyOccurrenceOrderAssumed,
     AssemblyCollectionFormAssumed,
     AssemblyReferenceUnread,
+    AssemblyComponentsExternal,
     AssemblyInstanceBodyAssumed,
     AssemblyEmbeddedBodyUnlinked,
     AssemblyVisibilityUnread,
@@ -251,6 +252,7 @@ pub(crate) enum SolidEdgeLossCode {
     SurfaceUnresolved,
     CurveUnresolved,
     TopologyFaceBoundaryUnstated,
+    TopologyFinLinkUnpairedAssumed,
     ChainTruncated,
     VertexUnresolved,
     CurveConstructionDropped,
@@ -809,6 +811,10 @@ impl SolidEdgeLossCode {
             Self::AssemblyReferenceUnread => {
                 ("assembly.reference-unread", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::AssemblyComponentsExternal => (
+                "assembly.components-external",
+                LossTaxonomy::AssemblyComponentsExternal,
+            ),
             Self::AssemblyInstanceBodyAssumed => (
                 "assembly.instance-body-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -1132,6 +1138,10 @@ impl SolidEdgeLossCode {
             Self::TopologyFaceBoundaryUnstated => (
                 "topology.face-boundary-unstated",
                 LossTaxonomy::TopologyNotTransferred,
+            ),
+            Self::TopologyFinLinkUnpairedAssumed => (
+                "topology.fin-link-unpaired-assumed",
+                LossTaxonomy::TopologyGaugeSubstituted,
             ),
             Self::ChainTruncated => (
                 "topology.chain-truncated",

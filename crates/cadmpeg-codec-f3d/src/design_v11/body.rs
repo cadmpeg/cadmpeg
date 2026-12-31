@@ -129,14 +129,19 @@ impl<'a> Source<'a> {
     }
 
     /// The component that the feature works in: the one that it states, or the
-    /// definition of its scope. A feature of an archive member states none, and
+    /// definition of its scope. A feature of an archive member that states none
     /// has its model owner, where that reads.
     pub(super) fn home(&self) -> Option<&'a ProductDefinitionId> {
-        if self.is_of_member() {
+        if self.lacks_member_component() {
             self.read.member_owners.get(self.feature)
         } else {
             Some(self.component.unwrap_or(self.read.definition()))
         }
+    }
+
+    /// Whether the feature belongs to an archive member and states no component.
+    pub(super) fn lacks_member_component(&self) -> bool {
+        self.component.is_none() && self.is_of_member()
     }
 
     pub(super) fn is_of_member(&self) -> bool {
@@ -927,15 +932,10 @@ fn project_feature<'s>(
     let marked = !unstated.is_empty();
     if marked || !unread.is_empty() {
         incomplete = true;
-        losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-            "feature {}: the design operation does not state {}.",
-            feature.id,
-            unread
-                .into_iter()
-                .chain(unstated.iter().map(AsRef::as_ref))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )));
+        losses.push(super::omitted_operands_loss(
+            &feature.id,
+            unread.into_iter().chain(unstated.iter().map(AsRef::as_ref)),
+        ));
     }
     let update = if let Some(mut operation) = operation {
         if scope.enters_empty_state() {

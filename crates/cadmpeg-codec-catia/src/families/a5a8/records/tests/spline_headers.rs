@@ -152,7 +152,7 @@ fn mode_05_unusable_weights_records_refusal() {
     .expect("bounded surface parser");
     assert!(decoded.is_none());
     assert!(
-        refusal.note_count() > 0,
-        "failed mode 0x05 weight program must record a refusal note"
+        refusal.holds(super::super::A5_NURBS_SURFACE_PART, 0),
+        "failed mode 0x05 weight program must record a give-up"
     );
 }

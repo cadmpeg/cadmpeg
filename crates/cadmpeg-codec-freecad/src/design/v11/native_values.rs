@@ -213,14 +213,13 @@ fn vector_list_option(
 ) -> Option<NativeOption> {
     if property.type_name != "App::PropertyVectorList"
         || property.sole_value("VectorList").is_none()
+        || property.side_entries().is_empty()
     {
         return None;
     }
-    let [entry] = property.side_entries() else {
-        return None;
-    };
-    let view = entries.get(entry).copied()?;
-    let vectors = crate::real_list::read::<3>(view).ok()?;
+    let vectors =
+        crate::real_list::read_property_list::<3>(property, |entry| entries.get(entry).copied())
+            .ok()?;
     let items = vectors
         .into_iter()
         .map(|vector| {

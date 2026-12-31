@@ -682,9 +682,8 @@ where
         let mut at = 0;
         let base_ref = allocation_reference(bytes, &mut at)?;
         let map = CopyTail::read_rigid_3d(bytes.get(at..)?, |bytes, at| {
-            let value = View::u32_le_at(bytes, *at)?;
-            *at = (*at).checked_add(size_of::<u32>())?;
-            Some(value)
+            let raw = cadmpeg_core::bytes::take_at(bytes, at, size_of::<u32>())?;
+            Some(cadmpeg_core::bytes::assemble_u32_le(raw.try_into().ok()?))
         })?;
         let base_idx = (self.resolve)(support, base_ref)?;
         if base_idx == support {

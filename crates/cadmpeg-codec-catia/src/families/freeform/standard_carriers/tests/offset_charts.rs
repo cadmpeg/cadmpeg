@@ -156,7 +156,16 @@ fn a_cylinder_repeats_the_origin_of_its_range() {
         ),
         [0.0, 3.0, 2.0],
     );
-    let stream = cylinder_with_tail(range, 0x03, origin + 0.5);
+    // Any finite range origin whose full-turn domain [ro, ro + 2*PI*R] contains [u0, u1]
+    // is accepted; an origin whose domain misses [u0, u1] is refused.
+    assert_close(
+        point_on_last_record(
+            &cylinder_with_tail(range, 0x03, origin + 0.5),
+            [3.0 * FRAC_PI_2, 2.0],
+        ),
+        [0.0, 3.0, 2.0],
+    );
+    let stream = cylinder_with_tail(range, 0x03, origin - 20.0);
     let records = crate::wire::records::consolidated_records(&stream);
     let journal = AllocationJournal::new(&records);
     let tables = CarrierTables::build(&stream, &records);

@@ -2,6 +2,7 @@
 
 use super::{group_edges, transition_blends, Blend, Candidate, Found};
 use crate::design::edge_resolve::group_edges::Treatment;
+use crate::design::scope_histories::HistoryDraft;
 use crate::test_support::history::face_edge_transition;
 use crate::test_support::history::history_scope;
 use crate::test_support::history::single_loop_faces;
@@ -556,7 +557,7 @@ fn bind_unbound_fillet(
     let bindings = super::bind_treatment_edges(
         std::slice::from_mut(&mut treatment),
         histories,
-        &std::collections::HashMap::new(),
+        &HistoryDraft::default(),
     );
     let mut definition = definition;
     treatments::write(&mut definition, &feature, treatment.sets);

@@ -51,6 +51,7 @@ members = [
   "crates/cadmpeg-codec-vda",
 
   "crates/cadmpeg-codec-mjcf",
+  "crates/cadmpeg-codec-urdf",
   "crates/cadmpeg-codec-nwd",
   "crates/cadmpeg-codec-ckd",
 
@@ -156,6 +157,7 @@ cadmpeg-codec-fbx = { path = "crates/cadmpeg-codec-fbx", version = "=0.7.19" }
 cadmpeg-codec-vda = { path = "crates/cadmpeg-codec-vda", version = "=0.7.19" }
 
 cadmpeg-codec-mjcf = { path = "crates/cadmpeg-codec-mjcf", version = "=0.7.19" }
+cadmpeg-codec-urdf = { path = "crates/cadmpeg-codec-urdf", version = "=0.7.19" }
 cadmpeg-codec-nwd = { path = "crates/cadmpeg-codec-nwd", version = "=0.7.19" }
 cadmpeg-codec-ckd = { path = "crates/cadmpeg-codec-ckd", version = "=0.7.19" }
 

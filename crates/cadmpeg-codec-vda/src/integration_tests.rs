@@ -328,13 +328,35 @@ fn decodes_vda_v2_circles_faces_sets_transforms_and_explicit_losses() {
         Some("BODY_PANEL")
     );
 
-    // CIR1 (arc), CIR2 (full circle), FACE1 (sheet body from S1)
+    // CIR1 (arc), CIR2 (full circle), FACE1 (trimmed sheet body from S1 with 4 NURBS edge curves)
     assert_eq!(decoded.ir().geometry.bodies.len(), 3);
-    assert_eq!(decoded.ir().geometry.curves.len(), 2);
-    assert!(decoded.ir().geometry.curves.iter().all(|c| matches!(
-        c.geometry,
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
-    )));
+    assert_eq!(decoded.ir().geometry.curves.len(), 6);
+    assert_eq!(
+        decoded
+            .ir()
+            .geometry
+            .curves
+            .iter()
+            .filter(|c| matches!(
+                c.geometry,
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
+            ))
+            .count(),
+        2
+    );
+    assert_eq!(
+        decoded
+            .ir()
+            .geometry
+            .curves
+            .iter()
+            .filter(|c| matches!(
+                c.geometry,
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_))
+            ))
+            .count(),
+        4
+    );
 
     // TR1 applied TM1 translation (100, 200, 300) onto CIR1
     let cir1_body = decoded
@@ -365,8 +387,9 @@ fn decodes_vda_v2_circles_faces_sets_transforms_and_explicit_losses() {
         .iter()
         .any(|l| l.name == "SET2" && l.items.len() == 2));
 
-    // Explicit typed losses for FACE trimming, standalone CONS, TOP adjacency, and unused TM2
-    assert!(decoded
+    // Explicit typed losses for standalone CONS, out-of-tolerance TOP adjacency, and unused TM2.
+    // FACE1 now reconstructs cleanly as a trimmed face with no trimming loss.
+    assert!(!decoded
         .report()
         .losses
         .iter()

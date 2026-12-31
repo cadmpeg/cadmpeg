@@ -426,13 +426,7 @@ fn fillet_and_offset_constraints_emit_tangent_and_signed_offset() {
     );
     let result = decode(doc);
     assert_checks(&result);
-    assert_eq!(
-        messages(&result, "sketch.relations-unread"),
-        vec![
-            "1 profile member(s) of class CLSID_JOffsetCns2d are not read: offset pairs have \
-             conflicting signed directions"
-        ]
-    );
+    assert!(messages(&result, "sketch.relations-unread").is_empty());
     let rels = &result.ir().design.sketch_constraints;
     let tangents: Vec<_> = rels
         .iter()
@@ -448,18 +442,31 @@ fn fillet_and_offset_constraints_emit_tangent_and_signed_offset() {
             }
         ));
     }
-    let off = rels
+    let offsets: Vec<_> = rels
         .iter()
-        .find_map(|c| match &c.relation {
+        .filter_map(|c| match &c.relation {
             SketchRelation::Offset(off) => Some(off),
             _ => None,
         })
-        .unwrap();
-    assert_eq!(off.pairs.len(), 2);
-    let cadmpeg_ir::design::dimension::Dimension::Literal(dist) = off.distance else {
-        panic!("expected literal offset distance");
-    };
-    assert!((dist.get() - 5.0).abs() < 1e-6);
+        .collect();
+    assert_eq!(offsets.len(), 3);
+    let mut split: Vec<(usize, f64)> = offsets
+        .iter()
+        .map(|off| {
+            let cadmpeg_ir::design::dimension::Dimension::Literal(dist) = off.distance else {
+                panic!("expected literal offset distance");
+            };
+            (off.pairs.len(), dist.get())
+        })
+        .collect();
+    split.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    assert_eq!(split.len(), 3);
+    assert_eq!(split[0].0, 1);
+    assert!((split[0].1 + 5.0).abs() < 1e-6);
+    assert_eq!(split[1].0, 1);
+    assert!((split[1].1 - 5.0).abs() < 1e-6);
+    assert_eq!(split[2].0, 2);
+    assert!((split[2].1 - 5.0).abs() < 1e-6);
 }
 
 /// The relations of one member `(class, body)` over the lines `lines`, in

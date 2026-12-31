@@ -66,6 +66,140 @@ fn a_closed_chart_refines_to_a_curve_with_one_closure_point() {
 }
 
 #[test]
+fn a_perturbed_chart_along_tangent_cylinders_refines_onto_tangency_line() {
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    let cyl = |x: f64| {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(x, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                10.0,
+            )
+            .unwrap(),
+        ))
+    };
+    let left = cyl(-10.0);
+    let right = cyl(10.0);
+    let points = vec![
+        Point3::new(0.02, 0.0, 0.0),
+        Point3::new(-0.02, 0.0, 5.0),
+        Point3::new(0.01, 0.0, 10.0),
+    ];
+    let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, 1.0, 2.0, 2.0],
+            NurbsPoles3::Polynomial { points },
+            false,
+        )
+        .unwrap(),
+    ));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let refined = super::refine(
+        &ctx,
+        &chart,
+        [Support::Analytic(&left), Support::Analytic(&right)],
+    )
+    .unwrap()
+    .expect("tangent cylinders should refine off-surface chart points");
+    let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
+    for s in [0.0, 0.5, 1.0, 1.5, 2.0] {
+        let point = evaluate::finite(cadmpeg_ir::eval::decode::curve_point(&ctx, &solved, s))
+            .unwrap()
+            .unwrap()
+            .get();
+        assert!(
+            point.x.abs() < 1.0e-7 && point.y.abs() < 1.0e-7,
+            "{point:?}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_alternate_tangent_project_leaves_seeds_and_hints_unchanged() {
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use std::cell::RefCell;
+
+    let nurbs = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::new(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsPoleGrid::Polynomial {
+                rows: vec![
+                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 10.0, 0.0)],
+                    vec![Point3::new(10.0, 0.0, 0.0), Point3::new(10.0, 10.0, 0.0)],
+                ],
+            },
+            false,
+        )
+        .unwrap(),
+    ));
+    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 1.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    ));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let supports = [Support::Analytic(&nurbs), Support::Analytic(&plane)];
+    let initial_seeds = [Some(Point2::new(0.1, 0.1)), None];
+    let initial_hints = [None, None];
+    let refiner = super::Refiner {
+        ctx: &ctx,
+        supports,
+        hoisted_feet: super::hoist_feet(supports),
+        seeds: RefCell::new(initial_seeds),
+        span_hints: RefCell::new(initial_hints),
+        refusal: RefCell::new(None),
+    };
+    let result = super::alternate_tangent_project(&refiner, Point3::new(5.0, 5.0, 0.5), 1.0);
+    assert_eq!(result, None);
+    assert_eq!(*refiner.seeds.borrow(), initial_seeds);
+    assert_eq!(*refiner.span_hints.borrow(), initial_hints);
+}
+
+#[test]
+fn a_near_tangent_point_already_on_supports_does_not_slide() {
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    use std::cell::RefCell;
+
+    let plane = floor();
+    let cyl = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 10.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+        )
+        .unwrap(),
+    ));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let supports = [Support::Analytic(&plane), Support::Analytic(&cyl)];
+    let refiner = super::Refiner {
+        ctx: &ctx,
+        supports,
+        hoisted_feet: super::hoist_feet(supports),
+        seeds: RefCell::new([None, None]),
+        span_hints: RefCell::new([None, None]),
+        refusal: RefCell::new(None),
+    };
+    // At x = 0.0005 the point is on the plane and 1.25e-8 mm off the cylinder
+    // while |n1 x n2|^2 ~= 2.5e-9 < MIN_TRANSVERSALITY (1e-8). Alternating
+    // projection without a reach guard would slide 0.0005 mm to (0, 0, 0).
+    assert!(super::project(&refiner, Point3::new(0.0005, 0.0, 0.0)).is_none());
+}
+
+#[test]
 fn a_chart_where_its_supports_touch_stays_on_both() {
     let floor = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         PlaneSurface::try_new(
