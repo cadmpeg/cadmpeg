@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Standard Thread scopes whose trailer has typed owner references.
 
+mod counted_groups;
+
 use super::*;
 use crate::design::test_support::parameter_owner_wire;
 use crate::test_support::{indexed_header, lp_utf16, typed_local_reference};
@@ -17,20 +19,7 @@ const PAIRS: [u32; 4] = [70, 71, 80, 81];
 /// The scope record up to the end of its trailer, which names the `length` and
 /// `offset` owners and `groups`.
 fn scope_bytes([length, offset]: [u32; 2], groups: &[u32]) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"300", SCOPE);
-    bytes.extend([0; 10]);
-    bytes.extend(60.0_f64.to_le_bytes());
-    bytes.push(1);
-    for text in ["6g", "M10x1.5", "10.0", "ISO Metric profile"] {
-        lp_utf16(&mut bytes, text);
-    }
-    bytes.extend([0, 2, 0, 0, 0]);
-    bytes.extend(1.0_f64.to_le_bytes());
-    bytes.extend(0.8_f64.to_le_bytes());
-    bytes.push(0);
-    bytes.extend(0.15_f64.to_le_bytes());
-    bytes.extend(0.9_f64.to_le_bytes());
+    let mut bytes = scope_bytes_to_trailer([0, 2, 0, 0, 0]);
     bytes.push(0);
     typed_local_reference(&mut bytes, u64::from(length), PARAMETER_OWNER_TYPE_GUID);
     typed_local_reference(&mut bytes, u64::from(offset), PARAMETER_OWNER_TYPE_GUID);
@@ -39,6 +28,25 @@ fn scope_bytes([length, offset]: [u32; 2], groups: &[u32]) -> Vec<u8> {
     for group in groups {
         typed_local_reference(&mut bytes, u64::from(*group), OPERAND_GROUP_TYPE_GUID);
     }
+    bytes
+}
+
+/// The scope record with the construction `marker` up to its trailer.
+fn scope_bytes_to_trailer(marker: [u8; 5]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"300", SCOPE);
+    bytes.extend([0; 10]);
+    bytes.extend(60.0_f64.to_le_bytes());
+    bytes.push(1);
+    for text in ["6g", "M10x1.5", "10.0", "ISO Metric profile"] {
+        lp_utf16(&mut bytes, text);
+    }
+    bytes.extend(marker);
+    bytes.extend(1.0_f64.to_le_bytes());
+    bytes.extend(0.8_f64.to_le_bytes());
+    bytes.push(0);
+    bytes.extend(0.15_f64.to_le_bytes());
+    bytes.extend(0.9_f64.to_le_bytes());
     bytes
 }
 
@@ -51,7 +59,13 @@ fn read_owners(
     named: [u32; 2],
     groups: &[u32],
 ) -> Result<(DesignThreadForm, Vec<u32>), ThreadRefusal> {
-    let bytes = scope_bytes(named, groups);
+    read_bytes(&scope_bytes(named, groups), references)
+}
+
+fn read_bytes(
+    bytes: &[u8],
+    references: &[u32],
+) -> Result<(DesignThreadForm, Vec<u32>), ThreadRefusal> {
     let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#0"),
         scope::DesignFeatureKind::Thread,
@@ -73,7 +87,12 @@ fn read_owners(
         })
         .unwrap()
     });
-    exact_thread_construction(&bytes, &scope, &owners).map(|construction| {
+    exact_thread_construction(bytes, &scope, &owners).map(|construction| {
+        assert!(construction.form.face_groups_hold(
+            &construction.face_group_record_indices,
+            &scope,
+            &owners
+        ));
         assert_eq!(construction.designation.as_str(), "M10x1.5");
         assert!(!construction.modeled);
         (construction.form, construction.face_group_record_indices)
