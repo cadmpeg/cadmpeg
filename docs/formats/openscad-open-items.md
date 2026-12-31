@@ -2,26 +2,26 @@
 
 # OpenSCAD `.csg` and `.scad` open items
 
-### OS-001. Procedural module expansion and list comprehension evaluation
+### OS-001. External library resolution and remaining procedural constructs
 
-**Question.** Which remaining procedural constructs beyond bounded `module`, `function`, `for`, `if`/`else`, `let`, `assign`, `children()`, dynamic `$`-scoping, and list comprehensions should lower into neutral CADIR features?
+**Question.** Which remaining procedural constructs beyond bounded `module`, `function`, anonymous closures, `for`, `intersection_for`, `if`/`else`, `let`, `assign`, `children()`, dynamic `$`-scoping, list comprehensions, `render()`, and standard built-ins should lower into neutral CADIR features?
 
-**Known.** OpenSCAD `.scad` scripts combine declarative top-level parameters with Turing-complete functional expressions, recursive modules, and lexical `$`-scoped dynamic variables. The decoder evaluates bounded user-defined `function` and `module` declarations (with default/named/positional arguments and `children()`/`$children`), `for`, `if`/`else`, `let`, legacy `assign`, list comprehensions (`[for ...]`, `if`, `let`, `each`), and standard math/list built-ins (`concat`, `cross`, etc.) under explicit recursion, iteration, step, and node caps, emitting `openscad/procedural.unevaluated` for unsupported or capped constructs.
+**Known.** The decoder evaluates bounded user-defined `function` and `module` declarations (with default/named/positional arguments and `children()`/`$children`), anonymous `function(params) expr` closures capturing lexical scope, `for`, `intersection_for`, `if`/`else`, `let`, legacy `assign`, list comprehensions (`[for ...]`, `if`, `let`, `each`), `render()` / `echo()` pass-throughs, and standard math/list/type/string/lookup/search built-ins under explicit recursion, iteration, step, and node caps, emitting `openscad/procedural.unevaluated` for unresolved, unsupported, or capped constructs.
 
-**Need.** Define resolution rules for external `include`/`use` libraries, `intersection_for` expansion, anonymous function literals, and higher-order expression patterns that exceed the current bounded evaluator.
+**Need.** Define resolution rules for external `include`/`use` libraries and higher-order expression patterns that exceed the current bounded evaluator.
 
-### OS-002. Exact 2D sketch lowering for `linear_extrude` and `rotate_extrude`
+### OS-002. Analytic B-rep lowering for swept/2D-boolean operations and remaining 2D primitives
 
-**Question.** How should 2D CSG booleans (`difference`/`intersection`), `offset`, overlapping 2D unions, nonzero `twist`, and tapered extrude `scale` inside `linear_extrude` and `rotate_extrude` lower into neutral CADIR `Sketch` profiles and swept operations?
+**Question.** How should `text(...)`, `surface(...)`, `projection(...)`, axis-crossing `rotate_extrude`, and analytic swept representations of twisted/scaled `linear_extrude` lower into neutral CADIR geometry?
 
-**Known.** Zero-twist, unit-scale `linear_extrude` (including `center = true`) and positive-X `rotate_extrude` (`0 < angle <= 360`) lower `square`, `circle`, `polygon` (with multi-loop `paths` classified by even-odd nesting into CCW outer and CW hole loops), planar XY affine transforms, and disjoint multi-region groups into CADIR `Sketch`, `Extrude`, and `Revolve` records. Nonzero `twist`, non-unit extrude `scale`, 2D booleans, `offset`, `text`, `projection`, overlapping siblings, anisotropic/sheared circles, non-rigid outer frames, and axis-crossing revolve profiles emit `openscad/operation.decode-pending`.
+**Known.** Zero-twist, unit-scale `linear_extrude` and positive-X `rotate_extrude` (`0 < angle <= 360`) lower `square`, `circle`, anisotropic/sheared `circle` (`PlanarCurve::Ellipse`), `polygon` (with multi-loop `paths`), `offset(r | delta, chamfer)`, 2D `hull()`, and 2D booleans (`union`, `difference`, `intersection`, preserving exact `Circle`/`Ellipse` loops for strict hole punching and using a bounded planar-arrangement overlay for general polygons) into CADIR `Sketch`, `Extrude`, and `Revolve` records. Twisted and/or scaled `linear_extrude` lowers into a watertight, outward-oriented `TessellationMesh::CornerShadedList` with hole-bridged ear-clipped caps. `text`, `surface`, `projection`, `minkowski`, axis-crossing `rotate_extrude`, and singular/knife-edge scales emit `openscad/operation.decode-pending`.
 
-**Need.** Author minimal `.scad` and `.csg` fixtures for nested 2D booleans, `offset(r | delta)`, nonzero `twist`, and tapered `linear_extrude` `scale` to establish exact CADIR `Sweep` / `ExtrudeDraft` / boolean-sketch mappings.
+**Need.** Author minimal `.scad` and `.csg` fixtures for `text`, `surface`, `projection`, and axis-crossing `rotate_extrude` to establish exact CADIR lowering rules, and decide when analytic NURBS/swept surfaces should replace watertight tessellations for twisted/tapered extrusions.
 
-### OS-003. Non-rigid transform representation on analytic primitives
+### OS-003. Analytic B-rep representation for non-rigid primitives and 3D `hull()`
 
-**Question.** How should ellipsoidal `sphere` scaling, elliptical `cylinder` scaling, and shear `multmatrix` transforms applied to analytic primitives lower into neutral CADIR geometry when no rigid `FrameValue` + `PrimitiveShape` can represent them?
+**Question.** Should sheared boxes, ellipsoidal spheres, elliptical cylinders/cones, and 3D `hull()` remain watertight `TessellationMesh::CornerShadedList` solids or also emit exact planar/NURBS `Body` records?
 
-**Known.** Orthogonal affine transforms (anisotropic `scale`, negative `scale`, `mirror`, and orthogonal `multmatrix`) on `cube` absorb into canonical positive `PrimitiveShape::Box` dimensions with a right-handed `FrameValue`. Isotropic-radial/axial `scale` and reflections absorb into `PrimitiveShape::Cylinder`/`Cone`, and uniform `scale` and reflections absorb into `PrimitiveShape::Sphere`. `polyhedron` meshes accept arbitrary `4×4` affine matrices with winding reversal when `det < 0`. Non-uniform sphere scale, elliptical cylinder scale (`sx != sy`), and sheared primitives emit `openscad/operation.decode-pending`.
+**Known.** Orthogonal affine transforms on `cube`, isotropic-radial/axial transforms on `cylinder`/`cone`, and uniform transforms on `sphere` absorb into canonical analytic `PrimitiveShape` records with right-handed `FrameValue`. Non-singular sheared `cube`, ellipsoidal/sheared `sphere`, elliptical/sheared `cylinder`/`cone`, and 3D `hull()` over finite primitives lower into watertight, outward-oriented `TessellationMesh::CornerShadedList` solids with winding reversal when `det < 0`. Singular/degenerate transforms and unsupported/coplanar `hull()` inputs emit `openscad/operation.decode-pending`.
 
-**Need.** Author minimal `.csg` fixtures combining `sphere`, `cylinder`, and `cube` with non-uniform ellipsoidal/elliptical scale and shear `multmatrix` to decide whether exact NURBS/surface conversion or explicit pending losses apply.
+**Need.** Decide whether exact 6-face planar `BodyKind::Solid` / NURBS ellipsoid lowering is desired alongside or in place of watertight tessellations.

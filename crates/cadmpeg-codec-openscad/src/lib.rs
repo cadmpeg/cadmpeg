@@ -17,12 +17,19 @@
 //! <!-- /generated: capability openscad -->
 
 mod ast;
+mod csg2d;
 mod decode;
+mod decode_meta;
 mod dialect;
 mod eval;
+mod extrude_mesh;
+mod hull;
+mod lexer;
 mod loss;
+mod lower_2d;
 mod parser;
 mod sketch;
+mod transform;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -68,3 +75,5 @@ impl CodecBackend for OpenScadCodec {
 mod integration_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod wave2_tests;

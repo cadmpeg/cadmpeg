@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, PositiveLength, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, PositiveLength, UnitVector2, UnitVector3};
 
 use crate::eval::{Mat2D, Mat4};
 
@@ -26,17 +26,36 @@ pub(crate) const MAX_SKETCH_LOOPS: usize = 4_096;
 // resource-cap: MAX_SKETCH_ENTITIES = 2
 pub(crate) const MAX_SKETCH_ENTITIES: usize = 50_000;
 
+/// Default segment count used when discretizing curved 2D loops for boolean,
+/// offset, hull, or tessellated extrusion operations.
+pub(crate) const DEFAULT_CURVE_SEGMENTS: usize = 32;
+
 /// Geometric tolerance for duplicate vertices and degenerate areas.
-const GEOM_TOL: f64 = 1e-12;
+pub(crate) const GEOM_TOL: f64 = 1e-12;
 
 /// Tolerance for checking that a `rotate_extrude` profile stays in `x >= 0`.
-const AXIS_TOL: f64 = 1e-9;
+pub(crate) const AXIS_TOL: f64 = 1e-9;
+
+/// Relative tolerance for treating an ellipse's semi-axes as a circle.
+const ELLIPSE_ISO_TOL: f64 = 1e-6;
 
 /// Closed 2D contour in sketch coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Loop2D {
-    Circle { center: [f64; 2], radius: f64 },
-    Polygon { vertices: Vec<[f64; 2]> },
+    Circle {
+        center: [f64; 2],
+        radius: f64,
+    },
+    Ellipse {
+        center: [f64; 2],
+        /// Unit vector along the major semi-axis.
+        major: [f64; 2],
+        /// `[major_radius, minor_radius]` with `major_radius >= minor_radius > 0`.
+        radii: [f64; 2],
+    },
+    Polygon {
+        vertices: Vec<[f64; 2]>,
+    },
 }
 
 impl Loop2D {
@@ -48,6 +67,23 @@ impl Loop2D {
                 center[0] + radius,
                 center[1] + radius,
             ],
+            Self::Ellipse {
+                center,
+                major,
+                radii: [a, b],
+            } => {
+                // Exact axis-aligned extent of a rotated ellipse.
+                let ux = major[0];
+                let uy = major[1];
+                let rx = (a * a * ux * ux + b * b * uy * uy).sqrt();
+                let ry = (a * a * uy * uy + b * b * ux * ux).sqrt();
+                [
+                    center[0] - rx,
+                    center[1] - ry,
+                    center[0] + rx,
+                    center[1] + ry,
+                ]
+            }
             Self::Polygon { vertices } => {
                 let mut min_x = vertices[0][0];
                 let mut min_y = vertices[0][1];
@@ -67,29 +103,86 @@ impl Loop2D {
     pub(crate) fn abs_area(&self) -> f64 {
         match self {
             Self::Circle { radius, .. } => std::f64::consts::PI * radius * radius,
+            Self::Ellipse { radii: [a, b], .. } => std::f64::consts::PI * a * b,
             Self::Polygon { vertices } => signed_area(vertices).abs(),
         }
     }
 
-    fn sample_point(&self) -> [f64; 2] {
+    pub(crate) fn sample_point(&self) -> [f64; 2] {
         match self {
             Self::Circle { center, radius } => [center[0] + radius, center[1]],
+            Self::Ellipse {
+                center,
+                major,
+                radii: [a, _],
+            } => [center[0] + a * major[0], center[1] + a * major[1]],
             Self::Polygon { vertices } => vertices[0],
         }
     }
 
-    fn contains_point(&self, p: [f64; 2]) -> bool {
+    pub(crate) fn contains_point(&self, p: [f64; 2]) -> bool {
         match self {
             Self::Circle { center, radius } => {
                 let dx = p[0] - center[0];
                 let dy = p[1] - center[1];
                 dx * dx + dy * dy < radius * radius
             }
+            Self::Ellipse {
+                center,
+                major,
+                radii: [r_maj, r_min],
+            } => {
+                let dx = p[0] - center[0];
+                let dy = p[1] - center[1];
+                let local_u = dx * major[0] + dy * major[1];
+                let local_v = -dx * major[1] + dy * major[0];
+                (local_u * local_u) / (r_maj * r_maj) + (local_v * local_v) / (r_min * r_min) < 1.0
+            }
             Self::Polygon { vertices } => point_in_polygon(p, vertices),
         }
     }
 
-    fn ensure_ccw(&mut self) {
+    pub(crate) fn contains_point_strict(&self, p: [f64; 2], tol: f64) -> bool {
+        match self {
+            Self::Circle { center, radius } => {
+                let dx = p[0] - center[0];
+                let dy = p[1] - center[1];
+                let d = (dx * dx + dy * dy).sqrt();
+                d + tol < *radius
+            }
+            Self::Ellipse {
+                center,
+                major,
+                radii: [r_maj, r_min],
+            } => {
+                let dx = p[0] - center[0];
+                let dy = p[1] - center[1];
+                let local_u = dx * major[0] + dy * major[1];
+                let local_v = -dx * major[1] + dy * major[0];
+                let norm = ((local_u * local_u) / (r_maj * r_maj)
+                    + (local_v * local_v) / (r_min * r_min))
+                    .sqrt();
+                let r_eff = (*r_maj).min(*r_min);
+                norm * r_eff + tol < r_eff
+            }
+            Self::Polygon { vertices } => {
+                if !point_in_polygon(p, vertices) {
+                    return false;
+                }
+                for i in 0..vertices.len() {
+                    let Some(ni) = next_wrap(i, vertices.len()) else {
+                        return false;
+                    };
+                    if point_segment_dist_sq(p, vertices[i], vertices[ni]) <= tol * tol {
+                        return false;
+                    }
+                }
+                true
+            }
+        }
+    }
+
+    pub(crate) fn ensure_ccw(&mut self) {
         if let Self::Polygon { vertices } = self {
             if signed_area(vertices) < 0.0 {
                 vertices.reverse();
@@ -97,12 +190,71 @@ impl Loop2D {
         }
     }
 
-    fn ensure_cw(&mut self) {
+    pub(crate) fn ensure_cw(&mut self) {
         if let Self::Polygon { vertices } = self {
             if signed_area(vertices) > 0.0 {
                 vertices.reverse();
             }
         }
+    }
+
+    /// Samples this loop as a closed CCW vertex ring with at least 3 vertices.
+    pub(crate) fn to_ccw_vertices(&self, segments: usize) -> Option<Vec<[f64; 2]>> {
+        let segs = segments.clamp(8, MAX_SKETCH_ENTITIES);
+        let mut verts = match self {
+            Self::Polygon { vertices } => {
+                let mut v = vertices.clone();
+                if signed_area(&v) < 0.0 {
+                    v.reverse();
+                }
+                v
+            }
+            Self::Circle { center, radius } => {
+                let mut v = Vec::with_capacity(segs);
+                let step = std::f64::consts::TAU / f64::from(u32::try_from(segs).ok()?);
+                for k in 0..segs {
+                    let ang = step * f64::from(u32::try_from(k).ok()?);
+                    let (s, c) = ang.sin_cos();
+                    v.push([center[0] + radius * c, center[1] + radius * s]);
+                }
+                v
+            }
+            Self::Ellipse {
+                center,
+                major,
+                radii: [r_maj, r_min],
+            } => {
+                let minor = [-major[1], major[0]];
+                let mut ring = Vec::with_capacity(segs);
+                let step = std::f64::consts::TAU / f64::from(u32::try_from(segs).ok()?);
+                for k in 0..segs {
+                    let ang = step * f64::from(u32::try_from(k).ok()?);
+                    let (sin_a, cos_a) = ang.sin_cos();
+                    ring.push([
+                        center[0] + r_maj * cos_a * major[0] + r_min * sin_a * minor[0],
+                        center[1] + r_maj * cos_a * major[1] + r_min * sin_a * minor[1],
+                    ]);
+                }
+                ring
+            }
+        };
+        if verts.len() < 3 {
+            return None;
+        }
+        if signed_area(&verts) < 0.0 {
+            verts.reverse();
+        }
+        Some(verts)
+    }
+
+    /// Samples this loop as a closed vertex ring preserving its orientation
+    /// (outer loops CCW, holes CW).
+    pub(crate) fn to_oriented_vertices(&self, segments: usize, ccw: bool) -> Option<Vec<[f64; 2]>> {
+        let mut verts = self.to_ccw_vertices(segments)?;
+        if !ccw {
+            verts.reverse();
+        }
+        Some(verts)
     }
 }
 
@@ -144,22 +296,75 @@ pub(crate) fn square_region(size: [f64; 2], center: bool, xform: &Mat2D) -> Opti
     })
 }
 
-/// Lowers `circle(r)` transformed by `xform` into a [`Region2D`]. Returns `None`
-/// if `xform` applies anisotropic scaling or shear (which yields an ellipse).
+/// Lowers `circle(r)` transformed by `xform` into an exact [`Region2D`]: a
+/// [`Loop2D::Circle`] for isotropic orthogonal transforms, or a
+/// [`Loop2D::Ellipse`] via closed-form 2×2 eigen-decomposition of `A * A^T`
+/// for anisotropic scaling or shear. Returns `None` if `xform` is singular.
 pub(crate) fn circle_region(radius: f64, xform: &Mat2D) -> Option<Region2D> {
     if !radius.is_finite() || radius <= 0.0 {
         return None;
     }
-    let scale = xform.isotropic_scale()?;
+    let det = xform.det();
+    if !det.is_finite() || det.abs() <= GEOM_TOL {
+        return None;
+    }
     let center = xform.apply([0.0, 0.0])?;
-    let scaled_r = radius * scale;
-    if !scaled_r.is_finite() || scaled_r <= 0.0 {
+    if let Some(scale) = xform.isotropic_scale() {
+        let scaled_r = radius * scale;
+        if !scaled_r.is_finite() || scaled_r <= 0.0 {
+            return None;
+        }
+        return Some(Region2D {
+            outer: Loop2D::Circle {
+                center,
+                radius: scaled_r,
+            },
+            holes: Vec::new(),
+        });
+    }
+    // Symmetric positive-definite matrix M = A * A^T gives squared semi-axes
+    // and principal axis directions of the linear image of the unit circle.
+    let m00 = xform.a * xform.a + xform.b * xform.b;
+    let m01 = xform.a * xform.c + xform.b * xform.d;
+    let m11 = xform.c * xform.c + xform.d * xform.d;
+    let tr = m00 + m11;
+    let diff = m00 - m11;
+    let disc = (diff * diff + 4.0 * m01 * m01).sqrt();
+    let lam1 = (tr + disc) * 0.5;
+    let lam2 = (tr - disc) * 0.5;
+    if !lam1.is_finite() || !lam2.is_finite() || lam1 <= 0.0 || lam2 <= 0.0 {
+        return None;
+    }
+    let r_maj = radius * lam1.sqrt();
+    let r_min = radius * lam2.sqrt();
+    if !r_maj.is_finite() || !r_min.is_finite() || r_maj <= 0.0 || r_min <= 0.0 {
+        return None;
+    }
+    let (r_maj, r_min) = if r_maj >= r_min {
+        (r_maj, r_min)
+    } else {
+        (r_min, r_maj)
+    };
+    if (r_maj - r_min) <= ELLIPSE_ISO_TOL * r_maj {
+        return Some(Region2D {
+            outer: Loop2D::Circle {
+                center,
+                radius: (r_maj + r_min) * 0.5,
+            },
+            holes: Vec::new(),
+        });
+    }
+    let angle = 0.5 * (2.0 * m01).atan2(diff);
+    let (sy, cx) = angle.sin_cos();
+    let len = cx.hypot(sy);
+    if !len.is_finite() || len <= GEOM_TOL {
         return None;
     }
     Some(Region2D {
-        outer: Loop2D::Circle {
+        outer: Loop2D::Ellipse {
             center,
-            radius: scaled_r,
+            major: [cx / len, sy / len],
+            radii: [r_maj, r_min],
         },
         holes: Vec::new(),
     })
@@ -298,6 +503,13 @@ pub(crate) fn regions_are_positive_x(regions: &[Region2D]) -> bool {
                         return false;
                     }
                     max_x = max_x.max(center[0] + radius);
+                }
+                Loop2D::Ellipse { .. } => {
+                    let bb = lp.bbox();
+                    if bb[0] < -AXIS_TOL {
+                        return false;
+                    }
+                    max_x = max_x.max(bb[2]);
                 }
                 Loop2D::Polygon { vertices } => {
                     for v in vertices {
@@ -465,6 +677,40 @@ fn emit_loop_entities(
                 ..BoundaryUse::whole(eid)
             }])
         }
+        Loop2D::Ellipse {
+            center,
+            major,
+            radii: [r_maj, r_min],
+        } => {
+            if *next_ent >= MAX_SKETCH_ENTITIES {
+                return None;
+            }
+            let (maj, min) = if r_maj >= r_min {
+                (*r_maj, *r_min)
+            } else {
+                (*r_min, *r_maj)
+            };
+            let eid = SketchEntityId::mint(format!("{prefix}_e{next_ent}")).ok()?;
+            *next_ent = next_ent.checked_add(1)?;
+            let curve = PlanarCurve::Ellipse {
+                center: FinitePoint2::new(Point2::new(center[0], center[1]))?,
+                major: UnitVector2::new(*major)?,
+                radii: [PositiveLength::new(maj)?, PositiveLength::new(min)?],
+                range: None,
+            };
+            out.push(SketchEntity {
+                construction: Some(false),
+                ..SketchEntity::new(
+                    eid.clone(),
+                    sketch_id.clone(),
+                    EntityDefinition::Free(curve),
+                )
+            });
+            Some(vec![BoundaryUse {
+                reversed: Some(false),
+                ..BoundaryUse::whole(eid)
+            }])
+        }
         Loop2D::Polygon { vertices } => {
             let mut uses = Vec::with_capacity(vertices.len());
             for i in 0..vertices.len() {
@@ -521,13 +767,13 @@ fn clean_transformed_loop(raw: &[[f64; 2]], xform: &Mat2D) -> Option<Vec<[f64; 2
     Some(out)
 }
 
-fn dist_sq(a: [f64; 2], b: [f64; 2]) -> f64 {
+pub(crate) fn dist_sq(a: [f64; 2], b: [f64; 2]) -> f64 {
     let dx = a[0] - b[0];
     let dy = a[1] - b[1];
     dx * dx + dy * dy
 }
 
-fn next_wrap(i: usize, len: usize) -> Option<usize> {
+pub(crate) fn next_wrap(i: usize, len: usize) -> Option<usize> {
     let next = i.checked_add(1)?;
     if next >= len {
         Some(0)
@@ -551,7 +797,7 @@ pub(crate) fn signed_area(vertices: &[[f64; 2]]) -> f64 {
     sum * 0.5
 }
 
-fn point_in_polygon(p: [f64; 2], vertices: &[[f64; 2]]) -> bool {
+pub(crate) fn point_in_polygon(p: [f64; 2], vertices: &[[f64; 2]]) -> bool {
     let n = vertices.len();
     let mut inside = false;
     let Some(mut j) = n.checked_sub(1) else {
@@ -579,7 +825,7 @@ fn bboxes_overlap(a: [f64; 4], b: [f64; 4]) -> bool {
         && a[3] >= b[1] - AXIS_TOL
 }
 
-fn loops_disjoint(a: &Loop2D, b: &Loop2D) -> bool {
+pub(crate) fn loops_disjoint(a: &Loop2D, b: &Loop2D) -> bool {
     if !bboxes_overlap(a.bbox(), b.bbox()) {
         return true;
     }
@@ -589,7 +835,7 @@ fn loops_disjoint(a: &Loop2D, b: &Loop2D) -> bool {
     !a.contains_point(b.sample_point()) && !b.contains_point(a.sample_point())
 }
 
-fn loops_cross(a: &Loop2D, b: &Loop2D) -> bool {
+pub(crate) fn loops_cross(a: &Loop2D, b: &Loop2D) -> bool {
     match (a, b) {
         (
             Loop2D::Circle {
@@ -603,6 +849,18 @@ fn loops_cross(a: &Loop2D, b: &Loop2D) -> bool {
         ) => {
             let d = dist_sq(*ca, *cb).sqrt();
             d <= ra + rb + AXIS_TOL && d + AXIS_TOL >= (ra - rb).abs()
+        }
+        (Loop2D::Ellipse { .. }, _) | (_, Loop2D::Ellipse { .. }) => {
+            let (Some(va), Some(vb)) = (
+                a.to_ccw_vertices(DEFAULT_CURVE_SEGMENTS),
+                b.to_ccw_vertices(DEFAULT_CURVE_SEGMENTS),
+            ) else {
+                return true;
+            };
+            loops_cross(
+                &Loop2D::Polygon { vertices: va },
+                &Loop2D::Polygon { vertices: vb },
+            )
         }
         (Loop2D::Polygon { vertices: va }, Loop2D::Polygon { vertices: vb }) => {
             for i in 0..va.len() {
@@ -636,7 +894,7 @@ fn loops_cross(a: &Loop2D, b: &Loop2D) -> bool {
     }
 }
 
-fn point_segment_dist_sq(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+pub(crate) fn point_segment_dist_sq(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     let abx = b[0] - a[0];
     let aby = b[1] - a[1];
     let len_sq = abx * abx + aby * aby;
@@ -649,7 +907,7 @@ fn point_segment_dist_sq(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     dist_sq(p, [cx, cy])
 }
 
-fn segments_intersect(a1: [f64; 2], a2: [f64; 2], b1: [f64; 2], b2: [f64; 2]) -> bool {
+pub(crate) fn segments_intersect(a1: [f64; 2], a2: [f64; 2], b1: [f64; 2], b2: [f64; 2]) -> bool {
     let o1 = orient(a1, a2, b1);
     let o2 = orient(a1, a2, b2);
     let o3 = orient(b1, b2, a1);
@@ -665,7 +923,7 @@ fn segments_intersect(a1: [f64; 2], a2: [f64; 2], b1: [f64; 2], b2: [f64; 2]) ->
         || (o4.abs() <= AXIS_TOL && on_segment(b1, a2, b2))
 }
 
-fn orient(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+pub(crate) fn orient(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 }
 

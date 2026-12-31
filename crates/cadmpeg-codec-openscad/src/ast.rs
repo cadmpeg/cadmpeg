@@ -234,6 +234,14 @@ pub(crate) enum Expr {
         name: String,
         args: Vec<CallArg>,
     },
+    CallValue {
+        callee: Box<Self>,
+        args: Vec<CallArg>,
+    },
+    FunctionLiteral {
+        params: Vec<FormalParam>,
+        body: Box<Self>,
+    },
     Index {
         target: Box<Self>,
         index: Box<Self>,

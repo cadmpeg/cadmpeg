@@ -361,9 +361,18 @@ fn decodes_parametric_scad_parameters_native_records_assets_and_losses() {
         .iter()
         .all(|a| matches!(a.content, AssetContent::External { .. })));
 
-    // Mirrored tetrahedron lowered as tessellation with flipped winding (negative X)
-    assert_eq!(ir.model.tessellations.len(), 1);
-    let mir_verts = ir.model.tessellations[0].mesh().vertices();
+    // Twisted linear_extrude, 3D hull, and mirrored tetrahedron lower as tessellations.
+    assert_eq!(ir.model.tessellations.len(), 3);
+    let mir_tess = ir
+        .model
+        .tessellations
+        .iter()
+        .find(|t| match &t.of {
+            Meshed::Definition { name: Some(n), .. } => n.as_str().starts_with("polyhedron_"),
+            _ => false,
+        })
+        .expect("mirrored polyhedron tessellation");
+    let mir_verts = mir_tess.mesh().vertices();
     assert!((mir_verts[1].get().x - (-4.0)).abs() < 1e-12);
 
     // Native records populated for modules, functions, includes.
@@ -681,12 +690,10 @@ linear_extrude(height = 5) {
 
     // Unsupported 2D cases must keep emitting OperationPending honestly.
     for pending_src in [
-        &br"linear_extrude(height = 10, twist = 45) square([5, 5]);"[..],
-        &br"linear_extrude(height = 10, scale = [2, 1]) square([5, 5]);"[..],
-        &br"linear_extrude(height = 10) { square([5, 5]); translate([2, 2]) square([5, 5]); }"[..],
-        &br"linear_extrude(height = 10) difference() { square(10); circle(2); }"[..],
-        &br"linear_extrude(height = 10) scale([2, 1]) circle(r = 3);"[..],
         &br"rotate_extrude(angle = 360) translate([-1, 0]) square([4, 4]);"[..],
+        &br#"linear_extrude(height = 10) text("hello");"#[..],
+        &br"linear_extrude(height = 10) projection() cube(5);"[..],
+        &br"linear_extrude(height = 10) multmatrix([[0, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) circle(r = 3);"[..],
     ] {
         let res = decode_design(pending_src);
         assert_neutral_valid(res.ir());
@@ -790,7 +797,6 @@ if (total == 40) {
     for uneval_src in [
         &br"function boom(n) = boom(n + 1); x = boom(0); cube(1);"[..],
         &br"unknown_module(1, 2); cube(1);"[..],
-        &br"intersection_for(i = [0 : 2]) cube(i + 1);"[..],
     ] {
         let bad = decode_design(uneval_src);
         assert_neutral_valid(bad.ir());
@@ -855,11 +861,12 @@ mirror([0, 1, 0]) sphere(r = 5);
     assert!((o0.y - (-7.5)).abs() < 1e-12);
     assert!((o0.z - (-4.0)).abs() < 1e-12);
 
-    // Non-representable non-rigid cases must emit OperationPending honestly.
+    // Non-representable singular/degenerate transforms must emit OperationPending honestly.
     for pending_src in [
-        &br"scale([2, 1, 1]) sphere(r = 5);"[..],
-        &br"scale([2, 3, 1]) cylinder(h = 10, r = 4);"[..],
-        &br"multmatrix([[1, 0.5, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) cube([4, 4, 4]);"[..],
+        &br"multmatrix([[0, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) cube([4, 4, 4]);"
+            [..],
+        &br"scale([0, 1, 1]) sphere(r = 5);"[..],
+        &br"scale([1, 0, 1]) cylinder(h = 10, r = 4);"[..],
     ] {
         let bad = decode_design(pending_src);
         assert_neutral_valid(bad.ir());
