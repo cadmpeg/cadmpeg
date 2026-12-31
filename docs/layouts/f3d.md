@@ -6352,9 +6352,9 @@ Offsets are relative to the record's indexed header. The record has no paired he
 
 ## `early_distance_extrude_absent_prefix`
 
-Spec §3.1 · layout: byte offsets · size: 34 B
+Spec §3.1 · layout: byte offsets · size: 57 B
 
-Offsets are relative to the early distance-only Extrude primary indexed header. The scope reference-count field is at offset 208.
+Offsets are relative to the early distance-only Extrude primary indexed header. The scope reference-count field is at offset 208 for one-sided travel with one body or body-group reference.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes.rs`
@@ -6365,7 +6365,9 @@ Parsed by:
 | 21 | 4 | `operation` | `u32` | little | spec | places the operation u32 at offset 21 |
 | 25 | 4 | `extent_kind` | `u32` | little | spec | The extent-kind u32 value `2` follows the operation |
 | 29 | 1 | `direction_reversed` | `u8` | little | spec | The direction-reversal Boolean follows the extent kind |
-| 30 | 4 | `geometry_kind` | `u32` | little | spec | A u32 geometry-kind discriminator follows the Boolean |
+| 30 | 1 | `geometry_kind` | `u8` | little | spec | A geometry-kind byte follows the Boolean |
+| 31 | 2 | `zero_run_2` | `bytes[2]` | little | spec | Two zero bytes follow the geometry kind |
+| 33 | 24 | `profile_normal` | `f64[3]` | little | spec | a unit profile normal of three f64 values follows the zero bytes |
 
 Unstated regions:
 
@@ -6373,9 +6375,9 @@ Unstated regions:
 
 ## `early_distance_extrude_present_prefix`
 
-Spec §3.1 · layout: byte offsets · size: 38 B
+Spec §3.1 · layout: byte offsets · size: 61 B
 
-Offsets are relative to the early distance-only Extrude primary indexed header. The scope reference-count field is at offset 212.
+Offsets are relative to the early distance-only Extrude primary indexed header. The scope reference-count field is at offset 212 for one-sided travel with one body or body-group reference.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes.rs`
@@ -6387,7 +6389,9 @@ Parsed by:
 | 25 | 4 | `operation` | `u32` | little | spec | places the operation at offset 25 |
 | 29 | 4 | `extent_kind` | `u32` | little | spec | The extent-kind u32 value `2` follows the operation |
 | 33 | 1 | `direction_reversed` | `u8` | little | spec | The direction-reversal Boolean follows the extent kind |
-| 34 | 4 | `geometry_kind` | `u32` | little | spec | A u32 geometry-kind discriminator follows the Boolean |
+| 34 | 1 | `geometry_kind` | `u8` | little | spec | A geometry-kind byte follows the Boolean |
+| 35 | 2 | `zero_run_2` | `bytes[2]` | little | spec | Two zero bytes follow the geometry kind |
+| 37 | 24 | `profile_normal` | `f64[3]` | little | spec | a unit profile normal of three f64 values follows the zero bytes |
 
 Unstated regions:
 

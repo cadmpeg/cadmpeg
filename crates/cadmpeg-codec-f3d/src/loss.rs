@@ -722,6 +722,8 @@ pub(crate) enum F3dLossCode {
     /// The taper and the wall of each side of an Extrude whose two targets lie on
     /// one side of its start run to the target of that side (DR-4564).
     FeatureExtrudeSameSideShapeAssumed => ("feature.extrude-same-side-shape-assumed", Warning, FeatureHistoryRetained),
+    /// The one taper of an early two-sided Extrude tapers its first side alone (DR-4240A).
+    FeatureExtrudeSecondSideTaperAssumed => ("feature.extrude-second-side-taper-assumed", Warning, FeatureHistoryRetained),
     FeatureExtrudeZeroSideTaperIgnored => ("feature.extrude-zero-side-taper-ignored", Warning, FeatureHistoryRetained),
     FeatureExtrudeToolTaperAssumed => ("feature.extrude-tool-taper-assumed", Warning, FeatureHistoryRetained),
     /// A member of an Extrude profile group beside a Sketch-profile operand is
@@ -1784,6 +1786,7 @@ mod tests {
                 "feature.extrude-target-offset-assumed",
                 "feature.extrude-target-direction-assumed",
                 "feature.extrude-same-side-shape-assumed",
+                "feature.extrude-second-side-taper-assumed",
                 "feature.extrude-zero-side-taper-ignored",
                 "feature.extrude-tool-taper-assumed",
                 "feature.extrude-profile-member-assumed",
