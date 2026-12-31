@@ -8,7 +8,8 @@ mod owner_index;
 use crate::word::short_class_index;
 use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
 use cadmpeg_ir::numeric::planar::{
-    point_segment_distance, ray_crosses, segments_intersect, strictly_inside_polygon,
+    point_segment_distance, polygon_boundaries_intersect, ray_crosses, segments_intersect,
+    strictly_inside_polygon,
 };
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_parasolid::xt::emitted::evaluate;
@@ -3209,26 +3210,11 @@ impl SweptEdge {
     }
 }
 
-fn is_simple_polygon(polygon: &[Point2], edges: &[SweptEdge], tolerance: f64) -> bool {
-    if polygon.len() < 3
-        || cadmpeg_ir::numeric::planar::polygon_area_twice(polygon)
-            .is_none_or(|area| area.get().abs() <= tolerance * tolerance)
-    {
-        return false;
-    }
-    let adjacent = |left: usize, right: usize| {
-        let (low, high) = (left.min(right), left.max(right));
-        high.checked_sub(low) == Some(1) || (low == 0 && high.checked_add(1) == Some(polygon.len()))
-    };
-    edges.iter().enumerate().all(|(place, edge)| {
-        place
-            .checked_add(1)
-            .and_then(|next| edges.get(next..))
-            .is_some_and(|rest| {
-                edge.reached(rest, tolerance)
-                    .all(|other| adjacent(edge.index, other.index) || !edge.meets(other, tolerance))
-            })
-    })
+fn is_simple_polygon(polygon: &[Point2], tolerance: f64) -> bool {
+    polygon.len() >= 3
+        && cadmpeg_ir::numeric::planar::polygon_area_twice(polygon)
+            .is_some_and(|area| area.get().abs() > tolerance * tolerance)
+        && !polygon_boundaries_intersect(polygon, polygon, tolerance, true)
 }
 
 fn triangulate_polygon(
@@ -3520,7 +3506,7 @@ impl TrimPolygon {
 
     fn is_simple(&self, tolerance: f64) -> bool {
         let key = tolerance.to_bits();
-        let test = || is_simple_polygon(&self.points, &self.edges, tolerance);
+        let test = || is_simple_polygon(&self.points, tolerance);
         let cached = self.simple_at.get_or_init(|| (key, test()));
         if cached.0 == key {
             cached.1

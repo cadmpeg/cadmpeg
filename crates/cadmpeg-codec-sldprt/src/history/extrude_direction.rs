@@ -10,7 +10,7 @@ use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::numeric::planar::ray_crosses;
+use cadmpeg_ir::numeric::planar::{point_segment_distance, ray_crosses};
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::tessellation::Tessellation;
@@ -734,16 +734,11 @@ impl Cap {
                 }
                 let a = project(*a);
                 let b = project(*b);
-                let dx = b.u - a.u;
-                let dy = b.v - a.v;
-                let length = dx.hypot(dy);
-                let along = (p.u - a.u) * dx + (p.v - a.v) * dy;
-                if length > EPS_BOUNDARY_DISTANCE
-                    && ((p.u - a.u) * dy - (p.v - a.v) * dx).abs() <= EPS_BOUNDARY_DISTANCE * length
-                    && along >= -EPS_BOUNDARY_DISTANCE
-                    && along <= length * length + EPS_BOUNDARY_DISTANCE * length
-                {
-                    return true;
+                let near = [p, a, b].map(FinitePoint2::new);
+                if let [Some(point), Some(start), Some(end)] = near {
+                    if point_segment_distance(point, start, end) <= EPS_BOUNDARY_DISTANCE {
+                        return true;
+                    }
                 }
                 inside ^= ray_crosses(p, a, b);
             }
