@@ -525,6 +525,35 @@ fn non_ring_trims_are_not_treated_as_torus_rings() {
 }
 
 #[test]
+fn cylinder_band_seam_uses_edge_tolerance_for_off_axis_circle() {
+    let cylinder = SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            MAJOR,
+        )
+        .expect("a cylinder"),
+    );
+    let mut ir = band_between(
+        cylinder,
+        [0.0, MAJOR + 5.0e-5, 0.0],
+        [MINOR, MAJOR, 0.0],
+        false,
+    );
+    for edge in &mut ir.geometry.edges {
+        edge.tolerance = cadmpeg_ir::scalar::PositiveLength::new(1.0e-4);
+    }
+    let (_, losses) = written(&ir);
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.contains(&RhinoLossCode::WriterSeamEdgeAdded.kind().to_string())),
+        "expected cylinder band seam edge to be added using edge tolerance: {losses:#?}"
+    );
+}
+
+#[test]
 fn sphere_single_loop_cap_extends_domain_to_enclosed_pole() {
     use crate::writer::convert::{ring_band::sphere_cap_hull, CoedgePcurve, PcurveForm};
     use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;

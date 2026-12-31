@@ -23,7 +23,10 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Color, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
     LoopBoundary, LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ids;
 
@@ -32,6 +35,63 @@ pub(crate) const ANALYTIC_REL_TOL: f64 = 1.0e-5;
 
 /// Absolute lower bound on non-degenerate lengths and cross products.
 pub(crate) const MIN_GEOM_EPS: f64 = 1.0e-9;
+
+/// Homogeneous bottom-row tolerance when validating BRL-CAD 4x4 matrices.
+const AFFINE_HOMOGENEOUS_TOL: f64 = 1.0e-6;
+
+/// Converts a BRL-CAD row-major 4x4 homogeneous matrix `m[0..16]` (operating on
+/// column vectors `v' = M * v`, with `m[15]` as uniform inverse scale) into a
+/// CADIR affine [`Transform`].
+pub(crate) fn convert_brlcad_matrix(m: [f64; 16]) -> Option<Transform> {
+    if !m.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    if m[12].abs() > AFFINE_HOMOGENEOUS_TOL
+        || m[13].abs() > AFFINE_HOMOGENEOUS_TOL
+        || m[14].abs() > AFFINE_HOMOGENEOUS_TOL
+        || m[15].abs() <= AFFINE_HOMOGENEOUS_TOL
+    {
+        return None;
+    }
+    let inv_w = 1.0 / m[15];
+    if !inv_w.is_finite() {
+        return None;
+    }
+    let rows = [
+        [m[0] * inv_w, m[1] * inv_w, m[2] * inv_w, m[3] * inv_w],
+        [m[4] * inv_w, m[5] * inv_w, m[6] * inv_w, m[7] * inv_w],
+        [m[8] * inv_w, m[9] * inv_w, m[10] * inv_w, m[11] * inv_w],
+    ];
+    Transform::affine(rows)
+}
+
+/// Returns `true` when adding `proposed_parent -> proposed_child` would create
+/// a cycle in `edges`.
+pub(crate) fn would_create_cycle(
+    edges: &BTreeMap<usize, Vec<usize>>,
+    proposed_parent: usize,
+    proposed_child: usize,
+) -> bool {
+    if proposed_parent == proposed_child {
+        return true;
+    }
+    let mut stack = vec![proposed_child];
+    let mut visited = BTreeSet::new();
+    while let Some(curr) = stack.pop() {
+        if !visited.insert(curr) {
+            continue;
+        }
+        if let Some(children) = edges.get(&curr) {
+            for &next in children {
+                if next == proposed_parent {
+                    return true;
+                }
+                stack.push(next);
+            }
+        }
+    }
+    false
+}
 
 // ---------------------------------------------------------------------------
 // 3D vector helpers

@@ -29,7 +29,7 @@ pub fn plan_brep_file(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
 ) -> Result<ExportBody, CodecError> {
-    let ir = input.ir;
+    let ir = input.ir();
     let display = DisplayIndex::of(ir);
     let (complete, mut losses) =
         match without_partial_topology(ctx, ir, "BREP", "its shells are written as a compound")? {

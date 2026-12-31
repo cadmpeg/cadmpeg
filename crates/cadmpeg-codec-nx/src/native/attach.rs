@@ -2292,10 +2292,11 @@ fn attach_feature_operations(
                         }
                         continue;
                     };
-                    let Some(constraint_id) = sketch_constraint_identity(&format!(
-                        "{sketch_key}-oid-{}",
-                        constraint.object_id
-                    )) else {
+                    let constraint_key = match constraint.sub_index {
+                        Some(sub) => format!("{sketch_key}-oid-{}-{sub}", constraint.object_id),
+                        None => format!("{sketch_key}-oid-{}", constraint.object_id),
+                    };
+                    let Some(constraint_id) = sketch_constraint_identity(&constraint_key) else {
                         if let Some(next) = unread.checked_add(1) {
                             unread = next;
                         }
@@ -2306,6 +2307,16 @@ fn attach_feature_operations(
                         | SketchConstraintKind::Distance { a, b, .. }
                         | SketchConstraintKind::Angle { a, b, .. } => {
                             for op in [a, b] {
+                                if let crate::native::operation::SketchConstraintOperand::Entity(
+                                    id,
+                                ) = op
+                                {
+                                    used_vertex_ids.insert(id.clone());
+                                }
+                            }
+                        }
+                        SketchConstraintKind::Symmetric { a, b, about } => {
+                            for op in [a, b, about] {
                                 if let crate::native::operation::SketchConstraintOperand::Entity(
                                     id,
                                 ) = op

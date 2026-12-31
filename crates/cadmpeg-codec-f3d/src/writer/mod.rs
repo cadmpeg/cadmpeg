@@ -55,7 +55,11 @@ impl<'a> KeptArchive<'a> {
         self.scan.get_or_read(|| {
             ctx.with_arena(self.arena, |ctx| {
                 let root = ctx.open_input(self.bytes, "F3D retained source archive")?;
-                crate::container::scan_for_write(ctx, root)
+                crate::container::scan_with(
+                    ctx,
+                    root,
+                    crate::container::ScanOptions::new(crate::container::ScanScope::Write, 1),
+                )
             })
         })
     }
@@ -91,7 +95,11 @@ pub(in crate::writer) fn read_written_document<T>(
     read: impl FnOnce(&CadIr, &F3dNative) -> T,
 ) -> Result<T, CodecError> {
     read_written(archive, policy, |ctx, root| {
-        let scan = crate::container::scan_for_write(ctx, root)?;
+        let scan = crate::container::scan_with(
+            ctx,
+            root,
+            crate::container::ScanOptions::new(crate::container::ScanScope::Write, 1),
+        )?;
         let ir = crate::f3z::decode_scanned(ctx, token, &scan)?.ir;
         let native = primitives::f3d_native(ctx, token, &ir)?.unwrap_or_default();
         Ok(read(&ir, &native))

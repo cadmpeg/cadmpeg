@@ -117,6 +117,13 @@ fn missing(operation: &Operation) -> Option<&'static str> {
             ..
         } => Some("the support side of the chamfer is unresolved"),
         Operation::Hole(hole) if matches!(hole.end, HoleEnd::ThroughNext) => Some(NEXT_EXIT),
+        Operation::Hole(hole)
+            if hole.thread.as_ref().is_some_and(|thread| {
+                thread.standard.is_none() && thread.designation.is_some()
+            }) =>
+        {
+            Some("the thread designation has no standard")
+        }
         Operation::Thread {
             standard: None,
             designation: Some(_),

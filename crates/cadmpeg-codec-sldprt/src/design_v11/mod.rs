@@ -735,6 +735,7 @@ pub(crate) fn project(
         &brep,
         &edge_flange::Inputs {
             edge_flanges: &edge_flanges,
+            edges: &typed.flange_edges,
             rules: &sheet_metal_rules,
             templates: &templates,
             parameters: &parameters,

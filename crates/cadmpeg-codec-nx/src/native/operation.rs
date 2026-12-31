@@ -535,6 +535,11 @@ pub(crate) enum SketchConstraintKind {
         first: [SketchConstraintOperand; 2],
         second: [SketchConstraintOperand; 2],
     },
+    Symmetric {
+        a: SketchConstraintOperand,
+        b: SketchConstraintOperand,
+        about: SketchConstraintOperand,
+    },
     Fixed(SketchEntityId),
     Distance {
         a: SketchConstraintOperand,
@@ -618,6 +623,11 @@ impl SketchConstraintKind {
                     SketchConstraintOperand::resolve(second[0], by_oid, by_vertex_oid)?,
                     SketchConstraintOperand::resolve(second[1], by_oid, by_vertex_oid)?,
                 ],
+            },
+            ResolvedConstraintKind::Symmetric { a, b, about } => Self::Symmetric {
+                a: SketchConstraintOperand::resolve(*a, by_oid, by_vertex_oid)?,
+                b: SketchConstraintOperand::resolve(*b, by_oid, by_vertex_oid)?,
+                about: SketchConstraintOperand::resolve(*about, by_oid, by_vertex_oid)?,
             },
             ResolvedConstraintKind::Fixed(op) => {
                 match SketchConstraintOperand::resolve(*op, by_oid, by_vertex_oid)? {

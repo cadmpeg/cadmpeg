@@ -381,10 +381,7 @@ pub(crate) fn read_split(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
         native_options,
         ..Split::new(SplitMode::ByTools {
             targets: (!target_ids.is_empty()).then_some(targets),
-            tools: SplitTool::Geometry {
-                tools,
-                extend: None,
-            },
+            tools: SplitTool::of(tools, None),
             method: None,
             kept: None,
         })

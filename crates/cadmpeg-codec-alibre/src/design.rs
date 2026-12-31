@@ -26,7 +26,7 @@ use cadmpeg_ir::design::names::{CodecName, NameTable};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Bore, Chamfer, ChamferSet, ChamferSize, Fillet, FilletSection, FilletSet,
-    FilletSize, Hole, HoleHead, HolePositions, HoleShape, StationAt, Stations, ValueStation,
+    FilletSize, Hole, HoleHead, HolePositions, HoleShape, Stations,
 };
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{BendAllowance, BendSpec, Relief, SheetMetalRule};
@@ -913,53 +913,37 @@ impl Projection<'_> {
                 radius,
                 end_radius,
                 edge_signatures,
-            } => FeatureOperation::Fillet(Box::new(Fillet {
-                sets: vec![FilletSet::Edges {
-                    edges: {
-                        let native = edge_signatures
-                            .iter()
-                            .map(|text| signature_text(text))
-                            .collect();
-                        match self.edge_picks(edge_signatures, at) {
-                            Some((picks, _)) => picks_of(picks, native)?,
-                            None => unread(native)?,
-                        }
-                    },
-                    section: FilletSection {
-                        size: Some(match end_radius {
-                            None => FilletSize::Radius(self.dimension(*radius)),
-                            Some(end) => FilletSize::Variable(Stations {
-                                points: [(0.0, *radius), (1.0, *end)]
-                                    .into_iter()
-                                    .map(|(at, parameter)| {
-                                        Ok(ValueStation {
-                                            value: Some(self.dimension(parameter)),
-                                            ..ValueStation::new(StationAt::Parameter {
-                                                along: Along::Chain {},
-                                                fraction: Some(Dimension::Literal(
-                                                    Fraction::new(at).ok_or_else(|| {
-                                                        invalid("a station lies outside the chain")
-                                                    })?,
-                                                )),
-                                            })
-                                        })
-                                    })
-                                    .collect::<Result<_, CodecError>>()?,
-                                law: self.proven(at).map(|radius| radius.law.clone()),
-                                chain_start: self
-                                    .fillet_start(at, edge_signatures)
-                                    .map(|pick| picks_of(vec![pick], Vec::new()))
-                                    .transpose()?,
-                                ..Stations::new()
-                            }),
+            } => FeatureOperation::Fillet(Box::new(Fillet::single_set(FilletSet::Edges {
+                edges: {
+                    let native = edge_signatures
+                        .iter()
+                        .map(|text| signature_text(text))
+                        .collect();
+                    match self.edge_picks(edge_signatures, at) {
+                        Some((picks, _)) => picks_of(picks, native)?,
+                        None => unread(native)?,
+                    }
+                },
+                section: FilletSection {
+                    size: Some(match end_radius {
+                        None => FilletSize::Radius(self.dimension(*radius)),
+                        Some(end) => FilletSize::Variable(Stations {
+                            law: self.proven(at).map(|radius| radius.law.clone()),
+                            chain_start: self
+                                .fillet_start(at, edge_signatures)
+                                .map(|pick| picks_of(vec![pick], Vec::new()))
+                                .transpose()?,
+                            ..Stations::between(
+                                Along::Chain {},
+                                [Some(self.dimension(*radius)), Some(self.dimension(*end))],
+                            )
                         }),
-                        ..FilletSection::new()
-                    },
-                    spine: None,
-                    hold: [None, None],
-                }],
-                ..Fillet::new(BlendControls::new())
-            })),
+                    }),
+                    ..FilletSection::new()
+                },
+                spine: None,
+                hold: [None, None],
+            }))),
             Operation::Chamfer {
                 first,
                 second,
@@ -1602,9 +1586,18 @@ pub(crate) fn project(
                 let curve = match curve {
                     crate::history::SpatialCurve::Point(at) => SpatialCurve::Point(point3(*at)?),
                     crate::history::SpatialCurve::Line { start, end } => {
-                        BoundedCurve::segment(point3(*start)?, point3(*end)?)
-                            .map(SpatialCurve::Bounded)
-                            .ok_or_else(|| invalid("a spatial sketch line has no length"))?
+                        let start = point3(*start)?;
+                        match BoundedCurve::segment(start, point3(*end)?) {
+                            Some(segment) => SpatialCurve::Bounded(segment),
+                            None => {
+                                notes.push(AlibreLossCode::HistorySpatialGeometryUnmapped.note(
+                                    format!(
+                                        "Alibre spatial sketch line #{record} has no length and is stated as a point"
+                                    ),
+                                ));
+                                SpatialCurve::Point(start)
+                            }
+                        }
                     }
                 };
                 spatial_entities.push(SketchEntity::<Spatial>::new(
