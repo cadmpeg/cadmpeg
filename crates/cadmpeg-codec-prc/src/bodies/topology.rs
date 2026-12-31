@@ -30,7 +30,9 @@ use super::bounds;
 use super::curves::{carrier_is_reversed, carrier_range, conic_range, surface_curve, CurveLowerer};
 use super::input::{BodyBuildContext, BodyInput, BodyLoss};
 use super::lift::{self, pcurve_domain, Lifted, Support};
-use super::math::{carrier_uv_map, index_sum, scale_point3};
+use super::math::{
+    carrier_uv_map, curve_copy_is_assumed, index_sum, scale_point3, surface_map_is_assumed,
+};
 use super::surfaces::SurfaceLowerer;
 
 /// Gap below which the ends of a wire curve are one point, when the context
@@ -757,6 +759,16 @@ pub(crate) fn assemble_body(
         }
     }
 
+    // Faces and wire edges that rest on an assumed parameterization.
+    let mut assumed_faces = 0_usize;
+    let assumed_edge =
+        |curve: Option<usize>| curve.is_some_and(|ci| curve_copy_is_assumed(&input.curves, ci));
+    let assumed_wires = input
+        .wire_edges
+        .iter()
+        .filter(|edge| assumed_edge(edge.curve))
+        .count();
+
     // Build faces, loops, and coedges.
     let mut shell_face_rings: BTreeMap<ShellId, Vec<Vec<Vec<Point3>>>> = BTreeMap::new();
     for (fi, face) in input.faces.iter().enumerate() {
@@ -774,6 +786,7 @@ pub(crate) fn assemble_body(
 
         let mut loop_ids = Vec::with_capacity(face.loops.len());
         let mut face_rings_pts = Vec::new();
+        let mut has_pcurves = false;
         for (li, lp) in face.loops.iter().enumerate() {
             let lid = crate::ids::loop_id(s_idx, fs_idx, c_idx, b_idx, local_loops.len())?;
             if let Some(vi) = lp.vertex_only {
@@ -847,6 +860,7 @@ pub(crate) fn assemble_body(
                 } else {
                     Sense::Reversed
                 };
+                has_pcurves |= !pcurves.is_empty();
                 local_coedges.push(Coedge {
                     pcurves,
                     ..Coedge::new(
@@ -916,6 +930,19 @@ pub(crate) fn assemble_body(
                 .push(face_rings_pts);
         }
 
+        let on_assumed_map = has_pcurves
+            && face
+                .surface
+                .is_some_and(|si| surface_map_is_assumed(&input.surfaces, &input.curves, si));
+        let on_assumed_edge = face
+            .loops
+            .iter()
+            .flat_map(|boundary| &boundary.coedges)
+            .any(|co| assumed_edge(input.edges.get(co.edge_index).and_then(|e| e.curve)));
+        if on_assumed_map || on_assumed_edge {
+            assumed_faces = index_sum(assumed_faces, 1)?;
+        }
+
         // A face without a loop covers a surface that closes on itself. One
         // that is not shown to do so has a boundary that is not known.
         let unknown = loop_ids.is_empty() && !closed_faces.contains(&fi);
@@ -967,6 +994,11 @@ pub(crate) fn assemble_body(
     }
 
     losses.append(&mut curve_losses);
+    if assumed_faces > 0 || assumed_wires > 0 {
+        losses.push(BodyLoss::ParameterizationAssumed(format!(
+            "{prefix}: {assumed_faces} faces and {assumed_wires} wire edges rest on an assumed parameterization: a surface swept from curves, a copy or an offset runs in the declared parameters of what it is made from, a ruled surface starts at its first curve, and a surface from curves runs along its first curve in u"
+        )));
+    }
 
     // Link radial rings around every shared edge.
     radial_rings::link(&mut local_coedges);

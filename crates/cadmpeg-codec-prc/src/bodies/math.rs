@@ -303,6 +303,81 @@ fn curve_carrier_map(curves: &[CurveInput], index: usize, scale: f64) -> [f64; 2
     }
 }
 
+/// Whether the normal of the CADIR carrier of surface `index` is opposite to
+/// the PRC surface normal.
+#[must_use]
+pub(crate) fn carrier_reverses_normal(surfaces: &[SurfaceInput], index: usize) -> bool {
+    base_surface(surfaces, index)
+        .is_some_and(|base| matches!(base.surface.kind, SurfaceInputKind::Ruled { .. }))
+}
+
+/// Curve `index` and the curves that it is a copy or an offset of.
+fn curve_chain(curves: &[CurveInput], index: usize) -> impl Iterator<Item = &CurveInput> {
+    std::iter::successors(curves.get(index), |curve| match &curve.kind {
+        CurveInputKind::Offset { base, .. }
+        | CurveInputKind::Transformed {
+            base,
+            nonlinear: false,
+            ..
+        } => curves.get(*base),
+        _ => None,
+    })
+    .take(MAX_CARRIER_DEPTH + 1)
+}
+
+/// Whether the coefficients of `curve` move its parameter.
+fn has_coefficients(curve: &CurveInput) -> bool {
+    [0.0, 1.0]
+        .iter()
+        .any(|&t| map_curve_param(curve.param, t).to_bits() != t.to_bits())
+}
+
+/// Whether curve `index` is a copy or an offset of a curve whose parameters are
+/// not its implicit ones, so that the parameters the copy runs in are assumed.
+#[must_use]
+pub(crate) fn curve_copy_is_assumed(curves: &[CurveInput], index: usize) -> bool {
+    curve_chain(curves, index).skip(1).any(has_coefficients)
+}
+
+/// Whether [`carrier_uv_map`] for surface `index` rests on a reading that the
+/// stored data does not settle.
+#[must_use]
+pub(crate) fn surface_map_is_assumed(
+    surfaces: &[SurfaceInput],
+    curves: &[CurveInput],
+    index: usize,
+) -> bool {
+    let mut surface = surfaces.get(index);
+    for _ in 0..=MAX_SURFACE_DEPTH {
+        let Some(
+            SurfaceInputKind::Offset { base, .. }
+            | SurfaceInputKind::Transformed {
+                base,
+                nonlinear: false,
+                ..
+            },
+        ) = surface.map(|surface| &surface.kind)
+        else {
+            break;
+        };
+        surface = surfaces.get(*base);
+        if surface.is_some_and(|under| implicit_uv_map(under.uv_param) != IDENTITY_AFFINE2) {
+            return true;
+        }
+    }
+    match surface.map(|surface| &surface.kind) {
+        Some(SurfaceInputKind::Extrusion { base_curve, .. }) => {
+            curve_chain(curves, *base_curve).any(has_coefficients)
+        }
+        // The order of the two curves is assumed, with any coefficients.
+        Some(SurfaceInputKind::Ruled { .. } | SurfaceInputKind::FromCurves { .. }) => true,
+        Some(SurfaceInputKind::Revolution { base_curve, .. }) => {
+            curve_copy_is_assumed(curves, *base_curve)
+        }
+        _ => false,
+    }
+}
+
 /// The map from the declared PRC parameters of surface `index` to the
 /// parameters of its CADIR carrier, whose lengths are millimetres. A surface
 /// swept from curves runs in the parameters of their carriers. `None` for a
@@ -343,7 +418,9 @@ pub(crate) fn carrier_uv_map(
             if a.to_bits() != c.to_bits() || b.to_bits() != d.to_bits() {
                 return None;
             }
-            [[a, 0.0, b], [0.0, 1.0, 0.0]]
+            // PRC runs `u` across from the first curve to the second and `v`
+            // along them; the neutral ruled surface runs the other way round.
+            [[0.0, a, b], [1.0, 0.0, 0.0]]
         }
         SurfaceInputKind::FromCurves { first, second, .. } => {
             let ([a, b], [c, d]) = (curve(*first), curve(*second));

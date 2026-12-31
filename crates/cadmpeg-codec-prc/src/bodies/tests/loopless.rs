@@ -2,7 +2,11 @@
 //! Faces that state no loop, and the parameters of the surfaces they are on.
 
 use super::super::curves::carrier_range;
+use super::super::lift::{lift, Lifted, Support};
 use super::*;
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 /// Assembles `input`, in metres, and returns the arenas and the losses.
 fn assemble_in_metres(input: BodyInput) -> (Topology, Vec<LossNote>) {
@@ -777,13 +781,19 @@ fn assert_vertices(topo: &Topology, expected: &[[f64; 3]]) {
     }
 }
 
-fn swept_from(curves: Vec<Curve>, surface: Surface) -> Topology {
+/// The face on `surface` swept from `curves`, bounded, with `assumed` notes of
+/// an assumed parameterization and no other loss.
+fn swept_from(curves: Vec<Curve>, surface: Surface, assumed: usize) -> Topology {
     let (topo, losses) = lower_one_face(PlainGeomTables {
         curves,
         surfaces: vec![surface],
         ..PlainGeomTables::default()
     });
-    assert_bounded(&topo, &losses);
+    assert_eq!(losses.len(), assumed, "{losses:?}");
+    assert!(losses
+        .iter()
+        .all(|n| PrcLossCode::GeometryParameterizationAssumed.matches(n)));
+    assert_bounded(&topo, &[]);
     topo
 }
 
@@ -804,9 +814,9 @@ fn a_surface_swept_from_a_curve_runs_in_the_parameters_of_that_curve() {
             [low, 10.0, 0.0],
         ]
     };
-    let topo = swept_from(vec![line_at(1.0, 0.0)], extrusion());
+    let topo = swept_from(vec![line_at(1.0, 0.0)], extrusion(), 0);
     assert_vertices(&topo, &corners(10.0, 30.0));
-    let topo = swept_from(vec![line_at(2.0, 1.0)], extrusion());
+    let topo = swept_from(vec![line_at(2.0, 1.0)], extrusion(), 1);
     assert_vertices(&topo, &corners(30.0, 70.0));
 
     let revolution = |low: [f64; 2], high: [f64; 2]| Surface::Revolution {
@@ -820,7 +830,11 @@ fn a_surface_swept_from_a_curve_runs_in_the_parameters_of_that_curve() {
         base_curve: Some(1),
     };
     let annulus = revolution([0.0, 1.0], [TAU, 3.0]);
-    let topo = swept_from(vec![line_at(1.0, 0.0)], annulus);
+    let topo = swept_from(vec![line_at(1.0, 0.0)], annulus, 0);
+    assert_vertices(&topo, &[[10.0, 0.0, 0.0], [30.0, 0.0, 0.0]]);
+    // The parameter of a revolved curve with coefficients is settled.
+    let scaled = revolution([0.0, 0.5], [TAU, 1.5]);
+    let topo = swept_from(vec![line_at(2.0, 0.0)], scaled, 0);
     assert_vertices(&topo, &[[10.0, 0.0, 0.0], [30.0, 0.0, 0.0]]);
 
     // An ellipse whose second radius is the larger starts a quarter turn
@@ -837,7 +851,7 @@ fn a_surface_swept_from_a_curve_runs_in_the_parameters_of_that_curve() {
         radius_at_y: 2.0,
     };
     let quarter = revolution([0.0, 0.0], [FRAC_PI_2, FRAC_PI_2]);
-    let topo = swept_from(vec![ellipse], quarter);
+    let topo = swept_from(vec![ellipse], quarter, 0);
     assert_vertices(
         &topo,
         &[
@@ -948,6 +962,100 @@ fn a_stated_tolerance_does_not_close_a_surface_of_real_size() {
     let (topo, losses) = lower_listed_faces(tables, &[1]);
     assert!(losses.is_empty(), "{losses:?}");
     assert_eq!(shape(&topo), (1, 4, 0, BodyKind::Sheet));
+}
+
+#[test]
+fn a_ruled_surface_runs_across_from_its_first_curve_and_closes_along_its_curves() {
+    let circle = |radius: f64| Curve::Circle {
+        content: Default::default(),
+        transform: None,
+        param: Parameterization {
+            interval: Interval { min: 0.0, max: TAU },
+            coeff_a: 1.0,
+            coeff_b: 0.0,
+        },
+        radius,
+    };
+    let ruled = || Surface::Ruled {
+        content: Default::default(),
+        transform: None,
+        uv: uv([0.0, 0.0], [1.0, TAU]),
+        first_curve: Some(1),
+        second_curve: Some(2),
+    };
+    let curves = || vec![circle(2.0), circle(1.0)];
+    let topo = swept_from(curves(), ruled(), 1);
+    // The PRC normal of this annulus is along -z, against that of the carrier.
+    assert_eq!(topo.faces[0].sense, Sense::Reversed);
+    assert_eq!((topo.loops.len(), topo.edges.len()), (2, 2));
+    assert_vertices(&topo, &[[20.0, 0.0, 0.0], [10.0, 0.0, 0.0]]);
+
+    // An offset moves along the PRC normal.
+    let (topo, _) = lower_one_face(PlainGeomTables {
+        curves: curves(),
+        surfaces: vec![
+            ruled(),
+            Surface::Offset {
+                content: Default::default(),
+                transform: None,
+                uv: uv([0.0, 0.0], [1.0, TAU]),
+                base_surface: Some(1),
+                offset_distance: 1.0,
+            },
+        ],
+        ..PlainGeomTables::default()
+    });
+    assert_eq!(topo.vertices.len(), 2);
+    for vertex in &topo.vertices {
+        assert!((position(&topo, &vertex.id)[2] + 10.0).abs() < 1.0e-9);
+    }
+}
+
+#[test]
+fn a_copy_of_a_surface_with_coefficients_is_assumed_to_run_in_its_parameters() {
+    let flat = plane(uv([0.0, 0.0], [1.0, 2.0]).domain, 2.0);
+    let (_, losses) = lower_one_face(copied(flat, [0.0, 0.0], [1.0, 2.0]));
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(PrcLossCode::GeometryParameterizationAssumed.matches(&losses[0]));
+}
+
+#[test]
+fn a_parameter_curve_of_several_segments_on_a_plane_is_not_read_as_a_line() {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let decode = DecodeContext::new(&arena, &policy, DecodeDemand::default());
+    // It ends at v = 1 after it has reached v = 2.
+    let pcurve = PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 2.0, 2.0],
+            [[0.0, 0.0], [0.0, 2.0], [0.0, 1.0]]
+                .iter()
+                .map(|p| Point2::new(p[0], p[1]))
+                .collect(),
+            None,
+            false,
+        )
+        .expect("a polyline"),
+    };
+    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("a plane"),
+    ));
+    let lifted = lift(&decode, &Support::Surface(&surface), &pcurve)
+        .expect("within budget")
+        .expect("lifted");
+    assert!(matches!(
+        lifted,
+        Lifted::Solved {
+            geometry: SolvedCurveGeometry::Nurbs(_),
+            ..
+        }
+    ));
 }
 
 #[test]

@@ -26,13 +26,13 @@
 
 **Need.** A file with a hyperbola edge and one with a rotated parameter curve.
 
-### PRC-06. Parameters of surfaces of revolution, extrusion, and blends
+### PRC-06. Parameters of surfaces swept from curves, of copies, and of blends
 
-**Question.** Which implicit parameters do `SURF_Revolution`, `SURF_Extrusion`, and `SURF_Blend01` and `04` use along their curves?
+**Question.** Which parameter of its curves does a `SURF_Extrusion`, `SURF_Ruled` or `SURF_FromCurves` run in: the declared one, which the curve coefficients take to the implicit one, or the implicit one? From which curve does `u` of a `SURF_Ruled` run? Which curve of a `SURF_FromCurves` does `u` run along? Does an offset or a transformed copy of a surface or of a curve run in the declared parameters of what it is made from, or in the implicit ones? Which implicit parameters do `SURF_Blend01` and `04` use along their curves?
 
-**Known.** The reader lowers revolution and extrusion surfaces from their curves and axis or sweep vector. It keeps no parameter curve on them lowers a blend of type `01` or `02` with one radius as a rolling-ball blend, and leaves a blend of type `04`, or of a radius that varies, without a carrier. A blend of type `01` keeps no parameter curve.
+**Known.** `SURF_Revolution` runs in the declared parameter of its profile curve. The reader takes the same rule for extrusion, ruled and surface-from-curves constructions, and for copies and offsets. It takes `u = 0` of a ruled surface on the first curve, and `u` of a surface from curves along the first curve. The knots of a spline surface under a copy are taken back through the surface coefficients. A ruled surface whose two curves take its parameter to different implicit parameters gets no parameter curves and no boundary. The reader lowers a blend of type `01` or `02` with one radius as a rolling-ball blend, and leaves a blend of type `04`, or of a radius that varies, without a carrier. A blend of type `01` keeps no parameter curve.
 
-**Need.** Faces of these kinds with parameter curves and known vertex positions.
+**Need.** A face with parameter curves and known vertex positions on each of these: an extrusion and a ruled surface whose profile curves have coefficients other than `(1, 0)`; a ruled surface and a surface from curves whose two curves differ; a transformed copy and an offset of a surface and of a curve that have such coefficients; and a blend of each type.
 
 ### PRC-07. Layouts not read
 

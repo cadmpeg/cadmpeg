@@ -26,6 +26,7 @@ pub(crate) enum PrcLossCode {
     GeometryPcurveUnsupported,
     GeometryFaceIncomplete,
     GeometryFaceOrientationUnstated,
+    GeometryParameterizationAssumed,
     GeometryLoopMalformed,
     GeometryTopologyMalformed,
     GeometryWireAdjusted,
@@ -128,6 +129,10 @@ impl PrcLossCode {
             Self::GeometryFaceOrientationUnstated => (
                 "geometry.face-orientation-unstated",
                 LossTaxonomy::TopologyGaugeSubstituted,
+            ),
+            Self::GeometryParameterizationAssumed => (
+                "geometry.parameterization-assumed",
+                LossTaxonomy::CarrierAxisInferred,
             ),
             Self::GeometryLoopMalformed => (
                 "geometry.loop-malformed",
@@ -370,6 +375,11 @@ mod tests {
                 PrcLossCode::GeometryFaceOrientationUnstated,
                 "geometry.face-orientation-unstated",
                 LossTaxonomy::TopologyGaugeSubstituted,
+            ),
+            (
+                PrcLossCode::GeometryParameterizationAssumed,
+                "geometry.parameterization-assumed",
+                LossTaxonomy::CarrierAxisInferred,
             ),
             (
                 PrcLossCode::GeometryLoopMalformed,

@@ -502,6 +502,9 @@ pub(crate) enum BodyLoss {
     FaceIncomplete(String),
     /// Faces state no orientation in their shell.
     OrientationUnstated(String),
+    /// Parameter curves, boundaries or edges rest on a reading of a
+    /// parameterization that the stored data does not settle.
+    ParameterizationAssumed(String),
     /// A loop could not be ordered or had invalid coedge references.
     LoopMalformed(String),
     /// A body or shell carried an unsupported or empty topology item.

@@ -37,8 +37,8 @@ use super::input::{
 };
 use super::math::index_sum;
 use super::math::{
-    apply_affine2, apply_affine3_point, apply_affine3_vector, cone_origin_shift, dist3,
-    implicit_uv_map, is_domain_sentinel, is_identity_affine3, normalize3,
+    apply_affine2, apply_affine3_point, apply_affine3_vector, carrier_reverses_normal,
+    cone_origin_shift, dist3, implicit_uv_map, is_domain_sentinel, is_identity_affine3, normalize3,
     scale_affine3_translation, scale_point3, to_ir_transform, TURN_TOLERANCE,
 };
 
@@ -630,7 +630,15 @@ impl SurfaceLowerer<'_> {
                 if let Some(base_id) =
                     self.lower_surface(ctx, *base, curves, index_sum(depth, 1)?)?
                 {
-                    match ParallelOffsetSurfaceConstruction::try_new(base_id, *distance * s, None) {
+                    match ParallelOffsetSurfaceConstruction::try_new(
+                        base_id,
+                        if carrier_reverses_normal(self.surfaces_in, *base) {
+                            -*distance * s
+                        } else {
+                            *distance * s
+                        },
+                        None,
+                    ) {
                         Ok(off) => self.push_placed_procedural(
                             idx,
                             ProceduralSurfaceDefinition::ParallelOffset(off),

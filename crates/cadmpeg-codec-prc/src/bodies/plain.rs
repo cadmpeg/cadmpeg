@@ -21,7 +21,9 @@ use super::input::{
     PcurveInput, PcurveInputKind, PcurveUseInput, SurfaceInput, SurfaceInputKind, UvParam,
     VertexInput, WireEdgeInput, RADIUS_TOLERANCE,
 };
-use super::math::{affine3_from_col_major, dist3, identity_affine3, index_sum};
+use super::math::{
+    affine3_from_col_major, carrier_reverses_normal, dist3, identity_affine3, index_sum,
+};
 
 /// Normalizes one plain body at 0-based `body_idx` inside `ctx`.
 /// Returns `Ok(None)` when the slot holds a compressed body rather than a plain
@@ -392,7 +394,8 @@ impl<'a> PlainBuilder<'a> {
         Ok(Some(FaceInput {
             shell_index,
             surface: surf_idx,
-            same_sense: face_orient != 0,
+            same_sense: (face_orient != 0)
+                != surf_idx.is_some_and(|si| carrier_reverses_normal(&self.surfaces, si)),
             tolerance: positive_opt(*tolerance),
             name: base_name(base),
             trim: trim_domain.map(|d| [d.min, d.max]),

@@ -1072,6 +1072,7 @@ fn loss_codes_match_expected_descriptors() {
         PrcLossCode::GeometryPcurveUnsupported,
         PrcLossCode::GeometryFaceIncomplete,
         PrcLossCode::GeometryFaceOrientationUnstated,
+        PrcLossCode::GeometryParameterizationAssumed,
         PrcLossCode::GeometryLoopMalformed,
         PrcLossCode::GeometryTopologyMalformed,
         PrcLossCode::GeometryWireAdjusted,

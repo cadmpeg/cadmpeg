@@ -100,6 +100,9 @@ fn loss_to_note(loss: BodyLoss) -> LossNote {
         BodyLoss::OrientationUnstated(msg) => {
             PrcLossCode::GeometryFaceOrientationUnstated.note(msg)
         }
+        BodyLoss::ParameterizationAssumed(msg) => {
+            PrcLossCode::GeometryParameterizationAssumed.note(msg)
+        }
         BodyLoss::LoopMalformed(msg) => PrcLossCode::GeometryLoopMalformed.note(msg),
         BodyLoss::TopologyMalformed(msg) => PrcLossCode::GeometryTopologyMalformed.note(msg),
         BodyLoss::WireAdjusted(msg) => PrcLossCode::GeometryWireAdjusted.note(msg),
