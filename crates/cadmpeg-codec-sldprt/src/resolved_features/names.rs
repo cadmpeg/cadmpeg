@@ -87,7 +87,7 @@ pub(crate) fn name_marker(payload: &[u8]) -> [u8; 5] {
 }
 
 /// The most UTF-16 code units of an object's name.
-const NAME_UNITS_MAX: usize = 128;
+pub(crate) const NAME_UNITS_MAX: usize = 128;
 
 /// The code units of the name behind the two bytes of the class token at `token_at`.
 pub(super) fn object_name(payload: &[u8], token_at: usize) -> Option<Range<usize>> {

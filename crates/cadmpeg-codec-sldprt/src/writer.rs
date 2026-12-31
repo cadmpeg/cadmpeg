@@ -2201,10 +2201,13 @@ fn active_configuration_patched(
     Ok(Some((output, dropped)))
 }
 
-/// A feature-input object name: a `CString` whose u8 count counts UTF-16
-/// code units.
-const FEATURE_INPUT_OBJECT_NAME: TextCapacity =
-    TextCapacity::new("feature-input object name", TextUnit::Utf16CodeUnit, 255);
+/// A feature-input object name: a `CString` of at most the code units that the
+/// name reader takes.
+const FEATURE_INPUT_OBJECT_NAME: TextCapacity = TextCapacity::new(
+    "feature-input object name",
+    TextUnit::Utf16CodeUnit,
+    crate::resolved_features::names::NAME_UNITS_MAX,
+);
 
 /// Every text field this writer fits to its width (§3.4). The widths test
 /// checks each against its stored count.
@@ -2483,9 +2486,6 @@ fn splice_renamed_names(
             ))
         })?;
         let utf16 = rename.value.as_str().encode_utf16().collect::<Vec<_>>();
-        let length = u8::try_from(utf16.len()).map_err(|_| {
-            CodecError::NotImplemented("feature-input object name exceeds 255 UTF-16 units".into())
-        })?;
         let start = usize::try_from(name.offset).map_err(|_| {
             CodecError::Malformed("feature-input name offset exceeds address space".into())
         })?;
@@ -2500,11 +2500,11 @@ fn splice_renamed_names(
                 "feature-input name marker does not match retained payload".into(),
             ));
         }
-        let mut replacement = name_marker.to_vec();
-        replacement.push(length);
-        for unit in utf16 {
-            replacement.extend_from_slice(&unit.to_le_bytes());
-        }
+        let text = cadmpeg_core::mfc_string::encode_units(&utf16).ok_or_else(|| {
+            CodecError::NotImplemented("feature-input object name has too many code units".into())
+        })?;
+        let mut replacement = name_marker[..2].to_vec();
+        replacement.extend(text);
         splices.push(cadmpeg_core::bytes::Splice {
             range: start..end,
             with: std::borrow::Cow::Owned(replacement),
