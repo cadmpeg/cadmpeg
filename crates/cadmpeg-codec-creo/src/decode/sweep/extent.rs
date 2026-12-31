@@ -18,10 +18,11 @@ use crate::decode::analytic::planes::{canonical_plane, placed_planes, reconciled
 use crate::decode::operation::{ExtrudeExtent, SweepTravel};
 use crate::loss::CreoLossCode;
 use crate::plane::PlaneEquation;
-use crate::uniqueness::{exactly_one, UniqueById};
+use crate::uniqueness::UniqueById;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::document::CadIr;
@@ -888,18 +889,15 @@ pub(in super::super) fn generated_rectilinear_plane_extent(
             if section_flip {
                 section_normal = section_normal.map(|component| -component);
             }
-            let mut axial_families = families.iter().filter(|family| {
+            let axial_families = families.iter().filter(|family| {
                 Vector3::from(section_normal)
                     .dot(*family.normal.as_raw())
                     .abs()
                     >= 1.0 - EPS_SWEEP_EXTENT_DEGENERATE
             });
-            let Some(family) = axial_families.next() else {
+            let Some(family) = exactly_one(axial_families) else {
                 return Ok(None);
             };
-            if axial_families.next().is_some() {
-                return Ok(None);
-            }
             return Ok(rectilinear_extent_from_section_plane(
                 family,
                 section_plane.origin,
@@ -911,17 +909,14 @@ pub(in super::super) fn generated_rectilinear_plane_extent(
         SectionPlaneEvidence::Missing => {}
     }
 
-    let mut candidates = families.iter().filter_map(|family| {
+    let candidates = families.iter().filter_map(|family| {
         let (direction, length) =
             rectilinear_family_extent(family, start_reversed, station_tolerance)?;
         Some((direction.map(|component| component * length), length))
     });
-    let Some((vector, length)) = candidates.next() else {
+    let Some((vector, length)) = exactly_one(candidates) else {
         return Ok(None);
     };
-    if candidates.next().is_some() {
-        return Ok(None);
-    }
     let Some(direction) = normalize(vector) else {
         return Ok(None);
     };

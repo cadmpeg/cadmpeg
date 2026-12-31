@@ -627,7 +627,10 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 8 | 4 | `entity` | `u32` | little | spec | \| 8 \| `u32` identifier of the fixed curve \| |
-| 12 | 18 | `tail` | `bytes[18]` | little | spec | \| 12 \| 18-byte whole-entity selector \| |
+| 12 | 4 | `point` | `u32` | little | spec | \| 12 \| `u32` point number \| |
+| 16 | 6 | `zero` | `bytes[6]` | little | spec | \| 16 \| six zero bytes \| · value `[0, 0, 0, 0, 0, 0]` |
+| 22 | 4 | `point_repeat` | `u32` | little | spec | \| 22 \| `u32` point number, repeated \| |
+| 26 | 4 | `selector` | `u32` | little | spec | \| 26 \| `u32` selector of the fixed part \| |
 
 Unstated regions:
 

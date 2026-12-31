@@ -12,12 +12,11 @@ const OWNER: &str = "Sld_BasicData";
 ///
 /// A nonzero `fixed_model_eps` has no reading, so it states no accuracy.
 pub(crate) fn from_text(persistence: &Persistence) -> Option<PositiveReal> {
-    let mut owners = persistence
+    let owners = persistence
         .objects
         .iter()
         .filter(|object| object.name == OWNER);
-    let owner = owners.next()?;
-    owners.next().is_none().then_some(())?;
+    let owner = cadmpeg_core::decode::exactly_one(owners)?;
     let real = |name| {
         persistence
             .unique_real_scalar(owner.offset, name)
@@ -38,14 +37,12 @@ pub(crate) fn from_text(persistence: &Persistence) -> Option<PositiveReal> {
 pub(crate) fn from_binary<'a>(
     sections: impl IntoIterator<Item = &'a [u8]>,
 ) -> Option<PositiveReal> {
-    let mut sections = sections.into_iter();
-    let section = sections.next()?.strip_prefix(b"#BasBasData\n")?;
-    sections.next().is_none().then_some(())?;
+    let section =
+        cadmpeg_core::decode::exactly_one(sections.into_iter())?.strip_prefix(b"#BasBasData\n")?;
     section.strip_prefix(b"\xe0\x00Sld_BasBasData\0\xe3")?;
     let field = |label: &[u8]| {
-        let mut hits = cadmpeg_core::bytes::find_iter(section, label);
-        let offset = hits.next()?.checked_add(label.len())?;
-        hits.next().is_none().then_some(())?;
+        let hits = cadmpeg_core::bytes::find_iter(section, label);
+        let offset = cadmpeg_core::decode::exactly_one(hits)?.checked_add(label.len())?;
         Some(offset)
     };
     let real = |label: &[u8]| {

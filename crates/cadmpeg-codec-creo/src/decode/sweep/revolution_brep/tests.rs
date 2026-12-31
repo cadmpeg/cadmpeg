@@ -148,6 +148,47 @@ fn a_ring_encloses_its_volume_for_each_winding_and_side_of_the_axis() {
 }
 
 #[test]
+fn a_rectangle_with_one_side_on_the_axis_revolves_into_a_cylinder() {
+    let (scan, mut ir, mut carriers) = revolved_outline(&[
+        ([0.0, 0.0], [2.0, 0.0]),
+        ([2.0, 0.0], [2.0, 3.0]),
+        ([2.0, 3.0], [0.0, 3.0]),
+        ([0.0, 3.0], [0.0, 0.0]),
+    ]);
+    let mut losses = Vec::new();
+    let count =
+        transfer_breps(&scan, &mut ir, &mut losses, &mut carriers).expect("transfer the cylinder");
+    assert_eq!(count, 1, "losses: {losses:?}");
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(ir.geometry.faces.len(), 3);
+    ir.finalize();
+    let volume = crate::test_support::face_sense_volume(&ir);
+    let expected = 12.0 * std::f64::consts::PI;
+    assert!((volume - expected).abs() < 1.0e-9, "volume {volume}");
+}
+
+#[test]
+fn open_inner_profile_loss_names_feature_and_profile() {
+    let square = [
+        ([1.0, 0.0], [2.0, 0.0]),
+        ([2.0, 0.0], [2.0, 1.0]),
+        ([2.0, 1.0], [1.0, 1.0]),
+        ([1.0, 1.0], [1.0, 0.0]),
+    ];
+    let open_inner = [([1.2, 0.2], [1.8, 0.2]), ([1.8, 0.2], [1.8, 0.8])];
+    let (scan, mut ir, mut carriers) = revolved_outlines(&[&square, &open_inner]);
+    let mut losses = Vec::new();
+    let count = transfer_breps(&scan, &mut ir, &mut losses, &mut carriers).expect("transfer");
+    assert_eq!(count, 0);
+    assert_eq!(losses.len(), 1);
+    assert!(
+        losses[0].message.contains("40") && losses[0].message.contains("profile 1"),
+        "expected loss to name feature 40 and profile 1, got: {}",
+        losses[0].message
+    );
+}
+
+#[test]
 fn revolved_profile_with_apex_on_axis_emits_vertex_loops_on_incident_faces() {
     // Closed triangle with one vertex (0.0, 0.0) on the revolution axis (u == 0).
     let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]];

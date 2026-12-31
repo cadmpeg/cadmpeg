@@ -115,7 +115,7 @@ pub(in crate::decode) fn with_stored_placement(
     {
         return hole;
     }
-    let stored = crate::uniqueness::exactly_one(
+    let stored = cadmpeg_core::decode::exactly_one(
         scan.features
             .hole_places
             .iter()
