@@ -926,6 +926,7 @@ fn resolved_holes_patterns_primitives_and_thicken_project_and_validate() {
         ("8", "p_ang", "90", "deg"),
         ("9", "p_neg_t", "-2.5", "mm"),
         ("10", "p_zero", "0", "mm"),
+        ("11", "p_tip_half_turn", "180", "deg"),
     ];
     crate::test_support::with_decode_context(|ctx| {
         let records = rows
@@ -982,6 +983,27 @@ fn resolved_holes_patterns_primitives_and_thicken_project_and_validate() {
                     },
                     direct_placement: Some((origin, neg_z)),
                     package_points: Vec::new(),
+                }),
+            }),
+        ),
+        operation(
+            "h_half_turn",
+            "SIMPLE HOLE",
+            Definition::Hole(Hole {
+                positions: Vec::new(),
+                diameter: None,
+                head: HeadRecord::Unread,
+                extent: None,
+                near_chamfer: None,
+                far_chamfer: None,
+                resolved: Some(ResolvedHole {
+                    shape: ResolvedHoleShape::SimpleBlind {
+                        diameter_expression: "p_dia".to_owned(),
+                        depth_expression: "p_dep".to_owned(),
+                        tip_angle_expression: Some("p_tip_half_turn".to_owned()),
+                    },
+                    direct_placement: None,
+                    package_points: vec![origin],
                 }),
             }),
         ),
@@ -1168,6 +1190,14 @@ fn resolved_holes_patterns_primitives_and_thicken_project_and_validate() {
         panic!("expected bore");
     };
     assert!(matches!(b1.bottom, Some(HoleBottom::DrillPoint { .. })));
+
+    let FeatureOperation::Hole(half_turn) = by_key("h_half_turn") else {
+        panic!("expected half-turn hole");
+    };
+    let HoleShape::Bore(bore) = &half_turn.shape else {
+        panic!("expected bore");
+    };
+    assert_eq!(bore.bottom, Some(HoleBottom::Flat));
 
     for key in ["h_until_sel", "h_simple_until_sel"] {
         let FeatureOperation::Hole(h) = by_key(key) else {

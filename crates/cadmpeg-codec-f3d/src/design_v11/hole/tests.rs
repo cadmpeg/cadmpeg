@@ -447,6 +447,33 @@ fn a_clearance_hole_states_its_standard_and_a_tapped_one_marks_its_thread() {
 }
 
 #[test]
+fn a_hole_size_without_a_standard_name_stays_in_native_options() {
+    let stated = document(DesignHoleExtent {
+        leading_word: Some(located(HOLE_TAP_CLEARANCE)),
+        standard: Some(DesignHoleStandard {
+            offset: 0,
+            standard: String::new(),
+            fit: "Normal".to_owned(),
+            size: "M4".to_owned(),
+            fastener: "Socket Head".to_owned(),
+        }),
+        ..extent()
+    })
+    .stated();
+    assert_eq!(hole(&stated).standard, None);
+    for name in ["f3d:hole_fit", "f3d:hole_size", "f3d:hole_fastener"] {
+        assert!(
+            hole(&stated)
+                .native_options
+                .keys()
+                .any(|key| key.as_str() == name),
+            "{name}: {:?}",
+            hole(&stated).native_options
+        );
+    }
+}
+
+#[test]
 fn the_thread_of_a_tapped_hole_states_its_tap_type_and_internal_side() {
     let names = [
         cadmpeg_ir::codec_name!("f3d:hole_tap_type"),

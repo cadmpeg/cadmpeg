@@ -514,3 +514,21 @@ fn instance_body_overrides_are_named_in_export_losses() {
         report.losses
     );
 }
+
+#[test]
+fn a_deactivated_definition_is_reported_once() {
+    let mut ir = box_and_pin();
+    ir.model.product_definitions[1].active = Some(false);
+    place(&mut ir, "box", "top", "box", Transform::identity());
+    place(&mut ir, "pin", "top", "pin", translation(60.0, 0.0, 0.0));
+    let (_, report) = write(&ir);
+    let unwritable = cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable
+        .note("fcstd", "", ["x"])
+        .expect("loss note")
+        .code;
+    assert!(
+        report.losses.iter().all(|loss| loss.code != unwritable),
+        "{:#?}",
+        report.losses
+    );
+}

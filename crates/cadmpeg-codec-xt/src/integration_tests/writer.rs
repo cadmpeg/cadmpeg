@@ -1237,3 +1237,25 @@ fn an_unbounded_edge_inside_its_polyline_domain_is_charged() {
     assert_eq!(charged.len(), 1);
     assert!(charged[0].contains(ir.geometry.edges[0].id.as_str()));
 }
+
+#[test]
+fn a_deactivated_definition_is_reported_once() {
+    let mut ir = cadmpeg_test_support::assembly::two_cubes();
+    ir.model.product_definitions.clear();
+    let body = ir.geometry.bodies[0].id.clone();
+    let mut part = part_definition("test:model:product#spare", vec![body]);
+    part.active = Some(false);
+    let occurrence = placed("spare", &part.id, 0.0);
+    ir.model.product_definitions.push(part);
+    place(&mut ir, None, occurrence);
+    let (_, report) = write(&ir).unwrap();
+    let unwritable = cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable
+        .note("xt", "", ["x"])
+        .expect("loss note")
+        .code;
+    assert!(
+        report.losses.iter().all(|loss| loss.code != unwritable),
+        "{:#?}",
+        report.losses
+    );
+}

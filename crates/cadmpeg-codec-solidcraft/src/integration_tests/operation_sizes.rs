@@ -284,3 +284,18 @@ fn unknown_operation_word_is_not_read_as_new_body() {
         result.report().losses
     );
 }
+
+#[test]
+fn a_half_turn_tip_angle_is_a_flat_hole_bottom() {
+    let document = block_with(
+        &json!([]),
+        &[
+            json!({"id": 2, "name": "Hole", "suppressed": false, "type": "hole",
+            "position": ["10", "10", "10"], "direction": [0.0, 0.0, -1.0], "diameter": "6 mm",
+            "depth": "6 mm", "hole": {"type": "drilled", "tip_angle": "180 deg"}}),
+        ],
+    );
+    let operations = operations(&document);
+    assert_eq!(operations[1]["kind"], "hole", "{}", operations[1]);
+    assert_eq!(operations[1]["value"]["shape"]["bottom"]["kind"], "flat");
+}

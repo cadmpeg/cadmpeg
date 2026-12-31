@@ -1688,3 +1688,23 @@ fn a_split_by_a_settled_plane_has_no_assumed_surface_side() {
         ""
     ));
 }
+
+#[test]
+fn a_hole_tip_angle_of_a_half_turn_is_a_flat_bottom() {
+    let result = user(
+        NamedEntity::new(USER, "Hole")
+            .one("StartLimit", 11)
+            .property("BottomType", Property::Integer(1)),
+        vec![
+            NamedEntity::new(11, "HoleLimit")
+                .one("Length", 12)
+                .one("BottomAngle", 13)
+                .one("Type", 14),
+            length(12, "Depth", 10.0),
+            angle(13, "Angle", 180.0),
+            kind(14, "HoleLimitType", 0),
+        ],
+    );
+    let bottom = &operation(result.ir(), USER)["shape"]["bottom"];
+    assert_eq!(bottom["kind"], "flat", "{bottom}");
+}

@@ -14,6 +14,21 @@ fn definition(
     swapped: bool,
     curves: [PlanarCurve; 2],
 ) -> (serde_json::Value, [String; 2]) {
+    definition_over(
+        form,
+        swapped,
+        curves,
+        cadmpeg_ir::design::units::Quantity::LENGTH,
+    )
+}
+
+/// The relation of a dimension whose parameter holds `held`.
+fn definition_over(
+    form: &str,
+    swapped: bool,
+    curves: [PlanarCurve; 2],
+    held: cadmpeg_ir::design::units::Quantity,
+) -> (serde_json::Value, [String; 2]) {
     let mut wire = json::to_value(hinted_relation(0)).expect("relation wire");
     let (first, second) = (
         wire["kind"]["first"].clone(),
@@ -57,8 +72,7 @@ fn definition(
     .expect("dimension operands resolve")
     .expect("dimension projection");
     let id = parameters.values().next().unwrap().clone();
-    let kinds =
-        std::collections::BTreeMap::from([(id, cadmpeg_ir::design::units::Quantity::LENGTH)]);
+    let kinds = std::collections::BTreeMap::from([(id, held)]);
     let relation = crate::sketch::read::design_constraint(
         &projected.relation,
         &[seventh, third],
@@ -117,4 +131,15 @@ fn a_dimension_to_an_operand_with_no_position_stays_native() {
             "inventor:test:parameter#1"
         );
     }
+}
+
+#[test]
+fn a_distance_does_not_bind_a_parameter_of_another_quantity() {
+    let (definition, _) = definition_over(
+        "horizontal_distance",
+        false,
+        [point(10.0, 0.0), point(0.0, 5.0)],
+        cadmpeg_ir::design::units::Quantity::ANGLE,
+    );
+    assert_eq!(definition["kind"], "native", "{definition}");
 }

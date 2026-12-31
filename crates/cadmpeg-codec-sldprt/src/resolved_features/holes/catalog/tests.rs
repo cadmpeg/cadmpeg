@@ -95,3 +95,14 @@ fn second_form(words: [u32; 2], end: u16, prefix: bool) -> Vec<u8> {
     push_fields(&mut bytes, "u32:0 f64:0.0 u32:1");
     body(bytes, ["Label A", "Label B"], words, ["ISO", "Drill", "6"])
 }
+
+#[test]
+fn a_designation_without_a_standard_name_stays_stated() {
+    let value = read(&data(
+        ["Hole Dia.", "Hole Depth"],
+        [220, 0],
+        0,
+        ["", "Socket Head", "M4"],
+    ));
+    assert_ne!(value.designation, Field::Unstated);
+}

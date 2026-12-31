@@ -473,3 +473,27 @@ fn center_property(items: PmDcReferenceList) -> PmDcFeatureProperty {
         crate::record_identity::RecordTypeId::from_bytes(crate::pmdc::class_offsets::CENTERS_TYPE);
     property
 }
+
+#[test]
+fn a_half_turn_drill_point_is_a_flat_bottom() {
+    for (form, expected_counterbore) in [(0, false), (2, true)] {
+        let mut fixture = HoleFixture::new(form, 11, 5);
+        fixture.values[5] = neutral_parameter(
+            &fixture.parameters[5],
+            ParameterValue::Angle(Angle::new(std::f64::consts::PI).expect("finite angle")),
+        );
+        let hole = fixture.project(&[]).expect("flat-bottom projection");
+        let head = hole.head;
+        assert!(
+            if expected_counterbore {
+                matches!(
+                    head,
+                    crate::feature::operation::operands::HoleHead::Counterbore { .. }
+                )
+            } else {
+                matches!(head, crate::feature::operation::operands::HoleHead::Simple)
+            },
+            "{head:?}"
+        );
+    }
+}

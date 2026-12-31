@@ -3303,6 +3303,71 @@ mod tests {
     }
 
     #[test]
+    fn an_opacity_outside_the_unit_range_stays_stated() {
+        let layout = RecordHeaderLayout::V200;
+        let ver = 217_u32;
+        let mut body = Vec::new();
+        body.extend_from_slice(&build_ref_table(layout, ver, &[(0, 0); 35]));
+        body.extend_from_slice(&build_name_list_v200(&[
+            (21, "NNAMaxon Plain Transparency"),
+            (23, "Glass"),
+        ]));
+        body.extend_from_slice(&build_format_47(
+            layout,
+            21,
+            ROOT_ADDR,
+            0,
+            &[(3, 0, "Opacity")],
+        ));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::TEXTURE,
+            23,
+            0,
+            ROOT_ADDR,
+            uuid_byte(23),
+            &[],
+        ));
+        let mut stored = 2.0_f64.to_le_bytes().to_vec();
+        stored.extend_from_slice(&0_u16.to_le_bytes());
+        body.extend_from_slice(&build_r48_v200(
+            layout,
+            0x3000,
+            21,
+            0,
+            &stored,
+            &[],
+            uuid_byte(25),
+        ));
+        body.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x3000, [0; 16], &[]));
+        let doc = build_doc_header(0x9e0, 0, 25.4, "Millimeters", "mm", 0, [0.0, 0.0]);
+        let mut vwx = build_vwx(&VwxFixtureSpec {
+            version_banner: "VW24.0.0 VW32.1.0",
+            format_version: ver,
+            doc_header_len: 0x9e0,
+            body_bytes: &body,
+            ..VwxFixtureSpec::default()
+        });
+        vwx[0x94..0x94 + 0x9e0].copy_from_slice(&doc);
+        let decoded = VwxCodec
+            .decode(&mut Cursor::new(&vwx), &DecodeOptions::default())
+            .unwrap();
+        let glass = decoded
+            .ir()
+            .model
+            .appearances
+            .iter()
+            .find(|appearance| appearance.name.as_deref() == Some("Glass"))
+            .expect("texture appearance");
+        let opacity = glass
+            .properties
+            .iter()
+            .find(|(name, _)| name.as_str() == "opacity")
+            .map(|(_, value)| value.get());
+        assert_eq!(opacity, Some(2.0));
+    }
+
+    #[test]
     fn decodes_layers_classes_symbols_pios_records_textures_and_georef() {
         let layout = RecordHeaderLayout::V200;
         let ver = 217_u32;

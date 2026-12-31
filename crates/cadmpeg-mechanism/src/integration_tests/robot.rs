@@ -340,6 +340,29 @@ fn limits_and_drives_are_in_metres_radians_and_newtons() {
     }
 }
 
+#[test]
+fn a_reversed_joint_range_is_omitted_and_reported() {
+    let mut ir = pair();
+    ground(&mut ir, "", "a");
+    let sides = [("a", Transform::identity()), ("b", Transform::identity())];
+    joint(
+        &mut ir,
+        "held",
+        sides,
+        JointMotion::Revolute { axis: FrameAxis::Z },
+        vec![angles(FrameAxis::Z, [1.5, -0.5])],
+        Vec::new(),
+    );
+    let (robot, codes) = robot(&ir);
+    assert_eq!(hold(&robot.links[1]).joint.freedoms[0].limits, [None; 2]);
+    assert!(
+        codes
+            .iter()
+            .any(|code| code.ends_with("joint.limit-omitted")),
+        "{codes:?}"
+    );
+}
+
 /// Two hinges and a slide on one grounded part.
 fn machine() -> CadIr {
     let mut ir = assembly(&[

@@ -1125,3 +1125,19 @@ mod pattern_pitches;
 mod pattern_runs;
 mod review;
 mod shell;
+
+#[test]
+fn a_hole_with_a_zero_tip_angle_has_a_flat_bottom() {
+    let mut record = hole_record();
+    let operation::Operation::Hole(hole) = &mut record else {
+        panic!("hole");
+    };
+    hole.head = operands::HoleHead::Simple;
+    let FeatureOperation::Hole(value) = admit(&record) else {
+        panic!("hole");
+    };
+    let dressup_ops::HoleShape::Bore(bore) = value.shape else {
+        panic!("bore");
+    };
+    assert_eq!(bore.bottom, Some(dressup_ops::HoleBottom::Flat));
+}
