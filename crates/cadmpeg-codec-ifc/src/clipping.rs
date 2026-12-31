@@ -306,7 +306,9 @@ fn append_cap_loops(
     // Assign each hole to the smallest-area outer loop containing its first vertex.
     let mut holes_by_outer: Vec<Vec<(Vec<Vec2>, Vec<usize>)>> = vec![Vec::new(); outers.len()];
     let outer_count = outers.len();
-    let nesting = Nesting::new(outer_count.saturating_add(holes.len()), |outer, inner| {
+    let loops = outers.iter().map(|outer| &outer.0);
+    let loop_count = loops.chain(holes.iter().map(|hole| &hole.0)).count();
+    let nesting = Nesting::new(loop_count, |outer, inner| {
         let probe = inner
             .checked_sub(outer_count)
             .and_then(|at| holes.get(at))
