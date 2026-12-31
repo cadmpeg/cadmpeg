@@ -108,13 +108,13 @@ impl Serialize for FeatureSimpleHoleConstructionGroup {
         wire.serialize_entry("id", &self.id)?;
         wire.serialize_entry("first_data_blocks", &self.first_data_blocks)?;
         wire.serialize_entry("second_data_blocks", &self.second_data_blocks)?;
-        serialize_column(&mut wire, "operation_labels", &self.members, |i| {
+        serialize_column(&mut wire, "operation_labels", self.members.iter(), |i| {
             i.operation_label.as_str()
         })?;
-        serialize_column(&mut wire, "scalar_lanes", &self.members, |i| {
+        serialize_column(&mut wire, "scalar_lanes", self.members.iter(), |i| {
             i.scalar_lane.as_str()
         })?;
-        serialize_column(&mut wire, "block_references", &self.members, |i| {
+        serialize_column(&mut wire, "block_references", self.members.iter(), |i| {
             i.block_reference.as_str()
         })?;
         wire.end()
