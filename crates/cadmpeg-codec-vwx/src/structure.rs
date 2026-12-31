@@ -4636,11 +4636,9 @@ mod tests {
             &mut losses,
         )
         .unwrap();
+        let code = VwxLossCode::PaletteColorUnresolved.note("").code;
         assert!(
-            losses.iter().any(|l| {
-                l.code.namespace() == "vwx"
-                    && l.code.local_code() == "appearance.palette-color-unresolved"
-            }),
+            losses.iter().any(|l| l.code == code),
             "expected appearance.palette-color-unresolved, got: {losses:?}"
         );
         ctx.finish_session().unwrap();

@@ -2202,10 +2202,9 @@ mod tests {
             &mut losses,
         )
         .unwrap();
+        let code = crate::loss::DwgLossCode::ColorBookUnresolved.note("").code;
         assert!(
-            losses.iter().any(|l| {
-                l.code.namespace() == "dwg" && l.code.local_code() == "color-book.unresolved"
-            }),
+            losses.iter().any(|l| l.code == code),
             "expected color-book.unresolved loss, got: {losses:?}"
         );
         ctx.finish_session().unwrap();
