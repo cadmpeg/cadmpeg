@@ -23,7 +23,16 @@ fn record_node_candidate_scans_from_start_without_preceding_library_marker() {
         crate::materials::record_node_candidate(&strings, 1, &nodes),
         Some(42)
     );
-    // Set origin (caller keeps `(entity, token)` when `own_visual == index`).
+    // Set origin: the appearance library follows the token (caller keeps
+    // `(entity, token)` when `own_visual == index`).
+    let strings = vec![
+        (0, node_guid.to_owned()),
+        (80, token.to_owned()),
+        (
+            200,
+            cadmpeg_f3d_native::records::presentation::APPEARANCE_LIBRARY_ID.to_owned(),
+        ),
+    ];
     let own = crate::materials::StoredAppearance {
         visual: 1,
         origin: crate::materials::AppearanceOrigin::Set,
