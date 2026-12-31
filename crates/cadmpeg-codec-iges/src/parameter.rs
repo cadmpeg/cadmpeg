@@ -703,7 +703,7 @@ fn decimal_token_half_ulp(bytes: &[u8]) -> Option<f64> {
     if last_nonzero + 1 - first_nonzero < min_significant {
         return None;
     }
-    let half_ulp = 0.5 * 10.0_f64.powi(power);
+    let half_ulp = cadmpeg_core::text::half_unit_of_place(power);
     (half_ulp.is_finite() && half_ulp > 0.0).then_some(half_ulp)
 }
 

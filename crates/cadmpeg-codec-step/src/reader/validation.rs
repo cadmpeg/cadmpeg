@@ -497,7 +497,7 @@ fn real_literal_power(literal: &str) -> Option<i32> {
 }
 
 fn power_to_precision(power: i32) -> Option<f64> {
-    let precision = 0.5 * 10_f64.powi(power);
+    let precision = cadmpeg_core::text::half_unit_of_place(power);
     (precision.is_finite() && precision > 0.0).then_some(precision)
 }
 

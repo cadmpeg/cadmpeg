@@ -778,7 +778,7 @@ fn dimension_text(before: Option<&str>, number: &str, value: f64) -> (String, bo
     };
     let numbers = written_numbers(before);
     let states = |written: &WrittenNumber| {
-        let rounding = 0.5 * 10.0_f64.powi(-written.decimals);
+        let rounding = cadmpeg_core::text::half_unit_of_place(-written.decimals);
         (written.value - value).abs()
             <= rounding + NOMINAL_ROUNDING_RELATIVE_TOLERANCE * value.abs()
     };
@@ -849,7 +849,9 @@ fn dimension(
     } else {
         value.to_string()
     };
-    let rounding = decimals.map_or(0.0, |d| 0.5 * 10.0_f64.powi(-i32::from(d)) * unit);
+    let rounding = decimals.map_or(0.0, |d| {
+        cadmpeg_core::text::half_unit_of_place(-i32::from(d)) * unit
+    });
     if (text
         .parse::<f64>()
         .map_err(|_| "formatted nominal is not numeric")?

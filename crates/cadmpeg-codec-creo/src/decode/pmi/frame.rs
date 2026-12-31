@@ -148,7 +148,7 @@ fn dual_unit_matches(primary: f64, secondary: f64, decimals: usize, scale: f64) 
     let Some(negative) = exponent.checked_neg() else {
         return false;
     };
-    let tolerance = 0.5 * 10.0_f64.powi(negative) + VALUE_TOLERANCE;
+    let tolerance = cadmpeg_core::text::half_unit_of_place(negative) + VALUE_TOLERANCE;
     let expected = if (scale - 1.0).abs() <= VALUE_TOLERANCE {
         primary / MM_PER_INCH
     } else if (scale - MM_PER_INCH).abs() <= VALUE_TOLERANCE {

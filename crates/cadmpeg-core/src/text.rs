@@ -8,6 +8,13 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Half a unit of the decimal place `10^place`: how far a number written to
+/// that last place can stand from the value that it rounds.
+#[must_use]
+pub fn half_unit_of_place(place: i32) -> f64 {
+    0.5 * 10_f64.powi(place)
+}
+
 /// Returns the Unicode character for a Windows-1252 byte, or `None` for the
 /// five bytes (`0x81`, `0x8d`, `0x8f`, `0x90`, `0x9d`) that the code page
 /// leaves unassigned.

@@ -899,7 +899,7 @@ impl Callout<'_> {
             );
             return None;
         };
-        let rounding = 0.5 * 10.0_f64.powi(exponent) * unit;
+        let rounding = cadmpeg_core::text::half_unit_of_place(exponent) * unit;
         let tolerance = rounding + EPS_DRAWN_MEASURE_RELATIVE * value.abs();
         let drawn = self
             .drawn(kind)
