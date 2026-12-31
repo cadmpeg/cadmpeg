@@ -492,17 +492,24 @@ fn substitute(text: &str, refs: &[ParameterRef], design_index: &DesignIndex<'_>)
     let mut out = TextRewrite::new(text);
     let mut index = 0_usize;
     while let Some(found) = text[index..].find(['$', '"']) {
-        let at = index.saturating_add(found);
+        let Some(at) = index.checked_add(found) else {
+            break;
+        };
         if text.as_bytes()[at] == b'"' {
             index = quoted_end(text, at);
             continue;
         }
-        let number = at.saturating_add(1);
+        let Some(number) = at.checked_add(1) else {
+            break;
+        };
         let digits = text[number..]
             .bytes()
             .take_while(u8::is_ascii_digit)
             .count();
-        index = number.saturating_add(digits);
+        let Some(end) = number.checked_add(digits) else {
+            break;
+        };
+        index = end;
         let reference = text[number..index].parse::<usize>().ok();
         if let Some(reference) = reference.and_then(|position| refs.get(position)) {
             out.replace(at..index)
