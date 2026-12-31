@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
@@ -531,16 +532,12 @@ fn open_rof_fdb(
                     chunk_error = true;
                     break;
                 };
-                let Some(data_end) = data_start.checked_add(comp_len) else {
-                    chunk_error = true;
-                    break;
-                };
-                let Some(chunk_bytes) = bytes.get(data_start..data_end) else {
+                pos = data_start;
+                let Some(chunk_bytes) = take_at(bytes, &mut pos, comp_len) else {
                     chunk_error = true;
                     break;
                 };
                 chunk_slices.push(chunk_bytes);
-                pos = data_end;
             }
             if chunk_error {
                 if let Some(next) = noncanonical_count.checked_add(1) {
