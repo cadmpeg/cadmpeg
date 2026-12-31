@@ -1755,6 +1755,8 @@ fn a_presentation_frame_angle_holds_within_the_tolerance_of_the_document() {
 
 #[test]
 fn a_point_within_the_tolerance_of_a_curve_of_a_group_lies_on_it() {
+    // The state names a relation of one line, so the pair is read by its geometry.
+    const HORIZONTAL_STATE: u32 = 0x40;
     let line = sketch_entity(
         "generated:test:line#0",
         SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)).unwrap(),
@@ -1763,8 +1765,11 @@ fn a_point_within_the_tolerance_of_a_curve_of_a_group_lies_on_it() {
         "generated:test:point#0",
         SketchGeometry::point(Point2::new(5.0, 5.0e-6)).unwrap(),
     );
-    let definition =
-        crate::design::dimensions::state_zero_group_relation(&[&point, &line], 0, 1.0e-5);
+    let definition = crate::design::dimensions::state_zero_group_relation(
+        &[&point, &line],
+        HORIZONTAL_STATE,
+        1.0e-5,
+    );
     assert!(
         matches!(
             definition,
