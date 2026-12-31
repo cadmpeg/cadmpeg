@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Profile face group cardinality.
 
-use super::face_boundaries::face_changes_across_state_chain;
+use super::face_boundaries::{face_changes_across_state_chain, face_delta_across_state_chain};
 use super::face_operand_history::historical_face_id;
 use super::topology_rows::{surface_of_face, FacePlanes};
 use crate::design::scope_histories::HistoryDraft;
@@ -96,6 +96,9 @@ pub(super) fn bind_profile_face_group_cardinality(
             let Some(faces) = faces else {
                 continue;
             };
+            let deleted = face_delta_across_state_chain(history, state, previous_state_id)
+                .map(|delta| delta.deleted)
+                .unwrap_or_default();
             let mut topology_queries = super::topology_cache::TopologyQueryCache::default();
             let pairs: Vec<_> = indices
                 .iter()
@@ -127,9 +130,11 @@ pub(super) fn bind_profile_face_group_cardinality(
                 operands[index].changed_candidate_faces =
                     std::iter::once(face_id).collect::<Vec<_>>();
                 operands[index].resolved_face_slots = vec![face];
-                withdrawals
-                    .unnamed_faces
-                    .insert(operands[index].id.clone(), face);
+                if deleted.contains(&face) {
+                    withdrawals
+                        .unnamed_faces
+                        .insert(operands[index].id.clone(), face);
+                }
             }
         }
     }

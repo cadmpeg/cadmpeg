@@ -4,6 +4,7 @@ use crate::history::profile_face_groups::bind_profile_face_group_cardinality;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::AsmDeltaState;
+use cadmpeg_f3d_native::history_records::AsmEntityVersion;
 use cadmpeg_f3d_native::history_records::AsmHistoricalCarrierBinding;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 
@@ -466,7 +467,6 @@ fn profile_face_group_cardinality_emits_order_assumed_loss() {
         })
         .unwrap();
     let groups = vec![group(100, 0, vec![110, 120])];
-    let mut operands = vec![operand(110, 100, 0), operand(120, 100, 1)];
     let state = |state_id, topology, next_ref| {
         (
             AsmDeltaState {
@@ -508,43 +508,60 @@ fn profile_face_group_cardinality_emits_order_assumed_loss() {
         .into(),
         ..Default::default()
     };
-    let previous = state(1, Some(previous_topology), None);
-    let current = state(
-        2,
-        Some(AsmHistoricalTopology {
-            faces: vec![20].into(),
-            ..Default::default()
-        }),
-        Some(1),
-    );
-    let history = crate::test_support::history::history(
-        "f3d:history".into(),
-        0,
-        None,
-        false,
-        vec![previous, current],
-    );
-    let scope_histories =
-        crate::test_support::history::drafted_histories([(scope.id.clone(), history.id.clone())]);
-    let mut withdrawals = crate::history::fallback_face::Withdrawals::default();
-    crate::test_support::with_decode_context(|decode_ctx| {
-        bind_profile_face_group_cardinality(
-            decode_ctx,
-            &mut operands,
-            std::slice::from_ref(&scope),
-            &groups,
-            std::slice::from_ref(&history),
-            &scope_histories,
-            &mut withdrawals,
-        )
-    })
-    .unwrap();
-    assert_eq!(operands[0].resolved_face_slots, [10]);
-    assert_eq!(operands[1].resolved_face_slots, [11]);
     let order = crate::loss::F3dLossCode::FeatureExtrudeProfileFaceOrderAssumed.kind();
-    assert!(
-        withdrawals.losses.iter().any(|loss| loss.code == order),
-        "expected {order:?}, got {:?}",
-        withdrawals.losses
-    );
+    for (kept, deleted) in [(&[20][..], &[10, 11][..]), (&[11, 20], &[10])] {
+        let mut operands = [operand(110, 100, 0), operand(120, 100, 1)];
+        let mut previous = state(1, Some(previous_topology.clone()), None);
+        let mut current = state(
+            2,
+            Some(AsmHistoricalTopology {
+                faces: kept.to_vec().into(),
+                ..Default::default()
+            }),
+            Some(1),
+        );
+        for (state, record_ref) in [(&mut previous, 1), (&mut current, 2)] {
+            state.2 = vec![AsmEntityVersion {
+                entity_ref: 11,
+                record_ref,
+            }];
+        }
+        let history = crate::test_support::history::history(
+            "f3d:history".into(),
+            0,
+            None,
+            false,
+            vec![previous, current],
+        );
+        let scope_histories = crate::test_support::history::drafted_histories([(
+            scope.id.clone(),
+            history.id.clone(),
+        )]);
+        let mut withdrawals = crate::history::fallback_face::Withdrawals::default();
+        crate::test_support::with_decode_context(|decode_ctx| {
+            bind_profile_face_group_cardinality(
+                decode_ctx,
+                &mut operands,
+                std::slice::from_ref(&scope),
+                &groups,
+                std::slice::from_ref(&history),
+                &scope_histories,
+                &mut withdrawals,
+            )
+        })
+        .unwrap();
+        assert_eq!(operands[0].resolved_face_slots, [10]);
+        assert_eq!(operands[1].resolved_face_slots, [11]);
+        assert!(
+            withdrawals.losses.iter().any(|loss| loss.code == order),
+            "expected {order:?}, got {:?}",
+            withdrawals.losses
+        );
+        let given = operands
+            .iter()
+            .zip([10, 11])
+            .filter(|(_, face)| deleted.contains(face))
+            .map(|(operand, face)| (operand.id.clone(), face));
+        assert_eq!(withdrawals.unnamed_faces, given.collect());
+    }
 }

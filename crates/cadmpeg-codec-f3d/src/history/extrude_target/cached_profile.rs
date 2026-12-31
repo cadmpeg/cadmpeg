@@ -40,8 +40,9 @@ impl FaceSources<'_> {
 /// Take the face from each profile member whose selection uses cached geometry
 /// and whose recipe names give its face. The profile of its Extrude becomes
 /// native, and the losses about the withdrawn faces go. A face that the pick tag
-/// or the transition gives stays, and so does a profile whose cached members
-/// hold no other face. A face of another component binds after this pass.
+/// gives or that the transition deletes stays, and so does a profile whose cached
+/// members hold no other face. A face that the operation keeps is larger than the
+/// lost one. A face of another component binds after this pass.
 pub(crate) fn withdraw(
     extrusions: &mut [Extrusion<'_>],
     operands: &mut [DesignFaceOperand],

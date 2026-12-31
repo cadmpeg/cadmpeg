@@ -129,8 +129,8 @@ impl OwnNameFace {
     }
 }
 
-/// The face of each operand that its pick tag or the transition gives, by
-/// operand id. The names of its recipe do not select it.
+/// The face of each operand that its pick tag gives or that the transition
+/// deletes, by operand id. The names of its recipe do not select it.
 pub(crate) type UnnamedFaces = FastMap<String, i64>;
 
 #[derive(Default)]
