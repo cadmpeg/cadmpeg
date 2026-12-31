@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::{take_at_checked, RangeError};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{utf16le_lossy, DecodeContext, View};
@@ -602,16 +603,18 @@ fn walk_single_member(
                         let Ok(rl) = usize::try_from(rl_u32) else {
                             return Ok(Err("2008 record length overflow".into()));
                         };
-                        let Some(nxt) = rl.checked_add(12).and_then(|step| sp.checked_add(step))
-                        else {
+                        let Some(step) = rl.checked_add(12) else {
                             return Ok(Err("2008 record offset overflow".into()));
                         };
-                        let Some(rec_slice) = sec.get(sp..nxt) else {
-                            return Ok(Err("2008 record past section end".into()));
+                        let rec_slice = match take_at_checked(sec, &mut sp, step) {
+                            Ok(record) => record,
+                            Err(RangeError::Overflow) => {
+                                return Ok(Err("2008 record offset overflow".into()))
+                            }
+                            Err(_) => return Ok(Err("2008 record past section end".into())),
                         };
                         rebuilt.extend_from_slice(&rid.to_le_bytes());
                         rebuilt.extend_from_slice(rec_slice);
-                        sp = nxt;
                     }
                     on_group(&meta, rebuilt)?;
                 }

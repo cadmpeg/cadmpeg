@@ -10,6 +10,7 @@
 //! `alibre:brep:entity#0` apart. A component that an assembly places twice
 //! is decoded and merged once.
 
+use cadmpeg_core::bytes::TextRewrite;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{component, is_valid_identity, ProductDefinitionId};
@@ -62,39 +63,31 @@ impl Keyed<'_> {
 
 fn rescope_text(keyed: Keyed<'_>, text: &str) -> String {
     const PREFIX: &str = "alibre:";
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find(PREFIX) {
-        let boundary = rest[..at]
+    let mut out = TextRewrite::new(text);
+    let mut done = 0;
+    for (at, _) in text.match_indices(PREFIX) {
+        let inside_word = text[..at]
             .chars()
             .next_back()
-            .is_none_or(|ch| !(ch.is_ascii_alphanumeric() || ch == '_'));
-        out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        if !boundary {
-            out.push_str(PREFIX);
-            rest = &rest[PREFIX.len()..];
+            .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+        if at < done || inside_word {
             continue;
         }
+        let rest = &text[at..];
         let end = rest
             .find(|ch: char| {
                 ch.is_whitespace() || matches!(ch, ',' | ';' | ')' | ']' | '}' | '>' | '\'' | '"')
             })
             .unwrap_or(rest.len());
+        done = at + end;
         let token = rest[..end].trim_end_matches(['.', ':']);
         if is_valid_identity(token) {
             if let Some(moved) = keyed.rescope(token) {
-                out.push_str(&moved);
-                out.push_str(&rest[token.len()..end]);
-                rest = &rest[end..];
-                continue;
+                out.replace(at..at + token.len()).push_str(&moved);
             }
         }
-        out.push_str(&rest[..end]);
-        rest = &rest[end..];
     }
-    out.push_str(rest);
-    out
+    out.finish().unwrap_or_else(|| text.to_owned())
 }
 
 pub(crate) fn scoped(key: &str, text: &str) -> Option<String> {

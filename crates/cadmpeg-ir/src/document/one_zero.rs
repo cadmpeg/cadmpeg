@@ -11,6 +11,7 @@
 //! share the single `serde_json` string deserializer with `cadmpeg_core::tagged`
 //! instead of instantiating an extra deserializer wrapper across the whole IR.
 
+use cadmpeg_core::bytes::TextRewrite;
 use std::borrow::Cow;
 
 use serde::de;
@@ -74,8 +75,7 @@ fn normalize_negative_zero(text: &str) -> Cow<'_, str> {
         return Cow::Borrowed(text);
     }
     let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut copied = 0;
+    let mut out = TextRewrite::new(text);
     let mut index = 0;
     let mut in_string = false;
     while index < bytes.len() {
@@ -101,26 +101,20 @@ fn normalize_negative_zero(text: &str) -> Cow<'_, str> {
             && (index == 0 || is_json_delimiter(bytes[index - 1]))
         {
             if let Some((end, has_float_marker)) = negative_zero_end(bytes, index) {
-                out.push_str(&text[copied..index]);
+                let out = out.replace(index..end);
                 if has_float_marker {
                     out.push(' ');
                     out.push_str(&text[index + 1..end]);
                 } else {
                     out.push_str("0.0");
                 }
-                copied = end;
                 index = end;
                 continue;
             }
         }
         index += 1;
     }
-    if copied == 0 {
-        Cow::Borrowed(text)
-    } else {
-        out.push_str(&text[copied..]);
-        Cow::Owned(out)
-    }
+    out.finish().map_or(Cow::Borrowed(text), Cow::Owned)
 }
 
 fn is_json_delimiter(byte: u8) -> bool {

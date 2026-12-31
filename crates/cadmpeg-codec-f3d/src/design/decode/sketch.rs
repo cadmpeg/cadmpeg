@@ -4922,7 +4922,7 @@ fn sketch_curve_members(
     for _ in 0..slots.count {
         take_curve_reference(payload, &mut at)?;
     }
-    let head = payload.get(at..at.checked_add(layout.len)?)?;
+    let head = take_at(payload, &mut at, layout.len)?;
     if layout.flags.iter().any(|&flag| head[flag] > 1)
         || layout.zeros.iter().any(|&zero| head[zero] != 0)
         || head[layout.fixed] > 1
@@ -4940,7 +4940,6 @@ fn sketch_curve_members(
         2 => CurveConstruction::Open,
         _ => return None,
     };
-    at = at.checked_add(layout.len)?;
     let references = View::u32_le_at(payload, at)?;
     at = at.checked_add(4)?;
     for _ in 0..references {

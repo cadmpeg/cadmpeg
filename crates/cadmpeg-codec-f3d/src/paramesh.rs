@@ -14,6 +14,7 @@
 //! stream.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, ExpandWriter, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
@@ -1138,18 +1139,15 @@ fn inflate_stream_inner(
             let length = usize::try_from(*size).map_err(|_| {
                 CodecError::malformed("paramesh split stream size exceeds address space")
             })?;
-            let end = position
-                .checked_add(length)
-                .filter(|end| *end <= body.len())
+            let stored = take_at(body, &mut position, length)
                 .ok_or_else(|| CodecError::malformed("paramesh split stream is truncated"))?;
-            let component = inflate_stream_inner(ctx, &body[position..end], false).map_err(
-                |error| match error {
+            let component =
+                inflate_stream_inner(ctx, stored, false).map_err(|error| match error {
                     _ if error.is_fatal() => error,
                     other => CodecError::malformed(format_args!(
                         "paramesh split component {ordinal}: {other}"
                     )),
-                },
-            )?;
+                })?;
             if !split_component_descriptor(&component.descriptor, packed)
                 || component.bytes.len() % 4 != 0
             {
@@ -1159,7 +1157,6 @@ fn inflate_stream_inner(
             }
             component_flag |= component.descriptor.len() == 2;
             components.push(component.bytes);
-            position = end;
         }
         if position != body.len()
             || components

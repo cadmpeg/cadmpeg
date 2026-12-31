@@ -376,13 +376,9 @@ fn parse_linear_pattern(
             continue;
         };
         at = next;
-        let Some(anchor_end) = at.checked_add(LINEAR_DIR_ANCHOR.len()) else {
-            continue;
-        };
-        if window.get(at..anchor_end) != Some(&LINEAR_DIR_ANCHOR) {
+        if take_at(window, &mut at, LINEAR_DIR_ANCHOR.len()) != Some(&LINEAR_DIR_ANCHOR) {
             continue;
         }
-        at = anchor_end;
         let dir1_ref = read_nullable_payload_ref(window, &mut at)?;
         let dir2_ref = read_nullable_payload_ref(window, &mut at)?;
 
@@ -437,13 +433,9 @@ fn parse_circular_pattern(
             continue;
         };
         at = next;
-        let Some(sep_end) = at.checked_add(2) else {
-            continue;
-        };
-        if window.get(at..sep_end) != Some(&[0xff, 0x00]) {
+        if take_at(window, &mut at, 2) != Some(&[0xff, 0x00]) {
             continue;
         }
-        at = sep_end;
         if window.get(at) == Some(&0xff) {
             let Some(next) = at.checked_add(1) else {
                 continue;
@@ -512,13 +504,9 @@ fn parse_circular_pattern(
             continue;
         };
         at = next;
-        let Some(sep_end) = at.checked_add(2) else {
-            continue;
-        };
-        if window.get(at..sep_end) != Some(&[0xff, 0x00]) {
+        if take_at(window, &mut at, 2) != Some(&[0xff, 0x00]) {
             continue;
         }
-        at = sep_end;
         if window.get(at) == Some(&0x00) {
             let Some(next) = at.checked_add(1) else {
                 continue;

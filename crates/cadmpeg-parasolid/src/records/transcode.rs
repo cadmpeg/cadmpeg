@@ -303,12 +303,8 @@ impl<'s, S: Encoding> Walk<'s, S> {
             if !self.source.allows_user_fields() {
                 return Ok(Err(TransmitStopReason::UserFields { size }));
             }
-            let len = self.out.len();
-            if let Some(slot) = len
-                .checked_sub(4)
-                .and_then(|start| self.out.get_mut(start..len))
-            {
-                slot.copy_from_slice(&0_u32.to_be_bytes());
+            if let Some(slot) = self.out.last_chunk_mut() {
+                *slot = 0_u32.to_be_bytes();
             }
         }
         Ok(match header(&self.out, Sequence::Transmit) {

@@ -2,6 +2,7 @@
 //! Parser and verifier for `(0x23, 0x26)` sketch offset constraint records.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -117,11 +118,9 @@ pub(super) fn parse_offset_constraint_record(
     };
     let mut at = 0_usize;
     let s1 = read_om_scalar(rest, &mut at)?;
-    let tag_end = at.checked_add(tag.len())?;
-    if rest.get(at..tag_end) != Some(tag) {
+    if take_at(rest, &mut at, tag.len())? != tag {
         return None;
     }
-    at = tag_end;
     let s2 = read_om_scalar(rest, &mut at)?;
     let _tol = read_om_scalar(rest, &mut at)?;
     if !s1.is_finite() || !s2.is_finite() || s1 == 0.0 || s2 == 0.0 {
@@ -132,12 +131,9 @@ pub(super) fn parse_offset_constraint_record(
     }
     let sources = read_source_chain(rest, &mut at, self_idx)?;
     // Separator between source and result chains: `01 01 <byte>`.
-    let sep_end = at.checked_add(3)?;
-    let sep = rest.get(at..sep_end)?;
-    if sep[0] != 0x01 || sep[1] != 0x01 {
+    if !take_at(rest, &mut at, 3)?.starts_with(&[0x01, 0x01]) {
         return None;
     }
-    at = sep_end;
     let pairs = read_result_chain(rest, &mut at, self_idx)?;
     if pairs.is_empty() || pairs.iter().any(|(src, _)| !sources.contains(src)) {
         return None;

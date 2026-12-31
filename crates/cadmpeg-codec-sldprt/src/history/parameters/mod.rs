@@ -41,7 +41,7 @@ pub(crate) fn rewrite_parameter_expression(
         let Some(replacement) = aliases.get(&*name.text) else {
             continue;
         };
-        let out = rewrite.replace(name.at)?;
+        let out = rewrite.replace(name.at);
         if name.quoted || !unquoted_expression_identifier(replacement) {
             out.push_str(&equation::quoted(replacement));
         } else {

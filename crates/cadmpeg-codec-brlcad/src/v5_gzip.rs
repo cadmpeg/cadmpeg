@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -158,12 +159,9 @@ fn parse_gzip_header(raw: &[u8]) -> Option<usize> {
     let mut pos = GZIP_HEADER_MIN_BYTES;
 
     if (flg & GZIP_FLG_FEXTRA) != 0 {
-        let mut xv = View::over_retained(raw.get(pos..pos.checked_add(2)?)?);
+        let mut xv = View::over_retained(take_at(raw, &mut pos, 2)?);
         let xlen = usize::from(xv.u16_le()?);
-        pos = pos.checked_add(2)?.checked_add(xlen)?;
-        if pos > raw.len() {
-            return None;
-        }
+        take_at(raw, &mut pos, xlen)?;
     }
     if (flg & GZIP_FLG_FNAME) != 0 {
         pos = skip_c_string(raw, pos)?;
@@ -172,15 +170,13 @@ fn parse_gzip_header(raw: &[u8]) -> Option<usize> {
         pos = skip_c_string(raw, pos)?;
     }
     if (flg & GZIP_FLG_FHCRC) != 0 {
-        let hcrc_end = pos.checked_add(2)?;
-        let mut hv = View::over_retained(raw.get(pos..hcrc_end)?);
-        let expected = hv.u16_le()?;
         let header_slice = raw.get(..pos)?;
+        let mut hv = View::over_retained(take_at(raw, &mut pos, 2)?);
+        let expected = hv.u16_le()?;
         let actual = u16::try_from(ieee_crc32(header_slice) & 0xffff).unwrap_or(0);
         if actual != expected {
             return None;
         }
-        pos = hcrc_end;
     }
     Some(pos)
 }

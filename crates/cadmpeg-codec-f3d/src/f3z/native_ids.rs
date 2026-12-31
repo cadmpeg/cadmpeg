@@ -354,10 +354,7 @@ fn rename_fields(
                         Cow::Borrowed(held)
                     };
                     if let Some(renamed) = scope(&held) {
-                        let buf = out.replace(start..at).ok_or_else(|| {
-                            CodecError::malformed("F3Z native JSON string is out of order")
-                        })?;
-                        push_json_str(buf, &renamed);
+                        push_json_str(out.replace(start..at), &renamed);
                     }
                 }
             }
@@ -436,10 +433,7 @@ fn rename_full(
                     _ => None,
                 };
                 if let Some(renamed) = renamed {
-                    let out = out.replace(start..at).ok_or_else(|| {
-                        CodecError::malformed("F3Z native JSON string is out of order")
-                    })?;
-                    push_json_str(out, &renamed);
+                    push_json_str(out.replace(start..at), &renamed);
                 }
             }
             _ => {}

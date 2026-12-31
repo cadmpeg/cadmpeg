@@ -12,6 +12,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::TextRewrite;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
@@ -488,54 +489,27 @@ pub(crate) fn expression_text(
 }
 
 fn substitute(text: &str, refs: &[ParameterRef], design_index: &DesignIndex<'_>) -> String {
-    let mut out = String::new();
+    let mut out = TextRewrite::new(text);
     let mut index = 0_usize;
-    while index < text.len() {
-        if text.as_bytes()[index] == b'"' {
-            let end = quoted_end(text, index);
-            out.push_str(&text[index..end]);
-            index = end;
+    while let Some(found) = text[index..].find(['$', '"']) {
+        let at = index.saturating_add(found);
+        if text.as_bytes()[at] == b'"' {
+            index = quoted_end(text, at);
             continue;
         }
-        let rest = &text[index..];
-        let special = rest.find(['$', '"']).unwrap_or(rest.len());
-        if special > 0 {
-            let Some(end) = index.checked_add(special) else {
-                break;
-            };
-            out.push_str(&text[index..end]);
-            index = end;
-            continue;
+        let number = at.saturating_add(1);
+        let digits = text[number..]
+            .bytes()
+            .take_while(u8::is_ascii_digit)
+            .count();
+        index = number.saturating_add(digits);
+        let reference = text[number..index].parse::<usize>().ok();
+        if let Some(reference) = reference.and_then(|position| refs.get(position)) {
+            out.replace(at..index)
+                .push_str(&reference_label(design_index, reference));
         }
-        let Some(after_dollar) = index.checked_add(1_usize) else {
-            break;
-        };
-        let tail = &text[after_dollar..];
-        let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
-        if digits == 0 {
-            out.push('$');
-            index = after_dollar;
-            continue;
-        }
-        let number = &tail[..digits];
-        match number
-            .parse::<usize>()
-            .ok()
-            .and_then(|at| refs.get(at))
-            .map(|reference| reference_label(design_index, reference))
-        {
-            Some(name) => out.push_str(&name),
-            None => {
-                out.push('$');
-                out.push_str(number);
-            }
-        }
-        let Some(next) = after_dollar.checked_add(digits) else {
-            break;
-        };
-        index = next;
     }
-    out
+    out.finish().unwrap_or_else(|| text.to_owned())
 }
 
 fn quoted_end(text: &str, open: usize) -> usize {

@@ -2388,12 +2388,11 @@ pub(crate) fn grouped_component_insert_identity(
         return None;
     }
     at = next;
-    match (bytes.get(at..at.checked_add(2)?)?, role.len()) {
+    match (take_at(bytes, &mut at, 2)?, role.len()) {
         ([0, 1], _) | ([0, 3], 36) => {}
         ([0, 4], units) if units != 36 => {}
         _ => return None,
     }
-    at = at.checked_add(2)?;
     if take_at(bytes, &mut at, AFTER_ROLE_VALUE.len())? != AFTER_ROLE_VALUE {
         return None;
     }

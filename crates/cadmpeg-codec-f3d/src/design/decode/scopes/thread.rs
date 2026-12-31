@@ -18,6 +18,7 @@ use crate::layout::thread_standard_construction_tail as thread_tail;
 use crate::layout::thread_standard_legacy_construction_tail as thread_standard_legacy_tail;
 use crate::layout::thread_standard_scope_prefix as thread_standard;
 use crate::layout::thread_standard_typed_owners_trailer as typed_owners_trailer;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::zeros_in;
@@ -873,13 +874,10 @@ fn counted_group_trailer(
         return false;
     };
     if View::u32_le_at(tail, count_at) == Some(0) {
-        let Some(block_end) = count_at.checked_add(GROUP_LIST_ZERO_BLOCK) else {
-            return false;
-        };
-        if tail.get(count_at..block_end) != Some(&[0; GROUP_LIST_ZERO_BLOCK]) {
+        if take_at(tail, &mut count_at, GROUP_LIST_ZERO_BLOCK) != Some(&[0; GROUP_LIST_ZERO_BLOCK])
+        {
             return false;
         }
-        count_at = block_end;
     }
     let (Some(marker_at), Some(index_at), Some(padding_at)) = (
         count_at.checked_add(4_usize),

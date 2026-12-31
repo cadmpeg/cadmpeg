@@ -1930,10 +1930,7 @@ pub(super) fn rewrite_scheme_ids(
         let Some(next_last) = start.checked_add(span) else {
             continue;
         };
-        let Some(buf) = out.replace(start..next_last) else {
-            continue;
-        };
-        buf.push_str(&replacement);
+        out.replace(start..next_last).push_str(&replacement);
         last = next_last;
     }
     out.finish()
