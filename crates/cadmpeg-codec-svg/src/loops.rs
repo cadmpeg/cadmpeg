@@ -329,13 +329,15 @@ fn append_curve_segments(curve: &LoweredCurve, out: &mut Vec<PlanarSegment>) {
 }
 
 fn append_chords(out: &mut Vec<PlanarSegment>, steps: u32, at: impl Fn(f64) -> [f64; 2]) {
-    let point = |step: u32| {
-        let [u, v] = at(f64::from(step) / f64::from(steps));
-        Point2::new(u, v)
-    };
-    out.extend((0..steps).map(|step| PlanarSegment::Line {
-        start: point(step),
-        end: point(step.saturating_add(1)),
+    let points = (0..=steps)
+        .map(|step| {
+            let [u, v] = at(f64::from(step) / f64::from(steps));
+            Point2::new(u, v)
+        })
+        .collect::<Vec<_>>();
+    out.extend(points.windows(2).map(|ends| PlanarSegment::Line {
+        start: ends[0],
+        end: ends[1],
     }));
 }
 
