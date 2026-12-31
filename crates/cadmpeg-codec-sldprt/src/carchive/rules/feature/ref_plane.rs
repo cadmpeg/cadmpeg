@@ -699,28 +699,28 @@ pub(super) fn bare_face_end(r: &mut Reader<'_>) -> Res<Option<usize>> {
     {
         return Ok(None);
     }
-    let snapshot = r.snapshot();
-    r.skip(2);
-    r.ptr(None)?;
-    if context_component_at(r, r.p, false) {
-        r.skip(4);
+    r.form(|r| {
+        r.skip(2);
         r.ptr(None)?;
-        if r.zeros(r.p, BARE_FACE_CONTEXT_ZEROS)
-            && r.p
-                .checked_add(BARE_FACE_CONTEXT_ZEROS)
-                .is_some_and(|at| r.ffs(at, 4))
-        {
-            const CONTEXT_SKIP: usize = BARE_FACE_CONTEXT_ZEROS + 4;
-            r.skip(CONTEXT_SKIP);
-            f64s(r, BARE_FACE_PLANE_VALUES)?;
-            if let Some(end) = frame_end(r, r.p) {
-                r.p = end;
-                return Ok(Some(end));
+        if context_component_at(r, r.p, false) {
+            r.skip(4);
+            r.ptr(None)?;
+            if r.zeros(r.p, BARE_FACE_CONTEXT_ZEROS)
+                && r.p
+                    .checked_add(BARE_FACE_CONTEXT_ZEROS)
+                    .is_some_and(|at| r.ffs(at, 4))
+            {
+                const CONTEXT_SKIP: usize = BARE_FACE_CONTEXT_ZEROS + 4;
+                r.skip(CONTEXT_SKIP);
+                f64s(r, BARE_FACE_PLANE_VALUES)?;
+                if let Some(end) = frame_end(r, r.p) {
+                    r.p = end;
+                    return Ok(Some(end));
+                }
             }
         }
-    }
-    r.restore(snapshot);
-    Ok(None)
+        Ok(None)
+    })
 }
 
 fn byref_refs(r: &mut Reader<'_>) -> Res<usize> {

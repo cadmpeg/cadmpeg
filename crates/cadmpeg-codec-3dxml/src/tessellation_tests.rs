@@ -67,6 +67,33 @@ fn build_archive(model_xml: &[u8], extra: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 #[test]
+fn a_file_with_meshes_states_transferred_geometry() {
+    let model = br#"<?xml version="1.0" encoding="utf-8" ?>
+<Model_3dxml xmlns="http://www.3ds.com/xsd/3DXML" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<Header><SchemaVersion>4.3</SchemaVersion></Header>
+	<ProductStructure root="1">
+		<Reference3D xsi:type="Reference3DType" id="1" name="Box"/>
+		<ReferenceRep xsi:type="ReferenceRepType" id="2" name="Box" format="TESSELLATED" associatedFile="urn:3DXML:Box.3DRep"/>
+		<InstanceRep xsi:type="InstanceRepType" id="3" name="Box"><IsAggregatedBy>1</IsAggregatedBy><IsInstanceOf>2</IsInstanceOf></InstanceRep>
+	</ProductStructure>
+</Model_3dxml>
+"#;
+    let rep = br#"<?xml version="1.0" encoding="utf-8" ?>
+<XMLRepresentation xmlns="http://www.3ds.com/xsd/3DXML" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<Root xsi:type="BagRepType" id="1">
+		<Rep xsi:type="PolygonalRepType" id="2">
+			<VertexBuffer><Positions>0 0 0  10 0 0  0 10 0</Positions></VertexBuffer>
+			<Faces><Face triangles="0 1 2"/></Faces>
+		</Rep>
+	</Root>
+</XMLRepresentation>
+"#;
+    let result = decode_design(&build_archive(model, &[("Box.3DRep", rep)]));
+    assert!(!result.ir().model.tessellations.is_empty());
+    assert!(result.report().geometry_transferred());
+}
+
+#[test]
 fn decodes_closed_box_strips_with_positive_signed_volume() {
     // Closed unit cube [0,10] x [0,20] x [0,30] (volume = 6000 mm^3),
     // encoded as six outward-oriented 4-vertex triangle strips.

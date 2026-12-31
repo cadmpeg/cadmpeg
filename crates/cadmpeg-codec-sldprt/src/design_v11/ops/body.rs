@@ -2,11 +2,12 @@
 //! The operations of bodies and faces: combines, splits, deletions, moves,
 //! scales, replacements and deformations.
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::kinds;
 use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue, TopoName};
+use cadmpeg_ir::design::names::{CodecName, NameKind, NativeName, NativeNameValue, TopoName};
 use cadmpeg_ir::design::ops::body::{
     Combine, DeleteBodies, DeleteFaces, Flex, FlexKind, Heal, Kept, MoveFaces, PieceForm,
     ReplaceFaces, Retention, ScaleFactors, Split, SplitMethod, SplitMode, SplitTool,
@@ -31,7 +32,7 @@ use super::picks::{coincident, named, text};
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::carchive::face_moves::FaceMotion;
-use crate::carchive::reader::{ScaleCenter, WalkedEntity, WalkedSplitForm};
+use crate::carchive::reader::{WalkedEntity, WalkedSplitForm};
 use crate::carchive::references::ReferenceList;
 use crate::carchive::surface_words::PieceBox;
 use crate::carchive::surface_words::SurfaceWords;
@@ -41,6 +42,7 @@ use crate::records::classify;
 use crate::records::{self, BodyRetention, FeatureContent, FeatureInputBodySelection};
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::sole::sole;
+use crate::stored::ScaleCenter;
 use crate::stored::NATIVE_TO_IR;
 
 impl Reader<'_> {
@@ -539,6 +541,68 @@ fn split_line(reader: &mut Reader<'_>, native_options: &mut NativeOptions) -> Sp
     }
 }
 
+/// The pieces that a body split names, in their order: the center of the box, the number of the
+/// body, and the faces beside the edges of each. The split itself makes some of these faces, so a
+/// face that no earlier feature names stands as its stored identity in a list of its own. CADIR gives a list of pieces only to a split that
+/// removes the others.
+fn split_pieces(reader: &mut Reader<'_>) -> Option<(CodecName, NativeOption)> {
+    let mut complete = reader
+        .record
+        .properties
+        .contains_key("SplitSurfaceReferenceCount");
+    let pieces = reader.context.read.split_pieces(reader.record);
+    let pieces = pieces.and_then(|pieces| {
+        let pieces = pieces.iter().map(|piece| {
+            let [x, y, z] = piece.center_m.map(|value| value * NATIVE_TO_IR);
+            let center = FinitePoint3::new(Point3::new(x, y, z)).map(NativeOption::Point)?;
+            let number = NativeOption::Integer(Dimension::Literal(piece.number.into()));
+            let mut faces = Vec::new();
+            let mut unnamed = Vec::new();
+            let mut keep = |stored: Option<NativeOption>| {
+                unnamed.extend(stored.filter(|stored| !unnamed.contains(stored)));
+            };
+            for list in piece.faces.iter().filter(|list| !list.is_empty()) {
+                match reader.named_face(list) {
+                    Some(face) => faces.push(Some(face)),
+                    None => {
+                        let words = list.iter().map(|word| {
+                            NativeOption::Integer(Dimension::Literal(i64::from(*word)))
+                        });
+                        keep(Some(NativeOption::List(words.collect())));
+                    }
+                }
+            }
+            for hop in &piece.identities {
+                match reader.entity(&WalkedEntity::Identity(Box::new(hop.clone()))) {
+                    Some(face) => faces.push(Some(face)),
+                    None => {
+                        let text = NonBlankString::new(super::picks::identity_text(hop));
+                        keep(text.map(|text| NativeOption::Text(Dimension::Literal(text))));
+                    }
+                }
+            }
+            complete &= !(faces.is_empty() && unnamed.is_empty());
+            let faces = (!faces.is_empty())
+                .then(|| named(faces.into_iter()))
+                .flatten();
+            let faces = faces.map(|faces| NativeOption::Selection(reader.selection(faces)));
+            let unnamed = (!unnamed.is_empty()).then_some(NativeOption::List(unnamed));
+            let values = [Some(center), Some(number), faces, unnamed];
+            Some(NativeOption::List(values.into_iter().flatten().collect()))
+        });
+        pieces.collect::<Option<Vec<_>>>()
+    });
+    let name = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), "split_pieces");
+    let option = name.zip(pieces.map(NativeOption::List));
+    if option.is_none() || !complete {
+        reader
+            .out
+            .split_pieces_unread
+            .push(reader.feature.id.clone());
+    }
+    option
+}
+
 pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
     let read = reader.context.read;
     let mut native_options = NativeOptions::new();
@@ -562,6 +626,7 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
                     tools: reader.unread_picks("the tools of a body split"),
                     extend: None,
                 });
+            native_options.extend(split_pieces(&mut reader));
             let targets = targets.and_then(|targets| named(targets.into_iter().map(Some)));
             let targets = match targets {
                 Some(picks) => reader.selection(picks),

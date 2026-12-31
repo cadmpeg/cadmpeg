@@ -1316,6 +1316,7 @@ pub(crate) fn reldimension(r: &mut Reader<'_>) -> Res<V> {
                 r.restore(saved);
                 break;
             }
+            // Keeps the classes and objects counted so far: a later tag can name them.
             Err(Stop::Bad(_) | Stop::Unknown(_))
                 if r.p > name || r.find(DECLARATION, r.p, name).is_none() =>
             {
@@ -1481,10 +1482,7 @@ pub(crate) fn favfolder(r: &mut Reader<'_>, _c: &str) -> Res<V> {
     );
     if (fewest..=FAVORITE_ITEMS).contains(&k) && r.p.checked_add(2).is_some_and(|at| objat(r, at)) {
         // A u16 count and that many item objects, as in a history folder.
-        r.skip(2);
-        for _ in 0..k {
-            r.ptr(None)?;
-        }
+        skip_counted_ptrs(r, FAVORITE_ITEMS, "item count")?;
         return Ok(n);
     }
     r.expect_zeros(4, "")?;
@@ -1512,10 +1510,7 @@ pub(crate) fn selfolder(r: &mut Reader<'_>) -> Res<V> {
     let k = r.pu16(r.p)?;
     if (1..=FAVORITE_ITEMS).contains(&k) && r.p.checked_add(2).is_some_and(|at| objat(r, at)) {
         // A u16 count and that many selection sets.
-        r.skip(2);
-        for _ in 0..k {
-            r.ptr(None)?;
-        }
+        skip_counted_ptrs(r, FAVORITE_ITEMS, "selection set count")?;
         return Ok(n);
     }
     r.expect_bytes(&[0, 0], "")?;
@@ -1526,7 +1521,7 @@ pub(crate) fn selfolder(r: &mut Reader<'_>) -> Res<V> {
 #[cfg(test)]
 mod tests {
     use super::{visual_body, wordtoken};
-    use crate::carchive::reader::Stop;
+    use crate::carchive::reader::{Reader, Stop};
     use crate::test_support::carchive::read_with;
 
     #[test]
@@ -1568,6 +1563,29 @@ mod tests {
                 assert_eq!(visual_body(r), Err(Stop::End(0)), "{bytes:?}");
             });
         }
+    }
+
+    #[test]
+    fn reldimension_keeps_the_class_that_a_failed_pointer_declared() {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut bytes = vec![0; 4];
+        crate::declaration::push_declaration(&mut bytes, 1, "moDimRefWrapper_c").unwrap();
+        bytes.extend(1.0_f64.to_le_bytes());
+        crate::declaration::push_declaration(&mut bytes, 1, "moNoSuchClass_c").unwrap();
+        bytes.extend([0xff, 0xfe, 0xff, 2, b'"', 0, b'D', 0, 1, 0, 0, 0]);
+        let later = bytes.len();
+        bytes.extend(0x8003_u16.to_le_bytes());
+        let mut r = Reader::new(
+            &ctx,
+            &bytes,
+            0,
+            std::collections::HashMap::default(),
+            1,
+            None,
+        );
+        super::reldimension(&mut r).unwrap();
+        r.p = later;
+        assert!(matches!(r.ptr(None), Err(Stop::Unknown(class)) if &*class == "moNoSuchClass_c"));
     }
 
     #[test]

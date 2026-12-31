@@ -11,7 +11,9 @@ use cadmpeg_core::decode::View;
 
 use super::component_paths::is_profile_feature_object;
 use super::lane_objects::{declared, from_object};
-use super::selections::{compact_component_reference_list, component_vector_markers};
+use super::selections::{
+    compact_component_reference_list, component_vector_at, component_vector_markers,
+};
 use super::terminations::compact_surface_selection_value;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use crate::sheet_classes::{BEND_CLASS, HEM_CLASS};
@@ -22,8 +24,6 @@ const ELEMENT_CLASS: &str = "moHemEdgeChainElement_c";
 const RADIUS_NAME: &str = "D1";
 /// The bend's scalar that holds its angle.
 const ANGLE_NAME: &str = "D4";
-/// The bytes from the u32 count of an edge reference to its marker.
-const COUNT_BEFORE_MARKER: usize = 12;
 /// The faces beside an edge.
 const FACES_BESIDE: usize = 2;
 /// The bytes of a producer identifier and of a time stamp in a type signature.
@@ -181,8 +181,8 @@ fn edge(lane: &FeatureInputLane, window: Range<usize>) -> Option<Edge> {
     }
     let marker = component_vector_markers(payload, element..window.end).next()?;
     let references = compact_component_reference_list(payload, marker, false)?;
-    let count = View::u32_le_at(payload, marker.checked_sub(COUNT_BEFORE_MARKER)?)?;
-    if u32::try_from(references.len()) != Ok(count) {
+    let (count, _) = component_vector_at(payload, marker)?;
+    if references.len() != count {
         return None;
     }
     let hops = references

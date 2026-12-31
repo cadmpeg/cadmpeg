@@ -39,7 +39,7 @@ use crate::canonical::surface::Chart;
 use crate::context::Eval;
 use crate::failure::Measure;
 use crate::quadrature::{
-    gauss_kronrod_nodes, integrate_point, Ahead, Integral, RuleSpec, Target, GK15,
+    gauss_kronrod_nodes, integrate_point, Ahead, Integral, RuleSpec, Target, GK15, NODE_ORDER,
 };
 use crate::{fast_map, FastMap};
 
@@ -48,8 +48,6 @@ const SPLITS_IN_ORDER: usize = 16;
 const CANAL_SPLITS_IN_ORDER: usize = 1;
 
 const NODES_PER_THREAD: usize = 4;
-
-const RULE_ORDER: [usize; 15] = [7, 0, 14, 1, 13, 2, 12, 3, 11, 4, 10, 5, 9, 6, 8];
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Schedule {
@@ -199,7 +197,7 @@ struct Reader<'r, 'env, 'ctx, 'ir, 'm, const N: usize> {
 
 impl<const N: usize> Ahead for Reader<'_, '_, '_, '_, '_, N> {
     fn panels(&mut self, splits: usize, a: f64, b: f64) -> Option<usize> {
-        const PANEL_NODE_DIVISOR: usize = 2 * RULE_ORDER.len();
+        const PANEL_NODE_DIVISOR: usize = 2 * NODE_ORDER.len();
         let schedule = Schedule::now_for(self.expensive_chart);
         if splits < schedule.splits_in_order {
             return None;
@@ -220,7 +218,7 @@ impl<const N: usize> Ahead for Reader<'_, '_, '_, '_, '_, N> {
     }
 
     fn evaluate(&mut self, panels: &[[f64; 2]]) {
-        const PANEL_NODE_DIVISOR: usize = 2 * RULE_ORDER.len();
+        const PANEL_NODE_DIVISOR: usize = 2 * NODE_ORDER.len();
         let mut nodes = panels
             .len()
             .checked_mul(PANEL_NODE_DIVISOR)
@@ -232,7 +230,7 @@ impl<const N: usize> Ahead for Reader<'_, '_, '_, '_, '_, N> {
             }
             for [low, high] in [[a, middle], [middle, b]] {
                 let at = gauss_kronrod_nodes(low, high);
-                for index in RULE_ORDER {
+                for index in NODE_ORDER {
                     let t = at[index];
                     if !self.tried.contains(&t.to_bits()) && !self.job.piece.keeps_sample(t) {
                         nodes.push(t);
