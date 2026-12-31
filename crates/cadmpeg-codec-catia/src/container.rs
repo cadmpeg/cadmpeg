@@ -15,6 +15,7 @@
 pub(crate) mod body_selection;
 pub(crate) mod scene_tree;
 
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{index_from_u32, u64_from_index};
 
 use std::borrow::Cow;
@@ -61,6 +62,11 @@ pub(crate) struct FinjplSegment {
 }
 
 impl FinjplSegment {
+    /// The identity of the native record of this segment.
+    pub(crate) fn record_id(&self) -> String {
+        format!("catia:outer:finjpl#{:010}", self.range.start)
+    }
+
     pub(crate) fn kind(&self) -> FinjplKind {
         match self.type_word {
             0x0000_0080 | 0x0000_0082 | 0x0000_0084 | 0x0000_0086 | 0x0000_008e | 0x0000_0090
@@ -340,22 +346,13 @@ fn storage_properties_in_segments(data: &[u8], segments: &[FinjplSegment]) -> St
 fn parse_storage_property(data: &[u8], start: usize) -> Option<StorageProperty> {
     let mut at = start;
     (length_prefixed_ascii(data, &mut at)? == "CATStorageProperty").then_some(())?;
-    let next = at.checked_add(6)?;
-    (data.get(at..next) == Some(&[0x80, 0x01, 0, 0, 0, 0])).then_some(())?;
-    at = next;
-    let next = at.checked_add(9)?;
-    (data.get(at..next) == Some(&[0x22, 0x0c, 0, 0, 0, 0x34, 0x01, 0x01, 0x00])).then_some(())?;
-    at = next;
+    (take_at(data, &mut at, 6)? == [0x80, 0x01, 0, 0, 0, 0]).then_some(())?;
+    (take_at(data, &mut at, 9)? == [0x22, 0x0c, 0, 0, 0, 0x34, 0x01, 0x01, 0x00]).then_some(())?;
     (length_prefixed_ascii(data, &mut at)? == "CATUnicodeString").then_some(())?;
-    let next = at.checked_add(6)?;
-    (data.get(at..next) == Some(&[0xa0, 0x02, 0, 0, 0, 0])).then_some(())?;
-    at = next;
+    (take_at(data, &mut at, 6)? == [0xa0, 0x02, 0, 0, 0, 0]).then_some(())?;
     (length_prefixed_ascii(data, &mut at)? == "CATIA").then_some(())?;
-    (data.get(at) == Some(&0x9f)).then_some(())?;
-    at = at.checked_add(1)?;
-    let next = at.checked_add(6)?;
-    (data.get(at..next) == Some(&[0xa0, 0x02, 0, 0, 0, 0])).then_some(())?;
-    at = next;
+    (take_at(data, &mut at, 1)? == [0x9f]).then_some(())?;
+    (take_at(data, &mut at, 6)? == [0xa0, 0x02, 0, 0, 0, 0]).then_some(())?;
     let target_offset = at;
     let target = length_prefixed_ascii(data, &mut at)?;
     (data.get(at) == Some(&0x9f)).then_some(())?;
@@ -469,19 +466,15 @@ pub(crate) fn jpeg_extent(data: &[u8]) -> Option<(usize, JpegFrame)> {
         if length < 2 {
             return None;
         }
-        let payload = at.checked_add(2)?;
-        let end = at.checked_add(length)?;
-        if end > data.len() {
-            return None;
-        }
+        // The length counts its own two bytes.
+        let segment = take_at(data, &mut at, length)?.get(2..)?;
         if JpegFrame::is_marker(marker) {
-            let read = JpegFrame::from_segment(&data[payload..end])?;
+            let read = JpegFrame::from_segment(segment)?;
             if frame.replace(read).is_some() {
                 return None;
             }
         }
         in_entropy = marker == 0xda;
-        at = end;
     }
     None
 }
@@ -703,6 +696,23 @@ pub(crate) fn coherent_e5_record_count(data: &[u8]) -> usize {
 const E5_RECORD_KINDS: [u8; 4] = [0x03, 0x13, 0x43, 0x53];
 const E5_TEMPLATE_KINDS: [u8; 2] = [0x83, 0xc3];
 
+/// The head of an `E5 0D` record frame.
+pub(crate) struct E5Head<'a> {
+    pub(crate) class_word: u16,
+    pub(crate) record_id: u32,
+    pub(crate) payload: &'a [u8],
+}
+
+/// Read the head of a complete record frame.
+pub(crate) fn e5_head(frame: &[u8]) -> Option<E5Head<'_>> {
+    use crate::layout::e5_record_frame as header;
+    Some(E5Head {
+        class_word: View::u16_le_at(frame, header::CLASS)?,
+        record_id: View::u32_le_at(frame, header::RECORD_ID)?,
+        payload: frame.get(header::LEN..)?,
+    })
+}
+
 /// Return every record frame in a bounded stream region.
 ///
 /// The inventory is every valid `E5 0D` frame of an [`E5_RECORD_KINDS`] kind.
@@ -778,14 +788,15 @@ fn e5_record_walk_count(data: &[u8], start: usize) -> (usize, usize) {
 }
 
 fn e5_frame_end(data: &[u8], position: usize) -> Option<usize> {
-    let header = data.get(position..position.checked_add(13)?)?;
+    use crate::layout::e5_record_frame as frame;
+    let header = data.get(position..position.checked_add(frame::LEN)?)?;
     if header[..2] != E5_MARKER[..2]
         || !(E5_RECORD_KINDS.contains(&header[2]) || E5_TEMPLATE_KINDS.contains(&header[2]))
     {
         return None;
     }
-    let size = usize::from(View::u16_le_at(header, 5)?);
-    let end = position.checked_add(size.checked_add(13)?)?;
+    let size = usize::from(View::u16_le_at(header, frame::PAYLOAD_SIZE)?);
+    let end = position.checked_add(size.checked_add(frame::LEN)?)?;
     (end <= data.len()).then_some(end)
 }
 

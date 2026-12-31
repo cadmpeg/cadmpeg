@@ -2,6 +2,7 @@
 //! Semantic PMI stored in the SWIFT GDT-analysis object graph.
 #![warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 
+use cadmpeg_core::collections::insert_consistent_option;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use std::cell::Cell;
 use std::collections::btree_map::Entry;
@@ -219,19 +220,19 @@ fn sequence_targets(
         for &(sequence, attr) in &stream.faces {
             let face = faces.get(format!("sldprt:brep:face#{attr}{tail}").as_str());
             let target = face.map(|&face| PmiTarget::Face { face: face.clone() });
-            state_target(targets, sequence, target);
+            insert_consistent_option(targets, u64::from(sequence), target);
         }
         for &(sequence, attr) in &stream.edges {
             let edge = edges.get(format!("sldprt:brep:edge#{attr}{tail}").as_str());
             let target = edge.map(|&edge| PmiTarget::Edge { edge: edge.clone() });
-            state_target(targets, sequence, target);
+            insert_consistent_option(targets, u64::from(sequence), target);
         }
         for &(sequence, attr) in &stream.vertices {
             let vertex = vertices.get(format!("sldprt:brep:vertex#{attr}{tail}").as_str());
             let target = vertex.map(|&vertex| PmiTarget::Vertex {
                 vertex: vertex.clone(),
             });
-            state_target(targets, sequence, target);
+            insert_consistent_option(targets, u64::from(sequence), target);
         }
     };
     let mut targets = BTreeMap::new();
@@ -242,23 +243,6 @@ fn sequence_targets(
     state(&mut own, &sequences.active);
     targets.extend(own);
     targets
-}
-
-/// Two targets of one sequence number leave it without a target.
-fn state_target(
-    targets: &mut BTreeMap<u64, Option<PmiTarget>>,
-    sequence: u32,
-    target: Option<PmiTarget>,
-) {
-    match targets.entry(u64::from(sequence)) {
-        Entry::Vacant(entry) => {
-            entry.insert(target);
-        }
-        Entry::Occupied(mut entry) if *entry.get() != target => {
-            entry.insert(None);
-        }
-        Entry::Occupied(_) => {}
-    }
 }
 
 struct FeatureIndex<'a> {

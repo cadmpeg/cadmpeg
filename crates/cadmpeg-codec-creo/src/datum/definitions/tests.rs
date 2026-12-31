@@ -123,9 +123,10 @@ fn feat_defs_dtm_charges_only_boundaries_inferred_through_unread_pick_payloads()
         assert_eq!(owners(&body, &mut losses), [(1, 923), (5, 923)]);
         assert_eq!(rows(&body).len(), 2);
         assert_eq!(
-            losses
-                .iter()
-                .any(|l| l.code == CreoLossCode::DatumRecordBoundaryAssumed.kind()),
+            losses.iter().any(
+                |l| l.code == CreoLossCode::DatumRecordBoundaryAssumed.kind()
+                    && l.is_about("creo:model:feature#5")
+            ),
             assumed
         );
         assert!(!losses

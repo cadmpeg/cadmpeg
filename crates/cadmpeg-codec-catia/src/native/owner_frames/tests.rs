@@ -13,7 +13,9 @@ fn owner_packets(
         crate::families::consolidated::records::consolidated_compact_edge_endpoints_from_records(
             bytes, records,
         );
-    crate::native::projection::consolidated_owner_packets(bytes, records, &endpoints)
+    crate::test_support::with_service_context(|ctx| {
+        crate::native::projection::consolidated_owner_packets(ctx, bytes, records, &endpoints)
+    })
 }
 
 #[test]

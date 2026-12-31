@@ -1572,8 +1572,9 @@ impl std::ops::Deref for NativeSelections {
 
 impl<'de> Deserialize<'de> for NativeSelections {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let values = Vec::<String>::deserialize(deserializer)?;
-        Self::try_from(values).map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |values: Vec<String>| {
+            Self::try_from(values)
+        })
     }
 }
 

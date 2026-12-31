@@ -96,6 +96,8 @@ pub(crate) enum SolidcraftLossCode {
     WriterSketchPlaneBaked,
     /// A revolve keeps its stored axis as a free line, because an input of the axis has no form in the document.
     WriterRevolveAxisBaked,
+    /// A sketch keeps derived curves or points at their solved places as fixed ones, because the document has no record of a derivation.
+    WriterSketchCurveBaked,
     WriterPlaneComponentOmitted,
     WriterSuppressedOccurrenceOmitted,
     WriterSuppressedComponentOmitted,
@@ -197,6 +199,7 @@ impl SolidcraftLossCode {
         Self::WriterMirrorPlaneBaked,
         Self::WriterSketchPlaneBaked,
         Self::WriterRevolveAxisBaked,
+        Self::WriterSketchCurveBaked,
         Self::WriterPlaneComponentOmitted,
         Self::WriterSuppressedOccurrenceOmitted,
         Self::WriterSuppressedComponentOmitted,
@@ -291,6 +294,7 @@ impl SolidcraftLossCode {
             Self::WriterMirrorPlaneBaked => "writer.mirror-plane-baked",
             Self::WriterSketchPlaneBaked => "writer.sketch-plane-baked",
             Self::WriterRevolveAxisBaked => "writer.revolve-axis-baked",
+            Self::WriterSketchCurveBaked => "writer.sketch-curve-baked",
             Self::WriterPlaneComponentOmitted => "writer.plane-component-omitted",
             Self::WriterSuppressedOccurrenceOmitted => "writer.suppressed-occurrence-omitted",
             Self::WriterSuppressedComponentOmitted => "writer.suppressed-component-omitted",
@@ -377,6 +381,7 @@ impl SolidcraftLossCode {
             | Self::WriterMirrorPlaneBaked
             | Self::WriterSketchPlaneBaked
             | Self::WriterRevolveAxisBaked
+            | Self::WriterSketchCurveBaked
             | Self::WriterPlaneComponentOmitted
             | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterSuppressedComponentOmitted
@@ -436,6 +441,7 @@ impl SolidcraftLossCode {
             | Self::WriterMirrorPlaneBaked
             | Self::WriterSketchPlaneBaked
             | Self::WriterRevolveAxisBaked
+            | Self::WriterSketchCurveBaked
             | Self::WriterDatumOmitted
             | Self::WriterDatumFrameAdjusted
             | Self::WriterSketchRelationOmitted
@@ -596,6 +602,7 @@ mod tests {
                 "writer.mirror-plane-baked",
                 "writer.sketch-plane-baked",
                 "writer.revolve-axis-baked",
+                "writer.sketch-curve-baked",
                 "writer.plane-component-omitted",
                 "writer.suppressed-occurrence-omitted",
                 "writer.suppressed-component-omitted",

@@ -208,10 +208,21 @@ vanishes at both ends, and each span is a cubic Bézier piece. With
 `control`, the spline is the clamped uniform B-spline of `degree` over
 `pts`. A line marked `infinite` has no ends: it passes through its two
 points, and the decoder keeps such a point only where another curve or a
-constraint refers to it. A curve marked `construction`, `centerline`, or
+constraint refers to it. A curve marked `fixed` is locked in place, and so is
+a point whose `fixed` is true. A curve marked `construction`, `centerline`, or
 `infinite` bounds no profile. The distance from `c` to `a` is the radius of an
 `arc`. CADIR decision: an arc whose `b` is more than 1e-5 mm off that circle has
 no sketch entity.
+
+Writer decision: the record states no derivation of a sketch curve from model
+geometry. The writer writes a derived curve that has a solved curve (a
+projection, a copy, an intersection, a silhouette, or an offset) as an ordinary
+curve at its solved place, with `fixed` on the curve and on each of its points.
+A derived point becomes a `fixed` point. `solidcraft/writer.sketch-curve-baked`
+names the sketch, the number of these curves and points, and each link that is
+not written. `fixed` on a circle also holds its radius. The
+writer assumes the same for an arc and an ellipse. A derived curve without a solved curve has no record, and
+the writer refuses the sketch.
 
 ### 3.5 Operations
 
@@ -355,6 +366,17 @@ constrain. The decoder reads a positive `distance_x` or `distance_y` from the
 lower point to the upper one, and a negative one as the difference from `p` to
 `q`. Two curves that index one point share it, and two points at one
 place are not joined: only a `coincident` constraint keeps them together.
+
+A constraint between operands that are all fixed moves nothing. SolidCraft
+accepts it where the stored geometry meets it, and reports the sketch as failed
+where the geometry misses it by a small distance, such as 0.0001 mm. Writer
+decision: in a sketch with a derived curve, the writer leaves out such a
+geometric constraint. It writes such a dimension as a `driven` dimension without
+its `param`. The sketch origin, a curve whose points are all
+fixed and that has no radius of its own, and an entity that the source fixes are
+also fixed operands. `solidcraft/writer.sketch-relation-omitted` names these
+relations. A relation with one or more free operands is written as in another
+sketch.
 
 ### 3.7 Components and joints
 

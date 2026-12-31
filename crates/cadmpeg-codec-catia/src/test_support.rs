@@ -214,6 +214,52 @@ pub(crate) fn with_entity_limit<T>(
     )
 }
 
+/// Decodes the native records under every entity limit up to the first that
+/// passes. Each refusal must ask for one record, so a table that is charged after
+/// it is built fails here. Returns that limit, the refused operations, and the
+/// records.
+pub(crate) fn entity_refusals(
+    bytes: &[u8],
+) -> (u64, Vec<&'static str>, crate::native::CatiaNative) {
+    let mut operations = Vec::new();
+    let mut limit = 0;
+    loop {
+        let decoded = with_entity_limit(limit, |ctx| {
+            let streams = crate::legacy_entity::RunStreams::of(bytes);
+            let runs = streams.runs();
+            let design =
+                crate::legacy_entity::restatement::DesignSource::new(ctx, bytes, &runs, None)?;
+            let source = crate::wire::records::SourceExtent::within(bytes, 0, bytes.len())
+                .expect("the whole stream");
+            crate::native::CatiaNative::decode_with_record_sources(
+                ctx,
+                bytes,
+                &design,
+                &[vec![source]],
+                &runs,
+                (
+                    &crate::families::consolidated::records::EdgeBlockCache::default(),
+                    None,
+                ),
+                &mut crate::nurbs::LaneRefusals::new(),
+            )
+        });
+        match decoded {
+            Ok(native) => return (limit, operations, native),
+            Err(cadmpeg_core::CodecError::ResourceLimit(refused)) => {
+                assert_eq!(
+                    refused.dimension,
+                    cadmpeg_core::decode::ResourceDimension::Entities
+                );
+                assert_eq!(refused.additional, 1, "{}", refused.operation);
+                operations.push(refused.operation);
+                limit += 1;
+            }
+            Err(error) => panic!("decode the records: {error}"),
+        }
+    }
+}
+
 pub(crate) fn with_retained_limit<T>(
     max_retained_bytes: u64,
     run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,

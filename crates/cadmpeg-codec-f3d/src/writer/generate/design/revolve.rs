@@ -25,7 +25,7 @@ use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{is_full_turn, FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::BodyKind;
 
 use super::extrude::profile::{ProfileLoop, ProfileRegion};
@@ -504,14 +504,14 @@ fn turn<'a>(
     }
     match end.as_ref() {
         Limit::ThroughAll => Ok(Turn::Literal),
-        Limit::Amount(Dimension::Literal(angle)) if (angle.get().abs() - TAU).abs() <= angular => {
+        Limit::Amount(Dimension::Literal(angle)) if is_full_turn(angle.get(), angular) => {
             Ok(Turn::Literal)
         }
         Limit::Amount(Dimension::Parameter(parameter)) => {
             let value = parameters
                 .value(parameter, Quantity::ANGLE)
                 .ok_or(NOT_AN_ANGLE)?;
-            if (value.abs() - TAU).abs() > angular {
+            if !is_full_turn(value, angular) {
                 return Err(NOT_FULL_TURN);
             }
             let named = parameters.name(parameter).ok_or(NOT_AN_ANGLE)?;

@@ -560,13 +560,20 @@ fn read_rows(body: &[u8], losses: &mut Vec<LossNote>) -> (Vec<Row>, Vec<(u32, u3
             })();
             if let Some(row) = row {
                 if row.boundary_assumed {
-                    losses.push(CreoLossCode::DatumRecordBoundaryAssumed.note(format!("FeatDefsDtm class {class} feature {feature}: instruction boundaries through unread pick payloads are assumed")));
+                    losses.push(CreoLossCode::DatumRecordBoundaryAssumed.note(format!("FeatDefsDtm class {class} feature {feature}: instruction boundaries through unread pick payloads are assumed")).with_entity(crate::identity::text(&crate::identity::MODEL_FEATURE, feature)));
                 }
                 rows.push(row);
             } else {
-                losses.push(CreoLossCode::DatumRecordUnread.note(format!(
-                    "FeatDefsDtm class {class} feature {feature}: bounded record unread"
-                )));
+                losses.push(
+                    CreoLossCode::DatumRecordUnread
+                        .note(format!(
+                            "FeatDefsDtm class {class} feature {feature}: bounded record unread"
+                        ))
+                        .with_entity(crate::identity::text(
+                            &crate::identity::MODEL_FEATURE,
+                            feature,
+                        )),
+                );
             }
         }
         if bounds.len() < count {
