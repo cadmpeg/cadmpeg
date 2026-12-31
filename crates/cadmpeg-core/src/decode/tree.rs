@@ -351,8 +351,6 @@ struct XmlPlan {
     /// The most nodes roxmltree makes.
     nodes: u64,
     cost: u64,
-    analysis: u64,
-    prefixes: u64,
     entities: u64,
     depth: u64,
     /// Whether the text has a DOCTYPE, which roxmltree then reads.
@@ -425,8 +423,6 @@ fn plan_xml<E>(
     Ok(XmlPlan {
         nodes,
         cost,
-        analysis,
-        prefixes,
         entities: counts
             .attributes
             .checked_add(prefixes)
