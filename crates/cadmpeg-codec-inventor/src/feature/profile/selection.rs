@@ -62,13 +62,8 @@ impl ProfileIndex<'_> {
         sketch: &ReadSketch,
         associative_id: i64,
     ) -> Option<cadmpeg_ir::design::ids::SketchEntityId> {
-        let id = self
-            .curves
-            .get(&(token, sketch_ordinal, associative_id))?
-            .as_deref()?;
-        let entity = self.by_id.get(id)?;
-        (entity.sketch == sketch.id && !entity.is_construction() && !entity.is_point())
-            .then(|| entity.id.clone())
+        let entity = self.sketch_curve(token, sketch_ordinal, sketch, associative_id)?;
+        (!entity.is_point()).then(|| entity.id.clone())
     }
 
     pub(in crate::feature) fn whole_sketch(
@@ -177,17 +172,12 @@ impl ProfileIndex<'_> {
         ordinal: u32,
     ) -> Option<(crate::feature::maps::ProfileRead, f64, i64)> {
         let (link, wire) = self.wire(token, ordinal)?;
-        let first = wire.edges.first()?.name?;
-        if first.naming_type != i64::from(link.entity_type)
-            || !wire.edges.iter().all(|edge| edge.name == Some(first))
-        {
+        let first = wire.edges.first()?;
+        let name = Self::naming_id(link, first)?;
+        if !wire.edges.iter().all(|edge| edge.name == first.name) {
             return None;
         }
-        let id = self
-            .curves
-            .get(&(token, sketch_ordinal, first.associative_id))?
-            .as_deref()?;
-        let entity = self.by_id.get(id)?;
+        let entity = self.sketch_curve(token, sketch_ordinal, sketch, name)?;
         let Some(PlanarCurve::Circle { radius, .. }) = &entity.curve.planar else {
             return None;
         };
@@ -200,7 +190,7 @@ impl ProfileIndex<'_> {
                 super::ProfileMode::Regions,
             )?,
             radius.get(),
-            first.associative_id,
+            name,
         ))
     }
 

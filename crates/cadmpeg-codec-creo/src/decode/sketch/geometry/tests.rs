@@ -645,3 +645,15 @@ fn two_full_turns_of_one_circle_agree() {
         assert!(geometry.is_none_or(|geometry| super::is_full_circle_geometry(&geometry)));
     }
 }
+
+#[test]
+fn a_loose_line_at_a_corner_keeps_the_saved_loop() {
+    let (sketch, mut geometries) = saved_profile_fixture();
+    geometries.push((
+        20,
+        SectionGeometry::line(Point2::new(1.0, 1.0), Point2::new(3.0, 3.0)).expect("line"),
+    ));
+    let profiles = super::saved_profile_chains(&sketch, &geometries);
+    assert_eq!(profiles.len(), 2);
+    assert_eq!(profiles[1].len(), 4);
+}

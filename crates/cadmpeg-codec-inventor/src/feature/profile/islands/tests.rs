@@ -834,7 +834,7 @@ fn split_refusals(
     mut entities: Vec<ReadEntity>,
     selected: &[usize],
     nested: &[(usize, Vec<usize>)],
-) -> Vec<&'static str> {
+) -> Vec<String> {
     let unplaced = entity(
         50,
         ReadCurve::native(cadmpeg_core::nonblank_literal!("ellipse")),
@@ -849,7 +849,7 @@ fn split_refusals(
     index
         .split_losses()
         .iter()
-        .map(|loss| loss.code.local_code())
+        .map(|loss| loss.code.local_code().to_owned())
         .collect()
 }
 

@@ -31,7 +31,7 @@ use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::numeric::planar::polygon_area_twice;
+use cadmpeg_ir::numeric::planar::{polygon_area_twice, product_corners};
 use cadmpeg_ir::scalar::reflected_knots;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
@@ -2597,7 +2597,7 @@ fn oriented_pcurve(
 }
 
 pub(crate) fn natural_corners([u, v]: ParamBox) -> [[f64; 2]; 4] {
-    [[u[0], v[0]], [u[1], v[0]], [u[1], v[1]], [u[0], v[1]]]
+    product_corners(u, v).map(|(u, v)| [u, v])
 }
 
 fn boundary_curves(

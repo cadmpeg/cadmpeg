@@ -34,20 +34,8 @@ impl ProfileIndex<'_> {
         profile: &ProfileRead,
         name: i64,
     ) -> bool {
-        let Some(id) = self
-            .curves
-            .get(&(token, ordinal, name))
-            .and_then(Option::as_deref)
-        else {
-            return false;
-        };
-        let Some(entity) = self.by_id.get(id) else {
-            return false;
-        };
-        if entity.sketch != sketch.id || entity.is_construction() {
-            return false;
-        }
-        contains_entity(profile, &sketch.id, id)
+        self.sketch_curve(token, ordinal, sketch, name)
+            .is_some_and(|entity| contains_entity(profile, &sketch.id, entity.id.as_str()))
     }
 }
 

@@ -14,7 +14,7 @@ use cadmpeg_ir::compare::floats_agree;
 use cadmpeg_ir::geometry::periods::{ring_band, RingBand, RING_BAND_RATIO};
 use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::numeric::planar::{encloses, product_corners};
 
 use crate::plane::{cross, length, signed_area, sub, Uv};
 use crate::refusal::Refusal;
@@ -274,19 +274,14 @@ fn rectangle(domain: [[f64; 2]; 2], frame: &Frame, holes: &[Vec<Node>]) -> Vec<N
         low[0] + (domain[0][1] - domain[0][0]),
         low[1] + (domain[1][1] - domain[1][0]),
     ];
-    [
-        [low[0], low[1]],
-        [high[0], low[1]],
-        [high[0], high[1]],
-        [low[0], high[1]],
-    ]
-    .into_iter()
-    .map(|uv| Node {
-        uv,
-        point: None,
-        open: true,
-    })
-    .collect()
+    product_corners([low[0], high[0]], [low[1], high[1]])
+        .into_iter()
+        .map(|(u, v)| Node {
+            uv: [u, v],
+            point: None,
+            open: true,
+        })
+        .collect()
 }
 
 struct Outline {

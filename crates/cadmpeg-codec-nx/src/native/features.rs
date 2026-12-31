@@ -3625,8 +3625,7 @@ pub(super) fn feature_history_sections<'a>(
     Ok(cache.get_or_init(|| {
         let mut positions = BTreeMap::new();
         for (position, (entry, section)) in sections.iter().enumerate() {
-            let base = entry.file_span().map_or(0, |(offset, _)| offset);
-            if let Some(offset) = crate::om::checked_relocate(base, section.offset) {
+            if let Some(offset) = om_section_offset(entry, section) {
                 positions.entry(offset).or_insert(position);
             }
         }

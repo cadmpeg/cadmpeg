@@ -592,6 +592,17 @@ pub(super) fn body_alias_roots(bindings: &[SegmentBodyBinding]) -> BTreeMap<u32,
     roots
 }
 
+/// The file offset of `section`, the key by which a segment link names it.
+pub(super) fn om_section_offset(
+    entry: &crate::container::entry_ref::EntryRef<'_>,
+    section: &crate::om::Section<'_>,
+) -> Option<u64> {
+    crate::om::checked_relocate(
+        entry.file_span().map_or(0, |(base, _)| base),
+        section.offset,
+    )
+}
+
 pub(super) fn om_sections_by_offset<'a>(
     framed: Vec<(
         crate::container::entry_ref::EntryRef<'a>,
@@ -606,10 +617,7 @@ pub(super) fn om_sections_by_offset<'a>(
 > {
     let mut sections = BTreeMap::new();
     for (entry, section) in framed {
-        let Some(offset) = crate::om::checked_relocate(
-            entry.file_span().map_or(0, |(base, _)| base),
-            section.offset,
-        ) else {
+        let Some(offset) = om_section_offset(&entry, &section) else {
             continue;
         };
         sections.entry(offset).or_insert((entry, section));

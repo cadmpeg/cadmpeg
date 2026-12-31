@@ -919,3 +919,18 @@ fn blend_and_swept_blend_keep_unread_section_and_refuse_when_none_reads() {
         .any(|n| crate::loss::RvtLossCode::FormUnreadable.matches(n)
             && n.message.contains("has no readable sketch section")));
 }
+
+#[test]
+fn a_loose_line_at_a_corner_keeps_the_profile_loop() {
+    let line = |from, to| Curve2::Line { from, to };
+    let curves = vec![
+        line([0.0, 0.0], [4.0, 0.0]),
+        line([4.0, 0.0], [4.0, 4.0]),
+        line([4.0, 4.0], [0.0, 4.0]),
+        line([0.0, 4.0], [0.0, 0.0]),
+        line([4.0, 4.0], [6.0, 6.0]),
+    ];
+    let loops = assemble_profile_loops(&curves).expect("the closed loop");
+    assert_eq!(loops.len(), 1);
+    assert_eq!(loops[0].members.len(), 4);
+}

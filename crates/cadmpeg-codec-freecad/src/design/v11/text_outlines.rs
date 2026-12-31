@@ -17,6 +17,7 @@ use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, Planar, PlanarCurve, SketchEntity, SketchLoop,
 };
+use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget};
 use cadmpeg_ir::document::CadIr;
@@ -551,58 +552,28 @@ fn sprocket_shape<'a>(
 fn wire_rings<'a>(records: &Records<'a>, edges: &[&'a Edge]) -> Result<Vec<Ring>, Reason> {
     struct WireEdge<'a> {
         edge: &'a Edge,
-        start_id: &'a str,
-        end_id: &'a str,
         from: End,
         to: End,
     }
 
     let mut list = Vec::with_capacity(edges.len());
-    let mut adj = BTreeMap::<&'a str, Vec<usize>>::new();
-    for (index, &edge) in edges.iter().enumerate() {
+    let mut joints = Vec::with_capacity(edges.len());
+    for &edge in edges {
         let ends = edge.ends.as_ref().ok_or(OPEN)?;
         let from = records.vertex(&ends.start)?;
         let to = records.vertex(&ends.end)?;
-        let start_id = ends.start.as_str();
-        let end_id = ends.end.as_str();
-        adj.entry(start_id).or_default().push(index);
-        adj.entry(end_id).or_default().push(index);
-        list.push(WireEdge {
-            edge,
-            start_id,
-            end_id,
-            from,
-            to,
-        });
+        joints.push([ends.start.as_str(), ends.end.as_str()]);
+        list.push(WireEdge { edge, from, to });
     }
-    if adj.values().any(|incident| incident.len() != 2) {
-        return Err(OPEN);
-    }
-
-    let mut visited = vec![false; list.len()];
     let mut rings = Vec::new();
-    for start_idx in 0..list.len() {
-        if visited[start_idx] {
-            continue;
-        }
-        let loop_start_id = list[start_idx].start_id;
+    for chain in chains(&joints) {
+        let Chain::Closed(links) = chain else {
+            return Err(OPEN);
+        };
         let mut ring = Ring::open();
-        let mut cur_idx = start_idx;
-        let mut cur_start = loop_start_id;
-        loop {
-            if visited[cur_idx] {
-                return Err(OPEN);
-            }
-            visited[cur_idx] = true;
-            let info = &list[cur_idx];
-            let reversed = if cur_start == info.start_id {
-                false
-            } else if cur_start == info.end_id {
-                true
-            } else {
-                return Err(OPEN);
-            };
-            let next_id = if reversed { info.start_id } else { info.end_id };
+        for link in links {
+            let info = &list[link.curve];
+            let reversed = link.reversed;
             let tolerance = records.tolerance([info.edge.tolerance, info.from.1, info.to.1]);
             let flat = |point: FinitePoint3| {
                 if point.z.abs() > tolerance {
@@ -612,18 +583,6 @@ fn wire_rings<'a>(records: &Records<'a>, edges: &[&'a Edge]) -> Result<Vec<Ring>
             };
             let ends = [info.from, info.to];
             ring.add(records, info.edge, ends, reversed, tolerance, flat)?;
-            if next_id == loop_start_id {
-                break;
-            }
-            let next_idx = adj
-                .get(next_id)
-                .ok_or(OPEN)?
-                .iter()
-                .copied()
-                .find(|&idx| idx != cur_idx && !visited[idx])
-                .ok_or(OPEN)?;
-            cur_idx = next_idx;
-            cur_start = next_id;
         }
         rings.push(ring.closed(records)?);
     }

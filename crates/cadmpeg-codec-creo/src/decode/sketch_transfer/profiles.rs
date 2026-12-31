@@ -16,7 +16,7 @@ use crate::feature::definitions::{FeatureDefinition, FeatureRelationTable, Featu
 use crate::feature::segment_rows::SegmentRow;
 use cadmpeg_core::decode::exactly_one;
 use cadmpeg_ir::design::ids::SketchId;
-use cadmpeg_ir::design::regions::chains::{begun_by_least, chains, Chain, Link};
+use cadmpeg_ir::design::regions::chains::{begun_by_least, chains, loops, Chain, Link};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The curves of a chain as uses of section entities. `row` gives the entity
@@ -67,12 +67,24 @@ pub(in super::super) fn resolved_profile_chains(
     let vertices = rows.iter().map(|row| row.1).collect::<Vec<_>>();
     chains(&vertices)
         .into_iter()
-        .filter_map(|chain| {
-            let links = match chain {
-                Chain::Closed(links) => begun_by_least(links, |row| rows[row].0),
-                Chain::Open(links) => links,
-                Chain::Branched(_) => return None,
-            };
+        .flat_map(|chain| match chain {
+            Chain::Closed(links) => vec![begun_by_least(links, |row| rows[row].0)],
+            Chain::Open(links) => vec![links],
+            Chain::Branched(part) => {
+                let ends = part.iter().map(|row| vertices[*row]).collect::<Vec<_>>();
+                loops(&ends)
+                    .closed
+                    .into_iter()
+                    .map(|mut links| {
+                        for link in &mut links {
+                            link.curve = part[link.curve];
+                        }
+                        begun_by_least(links, |row| rows[row].0)
+                    })
+                    .collect()
+            }
+        })
+        .filter_map(|links| {
             links
                 .iter()
                 .all(|link| emitted.contains(&rows[link.curve].0))
@@ -113,12 +125,10 @@ fn resolved_segment_profile_chains(
             [first.min(second), first.max(second)]
         })
         .collect::<Vec<_>>();
-    chains(&points)
+    loops(&points)
+        .closed
         .into_iter()
-        .filter_map(|chain| {
-            let Chain::Closed(links) = chain else {
-                return None;
-            };
+        .filter_map(|links| {
             let links = begun_by_least(links, |row| rows[row].external_id);
             chain_uses(sketch, links, |row| {
                 let segment = rows[row];

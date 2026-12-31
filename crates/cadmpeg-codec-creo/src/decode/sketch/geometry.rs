@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::decode::section::{distinct_section_endpoints, SectionGeometry, SectionUse};
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::EllipseAxes;
-use cadmpeg_ir::design::regions::chains::{chains, Chain};
+use cadmpeg_ir::design::regions::chains::loops;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
@@ -842,13 +842,11 @@ pub(in crate::decode) fn saved_profile_chains(
         };
         joints.push([joint(first), joint(second)]);
     }
-    let loops = chains(&joints).into_iter().filter_map(|chain| {
-        let Chain::Closed(links) = chain else {
-            return None;
-        };
-        chain_uses(sketch, links, |row| (rows[row].0, false))
-    });
-    circles.chain(loops).collect()
+    let closed = loops(&joints)
+        .closed
+        .into_iter()
+        .filter_map(|links| chain_uses(sketch, links, |row| (rows[row].0, false)));
+    circles.chain(closed).collect()
 }
 
 pub(in crate::decode) fn resolved_section_segment_geometry(
