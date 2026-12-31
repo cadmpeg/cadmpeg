@@ -10,7 +10,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_test_support::appearance::{shown_color, stated_color};
 
 use crate::loss::SolidcraftLossCode;
-use crate::{SolidcraftCodec, SolidcraftEncoder};
+use crate::SolidcraftCodec;
 
 #[test]
 fn a_look_with_an_opacity_outside_the_unit_interval_is_opaque_and_is_named() {
@@ -280,15 +280,9 @@ fn a_body_without_a_name_is_visible_where_the_design_states_visibility() {
 
 #[test]
 fn a_hidden_body_is_written_as_hidden() {
-    let bytes = crate::test_support::cached_design_editing(|document| {
-        document["visibility"] = json!({"hidden_bodies": ["Body1"]});
-    });
-    let ir = SolidcraftCodec
-        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
-        .unwrap()
-        .ir()
-        .clone();
-    let plan = SolidcraftEncoder::new()
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    ir.geometry.bodies[0].visible = Some(false);
+    let plan = crate::test_support::encoder()
         .plan(
             EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
         )
