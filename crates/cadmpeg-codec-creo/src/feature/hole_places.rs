@@ -8,7 +8,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
 
-use crate::psb::{array_header, compact, consume_if, expect};
+use crate::psb::{array_header, compact, consume_if, expect, skip_class_ref};
 use crate::scalar::frame_scalar;
 use crate::vecmath::{add, dot, scale, sub};
 
@@ -36,10 +36,10 @@ fn slots<const N: usize, T: Copy>(
     let mut values = [empty; N];
     let mut slot = 0usize;
     while slot < N {
-        if let Some(head @ 0xe4..=0xe6) = view.unread().first().copied() {
+        if let Some((count, _)) = crate::psb::repeat_run(view.unread(), 0, |_, _| None) {
             view.skip(1)?;
             let previous = *values.get(slot.checked_sub(1)?)?;
-            let end = slot.checked_add(usize::from(head.checked_sub(0xe3)?))?;
+            let end = slot.checked_add(count)?;
             values.get_mut(slot..end)?.fill(previous);
             slot = end;
         } else {
@@ -50,26 +50,18 @@ fn slots<const N: usize, T: Copy>(
     Some(values)
 }
 
-fn skip_class(view: &mut View<'_>) -> Option<()> {
-    if view.unread().first() == Some(&0xf7) {
-        view.skip(1)?;
-        compact(view)?;
-    }
-    Some(())
-}
-
 fn head(view: &mut View<'_>) -> Option<u32> {
     let key = compact(view)?;
     expect(view, &[0xf6, 0x02])?;
     if view.unread().first() == Some(&0xe3) {
         view.skip(1)?;
-        skip_class(view)?;
+        skip_class_ref(view, compact)?;
         for _ in 0..3 {
             compact(view)?;
         }
     }
     expect(view, &[0xe1])?;
-    skip_class(view)?;
+    skip_class_ref(view, compact)?;
     expect(view, &[0xe3])?;
     Some(key)
 }
@@ -124,7 +116,7 @@ fn instruction(view: &mut View<'_>, attributes: usize) -> Option<Instruction> {
     } else {
         let header = array_header(view, compact).ok()?;
         expect(view, &[0xe3])?;
-        skip_class(view)?;
+        skip_class_ref(view, compact)?;
         Some(header.class)
     };
     Some(Instruction {
@@ -166,10 +158,10 @@ fn placement(data: &[u8], key: u32) -> Option<HolePlace> {
         && close(dot(y, z), 0.0))
     .then_some(())?;
     expect(&mut view, &[0xf6, 0x00])?;
-    skip_class(&mut view)?;
+    skip_class_ref(&mut view, compact)?;
     let header = array_header(&mut view, compact).ok()?;
     expect(&mut view, &[0xe3])?;
-    skip_class(&mut view)?;
+    skip_class_ref(&mut view, compact)?;
     let start = view.position();
     let end = start.checked_add(transform_start(view.unread())?)?;
     let before = data.get(..end)?;
