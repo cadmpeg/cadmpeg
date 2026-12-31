@@ -2512,6 +2512,7 @@ fn section_contact_direction_with_index_and_budget(
     let unit = |point: Point3| {
         FiniteVector3::new(point.vector_from(query.center)).and_then(FiniteVector3::unit_nonzero)
     };
+    let tolerance = index.ir().tolerances.linear.get();
     let spine_lane = spine_contact_point_with_index_and_budget_and_options(
         index,
         &SpineContactLocation {
@@ -2525,18 +2526,20 @@ fn section_contact_direction_with_index_and_budget(
         contact_seeds,
         geometry_budget,
     )?;
-    if let Some(point) = spine_lane {
-        if touches_ball(index, query.spine, (query.center, query.radius), point) {
-            return Ok(unit(point).map(|direction| (direction, true)));
-        }
+    let ball = (query.center, query.radius);
+    let touching = spine_lane.filter(|point| touches_ball(index, query.spine, ball, *point));
+    let on_ball = |point: Point3| (Point3::distance(point, query.center) - query.radius).abs();
+    if let Some(point) = touching.filter(|point| on_ball(*point) <= tolerance) {
+        return Ok(unit(point).map(|direction| (direction, true)));
     }
     let solved =
         solved_contact_direction_with_index_and_budget(index, query, depth, geometry_budget)?;
-    Ok(solved.map(|direction| (direction, true)).or_else(|| {
-        spine_lane
-            .and_then(unit)
-            .map(|direction| (direction, false))
-    }))
+    if let Some(direction) = solved.filter(|(_, certified)| *certified || touching.is_none()) {
+        return Ok(Some(direction));
+    }
+    Ok(spine_lane
+        .and_then(unit)
+        .map(|direction| (direction, false)))
 }
 
 /// Whether `contact` lies one radius from the ball centre, within the tolerance
@@ -2562,7 +2565,7 @@ fn solved_contact_direction_with_index_and_budget(
     query: &BallContactQuery<'_>,
     depth: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<Option<(Vector3, bool)>, cadmpeg_core::decode::ResourceLimit> {
     let unit = |point: Point3| {
         FiniteVector3::new(point.vector_from(query.center)).and_then(FiniteVector3::unit_nonzero)
     };
@@ -2573,7 +2576,8 @@ fn solved_contact_direction_with_index_and_budget(
             edge,
             geometry_budget,
         )?
-        .and_then(unit));
+        .and_then(unit)
+        .map(|direction| (direction, true)));
     }
     if let Some(direction) = surface_contact_direction_with_index_and_budget(
         index,
@@ -2601,7 +2605,8 @@ fn solved_contact_direction_with_index_and_budget(
     };
     Ok(
         exact_ball_contact_with_index_and_budget(index, query, seed, geometry_budget)?
-            .and_then(unit),
+            .and_then(unit)
+            .map(|direction| (direction, true)),
     )
 }
 
@@ -4623,16 +4628,20 @@ fn surface_contact_direction_with_index(
     depth: usize,
 ) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
     let geometry_budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
-    surface_contact_direction_with_index_and_budget(
+    Ok(surface_contact_direction_with_index_and_budget(
         index,
         surface,
         center,
         radius,
         depth,
         &geometry_budget,
-    )
+    )?
+    .map(|(direction, _)| direction))
 }
 
+/// The direction to the contact, and whether that contact is certified to lie
+/// one radius from the centre. An analytic support gives its direction also
+/// when the centre is off the locus of the ball.
 fn surface_contact_direction_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -4640,7 +4649,7 @@ fn surface_contact_direction_with_index_and_budget(
     radius: f64,
     depth: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<Option<(Vector3, bool)>, cadmpeg_core::decode::ResourceLimit> {
     if depth >= MAX_BLEND_EVALUATION_DEPTH {
         return Ok(None);
     }
@@ -4652,7 +4661,7 @@ fn surface_contact_direction_with_index_and_budget(
         depth + 1,
         geometry_budget,
     )? {
-        return Ok(Some(direction));
+        return Ok(Some((direction, true)));
     }
     let Some(carrier) = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex) else {
         return Ok(None);
@@ -4690,11 +4699,11 @@ fn surface_contact_direction_with_index_and_budget(
         contact.y - center.y,
         contact.z - center.z,
     );
-    Ok(
-        (!requires_radius_certificate || (offset.norm() - radius).abs() <= tolerance)
-            .then(|| FiniteVector3::new(offset).and_then(FiniteVector3::unit_nonzero))
-            .flatten(),
-    )
+    let certified = (offset.norm() - radius).abs() <= tolerance;
+    Ok((certified || !requires_radius_certificate)
+        .then(|| FiniteVector3::new(offset).and_then(FiniteVector3::unit_nonzero))
+        .flatten()
+        .map(|direction| (direction, certified)))
 }
 
 fn projected_contact_parameters_with_index_and_budget(
