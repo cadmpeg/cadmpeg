@@ -391,6 +391,28 @@ pub(crate) mod arc_2d {
     pub(crate) const FLAGS: usize = 51;
 }
 
+/// Byte offsets for the `arc_2d_long` record.
+///
+/// Spec §5.2. Record length 63 B.
+pub(crate) mod arc_2d_long {
+    /// Record length in bytes. Spec §5.2.
+    pub(crate) const LEN: usize = 63;
+    /// Offset of `center_x` (`f64`, little-endian). Spec §5.2.
+    pub(crate) const CENTER_X: usize = 10;
+    /// Offset of `radius` (`f64`, little-endian). Spec §5.2.
+    pub(crate) const RADIUS: usize = 26;
+    /// Offset of `unidentified` (`f64`, little-endian). Spec §5.2.
+    pub(crate) const UNIDENTIFIED: usize = 34;
+    /// Offset of `direction` (`u8`). Spec §5.2.
+    pub(crate) const DIRECTION: usize = 42;
+    /// Offset of `start_angle` (`f64`, little-endian). Spec §5.2.
+    pub(crate) const START_ANGLE: usize = 43;
+    /// Offset of `end_angle` (`f64`, little-endian). Spec §5.2.
+    pub(crate) const END_ANGLE: usize = 51;
+    /// Offset of `flags` (`u32`, little-endian). Spec §5.2.
+    pub(crate) const FLAGS: usize = 59;
+}
+
 /// Byte offsets for the `point_2d` record.
 ///
 /// Spec §5.2. Record length 30 B.
@@ -681,10 +703,14 @@ pub(crate) mod fillet_cns_2d {
 
 /// Byte offsets for the `offset_cns_2d` record.
 ///
-/// Spec §5.5. Record length 12 B.
+/// Spec §5.5. Record length 36 B.
 pub(crate) mod offset_cns_2d {
     /// Offset of `count` (`u32`, little-endian). Spec §5.5.
     pub(crate) const COUNT: usize = 8;
+    /// Offset of `distance` (`f64`, little-endian). Spec §5.5.
+    pub(crate) const DISTANCE: usize = 12;
+    /// Offset of `source_kind` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SOURCE_KIND: usize = 32;
 }
 
 /// Byte offsets for the `offset_cns_2d_entry` record.
@@ -693,6 +719,32 @@ pub(crate) mod offset_cns_2d {
 pub(crate) mod offset_cns_2d_entry {
     /// Record length in bytes. Spec §5.5.
     pub(crate) const LEN: usize = 12;
+}
+
+/// Byte offsets for the `link_cns_2d` record.
+///
+/// Spec §5.5. Record length 26 B.
+pub(crate) mod link_cns_2d {
+    /// Record length in bytes. Spec §5.5.
+    pub(crate) const LEN: usize = 26;
+    /// Offset of `source` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SOURCE: usize = 8;
+    /// Offset of `result` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const RESULT: usize = 12;
+    /// Offset of `curve_kind` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const CURVE_KIND: usize = 16;
+    /// Offset of `zeros` (`bytes[6]`). Spec §5.5.
+    pub(crate) const ZEROS: usize = 20;
+}
+
+/// Byte offsets for the `link_cns_2d_long` record.
+///
+/// Spec §5.5. Record length 30 B.
+pub(crate) mod link_cns_2d_long {
+    /// Record length in bytes. Spec §5.5.
+    pub(crate) const LEN: usize = 30;
+    /// Offset of `last_word` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const LAST_WORD: usize = 26;
 }
 
 /// Byte offsets for the `sketch_dim_header` record.

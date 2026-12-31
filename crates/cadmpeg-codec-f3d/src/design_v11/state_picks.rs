@@ -4528,14 +4528,23 @@ impl FeatureWalker<'_, '_> {
                 self.scope_record_index,
                 u32::try_from(value).ok()?,
             ))?;
-            let after = tail.after.as_ref()?;
+            if tail.after.is_none() && tail.assumed {
+                return None;
+            }
+            let after = &tail.creator;
             if !self.states.precedes(after, self.feature) {
                 return None;
             }
             if creator.is_some_and(|creator| creator != after) {
                 return None;
             }
-            self.resolve_tail(&[], tail)?;
+            let stored = self
+                .states
+                .of_feature(self.feature)
+                .anchored(&Anchor::Pinned(Position::After(Member::Feature(
+                    after.clone(),
+                ))));
+            self.resolve_tail(&stored, tail)?;
             creator = Some(after);
         }
         creator.cloned()

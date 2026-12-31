@@ -38,10 +38,12 @@ use crate::geom_math::{cross, dot, normalize, sub, RawMesh, Vec2, Vec3, CIRCLE_S
 
 const MIN_DIM_MM: f64 = 1e-9;
 
+pub(crate) type PlanarHoleLoop<'a> = (&'a [Vec3], &'a [(EdgeId, bool)]);
+
 pub(crate) struct ExactBrepBuilder {
-    tag: String,
+    pub(crate) tag: String,
     region_id: RegionId,
-    shell_id: ShellId,
+    pub(crate) shell_id: ShellId,
     points: Vec<Point>,
     vertices: Vec<Vertex>,
     curves: Vec<Curve>,
@@ -58,8 +60,11 @@ pub(crate) struct ExactBrepBuilder {
 
 impl ExactBrepBuilder {
     pub(crate) fn new(owner_id: u64, prim_id: u64, existing: &[Body]) -> Result<Self, CodecError> {
-        let base = format!("csg-{owner_id}-{prim_id}");
-        let mut tag = base.clone();
+        Self::new_tagged(&format!("csg-{owner_id}-{prim_id}"), existing)
+    }
+
+    pub(crate) fn new_tagged(base: &str, existing: &[Body]) -> Result<Self, CodecError> {
+        let mut tag = base.to_owned();
         let mut rseq = 1usize;
         while existing
             .iter()
@@ -91,7 +96,7 @@ impl ExactBrepBuilder {
         })
     }
 
-    fn next_id(&mut self) -> Result<usize, String> {
+    pub(crate) fn next_id(&mut self) -> Result<usize, String> {
         let cur = self.seq;
         self.seq = cur
             .checked_add(1)
@@ -99,7 +104,7 @@ impl ExactBrepBuilder {
         Ok(cur)
     }
 
-    fn add_vertex(&mut self, p: Vec3) -> Result<VertexId, String> {
+    pub(crate) fn add_vertex(&mut self, p: Vec3) -> Result<VertexId, String> {
         let s = self.next_id()?;
         let pid = PointId::mint(format!("ifc:model:point#{}-{s}", self.tag))
             .map_err(|e| e.to_string())?;
@@ -112,7 +117,10 @@ impl ExactBrepBuilder {
         Ok(vid)
     }
 
-    fn add_surface(&mut self, solved: SolvedSurfaceGeometry) -> Result<SurfaceId, String> {
+    pub(crate) fn add_surface(
+        &mut self,
+        solved: SolvedSurfaceGeometry,
+    ) -> Result<SurfaceId, String> {
         let s = self.next_id()?;
         let sid = SurfaceId::mint(format!("ifc:model:surface#{}-{s}", self.tag))
             .map_err(|e| e.to_string())?;
@@ -121,7 +129,7 @@ impl ExactBrepBuilder {
         Ok(sid)
     }
 
-    fn add_line_edge(
+    pub(crate) fn add_line_edge(
         &mut self,
         v0: &VertexId,
         v1: &VertexId,
@@ -156,7 +164,7 @@ impl ExactBrepBuilder {
         Ok(eid)
     }
 
-    fn add_circle_edge(
+    pub(crate) fn add_circle_edge(
         &mut self,
         v: &VertexId,
         center: Vec3,
@@ -191,7 +199,7 @@ impl ExactBrepBuilder {
         Ok(eid)
     }
 
-    fn add_pcurve_line(
+    pub(crate) fn add_pcurve_line(
         &mut self,
         uv0: Vec2,
         uv1: Vec2,
@@ -215,7 +223,7 @@ impl ExactBrepBuilder {
         PcurveUse::over(pid, [0.0, 1.0], against).map_err(|e| e.to_string())
     }
 
-    fn add_pcurve_circle_on_plane(
+    pub(crate) fn add_pcurve_circle_on_plane(
         &mut self,
         radius: f64,
         against: bool,
@@ -239,10 +247,20 @@ impl ExactBrepBuilder {
         PcurveUse::over(pid, [0.0, TAU], against).map_err(|e| e.to_string())
     }
 
-    fn add_planar_face(
+    pub(crate) fn add_planar_face(
         &mut self,
         pts: &[Vec3],
         edges: &[(EdgeId, bool)],
+        out_normal: Vec3,
+    ) -> Result<(), String> {
+        self.add_planar_face_with_holes(pts, edges, &[], out_normal)
+    }
+
+    pub(crate) fn add_planar_face_with_holes(
+        &mut self,
+        pts: &[Vec3],
+        edges: &[(EdgeId, bool)],
+        holes: &[PlanarHoleLoop<'_>],
         out_normal: Vec3,
     ) -> Result<(), String> {
         let origin = pts[0];
@@ -260,8 +278,33 @@ impl ExactBrepBuilder {
         let fs = self.next_id()?;
         let fid =
             FaceId::mint(format!("ifc:model:face#{}-{fs}", self.tag)).map_err(|e| e.to_string())?;
+        let outer_lid = self.add_planar_loop(&fid, origin, u_ax, v_ax, pts, edges)?;
+        let mut inner_lids = Vec::with_capacity(holes.len());
+        for (h_pts, h_edges) in holes {
+            inner_lids.push(self.add_planar_loop(&fid, origin, u_ax, v_ax, h_pts, h_edges)?);
+        }
+        self.faces.push(Face::new(
+            fid,
+            self.shell_id.clone(),
+            sid,
+            Sense::Forward,
+            FaceLoops::classified(outer_lid, inner_lids),
+        ));
+        Ok(())
+    }
+
+    fn add_planar_loop(
+        &mut self,
+        fid: &FaceId,
+        origin: Vec3,
+        u_ax: Vec3,
+        v_ax: Vec3,
+        pts: &[Vec3],
+        edges: &[(EdgeId, bool)],
+    ) -> Result<LoopId, String> {
+        let ls = self.next_id()?;
         let lid =
-            LoopId::mint(format!("ifc:model:loop#{}-{fs}", self.tag)).map_err(|e| e.to_string())?;
+            LoopId::mint(format!("ifc:model:loop#{}-{ls}", self.tag)).map_err(|e| e.to_string())?;
         let mut coedge_ids = Vec::with_capacity(edges.len());
         let n = edges.len();
         for i in 0..n {
@@ -271,7 +314,6 @@ impl ExactBrepBuilder {
             let p_b = sub(pts[next], origin);
             let uv_a = [dot(p_a, u_ax), dot(p_a, v_ax)];
             let uv_b = [dot(p_b, u_ax), dot(p_b, v_ax)];
-            // Line edge runs edge.start -> edge.end. Align pcurve with edge direction!
             let puse = if fwd {
                 self.add_pcurve_line(uv_a, uv_b, false)?
             } else {
@@ -292,14 +334,19 @@ impl ExactBrepBuilder {
             face: fid.clone(),
             boundary: LoopBoundary::Ring(ring),
         });
-        self.faces.push(Face::new(
-            fid,
-            self.shell_id.clone(),
-            sid,
-            Sense::Forward,
-            FaceLoops::classified(lid, Vec::new()),
-        ));
-        Ok(())
+        Ok(lid)
+    }
+
+    pub(crate) fn push_coedge(&mut self, coedge: Coedge) {
+        self.coedges.push(coedge);
+    }
+
+    pub(crate) fn push_loop(&mut self, lp: Loop) {
+        self.loops.push(lp);
+    }
+
+    pub(crate) fn push_face(&mut self, face: Face) {
+        self.faces.push(face);
     }
 
     pub(crate) fn finish(

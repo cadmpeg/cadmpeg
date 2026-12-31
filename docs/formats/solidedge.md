@@ -982,14 +982,29 @@ offsets 10 and 18 are the centre x and y in the profile frame, and the
 `u32` at offset 51 stores its curve role flags. Bytes 34 through 50 are not
 interpreted.
 
-A member of class `CLSID_JArc2d` is a circular arc. The `f64` at object
-offsets 10, 18 and 26 are the centre x, y and the radius. The `f64` at
-offsets 35 and 43 are the start and end angles, measured from the local x
-axis towards the local y axis. The byte at offset 34 is the direction in
-which the arc runs from the start angle to the end angle: `1` from the local
-x axis towards the local y axis, `0` in the opposite sense. Any other value is
-read as `1` with `sketch.arc-direction-assumed`. When the object has 55 bytes,
-the trailing `u32` at offset 51 stores its curve role flags.
+A member of class `CLSID_JArc2d` is a circular arc. The length of the object
+selects its layout. The older class name `Arc Object` (§4.2) occurs with the
+55-byte and 63-byte lengths, and the class name does not select the layout. The table gives the
+object offset of each field:
+
+| Length | Centre x, centre y, radius (`f64`) | Direction (`u8`) | Start angle (`f64`) | End angle (`f64`) | Role flags (`u32`) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 51 | 10, 18, 26 | 34 | 35 | 43 | none |
+| 55 | 10, 18, 26 | 34 | 35 | 43 | 51 |
+| 63 | 10, 18, 26 | 42 | 43 | 51 | 59 |
+
+The 51-byte object ends before the role flags and states no curve role.
+The two angles are measured from the local x axis towards the local y axis.
+The direction byte is the direction in which the arc runs from the start angle
+to the end angle: `1` from the local x axis towards the local y axis, `0` in
+the opposite sense. Any other value is read as `1` with
+`sketch.arc-direction-assumed`.
+In the 63-byte object, the `f64` at offset 34 lies between the radius and the direction.
+Its value is zero in the records seen, and its meaning is not known. The
+decoder assumes that another value does not change the arc and charges
+`sketch.arc-field-assumed` (DR-3807). An arc object of another length has no
+known layout: the member is unread with `sketch.unread`, and a circular pattern
+feature that references the arc is unread with `feature.pattern-unread` (§8.1).
 The design arc runs counterclockwise. An arc with direction `0` states the
 stored end angle as its start angle and the stored start angle as its end
 angle. When the end angle is then below the start angle, the start angle is
@@ -1517,27 +1532,88 @@ tangent arc:
 | 12 | `u32` identifier of the fillet arc |
 | 16 | `u32` identifier of the second curve |
 
-A `CLSID_JOffsetCns2d` object has `42 + 12 * N` bytes, where `N` is the pair
-count at offset 8. `N` entries of 12 bytes follow at offset 40; each entry
+A `CLSID_JOffsetCns2d` object holds `N` pairs of curves:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` pair count `N` |
+| 12 | `f64` signed offset distance |
+| 32 | `u32` source kind |
+
+`N` entries of 12 bytes follow; each entry
 holds a source curve identifier, a result curve identifier and a zero word.
+The object has one of three lengths, and the length states the offset of the
+first entry:
+
+| Length | First entry at |
+| ---: | ---: |
+| `42 + 12 * N` | 40 |
+| `40 + 12 * N` | 40 |
+| `36 + 12 * N` | 36 |
+
+The source kind is `1` for a pair from a projected curve and `0` for an offset
+between two sketch curves. The decoder assumes that the distance is in metres,
+as the other lengths of a profile are, and uses it only to find a zero distance.
 For parallel lines, the signed offset is measured along the source line's left
 normal. For concentric circles or arcs, the signed offset is the source radius
-minus the result radius.
+minus the result radius. Pairs of sketch curves with the same distance on
+opposite sides state one offset relation for each side.
 
 When every source identifier in a `CLSID_JOffsetCns2d` record names a
 `CLSID_JMTopologyProxy` carrying tag `0xC8 0x02 vv 0x42 0x02`,
-`0xC8 0x02 vv 0x43 0x02`, `0xC8 0x02 vv 0x47 0x02`, `0xC8 0x04 vv 0x49 0x02`
-or `0xC8 0x04 vv 0x41 0x06` at offset 16 (or 20 when flags bit `0x80000000` is
+`0xC8 0x02 vv 0x43 0x02`, `0xC8 0x02 vv 0x47 0x02`, `0xC8 0x04 vv 0x49 0x02`,
+`0xC8 0x04 vv 0x41 0x06`, `0xC8 0x02 vv 0x46 0x02`, `0xC8 0x02 vv 0x42 0x00`,
+`0xC8 0x02 vv 0x42 0xFF`, `0xC8 0x04 vv 0x49 0x00`, `0xC8 0x04 vv 0x48 0x00` to
+`0xC8 0x04 vv 0x48 0x03` or `0xC8 0x0B vv 0x07 0x00` at offset 16 (or 20 when flags bit `0x80000000` is
 set) and one unique embedded 2D line, circle or arc marker (`0x02 0xC0 0x13
 0x4E 0x2D ...`, `0x02 0x80 0xD2 0x2A 0x90 ...` or `0x02 0x00 0x0A 0x65 0x9D
 ...` followed by centre `f64` pair, radius `f64`, direction byte `0`/`1`, and
-start/end angle `f64` pair), each destination sketch curve is stated as a
-derived entity. When every pair matches its destination curve within tolerance
-at zero offset, the derivation mode is `Project`. When every pair shares one
-non-zero signed offset along its projected source normal, the derivation mode
-is `Offset` with that signed distance. Mixed source kinds, conflicting
-derivations on one curve, conflicting offset signs and non-matching geometry
-stay unread or disagree. The `0xC8 0x04 vv 0x41 0x06` projected-profile-curve
+start/end angle `f64` pair), the decoder compares each destination sketch curve
+with its projected curve. When every pair matches its destination curve within tolerance
+at zero offset, the derivation mode is `Project`. When every pair has the same
+non-zero distance along its projected source normal, on either side, the
+derivation mode is `Offset` with the signed distance of each pair. Mixed source
+kinds, conflicting derivations on one curve and non-matching geometry stay
+unread or disagree.
+
+With source kind `1` and a zero distance, the sketch curve lies on the line or
+the circle of its projected curve, and its ends can be others, because a curve
+can be trimmed or extended after the projection. A derived entity is the whole
+projected curve. Thus a sketch curve with the ends of its projected curve has
+the derivation mode `Project`. A sketch curve with other ends stays a free
+entity. It states a collinear relation, or a concentric and an equal relation,
+to an `Operand::Model` with a native pick that carries the projected curve as a
+witness. The missing derivation charges `sketch.projection-ends-differ`. A
+sketch curve on another line or circle is counted in
+`sketch.relation-disagrees`, and so is a sketch curve with other ends on its
+projected curve when the record states a distance other than zero. With another
+source kind, a proxy pair at distance zero with other ends stays unread.
+
+A `LinkCns` or `CLSID_JLinkCns2d` object has 26 or 30 bytes and links one
+projected curve to one sketch curve at distance zero:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the source proxy |
+| 12 | `u32` identifier of the linked sketch curve |
+| 16 | `u32` linked curve kind |
+| 20 | six zero bytes |
+| 26 | `u32` `0` or `4`, only in the 30-byte form |
+
+| Value | Linked curve kind |
+| ---: | --- |
+| 1 | line |
+| 4 | arc |
+| 5 | elliptical arc |
+
+The source proxy has one of the tags above and one embedded 2D marker. The
+decoder states the link as it states a pair of source kind `1` with a zero
+distance. The decoder assumes that a full circle can have kind `4`. No embedded
+marker of an ellipse or a spline is known, so a link from such a source stays
+unread. Another kind, another length and another value after offset 20 stay
+unread.
+
+The `0xC8 0x04 vv 0x41 0x06` projected-profile-curve
 proxy also supplies projected points and lines for `CLSID_JKeyPoint2d`,
 `CLSID_JAlignHz2d` and `CLSID_JAlignVt2d` operands.
 
@@ -2929,7 +3005,7 @@ the pattern axis, which is normal to the profile plane. The first count is
 the number of instances, and the angle between instances is the
 `f64` at `E` + 34. The instances follow the seed counter-clockwise about
 the profile normal `A` (§5.1). For a `JMSmartPatternFunction` circular pattern
-(§8.3), the `CLSID_JArc2d` direction byte at offset `34` (§5.2) gives the
+(§8.3), the `CLSID_JArc2d` direction byte (§5.2) gives the
 result-group order: `1` steps counter-clockwise so result group `r` (counted
 from `0`) is instance `[r + 1]`, and `0` steps clockwise so, for a full-turn
 pattern, result group `r` is instance `[count - (r + 1)]` in the
@@ -4025,7 +4101,10 @@ object stores:
 The `CLSID_JPattern2d` object states the counts, the spacings and the sketch
 geometry as for a part pattern (§8.1), with `E` the offset 84 bytes after the
 zero byte that ends the ASCII text `JPattern2dGeomsFunction` in the object.
-The profile that lists the object as a member states the layout frame. The pattern object ends with the copy list:
+The profile that lists the object as a member states the layout frame. The
+component pattern of a circular layout states the count and the angle and no
+field of the arc, so the arc can have any length (§5.2). The pattern object
+ends with the copy list:
 a `u32` count `m`, one byte, `m` items and 12 bytes. An item is the `u32`
 identifier of a `CLSID_JAsmPatternOcc` object, the byte `0x10`, the
 identifier in decimal ASCII and a zero byte.

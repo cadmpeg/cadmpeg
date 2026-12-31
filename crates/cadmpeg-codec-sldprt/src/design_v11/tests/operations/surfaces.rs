@@ -406,6 +406,8 @@ fn a_thicken_states_the_side_and_the_merge_of_its_words() {
                     panic!("expected one side")
                 };
                 assert_eq!(*read, side);
+                assert_eq!(count(&thicken.faces.picks), 1);
+                assert!(!unread.contains("the thickened faces"));
                 let boolean = thicken.boolean.as_ref();
                 let joins = boolean.map(|boolean| matches!(boolean, Boolean::Apply { .. }));
                 assert_eq!(joins, merges);
@@ -419,6 +421,46 @@ fn a_thicken_states_the_side_and_the_merge_of_its_words() {
             },
         );
     }
+}
+
+#[test]
+fn a_thicken_keeps_its_stored_faces_beside_a_list_of_surfaces() {
+    use cadmpeg_ir::design::names::NativeNameValue;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Sheet1" id="5"/><Feature Name="Last" id="9"/></Keywords>"#,
+        &[("moExtruRefSurface_c", "Sheet1", 5), ("moThicken_c", "Last", 9)],
+    );
+    let mut native = crate::test_support::native::sldprt_native(&ir);
+    let sheet = crate::test_support::history::record_id(&native, "Sheet1");
+    let thicken = crate::test_support::history::record_id(&native, "Last");
+    let face = crate::test_support::history::component_face(&thicken, sheet, 0, vec![0, 7]);
+    let lane = &mut native.feature_input_lanes[0];
+    lane.surface_selections.push(face);
+    let name = lane.names.iter().find(|name| name.value == "Last");
+    let at = usize::try_from(name.unwrap().offset).unwrap();
+    let mut exact = ExactProfiles::default();
+    walk_of(&mut exact, &lane.id).reference_lists = vec![ReferenceList {
+        at,
+        items: Some(vec![Some(body(5))]),
+    }];
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.witnessed.exact_profiles = &exact;
+    let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+    let operation = &timeline_feature(&timeline, "Last").definition.operation;
+    let Operation::Thicken(thicken) = operation else {
+        panic!("expected a thicken")
+    };
+    let Picks::Named(picks) = &thicken.faces.picks else {
+        panic!("named faces")
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("one face")
+    };
+    assert!(matches!(
+        &pick.native.as_ref().unwrap().value,
+        NativeNameValue::Text(path) if path.as_str().ends_with(":0,7")
+    ));
 }
 
 #[test]
