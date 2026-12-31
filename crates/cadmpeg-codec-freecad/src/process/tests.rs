@@ -1223,7 +1223,7 @@ const SOLID: (&str, &str, &str) = (
 #[test]
 fn a_property_with_two_value_elements_is_not_read() {
     let job = proxy("Path.Main.Job", "ObjectJob") + &link("Operations", "Operations");
-    let list = link_list_property("Group", &["One", "Two"]);
+    let list = link_list_property("Group", &["One", "Two", "Three"]);
     let profile = |points: &str, passes: &str| {
         proxy("Path.Op.Profile", "ObjectProfile")
             + r#"<Property name="UseStartPoint" type="App::PropertyBool"><Bool value="true"/></Property>"#
@@ -1234,6 +1234,10 @@ fn a_property_with_two_value_elements_is_not_read() {
     let point = r#"<PropertyVector valueX="1" valueY="2" valueZ="3"/>"#;
     let passes = r#"<Integer value="3"/>"#;
     let one = profile(point, passes);
+    let three = proxy("Path.Op.Profile", "ObjectProfile")
+        + r#"<Property name="Good" type="App::PropertyVector"><PropertyVector valueX="7" valueY="2" valueZ="1"/></Property>"#
+        + r#"<Property name="Bad" type="App::PropertyVector"><PropertyVector valueX="7" valueY="nan" valueZ="1"/></Property>"#
+        + r#"<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="2"><Expression path="ClearanceHeight" expression="Three.Good.x"/><Expression path="SafeHeight" expression="Three.Bad.x"/></ExpressionEngine></Property>"#;
     let two = profile(&point.repeat(2), &passes.repeat(2));
     let read = Read::new(
         "",
@@ -1243,6 +1247,7 @@ fn a_property_with_two_value_elements_is_not_read() {
             ("App::DocumentObjectGroup", "Operations", &list),
             ("Path::FeaturePython", "One", &one),
             ("Path::FeaturePython", "Two", &two),
+            ("Path::FeaturePython", "Three", &three),
         ]),
     );
     let starts = |name: &str| {
@@ -1258,6 +1263,8 @@ fn a_property_with_two_value_elements_is_not_read() {
     let finishing = |name: &str| read.operation(name, "/technology/finishing_stepover");
     assert!(finishing("One").is_object());
     assert!(finishing("Two").is_null());
+    assert!(read.holds("Three/Good.x"));
+    assert!(!read.holds("Three/Bad.x"));
 }
 
 #[test]
