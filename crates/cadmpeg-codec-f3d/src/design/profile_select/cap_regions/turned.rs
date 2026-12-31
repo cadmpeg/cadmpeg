@@ -25,7 +25,6 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::{point_chord_distance, PlanarSegment};
-use cadmpeg_ir::topology::BodyKind;
 
 use super::new_body::states_whole_pieces;
 use super::{
@@ -129,7 +128,9 @@ impl<'a> NewBodies<'a> {
         }
         let before = step.before()?;
         let topology = &*step.after;
-        if inserted_bodies_kind(&before, topology) != Some(BodyKind::Solid) {
+        if inserted_bodies_kind(&before, topology)
+            != Some(cadmpeg_ir::design::options::BodyForm::Solid)
+        {
             return None;
         }
         let bodies = CompleteBodyIndex::new(topology);

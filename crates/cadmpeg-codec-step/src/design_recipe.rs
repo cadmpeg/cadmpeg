@@ -1296,14 +1296,15 @@ enum UnitDimension {
 }
 
 fn unit_to_base(unit: &str) -> Option<(UnitDimension, f64)> {
+    use cadmpeg_ir::design::units::UnitSymbol::{Cm, Deg, Ft, In, Mm, Rad, M};
     match unit.to_ascii_lowercase().as_str() {
-        "mm" | "millimetre" | "millimeter" => Some((UnitDimension::Length, 1.0)),
-        "cm" | "centimetre" | "centimeter" => Some((UnitDimension::Length, 10.0)),
-        "m" | "metre" | "meter" => Some((UnitDimension::Length, 1000.0)),
-        "in" | "inch" => Some((UnitDimension::Length, 25.4)),
-        "ft" | "foot" => Some((UnitDimension::Length, 304.8)),
-        "rad" | "radian" => Some((UnitDimension::Angle, 1.0)),
-        "deg" | "degree" => Some((UnitDimension::Angle, std::f64::consts::PI / 180.0)),
+        "mm" | "millimetre" | "millimeter" => Some((UnitDimension::Length, Mm.canonical().0)),
+        "cm" | "centimetre" | "centimeter" => Some((UnitDimension::Length, Cm.canonical().0)),
+        "m" | "metre" | "meter" => Some((UnitDimension::Length, M.canonical().0)),
+        "in" | "inch" => Some((UnitDimension::Length, In.canonical().0)),
+        "ft" | "foot" => Some((UnitDimension::Length, Ft.canonical().0)),
+        "rad" | "radian" => Some((UnitDimension::Angle, Rad.canonical().0)),
+        "deg" | "degree" => Some((UnitDimension::Angle, Deg.canonical().0)),
         "" | "unitless" | "scalar" => Some((UnitDimension::Dimensionless, 1.0)),
         _ => None,
     }

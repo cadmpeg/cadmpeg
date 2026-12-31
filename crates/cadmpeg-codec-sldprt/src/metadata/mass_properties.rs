@@ -8,6 +8,7 @@ use cadmpeg_ir::declared_measures::{
     DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis,
 };
 use cadmpeg_ir::ids::DeclaredMeasureId;
+use cadmpeg_ir::physics::{CUBIC_MM_PER_CUBIC_M, SQUARE_MM_PER_SQUARE_M};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::CadIr;
 
@@ -15,8 +16,6 @@ use crate::design_read::configurations::Configuration;
 use crate::loss::SldprtLossCode;
 
 const PROPERTY_PREFIX: &str = "SW-MassProp-Config-";
-const METRES_CUBED_TO_MILLIMETRES_CUBED: f64 = 1_000_000_000.0;
-const METRES_SQUARED_TO_MILLIMETRES_SQUARED: f64 = 1_000_000.0;
 const SAVED_MASS_PROPERTY_FIELDS: usize = 14;
 const MIN_SAVED_DECIMAL_PLACES: usize = 1;
 // resource-cap: MAX_SAVED_DECIMAL_PLACES = 1
@@ -227,10 +226,10 @@ fn saved_measures(attribute: &SourceAttribute) -> Option<SavedMeasures> {
     if volume < 0.0 || area < 0.0 {
         return None;
     }
-    let volume = volume * METRES_CUBED_TO_MILLIMETRES_CUBED;
-    let volume_error = volume_error * METRES_CUBED_TO_MILLIMETRES_CUBED;
-    let area = area * METRES_SQUARED_TO_MILLIMETRES_SQUARED;
-    let area_error = area_error * METRES_SQUARED_TO_MILLIMETRES_SQUARED;
+    let volume = volume * CUBIC_MM_PER_CUBIC_M;
+    let volume_error = volume_error * CUBIC_MM_PER_CUBIC_M;
+    let area = area * SQUARE_MM_PER_SQUARE_M;
+    let area_error = area_error * SQUARE_MM_PER_SQUARE_M;
     if [volume, volume_error, area, area_error]
         .into_iter()
         .any(|value| !value.is_finite())

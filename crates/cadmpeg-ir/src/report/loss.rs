@@ -780,8 +780,9 @@ pub struct LossNote {
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub(crate) give_up: Option<Box<crate::report::loss::GiveUpIds>>,
-    /// What the note is about, in the words of the codec that charges it, so
-    /// that [`withdraw`] finds it. The wire form leaves it out.
+    /// What the note is about beside [`Self::entity`], in the words of the
+    /// codec that charges it, so that [`withdraw`] finds it. The wire form
+    /// leaves it out.
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     subjects: Vec<Box<str>>,
@@ -836,41 +837,47 @@ impl LossNote {
         self
     }
 
-    /// Names the document entity this note is about by its id.
+    /// Names the document entity this note is about by its id. The note is
+    /// [about](Self::is_about) that entity.
     #[must_use]
     pub fn with_entity(mut self, entity: impl Into<String>) -> Self {
         self.entity = Some(entity.into());
         self
     }
 
-    /// Names one thing this note is about for a later [`withdraw`]. A note can
-    /// be about more than one.
+    /// Names one more thing this note is about beside its
+    /// [entity](Self::with_entity), for a later [`withdraw`]. A reader of the
+    /// report does not get it.
     #[must_use]
     pub fn about(mut self, subject: impl fmt::Display) -> Self {
-        self.add_subject(subject);
+        self.subjects.push(subject.to_string().into());
         self
     }
 
-    /// Names one more thing this note is [about](Self::about).
-    pub fn add_subject(&mut self, subject: impl fmt::Display) {
-        self.subjects.push(subject.to_string().into());
-    }
-
-    /// Returns whether this note is [about](Self::about) `subject`.
+    /// Returns whether `subject` is one of the [subjects](Self::subjects) of
+    /// this note.
     #[must_use]
     pub fn is_about(&self, subject: impl fmt::Display) -> bool {
         let subject = subject.to_string();
         self.subjects().any(|held| held == subject)
     }
 
-    /// What this note is [about](Self::about).
+    /// What this note is about: its [entity](Self::with_entity), and each thing
+    /// named with [`Self::about`].
     pub fn subjects(&self) -> impl Iterator<Item = &str> {
-        self.subjects.iter().map(AsRef::as_ref)
+        self.entity
+            .as_deref()
+            .into_iter()
+            .chain(self.subjects.iter().map(AsRef::as_ref))
     }
 
-    /// Replaces each thing this note is [about](Self::about) by what `map`
-    /// gives for it, where the records it names take other ids.
+    /// Replaces each of the [subjects](Self::subjects) of this note, its entity
+    /// included, by what `map` gives for it, where the records it names take
+    /// other ids.
     pub fn map_subjects(&mut self, map: impl Fn(&str) -> String) {
+        if let Some(entity) = &mut self.entity {
+            *entity = map(entity);
+        }
         for subject in &mut self.subjects {
             *subject = map(subject).into();
         }
@@ -915,14 +922,14 @@ impl LossNote {
     }
 }
 
-/// Takes back each note of kind `code` that is [about](LossNote::about)
+/// Takes back each note of kind `code` that is [about](LossNote::is_about)
 /// `subject`, because a later step settled the loss.
 pub fn withdraw(losses: &mut Vec<LossNote>, code: &LossKind, subject: impl fmt::Display) {
     let subject = subject.to_string();
     losses.retain(|loss| loss.code != *code || !loss.subjects().any(|held| held == subject));
 }
 
-/// The subjects that the notes of kind `code` are [about](LossNote::about).
+/// The [subjects](LossNote::subjects) of the notes of kind `code`.
 pub fn subjects(losses: &[LossNote], code: &LossKind) -> BTreeSet<String> {
     losses
         .iter()

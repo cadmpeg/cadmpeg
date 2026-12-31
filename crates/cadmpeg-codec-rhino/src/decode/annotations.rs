@@ -163,7 +163,7 @@ impl DecodeContext<'_> {
         }
         for sheet in self.layouts.sheets(ctx)? {
             if !self.state_drawing(&sheet, false)? {
-                self.scan_warnings_for_class(
+                self.report.warn(
                     "layout",
                     format_args!("sheet {} rejected by IR validation", sheet.id),
                 );

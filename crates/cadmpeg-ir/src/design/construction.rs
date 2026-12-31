@@ -928,16 +928,13 @@ impl FrameValue {
     /// decoder that reads one leaves the resolved value out.
     #[must_use]
     pub fn is_orthonormal(&self, tolerances: &Tolerances) -> bool {
-        let (x, y, z) = (
+        let tolerance = tolerances.angular.get().portable_sin();
+        crate::transform::Transform::from_columns([
             Vector3::from(self.x_axis),
             Vector3::from(self.y_axis),
             Vector3::from(self.z_axis),
-        );
-        let tolerance = tolerances.angular.get().portable_sin();
-        x.dot(y).abs() <= tolerance
-            && y.dot(z).abs() <= tolerance
-            && z.dot(x).abs() <= tolerance
-            && x.cross(y).dot(z) >= 1.0 - tolerance
+        ])
+        .is_some_and(|frame| frame.rigid_mirrored(tolerance) == Some(false))
     }
 }
 
