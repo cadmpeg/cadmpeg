@@ -921,6 +921,11 @@ fn decodes_design_layer_shapes_and_modelling_steps_cleanly() {
     assert_eq!(ir.geometry.edges.len(), 9);
     assert_eq!(ir.geometry.vertices.len(), 10);
     assert_eq!(ir.geometry.points.len(), 10);
+    assert!(ir.geometry.points.iter().all(|point| {
+        point.source_object.as_ref().is_some_and(|source| {
+            source.geometry_role == Some(cadmpeg_ir::SourceGeometryRole::Independent)
+        })
+    }));
     // All standalone wire points lie at layer elevation z = 100.0.
     assert!(ir
         .geometry

@@ -5,40 +5,36 @@ use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 use cadmpeg_ir::SourceGeometryRole;
 
 #[test]
-fn failed_trim_marks_its_support_before_any_neutral_owner_exists() {
-    let support = || {
+fn a_surface_that_its_entry_states_independent_stays_independent_under_a_trim() {
+    let support = |status| {
         OwnedTestEntity::new(
             128,
             0,
             "SUPPORT",
-            "00000000",
+            status,
             "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,1,0,1,1,0,0,1,0,1;",
         )
     };
-    let independent = crate::test_support::decode(owned_test_file(&[support()]));
-    assert_eq!(
-        independent.ir().geometry.surfaces[0]
-            .source_object
-            .as_ref()
-            .unwrap()
-            .geometry_role,
-        Some(SourceGeometryRole::Independent)
-    );
-    let failed = crate::test_support::decode(owned_test_file(&[
-        support(),
-        OwnedTestEntity::new(144, 0, "TRIM", "00000000", "144,1,2,0,0;"),
-    ]));
-    assert!(failed.ir().geometry.faces.is_empty());
-    assert_eq!(failed.ir().geometry.surfaces.len(), 1);
-    assert_eq!(
-        failed.ir().geometry.surfaces[0]
-            .source_object
-            .as_ref()
-            .unwrap()
-            .geometry_role,
-        Some(SourceGeometryRole::Support)
-    );
-    assert!(!failed.report().losses.is_empty());
+    for (status, role) in [
+        ("00000000", SourceGeometryRole::Independent),
+        ("00010000", SourceGeometryRole::Support),
+    ] {
+        let failed = decode(owned_test_file(&[
+            support(status),
+            OwnedTestEntity::new(144, 0, "TRIM", "00000000", "144,1,2,0,0;"),
+        ]));
+        assert!(failed.ir().geometry.faces.is_empty());
+        assert_eq!(failed.ir().geometry.surfaces.len(), 1);
+        assert_eq!(
+            failed.ir().geometry.surfaces[0]
+                .source_object
+                .as_ref()
+                .unwrap()
+                .geometry_role,
+            Some(role)
+        );
+        assert!(!failed.report().losses.is_empty());
+    }
 }
 
 #[test]
@@ -74,28 +70,6 @@ fn declared_counts_cannot_make_support_scanning_escape_the_primary_span() {
         targets.push(record.integer(index).unwrap());
     });
     assert_eq!(targets, [1, 3]);
-}
-
-#[test]
-fn unreadable_owner_flag_keeps_its_readable_support_pointer() {
-    use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-
-    for claim in ["1E999", "bad", "3Hbad"] {
-        let bytes = owned_test_file(&[
-            OwnedTestEntity::new(108, 0, "PLANE", "00000000", "108,0,0,1,0,0,0,0,0,0;"),
-            OwnedTestEntity::new(144, 0, "OWNER", "00000000", format!("144,1,{claim},0;")),
-        ]);
-        let result = decode(bytes);
-        assert_eq!(result.ir().geometry.surfaces.len(), 1);
-        assert_eq!(
-            result.ir().geometry.surfaces[0]
-                .source_object
-                .as_ref()
-                .unwrap()
-                .geometry_role,
-            Some(cadmpeg_ir::SourceGeometryRole::Support)
-        );
-    }
 }
 
 #[test]

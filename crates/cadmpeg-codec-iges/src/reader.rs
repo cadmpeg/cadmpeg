@@ -704,7 +704,6 @@ fn decode_with_limits(
             ctx,
         )?;
     }
-    entities::ownership::mark_supports(&mut ir, &parse.directory, &parse.parameters);
     let admission_losses = parse.admission_losses();
     let graph_losses = graph::losses(&parse.references, &parse.scan, &parse.parameters);
     let parameter_notes = parameter::summary_notes(&parse.parameters);

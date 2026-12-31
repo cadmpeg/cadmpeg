@@ -2128,6 +2128,14 @@ fn v1_association(record: &UnknownId) -> Result<SourceObjectAssociation, CodecEr
     ))
 }
 
+/// The source object of a V1 record whose geometry stands alone.
+fn v1_standalone(record: &UnknownId) -> Result<SourceObjectAssociation, CodecError> {
+    Ok(SourceObjectAssociation {
+        geometry_role: Some(cadmpeg_ir::SourceGeometryRole::Independent),
+        ..v1_association(record)?
+    })
+}
+
 fn transfer_brep(
     expand: crate::mesh::MeshExpand<'_>,
     ir: &mut CadIr,
@@ -2340,6 +2348,7 @@ fn push_composite_wire_curve(
     ir: &mut CadIr,
     annotations: &mut cadmpeg_ir::Annotations,
     key: &str,
+    record: &UnknownId,
     segments: Vec<NurbsCurve>,
     ends: &[[FinitePoint3; 2]],
     contiguous: &[bool],
@@ -2415,7 +2424,7 @@ fn push_composite_wire_curve(
         ends: wire_ends,
         key: &curve_key,
         ids: object_body_ids(&body),
-        association: None,
+        association: Some(&v1_standalone(record)?),
         display: ObjectDisplay::default(),
     };
     push_wire_body(ir, annotations, wire)?;
@@ -2427,6 +2436,7 @@ fn push_wire_curve(
     ir: &mut CadIr,
     annotations: &mut cadmpeg_ir::Annotations,
     key: &str,
+    record: &UnknownId,
     (curve, ends): (NurbsCurve, [FinitePoint3; 2]),
 ) -> Result<(), CodecError> {
     ctx.charge_entities(9, "Rhino V1 curve topology")?;
@@ -2445,7 +2455,7 @@ fn push_wire_curve(
         ends,
         key: &key,
         ids: object_body_ids(&body),
-        association: None,
+        association: Some(&v1_standalone(record)?),
         display: ObjectDisplay::default(),
     };
     push_wire_body(ir, annotations, wire)?;
@@ -2476,14 +2486,15 @@ fn transfer_direct(
         V1DirectPayload::NurbsCurve(curve) => {
             let curve = preclass::curve(curve, scale, offset).map_err(geometry_error)?;
             let ends = curve_ends(ctx, &curve)?;
-            push_wire_curve(ctx, ir, annotations, key, (curve, ends))?;
+            let record = v1_record_id(chunk);
+            push_wire_curve(ctx, ir, annotations, key, &record, (curve, ends))?;
             Ok(Vec::new())
         }
         V1DirectPayload::NurbsSurface(surface) => {
             let surface = preclass::surface(surface, scale, offset).map_err(geometry_error)?;
             ctx.charge_entities(1, "Rhino V1 surface")?;
             ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-                source_object: Some(v1_association(&v1_record_id(chunk))?),
+                source_object: Some(v1_standalone(&v1_record_id(chunk))?),
                 ..cadmpeg_ir::geometry::Surface::new(
                     cadmpeg_ir::ids::SurfaceId::compose(
                         &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
@@ -2745,6 +2756,7 @@ pub(crate) fn decode_v1(
                                 &mut ir,
                                 &mut annotations,
                                 &key,
+                                &v1_record_id(&chunk),
                                 (curve, ends[0]),
                             )?;
                         }
@@ -2786,6 +2798,7 @@ pub(crate) fn decode_v1(
                                 &mut ir,
                                 &mut annotations,
                                 &key,
+                                &v1_record_id(&chunk),
                                 (joined.curve, ends),
                             )?;
                         } else {
@@ -2794,6 +2807,7 @@ pub(crate) fn decode_v1(
                                 &mut ir,
                                 &mut annotations,
                                 &key,
+                                &v1_record_id(&chunk),
                                 segments,
                                 &ends,
                                 &contiguous,

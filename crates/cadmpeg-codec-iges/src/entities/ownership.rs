@@ -4,7 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::{
-    directory::{DirectoryEntry, SeqIndex},
+    directory::DirectoryEntry,
     parameter::{
         pointers::{
             CurveUses, ANALYTIC_LOCATION, BOUNDARY_SUPPORT, BOUNDED_SUPPORT,
@@ -14,41 +14,7 @@ use crate::{
         ParameterRecord,
     },
 };
-use cadmpeg_ir::queries::carrier_display::CarrierRef;
-use cadmpeg_ir::{identity_hash::FastBuildHasher, CadIr, SourceGeometryRole};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-
-pub(crate) fn mark_supports(
-    ir: &mut CadIr,
-    directory: &[DirectoryEntry],
-    parameters: &[ParameterRecord],
-) {
-    let records = SeqIndex::from_pairs(
-        parameters.len(),
-        parameters
-            .iter()
-            .map(|record| (record.directory_sequence, record)),
-    );
-    let mut supports = HashSet::with_hasher(FastBuildHasher::default());
-    for owner in directory {
-        let Some(record) = records.get(owner.sequence).copied() else {
-            continue;
-        };
-        visit_support_fields(owner, record, &mut |index, _| {
-            if let Some(target) = super::pointer(record, index) {
-                supports.insert(target);
-            }
-        });
-    }
-    for source in CarrierRef::all_mut(&mut ir.geometry).filter_map(|(_, source)| source.as_mut()) {
-        if super::geometry::SourceObjectId::parse(source.object_id.as_str())
-            .map(super::geometry::SourceObjectId::sequence)
-            .is_some_and(|sequence| supports.contains(&sequence))
-        {
-            source.geometry_role = Some(SourceGeometryRole::Support);
-        }
-    }
-}
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SupportSpace {

@@ -82,6 +82,17 @@ pub(crate) fn layer(ordinal: usize) -> Result<LayerId, CodecError> {
     identity("layer", ordinal, "").map(LayerId::from)
 }
 
+/// The source object of a carrier that stands alone.
+pub(crate) fn standalone_object(
+    ordinal: usize,
+    name: &str,
+) -> Result<SourceObjectAssociation, CodecError> {
+    Ok(SourceObjectAssociation {
+        geometry_role: Some(cadmpeg_ir::SourceGeometryRole::Independent),
+        ..source_object(ordinal, name)?
+    })
+}
+
 pub(crate) fn source_object(
     ordinal: usize,
     name: &str,

@@ -863,7 +863,7 @@ impl LowerState<'_, '_> {
         };
 
         let curve = Curve {
-            source_object: Some(ids::source_object(record.ordinal, &record.name)?),
+            source_object: Some(ids::standalone_object(record.ordinal, &record.name)?),
             ..Curve::new(
                 curve_id.clone(),
                 CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
@@ -983,7 +983,7 @@ impl LowerState<'_, '_> {
             };
 
             let curve = Curve {
-                source_object: Some(ids::source_object(record.ordinal, &record.name)?),
+                source_object: Some(ids::standalone_object(record.ordinal, &record.name)?),
                 ..Curve::new(
                     curve_id.clone(),
                     CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),

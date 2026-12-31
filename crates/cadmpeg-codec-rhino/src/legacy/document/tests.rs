@@ -312,6 +312,11 @@ fn a_two_segment_legacy_curve_produces_one_wire_body() {
     );
     let result = decoded(&[record]);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
+    let source = result.ir().geometry.curves[0].source_object.as_ref();
+    assert_eq!(
+        source.and_then(|source| source.geometry_role),
+        Some(cadmpeg_ir::SourceGeometryRole::Independent)
+    );
 }
 
 #[test]

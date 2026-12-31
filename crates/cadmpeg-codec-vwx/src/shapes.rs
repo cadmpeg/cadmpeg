@@ -556,8 +556,11 @@ impl ShapesDecoder<'_, '_, '_> {
         self.count_shape_diagnostics(&shape)?;
 
         let key_stem = solids::object_scope(rec);
-        let assoc = NonBlankString::new(key_stem.clone())
-            .map(|object_id| SourceObjectAssociation::new(cadmpeg_ir::codec_id!("vwx"), object_id));
+        let assoc =
+            NonBlankString::new(key_stem.clone()).map(|object_id| SourceObjectAssociation {
+                geometry_role: Some(cadmpeg_ir::SourceGeometryRole::Independent),
+                ..SourceObjectAssociation::new(cadmpeg_ir::codec_id!("vwx"), object_id)
+            });
         let base_key =
             IdentityKey::try_new(&key_stem).unwrap_or_else(|_| cadmpeg_ir::identity_key!("o0"));
 

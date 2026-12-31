@@ -285,6 +285,12 @@ fn decodes_vda_v1_header_points_clouds_curves_surfaces_and_groups_cleanly() {
         other => panic!("expected NURBS curve, got {other:?}"),
     }
 
+    let source = decoded.ir().geometry.curves[0].source_object.as_ref();
+    assert_eq!(
+        source.and_then(|source| source.geometry_role),
+        Some(cadmpeg_ir::SourceGeometryRole::Independent)
+    );
+
     // Surface S1 lowered to exact NURBS surface
     assert_eq!(decoded.ir().geometry.surfaces.len(), 1);
     match &decoded.ir().geometry.surfaces[0].geometry {
