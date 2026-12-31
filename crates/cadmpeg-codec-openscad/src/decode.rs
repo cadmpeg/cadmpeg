@@ -1984,6 +1984,8 @@ impl Lowerer<'_> {
         let flip_winding = xform.det3() < 0.0;
         let vertex_count = vertices.len();
         let mut triangles: Vec<[u32; 3]> = Vec::new();
+        let mut pts: Vec<Point3> = Vec::new();
+        let mut local: Vec<[usize; 3]> = Vec::new();
         let mut invalid_faces = 0usize;
 
         for face in raw_faces {
@@ -2024,16 +2026,22 @@ impl Lowerer<'_> {
                 checked_inc(&mut invalid_faces, "OpenSCAD invalid face counter")?;
                 continue;
             }
-            let pts: Vec<Point3> = face_idx
-                .iter()
-                .filter_map(|&idx| vertices.get(usize::try_from(idx).ok()?).copied())
-                .collect();
-            let mut local: Vec<[usize; 3]> = Vec::new();
-            if pts.len() != face_idx.len() || !cadmpeg_tessellate::polygon(&pts, 8192, &mut local) {
+            pts.clear();
+            pts.extend(
+                face_idx
+                    .iter()
+                    .filter_map(|&idx| vertices.get(usize::try_from(idx).ok()?).copied()),
+            );
+            local.clear();
+            if pts.len() != face_idx.len() {
                 checked_inc(&mut invalid_faces, "OpenSCAD invalid face counter")?;
                 continue;
             }
-            for [a, b, c] in local {
+            if !cadmpeg_tessellate::polygon(&pts, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local)
+            {
+                checked_inc(&mut invalid_faces, "OpenSCAD invalid face counter")?;
+            }
+            for [a, b, c] in local.iter().copied() {
                 if self
                     .counts
                     .total_triangles

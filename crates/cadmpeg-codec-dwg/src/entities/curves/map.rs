@@ -89,6 +89,7 @@ pub(crate) struct CurveLossCounts {
     pub(crate) wipeout_mask_not_transferred: usize,
     pub(crate) mesh_subd_fallback: usize,
     pub(crate) mesh_subent_overrides: usize,
+    pub(crate) mesh_invalid_indices: usize,
     pub(crate) hatch_fill_not_transferred: usize,
 }
 
@@ -158,6 +159,12 @@ impl CurveLossCounts {
             losses.push(DwgLossCode::MeshSubentOverridesNotTransferred.note(format!(
                 "{} MESH entity record(s) carried per-subentity appearance overrides not transferred",
                 self.mesh_subent_overrides
+            )));
+        }
+        if self.mesh_invalid_indices > 0 {
+            losses.push(DwgLossCode::CurveEntityInvalid.note(format!(
+                "{} polyface mesh face index record(s) named no vertex and were skipped",
+                self.mesh_invalid_indices
             )));
         }
         if self.hatch_fill_not_transferred > 0 {

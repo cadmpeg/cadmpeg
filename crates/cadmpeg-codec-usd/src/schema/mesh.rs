@@ -16,9 +16,6 @@ use crate::schema::{choice, index, integers, read_attribute, token, vectors3, Is
 use crate::stage::{Prim, Resolved, Stage};
 use crate::text::syntax::{MetaValue, Value};
 
-// resource-cap: MAX_CLIPPED_FACE = 4
-const MAX_CLIPPED_FACE: usize = 8192;
-
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Normals {
     None,
@@ -270,7 +267,7 @@ pub(crate) fn read(
                 .filter_map(|(vertex, _)| points.get(*vertex))
                 .map(|[x, y, z]| Point3::new(*x, *y, *z)),
         );
-        if !cadmpeg_tessellate::polygon(&ring, MAX_CLIPPED_FACE, &mut cuts) {
+        if !cadmpeg_tessellate::polygon(&ring, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut cuts) {
             if let Some(next) = approximated_faces.checked_add(1) {
                 approximated_faces = next;
             }

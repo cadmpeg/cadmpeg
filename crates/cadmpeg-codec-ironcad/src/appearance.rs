@@ -58,7 +58,6 @@ const LEGACY_FACET_EDGE_LEN: usize = 28;
 const LEGACY_FACET_POLY_HEADER_BITS: u16 = 0xc000;
 const LEGACY_FACET_INDEX_MASK: u16 = 0x3fff;
 const LEGACY_FACET_OFFSET_ENTRY_LEN: usize = 6;
-const EAR_EPS: f64 = 1.0e-12;
 
 // Offsets inside a 297-byte SmartPaint record (starting at SMARTPAINT_GUID).
 const DIFFUSE_RGB_OFFSET: usize = 20;
@@ -719,8 +718,8 @@ fn validate_strip_cache(bytes: &[u8], n_vertices: usize) -> Option<()> {
     Some(())
 }
 
-/// Triangulates a simple polygon (convex or concave) by ear clipping projected
-/// onto the dominant axis of its average vertex normal, preserving winding.
+/// Triangulates a polygon (convex or concave) with `cadmpeg_tessellate::polygon`,
+/// keeping the fan fallback triangles when the ring crosses itself.
 fn ear_clip_polygon(verts: &[ShadedVertex], polygon: &[usize]) -> Vec<[usize; 3]> {
     if polygon.len() < 3 {
         return Vec::new();
@@ -728,96 +727,19 @@ fn ear_clip_polygon(verts: &[ShadedVertex], polygon: &[usize]) -> Vec<[usize; 3]
     if polygon.len() == 3 {
         return vec![[polygon[0], polygon[1], polygon[2]]];
     }
-    let (mut nx, mut ny, mut nz) = (0.0_f64, 0.0_f64, 0.0_f64);
-    for &idx in polygon {
-        let n = verts[idx].normal;
-        nx += n.x;
-        ny += n.y;
-        nz += n.z;
-    }
-    let (ax, ay, az) = (nx.abs(), ny.abs(), nz.abs());
-    let (axis, sign) = if ax >= ay && ax >= az {
-        (0_u8, if nx >= 0.0 { 1.0_f64 } else { -1.0_f64 })
-    } else if ay >= az {
-        (1_u8, if ny >= 0.0 { 1.0_f64 } else { -1.0_f64 })
-    } else {
-        (2_u8, if nz >= 0.0 { 1.0_f64 } else { -1.0_f64 })
-    };
-    let project = |idx: usize| -> [f64; 2] {
-        let p = verts[idx].position;
-        match axis {
-            0 => [p.y, p.z],
-            1 => [p.z, p.x],
-            _ => [p.x, p.y],
-        }
-    };
-    let cross = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
-        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-    };
-    let in_tri = |p: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
-        cross(a, b, p) * sign >= -EAR_EPS
-            && cross(b, c, p) * sign >= -EAR_EPS
-            && cross(c, a, p) * sign >= -EAR_EPS
-    };
-    let mut rem = polygon.to_vec();
-    let mut tris = Vec::with_capacity(polygon.get(2..).map_or(0, <[usize]>::len));
-    let push_fan = |rem: &[usize], tris: &mut Vec<[usize; 3]>| {
-        if let Some((&first, rest)) = rem.split_first() {
-            for pair in rest.windows(2) {
-                tris.push([first, pair[0], pair[1]]);
-            }
-        }
-    };
-    let Some(max_steps) = polygon.len().checked_mul(polygon.len()) else {
-        push_fan(&rem, &mut tris);
-        return tris;
-    };
-    let mut steps = 0_usize;
-    while rem.len() > 3 && steps < max_steps {
-        let Some(next_steps) = steps.checked_add(1) else {
-            break;
-        };
-        steps = next_steps;
-        let len = rem.len();
-        let mut clipped = false;
-        for k in 0..len {
-            let prev = match k.checked_sub(1) {
-                Some(p) => p,
-                None => match len.checked_sub(1) {
-                    Some(last) => last,
-                    None => return tris,
-                },
-            };
-            let next = match k.checked_add(1) {
-                Some(n) if n < len => n,
-                _ => 0,
-            };
-            let (ia, ib, ic) = (rem[prev], rem[k], rem[next]);
-            let (a, b, c) = (project(ia), project(ib), project(ic));
-            if cross(a, b, c) * sign <= EAR_EPS {
-                continue;
-            }
-            let contains = (0..len)
-                .filter(|&m| m != prev && m != k && m != next)
-                .any(|m| in_tri(project(rem[m]), a, b, c));
-            if contains {
-                continue;
-            }
-            tris.push([ia, ib, ic]);
-            rem.remove(k);
-            clipped = true;
-            break;
-        }
-        if !clipped {
-            // Fall back to fan on degenerate near-collinear polygons.
-            push_fan(&rem, &mut tris);
-            return tris;
-        }
-    }
-    if rem.len() == 3 {
-        tris.push([rem[0], rem[1], rem[2]]);
-    }
-    tris
+    let ring: Vec<cadmpeg_ir::math::Point3> = polygon
+        .iter()
+        .map(|&idx| {
+            let p = verts[idx].position;
+            cadmpeg_ir::math::Point3::new(p.x, p.y, p.z)
+        })
+        .collect();
+    let mut local: Vec<[usize; 3]> = Vec::new();
+    let _ = cadmpeg_tessellate::polygon(&ring, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local);
+    local
+        .into_iter()
+        .map(|[a, b, c]| [polygon[a], polygon[b], polygon[c]])
+        .collect()
 }
 
 /// Parses a legacy 185-byte `SmartPaint` record stored at a part's

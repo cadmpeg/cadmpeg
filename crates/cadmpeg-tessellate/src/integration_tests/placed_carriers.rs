@@ -64,31 +64,11 @@ fn face_on(
         SurfaceGeometry::Solved(surface),
     ));
     for (key, position) in vertices {
-        ir.geometry.points.push(Point::new(
-            id(PointId::mint, key),
-            cadmpeg_ir::scalar::FinitePoint3::new(*position).unwrap(),
-            None,
-        ));
-        ir.geometry
-            .vertices
-            .push(Vertex::new(id(VertexId::mint, key), id(PointId::mint, key)));
+        cadmpeg_test_support::model::push_vertex(&mut ir, key, *position);
     }
     let mut rings: Vec<(&str, Vec<CoedgeId>)> = Vec::new();
     for (key, curve, range, [start, end], sense, owner) in sides {
-        ir.geometry.curves.push(Curve::new(
-            id(CurveId::mint, key),
-            CurveGeometry::Solved(curve),
-        ));
-        ir.geometry.edges.push(Edge {
-            ends: Some(EdgeEnds::new(
-                id(VertexId::mint, start),
-                id(VertexId::mint, end),
-            )),
-            ..Edge::new(
-                id(EdgeId::mint, key),
-                EdgeCarrier::new(Some(id(CurveId::mint, key)), Some(range)).unwrap(),
-            )
-        });
+        cadmpeg_test_support::model::push_edge(&mut ir, key, curve, range, [start, end]);
         ir.geometry.coedges.push(Coedge::new(
             id(CoedgeId::mint, key),
             id(LoopId::mint, owner),

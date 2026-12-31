@@ -475,16 +475,15 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
                 .instance_bodies
                 .iter()
                 .map(|entry| {
-                    let steps = entry
-                        .occurrence
-                        .occurrence_ids()
-                        .map(|ids| {
+                    let steps = entry.occurrence.occurrence_ids().map_or_else(
+                        || "<unresolved>".to_owned(),
+                        |ids| {
                             ids.iter()
                                 .map(|id| id.as_str())
                                 .collect::<Vec<_>>()
                                 .join("/")
-                        })
-                        .unwrap_or_else(|| "<unresolved>".to_owned());
+                        },
+                    );
                     format!("{steps} ({} bodies)", entry.bodies.len())
                 })
                 .collect::<Vec<_>>()

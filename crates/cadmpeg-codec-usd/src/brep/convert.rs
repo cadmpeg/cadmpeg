@@ -1219,7 +1219,12 @@ fn traced(
             let t = if index == FIRST_SPANS {
                 end
             } else {
-                start + (end - start) * cadmpeg_core::convert::f64_from_index(index)? / count
+                cadmpeg_ir::scalar::interpolate(
+                    start,
+                    end,
+                    cadmpeg_core::convert::f64_from_index(index)? / count,
+                )?
+                .get()
             };
             node(t, width).ok()
         })

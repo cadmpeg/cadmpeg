@@ -172,7 +172,9 @@ fn samples(curve: &Nurbs<2>) -> Vec<Uv> {
     };
     (0..count)
         .filter_map(|index| {
-            let t = low + (high - low) * f64_from_index(index)? / count_value;
+            let t =
+                cadmpeg_ir::scalar::interpolate(low, high, f64_from_index(index)? / count_value)?
+                    .get();
             curve.point_at(t)
         })
         .collect()
@@ -378,7 +380,9 @@ impl Builder<'_> {
             let count = f64_from_index(SEAM_SAMPLES)?;
             (1..SEAM_SAMPLES)
                 .map(|index| {
-                    let t = low + (high - low) * f64_from_index(index)? / count;
+                    let t =
+                        cadmpeg_ir::scalar::interpolate(low, high, f64_from_index(index)? / count)?
+                            .get();
                     let point = from.point_at(t)?;
                     let nearest = onto.nearest(point)?;
                     (distance(onto.point_at(nearest)?, point) <= self.brep.tolerance)

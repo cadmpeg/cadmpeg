@@ -84,6 +84,23 @@ impl From<&NestedOverride> for InstanceState {
     }
 }
 
+fn owners_above<'ir>(
+    root: &'ir ProductDefinition,
+    path: &[&Occurrence],
+    definition: impl Fn(&ProductDefinitionId) -> Option<&'ir ProductDefinition> + 'ir,
+) -> Option<impl Iterator<Item = (usize, Option<&'ir ProductDefinition>)> + 'ir> {
+    let (_, above) = path.split_last()?;
+    Some(
+        std::iter::once(Some(root))
+            .chain(
+                above
+                    .iter()
+                    .map(move |occurrence| definition(&occurrence.prototype)),
+            )
+            .enumerate(),
+    )
+}
+
 /// The bodies that the last instance of `path`, which starts at an occurrence
 /// of `root`, shows in place of its prototype's bodies: those that the
 /// outermost definition above it lists for its path. `None` where no
@@ -91,15 +108,9 @@ impl From<&NestedOverride> for InstanceState {
 pub fn instance_bodies<'ir>(
     root: &'ir ProductDefinition,
     path: &[&Occurrence],
-    definition: impl Fn(&ProductDefinitionId) -> Option<&'ir ProductDefinition>,
+    definition: impl Fn(&ProductDefinitionId) -> Option<&'ir ProductDefinition> + 'ir,
 ) -> Option<&'ir [BodyId]> {
-    let (_, above) = path.split_last()?;
-    let owners = std::iter::once(Some(root)).chain(
-        above
-            .iter()
-            .map(|occurrence| definition(&occurrence.prototype)),
-    );
-    owners.enumerate().find_map(|(depth, owner)| {
+    owners_above(root, path, definition)?.find_map(|(depth, owner)| {
         owner?
             .instance_bodies
             .iter()
@@ -114,17 +125,12 @@ pub fn instance_bodies<'ir>(
 pub fn has_instance_bodies_on<'ir>(
     root: &'ir ProductDefinition,
     path: &[&Occurrence],
-    definition: impl Fn(&ProductDefinitionId) -> Option<&'ir ProductDefinition>,
+    definition: impl Fn(&ProductDefinitionId) -> Option<&'ir ProductDefinition> + 'ir,
 ) -> bool {
-    let Some((_, above)) = path.split_last() else {
+    let Some(mut owners) = owners_above(root, path, definition) else {
         return false;
     };
-    let owners = std::iter::once(Some(root)).chain(
-        above
-            .iter()
-            .map(|occurrence| definition(&occurrence.prototype)),
-    );
-    owners.enumerate().any(|(depth, owner)| {
+    owners.any(|(depth, owner)| {
         owner.is_some_and(|owner| {
             owner.instance_bodies.iter().any(|instance| {
                 let ids = path[depth..].iter().map(|occurrence| &occurrence.id);

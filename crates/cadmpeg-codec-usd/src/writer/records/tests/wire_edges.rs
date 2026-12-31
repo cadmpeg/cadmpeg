@@ -296,3 +296,32 @@ fn an_unranged_placed_nurbs_edge_on_its_vertices_is_written() {
         "{points:?}"
     );
 }
+
+#[test]
+fn an_unranged_nurbs_edge_within_linear_tolerance_is_written() {
+    let base = SolvedCurveGeometry::Nurbs(
+        NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+            None,
+            false,
+        )
+        .expect("spline"),
+    );
+    let mut ir = wire_edge(
+        base,
+        &[Point3::new(0.0, 0.001, 0.0), Point3::new(1.0, 0.001, 0.0)],
+    );
+    ir.tolerances.linear = PositiveLength::new(0.01).expect("positive");
+    ir.geometry.edges[0].tolerance = None;
+    for vertex in &mut ir.geometry.vertices {
+        vertex.tolerance = None;
+    }
+    let points = read_back(&ir);
+    assert!(near(points[0], [0.0, 0.0, 0.0]), "{points:?}");
+    assert!(
+        near(points[points.len() - 1], [1.0, 0.0, 0.0]),
+        "{points:?}"
+    );
+}

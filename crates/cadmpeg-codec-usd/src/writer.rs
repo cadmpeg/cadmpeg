@@ -2981,7 +2981,7 @@ impl<'ir> Writer<'ir, '_> {
         let mut written = curve_nurbs(curve, range.or_else(whole), ends)?;
         if range.is_none() && open && nurbs {
             if let Some((start, end)) = ends {
-                let reach = records::edge_reach(&self.index, edge, crate::brep::DEFAULT_TOLERANCE);
+                let reach = records::edge_reach(&self.index, edge, self.ir.tolerances.linear.get());
                 let placed = crate::brep::nurbs::Nurbs {
                     degree: usize::try_from(written.degree).ok()?,
                     knots: written.knots.clone(),

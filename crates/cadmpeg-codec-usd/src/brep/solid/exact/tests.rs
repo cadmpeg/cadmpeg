@@ -361,3 +361,34 @@ fn the_domain_edges_of_a_face_with_no_loop_have_exact_carriers() {
         }
     }
 }
+
+#[test]
+fn carrier_with_out_of_range_face_or_edge_index_is_counted_refused() {
+    let frame = Frame {
+        position: [0.0, 0.0, 0.0],
+        axis: [0.0, 0.0, 1.0],
+        ref_direction: [1.0, 0.0, 0.0],
+    };
+    let mut carriers = super::Carriers::default();
+    carriers.faces.insert(
+        999,
+        AnalyticSurface {
+            kind: SurfaceKind::Plane,
+            frame,
+            params: Vec::new(),
+            profile: None,
+        },
+    );
+    carriers.edges.insert(
+        888,
+        AnalyticCurve {
+            kind: CurveKind::Line,
+            frame,
+            params: Vec::new(),
+        },
+    );
+    let mut brep = Brep::default();
+    let (refused, untrimmed) = carriers.apply(&mut brep, &[0], &[0]);
+    assert_eq!(refused, 2);
+    assert!(untrimmed.is_empty());
+}

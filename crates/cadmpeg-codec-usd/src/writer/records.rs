@@ -375,13 +375,6 @@ pub(super) fn wire_nurbs(
     Some((curve, range))
 }
 
-pub(super) fn edge_reach_for_start(index: &ModelIndex<'_>, edge: &Edge, base: f64) -> f64 {
-    edge.start()
-        .and_then(|start| index.vertices(start.as_str(), StandardIndex))
-        .and_then(|start| start.tolerance)
-        .map_or(base, |tolerance| tolerance.get().max(base))
-}
-
 pub(super) fn edge_reach(index: &ModelIndex<'_>, edge: &Edge, base: f64) -> f64 {
     [edge.start(), edge.end()]
         .into_iter()
@@ -937,7 +930,12 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
     }
 
     fn vertex_reach(&self, edge: &Edge) -> f64 {
-        edge_reach_for_start(self.index, edge, self.brep.tolerance)
+        edge.start()
+            .and_then(|start| self.index.vertices(start.as_str(), StandardIndex))
+            .and_then(|start| start.tolerance)
+            .map_or(self.brep.tolerance, |tolerance| {
+                tolerance.get().max(self.brep.tolerance)
+            })
     }
 
     fn point_reach(&self, edge: &Edge) -> f64 {
@@ -1117,11 +1115,13 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         coedge: &Coedge,
         chart: Chart,
         planar: bool,
-    ) -> Option<Reference> {
+    ) -> Result<Option<Reference>, cadmpeg_core::decode::ResourceLimit> {
         let [use_] = coedge.pcurves.as_slice() else {
-            return None;
+            return Ok(None);
         };
-        let pcurve = self.index.pcurves(use_.pcurve.as_str(), StandardIndex)?;
+        let Some(pcurve) = self.index.pcurves(use_.pcurve.as_str(), StandardIndex) else {
+            return Ok(None);
+        };
         let edge_range = self.edge_ranges.get(&coedge.edge).copied();
         let stated = pcurve.directed_range_of(use_, coedge.sense);
         let range = self
@@ -1129,27 +1129,34 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             .range(use_range(use_, pcurve, coedge.sense, edge_range));
         if matches!(pcurve.geometry, PcurveGeometry::Transformed(_)) && (planar || !self.placed) {
             self.placed_skipped |= !planar;
-            return None;
+            return Ok(None);
         }
         if planar {
             if let Some(axes) = pcurve.geometry.harmonic_axes() {
                 let range = range.unwrap_or([0.0, std::f64::consts::TAU]);
                 if let Some(analytic) = analytic_pcurve(axes, range) {
                     self.brep.analytic_pcurves.push(analytic);
-                    return Some((Catalog::Analytic, self.brep.analytic_pcurves.len() - 1));
+                    return Ok(Some((
+                        Catalog::Analytic,
+                        self.brep.analytic_pcurves.len() - 1,
+                    )));
                 }
             }
         }
-        let curve = pcurve_nurbs(&pcurve.geometry, range)?;
+        let Some(curve) = pcurve_nurbs(&pcurve.geometry, range) else {
+            return Ok(None);
+        };
         let curve = if stated.is_none() && bounded_domain(&pcurve.geometry).is_some() {
-            match self.pcurve_meets_ends(surface_id, coedge, pcurve, &curve) {
-                Ok(Some(false)) => curve,
-                Ok(Some(true)) => curve.reversed()?,
-                Ok(None) => {
+            match self.pcurve_meets_ends(surface_id, coedge, pcurve, &curve)? {
+                Some(false) => curve,
+                Some(true) => match curve.reversed() {
+                    Some(reversed) => reversed,
+                    None => return Ok(None),
+                },
+                None => {
                     self.unwritten.outside_pcurve_ranges += 1;
-                    return None;
+                    return Ok(None);
                 }
-                Err(_) => return None,
             }
         } else {
             curve
@@ -1162,7 +1169,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             knots: mapped.knots,
             form: Form::Open,
         });
-        Some((Catalog::Nurbs, self.brep.nurbs_pcurves.len() - 1))
+        Ok(Some((Catalog::Nurbs, self.brep.nurbs_pcurves.len() - 1)))
     }
 
     fn planar(&self, surface: Reference) -> bool {
@@ -1293,10 +1300,18 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                         };
                         let trace = traces.get(coedge_id).copied().filter(|_| !planar);
                         let trusted = trace.is_none_or(|trace| trace.from_pcurve);
-                        let pcurve = trusted
-                            .then(|| self.pcurve(&face.surface, coedge, chart, planar))
-                            .flatten()
-                            .or_else(|| self.derived_pcurve(trace?, chart));
+                        let pcurve = if trusted {
+                            match self.pcurve(&face.surface, coedge, chart, planar) {
+                                Ok(pcurve) => pcurve,
+                                Err(limit) => {
+                                    self.unwritten.unmeshed.push(format!("{face_id}: {limit}"));
+                                    None
+                                }
+                            }
+                        } else {
+                            None
+                        }
+                        .or_else(|| self.derived_pcurve(trace?, chart));
                         self.brep.oriented_edges.push(OrientedEdgeRecord {
                             edge,
                             orientation: coedge.sense == Sense::Forward,

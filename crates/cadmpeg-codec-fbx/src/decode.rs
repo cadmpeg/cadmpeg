@@ -1411,20 +1411,18 @@ fn emit_geometry_tessellation(
         vertices.push(finite);
     }
 
-    let Some(_vert_count_u32) = id_from_index(vertices.len()) else {
-        losses.push(FbxLossCode::GeometryInvalid.note(format!(
-            "FBX Geometry `{}` (id {}) vertex count exceeds u32 index width",
-            geom.name, geom.fbx_id
-        )));
-        return Ok((None, None));
-    };
-
-    let (faces, invalid_polys, tri_capped) =
+    let (faces, invalid_polys, approximated_polys, tri_capped) =
         triangulate_polygon_vertex_indices(&geom.polygon_vertex_indices, &vertices);
 
     if invalid_polys > 0 {
         losses.push(FbxLossCode::GeometryInvalid.note(format!(
             "FBX Geometry `{}` (id {}) skipped {invalid_polys} polygon(s) with out-of-range or degenerate indices",
+            geom.name, geom.fbx_id
+        )));
+    }
+    if approximated_polys > 0 {
+        losses.push(FbxLossCode::GeometryInvalid.note(format!(
+            "FBX Geometry `{}` (id {}) approximated {approximated_polys} polygon(s) whose triangulation fell back to a fan",
             geom.name, geom.fbx_id
         )));
     }
@@ -1541,15 +1539,17 @@ fn tessellation_lane_bytes(vertex_count: usize, triangle_count: usize) -> Option
 fn triangulate_polygon_vertex_indices(
     raw_indices: &[i32],
     vertices: &[FinitePoint3],
-) -> (Vec<TriangulatedFace>, usize, bool) {
-    const POLYGON_EAR_LIMIT: usize = 8192;
+) -> (Vec<TriangulatedFace>, usize, usize, bool) {
     let Ok(vertex_count) = u32::try_from(vertices.len()) else {
-        return (Vec::new(), 1, false);
+        return (Vec::new(), 1, 0, false);
     };
     let mut faces: Vec<TriangulatedFace> = Vec::new();
     let mut ring: Vec<(u32, usize)> = Vec::new();
+    let mut pts: Vec<Point3> = Vec::new();
+    let mut local: Vec<[usize; 3]> = Vec::new();
     let mut ring_invalid = false;
     let mut invalid_polys = 0_usize;
+    let mut approximated_polys = 0_usize;
     let mut capped = false;
     let mut poly_idx = 0_usize;
 
@@ -1566,19 +1566,22 @@ fn triangulate_polygon_vertex_indices(
             if ring_invalid || ring.len() < 3 {
                 bump_inventory(&mut invalid_polys, 1, &mut capped);
             } else {
-                let pts: Vec<Point3> = ring
-                    .iter()
-                    .filter_map(|&(idx, _)| {
-                        vertices.get(usize::try_from(idx).ok()?).map(|p| p.get())
-                    })
-                    .collect();
-                let mut local: Vec<[usize; 3]> = Vec::new();
-                if pts.len() != ring.len()
-                    || !cadmpeg_tessellate::polygon(&pts, POLYGON_EAR_LIMIT, &mut local)
-                {
+                pts.clear();
+                pts.extend(ring.iter().filter_map(|&(idx, _)| {
+                    vertices.get(usize::try_from(idx).ok()?).map(|p| p.get())
+                }));
+                local.clear();
+                if pts.len() != ring.len() {
                     bump_inventory(&mut invalid_polys, 1, &mut capped);
                 } else {
-                    for [a, b, c] in local {
+                    if !cadmpeg_tessellate::polygon(
+                        &pts,
+                        cadmpeg_tessellate::POLYGON_EAR_LIMIT,
+                        &mut local,
+                    ) {
+                        bump_inventory(&mut approximated_polys, 1, &mut capped);
+                    }
+                    for [a, b, c] in local.iter().copied() {
                         if faces.len() >= MAX_TRIANGLES_PER_MESH {
                             capped = true;
                             break;
@@ -1605,7 +1608,7 @@ fn triangulate_polygon_vertex_indices(
         bump_inventory(&mut invalid_polys, 1, &mut capped);
     }
 
-    (faces, invalid_polys, capped)
+    (faces, invalid_polys, approximated_polys, capped)
 }
 
 fn would_create_cycle(
@@ -1945,8 +1948,10 @@ mod tests {
             .map(|c| FinitePoint3::new(Point3::new(c[0], c[1], c[2])).expect("finite"))
             .collect();
         let raw = [1_i32, 2, 3, 4, 5, !0];
-        let (faces, invalid, capped) = super::triangulate_polygon_vertex_indices(&raw, &verts);
+        let (faces, invalid, approximated, capped) =
+            super::triangulate_polygon_vertex_indices(&raw, &verts);
         assert_eq!(invalid, 0);
+        assert_eq!(approximated, 0);
         assert!(!capped);
         assert_eq!(faces.len(), 4);
         let mut area = 0.0_f64;
@@ -1976,9 +1981,10 @@ mod tests {
         .into_iter()
         .map(|c| FinitePoint3::new(Point3::new(c[0], c[1], c[2])).expect("finite"))
         .collect();
-        let (faces, invalid, _capped) =
+        let (faces, invalid, approximated, _capped) =
             super::triangulate_polygon_vertex_indices(&[0, 1, 2, !3], &verts);
-        assert!(faces.is_empty());
-        assert_eq!(invalid, 1);
+        assert_eq!(faces.len(), 2);
+        assert_eq!(invalid, 0);
+        assert_eq!(approximated, 1);
     }
 }

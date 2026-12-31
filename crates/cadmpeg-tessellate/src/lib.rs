@@ -34,6 +34,10 @@ mod refusal;
 mod surface;
 mod triangulate;
 
+/// Maximum vertex count for ear-clipping a simple non-fan polygon before
+/// [`polygon`] switches to y-monotone decomposition.
+pub const POLYGON_EAR_LIMIT: usize = 8192;
+
 pub use display::display_options;
 pub use face::{CoedgeTrace, FaceMesh};
 pub use pcurve::DerivedPcurve;

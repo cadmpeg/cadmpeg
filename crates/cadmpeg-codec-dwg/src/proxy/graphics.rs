@@ -1356,13 +1356,25 @@ fn point_in_triangle_2d(p: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> b
 
 type HoleEntry = (f64, usize, Vec<u32>, Vec<[f64; 2]>);
 
-fn push_fan(outer: &[u32], out: &mut Vec<[u32; 3]>) {
-    let Some((&first, rest)) = outer.split_first() else {
-        return;
-    };
-    for pair in rest.windows(2) {
-        out.push([first, pair[0], pair[1]]);
+fn push_polygon(vertices: &[Point3], outer: &[u32], out: &mut Vec<[u32; 3]>) -> bool {
+    let mut ring: Vec<cadmpeg_ir::math::Point3> = Vec::with_capacity(outer.len());
+    for &raw in outer {
+        let Ok(idx) = usize::try_from(raw) else {
+            return true;
+        };
+        let Some(&v) = vertices.get(idx) else {
+            return true;
+        };
+        let p = pt_arr(v);
+        ring.push(cadmpeg_ir::math::Point3::new(p[0], p[1], p[2]));
     }
+    let mut local: Vec<[usize; 3]> = Vec::new();
+    let exact =
+        cadmpeg_tessellate::polygon(&ring, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local);
+    for [a, b, c] in local {
+        out.push([outer[a], outer[b], outer[c]]);
+    }
+    exact
 }
 
 fn triangulate_face_with_holes(
@@ -1412,11 +1424,11 @@ fn triangulate_face_with_holes(
         normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
     }
     let Some(n) = normalize(normal) else {
-        push_fan(outer, out);
+        let _ = push_polygon(vertices, outer, out);
         return;
     };
     let Some(ax_u) = arbitrary_x_axis(n) else {
-        push_fan(outer, out);
+        let _ = push_polygon(vertices, outer, out);
         return;
     };
     let ax_v = cross(n, ax_u);
@@ -1503,7 +1515,7 @@ fn triangulate_face_with_holes(
     let start_len = out.len();
     ear_clip_2d(&poly_idx, &poly_2d, work, out);
     if out.len() == start_len {
-        push_fan(outer, out);
+        let _ = push_polygon(vertices, outer, out);
     }
 }
 

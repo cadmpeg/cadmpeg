@@ -488,7 +488,7 @@ fn definitions_that_place_each_other_are_not_written_as_groups_in_a_cycle() {
     assert_eq!(top_objects(&write(&ir).0), ["Product0", "Product1"]);
 }
 
-/// Per-instance body overrides cannot be written as plain FreeCAD links, so
+/// Per-instance body overrides cannot be written as plain `FreeCAD` links, so
 /// the export report names them in a loss.
 #[test]
 fn instance_body_overrides_are_named_in_export_losses() {

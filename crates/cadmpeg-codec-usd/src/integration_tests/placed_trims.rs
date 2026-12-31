@@ -63,14 +63,7 @@ fn scaled_patch() -> CadIr {
         ("d", Point3::new(2.0, 0.0, 2.0)),
     ];
     for (key, position) in corners {
-        ir.geometry.points.push(Point::new(
-            id(PointId::mint, key),
-            cadmpeg_ir::scalar::FinitePoint3::new(position).unwrap(),
-            None,
-        ));
-        ir.geometry
-            .vertices
-            .push(Vertex::new(id(VertexId::mint, key), id(PointId::mint, key)));
+        cadmpeg_test_support::model::push_vertex(&mut ir, key, position);
     }
     let circle = |height: f64| {
         SolvedCurveGeometry::Circle(
@@ -127,20 +120,7 @@ fn scaled_patch() -> CadIr {
         ),
     ];
     for (side, curve, range, [start, end], sense, origin, direction) in sides {
-        ir.geometry.curves.push(Curve::new(
-            id(CurveId::mint, side),
-            CurveGeometry::Solved(curve),
-        ));
-        ir.geometry.edges.push(Edge {
-            ends: Some(EdgeEnds::new(
-                id(VertexId::mint, start),
-                id(VertexId::mint, end),
-            )),
-            ..Edge::new(
-                id(EdgeId::mint, side),
-                EdgeCarrier::new(Some(id(CurveId::mint, side)), Some(range)).unwrap(),
-            )
-        });
+        cadmpeg_test_support::model::push_edge(&mut ir, side, curve, range, [start, end]);
         ir.geometry.pcurves.push(Pcurve {
             id: id(PcurveId::mint, side),
             geometry: PcurveGeometry::Transformed(

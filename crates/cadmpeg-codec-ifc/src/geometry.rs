@@ -1898,11 +1898,18 @@ fn triangulate_indexed_face(
     }
 
     let Some((outer_2d_raw, origin, u_axis, v_axis)) = project_polygon_to_2d(&outer_pts) else {
-        // Fallback fan triangulation when normal is degenerate.
-        let i0 = u32::try_from(outer_clean[0]).map_err(|_| "vertex index overflow")?;
-        for pair in outer_clean[1..].windows(2) {
-            let i1 = u32::try_from(pair[0]).map_err(|_| "vertex index overflow")?;
-            let i2 = u32::try_from(pair[1]).map_err(|_| "vertex index overflow")?;
+        // Fallback triangulation via shared polygon cutter when normal is degenerate.
+        let ring: Vec<cadmpeg_ir::math::Point3> = outer_pts
+            .iter()
+            .map(|&p| cadmpeg_ir::math::Point3::new(p[0], p[1], p[2]))
+            .collect();
+        let mut local: Vec<[usize; 3]> = Vec::new();
+        let _ =
+            cadmpeg_tessellate::polygon(&ring, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local);
+        for [a, b, c] in local {
+            let i0 = u32::try_from(outer_clean[a]).map_err(|_| "vertex index overflow")?;
+            let i1 = u32::try_from(outer_clean[b]).map_err(|_| "vertex index overflow")?;
+            let i2 = u32::try_from(outer_clean[c]).map_err(|_| "vertex index overflow")?;
             out_tris.push([i0, i1, i2]);
         }
         return Ok(());

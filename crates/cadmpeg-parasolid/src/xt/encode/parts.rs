@@ -339,20 +339,17 @@ impl<'a> Planner<'a> {
         instances
     }
 
-    fn ancestor_has_instance_bodies(&self, path: &[&Occurrence]) -> bool {
-        self.top.is_some_and(|root| {
-            cadmpeg_ir::products::instance::has_instance_bodies_on(root, path, |id| {
-                self.definitions.get(id).copied()
-            })
-        })
-    }
-
     fn child(
         &mut self,
         occurrence: &'a Occurrence,
         path: &mut Vec<&'a Occurrence>,
     ) -> Option<InstancePart> {
-        let shared = decisive_path(path).len() == 1 && !self.ancestor_has_instance_bodies(path);
+        let ancestor_override = self.top.is_some_and(|root| {
+            cadmpeg_ir::products::instance::has_instance_bodies_on(root, path, |id| {
+                self.definitions.get(id).copied()
+            })
+        });
+        let shared = decisive_path(path).len() == 1 && !ancestor_override;
         if let Some(stated) = self.stated.get(&occurrence.id).filter(|_| shared) {
             return stated.clone();
         }

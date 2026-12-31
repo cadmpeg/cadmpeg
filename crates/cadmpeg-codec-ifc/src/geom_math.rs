@@ -237,9 +237,15 @@ pub(crate) fn ear_clip_2d(pts: &[Vec2]) -> Vec<[usize; 3]> {
     if indices.len() == 3 {
         tris.push([indices[0], indices[1], indices[2]]);
     } else if indices.len() > 3 {
-        let root = indices[0];
-        for pair in indices[1..].windows(2) {
-            tris.push([root, pair[0], pair[1]]);
+        let ring: Vec<cadmpeg_ir::math::Point3> = indices
+            .iter()
+            .map(|&idx| cadmpeg_ir::math::Point3::new(pts[idx][0], pts[idx][1], 0.0))
+            .collect();
+        let mut local: Vec<[usize; 3]> = Vec::new();
+        let _ =
+            cadmpeg_tessellate::polygon(&ring, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local);
+        for [a, b, c] in local {
+            tris.push([indices[a], indices[b], indices[c]]);
         }
     }
     tris
