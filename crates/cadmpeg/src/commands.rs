@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Command execution, artifact writing, and human-readable reports.
 
-use crate::reporting::admit_report_destination;
-use crate::reporting::report_destination_refused;
-use crate::reporting::report_failure;
-use crate::reporting::write_refusal;
-use crate::reporting::CommandResult;
-use crate::reporting::REPORT_ON_STDOUT_ADVICE;
 use crate::reporting::{
-    command_report_json, fidelity_diff, fidelity_differs, listing::FullReport, print_check_report,
-    print_decode_report, print_dry_run, print_export_emission, print_fidelity_summary,
-    print_id_delta, print_source_diff, write_command_report, write_json_report, CommandReportBody,
-    Outputs, Payload, WrittenOutput,
+    admit_report_destination, command_report_json, fidelity_diff, fidelity_differs,
+    listing::FullReport, print_check_report, print_decode_report, print_dry_run,
+    print_export_emission, print_fidelity_summary, print_id_delta, print_source_diff,
+    report_destination_refused, report_failure, write_payload_report, CommandReportBody,
+    CommandResult, FailureOptions, Outputs, Payload, ReportCommand, WrittenOutput,
+    REPORT_ON_STDOUT_ADVICE,
 };
 
 use std::fs::File;
@@ -21,15 +17,15 @@ use std::process::ExitCode;
 
 use anyhow::{anyhow, Context};
 use cadmpeg_core::decode::{DecodeDemand, DecodeDepth, InspectOptions};
+use cadmpeg_ir::report::strictness::code_name;
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
 use cadmpeg_registry::{
-    build_encoder, resolve_and_inspect_with, ForcedInput, Format, InputCatalog, InspectError,
-    Inspected,
+    resolve_and_inspect_with, ForcedInput, InputCatalog, InspectError, Inspected,
 };
 
-use crate::application::artifact_store::{self, PayloadSpool, ReportDestination};
+use crate::application::artifact_store::{self, ReportDestination};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, RefusalStage};
 use crate::application::validators::validate_loaded;
 use crate::design_diff::{combine_verdicts, verdict_name, DesignDiff, DesignReport};
@@ -38,22 +34,57 @@ use crate::loader;
 use crate::measure::geometry_diff::{GeometryArgs, GeometryBody, GeometryDiff};
 use crate::measure::require_depth;
 use crate::transcoder::{
-    self, emit_cadir_stdout, emit_export_plan, export_target, ConversionPolicy, DestinationPolicy,
-    SourceRequest, StrictnessFlags, TargetSelection, Validation,
+    self, export_target, ConversionPolicy, DestinationPolicy, SourceRequest, StrictnessFlags,
+    TargetSelection, Validation,
 };
 use crate::DecodeArgs;
 use cadmpeg_measure::compare::Verdict;
 use cadmpeg_registry::GeometryFindings;
 
+fn check_destination_and_report(
+    input: &Path,
+    destination: Option<(&DestinationPolicy, &str)>,
+    report: Option<&ReportDestination>,
+) -> Result<(), ApplicationError> {
+    if let Some((DestinationPolicy::File(file), _)) = destination {
+        artifact_store::check_output_directory(&file.path)?;
+    }
+    if let Some(report_file) = report.and_then(ReportDestination::file) {
+        report_file
+            .check(input)
+            .map_err(|e| report_destination_refused(&e))?;
+        if let Some((DestinationPolicy::File(file), label)) = destination {
+            artifact_store::check_distinct_output_paths(
+                &file.path,
+                label,
+                &report_file.path,
+                "command report",
+            )
+            .map_err(|e| report_destination_refused(&e))?;
+        }
+    }
+    Ok(())
+}
+
+fn diff_exit_code(verdict: Verdict) -> ExitCode {
+    if verdict == Verdict::Agree {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
 pub(crate) struct ConversionArgs {
     pub(crate) strictness: StrictnessFlags,
     pub(crate) missing_states: cadmpeg_ir::codec::write::MissingStateForm,
+    pub(crate) simulation: Option<transcoder::Simulation>,
     pub(crate) full_decode: bool,
-    pub(crate) geometry_findings: bool,
+    pub(crate) geometry: GeometryFindings,
     pub(crate) destination: DestinationPolicy,
     pub(crate) report: Option<ReportDestination>,
     pub(crate) forced_input: Option<ForcedInput>,
     pub(crate) dry_run: bool,
+    pub(crate) verbose: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -169,6 +200,7 @@ pub(crate) fn inspect(
     let mut refusal_selection = None;
     let result: CommandResult<()> = (|| {
         admit_report_destination(report_path, Some(REPORT_ON_STDOUT_ADVICE))?;
+        check_destination_and_report(path, None, report_path)?;
         let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
         let Inspected {
             selection, summary, ..
@@ -197,7 +229,7 @@ pub(crate) fn inspect(
                 selection: selected,
                 error,
             }) => {
-                refusal_selection = Some(selected.into());
+                refusal_selection = Some(InputSelection::from(selected));
                 return Err(ApplicationError::from_codec_failure(
                     path,
                     format,
@@ -212,9 +244,15 @@ pub(crate) fn inspect(
             selection,
             summary: Some(&summary),
         };
-        write_json_report(path, report_path, "inspect", &payload)?;
+        write_payload_report(
+            path,
+            report_path,
+            ReportCommand::Inspect,
+            &Payload::Ok(&payload),
+            None,
+        )?;
         if json {
-            println!("{}", command_report_json("inspect", &payload)?);
+            println!("{}", command_report_json(ReportCommand::Inspect, &payload)?);
             return Ok(());
         }
         println!(
@@ -250,31 +288,26 @@ pub(crate) fn inspect(
         }
         Ok(())
     })();
-    result.inspect_err(|error| {
-        if let Some(refusal) = error.refusal() {
-            if let Some(selection) = refusal_selection {
-                let payload = InspectPayload {
-                    selection,
-                    summary: None,
-                };
-                write_refusal(
-                    path,
-                    report_path,
-                    "inspect",
-                    &Payload::Refused(&payload, refusal),
-                    json,
-                );
-            } else {
-                write_refusal(
-                    path,
-                    report_path,
-                    "inspect",
-                    &Payload::Refused(cadmpeg_core::json!({ "summary": null }), refusal),
-                    json,
-                );
-            }
-        }
-    })
+    let refusal_payload = result.as_ref().err().and_then(|error| {
+        error.refusal()?;
+        Some(match refusal_selection {
+            Some(selection) => cadmpeg_core::serde_erase::json::to_value(InspectPayload {
+                selection,
+                summary: None,
+            })
+            .unwrap_or_else(|_| cadmpeg_core::json!({ "summary": null })),
+            None => cadmpeg_core::json!({ "summary": null }),
+        })
+    });
+    report_failure(
+        result,
+        path,
+        FailureOptions {
+            json,
+            refusal_payload: refusal_payload.as_ref(),
+            ..FailureOptions::new(report_path, ReportCommand::Inspect)
+        },
+    )
 }
 
 fn inspect_unrecognized(inputs: &InputCatalog, path: &Path) -> anyhow::Error {
@@ -299,6 +332,57 @@ fn inspect_io_error(path: &Path, max_input_bytes: u64, error: io::Error) -> anyh
     }
 }
 
+fn drop_loaded_parallel(loaded: crate::application::document::LoadedDocument) {
+    use crate::application::document::LoadOrigin;
+    let workers = cadmpeg_core::parallelism();
+    if workers <= 1 || cfg!(target_arch = "wasm32") {
+        drop(loaded);
+        return;
+    }
+    let crate::application::document::LoadedDocument { ir, origin, .. } = loaded;
+    let large_ir = ir.entity_count() >= 4096
+        || ir.design.evaluations.len() >= 16
+        || ir.process.states.len() >= 16;
+    let split_fidelity = |mut fidelity: Box<cadmpeg_ir::SourceFidelity>| {
+        if !large_ir
+            && fidelity.annotations.provenance.len() < 1024
+            && fidelity.codec_digests.len() < 1024
+        {
+            return None;
+        }
+        let provenance = std::mem::take(&mut fidelity.annotations.provenance);
+        let codec_digests = std::mem::take(&mut fidelity.codec_digests);
+        let mut jobs: Vec<Box<dyn FnOnce() + Send>> = Vec::with_capacity(4);
+        jobs.push(Box::new(move || drop(provenance)));
+        jobs.push(Box::new(move || drop(codec_digests)));
+        jobs.push(Box::new(move || drop(fidelity)));
+        Some(jobs)
+    };
+    let jobs = match origin {
+        LoadOrigin::Neutral => None,
+        LoadOrigin::Read { report, fidelity } => split_fidelity(fidelity).map(|mut jobs| {
+            jobs.push(Box::new(move || drop(report)));
+            jobs
+        }),
+        LoadOrigin::Restored { report, fidelity } => split_fidelity(fidelity).map(|mut jobs| {
+            jobs.push(Box::new(move || drop(report)));
+            jobs
+        }),
+        LoadOrigin::Decoded {
+            selection: _,
+            report,
+            fidelity,
+        } => split_fidelity(fidelity).map(|mut jobs| {
+            jobs.push(Box::new(move || drop(report)));
+            jobs
+        }),
+    };
+    match jobs {
+        None => ir.drop_parallel(),
+        Some(jobs) => ir.drop_parallel_with(jobs),
+    }
+}
+
 pub(crate) fn dump(
     inputs: &InputCatalog,
     path: &Path,
@@ -306,97 +390,64 @@ pub(crate) fn dump(
     report_path: Option<&ReportDestination>,
     forced: Option<ForcedInput>,
     args: &DecodeArgs,
+    verbose: bool,
 ) -> CommandResult<()> {
+    let full = FullReport::of(report_path, verbose);
     let result = (|| {
         admit_report_destination(
             report_path,
             matches!(destination, DestinationPolicy::Stdout { .. })
                 .then_some("pass -o FILE for the CADIR output"),
         )?;
-        let destination = destination.resolve(path)?;
-        if let Some(out) = destination.path() {
-            artifact_store::check_output_directory(out)?;
-        }
-        if let Some(report_file) = report_path.and_then(ReportDestination::file) {
-            report_file
-                .check(path)
-                .map_err(|error| report_destination_refused(&error))?;
-            if let Some(out) = destination.path() {
-                artifact_store::check_distinct_output_paths(
-                    out,
-                    "CADIR output",
-                    &report_file.path,
-                    "command report",
-                )
-                .map_err(|error| report_destination_refused(&error))?;
-            }
-        }
-        let spool = destination.path().and_then(PayloadSpool::beside);
-        let readers = if destination.path().is_some() {
-            loader::DigestReaders::Any
-        } else {
-            loader::DigestReaders::None
+        check_destination_and_report(path, Some((destination, "CADIR output")), report_path)?;
+        let policy = ConversionPolicy {
+            strictness: StrictnessFlags::default(),
+            missing_states: cadmpeg_ir::codec::write::MissingStateForm::default(),
+            simulation: None,
+            destination: destination.clone(),
+            dry_run: false,
         };
-        let loaded = loader::load_artifact_spooled(
-            inputs,
+        let target = export_target(TargetSelection::resolve(Some("cadir"), None)?);
+        let source = SourceRequest {
             path,
-            &args.options(),
             forced,
-            spool.as_ref(),
-            readers,
-        )?;
-        let emission = if matches!(destination, crate::transcoder::ResolvedDestination::Stdout) {
-            let input = loaded
-                .encode_input()
-                .with_limits(args.options().policy.limits)
-                .with_bounds_clean(loaded.bounds_clean);
-            let plan = cadmpeg_ir::codec::write::CadirEncoder
-                .plan_stream(input)
-                .map_err(|error| {
-                    ApplicationError::from(error)
-                        .at_stage(RefusalStage::Plan)
-                        .with_load(&loaded)
-                })?;
-            emit_cadir_stdout(plan, &loaded.origin)
-                .map_err(|error| ApplicationError::from(error).at_stage(RefusalStage::Export))?
-        } else {
-            let encoder = build_encoder(Format::Cadir);
-            let mut input = loaded
-                .encode_input()
-                .with_limits(args.options().policy.limits)
-                .with_borrowed_annotations();
-            if let Some(spool) = &spool {
-                input = input.with_spool(spool, loaded.rendering.as_ref());
-            }
-            let plan = encoder.plan(input).map_err(|error| {
-                ApplicationError::from(error)
-                    .at_stage(RefusalStage::Plan)
-                    .with_load(&loaded)
-            })?;
-            emit_export_plan(plan, Format::Cadir, &destination, &loaded.origin, spool)
-                .map_err(|error| ApplicationError::from(error).at_stage(RefusalStage::Export))?
+            options: args.options(),
+            work: args.policy.limits.profile.work_profile(),
+            geometry: GeometryFindings::Declared,
         };
-        print_export_emission(&mut io::stderr(), &emission, FullReport::of(report_path))?;
+        let opened = transcoder::open_conversion(inputs, &source, &target, &policy)?;
+        let (loaded, emission) = opened.emit_cadir(source.options.policy.limits)?;
+        print_export_emission(&mut io::stderr(), &emission, full)?;
         if let Some(report) = loaded.decode_report() {
-            print_decode_report(&mut io::stderr(), report, FullReport::of(report_path))?;
+            print_decode_report(&mut io::stderr(), report, full)?;
         }
         eprintln!("check: not run (a successful dump is not a checked model; run `cadmpeg check`)");
-        write_command_report(
+        write_payload_report(
             path,
             report_path,
-            "dump",
-            CommandReportBody::Ok {
+            ReportCommand::Dump,
+            &CommandReportBody::Ok {
                 load: loaded.load_reports(),
                 check_report: None,
                 export: Some(&emission.report),
                 dry_run: false,
                 outputs: Outputs::Written(&WrittenOutput::of(&emission.artifact)),
                 edit: None,
-            },
+            }
+            .payload(),
+            None,
         )?;
+        drop_loaded_parallel(loaded);
         Ok(())
     })();
-    report_failure(result, path, report_path, "dump", false, false)
+    report_failure(
+        result,
+        path,
+        FailureOptions {
+            verbose,
+            ..FailureOptions::new(report_path, ReportCommand::Dump)
+        },
+    )
 }
 
 pub(crate) fn check_cmd(
@@ -406,14 +457,13 @@ pub(crate) fn check_cmd(
     args: &DecodeArgs,
     json: bool,
     report_path: Option<&ReportDestination>,
+    verbose: bool,
 ) -> CommandResult<()> {
+    let full = FullReport::of(report_path, verbose);
+    let replay = args.replay_options(forced);
     let result = (|| {
         admit_report_destination(report_path, Some(REPORT_ON_STDOUT_ADVICE))?;
-        if let Some(report_file) = report_path.and_then(ReportDestination::file) {
-            report_file
-                .check(path)
-                .map_err(|error| report_destination_refused(&error))?;
-        }
+        check_destination_and_report(path, None, report_path)?;
         let loaded = loader::load_artifact_spooled(
             inputs,
             path,
@@ -424,7 +474,7 @@ pub(crate) fn check_cmd(
         )?;
         let mut stdout = io::stdout();
         if let Some(report) = loaded.decode_report() {
-            print_decode_report(&mut io::stderr(), report, FullReport::of(report_path))?;
+            print_decode_report(&mut io::stderr(), report, full)?;
         }
         let report = validate_loaded(
             inputs,
@@ -449,19 +499,36 @@ pub(crate) fn check_cmd(
             outputs: Outputs::None,
             edit: None,
         };
-        write_command_report(path, report_path, "check", body)?;
+        let payload = body.payload();
+        write_payload_report(
+            path,
+            report_path,
+            ReportCommand::Check,
+            &payload,
+            Some(&replay),
+        )?;
         if json {
             writeln!(
                 stdout,
                 "{}",
-                crate::reporting::payload_report_json("check", &body.payload())?
+                crate::reporting::payload_report_json(ReportCommand::Check, &payload)?
             )?;
         } else {
-            print_check_report(&mut stdout, &report, FullReport::of(report_path))?;
+            print_check_report(&mut stdout, &report, full)?;
         }
+        drop_loaded_parallel(loaded);
         Ok(())
     })();
-    report_failure(result, path, report_path, "check", json, false)
+    report_failure(
+        result,
+        path,
+        FailureOptions {
+            json,
+            verbose,
+            replay: Some(&replay),
+            ..FailureOptions::new(report_path, ReportCommand::Check)
+        },
+    )
 }
 
 pub(crate) fn convert(
@@ -472,7 +539,12 @@ pub(crate) fn convert(
     args: &DecodeArgs,
     edit: Option<&EditRequest<'_>>,
 ) -> CommandResult<()> {
-    let command = if edit.is_some() { "edit" } else { "convert" };
+    let command = if edit.is_some() {
+        ReportCommand::Edit
+    } else {
+        ReportCommand::Convert
+    };
+    let full = FullReport::of(conversion.report.as_ref(), conversion.verbose);
     let result = (|| {
         admit_report_destination(
             conversion.report.as_ref(),
@@ -486,34 +558,27 @@ pub(crate) fn convert(
         let policy = ConversionPolicy {
             strictness: conversion.strictness,
             missing_states: conversion.missing_states,
+            simulation: conversion.simulation,
             destination: conversion.destination.clone(),
             dry_run: conversion.dry_run,
         };
         let selection = TargetSelection::resolve(to, policy.destination.path())?;
         let target = export_target(selection);
-        if let DestinationPolicy::File(destination) = &policy.destination {
-            artifact_store::check_output_directory(&destination.path)?;
-        }
-        if let Some(report_file) = conversion.report.as_ref().and_then(ReportDestination::file) {
-            report_file
-                .check(path)
-                .map_err(|error| report_destination_refused(&error))?;
-            if let DestinationPolicy::File(destination) = &policy.destination {
-                artifact_store::check_distinct_output_paths(
-                    &destination.path,
-                    "CAD output",
-                    &report_file.path,
-                    "command report",
-                )
-                .map_err(|error| report_destination_refused(&error))?;
-            }
-        }
+        check_destination_and_report(
+            path,
+            Some((&policy.destination, "CAD output")),
+            conversion.report.as_ref(),
+        )?;
         if let Some(edit) = edit {
             target.admit_edit(&edit.document_edit())?;
+        }
+        if conversion.simulation.is_some() {
+            target.admit_simulation()?;
         }
 
         let options = if edit.is_some()
             || conversion.full_decode
+            || conversion.simulation.is_some()
             || conversion.strictness.needs_full_decode()
         {
             args.policy.options_for(DecodeDemand::everything())
@@ -528,11 +593,7 @@ pub(crate) fn convert(
                 ..options
             },
             work: args.policy.limits.profile.work_profile(),
-            geometry: if conversion.geometry_findings {
-                GeometryFindings::All
-            } else {
-                GeometryFindings::Declared
-            },
+            geometry: conversion.geometry,
         };
         let mut opened = transcoder::open_conversion(inputs, &source, &target, &policy)?;
         let edited = match edit {
@@ -556,7 +617,6 @@ pub(crate) fn convert(
             )?;
         }
 
-        let full = FullReport::of(conversion.report.as_ref());
         let reports = {
             let prepared = planned.prepared();
             let mut stderr = io::stderr();
@@ -567,7 +627,7 @@ pub(crate) fn convert(
             for line in edited.iter().flat_map(|edited| &edited.summary) {
                 writeln!(stderr, "{line}")?;
             }
-            match &prepared.validation {
+            match planned.validation() {
                 Validation::Complete(report) => {
                     print_check_report(&mut stderr, report, full)?;
                     let total = report.error_count();
@@ -584,13 +644,27 @@ pub(crate) fn convert(
                     writeln!(stderr, "check: did not run to its end: {reason}")?;
                 }
             }
+            for loss in prepared
+                .document
+                .load_reports()
+                .simulation
+                .unwrap_or_default()
+            {
+                writeln!(
+                    stderr,
+                    "simulation: {}: {}: {}",
+                    loss.severity,
+                    code_name(&loss.code),
+                    loss.message
+                )?;
+            }
             conversion.report.as_ref().map(|destination| {
                 (
                     destination,
                     crate::application::document::OwnedLoadReports::from(
                         prepared.document.load_reports(),
                     ),
-                    prepared.validation.report().cloned(),
+                    planned.validation().report().cloned(),
                 )
             })
         };
@@ -604,18 +678,20 @@ pub(crate) fn convert(
                     .iter()
                     .map(|output| output.display().to_string())
                     .collect::<Vec<_>>();
-                write_command_report(
+                write_payload_report(
                     path,
                     Some(destination),
                     command,
-                    CommandReportBody::Ok {
+                    &CommandReportBody::Ok {
                         load: load.as_ref(),
                         check_report: validation.as_ref(),
                         export: Some(planned.report()),
                         dry_run: true,
                         outputs: Outputs::Planned(&planned_outputs),
                         edit: edit_report,
-                    },
+                    }
+                    .payload(),
+                    None,
                 )?;
             }
             return Ok(());
@@ -626,21 +702,24 @@ pub(crate) fn convert(
         print_export_emission(&mut io::stderr(), &emission, full)?;
         if let Some((destination, load, validation)) = reports {
             let written = WrittenOutput::of(&emission.artifact);
-            if let Err(error) = write_command_report(
+            if let Err(error) = write_payload_report(
                 path,
                 Some(destination),
                 command,
-                CommandReportBody::Ok {
+                &CommandReportBody::Ok {
                     load: load.as_ref(),
                     check_report: validation.as_ref(),
                     export: Some(&emission.report),
                     dry_run: false,
                     outputs: Outputs::Written(&written),
                     edit: edit_report,
-                },
+                }
+                .payload(),
+                None,
             ) {
                 eprintln!(
-                    "warning: CAD output was written, but the {command} report could not be written: {error:#}"
+                    "warning: CAD output was written, but the {} report could not be written: {error:#}",
+                    command.name()
                 );
             }
         }
@@ -649,10 +728,11 @@ pub(crate) fn convert(
     report_failure(
         result,
         path,
-        conversion.report.as_ref(),
-        command,
-        false,
-        conversion.dry_run,
+        FailureOptions {
+            verbose: conversion.verbose,
+            dry_run: conversion.dry_run,
+            ..FailureOptions::new(conversion.report.as_ref(), command)
+        },
     )
 }
 
@@ -724,9 +804,7 @@ pub(crate) fn diff(
         };
         if !json && report_path.is_none() && compared {
             print_compared()?;
-            return Ok(ExitCode::from(u8::from(
-                verdict.is_some_and(|verdict| verdict != Verdict::Agree),
-            )));
+            return Ok(diff_exit_code(verdict.unwrap_or(Verdict::Agree)));
         }
         let result = cadmpeg_ir::diff(&left.ir, &right.ir);
         let fidelity = fidelity_diff(left.fidelity(), right.fidelity());
@@ -740,14 +818,16 @@ pub(crate) fn diff(
             verdict,
             inputs: [left.load_reports(), right.load_reports()],
         };
-        write_json_report(a.path, report_path, "diff", &payload)?;
-        let status = if payload.verdict() == Verdict::Agree {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::from(1)
-        };
+        write_payload_report(
+            a.path,
+            report_path,
+            ReportCommand::Diff,
+            &Payload::Ok(&payload),
+            None,
+        )?;
+        let status = diff_exit_code(payload.verdict());
         if json {
-            println!("{}", command_report_json("diff", &payload)?);
+            println!("{}", command_report_json(ReportCommand::Diff, &payload)?);
             return Ok(status);
         }
         if compared {
@@ -800,14 +880,19 @@ pub(crate) fn diff(
             print_id_delta("modified", &modified);
         }
         print_fidelity_summary(&fidelity);
-        if payload.different() {
-            Ok(ExitCode::from(1))
-        } else {
+        if status == ExitCode::SUCCESS {
             println!("  identical");
-            Ok(ExitCode::SUCCESS)
         }
+        Ok(status)
     })();
-    report_failure(result, a.path, report_path, "diff", json, false)
+    report_failure(
+        result,
+        a.path,
+        FailureOptions {
+            json,
+            ..FailureOptions::new(report_path, ReportCommand::Diff)
+        },
+    )
 }
 
 impl crate::reporting::ReportBody for InspectPayload<'_> {}

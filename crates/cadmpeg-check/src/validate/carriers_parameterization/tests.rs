@@ -8,10 +8,10 @@ use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, UnknownId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::native::unknown::NativeUnknownRecord;
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::test_support::depth::{nurbs_pcurve_leaf, placed_pcurve};
 use cadmpeg_ir::test_support::make_first_face_surface_unknown;
-use cadmpeg_ir::unknown::NativeUnknownRecord;
 
 #[test]
 fn parameter_domain_accepts_serialization_rounding_at_a_boundary() {
@@ -237,9 +237,7 @@ fn cube_with_one_coedge_pcurve(
         })
         .expect("bottom face uses edge #0");
     coedge.pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-        parameter_range: Some(
-            cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(range).unwrap(),
-        ),
+        parameter_range: Some(cadmpeg_ir::scalar::DirectedParameterRange::new(range).unwrap()),
         ..cadmpeg_ir::topology::PcurveUse::new(id)
     }];
     ir
@@ -397,7 +395,7 @@ fn carrier_reachability_follows_composite_segments_through_cycles_and_repeats() 
     let mut findings = Vec::new();
     super::check_carrier_reachability(
         &ctx,
-        cadmpeg_ir::native::view::NativeView::new(&ir, None),
+        cadmpeg_ir::document::native_view::NativeView::new(&ir, None),
         &ir.geometry,
         &mut findings,
     )
@@ -439,7 +437,7 @@ fn a_placed_composite_reaches_its_segments_under_every_placement() {
     let mut findings = Vec::new();
     super::check_carrier_reachability(
         &ctx,
-        cadmpeg_ir::native::view::NativeView::new(&ir, None),
+        cadmpeg_ir::document::native_view::NativeView::new(&ir, None),
         &ir.geometry,
         &mut findings,
     )
@@ -473,7 +471,7 @@ fn carrier_reachability_preserves_orphan_arena_order() {
     let mut findings = Vec::new();
     super::check_carrier_reachability(
         &ctx,
-        cadmpeg_ir::native::view::NativeView::new(&ir, None),
+        cadmpeg_ir::document::native_view::NativeView::new(&ir, None),
         &ir.geometry,
         &mut findings,
     )
@@ -496,7 +494,7 @@ fn subset_edge_domain_findings(range: [f64; 2], cache: Option<SolvedCurveGeometr
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::{Curve, ProceduralCurve};
     use cadmpeg_ir::ids::ProceduralCurveId;
-    use cadmpeg_ir::topology::ParameterInterval;
+    use cadmpeg_ir::scalar::ParameterInterval;
 
     let mut ir = unit_cube().unwrap();
     let root = CurveId::mint("test:model:curve#root").unwrap();
@@ -647,6 +645,11 @@ fn periodic_pcurve_range_span_comparison_handles_width_overflow() {
         f64::MAX,
         [0.0, f64::MAX]
     ));
+    assert!(!super::periodic_pcurve_range_in_domain(
+        0.5,
+        0.5,
+        [0.0, std::f64::consts::TAU]
+    ));
 }
 
 fn use_curve_on_a_line_nurbs(knot_end: f64, range: [f64; 2], periodic: bool) -> Vec<String> {
@@ -669,7 +672,7 @@ fn use_curve_on_a_line_nurbs(knot_end: f64, range: [f64; 2], periodic: bool) -> 
     ));
     ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
         curve: curve_id,
-        parameter_range: cadmpeg_ir::topology::ParameterInterval::new(range).unwrap(),
+        parameter_range: cadmpeg_ir::scalar::ParameterInterval::new(range).unwrap(),
     });
     validate_neutral(&ir)
         .expect("validate the neutral model")
@@ -715,7 +718,7 @@ fn range_domain_findings(
         .find(|curve| curve.id == curve_id)
         .unwrap()
         .geometry = geometry;
-    let interval = cadmpeg_ir::topology::ParameterInterval::new(range).unwrap();
+    let interval = cadmpeg_ir::scalar::ParameterInterval::new(range).unwrap();
     ir.geometry.edges[0].set_param_range(Some(interval));
     ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
         curve: curve_id,

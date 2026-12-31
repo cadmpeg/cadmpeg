@@ -15,8 +15,8 @@ fn a_decreasing_line_has_the_evaluated_endpoints() {
     assert_eq!(
         curve,
         PlanarCurve::Line {
-            start: cadmpeg_ir::units::FinitePoint2::new(Point2::new(4.0, 0.0)).unwrap(),
-            end: cadmpeg_ir::units::FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
+            start: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(4.0, 0.0)).unwrap(),
+            end: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
         }
     );
 }

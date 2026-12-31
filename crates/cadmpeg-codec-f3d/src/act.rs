@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fusion ACT entity table and change-version channel groups.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::bytes::zeros_in;
@@ -77,11 +78,17 @@ fn decode_record_frames(bytes: &[u8], meta: &MetaStream) -> Result<Vec<RecordFra
             let (tag, _) = meta.registered_tag(&registered, bytes, &frame)?;
             Ok(RecordFrame {
                 start: frame.start,
-                end: frame.end,
+                end: frame.member_end,
                 record_index: u32::try_from(frame.entity_id)
                     .map_err(|_| CodecError::malformed("F3D ACT record index exceeds u32"))?,
-                record_index_offset: frame.start + header::RECORD_INDEX,
-                payload_offset: frame.start + header::LEN,
+                record_index_offset: frame
+                    .start
+                    .checked_add(header::RECORD_INDEX)
+                    .ok_or_else(|| CodecError::malformed("F3D ACT record index offset overflow"))?,
+                payload_offset: frame
+                    .start
+                    .checked_add(header::LEN)
+                    .ok_or_else(|| CodecError::malformed("F3D ACT payload offset overflow"))?,
                 class_tag: DesignClassTag::try_from(tag.to_owned())
                     .map_err(CodecError::malformed)?,
             })
@@ -224,9 +231,10 @@ fn decode_table(
     let mut entries = Vec::new();
     for _ in 0..count {
         let index_offset = cursor.checked_add(1).ok_or_else(|| malformed("entry"))?;
+        let zeros_start = cursor.checked_add(5).ok_or_else(|| malformed("entry"))?;
         let entity_length_offset = cursor.checked_add(11).ok_or_else(|| malformed("entry"))?;
         if bytes.get(cursor) != Some(&1)
-            || bytes.get(cursor + 5..entity_length_offset) != Some(&[0; 6])
+            || bytes.get(zeros_start..entity_length_offset) != Some(&[0; 6])
         {
             return Err(malformed("entry reference"));
         }
@@ -458,7 +466,12 @@ fn decode_channel_group(
     else {
         return Ok(None);
     };
-    let mut cursor = count_offset + 4;
+    let mut cursor = count_offset.checked_add(4).ok_or_else(|| {
+        CodecError::malformed(format_args!(
+            "F3D ACT channel-group offset overflows: {}",
+            rejected.stream
+        ))
+    })?;
     let mut channels = BTreeMap::new();
     for _ in 0..count {
         let Some((name, after_name)) = lp_ascii_strict(bytes, cursor, 1..=128)
@@ -476,7 +489,12 @@ fn decode_channel_group(
                 name.to_owned(),
                 Located {
                     value: guid.try_into().map_err(CodecError::malformed)?,
-                    offset: u64_from_index(after_name + 4),
+                    offset: u64_from_index(after_name.checked_add(4).ok_or_else(|| {
+                        CodecError::malformed(format_args!(
+                            "F3D ACT channel GUID offset overflows: {}",
+                            rejected.stream
+                        ))
+                    })?),
                 },
             )
             .is_some()
@@ -495,7 +513,12 @@ fn decode_channel_group(
         (
             Some(Located {
                 value: entity_id,
-                offset: cursor + 4,
+                offset: cursor.checked_add(4).ok_or_else(|| {
+                    CodecError::malformed(format_args!(
+                        "F3D ACT entity key offset overflows: {}",
+                        rejected.stream
+                    ))
+                })?,
             }),
             end,
         )
@@ -558,9 +581,9 @@ fn decode_component_link(
     let mut components_marker = cursor;
     while components_marker < frame.end
         && bytes.get(components_marker) == Some(&0)
-        && components_marker - cursor < 8
+        && some!(components_marker.checked_sub(cursor)) < 8
     {
-        components_marker += 1;
+        components_marker = some!(components_marker.checked_add(1));
     }
     let (components_root_record, end) = some!(marker_value(bytes, components_marker, frame.end));
     if !zeros_in(bytes, end..frame.end) {
@@ -572,7 +595,7 @@ fn decode_component_link(
         u64_from_index(frame.start),
         entity_id,
         display_name,
-        u64_from_index(components_marker - cursor),
+        u64_from_index(some!(components_marker.checked_sub(cursor))),
     )
     .ok();
     let layout = some!(layout);
@@ -600,17 +623,65 @@ fn marker_ref(
     if bytes.get(position) != Some(&1) {
         return None;
     }
-    let value = View::u32_le_at(bytes, position + 1)?;
-    let end = position.checked_add(5)?.checked_add(zero_count)?;
+    let value = View::u32_le_at(bytes, position.checked_add(1)?)?;
+    let zeros_start = position.checked_add(5)?;
+    let end = zeros_start.checked_add(zero_count)?;
     if end > frame_end {
         return None;
     }
-    zeros_in(bytes, position + 5..end).then_some((value, end))
+    zeros_in(bytes, zeros_start..end).then_some((value, end))
 }
 
 fn marker_value(bytes: &[u8], position: usize, frame_end: usize) -> Option<(u32, usize)> {
-    if bytes.get(position) != Some(&1) || position.checked_add(5)? > frame_end {
+    let end = position.checked_add(5)?;
+    if bytes.get(position) != Some(&1) || end > frame_end {
         return None;
     }
-    Some((View::u32_le_at(bytes, position + 1)?, position + 5))
+    Some((View::u32_le_at(bytes, position.checked_add(1)?)?, end))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_record_frames;
+    use crate::metastream::{MetaStream, RecordIndexEntry};
+    use crate::test_support::indexed_header;
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentTypeData};
+    use cadmpeg_f3d_native::records::identity::ReferenceRun;
+
+    #[test]
+    fn secondary_record_bounds_act_record_frame_end() {
+        let mut bytes = Vec::new();
+        indexed_header(&mut bytes, *b"256", 7);
+        bytes.resize(40, 0);
+        // Secondary base-class header placed inside the primary extent.
+        bytes[24..28].copy_from_slice(&3u32.to_le_bytes());
+        bytes[28..31].copy_from_slice(b"257");
+        bytes[31..35].copy_from_slice(&7u32.to_le_bytes());
+        let meta = MetaStream {
+            types: vec![SegmentTypeData {
+                byte_offset: 0,
+                type_guid: "00000000-0000-4000-8000-000000000001"
+                    .to_owned()
+                    .try_into()
+                    .unwrap(),
+                type_guid_offset: 0,
+                base_type_guid: BaseTypeGuid::Absent,
+                version: 1,
+                version_offset: 0,
+                module: "ACT".to_owned(),
+                entities: ReferenceRun::unlocated(vec![7]),
+            }],
+            records: vec![RecordIndexEntry {
+                entity_id: 7,
+                bulk_offset: 0,
+            }],
+            secondary_records: vec![RecordIndexEntry {
+                entity_id: 7,
+                bulk_offset: 24,
+            }],
+        };
+        let frames = decode_record_frames(&bytes, &meta).unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].end, 24);
+    }
 }

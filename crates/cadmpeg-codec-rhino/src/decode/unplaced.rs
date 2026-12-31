@@ -2,21 +2,24 @@
 //! The instance definitions that no instance reference names, as product
 //! definitions that stand at no place.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashSet;
 
-use cadmpeg_check::draft::ModelCheckpoint;
+use cadmpeg_check::checkpoint::ModelCheckpoint;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{
     BodyId, CurveId, EdgeId, IdentityKey, PointId, ProductDefinitionId, VertexId,
 };
 use cadmpeg_ir::ids::{RegionId, ShellId};
 use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
-use cadmpeg_ir::topology::{Body, Edge, EdgeCarrier, EdgeEnds, ParameterInterval, Point, Vertex};
+use cadmpeg_ir::topology::{Body, Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, SourceObjectAssociation};
 
 use super::{
@@ -64,10 +67,10 @@ impl DecodeContext<'_> {
                 Ok(()) => claimed.extend(definition.members.iter().copied()),
                 Err(refusal) => {
                     if let Some(refusal) = refusal {
-                        self.report.phase_warnings.push(format_args!(
-                            "unplaced instance definition {}: {refusal}",
-                            definition.id()
-                        ));
+                        self.report.warn(
+                            format_args!("unplaced instance definition {}", definition.id()),
+                            refusal,
+                        );
                     }
                 }
             }
@@ -264,9 +267,9 @@ pub(crate) fn push_wire_body(
             .find(|record| record.id == curve)
             .and_then(|record| match (&record.parameter_range, &record.geometry) {
                 (Some(range), _) => Some(range.endpoints()),
-                (None, CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs))) => {
-                    Some(cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?.endpoints())
-                }
+                (None, CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs))) => Some(
+                    cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?.endpoints(),
+                ),
                 _ => None,
             })
             .and_then(|range| ParameterInterval::new(range).ok())

@@ -7,13 +7,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::container::Container;
 
-const TEXTURE_PREFIX: &str = "/Root/materialsTif/";
+pub(in crate::native) const TEXTURE_PREFIX: &str = "/Root/materialsTif/";
 const ROOT_PREFIX: &str = "/Root/";
 const TIFF_VERSION: u16 = 42;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(in crate::native::om) enum TiffByteOrder {
+pub(in crate::native) enum TiffByteOrder {
     LittleEndian,
     BigEndian,
 }
@@ -98,8 +98,30 @@ impl MaterialTextureAsset {
         &self.source_entry()[ROOT_PREFIX.len()..]
     }
 
-    pub(super) fn source_entry(&self) -> &str {
+    pub(in crate::native) fn source_entry(&self) -> &str {
         &self.source_entry
+    }
+
+    #[cfg(test)]
+    pub(in crate::native) fn with_sha256(
+        mut self,
+        sha256: cadmpeg_ir::hash::digest::Sha256Digest,
+    ) -> Self {
+        self.sha256 = sha256;
+        self
+    }
+
+    #[cfg(test)]
+    pub(in crate::native) fn with_source(
+        mut self,
+        id: String,
+        source_entry: String,
+        source_offset: u64,
+    ) -> Self {
+        self.id = id;
+        self.source_entry = source_entry;
+        self.source_offset = source_offset;
+        self
     }
 
     #[cfg(test)]
@@ -165,41 +187,54 @@ impl TryFrom<TextureWire> for MaterialTextureAsset {
     }
 }
 
+pub(in crate::native) fn is_material_texture_entry(entry: &crate::container::DirEntry) -> bool {
+    entry.content() == crate::container::EntryContent::MaterialTexture
+        && entry
+            .name
+            .strip_prefix(TEXTURE_PREFIX)
+            .is_some_and(|name| !name.is_empty())
+}
+pub(in crate::native) fn parse_material_texture_header(
+    entry_name: &str,
+    payload: &[u8],
+) -> Option<(TiffByteOrder, u32)> {
+    let (byte_order, first_ifd_offset) = match payload.get(..8)? {
+        [b'I', b'I', 42, 0, ..] => (TiffByteOrder::LittleEndian, View::u32_le_at(payload, 4)?),
+        [b'M', b'M', 0, 42, ..] => (TiffByteOrder::BigEndian, View::u32_be_at(payload, 4)?),
+        _ => return None,
+    };
+    (u64::from(first_ifd_offset) < u64_from_index(payload.len())
+        && first_ifd_offset >= 8
+        && entry_name
+            .strip_prefix(TEXTURE_PREFIX)
+            .is_some_and(|name| !name.is_empty()))
+    .then_some((byte_order, first_ifd_offset))
+}
+
 pub(in crate::native) fn material_texture_assets(
     container: &Container,
 ) -> Result<Vec<MaterialTextureAsset>, CodecError> {
     let mut entries = container
         .entries
         .iter()
-        .filter(|entry| entry.name.starts_with(TEXTURE_PREFIX))
+        .filter(|entry| is_material_texture_entry(entry))
         .collect::<Vec<_>>();
     entries.sort_by(|first, second| first.name.cmp(&second.name));
     let mut assets = Vec::new();
     for entry in entries {
-        let parsed = (|| {
-            let (offset, payload) = entry.payload_in(&container.data)?;
-            let size = payload.len();
-            let (byte_order, first_ifd_offset) = match payload.get(..8)? {
-                [b'I', b'I', 42, 0, ..] => {
-                    (TiffByteOrder::LittleEndian, View::u32_le_at(payload, 4)?)
-                }
-                [b'M', b'M', 0, 42, ..] => (TiffByteOrder::BigEndian, View::u32_be_at(payload, 4)?),
-                _ => return None,
-            };
-            (u64::from(first_ifd_offset) < u64_from_index(size)
-                && first_ifd_offset >= 8
-                && entry.name.len() > TEXTURE_PREFIX.len())
-            .then_some((offset, size, payload, byte_order, first_ifd_offset))
-        })();
-        let Some((offset, size, payload, byte_order, first_ifd_offset)) = parsed else {
+        let Some((offset, payload)) = entry.payload_in(&container.data) else {
             continue;
         };
-
+        let Some((byte_order, first_ifd_offset)) =
+            parse_material_texture_header(&entry.name, payload)
+        else {
+            continue;
+        };
         let asset = MaterialTextureAsset::new(
             format!("nx:container:material-texture#{}", assets.len()),
             byte_order,
             first_ifd_offset,
-            u64_from_index(size),
+            u64_from_index(payload.len()),
             cadmpeg_ir::hash::digest::Sha256Digest::digest(payload),
             entry.name.clone(),
             offset,

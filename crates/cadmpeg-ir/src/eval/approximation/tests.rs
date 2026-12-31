@@ -10,9 +10,7 @@ use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles, PlacedPcurve,
 };
-use crate::geometry::procedural_curves::{
-    DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
-};
+use crate::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
 use crate::geometry::surface_curves::SurfaceCurveFamily;
 use crate::geometry::{
     Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, MAX_GEOMETRY_NESTING,
@@ -20,9 +18,10 @@ use crate::geometry::{
 use crate::ids::{CurveId, PcurveId, ProceduralCurveId, SurfaceId};
 use crate::index::{ModelIndex, StandardIndex};
 use crate::math::{Point2, Point3};
+use crate::scalar::DirectedParameterRange;
+use crate::scalar::FinitePoint2;
 use crate::topology::PcurveUse;
 use crate::transform::Transform2;
-use crate::units::FinitePoint2;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 
@@ -528,6 +527,11 @@ fn a_sharp_bend_refines_only_the_patches_around_it() {
 }
 
 fn cylinder_on_spline_intersection(linear: f64) -> (crate::CadIr, CurveId) {
+    cylinder_on_spline_from(linear, -2.0)
+}
+
+/// The spline surface lies between `border` and 2 along x.
+fn cylinder_on_spline_from(linear: f64, border: f64) -> (crate::CadIr, CurveId) {
     use crate::geometry::analytic::CylinderSurface;
     use crate::geometry::intersection_curves::IntcurveSupportSide;
     use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
@@ -535,14 +539,17 @@ fn cylinder_on_spline_intersection(linear: f64) -> (crate::CadIr, CurveId) {
 
     let mut ir = crate::examples::unit_cube().unwrap();
     ir.tolerances.linear = crate::scalar::PositiveLength::new(linear).unwrap();
-    let grid = [-2.0, -2.0 / 3.0, 2.0 / 3.0, 2.0];
+    let between = |first: f64| [0.0, 1.0, 2.0, 3.0].map(|step| first + (2.0 - first) * step / 3.0);
+    let (across, along) = (between(border), between(-2.0));
     let spline = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
         NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
         NurbsSurfaceLanes::new(
-            grid.iter()
+            across
+                .iter()
                 .map(|&x| {
-                    grid.iter()
+                    along
+                        .iter()
                         .map(|&y| Point3::new(x, y, 0.3 * x * y))
                         .collect()
                 })
@@ -617,8 +624,8 @@ fn cylinder_on_spline_intersection(linear: f64) -> (crate::CadIr, CurveId) {
 }
 
 fn departure_from_supports(fitted: &NurbsCurve, steps: u32) -> f64 {
-    let domain = crate::eval::nurbs_curve_parameter_domain(fitted)
-        .map(crate::topology::IncreasingParameterInterval::endpoints)
+    let domain = crate::geometry::nurbs::nurbs_curve_parameter_domain(fitted)
+        .map(crate::scalar::IncreasingParameterInterval::endpoints)
         .unwrap();
     (0..=steps)
         .map(|i| {
@@ -648,6 +655,57 @@ fn a_cylinder_spline_intersection_is_fitted_within_the_document_tolerance() {
     };
     assert!(departure_from_supports(&fitted, 4000) <= linear);
     assert_eq!(approximator.free_form_curve_fits().0, 0);
+}
+
+#[test]
+fn an_intersection_that_leaves_a_surface_is_fitted_where_its_edges_run() {
+    use crate::ids::EdgeId;
+    use crate::topology::{Edge, EdgeCarrier};
+
+    let linear = 1.0e-5;
+    let fitted_within = |ranges: &[[f64; 2]], stated: Option<f64>| {
+        let (mut ir, curve) = cylinder_on_spline_from(linear, -0.2);
+        let ProceduralCurveDefinition::Intersection { context, asm, .. } =
+            ir.geometry.procedural_curves[0].definition().clone()
+        else {
+            panic!("an intersection");
+        };
+        ir.geometry.procedural_curves[0] = ProceduralCurve::new(
+            ir.geometry.procedural_curves[0].id.clone(),
+            ProceduralCurveDefinition::Intersection {
+                context,
+                asm,
+                cache: stated
+                    .map(|fit| crate::geometry::legacy_cache::LegacyCache::try_new(fit).unwrap()),
+            },
+        );
+        for (ordinal, &range) in ranges.iter().enumerate() {
+            ir.geometry.edges.push(Edge::new(
+                EdgeId::mint(format!("test:approximation:edge#{ordinal}")).unwrap(),
+                EdgeCarrier::new(Some(curve.clone()), Some(range)).unwrap(),
+            ));
+        }
+        let arena = DecodeArena::new();
+        let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        match Approximator::new(&ir, &context).exact_intersection(curve.as_str()) {
+            Some(SolvedCurveGeometry::Nurbs(fitted)) => Some(fitted),
+            _ => None,
+        }
+    };
+    let fitted = |ranges: &[[f64; 2]]| fitted_within(ranges, None);
+    let on_the_surface = fitted(&[[4.0, 6.5], [1.0, 4.0]]).unwrap();
+    let domain = crate::geometry::nurbs::nurbs_curve_parameter_domain(&on_the_surface)
+        .map(crate::scalar::IncreasingParameterInterval::endpoints);
+    assert_eq!(domain, Some([1.0, 6.5]));
+    assert!(departure_from_supports(&on_the_surface, 4000) <= linear);
+    assert!(fitted(&[]).is_none());
+    assert!(fitted(&[[1.0, 4.0], [4.0, 7.9]]).is_none());
+
+    // The edge ends about 0.002 past the border.
+    let past = [[1.0, 7.37]];
+    assert!(fitted_within(&past, Some(0.0005)).is_none());
+    let over_the_border = fitted_within(&past, Some(0.02)).unwrap();
+    assert!(departure_from_supports(&over_the_border, 4000) <= linear);
 }
 
 #[test]
@@ -762,10 +820,9 @@ fn a_spatial_offset_of_a_spline_is_fitted_over_the_domain_of_the_spline() {
     for t in [0.0_f64, 0.31, 0.77, 1.0] {
         let normal = 0.25 / 1.0_f64.hypot(2.0 * t);
         let expected = Point3::new(2.0 * t - 2.0 * t * normal, 2.0 * t * t + normal, 0.0);
-        let actual =
-            crate::eval::decode::curve_point_solved(EvaluationAdmission::Standard, &fitted, t)
-                .unwrap()
-                .get();
+        let actual = crate::eval::decode::curve_point(EvaluationAdmission::Standard, &fitted, t)
+            .unwrap()
+            .get();
         assert!(actual.distance(expected) <= ir.tolerances.linear.get());
     }
 }
@@ -775,7 +832,7 @@ fn plane_projection_retains_conic_carriers() {
     use crate::geometry::analytic::PlaneSurface;
     use crate::geometry::SolvedSurfaceGeometry;
     use crate::math::Vector3;
-    use crate::units::OrthonormalFrame3;
+    use crate::scalar::OrthonormalFrame3;
     let origin = Point3::new(0.0, 0.0, 0.0);
     let z = Vector3::new(0.0, 0.0, 1.0);
     let x = Vector3::new(1.0, 0.0, 0.0);
@@ -936,7 +993,13 @@ fn ahead_strict_curve_exhaustion_matches_serial() {
     for workers in [1_usize, 8_usize, 16_usize] {
         let mut ahead = Approximator::new(&ir, &context);
         ahead.evaluation.strict_curve_work = WorkBudget::new(strict_cap);
-        ahead.fit_curves_ahead_with_workers(&curve_strs, &[], workers);
+        ahead.fit_requests_ahead_with_workers(
+            curve_strs
+                .iter()
+                .copied()
+                .map(super::AheadRequest::ExactIntersection),
+            workers,
+        );
 
         if workers > 1 {
             let post_crossing = (13 + workers).min(total_curves);
@@ -1121,7 +1184,7 @@ fn ahead_prefix_sums_stop_early_without_wave_barriers() {
                 ahead.evaluation.strict_curve_work = WorkBudget::new(0);
                 ahead.evaluation.strict_curve_work.exhaust();
             }
-            ahead.fit_requests_ahead_with_workers(&requests, workers);
+            ahead.fit_requests_ahead_with_workers(requests.iter().copied(), workers);
 
             let actual: Vec<_> = curve_strs
                 .iter()
@@ -1173,7 +1236,7 @@ fn commit_ahead_batch_with_chunk_is_atomic_on_mismatch_and_refusal() {
     let arena = DecodeArena::new();
     let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let mut ahead = Approximator::new(&ir, &context);
-    ahead.fit_requests_ahead_with_workers(&requests, 4);
+    ahead.fit_requests_ahead_with_workers(requests, 4);
     assert!(ahead.exact_ahead.contains_key(curve0.as_str()));
     assert!(ahead.exact_ahead.contains_key(curve1.as_str()));
 
@@ -1206,7 +1269,7 @@ fn commit_ahead_batch_with_chunk_is_atomic_on_mismatch_and_refusal() {
     let tight_arena = DecodeArena::new();
     let tight_ctx = DecodeContext::new(&tight_arena, &tight_policy, DecodeDepth::Design);
     let mut tight_ahead = Approximator::new(&ir, &tight_ctx);
-    tight_ahead.fit_requests_ahead_with_workers(&requests, 4);
+    tight_ahead.fit_requests_ahead_with_workers(requests, 4);
     let heavy_fork = tight_ctx
         .fork_each(2, &[0_u8, 1_u8], |fork_ctx, _| {
             fork_ctx.charge_entities(2, "test entity refusal").ok()?;
@@ -1237,7 +1300,89 @@ fn commit_ahead_batch_with_chunk_is_atomic_on_mismatch_and_refusal() {
         ahead.commit_ahead_batch_with_chunk(&valid_items, &dummy_fork),
         BatchCommitOutcome::Committed
     );
-    assert!(ahead.exact_ahead.is_empty());
+    assert_eq!(ahead.exact_ahead.len(), 0);
     assert!(ahead.exact_intersections.contains_key(curve0.as_str()));
     assert!(ahead.exact_intersections.contains_key(curve1.as_str()));
+}
+
+#[test]
+fn certified_projection_sets_samples_ran_out_when_budget_refuses() {
+    use crate::geometry::analytic::{CylinderSurface, LineCurve};
+    use crate::geometry::curve_payloads::ProjectionCurvePayload;
+    use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use crate::geometry::procedural_curves::ProceduralCurveDefinition;
+    use crate::geometry::surface_curves::ProjectionTail;
+    use crate::geometry::{
+        Curve, CurveGeometry, ProceduralCurve, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    };
+    use crate::ids::{ProceduralCurveId, SurfaceId};
+    use crate::math::Vector3;
+    use crate::CadIr;
+
+    let mut ir = CadIr::empty();
+    let source = CurveId::mint("test:certified:curve#source").unwrap();
+    let support = SurfaceId::mint("test:certified:surface#cylinder").unwrap();
+    let owner = CurveId::mint("test:certified:curve#projected").unwrap();
+    let construction = ProceduralCurveId::mint("test:certified:construction#projected").unwrap();
+    let z = Vector3::new(0.0, 0.0, 1.0);
+    let x = Vector3::new(1.0, 0.0, 0.0);
+    let line = LineCurve::try_new(Point3::new(3.0, 0.0, 0.0), z).unwrap();
+    let cylinder = CylinderSurface::try_new(Point3::new(0.0, 0.0, 0.0), z, x, 1.0).unwrap();
+    let side = |surface| IntcurveSupportSide {
+        surface,
+        ..IntcurveSupportSide::new()
+    };
+    let context = IntcurveSupportContext::try_new(
+        [side(Some(support.clone())), side(None)],
+        [0.0, 1.0],
+        std::array::from_fn(|_| Vec::new()),
+    )
+    .unwrap();
+    let payload = ProjectionCurvePayload::try_new(
+        context,
+        false,
+        source.clone(),
+        ProjectionTail::EarlyClose { flag: false },
+        None,
+    )
+    .unwrap();
+    ir.geometry.curves.push(Curve::new(
+        source,
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+    ));
+    ir.geometry.surfaces.push(Surface::new(
+        support,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)),
+    ));
+    ir.geometry.curves.push(Curve::new(
+        owner.clone(),
+        CurveGeometry::Procedural {
+            construction: construction.clone(),
+            cache: None,
+        },
+    ));
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        construction,
+        ProceduralCurveDefinition::Projection(payload.clone()),
+    ));
+
+    let arena = DecodeArena::new();
+    let decode_ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let approxi = Approximator::new(&ir, &decode_ctx);
+    let index = ModelIndex::new_model_only(&ir);
+    let mut budget = FitBudget::new(2, 100);
+    let fit = super::certified::fit(
+        &index,
+        &payload,
+        [0.0, 1.0],
+        1e-4,
+        &approxi.evaluation,
+        &mut budget,
+        &owner,
+    );
+    assert!(fit.is_none());
+    assert!(
+        budget.samples_ran_out,
+        "certified::fit returned None on exhausted sample budget without setting samples_ran_out"
+    );
 }

@@ -4,11 +4,12 @@
 use cadmpeg_ir::hash::finite_json::to_json_value;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::wire_views::ConsolidatedFrameHeaderWire;
 use crate::families::consolidated::records::{
     consolidated_edge_definition_data, ConsolidatedEdgeDefinitionClass,
     ConsolidatedEdgeDefinitionData,
 };
-use crate::wire::records::{ConsolidatedFrameFlag, ConsolidatedFrameWidth, ConsolidatedRawFrame};
+use crate::wire::records::{ConsolidatedFrameFlag, ConsolidatedRawFrame};
 use serde::{Deserialize, Serialize};
 
 /// Exact class-specific edge-definition frame owned by one consolidated edge node.
@@ -25,11 +26,9 @@ pub(crate) struct CatiaConsolidatedEdgeDefinition {
 
 #[derive(Serialize, Deserialize)]
 struct EdgeDefinitionWire {
-    byte_offset: u64,
-    width: ConsolidatedFrameWidth,
-    flag: ConsolidatedFrameFlag,
+    #[serde(flatten)]
+    header: ConsolidatedFrameHeaderWire,
     class: ConsolidatedEdgeDefinitionClass,
-    header_token: u32,
     payload: NativeBytes<Vec<u8>>,
     #[serde(
         default,
@@ -41,11 +40,9 @@ struct EdgeDefinitionWire {
 
 #[derive(Serialize)]
 struct EdgeDefinitionWireRef<'a> {
-    byte_offset: u64,
-    width: ConsolidatedFrameWidth,
-    flag: ConsolidatedFrameFlag,
+    #[serde(flatten)]
+    header: ConsolidatedFrameHeaderWire,
     class: ConsolidatedEdgeDefinitionClass,
-    header_token: u32,
     payload: NativeBytes<&'a [u8]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     data: Option<&'a ConsolidatedEdgeDefinitionData>,
@@ -57,11 +54,8 @@ impl Serialize for CatiaConsolidatedEdgeDefinition {
         S: serde::Serializer,
     {
         EdgeDefinitionWireRef {
-            byte_offset: self.frame.pos,
-            width: self.frame.width(),
-            flag: self.frame.flag,
+            header: ConsolidatedFrameHeaderWire::from_frame(&self.frame),
             class: self.class,
-            header_token: self.frame.header_token(),
             payload: (&self.frame.payload).into(),
             data: self.data(),
         }
@@ -97,12 +91,9 @@ impl CatiaConsolidatedEdgeDefinition {
 impl From<CatiaConsolidatedEdgeDefinition> for EdgeDefinitionWire {
     fn from(value: CatiaConsolidatedEdgeDefinition) -> Self {
         Self {
-            byte_offset: value.frame.pos,
-            width: value.frame.width(),
-            flag: value.frame.flag,
+            header: ConsolidatedFrameHeaderWire::from_frame(&value.frame),
             class: value.class,
-            header_token: value.frame.header_token(),
-            payload: (value.frame.payload),
+            payload: value.frame.payload,
             data: value.data,
         }
     }
@@ -114,10 +105,10 @@ impl TryFrom<EdgeDefinitionWire> for CatiaConsolidatedEdgeDefinition {
         let data = wire.data;
         let value = Self {
             frame: ConsolidatedRawFrame::new(
-                wire.byte_offset,
-                wire.width,
-                wire.flag,
-                wire.header_token,
+                wire.header.byte_offset,
+                wire.header.width,
+                wire.header.flag,
+                wire.header.header_token,
                 wire.payload.into_inner(),
             )?,
             class: wire.class,

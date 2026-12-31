@@ -17,6 +17,7 @@ use crate::design::dimension::Dimension;
 use crate::design::evaluation::{CurrentState, EvaluationStatus};
 use crate::design::feature::{FeatureOperation, OperationFamily};
 use crate::design::ids::ConfigurationId;
+use crate::design::nested_override::NestedOverride;
 use crate::design::ops::assembly::{Place, PlaceSet};
 use crate::design::ops::body::{Combine, NewComponent};
 use crate::design::options::NativeOption;
@@ -26,7 +27,7 @@ use crate::design::scope::{DesignScope, OccurrenceDesign};
 use crate::design::selection::{Anchor, OccurrencePath, PathStep, Picks, Selection, StepRef};
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::presentation::{PresentationItem, PresentationLayer};
-use crate::products::{NestedOverride, Occurrence, ProductDefinition, Storage};
+use crate::products::{Occurrence, ProductDefinition, Storage};
 use crate::references::InstanceTarget;
 use crate::topology::Color;
 use crate::transform::Transform;
@@ -433,6 +434,44 @@ fn a_replacement_in_a_parent_configuration_applies_until_the_child_states_its_ow
     assert_eq!(transform_at(&document, &[1, 2]), Some([10.0, 3.0, 0.0]));
 }
 
+/// The parent configuration puts another part in place and selects a
+/// configuration of it. The child puts the first part back, so the selection
+/// that the occurrence states for that part holds (§8.1).
+#[test]
+fn a_part_that_a_child_configuration_puts_back_keeps_the_selection_stated_for_it() {
+    let mut document = with_replacement();
+    replace_in(&mut document, 12, Some(52));
+    document
+        .design
+        .configurations
+        .iter_mut()
+        .find(|candidate| candidate.id == configuration(11))
+        .unwrap()
+        .parent = Some(configuration(12));
+    configured(&mut document, 11).occurrences.insert(
+        occurrence(1),
+        OccurrenceOverride {
+            prototype: Some(definition(2)),
+            ..OccurrenceOverride::default()
+        },
+    );
+    configured(&mut document, 22).occurrences.insert(
+        occurrence(2),
+        OccurrenceOverride {
+            transform: Some(shift(0.0, 3.0, 0.0)),
+            ..OccurrenceOverride::default()
+        },
+    );
+    document.design.scopes[0].occurrences.insert(
+        occurrence(1),
+        OccurrenceDesign {
+            configuration: Some(ConfigurationRef::Local(configuration(22))),
+            ..OccurrenceDesign::new()
+        },
+    );
+    assert_eq!(transform_at(&document, &[1, 2]), Some([10.0, 3.0, 0.0]));
+}
+
 fn posed(keys: &[u32], at: Transform) -> CurrentState {
     CurrentState {
         poses: BTreeMap::from([(path(keys), at)]),
@@ -596,7 +635,7 @@ fn colourless_appearance_is_a_statement_that_blocks_fallback() {
 
 #[test]
 fn colour_precedence_resolves_occurrences_and_definitions_from_inside_out() {
-    use crate::appearance::AppearancePrecedence;
+    use crate::design::configuration::AppearancePrecedence;
 
     let mut document = cube();
     let body = document.geometry.bodies[0].id.clone();
@@ -659,7 +698,7 @@ fn colour_precedence_resolves_occurrences_and_definitions_from_inside_out() {
 
 #[test]
 fn colour_of_an_instance_body_binding_respects_precedence_and_arena_order() {
-    use crate::appearance::AppearancePrecedence;
+    use crate::design::configuration::AppearancePrecedence;
 
     let mut document = cube();
     document.geometry.faces[0].color = Some(color(0.1));
@@ -695,7 +734,7 @@ fn colour_of_an_instance_body_binding_respects_precedence_and_arena_order() {
 
 #[test]
 fn colour_from_a_display_arrangement_precedes_the_occurrence_binding() {
-    use crate::appearance::AppearancePrecedence;
+    use crate::design::configuration::AppearancePrecedence;
     use crate::design::configuration::{ArrangementAppearance, InstanceAppearance};
 
     let mut document = cube();
@@ -751,7 +790,7 @@ fn colour_from_a_display_arrangement_precedes_the_occurrence_binding() {
 
 #[test]
 fn colour_arrangement_paths_start_at_the_scope_definition() {
-    use crate::appearance::AppearancePrecedence;
+    use crate::design::configuration::AppearancePrecedence;
     use crate::design::configuration::{ArrangementAppearance, InstanceAppearance};
 
     let mut document = cube();

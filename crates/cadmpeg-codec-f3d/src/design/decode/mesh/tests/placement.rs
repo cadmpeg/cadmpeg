@@ -3,8 +3,8 @@ use super::matrix;
 use crate::design::decode::mesh::{mesh_body_transform, MeshBody};
 use crate::layout::paramesh_mesh_body_join_prefix;
 use crate::paramesh::MeshContainer;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 const EPS_MESH_NORMAL_ALIGNMENT: f64 = 1.0e-12;
 const PLAIN: cadmpeg_f3d_native::records::mesh::MeshBodyLayout =

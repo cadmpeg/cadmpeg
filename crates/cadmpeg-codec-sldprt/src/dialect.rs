@@ -242,10 +242,7 @@ impl SldprtDialect {
     fn classify_host(scan: &ContainerScan<'_>) -> (Self, DialectMatch) {
         let declaration = crate::container::declared_sw_version(scan);
         let storage = crate::dialect::storage_sw_version(scan);
-        let host =
-            Self::from_declaration(declaration.or_else(|| {
-                storage.filter(|_| crate::container::solidworks_envelope(scan).is_none())
-            }));
+        let host = Self::from_declaration(declaration.or_else(|| fallback_storage_version(scan)));
         (host, host.matched(declaration, storage))
     }
 
@@ -350,18 +347,28 @@ fn host_loss(matched: &DialectMatch, unread_envelopes: &[String]) -> Option<Loss
 }
 
 /// The version of the part: the `swVersion` declaration, else the version
-/// that the `_MO_VERSION_<n>` storage names give (`sldprt.md` §8.2). A
-/// declaration that is no version does not fall back to the storage names.
+/// that the `_MO_VERSION_<n>` storage names give when no `swSolidWorks`
+/// envelope is present (`sldprt.md` §8.2). A declaration that is no version,
+/// or a silent `swSolidWorks` envelope, does not fall back to the storage
+/// names.
 pub(crate) fn part_version(scan: &ContainerScan<'_>) -> Option<u32> {
     declared_sw_version(scan)
-        .or_else(|| storage_sw_version(scan))
+        .or_else(|| fallback_storage_version(scan))
         .and_then(parse_sw_version)
 }
 
 /// The version that the archive walk reads the feature stream beside `config`
 /// with.
 pub(crate) fn walk_version(scan: &ContainerScan<'_>, config: &[u8]) -> Option<u32> {
-    stated_walk_version(declared_sw_version(scan), config, storage_sw_version(scan))
+    stated_walk_version(
+        declared_sw_version(scan),
+        config,
+        fallback_storage_version(scan),
+    )
+}
+
+fn fallback_storage_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
+    storage_sw_version(scan).filter(|_| crate::container::solidworks_envelope(scan).is_none())
 }
 
 pub(crate) fn storage_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {

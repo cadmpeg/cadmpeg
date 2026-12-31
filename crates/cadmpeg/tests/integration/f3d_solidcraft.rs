@@ -34,10 +34,11 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
-use cadmpeg_ir::topology::ParameterInterval;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_test_support::design;
 
 fn scaled(p: FinitePoint3) -> FinitePoint3 {
@@ -434,12 +435,7 @@ fn query(dir: &Path, args: &[&str]) -> String {
 }
 
 fn entry<'a>(entries: &'a serde_json::Value, field: &str, id: &str) -> &'a serde_json::Value {
-    entries
-        .as_array()
-        .unwrap_or_else(|| panic!("{field} is an array"))
-        .iter()
-        .find(|entry| entry[field].as_str() == Some(id))
-        .unwrap_or_else(|| panic!("no {field} {id} in {entries}"))
+    cadmpeg_test_support::wire::row(entries, field, id)
 }
 
 fn number(value: &serde_json::Value) -> f64 {

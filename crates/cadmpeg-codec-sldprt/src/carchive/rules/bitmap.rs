@@ -1,5 +1,7 @@
 //! Sketch pictures: `moSketchBitmapData_c` and `moSketchBitmap_c`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::{f64s, feature, list, objat};
 
@@ -7,8 +9,9 @@ pub(crate) fn bitmapdata(r: &mut Reader<'_>) -> Res<V> {
     let v = f64s(r, 6)?;
     let w = r.u32()?;
     let h = r.u32()?;
+    let word_at = r.p;
     if r.u32()? > 1 {
-        return Err(bad(format!("bitmap u32 0 at +{}", r.p - 4)));
+        return Err(bad(format!("bitmap u32 0 at +{word_at}")));
     }
     let nm = r.cstring()?;
     r.expect_bytes(&[1, 0, 0, 0], "bitmap u32 1")?;
@@ -46,7 +49,7 @@ fn gif_end_at(r: &Reader<'_>, at: usize) -> Option<usize> {
 /// that many bytes of a GIF before the next object. The reader can also stand at the signature,
 /// after the two u16, which a block's children can take as back-references.
 pub(crate) fn gif_image_end(r: &Reader<'_>) -> Option<usize> {
-    gif_end_at(r, r.p).or_else(|| gif_end_at(r, r.p + GIF_LEAD))
+    gif_end_at(r, r.p).or_else(|| r.p.checked_add(GIF_LEAD).and_then(|at| gif_end_at(r, at)))
 }
 const BITMAP_VALUE_LIMIT: f64 = 1e6;
 
@@ -56,24 +59,53 @@ fn bitmap_form(r: &Reader<'_>, at: usize, pixels: Option<usize>) -> Res<Option<(
         if !r.zeros(at, lead) {
             continue;
         }
+        let Some(body) = at.checked_add(lead) else {
+            continue;
+        };
         let mut plausible = true;
         for i in 0..values {
-            let x = r.pf64(at + lead + 8 * i)?;
+            let Some(x_at) = i.checked_mul(8).and_then(|off| body.checked_add(off)) else {
+                plausible = false;
+                break;
+            };
+            let x = r.pf64(x_at)?;
             plausible &= x.abs() < BITMAP_VALUE_LIMIT;
         }
-        let colour = at + lead + 8 * values + BITMAP_GAP;
-        if !plausible || r.byte(colour + 3)? != 0 {
+        let Some(colour) = values
+            .checked_mul(8)
+            .and_then(|off| off.checked_add(BITMAP_GAP))
+            .and_then(|off| body.checked_add(off))
+        else {
+            continue;
+        };
+        let (Some(colour_flag), Some(raster_flag), Some(raster_at)) = (
+            colour.checked_add(3),
+            colour.checked_add(8),
+            colour.checked_add(9),
+        ) else {
+            continue;
+        };
+        if !plausible || r.byte(colour_flag)? != 0 {
             continue;
         }
-        let raster = match r.byte(colour + 8)? {
+        let raster = match r.byte(raster_flag)? {
             0 => 0,
             1 => match pixels {
-                Some(pixels) if colour + 9 + pixels <= r.len() => pixels,
+                Some(pixels)
+                    if raster_at
+                        .checked_add(pixels)
+                        .is_some_and(|end| end <= r.len()) =>
+                {
+                    pixels
+                }
                 _ => continue,
             },
             _ => continue,
         };
-        if !tail_word_at(r, colour + 9 + raster) {
+        if !raster_at
+            .checked_add(raster)
+            .is_some_and(|tail| tail_word_at(r, tail))
+        {
             continue;
         }
         if raster != 0 {
@@ -114,7 +146,7 @@ pub(crate) fn sketchbitmap(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad(format!("sketch bitmap tail at +{}", r.p)));
     }
     r.skip(BITMAP_TAIL);
-    if r.zeros(r.p, BITMAP_TAIL) && objat(r, r.p + BITMAP_TAIL) {
+    if r.zeros(r.p, BITMAP_TAIL) && r.p.checked_add(BITMAP_TAIL).is_some_and(|p| objat(r, p)) {
         // Four further zero bytes before the next object.
         r.skip(BITMAP_TAIL);
     }

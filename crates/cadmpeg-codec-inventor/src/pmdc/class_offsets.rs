@@ -7,6 +7,7 @@
 //! each record type. Without the words, the records of the types in
 //! [`LAYOUTS`] have the grammar of segment major version 15. Section 12 of
 //! `docs/formats/inventor.md` states the positions.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
@@ -25,18 +26,39 @@ struct ClassOffsetLayout {
 pub(crate) const fn type_id(hex: &str) -> [u8; 16] {
     let digits = hex.as_bytes();
     let mut result = [0_u8; 16];
-    let mut index = 0;
-    while index < 16 && 2 * index + 1 < digits.len() {
-        result[index] = (nibble(digits[2 * index]) << 4) | nibble(digits[2 * index + 1]);
-        index += 1;
+    let mut index = 0_usize;
+    while index < 16 {
+        let Some(even) = index.checked_mul(2) else {
+            break;
+        };
+        let Some(odd) = even.checked_add(1) else {
+            break;
+        };
+        if odd >= digits.len() {
+            break;
+        }
+        result[index] = (nibble(digits[even]) << 4) | nibble(digits[odd]);
+        let Some(next) = index.checked_add(1) else {
+            break;
+        };
+        index = next;
     }
     result
 }
 
 const fn nibble(digit: u8) -> u8 {
     match digit {
-        b'0'..=b'9' => digit - b'0',
-        b'a'..=b'f' => digit - b'a' + 10,
+        b'0'..=b'9' => match digit.checked_sub(b'0') {
+            Some(value) => value,
+            None => 0,
+        },
+        b'a'..=b'f' => match digit.checked_sub(b'a') {
+            Some(value) => match value.checked_add(10) {
+                Some(n) => n,
+                None => 0,
+            },
+            None => 0,
+        },
         _ => 0,
     }
 }
@@ -68,6 +90,150 @@ const EXPRESSION: &[usize] = &[6, 14];
 const UNARY_EXPRESSION: &[usize] = &[6, 14, 22];
 const BINARY_EXPRESSION: &[usize] = &[6, 14, 22, 30];
 
+const fn layout_id(
+    type_id: [u8; 16],
+    versions: &'static [u8],
+    leading: &'static [usize],
+    trailing: &'static [usize],
+) -> ClassOffsetLayout {
+    ClassOffsetLayout {
+        type_id,
+        versions,
+        leading,
+        trailing,
+    }
+}
+
+pub(crate) const ANGLE_TYPE: [u8; 16] = [
+    0x10, 0x0a, 0x0d, 0x59, 0xd1, 0x11, 0xca, 0xe6, 0x80, 0x00, 0x6f, 0xb1, 0xe1, 0x35, 0x54, 0xc7,
+];
+pub(crate) const AUXILIARY_ENUM_TYPE: [u8; 16] = [
+    0x73, 0x39, 0xfd, 0xce, 0x7a, 0x4e, 0x40, 0x11, 0xbe, 0xe3, 0x43, 0x89, 0x79, 0x08, 0xba, 0x92,
+];
+pub(crate) const BOUNDARY_PATCH_TYPE: [u8; 16] = [
+    0x91, 0x73, 0x94, 0x22, 0xd1, 0x11, 0x07, 0xcf, 0x00, 0x08, 0x35, 0xbd, 0x06, 0x63, 0xdc, 0x09,
+];
+pub(crate) const CENTERS_TYPE: [u8; 16] = [
+    0xb1, 0x22, 0x65, 0x93, 0xd2, 0x11, 0x53, 0x59, 0xa0, 0x00, 0x21, 0x80, 0x36, 0x03, 0xc8, 0xc9,
+];
+pub(crate) const CHAMFER_TYPE: [u8; 16] = [
+    0x32, 0x00, 0xaa, 0x7d, 0xd2, 0x11, 0x2b, 0x83, 0x60, 0x00, 0xf3, 0xa8, 0x9d, 0xcc, 0xef, 0xb0,
+];
+pub(crate) const CIRCLE_CENTER_TYPE: [u8; 16] = [
+    0x00, 0x8c, 0x10, 0xe1, 0xd1, 0x11, 0x02, 0xe6, 0x80, 0x00, 0x6d, 0xb1, 0xe1, 0x35, 0x54, 0xc7,
+];
+pub(crate) const DEGREE_TYPE: [u8; 16] = [
+    0xf0, 0xcd, 0x30, 0x5c, 0xd2, 0x11, 0x3f, 0x0d, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3, 0xb0,
+];
+pub(crate) const DIAMETER_TYPE: [u8; 16] = [
+    0xe0, 0x96, 0xdf, 0x74, 0xd1, 0x11, 0x69, 0xe0, 0x80, 0x00, 0x66, 0xb1, 0xe1, 0x35, 0x54, 0xc7,
+];
+pub(crate) const DIMENSIONLESS_TYPE: [u8; 16] = [
+    0x23, 0x00, 0x9d, 0x5f, 0xd2, 0x11, 0x8e, 0x09, 0xc0, 0x00, 0x5a, 0x9a, 0x23, 0x78, 0xd0, 0x4f,
+];
+pub(crate) const DIMENSION_TYPE: [u8; 16] = [
+    0xb1, 0x37, 0x77, 0x79, 0xd2, 0x11, 0x67, 0x94, 0xa0, 0x00, 0x49, 0x80, 0x36, 0x03, 0xc8, 0xc9,
+];
+pub(crate) const DISTANCE_TYPE: [u8; 16] = [
+    0x58, 0x85, 0x05, 0x11, 0xd2, 0x11, 0xe3, 0x95, 0x60, 0x00, 0x0c, 0xb3, 0x89, 0x32, 0xed, 0xb0,
+];
+pub(crate) const EDGE_ITEM_TYPE: [u8; 16] = [
+    0x82, 0x69, 0x5c, 0x37, 0xd1, 0x11, 0x51, 0x6b, 0x00, 0x08, 0xa1, 0xba, 0x32, 0xa3, 0xdc, 0x09,
+];
+pub(crate) const END_OF_FEATURES_TYPE: [u8; 16] = [
+    0x24, 0xfd, 0x41, 0x8f, 0xd2, 0x11, 0xac, 0x6e, 0x00, 0x08, 0x2a, 0xab, 0x32, 0xa3, 0xdc, 0x09,
+];
+pub(crate) const EQUAL_DISTANCE_TYPE: [u8; 16] = [
+    0xbc, 0x14, 0x4b, 0x4e, 0xd2, 0x11, 0xfe, 0xa4, 0x60, 0x00, 0x10, 0xb3, 0x89, 0x32, 0xed, 0xb0,
+];
+pub(crate) const EQUAL_LENGTH_TYPE: [u8; 16] = [
+    0xe0, 0xc2, 0x81, 0xc6, 0xd1, 0x11, 0x10, 0xe6, 0x80, 0x00, 0x6e, 0xb1, 0xe1, 0x35, 0x54, 0xc7,
+];
+pub(crate) const EQUAL_RADIUS_TYPE: [u8; 16] = [
+    0xd0, 0x7d, 0x2c, 0x44, 0xd1, 0x11, 0x89, 0xe6, 0x80, 0x00, 0x6f, 0xb1, 0xe1, 0x35, 0x54, 0xc7,
+];
+pub(crate) const EXTENT_TYPE: [u8; 16] = [
+    0x29, 0x7d, 0x63, 0x92, 0xd1, 0x11, 0x3c, 0xb9, 0x00, 0x08, 0x31, 0xbd, 0x06, 0x63, 0xdc, 0x09,
+];
+pub(crate) const FACE_ITEM_TYPE: [u8; 16] = [
+    0xcc, 0xb5, 0x9f, 0x50, 0xd1, 0x11, 0x4f, 0x6b, 0x00, 0x08, 0xa1, 0xba, 0x32, 0xa3, 0xdc, 0x09,
+];
+pub(crate) const FEATURE_DIMENSIONS_TYPE: [u8; 16] = [
+    0x71, 0xf2, 0x3e, 0xd8, 0xd2, 0x11, 0x50, 0x94, 0xa0, 0x00, 0x49, 0x80, 0x36, 0x03, 0xc8, 0xc9,
+];
+pub(crate) const FEATURE_LABEL_TYPE: [u8; 16] = [
+    0x2b, 0xa4, 0x48, 0x2b, 0xd2, 0x11, 0x58, 0x64, 0x60, 0x00, 0x74, 0xb7, 0x9b, 0x49, 0xeb, 0xb0,
+];
+pub(crate) const FILLET_EDGE_SELECTION_TYPE: [u8; 16] = [
+    0x4a, 0x37, 0x49, 0x49, 0xd2, 0x11, 0x00, 0x1d, 0x00, 0x08, 0x3b, 0xab, 0x1b, 0x14, 0xdc, 0x09,
+];
+pub(crate) const FILLET_EDGE_SETS_TYPE: [u8; 16] = [
+    0xda, 0xe9, 0x48, 0x1b, 0xd2, 0x11, 0xdc, 0x2c, 0x00, 0x08, 0x3e, 0xab, 0x1b, 0x14, 0xdc, 0x09,
+];
+pub(crate) const FILLET_EDGE_SET_TYPE: [u8; 16] = [
+    0x16, 0x41, 0xd6, 0xaa, 0xd2, 0x11, 0xdb, 0x2c, 0x00, 0x08, 0x3e, 0xab, 0x1b, 0x14, 0xdc, 0x09,
+];
+pub(crate) const FILLET_TYPE: [u8; 16] = [
+    0x27, 0x88, 0xf2, 0x78, 0xc5, 0x4d, 0xd7, 0xbe, 0x43, 0x13, 0xb3, 0x98, 0x60, 0x39, 0xb5, 0x2e,
+];
+pub(crate) const FIX_TYPE: [u8; 16] = [
+    0xb0, 0x7b, 0x17, 0x0f, 0xd1, 0x11, 0x96, 0xe6, 0x80, 0x00, 0x6f, 0xb1, 0xe1, 0x35, 0x54, 0xc7,
+];
+pub(crate) const HOLE_TYPE: [u8; 16] = [
+    0x11, 0x7c, 0xcd, 0x43, 0xd2, 0x11, 0x96, 0x58, 0xa0, 0x00, 0x21, 0x80, 0x36, 0x03, 0xc8, 0xc9,
+];
+pub(crate) const HORIZONTAL_DISTANCE_TYPE: [u8; 16] = [
+    0x00, 0xc0, 0xac, 0x00, 0xd1, 0x11, 0x5f, 0xe0, 0x80, 0x00, 0x66, 0xb1, 0xe1, 0x35, 0x54, 0xc7,
+];
+pub(crate) const KERNEL_ENTITY_LINK_TYPE: [u8; 16] = [
+    0x21, 0x75, 0x0f, 0xcc, 0xd1, 0x11, 0x27, 0x80, 0xe3, 0x86, 0x19, 0x96, 0x22, 0x59, 0x01, 0x7a,
+];
+pub(crate) const MILLIMETRE_TYPE: [u8; 16] = [
+    0xbc, 0x20, 0x41, 0x62, 0xd2, 0x11, 0x9b, 0x0b, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3, 0xb0,
+];
+pub(crate) const PARAMETER_UNIT_TYPE: [u8; 16] = [
+    0xfd, 0x79, 0xa7, 0xf8, 0xd2, 0x11, 0x8f, 0x09, 0xc0, 0x00, 0x5a, 0x9a, 0x23, 0x78, 0xd0, 0x4f,
+];
+pub(crate) const PART_OPERATION_TYPE: [u8; 16] = [
+    0x28, 0xbe, 0x9a, 0x72, 0xd1, 0x11, 0x44, 0x09, 0x00, 0x08, 0x4e, 0xba, 0x32, 0xa3, 0xdc, 0x09,
+];
+pub(crate) const PLACEMENT_TYPE: [u8; 16] = [
+    0x2c, 0x92, 0x56, 0x72, 0x4d, 0x4d, 0x6d, 0x70, 0x94, 0x27, 0xfd, 0x96, 0x4d, 0x84, 0xdf, 0x16,
+];
+pub(crate) const POLYGON_RELATION_TYPE: [u8; 16] = [
+    0x1f, 0x89, 0xdb, 0xfb, 0xd8, 0x47, 0x78, 0xb6, 0xb0, 0x96, 0x72, 0x85, 0xc7, 0xec, 0x8b, 0xb9,
+];
+pub(crate) const POLYGON_TYPE: [u8; 16] = [
+    0x38, 0x48, 0x53, 0x52, 0x9f, 0x44, 0x52, 0x55, 0xe1, 0xe1, 0xda, 0xb4, 0x10, 0xeb, 0x06, 0xc4,
+];
+pub(crate) const PROFILE_SELECTION_TYPE: [u8; 16] = [
+    0x3b, 0x24, 0x77, 0xa4, 0xd1, 0x11, 0x8f, 0x96, 0x00, 0x08, 0x26, 0xbd, 0x06, 0x63, 0xdc, 0x09,
+];
+pub(crate) const RADIUS_TYPE: [u8; 16] = [
+    0x00, 0xb7, 0x1b, 0x67, 0xd1, 0x11, 0x68, 0xe0, 0x80, 0x00, 0x66, 0xb1, 0xe1, 0x35, 0x54, 0xc7,
+];
+pub(crate) const RDX_VARIABLE_TYPE: [u8; 16] = [
+    0xdf, 0xd5, 0x1d, 0xbb, 0xd1, 0x11, 0x6e, 0x72, 0x00, 0x08, 0x17, 0xbd, 0x06, 0x63, 0xdc, 0x09,
+];
+pub(crate) const SECOND_DEGREE_TYPE: [u8; 16] = [
+    0xf6, 0xcd, 0x30, 0x5c, 0xd2, 0x11, 0x3f, 0x0d, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3, 0xb0,
+];
+pub(crate) const SPLIT_BOOLEAN_TYPE: [u8; 16] = [
+    0x9f, 0x8f, 0x2a, 0x40, 0xd2, 0x11, 0x20, 0xe6, 0x60, 0x00, 0xaa, 0xab, 0xc8, 0x43, 0x3c, 0xb0,
+];
+pub(crate) const SYMMETRIC_TYPE: [u8; 16] = [
+    0x10, 0x7c, 0xdd, 0x0d, 0xd1, 0x11, 0x9c, 0xe6, 0x80, 0x00, 0x6f, 0xb1, 0xe1, 0x35, 0x54, 0xc7,
+];
+pub(crate) const UNITLESS_TYPE: [u8; 16] = [
+    0x22, 0x00, 0x9d, 0x5f, 0xd2, 0x11, 0x8e, 0x09, 0xc0, 0x00, 0x5a, 0x9a, 0x23, 0x78, 0xd0, 0x4f,
+];
+pub(crate) const VERTICAL_DISTANCE_TYPE: [u8; 16] = [
+    0x40, 0xff, 0x83, 0x36, 0xd1, 0x11, 0x5f, 0xe0, 0x80, 0x00, 0x66, 0xb1, 0xe1, 0x35, 0x54, 0xc7,
+];
+pub(crate) const WORK_AXIS_TYPE: [u8; 16] = [
+    0x89, 0x6c, 0xf0, 0x8e, 0xd1, 0x11, 0x3c, 0x04, 0x60, 0x00, 0x7c, 0xb8, 0x01, 0xf3, 0x1b, 0xb0,
+];
+
 const fn layout(
     hex: &str,
     versions: &'static [u8],
@@ -94,33 +260,18 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
         &[8],
     ),
     // Feature label: after `header_id`, after `values`, and after `next`.
-    layout(
-        "2ba4482bd2115864600074b79b49ebb0",
-        BOTH_11,
-        &[6, 18, 34],
-        &[],
-    ),
+    layout_id(FEATURE_LABEL_TYPE, BOTH_11, &[6, 18, 34], &[]),
     // End of features.
-    layout(
-        "24fd418fd211ac6e00082aab32a3dc09",
-        BOTH_11,
-        &[6, 18, 30, 38, 42],
-        &[],
-    ),
+    layout_id(END_OF_FEATURES_TYPE, BOTH_11, &[6, 18, 30, 38, 42], &[]),
     // Enumeration properties: part operation, extent, hole form, chamfer
     // form, auxiliary enumeration, fillet edge selection, fillet form.
-    layout("28be9a72d111440900084eba32a3dc09", BOTH, ENUMERATION, &[]),
-    layout("297d6392d1113cb9000831bd0663dc09", BOTH, ENUMERATION, &[]),
-    layout("117ccd43d2119658a00021803603c8c9", BOTH, ENUMERATION, &[]),
-    layout("3200aa7dd2112b836000f3a89dccefb0", BOTH, ENUMERATION, &[]),
-    layout("7339fdce7a4e4011bee343897908ba92", BOTH, ENUMERATION, &[]),
-    layout("4a374949d211001d00083bab1b14dc09", BOTH, ENUMERATION, &[]),
-    layout(
-        "2788f278c54dd7be4313b3986039b52e",
-        V12_V13,
-        ENUMERATION,
-        &[],
-    ),
+    layout_id(PART_OPERATION_TYPE, BOTH, ENUMERATION, &[]),
+    layout_id(EXTENT_TYPE, BOTH, ENUMERATION, &[]),
+    layout_id(HOLE_TYPE, BOTH, ENUMERATION, &[]),
+    layout_id(CHAMFER_TYPE, BOTH, ENUMERATION, &[]),
+    layout_id(AUXILIARY_ENUM_TYPE, BOTH, ENUMERATION, &[]),
+    layout_id(FILLET_EDGE_SELECTION_TYPE, BOTH, ENUMERATION, &[]),
+    layout_id(FILLET_TYPE, V12_V13, ENUMERATION, &[]),
     // Body-reference property.
     layout(
         "474d8790d011f8d10008cabc0663dc09",
@@ -135,8 +286,8 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
         &[6, 18, 30, 34, 38, 46, 58, 62],
         &[],
     ),
-    layout(
-        "896cf08ed1113c0460007cb801f31bb0",
+    layout_id(
+        WORK_AXIS_TYPE,
         BOTH_11,
         &[6, 18, 30, 34, 38, 46, 58, 70],
         &[],
@@ -148,85 +299,35 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
         &[],
     ),
     // Fillet edge sets, edge collection, edge item, face item.
-    layout(
-        "1641d6aad211db2c00083eab1b14dc09",
-        BOTH,
-        &[6, 18, 30, 34, 38],
-        &[],
-    ),
-    layout(
-        "dae9481bd211dc2c00083eab1b14dc09",
-        BOTH,
-        &[6, 18, 30, 34, 38],
-        &[],
-    ),
-    layout(
-        "82695c37d111516b0008a1ba32a3dc09",
-        BOTH,
-        &[6, 18, 30, 34, 38],
-        &[],
-    ),
-    layout(
-        "ccb59f50d1114f6b0008a1ba32a3dc09",
-        BOTH,
-        &[6, 18, 30, 34, 38],
-        &[],
-    ),
+    layout_id(FILLET_EDGE_SET_TYPE, BOTH, &[6, 18, 30, 34, 38], &[]),
+    layout_id(FILLET_EDGE_SETS_TYPE, BOTH, &[6, 18, 30, 34, 38], &[]),
+    layout_id(EDGE_ITEM_TYPE, BOTH, &[6, 18, 30, 34, 38], &[]),
+    layout_id(FACE_ITEM_TYPE, BOTH, &[6, 18, 30, 34, 38], &[]),
     // Kernel-entity link: one word after `header_id`.
-    layout("21750fccd1112780e38619962259017a", BOTH_11, &[6], &[]),
+    layout_id(KERNEL_ENTITY_LINK_TYPE, BOTH_11, &[6], &[]),
     // Base units: millimetre, inch, degree, grad.
-    layout(
-        "bc204162d2119b0b60006ab760fec3b0",
-        BOTH,
-        &[6, 10, 30, 34],
-        &[],
-    ),
+    layout_id(MILLIMETRE_TYPE, BOTH, &[6, 10, 30, 34], &[]),
     layout(
         "f679a7f8d2118f09c0005a9a2378d04f",
         BOTH_NO_12,
         &[6, 10, 30, 34],
         &[],
     ),
-    layout(
-        "f0cd305cd2113f0d60006ab760fec3b0",
-        BOTH,
-        &[6, 10, 30, 34],
-        &[],
-    ),
-    layout(
-        "f6cd305cd2113f0d60006ab760fec3b0",
-        BOTH,
-        &[6, 10, 30, 34],
-        &[],
-    ),
+    layout_id(DEGREE_TYPE, BOTH, &[6, 10, 30, 34], &[]),
+    layout_id(SECOND_DEGREE_TYPE, BOTH, &[6, 10, 30, 34], &[]),
     // Dimensionless base unit: the base-unit word positions.
-    layout(
-        "23009d5fd2118e09c0005a9a2378d04f",
-        V10_V12,
-        &[6, 10, 30, 34],
-        &[],
-    ),
+    layout_id(DIMENSIONLESS_TYPE, V10_V12, &[6, 10, 30, 34], &[]),
     // Unitless base unit: no word after `factor`.
-    layout(
-        "22009d5fd2118e09c0005a9a2378d04f",
-        V10_V12,
-        &[6, 10, 30],
-        &[],
-    ),
+    layout_id(UNITLESS_TYPE, V10_V12, &[6, 10, 30], &[]),
     // Unit definition: after `header_id` and after the numerator array marker.
-    layout("fd79a7f8d2118f09c0005a9a2378d04f", BOTH, &[6, 10], &[]),
+    layout_id(PARAMETER_UNIT_TYPE, BOTH, &[6, 10], &[]),
     // Parameter: three layer words before `name`, and one word after `name`.
     layout("264d8790d011f8d10008cabc0663dc09", BOTH, PROPERTY, &[32]),
     // Boolean property.
     layout("284d8790d011f8d10008cabc0663dc09", BOTH, PROPERTY, &[]),
     // Boundary patch and feature dimensions.
-    layout("91739422d11107cf000835bd0663dc09", BOTH, PROPERTY, &[]),
-    layout(
-        "71f23ed8d2115094a00049803603c8c9",
-        BOTH,
-        &[6, 18, 30, 34],
-        &[],
-    ),
+    layout_id(BOUNDARY_PATCH_TYPE, BOTH, PROPERTY, &[]),
+    layout_id(FEATURE_DIMENSIONS_TYPE, BOTH, &[6, 18, 30, 34], &[]),
     // Direction: one word before the vector.
     layout(
         "40df52ced011d0d20008ccbc0663dc09",
@@ -235,7 +336,7 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
         &[28],
     ),
     // RDx variable: one word after `name`.
-    layout("dfd51dbbd1116e72000817bd0663dc09", BOTH_11, PROPERTY, &[12]),
+    layout_id(RDX_VARIABLE_TYPE, BOTH_11, PROPERTY, &[12]),
     // Value and parameter-reference expressions.
     layout("047aa7f8d2118f09c0005a9a2378d04f", BOTH, EXPRESSION, &[]),
     layout("057aa7f8d2118f09c0005a9a2378d04f", V10_V12, EXPRESSION, &[]),
@@ -309,40 +410,20 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
     layout("154d8790d011f8d10008cabc0663dc09", BOTH, &[6, 18, 34], &[]),
     // Profile selection: two layer words before the entity-link reference,
     // one word before the value byte, and one word after it.
-    layout(
-        "3b2477a4d1118f96000826bd0663dc09",
-        BOTH,
-        &[6, 18, 30, 34, 42],
-        &[4],
-    ),
+    layout_id(PROFILE_SELECTION_TYPE, BOTH, &[6, 18, 30, 34, 42], &[4]),
     // Split Boolean: three layer words before the value byte, and one word
     // after it.
-    layout(
-        "9f8f2a40d21120e66000aaabc8433cb0",
-        V10,
-        &[6, 18, 30, 34, 38],
-        &[4],
-    ),
+    layout_id(SPLIT_BOOLEAN_TYPE, V10, &[6, 18, 30, 34, 38], &[4]),
     // Feature dimension: one word after `header_id`.
-    layout("b1377779d2116794a00049803603c8c9", BOTH, &[6], &[]),
+    layout_id(DIMENSION_TYPE, BOTH, &[6], &[]),
     // Edge collection and hole center-point selection.
     layout("514d8790d011f8d10008cabc0663dc09", BOTH, PROPERTY, &[]),
-    layout("b1226593d2115359a00021803603c8c9", BOTH, PROPERTY, &[]),
+    layout_id(CENTERS_TYPE, BOTH, PROPERTY, &[]),
     // Hole placement.
-    layout(
-        "2c9256724d4d6d709427fd964d84df16",
-        V10,
-        &[6, 18, 30, 34],
-        &[],
-    ),
+    layout_id(PLACEMENT_TYPE, V10, &[6, 18, 30, 34], &[]),
     layout("634d8790d011f8d10008cabc0663dc09", BOTH_11, &[6, 18], &[]),
     // Polygon: the planar-entity word positions.
-    layout(
-        "384853529f445255e1e1dab410eb06c4",
-        V10_V12,
-        SKETCH_ENTITY,
-        &[],
-    ),
+    layout_id(POLYGON_TYPE, V10_V12, SKETCH_ENTITY, &[]),
     // Sketch constraints: coincident, parallel, perpendicular, tangent,
     // horizontal, vertical, circle center, equal radius, radius, diameter,
     // midpoint, and angle.
@@ -352,24 +433,24 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
     layout("974d8790d011f8d10008cabc0663dc09", BOTH, CONSTRAINT, &[]),
     layout("984d8790d011f8d10008cabc0663dc09", BOTH, CONSTRAINT, &[]),
     layout("994d8790d011f8d10008cabc0663dc09", BOTH, CONSTRAINT, &[]),
-    layout("008c10e1d11102e680006db1e13554c7", BOTH, CONSTRAINT, &[]),
-    layout("d07d2c44d11189e680006fb1e13554c7", BOTH, CONSTRAINT, &[]),
-    layout("00b71b67d11168e0800066b1e13554c7", BOTH, CONSTRAINT, &[]),
-    layout("e096df74d11169e0800066b1e13554c7", BOTH, CONSTRAINT, &[]),
+    layout_id(CIRCLE_CENTER_TYPE, BOTH, CONSTRAINT, &[]),
+    layout_id(EQUAL_RADIUS_TYPE, BOTH, CONSTRAINT, &[]),
+    layout_id(RADIUS_TYPE, BOTH, CONSTRAINT, &[]),
+    layout_id(DIAMETER_TYPE, BOTH, CONSTRAINT, &[]),
     layout("bf70e821d011d0d20008ccbc0663dc09", BOTH, CONSTRAINT, &[]),
-    layout("100a0d59d111cae680006fb1e13554c7", BOTH, CONSTRAINT, &[]),
+    layout_id(ANGLE_TYPE, BOTH, CONSTRAINT, &[]),
     // Fix, symmetric, equal length, equal distance, and polygon relation.
-    layout("b07b170fd11196e680006fb1e13554c7", V10_V12, CONSTRAINT, &[]),
-    layout("107cdd0dd1119ce680006fb1e13554c7", V10, CONSTRAINT, &[]),
-    layout("e0c281c6d11110e680006eb1e13554c7", V10_V12, CONSTRAINT, &[]),
-    layout("bc144b4ed211fea4600010b38932edb0", V10, CONSTRAINT, &[]),
-    layout("1f89dbfbd84778b6b0967285c7ec8bb9", V10_V12, CONSTRAINT, &[]),
+    layout_id(FIX_TYPE, V10_V12, CONSTRAINT, &[]),
+    layout_id(SYMMETRIC_TYPE, V10, CONSTRAINT, &[]),
+    layout_id(EQUAL_LENGTH_TYPE, V10_V12, CONSTRAINT, &[]),
+    layout_id(EQUAL_DISTANCE_TYPE, V10, CONSTRAINT, &[]),
+    layout_id(POLYGON_RELATION_TYPE, V10_V12, CONSTRAINT, &[]),
     // Horizontal and vertical distance: one more word before the parameter
     // reference.
-    layout("00c0ac00d1115fe0800066b1e13554c7", V10, CONSTRAINT, &[24]),
-    layout("40ff8336d1115fe0800066b1e13554c7", BOTH, CONSTRAINT, &[24]),
+    layout_id(HORIZONTAL_DISTANCE_TYPE, V10, CONSTRAINT, &[24]),
+    layout_id(VERTICAL_DISTANCE_TYPE, BOTH, CONSTRAINT, &[24]),
     // Distance dimension: one more word after the second value.
-    layout("58850511d211e39560000cb38932edb0", BOTH, CONSTRAINT, &[36]),
+    layout_id(DISTANCE_TYPE, BOTH, CONSTRAINT, &[36]),
 ];
 
 fn layout_of(type_id: [u8; 16], version: u8) -> Option<&'static ClassOffsetLayout> {

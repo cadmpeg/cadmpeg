@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed `THRU_CURVE` branch group serialization.
 
-use super::super::borrowed_wires::{serialize_references, ReferenceView};
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use super::super::borrowed_wires::ReferenceView;
 use super::FeatureThruCurveConstructionBranchGroup;
 use crate::om::thru_curve_branches::ThruCurveBranch;
 use crate::om::thru_curve_state::ThruCurveBranchItems;
@@ -20,7 +22,15 @@ impl Serialize for StateLaneView<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self.0 {
             ThruCurveBranchItems::Standard(members) => {
-                NativeBytes::from(&[0_u8; 258][..members.len() + 4]).serialize(serializer)
+                let len = members
+                    .len()
+                    .checked_add(4)
+                    .ok_or_else(|| serde::ser::Error::custom("state_lane length overflow"))?;
+                let zeros = [0_u8; 258];
+                let bytes = zeros
+                    .get(..len)
+                    .ok_or_else(|| serde::ser::Error::custom("state_lane length exceeds bound"))?;
+                NativeBytes::from(bytes).serialize(serializer)
             }
             ThruCurveBranchItems::Extended {
                 values: [first, second],
@@ -31,26 +41,6 @@ impl Serialize for StateLaneView<'_> {
             ])
             .serialize(serializer),
         }
-    }
-}
-
-struct MembersView<'a> {
-    branch: &'a ThruCurveBranch<Option<String>>,
-    offset: u64,
-}
-
-impl Serialize for MembersView<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let members = self.branch.members.as_slice();
-        serialize_references(
-            serializer,
-            members.len(),
-            members.iter().zip(self.branch.member_positions()).map(
-                |((token, data_block), position)| {
-                    (token, data_block.as_deref(), self.offset + position)
-                },
-            ),
-        )
     }
 }
 
@@ -67,20 +57,41 @@ impl Serialize for BranchView<'_> {
         wire.serialize_entry("mode", &self.branch.mode)?;
         wire.serialize_entry("declared_count", &self.branch.members.declared_count())?;
         wire.serialize_entry("state_lane", &StateLaneView(&self.branch.members))?;
+        let mut member_offsets = Vec::new();
+        member_offsets
+            .try_reserve_exact(self.branch.members.as_slice().len())
+            .map_err(serde::ser::Error::custom)?;
+        for position in self.branch.member_positions() {
+            member_offsets.push(self.offset.checked_add(position).ok_or_else(|| {
+                serde::ser::Error::custom("THRU_CURVE members.source_offset overflow")
+            })?);
+        }
         wire.serialize_entry(
             "members",
-            &MembersView {
-                branch: self.branch,
-                offset: self.offset,
+            &super::super::borrowed_wires::ReferenceMembersView {
+                members: self.branch.members.as_slice(),
+                offsets: || member_offsets.iter().copied(),
             },
         )?;
+        let terminal_ordinal = self
+            .branch
+            .members
+            .declared_count()
+            .checked_sub(1)
+            .ok_or_else(|| serde::ser::Error::custom("THRU_CURVE declared_count underflow"))?;
+        let terminal_offset = self
+            .offset
+            .checked_add(self.branch.terminal_position())
+            .ok_or_else(|| {
+                serde::ser::Error::custom("THRU_CURVE terminal.source_offset overflow")
+            })?;
         wire.serialize_entry(
             "terminal",
             &ReferenceView {
-                ordinal: u32::from(self.branch.members.declared_count() - 1),
+                ordinal: u32::from(terminal_ordinal),
                 token: &self.branch.terminal.0,
                 data_block: self.branch.terminal.1.as_deref(),
-                source_offset: self.offset + self.branch.terminal_position(),
+                source_offset: terminal_offset,
             },
         )?;
         wire.serialize_entry("suffix", &self.branch.suffix)?;
@@ -113,8 +124,11 @@ impl Serialize for BranchesView<'_> {
 impl Serialize for FeatureThruCurveConstructionBranchGroup {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        super::super::borrowed_wires::serialize_feature_header(
+            &mut wire,
+            &self.id,
+            &self.operation_label,
+        )?;
         wire.serialize_entry("declared_count", &self.frame.branches().declared_count())?;
         wire.serialize_entry("branches", &BranchesView(self))?;
         wire.serialize_entry("terminator", &self.frame.terminator())?;

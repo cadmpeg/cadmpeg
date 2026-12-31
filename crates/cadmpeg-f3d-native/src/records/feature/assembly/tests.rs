@@ -145,3 +145,12 @@ fn a_typed_operand_path_takes_no_arity_from_its_class_tags() {
     wire["byte_offset"] = cadmpeg_core::json!(450);
     assert!(json::from_value::<super::DesignAssemblyOperandPath>(wire).is_err());
 }
+
+#[test]
+fn an_untyped_operand_path_takes_no_arity_from_its_class_tags() {
+    let mut wire = json::to_value(borrowed_assembly_path(true)).unwrap();
+    wire["class_tag"] = cadmpeg_core::json!("413");
+    let path: super::DesignAssemblyOperandPath = json::from_value(wire).unwrap();
+    assert!(!path.admitted_by_type());
+    assert_eq!(path.identity_guids().len(), 4);
+}

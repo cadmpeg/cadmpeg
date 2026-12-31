@@ -11,10 +11,10 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::OrthonormalFrame3;
 use cadmpeg_ir::topology::{
     radial_rings, Body, Coedge, Face, FaceLoops, Loop, PcurveUse, Region, Sense, Shell,
 };
-use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::super::graph::{controls::B5FramingControl, B5Face, B5Graph, B5Surface};
@@ -55,6 +55,13 @@ pub(super) fn native_carrier_face_sense(
     loop_orientation: &BTreeMap<u32, OrientedLoop>,
 ) -> Option<Sense> {
     let reverse_chart = carrier_chart_reversed(graph, face)?;
+    if face.loops.is_empty() {
+        return Some(if reverse_chart {
+            Sense::Reversed
+        } else {
+            Sense::Forward
+        });
+    }
     let mut outer = None;
     for loop_id in &face.loops {
         let loop_ = graph.loops.get(loop_id)?;
@@ -81,16 +88,22 @@ pub(super) fn ownership_plan(
     ctx: &DecodeContext<'_>,
     graph: &B5Graph,
 ) -> Result<Option<OwnershipPlan>, CodecError> {
-    if !graph.complete || graph.faces.is_empty() {
+    if (!graph.complete && !graph.closes()) || graph.faces.is_empty() {
         return Ok(None);
     }
     let mut face_ids = HashSet::new();
 
     let mut loop_owners = HashMap::<u32, usize>::new();
+    let mut whole = Vec::with_capacity(graph.faces.len());
     for (face_index, face) in graph.faces.iter().enumerate() {
-        if !face_ids.insert(face.object_id) || face.loops.is_empty() {
+        let is_whole = matches!(
+            graph.surfaces.get(&face.surface),
+            Some(B5Surface::Sphere { .. } | B5Surface::Torus { .. })
+        );
+        if !face_ids.insert(face.object_id) || (face.loops.is_empty() && !is_whole) {
             return Ok(None);
         }
+        whole.push(is_whole);
         for loop_id in &face.loops {
             if loop_owners.insert(*loop_id, face_index).is_some() {
                 return Ok(None);
@@ -115,7 +128,7 @@ pub(super) fn ownership_plan(
             edge_uses.push((face, member.edge));
         }
     }
-    let groups = face_groups(ctx, graph.faces.len(), &edge_uses)?;
+    let groups = face_groups(ctx, graph.faces.len(), &edge_uses, &whole)?;
     Ok(Some(OwnershipPlan {
         bodies: vec![BodyPlan {
             group: None,
@@ -128,11 +141,17 @@ pub(super) fn ownership_plan(
     }))
 }
 
+pub(super) enum LoopOrientation {
+    Oriented(BTreeMap<u32, OrientedLoop>),
+    Withheld(HashSet<u32>),
+    Refused,
+}
+
 pub(super) fn orient_loop_members(
     ctx: &DecodeContext<'_>,
     graph: &B5Graph,
     mut reversed: BTreeMap<u32, Vec<bool>>,
-) -> Result<Option<BTreeMap<u32, OrientedLoop>>, CodecError> {
+) -> Result<LoopOrientation, CodecError> {
     let mut loop_ids = Vec::new();
 
     loop_ids.extend(graph.loops.keys().copied());
@@ -148,7 +167,7 @@ pub(super) fn orient_loop_members(
                 .is_none_or(|senses| senses.len() != graph.loops[loop_id].members.len())
         })
     {
-        return Ok(None);
+        return Ok(LoopOrientation::Refused);
     }
 
     let mut uses = HashMap::<u32, Vec<(usize, bool)>>::new();
@@ -169,6 +188,7 @@ pub(super) fn orient_loop_members(
     };
     let mut roster_flips =
         ctx.alloc_filled(loop_ids.len(), None, "catia b5 roster loop orientations")?;
+    let mut conflicted_nodes = Vec::new();
     for face in &graph.faces {
         let nodes = || face.loops.iter().filter_map(|id| node_by_loop.get(id));
         if let Some(sense) = graph.chart_senses.get(&face.object_id) {
@@ -178,7 +198,7 @@ pub(super) fn orient_loop_members(
                     .replace(expected)
                     .is_some_and(|previous| previous != expected)
                 {
-                    return Ok(None);
+                    conflicted_nodes.push(node);
                 }
             }
         }
@@ -187,19 +207,33 @@ pub(super) fn orient_loop_members(
         }
     }
 
-    let flips = disjoint_set::flips(&roster_flips, pairs);
-    let off_roster = roster_flips
-        .iter()
-        .zip(&flips.flipped)
-        .any(|(roster, flipped)| roster.is_some_and(|roster| roster != *flipped));
-    if off_roster || !flips.conflicts.is_empty() {
-        return Ok(None);
+    let flips = disjoint_set::flips(&roster_flips, pairs.iter().copied());
+    let mut unsettled = vec![false; loop_ids.len()];
+    for node in conflicted_nodes {
+        unsettled[flips.groups[node]] = true;
+    }
+    for &position in &flips.conflicts {
+        unsettled[flips.groups[pairs[position].0]] = true;
+    }
+    for (node, (roster, flipped)) in roster_flips.iter().zip(&flips.flipped).enumerate() {
+        if roster.is_some_and(|roster| roster != *flipped) {
+            unsettled[flips.groups[node]] = true;
+        }
+    }
+    if unsettled.iter().any(|&flag| flag) {
+        let withheld = loop_ids
+            .iter()
+            .enumerate()
+            .filter(|(node, _)| unsettled[flips.groups[*node]])
+            .map(|(_, &loop_id)| loop_id)
+            .collect();
+        return Ok(LoopOrientation::Withheld(withheld));
     }
 
     let mut oriented = BTreeMap::new();
     for (loop_id, flipped) in loop_ids.into_iter().zip(flips.flipped) {
         let Some(senses) = reversed.remove(&loop_id) else {
-            return Ok(None);
+            return Ok(LoopOrientation::Refused);
         };
         let pcurve_senses = graph.loops[&loop_id].pcurve_senses();
         let members = senses
@@ -212,7 +246,7 @@ pub(super) fn orient_loop_members(
             .collect::<Vec<_>>();
         oriented.insert(loop_id, OrientedLoop { flipped, members });
     }
-    Ok(Some(oriented))
+    Ok(LoopOrientation::Oriented(oriented))
 }
 
 fn b5_face_loops(
@@ -450,6 +484,98 @@ pub(super) fn emit_faces(
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::graph::{B5Face, B5Graph, B5Surface};
+    use cadmpeg_ir::topology::BodyKind;
+
+    fn closed_carrier(surface: B5Surface) -> B5Graph {
+        let mut surfaces = std::collections::BTreeMap::new();
+        surfaces.insert(2, surface);
+        B5Graph {
+            complete: true,
+            faces: vec![B5Face {
+                object_id: 1,
+                surface: 2,
+                loops: Vec::new(),
+                terminal_control: None,
+            }],
+            face_records: std::collections::BTreeMap::new(),
+            loops: std::collections::BTreeMap::new(),
+            pcurves: std::collections::BTreeMap::new(),
+            opaque_pcurves: std::collections::BTreeMap::new(),
+            implicit_pcurves: std::collections::BTreeMap::new(),
+            surfaces,
+            surface_aliases: std::collections::BTreeMap::new(),
+            surface_copies: std::collections::BTreeMap::new(),
+            chart_senses: std::collections::BTreeMap::new(),
+            offset_surfaces: std::collections::BTreeMap::new(),
+            extrusion_surfaces: std::collections::BTreeMap::new(),
+            revolution_profiles: std::collections::BTreeMap::new(),
+            supported_surfaces: std::collections::BTreeMap::new(),
+            parameter_incidences: std::collections::BTreeMap::new(),
+            edges: std::collections::BTreeMap::new(),
+            vertex_incidence_links: std::collections::BTreeMap::new(),
+            vertices: crate::families::b5::graph::vertex_refs::B5Vertices::default(),
+            edge_parameter_incidences: std::collections::BTreeMap::new(),
+            vertex_residuals: std::collections::BTreeMap::new(),
+            vertex_gaps: std::collections::BTreeMap::new(),
+            profiles: std::collections::BTreeMap::new(),
+        }
+    }
+
+    fn sphere() -> B5Surface {
+        use crate::test_support::test_b5 as b5;
+        B5Surface::Sphere {
+            center: b5::point([0.0, 0.0, 0.0]),
+            frame: b5::frame([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+            direction_y: b5::unit([0.0, 1.0, 0.0]),
+            radius: b5::positive_length(5.0),
+            azimuth_range: b5::increasing([0.0, std::f64::consts::TAU]),
+            latitude_range: b5::increasing([
+                -std::f64::consts::FRAC_PI_2,
+                std::f64::consts::FRAC_PI_2,
+            ]),
+            construction_radius: b5::positive_length(8.0),
+            chart_origin: b5::finite(0.0),
+        }
+    }
+
+    fn torus() -> B5Surface {
+        use crate::test_support::test_b5 as b5;
+        B5Surface::Torus {
+            center: b5::point([0.0, 0.0, 0.0]),
+            frame: b5::frame([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+            direction_y: b5::exact_unit([0.0, 1.0, 0.0]),
+            major_radius: b5::positive_length(4.0),
+            minor_radius: b5::positive_length(1.0),
+            major_angular_range: b5::increasing([0.0, std::f64::consts::TAU]),
+            major_angular_domain: b5::increasing([0.0, std::f64::consts::TAU]),
+            minor_angular_range: b5::increasing([0.0, std::f64::consts::TAU]),
+            minor_angular_domain: b5::increasing([0.0, std::f64::consts::TAU]),
+            major_scale: b5::positive(1.0),
+            minor_scale: b5::positive(1.0),
+        }
+    }
+
+    #[test]
+    fn a_complete_sphere_or_torus_without_loops_is_a_solid() {
+        let kind = |surface| {
+            crate::test_support::with_service_context(|ctx| {
+                super::ownership_plan(ctx, &closed_carrier(surface))
+            })
+            .expect("ownership plan")
+        };
+        let sphere = kind(sphere()).expect("a complete sphere is owned");
+        assert_eq!(sphere.bodies[0].kind, BodyKind::Solid);
+        let torus = kind(torus()).expect("a complete torus is owned");
+        assert_eq!(torus.bodies[0].kind, BodyKind::Solid);
+        assert!(kind(B5Surface::Unknown {
+            family: 0,
+            class: 0,
+            payload: Vec::new(),
+        })
+        .is_none());
+    }
+
     #[test]
     fn two_faces_that_traverse_an_edge_in_one_direction_get_opposite_senses() {
         let bytes = include_bytes!(concat!(
@@ -480,8 +606,10 @@ mod tests {
                 &mut crate::nurbs::LaneRefusals::new(),
             )
         })
-        .expect("bounded native transfer planning")
-        .expect("closed shell of two opposite faces");
+        .expect("bounded native transfer planning");
+        let super::super::PlanOutcome::Planned(plan) = plan else {
+            panic!("closed shell of two opposite faces");
+        };
         let &[first, second] = plan.face_senses.as_slice() else {
             panic!("two planned faces");
         };

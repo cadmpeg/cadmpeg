@@ -9,12 +9,15 @@
 //! are scaled by `10.0` before optional rigid placement and merge into the
 //! document IR.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
-use cadmpeg_ir::document::{CadIr, SourceMeta, Topology};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::placement::{placed_curve, placed_surface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -25,21 +28,20 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{BodyId, PcurveId, SurfaceId};
 use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{DirectionAboveEpsilon, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::EdgeCarrier;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{DirectionAboveEpsilon, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::GivenUpPart;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{AnnotationBuilder, SourceFidelity, StreamName};
 use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::stream;
 use cadmpeg_parasolid::stream::{description_kind, holds_no_node, DescriptionKind, TransmitForm};
 use cadmpeg_parasolid::xt::attribute::{attribute_facts_with_primary, AttributeUnresolved};
 use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
-use cadmpeg_parasolid::xt::emitted::project::site::BoundaryCompletion;
-use cadmpeg_parasolid::xt::emitted::project::EdgeAdmission;
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
 use cadmpeg_parasolid::xt::identity::{
     ParasolidAnnotationProfile, XtIdScope, XtIdentityKind, XtIdentityProfile, XtProfiles,
@@ -47,13 +49,10 @@ use cadmpeg_parasolid::xt::identity::{
 };
 use cadmpeg_parasolid::xt::issue::{completion_losses, XtCompletionLoss};
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
-use cadmpeg_parasolid::xt::policy::{
-    EmittedProjectionHost, IdentityCandidate, ParasolidProjectionPolicy, XtExactness, XtKeySources,
-    XtProjectionSite,
-};
 use cadmpeg_parasolid::xt::transfer::attribute::{
     attach_attributes, stream_attributes, StreamAttributes,
 };
+use cadmpeg_parasolid::xt::XtDecode;
 use cadmpeg_parasolid::xt::{XtKind, XtOrigin, XtStream};
 use cadmpeg_parasolid::Carrier;
 
@@ -64,6 +63,8 @@ use crate::loss::VwxLossCode;
 const SLOT_COUNT: usize = 14;
 /// Byte width of each `(u16 section_id, u32 offset)` slot entry.
 const SLOT_ENTRY_BYTES: usize = 6;
+/// Byte width of the slot table body.
+const SLOT_TABLE_LEN: usize = SLOT_COUNT * SLOT_ENTRY_BYTES;
 /// Header preceding the slot table: `(u16 slot_header, u32 total_size)`.
 const SLOT_PREFIX_BYTES: usize = 6;
 /// Unused slot marker.
@@ -80,11 +81,10 @@ pub(crate) const VWX_XT_UNIT_SCALE: f64 = 10.0;
 /// payload: `0x4e` for format versions `< 203`, `0x56` for `203..210`, and
 /// `0x60` for `210..=232`.
 pub(crate) fn extract_section_19(raw: &[u8], tbl_offset: usize) -> Option<&[u8]> {
-    let table_len = SLOT_COUNT * SLOT_ENTRY_BYTES;
-    if tbl_offset < SLOT_PREFIX_BYTES || raw.len() < tbl_offset.checked_add(table_len)? {
+    if tbl_offset < SLOT_PREFIX_BYTES || raw.len() < tbl_offset.checked_add(SLOT_TABLE_LEN)? {
         return None;
     }
-    let total_size = usize::try_from(View::u32_le_at(raw, tbl_offset - 4)?).ok()?;
+    let total_size = usize::try_from(View::u32_le_at(raw, tbl_offset.checked_sub(4)?)?).ok()?;
     let end_limit = tbl_offset.checked_add(total_size)?;
     if end_limit > raw.len() {
         return None;
@@ -93,22 +93,22 @@ pub(crate) fn extract_section_19(raw: &[u8], tbl_offset: usize) -> Option<&[u8]>
     let mut active: [(u16, usize); SLOT_COUNT] = [(UNUSED_SLOT, 0); SLOT_COUNT];
     let mut active_len = 0_usize;
     for slot_idx in 0..SLOT_COUNT {
-        let entry_off = tbl_offset + slot_idx * SLOT_ENTRY_BYTES;
+        let entry_off = tbl_offset.checked_add(slot_idx.checked_mul(SLOT_ENTRY_BYTES)?)?;
         let sec = View::u16_le_at(raw, entry_off)?;
-        let rel = usize::try_from(View::u32_le_at(raw, entry_off + 2)?).ok()?;
+        let rel = usize::try_from(View::u32_le_at(raw, entry_off.checked_add(2)?)?).ok()?;
         if sec != UNUSED_SLOT {
-            active[active_len] = (sec, rel);
-            active_len += 1;
+            *active.get_mut(active_len)? = (sec, rel);
+            active_len = active_len.checked_add(1)?;
         }
     }
 
-    for i in 0..active_len {
-        let (sec, rel) = active[i];
+    let active_slots = active.get(..active_len)?;
+    for &(sec, rel) in active_slots {
         if sec != SECTION_PARASOLID {
             continue;
         }
         let start = tbl_offset.checked_add(rel)?;
-        let next_rel = active[..active_len]
+        let next_rel = active_slots
             .iter()
             .map(|&(_, r)| r)
             .filter(|&r| r > rel)
@@ -118,7 +118,7 @@ pub(crate) fn extract_section_19(raw: &[u8], tbl_offset: usize) -> Option<&[u8]>
             None => end_limit,
         };
         if start <= end && end <= end_limit {
-            return Some(&raw[start..end]);
+            return raw.get(start..end);
         }
         return None;
     }
@@ -153,46 +153,6 @@ impl XtIdentityProfile for VwxXtIdentity {
     fn stream_name(&self, _ordinal: usize, kind_label: &str) -> Result<StreamName, CodecError> {
         StreamName::try_from(format!("vwx:{}:{kind_label}", self.scope))
             .map_err(CodecError::malformed)
-    }
-}
-
-struct CompletionPolicy<'p>(ParasolidProjectionPolicy<'p>);
-
-impl EmittedProjectionHost for CompletionPolicy<'_> {
-    fn profiles(&self) -> XtProfiles<'_> {
-        self.0.profiles()
-    }
-
-    fn identity_key(
-        &self,
-        site: XtProjectionSite,
-        candidate: &IdentityCandidate<'_>,
-    ) -> XtKeySources {
-        if candidate.composite.is_some() {
-            return XtKeySources::Composite;
-        }
-        self.0.identity_key(site, candidate)
-    }
-
-    fn annotation_label(&self, site: XtProjectionSite) -> Option<&'static str> {
-        self.0.annotation_label(site)
-    }
-
-    fn annotation_exactness(&self, site: XtProjectionSite) -> Option<XtExactness> {
-        self.0.annotation_exactness(site)
-    }
-
-    fn annotation_fields(&self, site: XtProjectionSite) -> &'static [(&'static str, XtExactness)] {
-        self.0.annotation_fields(site)
-    }
-}
-
-struct Admission<'a, 'ctx>(&'a DecodeContext<'ctx>);
-
-impl EdgeAdmission for Admission<'_, '_> {
-    fn admit_entity(&mut self) -> Result<(), CodecError> {
-        self.0.charge_entities(1, "admit vwx B-rep entity")?;
-        Ok(())
     }
 }
 
@@ -278,16 +238,13 @@ impl XtHostHooks for BodyHost {
         stream: &XtStream<'_>,
         unknown: &mut UnknownRecord,
     ) -> Result<(), CodecError> {
-        if unknown.data().is_some() || self.retained {
-            return Ok(());
-        }
-        ctx.retain_bytes(
-            u64_from_index(stream.bytes.len()),
+        XtDecode::retain_stream_once(
+            ctx,
+            &mut self.retained,
+            stream.bytes,
             "retain vwx Parasolid transmit bytes",
-        )?;
-        unknown.retain_data(stream.bytes.to_vec());
-        self.retained = true;
-        Ok(())
+            unknown,
+        )
     }
 
     fn stream_name(&self, _stream_index: usize, _stream: &XtStream<'_>) -> Option<StreamName> {
@@ -342,14 +299,42 @@ pub(crate) fn decode_xt_stream(
             body_ids: Vec::new(),
         });
     };
-    let framed = PrimaryRecords::read(neutral)?.is_some_and(|records| records.is_terminated());
-    if !framed {
-        losses.push(VwxLossCode::SolidBodyUnreadable.note(format!(
-            "{label}: Parasolid transmit node sequence does not frame to its terminator"
-        )));
-        return Ok(DecodedXtBody {
-            body_ids: Vec::new(),
-        });
+    let mut reported_user_fields = false;
+    let mut reported_stop = false;
+    match PrimaryRecords::read(neutral)? {
+        Some(records) => {
+            let unread = records.unread_losses();
+            if let Some(words) = unread.nonzero_user_fields {
+                reported_user_fields = true;
+                losses.push(VwxLossCode::SolidBodyPartial.note(format!(
+                    "{label}: {}",
+                    cadmpeg_parasolid::records::PrimaryReadLosses::user_field_clause(words)
+                )));
+            }
+            if unread.stop_offset.is_some() {
+                if unread.framed_nodes == 0 {
+                    losses.push(VwxLossCode::SolidBodyUnreadable.note(format!(
+                        "{label}: Parasolid transmit node sequence does not frame to its terminator"
+                    )));
+                    return Ok(DecodedXtBody {
+                        body_ids: Vec::new(),
+                    });
+                }
+                reported_stop = true;
+                losses.push(
+                    VwxLossCode::SolidBodyPartial
+                        .note(format!("{label}: {}", unread.stop_clause())),
+                );
+            }
+        }
+        None => {
+            losses.push(VwxLossCode::SolidBodyUnreadable.note(format!(
+                "{label}: Parasolid transmit node sequence does not frame to its terminator"
+            )));
+            return Ok(DecodedXtBody {
+                body_ids: Vec::new(),
+            });
+        }
     }
     let kind = match description_kind(header.description) {
         DescriptionKind::Partition => XtKind::Partition,
@@ -413,25 +398,15 @@ pub(crate) fn decode_xt_stream(
         }
     };
 
-    let completion = cadmpeg_parasolid::xt::emitted::project::site::complete_boundaries(
+    let (carrier_losses, completion_messages) = decoded.complete_embedded_boundaries(
         ctx,
-        None,
-        &mut decoded,
-        &CompletionPolicy(ParasolidProjectionPolicy::new(profiles)),
+        profiles,
         &stream_name,
-        &mut Admission(ctx),
+        "admit vwx B-rep entity",
+        &cadmpeg_ir::identity_namespace!("vwx", "brep", "torus-sheet"),
+        |loss| VwxLossCode::SolidBodyPartial.note(format!("{label}: {loss}")),
     )?;
-    let orders = cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
-        ctx,
-        &mut decoded.ir,
-        &decoded.completed_rail_orders,
-    )?;
-    decoded.stats.unconfirmed_pcurves = orders.unconfirmed_pcurves;
-    cadmpeg_parasolid::xt::project::retain_live_annotations(
-        &decoded.ir,
-        &decoded.unknowns,
-        &mut decoded.annotations,
-    );
+    losses.extend(carrier_losses);
 
     let mut local_given_up = std::mem::take(&mut decoded.given_up);
     losses.extend(decoded.give_up_parts(
@@ -446,6 +421,7 @@ pub(crate) fn decode_xt_stream(
     for fact in facts
         .primary
         .iter()
+        .filter(|fact| !fact.is_reported_by_host(reported_user_fields, reported_stop))
         .chain(&facts.native)
         .chain(&facts.transfer)
     {
@@ -455,14 +431,10 @@ pub(crate) fn decode_xt_stream(
         losses.push(VwxLossCode::SolidBodyPartial.note(format!("{label}: {issue}")));
     }
     for loss in completion_losses(&decoded.ir, &decoded.stats) {
-        let text = match loss {
-            XtCompletionLoss::PhasesBounded(t)
-            | XtCompletionLoss::LanesUnresolved(t)
-            | XtCompletionLoss::IntersectionsRejected(t) => t,
-        };
+        let text = XtCompletionLoss::into_message(loss);
         losses.push(VwxLossCode::SolidBodyPartial.note(format!("{label}: {text}")));
     }
-    for text in completion_messages(completion) {
+    for text in completion_messages {
         losses.push(VwxLossCode::SolidBodyPartial.note(format!("{label}: {text}")));
     }
     for fact in &host.unresolved_attributes {
@@ -470,9 +442,7 @@ pub(crate) fn decode_xt_stream(
     }
 
     if decoded.ir.geometry.bodies.is_empty()
-        && decoded.ir.geometry.surfaces.is_empty()
-        && decoded.ir.geometry.points.is_empty()
-        && decoded.ir.geometry.faces.is_empty()
+        && !decoded.ir.has_transferred_geometry()
         && !holds_no_node(neutral)
     {
         losses.push(VwxLossCode::SolidBodyUnreadable.note(format!(
@@ -522,38 +492,6 @@ pub(crate) fn decode_xt_stream(
     unknowns.extend(decoded.unknowns);
 
     Ok(DecodedXtBody { body_ids })
-}
-
-fn completion_messages(completion: BoundaryCompletion) -> Vec<String> {
-    let mut messages = Vec::new();
-    if completion.refined > 0 {
-        messages.push(format!(
-            "{} surface-intersection chart(s) carry a cubic cache refined onto the intersection of their supports",
-            completion.refined
-        ));
-    }
-    messages.extend(completion.blends.issues.iter().map(ToString::to_string));
-    if completion.blends.dropped.support > 0 {
-        messages.push(format!(
-            "{} intersection support pcurve(s) on a newly cached blend do not move to the cache parameters and are removed",
-            completion.blends.dropped.support
-        ));
-    }
-    if completion.blends.dropped.coedges > 0 {
-        messages.push(format!(
-            "{} coedge(s) of a face on a newly cached blend give up a pcurve that does not move to the cache parameters by inversion of the edge curve",
-            completion.blends.dropped.coedges
-        ));
-    }
-    if completion.fitted > 0 {
-        messages.push(format!(
-            "{} surface-parameter curve(s) carry a fitted cubic cache within {} mm",
-            completion.fitted,
-            cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM
-        ));
-    }
-    messages.extend(completion.derived.refusals);
-    messages
 }
 
 fn scale_topology(
@@ -653,7 +591,7 @@ fn scale_topology(
                     return Ok(Err("non-finite scaled curve parameter range".to_owned()));
                 };
                 let Some(next) =
-                    cadmpeg_ir::topology::IncreasingParameterInterval::from_finite_endpoints(
+                    cadmpeg_ir::scalar::IncreasingParameterInterval::from_finite_endpoints(
                         [new_lo, new_hi].into(),
                     )
                 else {
@@ -731,7 +669,7 @@ fn scale_topology(
                 ) else {
                     return Ok(Err("non-finite scaled edge interval".to_owned()));
                 };
-                let next = cadmpeg_ir::topology::ParameterInterval::from_finite_endpoints(
+                let next = cadmpeg_ir::scalar::ParameterInterval::from_finite_endpoints(
                     [new_lo, new_hi].into(),
                 )
                 .map_err(|_| ())
@@ -756,7 +694,7 @@ fn scale_topology(
                 ) else {
                     return Ok(Err("non-finite scaled coedge curve range".to_owned()));
                 };
-                let Ok(next) = cadmpeg_ir::topology::ParameterInterval::from_finite_endpoints(
+                let Ok(next) = cadmpeg_ir::scalar::ParameterInterval::from_finite_endpoints(
                     [new_lo, new_hi].into(),
                 ) else {
                     return Ok(Err("invalid scaled coedge curve range".to_owned()));

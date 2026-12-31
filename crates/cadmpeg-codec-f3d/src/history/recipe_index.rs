@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Index persistent recipe selectors once per immutable history snapshot.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, FamilySlots};
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
@@ -21,6 +23,28 @@ pub(super) fn reference_lane_faces(
     lane: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
 ) -> ReferenceLaneFaces {
     reference_lane_faces_by(lane, NameReferences::Union)
+}
+
+/// Whether the distinct `selector_offset` groups of `lane` share no face.
+pub(super) fn lane_names_disjoint(
+    lane: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
+) -> bool {
+    let mut first_selector: Option<u64> = None;
+    let mut multiple_selectors = false;
+    for reference in lane {
+        if crate::design::face_resolve::effective_faces(reference).is_empty() {
+            continue;
+        }
+        match first_selector {
+            None => first_selector = Some(reference.selector_offset),
+            Some(first) if first != reference.selector_offset => {
+                multiple_selectors = true;
+                break;
+            }
+            Some(_) => {}
+        }
+    }
+    multiple_selectors && reference_lane_faces(lane).disjoint_names
 }
 
 pub(super) fn reference_lane_faces_by(
@@ -97,11 +121,14 @@ fn discriminated_groups(
     let mut groups = FastSet::default();
     let mut start = 0;
     for end in 1..=tags.len() {
-        let continues = tags.get(end).is_some_and(|tag| {
-            tag.ordinal != 0
-                && tag.entity_kind == tags[end - 1].entity_kind
-                && tag.entity_ref == tags[end - 1].entity_ref
-        });
+        let continues = tags
+            .get(end)
+            .zip(end.checked_sub(1).and_then(|prev| tags.get(prev)))
+            .is_some_and(|(tag, prev)| {
+                tag.ordinal != 0
+                    && tag.entity_kind == prev.entity_kind
+                    && tag.entity_ref == prev.entity_ref
+            });
         if continues {
             continue;
         }

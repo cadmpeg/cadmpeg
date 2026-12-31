@@ -199,3 +199,45 @@ fn bundle_metadata_reads_an_open_check_name_and_refuses_a_blank_reason() {
         );
     }
 }
+
+#[test]
+fn repro_signature_reproduces_zero_with_tiny_rounding_drift() {
+    let finding = |value: &str| Finding {
+        entity: Some("synthetic:scope:edge#1".into()),
+        ..Finding::new(
+            Check::GeometricConsistency,
+            crate::rule_name!("test.gap"),
+            Severity::Error,
+            format!("gap is {value}"),
+        )
+    };
+    let signature = Signature::new(&finding("0.0"), crate::codec_id!("cadir"), Stage::Check);
+    assert!(signature.reproduces(&finding("1e-16")));
+    assert!(signature.reproduces(&finding("-1e-16")));
+    assert!(!signature.reproduces(&finding("1.0")));
+}
+
+#[test]
+fn repro_selection_does_not_pull_unrelated_body_whose_id_equals_a_name() {
+    let id1 = crate::ids::BodyId::mint("test:geom:body#1").unwrap();
+    let id2 = crate::ids::BodyId::mint("test:geom:body#2").unwrap();
+    let mut body1 = crate::topology::Body::new(id1.clone(), crate::topology::BodyKind::Solid);
+    body1.name = Some(id2.as_str().to_owned());
+    let body2 = crate::topology::Body::new(id2.clone(), crate::topology::BodyKind::Solid);
+    let mut ir = Document::empty();
+    ir.geometry.bodies = vec![body1, body2];
+    let finding = Finding {
+        entity: Some(id1.as_str().to_owned()),
+        ..Finding::new(
+            Check::GeometricConsistency,
+            crate::rule_name!("test.body-issue"),
+            Severity::Error,
+            "body issue".into(),
+        )
+    };
+    let selected = selection::select(&ir, &finding, &CutOptions::default())
+        .unwrap()
+        .unwrap();
+    assert_eq!(selected.geometry.bodies.len(), 1);
+    assert_eq!(selected.geometry.bodies[0].id, id1);
+}

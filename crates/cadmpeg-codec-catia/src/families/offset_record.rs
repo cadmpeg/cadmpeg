@@ -2,9 +2,11 @@
 //! The class-`30` and class-`31` records of the B family, which offset a
 //! surface (`docs/formats/catia.md` §6.5).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 use crate::wire::bytes::{
     allocation_reference, compact_int, f64_le, read_f64_array, AllocationReference,
@@ -58,10 +60,10 @@ impl OffsetRecord {
 impl OffsetScalars {
     fn read(has_result: bool, tail: &[u8]) -> Option<Self> {
         let distance = f64_le(tail, 0)?;
-        let mut at = 8;
+        let mut at = 8_usize;
         let result_class = if has_result {
             let kind = if tail.len() == 42 {
-                at += 2;
+                at = at.checked_add(2_usize)?;
                 u32::from(View::u16_le_at(tail, 8)?)
             } else {
                 compact_int(tail, &mut at)?
@@ -71,7 +73,7 @@ impl OffsetScalars {
             None
         };
         let limits = read_f64_array::<4>(tail, at)?.map(FiniteReal::get);
-        if at + 32 != tail.len() {
+        if at.checked_add(32_usize)? != tail.len() {
             return None;
         }
         // Class `30` stores the limits by axis, and class `31` by corner.

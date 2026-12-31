@@ -9,7 +9,7 @@ use cadmpeg_ir::design::ops::surface::{CurveDefinition, CurveFeature, TextCurve,
 #[test]
 fn a_native_option_frame_is_checked_in_a_nested_list() {
     let frame = cadmpeg_ir::design::construction::FrameValue {
-        origin: cadmpeg_ir::units::FinitePoint3::ZERO,
+        origin: cadmpeg_ir::scalar::FinitePoint3::ZERO,
         x_axis: UnitVector3::X_AXIS,
         y_axis: UnitVector3::X_AXIS,
         z_axis: UnitVector3::Z_AXIS,

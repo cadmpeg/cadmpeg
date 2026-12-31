@@ -2,7 +2,8 @@
 //! What a document states for one placed instance: an occurrence reached
 //! through the occurrences above it (CADIR v11 §8.1).
 
-use super::{NestedOverride, Occurrence, ProductDefinition};
+use super::{Occurrence, ProductDefinition};
+use crate::design::nested_override::NestedOverride;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::transform::Transform;
 
@@ -39,6 +40,17 @@ impl InstanceState {
             }
         }
         state.or((*occurrence).into())
+    }
+
+    /// The place of the last instance of `path`, which lists its occurrences
+    /// outermost first, in the definition that holds the occurrence at
+    /// `from`. `None` where the product of the placements is not finite.
+    #[must_use]
+    pub fn placement(path: &[&Occurrence], from: usize) -> Option<Transform> {
+        (from + 1..=path.len()).try_fold(Transform::identity(), |placed, depth| {
+            let step = Self::of(&path[..depth]).transform;
+            placed.compose(step.unwrap_or_default()).ok()
+        })
     }
 
     /// This state, with the fields of `other` that this one does not hold.

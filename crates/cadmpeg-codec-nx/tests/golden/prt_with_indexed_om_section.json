@@ -3,10 +3,15 @@
     "ir": {
       "design": {
         "arrangements": [],
+        "cable_routes": [],
+        "configuration_rules": [],
         "configurations": [],
+        "contact_sets": [],
         "containers": [],
         "evaluations": [],
         "features": [],
+        "motion_studies": [],
+        "motion_traces": [],
         "names": [],
         "parameters": [
           {
@@ -78,7 +83,8 @@
         "spatial_sketch_constraints": [],
         "spatial_sketch_entities": [],
         "spatial_sketches": [],
-        "spreadsheets": []
+        "spreadsheets": [],
+        "welds": []
       },
       "fragment": false,
       "geometry": {
@@ -240,6 +246,7 @@
           }
         ],
         "rigid_bodies": [],
+        "saved_views": [],
         "solver_settings": [],
         "tessellations": []
       },
@@ -543,7 +550,7 @@
         }
       ],
       "notes": [
-        "SPLMSSTR container: file tag 0, footer offset 579, 1 HEADER and 0 FOOTER directory entry/ies, fingerprint 00000000",
+        "SPLMSSTR container: part offset 76, footer offset 579, 1 HEADER and 0 FOOTER directory entry/ies, checksum 8c58c52a",
         "embedded streams: 1 partition, 0 deltas, 0 plain (cached body), 0 preview/non-Parasolid",
         "NX object model: 1 indexed section(s), 2 bounded entity record(s)"
       ],
@@ -702,7 +709,7 @@
       },
       "codec_digests": {},
       "content_digest": "<elided: digest over tolerantly compared geometry>",
-      "decode_digest": "ea3c9afeb767c2a4bcac15bceb02851a6f65f978b56876c15f8dbbe497ed88bc",
+      "decode_digest": "30ed92e3c7022462e8be5e24794e721ec248bab18006b869a9dc4d05cf8ef769",
       "file_digests": {},
       "retained_records": {
         "nx:container:parasolid#0": {
@@ -825,7 +832,7 @@
       }
     ],
     "notes": [
-      "SPLMSSTR container: file tag 0, footer offset 579, 1 HEADER and 0 FOOTER directory entry/ies, fingerprint 00000000",
+      "SPLMSSTR container: part offset 76, footer offset 579, 1 HEADER and 0 FOOTER directory entry/ies, checksum 8c58c52a",
       "embedded streams: 1 partition, 0 deltas, 0 plain (cached body), 0 preview/non-Parasolid",
       "NX object model: 1 indexed section(s), 2 bounded entity record(s)"
     ]

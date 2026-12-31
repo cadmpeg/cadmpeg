@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved section point coordinates from variables, dimensions, and equations.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::axis::SectionAxis;
 use cadmpeg_core::decode::DecodeContext;
@@ -8,7 +9,9 @@ use cadmpeg_ir::scalar::FiniteReal;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::feature_history::dimensions::feature_relation_table_complete;
+use super::super::feature_history::dimensions::{
+    feature_relation_table_complete, linear_dimension_measurement_value,
+};
 use super::equations_coordinate::{
     approximately_equal, section_equal_length_coordinate_values,
     section_equation_equal_length_constraints, section_equation_point_on_line_constraints,
@@ -121,10 +124,7 @@ fn append_point_on_line_equations(
         };
         if missing_coefficient > EPS_POINT_ON_LINE_COEFFICIENT
             && !equations.iter().any(|candidate| {
-                candidate.terms == equation.terms
-                    && (FiniteReal::new(candidate.rhs))
-                        .zip(Some(rhs))
-                        .is_some_and(|(first, second)| approximately_equal(first, second))
+                candidate.terms == equation.terms && approximately_equal(candidate.rhs, rhs.get())
             })
         {
             push_coordinate_equation(equations, equation);
@@ -146,10 +146,7 @@ fn append_equal_length_coordinate_values(
         };
         let equation = SectionCoordinateEquation::point_value(variable.0, variable.1, value);
         if equations.iter().any(|candidate| {
-            candidate.terms == equation.terms
-                && (FiniteReal::new(candidate.rhs))
-                    .zip(FiniteReal::new(equation.rhs))
-                    .is_some_and(|(first, second)| approximately_equal(first, second))
+            candidate.terms == equation.terms && approximately_equal(candidate.rhs, equation.rhs)
         }) {
             continue;
         }
@@ -177,15 +174,16 @@ fn append_unique_auxiliary_coordinate_constraints(
     while index < equations.len() {
         if equations[..index].iter().any(|candidate| {
             candidate.terms == equations[index].terms
-                && (FiniteReal::new(candidate.rhs))
-                    .zip(FiniteReal::new(equations[index].rhs))
-                    .is_some_and(|(first, second)| approximately_equal(first, second))
+                && approximately_equal(candidate.rhs, equations[index].rhs)
         }) {
             equations.remove(index);
             continue;
         }
         appended = true;
-        index += 1;
+        let Some(next) = index.checked_add(1_usize) else {
+            break;
+        };
+        index = next;
     }
     appended
 }
@@ -463,17 +461,13 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
         ) else {
             continue;
         };
-        let Some(magnitude) =
-            section_relation_length_dimension(definition, relation).and_then(|dimension| {
-                dimension
-                    .value
-                    .resolved()
-                    .filter(|value| value.is_finite() && *value >= 0.0)
-            })
+        let Some(magnitude) = section_relation_length_dimension(definition, relation)
+            .and_then(linear_dimension_measurement_value)
+            .filter(|value| *value >= 0.0)
         else {
             continue;
         };
-        if matches!(relation.sign, 0 | 1 | 0xf6) {
+        if matches!(relation.sign, -1..=1) {
             linear_dimension_candidates.push((first, second, coordinate, magnitude, relation.sign));
         }
     }
@@ -482,7 +476,7 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
         .filter_map(|&(first, second, coordinate, magnitude, sign)| {
             let delta = match sign {
                 1 => magnitude,
-                0xf6 => -magnitude,
+                -1 => -magnitude,
                 _ => return None,
             };
             Some((first, second, coordinate, delta))
@@ -510,28 +504,20 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
         section_equation_radial_constraints(definition, &points, &ambiguous_point_ids);
     let equal_length_constraints =
         section_equation_equal_length_constraints(definition, &ambiguous_point_ids);
-    let mut signed_dimensions = BTreeMap::<(u32, u32, SectionAxis), Option<f64>>::new();
+    let mut signed_dimensions = Vec::new();
     for (first, second, coordinate, delta) in signed_dimension_candidates {
-        let (key, canonical_delta) = if first <= second {
-            ((first, second, coordinate), delta)
+        let (first, second, canonical_delta) = if first <= second {
+            (first, second, delta)
         } else {
-            ((second, first, coordinate), -delta)
+            (second, first, -delta)
         };
-        signed_dimensions
-            .entry(key)
-            .and_modify(|stored| {
-                if stored.is_some_and(|stored| stored != canonical_delta) {
-                    *stored = None;
-                }
-            })
-            .or_insert(Some(canonical_delta));
+        let already_equal = signed_dimensions.iter().any(|&(f, s, c, d)| {
+            f == first && s == second && c == coordinate && approximately_equal(d, canonical_delta)
+        });
+        if !already_equal {
+            signed_dimensions.push((first, second, coordinate, canonical_delta));
+        }
     }
-    let signed_dimensions = signed_dimensions
-        .into_iter()
-        .filter_map(|((first, second, coordinate), delta)| {
-            Some((first, second, coordinate, delta?))
-        })
-        .collect::<Vec<_>>();
     let mut equations = Vec::new();
     for (&point_id, coordinates) in &points {
         for (coordinate, value) in SectionAxis::ALL
@@ -688,7 +674,7 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
         &equations,
         &stored_coordinates,
         &unsigned_dimension_candidates,
-        losses,
+        &mut Vec::new(),
     )?;
     for ((point, coordinate), value) in unsigned_coordinates {
         push_coordinate_equation(
@@ -896,17 +882,22 @@ pub(in crate::decode) fn section_linear_distance_coordinate(
     })()
 }
 
+pub(in crate::decode) fn resolved_section_points_from_coordinates(
+    coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
+) -> BTreeMap<u32, [f64; 2]> {
+    coordinates
+        .iter()
+        .filter_map(|(&point, &[u, v])| Some((point, [u?, v?])))
+        .collect()
+}
+
 pub(in crate::decode) fn resolved_section_points(
     ctx: &DecodeContext<'_>,
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Result<BTreeMap<u32, [f64; 2]>, CodecError> {
-    let mut resolved = BTreeMap::new();
-    for (point, [u, v]) in resolved_section_coordinates(ctx, definition)? {
-        if let (Some(u), Some(v)) = (u, v) {
-            resolved.insert(point, [u, v]);
-        }
-    }
-    Ok(resolved)
+    Ok(resolved_section_points_from_coordinates(
+        &resolved_section_coordinates(ctx, definition)?,
+    ))
 }
 
 #[cfg(test)]
@@ -991,9 +982,9 @@ mod tests {
             )),
             segments: Some(FeatureSegmentTable {
                 declared_count: 3,
-                has_elided_prototype: false,
                 entity_ref: None,
                 rows: (vec![FeatureSegment {
+                    construction: false,
                     kind: FeatureSegmentKind::Line([1, 2]),
                     directions: [None; 3],
                     center_id: None,
@@ -1009,6 +1000,7 @@ mod tests {
                 .map(crate::feature::segment_rows::SegmentRow::Ordinary)
                 .chain(
                     (vec![FeaturePointSegment {
+                        construction: false,
                         point_id: 2,
                         external_id: 8,
                         offset: 1,
@@ -1123,6 +1115,7 @@ mod tests {
             .rows
             .insert(crate::feature::segment_rows::SegmentRow::Point(
                 FeaturePointSegment {
+                    construction: false,
                     point_id: 1,
                     external_id: 7,
                     offset: 2,
@@ -1250,6 +1243,7 @@ mod tests {
             table.rows.edit_ordinary(|rows| *rows = vec![line]);
             table.rows.edit_circles(|rows| {
                 *rows = vec![FeatureCircleSegment {
+                    construction: false,
                     center_id: 3,
                     radius_ref: 0,
                     external_id: 9,
@@ -1594,7 +1588,7 @@ mod tests {
                         [Some(15), Some(0), Some(0), Some(0)],
                     ]),
                     sign: 1,
-                    dimension_id: 0,
+                    dimension_id: Some(0),
                     relation_type: 14,
                     body: Vec::new(),
                     offset: 0,
@@ -1621,5 +1615,277 @@ mod tests {
             .get(&(crate::feature::definitions::VariableType::Radius, 42)),
             Some(&2.0)
         );
+    }
+
+    #[test]
+    fn a_linear_distance_with_a_diameter_dimension_is_twice_the_stored_radius() {
+        let definition = FeatureDefinition {
+            variables: Some(crate::feature::definitions::test_support::with_points(
+                FeatureVariableTable {
+                    rows_end: 0,
+                    declared_count: 0,
+                    entity_ref: None,
+                    rows: Vec::new(),
+                    offset: 0,
+                },
+                vec![
+                    FeatureSectionPoint {
+                        point_id: 1,
+                        u: Some(0.0),
+                        v: Some(0.0),
+                    },
+                    FeatureSectionPoint {
+                        point_id: 2,
+                        u: Some(0.0),
+                        v: None,
+                    },
+                ],
+            )),
+            segments: Some(FeatureSegmentTable {
+                declared_count: 1,
+                entity_ref: None,
+                rows: vec![crate::feature::segment_rows::SegmentRow::Ordinary(
+                    FeatureSegment {
+                        construction: false,
+                        kind: FeatureSegmentKind::Line([1, 2]),
+                        directions: [None; 3],
+                        center_id: None,
+                        arc_orientation: None,
+                        vertical_horizontal: Some(0),
+                        radius_ref: None,
+                        radius2_ref: None,
+                        external_id: 0,
+                        body: Vec::new(),
+                        offset: 0,
+                    },
+                )]
+                .into_iter()
+                .collect(),
+                offset: 0,
+            }),
+            dimensions: Some(FeatureDimensionTable {
+                declared_count: 1,
+                entity_ref: None,
+                rows: vec![FeatureDimension {
+                    dimension_type: 4,
+                    value: crate::feature::definitions::DimensionValue::Resolved(5.0),
+                    value_body: Vec::new(),
+                    direction_byte: 0,
+                    auxiliary_value: None,
+                    auxiliary_body: Vec::new(),
+                    external_id: 0,
+                    references: None,
+                    offset: 0,
+                }],
+                offset: 0,
+            }),
+            relations: Some(FeatureRelationTable {
+                rows_end: None,
+                declared_count: 3,
+                entity_ref: None,
+                rows: vec![FeatureRelation {
+                    relation_id: 1,
+                    used: 1,
+                    operands: Vec::new(),
+                    operand_vectors: Some([
+                        [Some(1), Some(2), None, Some(1)],
+                        [Some(0), Some(0), Some(0), Some(0)],
+                        [Some(15), Some(16), Some(15), Some(1)],
+                    ]),
+                    sign: 1,
+                    dimension_id: Some(0),
+                    relation_type: 0,
+                    body: Vec::new(),
+                    offset: 0,
+                }],
+                skamps: None,
+                triples: None,
+                offset: 0,
+            }),
+            ..blank_definition(8, None)
+        };
+        let mut losses = Vec::new();
+        let resolved = crate::decode::with_service_context(|ctx| {
+            super::resolved_section_coordinates_with_losses(ctx, &definition, &mut losses)
+        })
+        .expect("solve");
+        assert_eq!(resolved.get(&2).and_then(|p| p[1]), Some(10.0));
+    }
+
+    #[test]
+    fn disagreeing_signed_linear_dimensions_leave_component_contradictory() {
+        let make = |second_value: f64| FeatureDefinition {
+            variables: Some(crate::feature::definitions::test_support::with_points(
+                FeatureVariableTable {
+                    rows_end: 0,
+                    declared_count: 0,
+                    entity_ref: None,
+                    rows: Vec::new(),
+                    offset: 0,
+                },
+                vec![
+                    FeatureSectionPoint {
+                        point_id: 1,
+                        u: Some(0.0),
+                        v: Some(0.0),
+                    },
+                    FeatureSectionPoint {
+                        point_id: 2,
+                        u: Some(0.0),
+                        v: None,
+                    },
+                    FeatureSectionPoint {
+                        point_id: 3,
+                        u: Some(0.0),
+                        v: Some(0.0),
+                    },
+                ],
+            )),
+            segments: Some(FeatureSegmentTable {
+                declared_count: 2,
+                entity_ref: None,
+                rows: vec![
+                    crate::feature::segment_rows::SegmentRow::Ordinary(FeatureSegment {
+                        construction: false,
+                        kind: FeatureSegmentKind::Line([1, 2]),
+                        directions: [None; 3],
+                        center_id: None,
+                        arc_orientation: None,
+                        vertical_horizontal: Some(0),
+                        radius_ref: None,
+                        radius2_ref: None,
+                        external_id: 0,
+                        body: Vec::new(),
+                        offset: 0,
+                    }),
+                    crate::feature::segment_rows::SegmentRow::Ordinary(FeatureSegment {
+                        construction: false,
+                        kind: FeatureSegmentKind::Line([3, 2]),
+                        directions: [None; 3],
+                        center_id: None,
+                        arc_orientation: None,
+                        vertical_horizontal: Some(0),
+                        radius_ref: None,
+                        radius2_ref: None,
+                        external_id: 1,
+                        body: Vec::new(),
+                        offset: 0,
+                    }),
+                ]
+                .into_iter()
+                .collect(),
+                offset: 0,
+            }),
+            dimensions: Some(FeatureDimensionTable {
+                declared_count: 3,
+                entity_ref: None,
+                rows: vec![
+                    FeatureDimension {
+                        dimension_type: 1,
+                        value: crate::feature::definitions::DimensionValue::Resolved(5.0),
+                        value_body: Vec::new(),
+                        direction_byte: 0,
+                        auxiliary_value: None,
+                        auxiliary_body: Vec::new(),
+                        external_id: 0,
+                        references: None,
+                        offset: 0,
+                    },
+                    FeatureDimension {
+                        dimension_type: 1,
+                        value: crate::feature::definitions::DimensionValue::Resolved(second_value),
+                        value_body: Vec::new(),
+                        direction_byte: 0,
+                        auxiliary_value: None,
+                        auxiliary_body: Vec::new(),
+                        external_id: 1,
+                        references: None,
+                        offset: 0,
+                    },
+                    FeatureDimension {
+                        dimension_type: 1,
+                        value: crate::feature::definitions::DimensionValue::Resolved(5.0),
+                        value_body: Vec::new(),
+                        direction_byte: 0,
+                        auxiliary_value: None,
+                        auxiliary_body: Vec::new(),
+                        external_id: 2,
+                        references: None,
+                        offset: 0,
+                    },
+                ],
+                offset: 0,
+            }),
+            relations: Some(FeatureRelationTable {
+                rows_end: None,
+                declared_count: 5,
+                entity_ref: None,
+                rows: vec![
+                    FeatureRelation {
+                        relation_id: 1,
+                        used: 1,
+                        operands: Vec::new(),
+                        operand_vectors: Some([
+                            [Some(1), Some(2), None, Some(1)],
+                            [Some(0), Some(0), Some(0), Some(0)],
+                            [Some(15), Some(16), Some(15), Some(1)],
+                        ]),
+                        sign: 1,
+                        dimension_id: Some(0),
+                        relation_type: 0,
+                        body: Vec::new(),
+                        offset: 0,
+                    },
+                    FeatureRelation {
+                        relation_id: 2,
+                        used: 1,
+                        operands: Vec::new(),
+                        operand_vectors: Some([
+                            [Some(1), Some(2), None, Some(1)],
+                            [Some(0), Some(0), Some(0), Some(0)],
+                            [Some(15), Some(16), Some(15), Some(1)],
+                        ]),
+                        sign: 1,
+                        dimension_id: Some(1),
+                        relation_type: 0,
+                        body: Vec::new(),
+                        offset: 0,
+                    },
+                    FeatureRelation {
+                        relation_id: 3,
+                        used: 1,
+                        operands: Vec::new(),
+                        operand_vectors: Some([
+                            [Some(3), Some(2), None, Some(1)],
+                            [Some(0), Some(0), Some(0), Some(0)],
+                            [Some(15), Some(16), Some(15), Some(1)],
+                        ]),
+                        sign: 1,
+                        dimension_id: Some(2),
+                        relation_type: 0,
+                        body: Vec::new(),
+                        offset: 0,
+                    },
+                ],
+                skamps: None,
+                triples: None,
+                offset: 0,
+            }),
+            ..blank_definition(8, None)
+        };
+        let mut losses = Vec::new();
+        let contradicting = crate::decode::with_service_context(|ctx| {
+            super::resolved_section_coordinates_with_losses(ctx, &make(7.0), &mut losses)
+        })
+        .expect("solve");
+        assert_eq!(contradicting.get(&2).and_then(|p| p[1]), None);
+        let rounding = crate::decode::with_service_context(|ctx| {
+            super::resolved_section_coordinates_with_losses(ctx, &make(5.0 + 1.0e-15), &mut losses)
+        })
+        .expect("solve");
+        assert!(rounding
+            .get(&2)
+            .and_then(|p| p[1])
+            .is_some_and(|v| (v.abs() - 5.0).abs() < 1.0e-12));
     }
 }

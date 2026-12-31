@@ -12,18 +12,16 @@ use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetal;
 use cadmpeg_ir::design::ops::{body as body_ops, swept as new};
-use cadmpeg_ir::design::options::{
-    BodyForm, BooleanOp, ProjectionDirection, SolidOutput, SymmetricMeasure,
-};
+use cadmpeg_ir::design::options::{BodyForm, ProjectionDirection, SolidOutput, SymmetricMeasure};
 use cadmpeg_ir::design::selection::{PickTarget, Picked};
+use cadmpeg_ir::scalar::NonzeroVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::NonzeroVector3;
-use cadmpeg_ir::units::UnitVector3;
 
 use crate::feature::maps::ProfileRead;
 use crate::feature::operation::operands::{ChamferSize, HoleEnd};
 use crate::feature::operation::{
-    CombineOp, DraftHold, Extent, ExtrudeOrigin, Operation, PlaneTarget, SplitFaceTool, SplitTool,
+    DraftHold, Extent, ExtrudeOrigin, Operation, PlaneTarget, SplitFaceTool, SplitTool,
     Termination, TrimSide,
 };
 
@@ -119,6 +117,13 @@ fn missing(operation: &Operation) -> Option<&'static str> {
             ..
         } => Some("the support side of the chamfer is unresolved"),
         Operation::Hole(hole) if matches!(hole.end, HoleEnd::ThroughNext) => Some(NEXT_EXIT),
+        Operation::Hole(hole)
+            if hole.thread.as_ref().is_some_and(|thread| {
+                thread.standard.is_none() && thread.designation.is_some()
+            }) =>
+        {
+            Some("the thread designation has no standard")
+        }
         Operation::Thread {
             standard: None,
             designation: Some(_),
@@ -160,11 +165,7 @@ fn project(
             keep_tools,
         } => FeatureOperation::Combine(Box::new(body_ops::Combine {
             target: Some(selections::set(selections::state_body(Some(target))?)?),
-            op: Some(match op {
-                CombineOp::Join => BooleanOp::Join,
-                CombineOp::Cut => BooleanOp::Cut,
-                CombineOp::Intersect => BooleanOp::Intersect,
-            }),
+            op: Some(op.clone()),
             tools_after: Some(if *keep_tools {
                 cadmpeg_ir::design::ops::shared::ToolDisposition::Kept
             } else {
@@ -379,6 +380,8 @@ fn project(
                 selections::path_read(path)?,
                 new::SweepControls {
                     orientation: Some(new::SweepOrientation::FollowPath),
+                    twist: Some(new::Twist::Angle(Dimension::Literal(Angle::ZERO))),
+                    scaling: Some(new::ScalingLaw::Taper(Dimension::Literal(Angle::ZERO))),
                     ..new::SweepControls::new()
                 },
                 new::SpineLimits::new(),
@@ -390,16 +393,32 @@ fn project(
             op,
             solid,
         } => {
-            let mut profiles = Vec::new();
-            for section in sections {
-                profiles.push(new::Section::new(new::SectionForm::Profile(
-                    selections::state_profile(Some(section), sketches)?,
-                )));
+            let mut profiles = Vec::with_capacity(sections.len());
+            let mut readable = false;
+            let mut reasons = Vec::new();
+            for (index, section) in sections.iter().enumerate() {
+                let selection = match selections::state_profile(Some(section), sketches) {
+                    Ok(selection) => {
+                        readable = true;
+                        selection
+                    }
+                    Err(reason) => {
+                        reasons.push(format!("section {index}: {reason}"));
+                        selections::absent()
+                    }
+                };
+                profiles.push(new::Section::of(selection));
             }
-            FeatureOperation::Loft(Box::new(new::Loft {
-                sections: profiles,
-                ..new::Loft::new(new::LoftShape::new(), swept::output(*op, Some(*solid)))
-            }))
+            if !readable {
+                return Err("no loft section reads");
+            }
+            return Ok((
+                FeatureOperation::Loft(Box::new(new::Loft {
+                    sections: profiles,
+                    ..new::Loft::new(new::LoftShape::new(), swept::output(*op, Some(*solid)))
+                })),
+                reasons,
+            ));
         }
         Operation::Fillet { sets } => dressup::fillet(sets)?,
         Operation::Chamfer { edges, size, flip } => dressup::chamfer(edges, size, *flip)?,
@@ -438,6 +457,7 @@ fn project(
             pitch,
             standard,
             designation,
+            ..
         } => dressup::thread(
             face,
             *diameter,
@@ -650,7 +670,7 @@ fn kept(side: TrimSide) -> Option<body_ops::Kept<Dimension<bool>>> {
 
 fn move_body(
     bodies: &crate::feature::maps::BodyOperand,
-    translation: &cadmpeg_ir::units::FiniteVector3,
+    translation: &cadmpeg_ir::scalar::FiniteVector3,
     rotation: Option<&crate::feature::operation::Turn>,
     copies: u32,
 ) -> Projected<FeatureOperation> {
@@ -677,7 +697,7 @@ fn move_body(
         })
         .transpose()?;
     let steps = match rotate {
-        Some(rotate) if *translation != cadmpeg_ir::units::FiniteVector3::ZERO => {
+        Some(rotate) if *translation != cadmpeg_ir::scalar::FiniteVector3::ZERO => {
             vec![rotate, components]
         }
         Some(rotate) => vec![components, rotate],

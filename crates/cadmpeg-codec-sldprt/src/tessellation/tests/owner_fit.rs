@@ -2,19 +2,17 @@
 //! The owner fit's shortcuts state what the general measure states.
 
 use super::test_nurbs_surface;
-use crate::tessellation::{
-    identity_point, polygon_boundary_within, surface_measure, surface_residual,
-};
+use crate::tessellation::{identity_point, polygon_boundary_within};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::analytic::{
     ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
 };
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::math::planar::point_segment_distance;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::point_segment_distance;
+use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint2;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_test_support::ids::mint;
 
 fn xorshift(state: &mut u64) -> u64 {
@@ -201,12 +199,24 @@ fn surface_residual_is_the_measured_residual() {
                 for z in steps {
                     let point = Point3::new(x, y, z);
                     for tolerance in [1.0e-3, 0.5, 4.0] {
-                        let measured = surface_measure(&ctx, surface, point, Some(tolerance))
-                            .expect("measure within the test budget")
-                            .map(|measure| measure.residual.to_bits());
-                        let residual = surface_residual(&ctx, surface, point, tolerance)
-                            .expect("residual within the test budget")
-                            .map(f64::to_bits);
+                        let measured = super::super::surface_measure_with(
+                            &ctx,
+                            surface,
+                            point,
+                            Some(tolerance),
+                            super::super::SurfaceMeasureMode::WithNormal,
+                        )
+                        .expect("measure within the test budget")
+                        .map(|measure| measure.residual.to_bits());
+                        let residual = super::super::surface_measure_with(
+                            &ctx,
+                            surface,
+                            point,
+                            Some(tolerance),
+                            super::super::SurfaceMeasureMode::ResidualOnly,
+                        )
+                        .expect("residual within the test budget")
+                        .map(|measure| measure.residual.to_bits());
                         assert_eq!(residual, measured, "{surface:?} {point:?} {tolerance}");
                     }
                 }

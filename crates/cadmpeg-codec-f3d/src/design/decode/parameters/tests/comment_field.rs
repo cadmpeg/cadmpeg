@@ -51,27 +51,26 @@ fn comment_discriminated(owner: Option<u32>, comment: &str, trailer: [u8; 5]) ->
     frame.extend_from_slice(&6u32.to_le_bytes());
     lp_utf16(&mut frame, comment);
     frame.extend_from_slice(&3u32.to_le_bytes());
-    if let Some(owner) = owner {
-        frame.push(1);
-        frame.extend_from_slice(&owner.to_le_bytes());
-        frame.extend_from_slice(&[0; 6]);
-    } else {
-        frame.push(0);
-    }
-    lp_utf16(&mut frame, "40 mm");
-    frame.extend_from_slice(&trailer);
-    lp_utf16(
+    push_parameter_body(
         &mut frame,
-        if owner.is_some() {
-            "Linear Dimension-2"
-        } else {
-            "Benutzerparameter"
+        &CompactParameter {
+            class_tag: b"328",
+            record_index: 42,
+            owner,
+            source_ordinal: 3,
+            expression: "40 mm",
+            expression_trailer: trailer,
+            source_kind: if owner.is_some() {
+                "Linear Dimension-2"
+            } else {
+                "Benutzerparameter"
+            },
+            unit: Some("mm"),
+            name: "d1",
+            evaluated_value: 4.0,
+            collection: 19,
         },
     );
-    lp_utf16(&mut frame, "mm");
-    lp_utf16(&mut frame, "d1");
-    frame.extend_from_slice(&4.0f64.to_le_bytes());
-    frame.extend_from_slice(&[0, 1, 19, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     frame
 }
 

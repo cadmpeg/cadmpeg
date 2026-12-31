@@ -39,6 +39,10 @@ pub(crate) fn is_primitive(kind: &str) -> bool {
     )
 }
 
+pub(crate) fn is_sketch(kind: &str) -> bool {
+    kind == "Sketcher::SketchObject"
+}
+
 pub(crate) fn is_datum_object(kind: &str) -> bool {
     is_datum(kind)
 }

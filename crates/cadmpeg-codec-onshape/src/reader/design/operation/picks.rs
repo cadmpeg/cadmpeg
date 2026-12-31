@@ -15,8 +15,8 @@ use cadmpeg_ir::design::selection::{
     Anchor, Continuity, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
     Picks, PrincipalEntity, Propagation, RuleTerm, Selection, SelectionRule, Witness,
 };
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::Context;
 use crate::reader::derived::BooleanBody;
@@ -118,33 +118,63 @@ pub(super) fn references<'a>(source: &Source<'a>, key: &'static str) -> Reading<
     Ok(references)
 }
 
-pub(super) fn edge_picks(
-    source: &Source<'_>,
-    key: &str,
-    ids: &[&str],
-    state: Option<&InputState>,
-) -> Mapping<Vec<Picked>> {
-    witnessed_picks(source, key, ids, |id| {
-        state
-            .and_then(|state| state.samples.iter().find(|sample| sample.edge == id))
-            .map(witness)
-    })
+#[derive(Clone, Copy)]
+pub(super) enum WitnessKind {
+    Edge,
+    Face,
 }
 
 fn produced(source: &Source<'_>, key: &str, id: &str) -> Mapping<Picked> {
     native(id, source.producer(key, id).map(NativeOwner::Feature))
 }
 
-fn witnessed_picks(
+pub(super) fn witnessed_picks(
     source: &Source<'_>,
     key: &str,
     ids: &[&str],
-    witness_of: impl Fn(&str) -> Option<Witness>,
+    state: Option<&InputState>,
+    kind: WitnessKind,
 ) -> Mapping<Vec<Picked>> {
+    let edges = matches!(kind, WitnessKind::Edge)
+        .then_some(())
+        .and(state)
+        .filter(|s| ids.len() > 1 && s.samples.len() > 1)
+        .map(|s| {
+            s.samples
+                .iter()
+                .map(|e| (e.edge.as_str(), e))
+                .collect::<std::collections::HashMap<_, _>>()
+        });
+    let faces = matches!(kind, WitnessKind::Face)
+        .then_some(())
+        .and(state)
+        .filter(|s| ids.len() > 1 && s.faces.len() > 1)
+        .map(|s| {
+            s.faces
+                .iter()
+                .map(|f| (f.face.as_str(), f))
+                .collect::<std::collections::HashMap<_, _>>()
+        });
     ids.iter()
         .map(|id| {
             let mut picked = produced(source, key, id)?;
-            picked.witness = witness_of(id);
+            picked.witness = match (kind, state) {
+                (WitnessKind::Edge, Some(s)) => edges
+                    .as_ref()
+                    .map_or_else(
+                        || s.samples.iter().find(|e| e.edge == *id),
+                        |m| m.get(id).copied(),
+                    )
+                    .map(witness),
+                (WitnessKind::Face, Some(s)) => faces
+                    .as_ref()
+                    .map_or_else(
+                        || s.faces.iter().find(|f| f.face == *id),
+                        |m| m.get(id).copied(),
+                    )
+                    .and_then(face_witness),
+                (_, None) => None,
+            };
             Ok(picked)
         })
         .collect()
@@ -168,21 +198,28 @@ fn datum(source: &Source<'_>, key: &str) -> Reading<Option<cadmpeg_ir::design::i
     ))
 }
 
-fn plane_target(source: &Source<'_>, key: &str) -> Reading<Option<PickTarget>> {
-    let entity = match features::datum_plane(source.record, key)?.as_deref() {
-        Some("Top") => PrincipalEntity::XyPlane,
-        Some("Front") => PrincipalEntity::XzPlane,
-        Some("Right") => PrincipalEntity::YzPlane,
-        _ => {
-            return Ok(datum(source, key)?.map(|feature| PickTarget::Datum {
-                feature,
-                part: None,
-            }))
+fn plane_target(
+    source: &Source<'_>,
+    key: &str,
+    allow_principal: bool,
+) -> Reading<Option<PickTarget>> {
+    if allow_principal {
+        let entity = match features::datum_plane(source.record, key)?.as_deref() {
+            Some("Top") => Some(PrincipalEntity::XyPlane),
+            Some("Front") => Some(PrincipalEntity::XzPlane),
+            Some("Right") => Some(PrincipalEntity::YzPlane),
+            _ => None,
+        };
+        if let Some(entity) = entity {
+            return Ok(Some(PickTarget::Principal {
+                entity,
+                container: None,
+            }));
         }
-    };
-    Ok(Some(PickTarget::Principal {
-        entity,
-        container: None,
+    }
+    Ok(datum(source, key)?.map(|feature| PickTarget::Datum {
+        feature,
+        part: None,
     }))
 }
 
@@ -191,26 +228,12 @@ fn coincident_plane(target: PickTarget) -> Reading<Construction<kinds::Plane>> {
     Ok(Construction::new(vec![input], None))
 }
 
-pub(super) fn datum_construction(
-    source: &Source<'_>,
-    key: &'static str,
-) -> Reading<Option<Construction<kinds::Plane>>> {
-    let Some(feature) = datum(source, key)? else {
-        return Ok(None);
-    };
-    source.usage.account(&[key]);
-    coincident_plane(PickTarget::Datum {
-        feature,
-        part: None,
-    })
-    .map(Some)
-}
-
 pub(super) fn plane_construction(
     source: &Source<'_>,
     key: &'static str,
+    allow_principal: bool,
 ) -> Reading<Option<Construction<kinds::Plane>>> {
-    let Some(target) = plane_target(source, key)? else {
+    let Some(target) = plane_target(source, key, allow_principal)? else {
         return Ok(None);
     };
     source.usage.account(&[key]);
@@ -237,7 +260,7 @@ pub(super) fn selected_in<O: MemberOrder>(
     key: &'static str,
     state: Option<&InputState>,
 ) -> Reading<Selection<O>> {
-    if let Some(target) = plane_target(source, key)? {
+    if let Some(target) = plane_target(source, key, true)? {
         source.usage.account(&[key]);
         return Ok(selection(vec![Picked::new(target)])?);
     }
@@ -248,20 +271,13 @@ pub(super) fn selected_in<O: MemberOrder>(
             format!("{key} has no selected ids"),
         ));
     }
-    Ok(selection(face_picks(source, key, &ids, state)?)?)
-}
-
-pub(super) fn face_picks(
-    source: &Source<'_>,
-    key: &str,
-    ids: &[&str],
-    state: Option<&InputState>,
-) -> Mapping<Vec<Picked>> {
-    witnessed_picks(source, key, ids, |id| {
-        state
-            .and_then(|state| state.faces.iter().find(|sample| sample.face == id))
-            .and_then(face_witness)
-    })
+    Ok(selection(witnessed_picks(
+        source,
+        key,
+        &ids,
+        state,
+        WitnessKind::Face,
+    )?)?)
 }
 
 fn face_witness(sample: &FaceSample) -> Option<Witness> {
@@ -272,24 +288,28 @@ fn face_witness(sample: &FaceSample) -> Option<Witness> {
     })
 }
 
-pub(in crate::reader::design) fn model_edge(
-    sample: &EdgeSample,
-    maker: Option<&FeatureId>,
-) -> Mapping<OrderedSelection> {
-    let mut picked = native(&sample.edge, maker.cloned().map(NativeOwner::Feature))?;
-    picked.witness = Some(witness(sample));
-    selection(vec![picked])
+#[derive(Clone, Copy)]
+pub(in crate::reader::design) enum ModelRef<'a> {
+    Edge(&'a EdgeSample),
+    Vertex(&'a ModelVertex),
 }
 
-pub(in crate::reader::design) fn model_vertex(
-    vertex: &ModelVertex,
+pub(in crate::reader::design) fn model_pick(
+    target: ModelRef<'_>,
     maker: Option<&FeatureId>,
 ) -> Mapping<OrderedSelection> {
-    let mut picked = native(&vertex.id, maker.cloned().map(NativeOwner::Feature))?;
-    picked.witness = Some(Witness {
-        point: FinitePoint3::new(vertex.at.into()),
-        ..Witness::default()
-    });
+    let (id, witness) = match target {
+        ModelRef::Edge(sample) => (sample.edge.as_str(), witness(sample)),
+        ModelRef::Vertex(vertex) => (
+            vertex.id.as_str(),
+            Witness {
+                point: FinitePoint3::new(vertex.at.into()),
+                ..Witness::default()
+            },
+        ),
+    };
+    let mut picked = native(id, maker.cloned().map(NativeOwner::Feature))?;
+    picked.witness = Some(witness);
     selection(vec![picked])
 }
 
@@ -373,27 +393,19 @@ pub(super) fn selected<O: MemberOrder>(
             format!("{key} has no selected ids"),
         ));
     }
-    Ok(owned_ids(source, key, ids)?)
+    Ok(native_ids(&ids, Some((source, key)))?)
 }
 
-pub(super) fn owned_ids<O: MemberOrder>(
-    source: &Source<'_>,
-    key: &str,
-    ids: Vec<&str>,
+pub(in crate::reader::design) fn native_ids<O: MemberOrder>(
+    ids: &[&str],
+    owner: Option<(&Source<'_>, &str)>,
 ) -> Mapping<Selection<O>> {
     selection(
-        ids.into_iter()
-            .map(|id| produced(source, key, id))
-            .collect::<Mapping<_>>()?,
-    )
-}
-
-pub(in crate::reader::design) fn named_ids<O: MemberOrder>(
-    ids: Vec<&str>,
-) -> Mapping<Selection<O>> {
-    selection(
-        ids.into_iter()
-            .map(|id| native(id, None))
+        ids.iter()
+            .map(|id| match owner {
+                Some((source, key)) => produced(source, key, id),
+                None => native(id, None),
+            })
             .collect::<Mapping<_>>()?,
     )
 }

@@ -26,7 +26,7 @@ fn rejects_transform_that_step_operator_cannot_represent() {
         .expect("placed curve"),
     ));
 
-    assert!(!curve_is_supported(&curve));
+    assert!(!curve_is_supported(&curve, true));
 }
 
 #[test]
@@ -51,7 +51,7 @@ fn a_transformed_composite_curve_is_an_omitted_carrier() {
 
     let mut emitter = crate::writer::Emitter::new();
     assert!(curve(&mut emitter, transformed.solved().expect("solved carrier")).is_none());
-    assert!(!curve_is_supported(&transformed));
+    assert!(!curve_is_supported(&transformed, true));
 }
 
 #[test]
@@ -132,7 +132,7 @@ fn a_surface_placement_chain_past_the_bound_is_unwritable() {
     use super::{surface, surface_is_supported};
 
     let accepted = placed_plane(ACCEPTED_PLACEMENTS).expect("admitted nesting");
-    assert!(surface_is_supported(&accepted));
+    assert!(surface_is_supported(&accepted, true));
     assert!(matches!(
         accepted.unplaced(),
         cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(_)
@@ -170,7 +170,7 @@ fn a_direction_whose_length_overflows_keeps_its_orientation() {
     const EPS_UNIT_COMPONENT: f64 = 1.0e-15;
     let mut emitter = crate::writer::Emitter::new();
     let direction =
-        cadmpeg_ir::units::DirectionAboveEpsilon::new(Vector3::new(1.3e308, 1.3e308, 0.0))
+        cadmpeg_ir::scalar::DirectionAboveEpsilon::new(Vector3::new(1.3e308, 1.3e308, 0.0))
             .expect("finite nonzero direction");
     super::direction(&mut emitter, direction);
     let lines = emitter.into_lines();
@@ -314,4 +314,66 @@ fn tiny_uniform_2d_similarity_is_accepted_symmetrically() {
         super::similarity_transform_2d(&col1_larger),
         super::similarity_transform_2d(&col0_larger)
     );
+}
+
+#[test]
+fn ap203_edition_1_emits_no_orphan_basis_for_scaled_analytic_carriers() {
+    use super::{curve, surface};
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface};
+    use cadmpeg_ir::geometry::{CurveGeometry, PlacedCurve, PlacedSurface, SolvedSurfaceGeometry};
+
+    let scale = Transform::affine([
+        [2.0, 0.0, 0.0, 0.0],
+        [0.0, 2.0, 0.0, 0.0],
+        [0.0, 0.0, 2.0, 0.0],
+    ])
+    .expect("uniform scale");
+    let cylinder = SolvedSurfaceGeometry::Transformed(
+        PlacedSurface::try_new(
+            Box::new(SolvedSurfaceGeometry::Cylinder(
+                CylinderSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    1.0,
+                )
+                .unwrap(),
+            )),
+            scale,
+        )
+        .expect("placed cylinder"),
+    );
+    let circle = CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
+        PlacedCurve::try_new(
+            Box::new(SolvedCurveGeometry::Circle(
+                CircleCurve::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    1.0,
+                )
+                .unwrap(),
+            )),
+            scale,
+        )
+        .expect("placed circle"),
+    ));
+
+    let mut emitter = crate::writer::Emitter::for_schema(crate::StepSchema::Ap203Edition1);
+    assert!(surface(&mut emitter, &cylinder).is_none());
+    assert!(
+        emitter.into_lines().is_empty(),
+        "AP203e1 must not leave orphan CYLINDRICAL_SURFACE entities"
+    );
+
+    let mut emitter = crate::writer::Emitter::for_schema(crate::StepSchema::Ap203Edition1);
+    assert!(curve(&mut emitter, circle.solved().expect("solved curve")).is_none());
+    assert!(
+        emitter.into_lines().is_empty(),
+        "AP203e1 must not leave orphan CIRCLE entities"
+    );
+    assert!(!super::surface_is_supported(&cylinder, false));
+    assert!(!super::curve_is_supported(&circle, false));
+    assert!(super::surface_is_supported(&cylinder, true));
+    assert!(super::curve_is_supported(&circle, true));
 }

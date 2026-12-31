@@ -13,7 +13,9 @@ use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::operands::{value, Reader, Value};
-use super::placements::{against, definition_record, second_axis, settled_definition, FACES};
+use super::placements::{
+    against, definition_record, offset_reversed, second_axis, settled_definition,
+};
 use crate::classes;
 use crate::math::degrees_to_radians;
 use crate::native::named_records::NamedRecord;
@@ -40,17 +42,19 @@ fn input(
 
 impl Value {
     fn length(self) -> Option<Dimension<Length>> {
-        match self.kind {
-            ScalarKind::Length => Some(Dimension::Parameter(self.id)),
-            ScalarKind::Real => Length::new(self.stored).map(Dimension::Literal),
-            ScalarKind::Angle | ScalarKind::Integer => None,
-        }
+        self.dimension(ScalarKind::Length, Length::new)
     }
 
     fn real(self) -> Option<Dimension<FiniteReal>> {
+        self.dimension(ScalarKind::Real, FiniteReal::new)
+    }
+
+    /// The value as a dimension of `kind`: its parameter, or its number where
+    /// a definition stores a length for a ratio or a ratio for a length.
+    fn dimension<Q>(self, kind: ScalarKind, number: fn(f64) -> Option<Q>) -> Option<Dimension<Q>> {
         match self.kind {
-            ScalarKind::Real => Some(Dimension::Parameter(self.id)),
-            ScalarKind::Length => FiniteReal::new(self.stored).map(Dimension::Literal),
+            own if own == kind => Some(Dimension::Parameter(self.id)),
+            ScalarKind::Length | ScalarKind::Real => number(self.stored).map(Dimension::Literal),
             ScalarKind::Angle | ScalarKind::Integer => None,
         }
     }
@@ -335,9 +339,7 @@ impl<'a> Reader<'_, 'a> {
             "GSMPlaneOffset" => {
                 let distance = self
                     .values::<1>(definition, "Distance")?
-                    .and_then(|[distance]| {
-                        distance.signed(against(definition) != self.faces(definition, "RefPlane"))
-                    })
+                    .and_then(|[distance]| distance.signed(offset_reversed(self.named, definition)))
                     .map(ScalarDimension::Length);
                 let reference = self.reference(definition, "RefPlane")?;
                 inputs.push(reference.zip(distance).map(|(reference, distance)| {
@@ -508,11 +510,6 @@ impl<'a> Reader<'_, 'a> {
             _ => inputs.unread = true,
         }
         Ok(())
-    }
-
-    fn faces(&self, record: &NamedRecord<'a>, name: &str) -> bool {
-        self.select(record, name)
-            .is_some_and(|target| FACES.contains(&target.class()))
     }
 
     fn lengths(&self, definition: &NamedRecord<'a>, inputs: &mut Inputs) -> Result<(), CodecError> {
@@ -736,20 +733,19 @@ fn native_relation(name: &str) -> Option<Relation> {
 
 const ALONG_DIRECTION: i32 = 1;
 
-fn position([x, y, z]: [Value; 3]) -> Option<ScalarDimension> {
-    Some(ScalarDimension::Position {
-        x: x.length()?,
-        y: y.length()?,
-        z: z.length()?,
-    })
+fn position(values: [Value; 3]) -> Option<ScalarDimension> {
+    triple(values, Value::length).map(|[x, y, z]| ScalarDimension::Position { x, y, z })
 }
 
-fn components([x, y, z]: [Value; 3]) -> Option<ScalarDimension> {
-    Some(ScalarDimension::Components {
-        x: x.real()?,
-        y: y.real()?,
-        z: z.real()?,
-    })
+fn components(values: [Value; 3]) -> Option<ScalarDimension> {
+    triple(values, Value::real).map(|[x, y, z]| ScalarDimension::Components { x, y, z })
+}
+
+fn triple<Q>(
+    [x, y, z]: [Value; 3],
+    read: fn(Value) -> Option<Dimension<Q>>,
+) -> Option<[Dimension<Q>; 3]> {
+    Some([read(x)?, read(y)?, read(z)?])
 }
 
 fn angle_dimension(angle: Value, opposite: bool) -> Option<Dimension<Angle>> {

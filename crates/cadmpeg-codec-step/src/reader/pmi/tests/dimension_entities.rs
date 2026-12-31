@@ -307,3 +307,30 @@ fn incomplete_dimensional_limits_record_a_loss() {
                 && relation.literal_nominal().is_some_and(|value| (value.value.get() - 35.0).abs() < 1.0e-12)
     )));
 }
+
+#[test]
+fn complex_shape_dimension_representation_reads_items_from_representation_partial() {
+    let result = decode_inline(
+        "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#14)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
+#5=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);
+#6=SHAPE_ASPECT('from','',#5,.T.);
+#7=SHAPE_ASPECT('to','',#5,.T.);
+#10=DIRECTED_DIMENSIONAL_LOCATION('offset','',#6,#7);
+#11=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(POSITIVE_LENGTH_MEASURE(12.5),#1) REPRESENTATION_ITEM('nominal value'));
+#12=(REPRESENTATION('offset value',(#11),#2) SHAPE_DIMENSION_REPRESENTATION());
+#13=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#10,#12);
+#14=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(POSITIVE_LENGTH_MEASURE(99.0),#1) REPRESENTATION_ITEM('nominal value'));
+#99=UNRESOLVED_PRODUCT();",
+    );
+    let dimensions = dimensions(result.ir());
+    assert_eq!(dimensions.len(), 1);
+    assert!(
+        dimensions[0]
+            .1
+            .literal_nominal()
+            .is_some_and(|value| (value.value.get() - 12.5).abs() < 1.0e-12),
+        "expected nominal 12.5 from REPRESENTATION partial items, got {:?}",
+        dimensions[0].1
+    );
+}

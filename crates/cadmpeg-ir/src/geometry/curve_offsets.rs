@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum OffsetSide<V = Vector3> {
     /// Unit plane normal defining the positive offset side.
     PlaneNormal {
@@ -64,19 +64,19 @@ pub struct PlaneOffset<'a> {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum CurveOffsetRange<R = f64> {
     /// Constant-distance offset over a retained source interval.
     Uniform {
         /// Parameter interval on the source curve.
         #[serde(deserialize_with = "deserialize_curve_offset_interval")]
-        parameter_range: crate::topology::IncreasingParameterInterval,
+        parameter_range: crate::scalar::IncreasingParameterInterval,
     },
     /// Variable-distance offset over the interval used by its law.
     Variable {
         /// Parameter interval on the source curve.
         #[serde(deserialize_with = "deserialize_curve_offset_interval")]
-        parameter_range: crate::topology::IncreasingParameterInterval,
+        parameter_range: crate::scalar::IncreasingParameterInterval,
         /// Variable signed-distance law.
         distance_law: CurveOffsetDistanceLaw<R>,
     },
@@ -87,17 +87,17 @@ pub(crate) const INVALID_CURVE_OFFSET: &str =
 
 pub(super) fn admit_curve_offset_interval(
     range: [f64; 2],
-) -> Result<crate::topology::IncreasingParameterInterval, ProceduralGeometryError> {
-    crate::topology::IncreasingParameterInterval::new(range)
+) -> Result<crate::scalar::IncreasingParameterInterval, ProceduralGeometryError> {
+    crate::scalar::IncreasingParameterInterval::new(range)
         .ok_or(ProceduralGeometryError::Payload(INVALID_CURVE_OFFSET))
 }
 
-pub(super) fn deserialize_curve_offset_interval<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<crate::topology::IncreasingParameterInterval, D::Error> {
-    crate::topology::IncreasingParameterInterval::new(<[f64; 2]>::deserialize(deserializer)?)
-        .ok_or_else(|| serde::de::Error::custom(INVALID_CURVE_OFFSET))
-}
+cadmpeg_core::validated_field!(
+    pub(super) deserialize_curve_offset_interval,
+    [f64; 2] => crate::scalar::IncreasingParameterInterval,
+    crate::scalar::IncreasingParameterInterval::new,
+    INVALID_CURVE_OFFSET
+);
 
 impl CurveOffsetRange {
     /// Admit a constant-distance range over a strictly increasing source
@@ -190,7 +190,7 @@ impl From<CurveOffsetCoordinate> for u8 {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum CurveOffsetDistanceLaw<R = f64> {
     /// Linear interpolation between two distance controls.
     Linear {
@@ -200,7 +200,7 @@ pub enum CurveOffsetDistanceLaw<R = f64> {
         distances: [R; 2],
         /// Ordered arc-length or neutral carrier-parameter controls.
         #[serde(deserialize_with = "deserialize_curve_offset_interval")]
-        control_range: crate::topology::IncreasingParameterInterval,
+        control_range: crate::scalar::IncreasingParameterInterval,
     },
     /// One coordinate of another curve defines the signed distance.
     Coordinate {

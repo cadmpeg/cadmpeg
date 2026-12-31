@@ -3,35 +3,30 @@
 //! document.
 
 use super::native_edge_recipe_faces;
+use crate::design::scope_histories::HistoryDraft;
+use crate::design_v11::records::ByDocument;
 use crate::history;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::ids::document_prefix;
 use cadmpeg_f3d_native::native;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct DocumentHistories<'a> {
-    runs: BTreeMap<&'a str, Vec<&'a [AsmHistory]>>,
+    runs: ByDocument<'a, AsmHistory>,
     finalized: BTreeSet<&'a str>,
 }
 
 impl<'a> DocumentHistories<'a> {
     pub(super) fn empty() -> Self {
         Self {
-            runs: BTreeMap::new(),
+            runs: ByDocument::new(&[], |history| &history.id),
             finalized: BTreeSet::new(),
         }
     }
 
     pub(super) fn new(histories: &'a [AsmHistory]) -> Self {
-        let mut runs = BTreeMap::<_, Vec<_>>::new();
-        for run in histories
-            .chunk_by(|left, right| document_prefix(&left.id) == document_prefix(&right.id))
-        {
-            runs.entry(document_prefix(&run[0].id))
-                .or_default()
-                .push(run);
-        }
+        let runs = ByDocument::new(histories, |history| &history.id);
         let finalized = runs
             .iter()
             .filter(|(_, runs)| {
@@ -44,15 +39,7 @@ impl<'a> DocumentHistories<'a> {
     }
 
     pub(super) fn of(&self, id: &str) -> Cow<'a, [AsmHistory]> {
-        self.in_document(document_prefix(id))
-    }
-
-    fn in_document(&self, document: &str) -> Cow<'a, [AsmHistory]> {
-        match self.runs.get(document).map(Vec::as_slice) {
-            None => Cow::Borrowed(&[]),
-            Some([run]) => Cow::Borrowed(run),
-            Some(runs) => Cow::Owned(runs.concat()),
-        }
+        self.runs.of(document_prefix(id))
     }
 
     pub(super) fn is_finalized(&self, id: &str) -> bool {
@@ -73,14 +60,14 @@ impl<'a> DocumentHistories<'a> {
                 .push(operand);
         }
         for (document, operands) in &mut documents {
-            bind(operands, &self.in_document(document))?;
+            bind(operands, &self.runs.of(document))?;
         }
         Ok(documents.into_values().flatten().collect())
     }
 
-    pub(super) fn scope_histories(&self, native: &native::F3dNative) -> HashMap<String, String> {
+    pub(super) fn scope_histories(&self, native: &native::F3dNative) -> HistoryDraft {
         let bind = |histories: &[AsmHistory]| {
-            history::scope_histories::bind_scope_histories(
+            history::scope_histories::read(
                 &native.design_parameter_scopes,
                 &native.design_body_bindings,
                 &native.design_body_recipe_operands,
@@ -96,12 +83,8 @@ impl<'a> DocumentHistories<'a> {
                 if self.finalized.contains(document) {
                     continue;
                 }
-                let own = bind(&self.in_document(document));
-                bound.retain(|scope, _| document_prefix(scope) != *document);
-                bound.extend(
-                    own.into_iter()
-                        .filter(|(scope, _)| document_prefix(scope) == *document),
-                );
+                let own = bind(&self.runs.of(document));
+                bound.replace(own, |scope| document_prefix(scope) == *document);
             }
         }
         bound
@@ -112,7 +95,9 @@ impl<'a> DocumentHistories<'a> {
 mod tests {
     use super::*;
     use crate::history::edge_operand_history::bind_edge_operand_history_candidates;
-    use crate::test_support::history::{edge_operand, history, history_scope, linked_state};
+    use crate::test_support::history::{
+        drafted_histories, edge_operand, history, history_scope, linked_state,
+    };
     use cadmpeg_f3d_native::history_records::{AsmHistoricalPickTags, AsmHistoricalTopology};
     use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
     use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
@@ -154,11 +139,12 @@ mod tests {
             ));
             operands.push(edge_operand(&stream, 20));
         }
-        let scope_histories = scopes
-            .iter()
-            .zip(&histories)
-            .map(|(scope, history)| (scope.id.clone(), history.id.clone()))
-            .collect();
+        let scope_histories = drafted_histories(
+            scopes
+                .iter()
+                .zip(&histories)
+                .map(|(scope, history)| (scope.id.clone(), history.id.clone())),
+        );
         let bound = DocumentHistories::new(&histories)
             .bind(
                 operands,

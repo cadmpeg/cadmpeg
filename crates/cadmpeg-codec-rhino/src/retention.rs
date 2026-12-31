@@ -7,7 +7,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::ids::UnknownId;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 
 pub(crate) const RECORD_CAP: usize = 16 * 1024 * 1024;
 pub(crate) const DOCUMENT_CAP: usize = 256 * 1024 * 1024;

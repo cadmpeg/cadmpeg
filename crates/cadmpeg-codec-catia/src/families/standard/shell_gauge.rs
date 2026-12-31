@@ -1,19 +1,25 @@
 //! Loop direction and face sense from the stored display mesh, and the loop
 //! direction from the stored sense of planar faces where no mesh decides.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set::{groups, labels};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, LoopId, VertexId};
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::{Coedge, Face, PcurveUse, Sense};
 
 use crate::closed_shell::Triangle;
+use crate::mesh_boundary::{Outline, Welded};
+use crate::mesh_index::MeshIndex;
 use crate::places::Places;
 
 const DISPLAY_VERTEX_TOLERANCE_MM: f64 = 2.0e-3;
@@ -22,7 +28,7 @@ const MIN_DISPLAY_NORMAL_DOT: f64 = 0.3;
 pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
     admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
     ir: &mut CadIr,
-) -> Result<(), CodecError> {
+) -> Result<usize, CodecError> {
     let admission = admission.into();
     let index = Places::new(ir);
     let triangles = face_triangle_map(ir);
@@ -40,16 +46,20 @@ pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
     let mut directed = HashSet::new();
     let mut undisplayed = Vec::new();
     let mut reverse = Vec::new();
+    let mut conflicted = 0_usize;
     for component in loop_components(ir, &index) {
         let mut total = LoopVotes::default();
         for vote in component.iter().filter_map(|loop_id| votes.get(loop_id)) {
-            total.add(vote);
+            total.add(vote)?;
         }
         if total.is_empty() {
             undisplayed.push(component);
             continue;
         }
         let Some(along) = total.along() else {
+            conflicted = conflicted
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("conflicted loop count overflow"))?;
             continue;
         };
         if !along {
@@ -60,11 +70,19 @@ pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
     let wanted = undisplayed.iter().flatten().collect();
     let readings = planar_loop_readings(admission, ir, &index, &wanted)?;
     for component in undisplayed {
-        let mut follows = component
-            .iter()
-            .filter_map(|loop_id| readings.get(loop_id))
-            .peekable();
-        if follows.peek().is_some() && follows.all(|follows| !follows) {
+        let (mut saw_true, mut saw_false) = (false, false);
+        for &follows in component.iter().filter_map(|loop_id| readings.get(loop_id)) {
+            if follows {
+                saw_true = true;
+            } else {
+                saw_false = true;
+            }
+        }
+        if saw_true && saw_false {
+            conflicted = conflicted
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("conflicted loop count overflow"))?;
+        } else if saw_false {
             reverse.extend(component);
         }
     }
@@ -90,7 +108,7 @@ pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
     for (face_index, sense) in senses {
         ir.geometry.faces[face_index].sense = sense;
     }
-    Ok(())
+    Ok(conflicted)
 }
 
 #[derive(Default)]
@@ -102,19 +120,32 @@ struct LoopVotes {
 }
 
 impl LoopVotes {
-    fn add(&mut self, other: &Self) {
-        self.with += other.with;
-        self.against += other.against;
-        self.near_with += other.near_with;
-        self.near_against += other.near_against;
+    fn add(&mut self, other: &Self) -> Result<(), CodecError> {
+        self.with = self
+            .with
+            .checked_add(other.with)
+            .ok_or_else(|| CodecError::malformed("loop vote count overflow"))?;
+        self.against = self
+            .against
+            .checked_add(other.against)
+            .ok_or_else(|| CodecError::malformed("loop vote count overflow"))?;
+        self.near_with = self
+            .near_with
+            .checked_add(other.near_with)
+            .ok_or_else(|| CodecError::malformed("loop vote count overflow"))?;
+        self.near_against = self
+            .near_against
+            .checked_add(other.near_against)
+            .ok_or_else(|| CodecError::malformed("loop vote count overflow"))?;
+        Ok(())
     }
 
     fn is_empty(&self) -> bool {
-        self.with + self.against + self.near_with + self.near_against == 0
+        self.with == 0 && self.against == 0 && self.near_with == 0 && self.near_against == 0
     }
 
     fn along(&self) -> Option<bool> {
-        let (with, against) = if self.with + self.against > 0 {
+        let (with, against) = if self.with != 0 || self.against != 0 {
             (self.with, self.against)
         } else {
             (self.near_with, self.near_against)
@@ -156,7 +187,10 @@ fn planar_loop_readings<'ctx, 'arena: 'ctx>(
         };
         let mut rings = Vec::new();
         for loop_id in face.loops.stated() {
-            let Some(ring) = index.loop_ring(admission, ir, loop_id)? else {
+            let Some(ring) = index
+                .loop_ring(admission, ir, loop_id)?
+                .filter(|ring| !ring.has_chord)
+            else {
                 rings.clear();
                 break;
             };
@@ -169,6 +203,14 @@ fn planar_loop_readings<'ctx, 'arena: 'ctx>(
             .iter()
             .map(|(_, area, _)| area.abs())
             .fold(0.0, f64::max);
+        if rings
+            .iter()
+            .filter(|(_, area, _)| area.abs() >= largest)
+            .count()
+            != 1
+        {
+            continue;
+        }
         readings.extend(
             rings
                 .into_iter()
@@ -181,67 +223,42 @@ fn planar_loop_readings<'ctx, 'arena: 'ctx>(
     Ok(readings)
 }
 
+/// The runs of a face's display boundary from one stored vertex to the next.
 struct DisplayBoundary {
-    corners: HashMap<VertexId, usize>,
-    runs: HashMap<usize, Vec<usize>>,
-    points: Vec<[f64; 3]>,
+    corners: HashMap<VertexId, u32>,
+    runs: HashMap<(u32, u32), Vec<Vec<u32>>>,
+    points: MeshIndex<'static>,
 }
 
 impl DisplayBoundary {
     fn new(ir: &CadIr, index: &Places, face: &Face, triangles: &[Triangle]) -> Self {
-        let mut ordinals = HashMap::new();
-        let mut points = Vec::new();
-        let mut edges = HashSet::new();
-        for triangle in triangles {
-            let [first, second, third] = triangle.map(|point| {
-                *ordinals
-                    .entry(point.map(|value| (value + 0.0).to_bits()))
-                    .or_insert_with(|| {
-                        points.push(point);
-                        points.len() - 1
-                    })
-            });
-            for edge in [(first, second), (second, third), (third, first)] {
-                if edge.0 != edge.1 {
-                    edges.insert(edge);
-                }
-            }
-        }
-        let next = cadmpeg_core::decode::unique_index(
-            edges
-                .iter()
-                .copied()
-                .filter(|&(from, to)| !edges.contains(&(to, from))),
-        );
+        let mut welded = Welded::default();
+        let shown = triangles.iter().filter_map(|triangle| {
+            let [a, b, c] = triangle.map(|point| welded.vertex(Point3::from(point)));
+            Some([a?, b?, c?])
+        });
+        let outline = Outline::new(&shown.collect::<Vec<_>>());
+        let points = welded.into_index();
         let mut corners = HashMap::new();
         for vertex in loop_vertices(ir, index, face) {
-            let Some(position) = index.vertex_point(ir, vertex).map(<[f64; 3]>::from) else {
+            let Some(position) = index.vertex_point(ir, vertex) else {
                 continue;
             };
-            let nearest = next
-                .keys()
-                .map(|&node| (distance(points[node], position), node))
-                .min_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)));
-            if let Some((gap, node)) = nearest {
-                if gap <= DISPLAY_VERTEX_TOLERANCE_MM {
-                    corners.insert(vertex.clone(), node);
-                }
+            if let Some(&site) = outline.sites(&points, position, || true).first() {
+                corners.insert(vertex.clone(), site);
             }
         }
-        let stops: HashSet<usize> = corners.values().copied().collect();
-        let mut runs = HashMap::new();
+        let stops: HashSet<u32> = corners.values().copied().collect();
+        let mut runs = HashMap::<_, Vec<_>>::new();
         for &corner in &stops {
-            let mut run = vec![corner];
-            let mut node = corner;
-            while let Some(&Some(following)) = next.get(&node) {
-                run.push(following);
-                node = following;
-                if stops.contains(&node) {
-                    runs.insert(corner, run);
-                    break;
-                }
-                if run.len() > points.len() {
-                    break;
+            for walk in outline.walks(corner, true) {
+                let mut run = vec![corner];
+                for vertex in walk {
+                    run.push(vertex);
+                    if stops.contains(&vertex) {
+                        runs.entry((corner, vertex)).or_default().push(run);
+                        break;
+                    }
                 }
             }
         }
@@ -252,16 +269,12 @@ impl DisplayBoundary {
         }
     }
 
-    fn run(&self, from: usize, to: usize) -> Option<&[usize]> {
-        self.runs
-            .get(&from)
-            .filter(|run| run.last() == Some(&to))
-            .map(Vec::as_slice)
-    }
-
-    fn distance(&self, run: &[usize], point: [f64; 3]) -> f64 {
-        run.windows(2)
-            .map(|pair| segment_distance(point, self.points[pair[0]], self.points[pair[1]]))
+    /// The distance of `point` from the nearest of `runs`.
+    fn distance(&self, runs: &[Vec<u32>], point: [f64; 3]) -> f64 {
+        let at = |vertex: u32| self.points.point(index_from_u32(vertex)).into();
+        runs.iter()
+            .flat_map(|run| run.windows(2))
+            .map(|pair| segment_distance(point, at(pair[0]), at(pair[1])))
             .fold(f64::INFINITY, f64::min)
     }
 }
@@ -320,9 +333,22 @@ fn display_loop_votes<'ctx, 'arena: 'ctx>(
         if start == end {
             continue;
         }
-        match (boundary.run(start, end), boundary.run(end, start)) {
-            (Some(_), None) => votes.with += 1,
-            (None, Some(_)) => votes.against += 1,
+        match (
+            boundary.runs.get(&(start, end)),
+            boundary.runs.get(&(end, start)),
+        ) {
+            (Some(_), None) => {
+                votes.with = votes
+                    .with
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("display loop vote count overflow"))?;
+            }
+            (None, Some(_)) => {
+                votes.against = votes
+                    .against
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("display loop vote count overflow"))?;
+            }
             (None, None) => {}
             (Some(with), Some(against)) => {
                 let Some(&edge) = index.edges.get(&coedge.edge) else {
@@ -336,8 +362,17 @@ fn display_loop_votes<'ctx, 'arena: 'ctx>(
                     .distance(with, middle)
                     .total_cmp(&boundary.distance(against, middle))
                 {
-                    std::cmp::Ordering::Less => votes.near_with += 1,
-                    std::cmp::Ordering::Greater => votes.near_against += 1,
+                    std::cmp::Ordering::Less => {
+                        votes.near_with = votes.near_with.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("display loop vote count overflow")
+                        })?;
+                    }
+                    std::cmp::Ordering::Greater => {
+                        votes.near_against =
+                            votes.near_against.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed("display loop vote count overflow")
+                            })?;
+                    }
                     std::cmp::Ordering::Equal => {}
                 }
             }
@@ -411,7 +446,7 @@ fn surface_normal_at<'ctx, 'arena: 'ctx>(
     point: [f64; 3],
     reach: f64,
 ) -> Result<Option<[f64; 3]>, CodecError> {
-    let target = cadmpeg_ir::math::Point3::new(point[0], point[1], point[2]);
+    let target = Point3::new(point[0], point[1], point[2]);
     let (uv, side) = if let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = geometry.solved() {
         let near = cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
             admission, nurbs, target, None,
@@ -423,7 +458,7 @@ fn surface_normal_at<'ctx, 'arena: 'ctx>(
         (uv, if nurbs.normal_reversed() { -1.0 } else { 1.0 })
     } else {
         let uv = cadmpeg_ir::eval::analytic_surface_parameters(geometry, target);
-        (uv.map(cadmpeg_ir::units::FinitePoint2::get), 1.0)
+        (uv.map(cadmpeg_ir::scalar::FinitePoint2::get), 1.0)
     };
     let Some(uv) = uv else {
         return Ok(None);
@@ -493,6 +528,14 @@ fn reverse_loop(ir: &mut CadIr, index: &Places, loop_id: &LoopId) -> Result<(), 
             .and_then(|range| DirectedParameterRange::new(range.get()).ok()))
     };
     let loop_ = &mut ir.geometry.loops[loop_index];
+    if loop_.coedges().iter().any(|coedge_id| {
+        index
+            .coedges
+            .get(coedge_id)
+            .is_some_and(|&ci| ir.geometry.coedges[ci].use_curve.is_some())
+    }) {
+        return Ok(());
+    }
     for coedge_id in loop_.coedges() {
         let Some(&coedge_index) = index.coedges.get(coedge_id) else {
             return Err(CodecError::malformed(
@@ -511,9 +554,7 @@ fn newell(ring: &[[f64; 3]]) -> [f64; 3] {
     if ring.len() < 3 {
         return normal;
     }
-    for index in 0..ring.len() {
-        let current = ring[index];
-        let next = ring[(index + 1) % ring.len()];
+    for (current, next) in ring.iter().zip(ring.iter().cycle().skip(1)) {
         normal[0] += (current[1] - next[1]) * (current[2] + next[2]);
         normal[1] += (current[2] - next[2]) * (current[0] + next[0]);
         normal[2] += (current[0] - next[0]) * (current[1] + next[1]);
@@ -542,9 +583,8 @@ use cadmpeg_ir::math::array::{cross, distance, dot, scale, segment_distance, sub
 
 #[cfg(test)]
 pub(crate) fn attach_loop_mesh(ir: &mut CadIr) {
-    use cadmpeg_ir::tessellation::{
-        Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
-    };
+    use cadmpeg_ir::ids::TessellationId;
+    use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh, TessellationTriangleGroup};
 
     let mut vertices = Vec::new();
     let mut triangles = Vec::new();
@@ -594,18 +634,17 @@ mod tests {
     use cadmpeg_ir::geometry::{
         Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
     };
+    use cadmpeg_ir::ids::TessellationId;
     use cadmpeg_ir::ids::{
         CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId,
     };
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::tessellation::{
-        Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
-    };
+    use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh, TessellationTriangleGroup};
     use cadmpeg_ir::topology::{
         Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
         Sense, Vertex,
     };
-    use cadmpeg_ir::units::FinitePoint3;
 
     fn orient(ir: &mut CadIr) {
         orient_shells(EvaluationAdmission::Standard, ir).expect("orient shells");
@@ -655,7 +694,7 @@ mod tests {
             geometry: line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)),
             metadata: PcurveMetadata::general(
                 None,
-                cadmpeg_ir::units::FiniteVector::new([0.25, 0.75]),
+                cadmpeg_ir::scalar::FiniteVector::new([0.25, 0.75]),
                 None,
             ),
         });
@@ -1066,6 +1105,60 @@ mod tests {
     }
 
     #[test]
+    fn a_boundary_that_touches_itself_at_a_vertex_keeps_its_runs() {
+        let arc = CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .expect("circle");
+        let points = [
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(-1.0, 0.0, 0.0),
+            Point3::new(0.6, 0.8, 0.0),
+            Point3::new(-0.6, 0.8, 0.0),
+            Point3::new(1.5, -0.1, 0.0),
+            Point3::new(1.5, 0.1, 0.0),
+        ];
+        for (triangles, sense) in [
+            (vec![[0, 2, 3], [0, 3, 1], [0, 4, 5]], Sense::Forward),
+            (vec![[0, 3, 2], [0, 1, 3], [0, 5, 4]], Sense::Reversed),
+        ] {
+            let mut ir = patch(
+                unit_plane(),
+                &points,
+                &[&[(0, 1, Some(arc)), (1, 0, None)]],
+                triangles,
+            );
+            orient(&mut ir);
+            assert_eq!(coedge_senses(&ir), vec![sense; 2]);
+        }
+    }
+
+    #[test]
+    fn a_display_vertex_is_a_corner_within_the_rounding_of_its_coordinates() {
+        let mut ir = patch(
+            unit_plane(),
+            &[
+                Point3::new(100_000.0, 0.0, 0.0),
+                Point3::new(100_002.0, 0.0, 0.0),
+                Point3::new(100_001.0, 1.0, 0.0),
+            ],
+            &[&TRIANGLE],
+            vec![[0, 2, 1]],
+        );
+        for point in &mut ir.geometry.points {
+            let at = point.position().get();
+            point.set_position(
+                FinitePoint3::new(Point3::new(at.x + 0.003, at.y, at.z)).expect("finite"),
+            );
+        }
+        orient(&mut ir);
+        assert_eq!(coedge_senses(&ir), vec![Sense::Reversed; 3]);
+    }
+
+    #[test]
     fn a_triangle_within_the_display_tolerance_leaves_the_sense() {
         for (height, sense) in [
             (0.5 * DISPLAY_VERTEX_TOLERANCE_MM, Sense::Forward),
@@ -1084,5 +1177,89 @@ mod tests {
             orient(&mut ir);
             assert_eq!(ir.geometry.faces[0].sense, sense);
         }
+    }
+
+    #[test]
+    fn equal_area_planar_loops_do_not_both_count_as_outer() {
+        let mut ir = patch(
+            unit_plane(),
+            &[
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+                Point3::new(2.0, 0.0, 0.0),
+                Point3::new(3.0, 0.0, 0.0),
+                Point3::new(2.0, 1.0, 0.0),
+                Point3::new(0.0, 0.0, 10.0),
+                Point3::new(1.0, 0.0, 10.0),
+                Point3::new(0.0, 1.0, 10.0),
+            ],
+            &[
+                &[(0, 2, None), (2, 1, None), (1, 0, None)],
+                &[(3, 5, None), (5, 4, None), (4, 3, None)],
+            ],
+            vec![[6, 7, 8]],
+        );
+        orient(&mut ir);
+        assert_eq!(coedge_senses(&ir), vec![Sense::Forward; 6]);
+    }
+
+    #[test]
+    fn reverse_loop_skips_loops_with_coedge_use_curve() {
+        let mut ir = patch(
+            unit_plane(),
+            &[
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(2.0, 0.0, 0.0),
+                Point3::new(1.0, 1.0, 0.0),
+            ],
+            &[&TRIANGLE],
+            vec![[0, 1, 2]],
+        );
+        let curve = ir.geometry.edges[0].curve().cloned().expect("curve");
+        ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
+            curve,
+            parameter_range: cadmpeg_ir::scalar::ParameterInterval::new([0.0, 1.0])
+                .expect("interval"),
+        });
+        let loop_id = ir.geometry.loops[0].id.clone();
+        let lookup = Places::new(&ir);
+        reverse_loop(&mut ir, &lookup, &loop_id).expect("reverse skipped");
+        assert_eq!(coedge_senses(&ir), vec![Sense::Forward; 3]);
+    }
+
+    #[test]
+    fn a_planar_loop_with_a_chord_gives_no_reading() {
+        let outer = CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+        )
+        .expect("outer circle");
+        let inner = CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .expect("inner circle");
+        let mut ir = patch(
+            unit_plane(),
+            &[
+                Point3::new(10.0, 0.0, 0.0),
+                Point3::new(2.0, 0.0, 0.0),
+                Point3::new(0.0, 10.0, 0.0),
+            ],
+            &[&[(0, 0, Some(outer))], &[(1, 1, Some(inner))]],
+            vec![[0, 1, 2]],
+        );
+        ir.model.tessellations.clear();
+        ir.geometry.edges[0].carrier = EdgeCarrier::new(None, None).expect("no curve");
+        ir.geometry.coedges[0].sense = Sense::Forward;
+        ir.geometry.coedges[1].sense = Sense::Reversed;
+        let before = coedge_senses(&ir);
+        orient(&mut ir);
+        assert_eq!(coedge_senses(&ir), before);
     }
 }

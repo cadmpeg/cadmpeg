@@ -66,8 +66,8 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, PcurveUse};
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_lower::curve_fits::{with_fitted_curves, FittedCurves};
 use cadmpeg_lower::edge_ranges::edges_with_directed_uses;
 use cadmpeg_lower::solved_form_pcurves::with_redrawn_pcurves;
@@ -219,7 +219,7 @@ pub struct WritableModel<'a> {
 
 impl WritableModel<'_> {
     /// Write the transmit stream of the model as
-    /// [`write_transmit_stream_with_parts`](super::write_transmit_stream_with_parts)
+    /// [`write_transmit_stream_with`](super::write_transmit_stream_with)
     /// does, without a second search of the charts that the model keeps.
     ///
     /// # Errors
@@ -269,7 +269,7 @@ pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, CodecError> {
     let fitted_curves: Vec<_> = curves.iter().map(ToString::to_string).collect();
     let found = FoundSteps::default();
     let ir = ball_supports::with_ball_supports(ir, &found)?;
-    let (ir, mut reduced, dropped_edge_intervals) = reduced_model_of(ir, &found)?;
+    let (ir, mut reduced, mut dropped_edge_intervals) = reduced_model_of(ir, &found)?;
     let rewrite = without_opaque_carriers(ir);
     let (ir, opaque, derived) = (rewrite.ir, rewrite.omission, rewrite.derived);
     reduced.extend(rewrite.reduced);
@@ -292,6 +292,28 @@ pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, CodecError> {
     let restated_sweep_vectors = restated_sweep_vectors(&ir);
     let restated_offset_extensions = restated_offset_extensions(&ir);
     let vertex_intervals = vertex_intervals(&ir)?;
+    {
+        let records = TopologyRecords::new(&ir.geometry);
+        for edge in &ir.geometry.edges {
+            let EdgeCarrier::Bounded(curve, interval) = &edge.carrier else {
+                continue;
+            };
+            let Some(CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline))) =
+                records.curves(curve.as_str()).map(|curve| &curve.geometry)
+            else {
+                continue;
+            };
+            let end = |index: usize| {
+                polyline
+                    .parameter_at(index)
+                    .map(cadmpeg_ir::scalar::FiniteReal::get)
+            };
+            let whole = [end(0), end(polyline.point_count() - 1)];
+            if interval.endpoints().map(Some) != whole {
+                dropped_edge_intervals.push(edge.id.to_string());
+            }
+        }
+    }
     Ok(WritableModel {
         ir,
         reduced,
@@ -322,12 +344,7 @@ fn with_one_curve_per_fin(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<PcurveUseR
     if !ir.geometry.coedges.iter().any(further) {
         return (ir, Vec::new());
     }
-    let records: BTreeMap<_, _> = ir
-        .geometry
-        .pcurves
-        .iter()
-        .map(|pcurve| (&pcurve.id, pcurve))
-        .collect();
+    let records = cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry);
     let omitted = ir
         .geometry
         .coedges
@@ -336,7 +353,13 @@ fn with_one_curve_per_fin(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<PcurveUseR
             let further = coedge.pcurves.iter().skip(kept(coedge));
             further.map(move |use_| (coedge, use_))
         })
-        .filter_map(|(coedge, use_)| Some(use_record(coedge, use_, records.get(&use_.pcurve)?)))
+        .filter_map(|(coedge, use_)| {
+            Some(use_record(
+                coedge,
+                use_,
+                records.pcurves(use_.pcurve.as_str())?,
+            ))
+        })
         .collect();
     let mut owned = ir.into_owned();
     for coedge in &mut owned.geometry.coedges {
@@ -352,50 +375,49 @@ fn uses_of(ir: &CadIr, pcurves: &[PcurveId]) -> Vec<PcurveUseRecord> {
     }
     let model = &ir.geometry;
     let named: BTreeSet<_> = pcurves.iter().collect();
-    let records: BTreeMap<_, _> = model
-        .pcurves
-        .iter()
-        .filter(|pcurve| named.contains(&pcurve.id))
-        .map(|pcurve| (&pcurve.id, pcurve))
-        .collect();
+    let records = cadmpeg_ir::index::records::TopologyRecords::new(model);
     model
         .coedges
         .iter()
         .flat_map(|coedge| coedge.pcurves.iter().map(move |use_| (coedge, use_)))
-        .filter_map(|(coedge, use_)| Some(use_record(coedge, use_, records.get(&use_.pcurve)?)))
+        .filter(|(_, use_)| named.contains(&use_.pcurve))
+        .filter_map(|(coedge, use_)| {
+            Some(use_record(
+                coedge,
+                use_,
+                records.pcurves(use_.pcurve.as_str())?,
+            ))
+        })
         .collect()
 }
 
 fn vertex_intervals(ir: &CadIr) -> Result<Vec<String>, ResourceLimit> {
-    let curves: BTreeMap<&CurveId, &cadmpeg_ir::geometry::Curve> = ir
-        .geometry
-        .curves
-        .iter()
-        .filter(|curve| match curve.geometry.solved() {
-            Some(SolvedCurveGeometry::Nurbs(nurbs)) => nurbs.degree() == 1 && !nurbs.periodic(),
-            _ => false,
-        })
-        .map(|curve| (&curve.id, curve))
-        .collect();
-    if curves.is_empty() {
-        return Ok(Vec::new());
-    }
+    let records = cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry);
     let index = EdgeIntervalIndex::new(ir);
     let mut edges = Vec::new();
     for edge in &ir.geometry.edges {
         let EdgeCarrier::Curve(curve) = &edge.carrier else {
             continue;
         };
-        let (Some(curve), Some(ends)) = (curves.get(curve), index.ends(edge)) else {
+        let Some(curve) = records.curves(curve.as_str()) else {
+            continue;
+        };
+        if !matches!(
+            curve.geometry.solved(),
+            Some(SolvedCurveGeometry::Nurbs(nurbs)) if nurbs.degree() == 1 && !nurbs.periodic()
+        ) {
+            continue;
+        }
+        let Some(ends) = index.ends(edge) else {
             continue;
         };
         let domain = curve
             .parameter_range
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
             .or_else(|| match curve.geometry.solved() {
                 Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
-                    cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-                        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+                    cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
                 }
                 _ => None,
             });
@@ -501,7 +523,7 @@ fn without_unreached_pcurve_uses(
                         .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
                     &budget.phase(MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK),
                 )?;
-                if check == PcurveEndpointCheck::Mismatched {
+                if matches!(check, PcurveEndpointCheck::Mismatched(_)) {
                     unreached.push(use_record(coedge, use_, pcurve));
                 }
             }
@@ -837,10 +859,16 @@ fn reduced_model_of<'a>(
 
 type Reduction<'a> = (Cow<'a, CadIr>, Vec<ReducedProcedural>, Vec<String>);
 
-type ReducedCurve = (usize, SolvedCurveGeometry, Option<String>, Vec<String>);
+type ReducedCurve = (
+    usize,
+    SolvedCurveGeometry,
+    Option<&'static str>,
+    Vec<String>,
+);
 
 fn reduced_model<'a>(ir: &'a CadIr, found: &FoundSteps) -> Result<Reduction<'a>, ResourceLimit> {
-    let surfaces: Vec<(usize, SolvedSurfaceGeometry, Option<String>)> = ir
+    let records = TopologyRecords::new(&ir.geometry);
+    let surfaces: Vec<(usize, SolvedSurfaceGeometry, Option<&'static str>)> = ir
         .geometry
         .surfaces
         .iter()
@@ -859,7 +887,7 @@ fn reduced_model<'a>(ir: &'a CadIr, found: &FoundSteps) -> Result<Reduction<'a>,
                     .flattened()
                     .unwrap_or(Cow::Borrowed(cache))
                     .into_owned(),
-                Some(describe::procedural_surface_kind(ir, construction)),
+                Some(describe::procedural_surface_kind(&records, construction)),
             )),
             SurfaceGeometry::Procedural { cache: None, .. } => None,
         })
@@ -874,7 +902,7 @@ fn reduced_model<'a>(ir: &'a CadIr, found: &FoundSteps) -> Result<Reduction<'a>,
                 reduced.push(ReducedProcedural {
                     carrier: CarrierFamily::Surface,
                     id: surface.id.to_string(),
-                    construction,
+                    construction: construction.to_owned(),
                 });
             }
             surface.geometry = SurfaceGeometry::Solved(written);
@@ -919,7 +947,7 @@ fn reduced_model<'a>(ir: &'a CadIr, found: &FoundSteps) -> Result<Reduction<'a>,
                 Some(Ok((
                     index,
                     written,
-                    Some(describe::procedural_curve_kind(ir, construction)),
+                    Some(describe::procedural_curve_kind(&records, construction)),
                     dropped,
                 )))
             }
@@ -938,7 +966,7 @@ fn reduced_model<'a>(ir: &'a CadIr, found: &FoundSteps) -> Result<Reduction<'a>,
             reduced.push(ReducedProcedural {
                 carrier: CarrierFamily::Curve,
                 id: curve.id.to_string(),
-                construction,
+                construction: construction.to_owned(),
             });
         }
         curve.geometry = CurveGeometry::Solved(written);
@@ -1075,8 +1103,7 @@ fn unwritten_surface(geometry: &SurfaceGeometry) -> bool {
 
 const fn unwritten_curve(geometry: &CurveGeometry) -> bool {
     match geometry {
-        CurveGeometry::Procedural { cache: None, .. }
-        | CurveGeometry::Solved(SolvedCurveGeometry::Polyline(_)) => true,
+        CurveGeometry::Procedural { cache: None, .. } => true,
         CurveGeometry::Procedural {
             cache: Some(solved),
             ..
@@ -1134,6 +1161,7 @@ fn without_unwritten_orphans(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<Omitted
             .map(CarrierId::Curve),
     );
     NamedCarriers::new(model).extend(&mut referenced);
+    let records = TopologyRecords::new(model);
     let mut omitted = Vec::new();
     let mut omitted_surfaces = BTreeSet::new();
     for surface in &model.surfaces {
@@ -1143,13 +1171,12 @@ fn without_unwritten_orphans(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<Omitted
             omitted.push(OmittedCarrier {
                 carrier: CarrierFamily::Surface,
                 id: surface.id.to_string(),
-                kind: describe::surface_kind(&ir, &surface.geometry),
+                kind: describe::surface_kind(&records, &surface.geometry),
                 reason: OmissionReason::NoRecordFamily,
             });
             omitted_surfaces.insert(surface.id.clone());
         }
     }
-    let records = TopologyRecords::new(model);
     let mut omitted_curves = BTreeSet::new();
     for curve in &model.curves {
         if !referenced.contains(&CarrierId::Curve(&curve.id)) && unwritten_curve(&curve.geometry) {
@@ -1165,7 +1192,7 @@ fn without_unwritten_orphans(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<Omitted
             omitted.push(OmittedCarrier {
                 carrier: CarrierFamily::Curve,
                 id: curve.id.to_string(),
-                kind: describe::curve_kind(&ir, &curve.geometry),
+                kind: describe::curve_kind(&records, &curve.geometry),
                 reason: if surface_curve {
                     OmissionReason::SurfaceCurveWithoutEdge
                 } else {

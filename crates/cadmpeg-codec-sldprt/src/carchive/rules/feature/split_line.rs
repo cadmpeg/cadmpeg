@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The form, the faces and the tools of a split line (`moPLine_c`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::surfacefeature;
 use crate::carchive::reader::{
     Reader, Res, WalkedSplitForm, WalkedSplitLine, SPLIT_PROJECTION_CLASS, V,
@@ -12,8 +14,8 @@ use crate::carchive::reader::{
 pub(crate) fn split_line(r: &mut Reader<'_>) -> Res<V> {
     let start = r.p;
     let n = surfacefeature(r)?;
-    let objects = r.trace.iter().rev().take_while(|object| object.at > start);
-    let forms = objects.filter_map(|object| match &*object.class {
+    let objects = &r.trace[r.trace.partition_point(|object| object.at <= start)..];
+    let forms = objects.iter().filter_map(|object| match &*object.class {
         SPLIT_PROJECTION_CLASS => Some((object.at, true)),
         "moPLineIntersect_c" => Some((object.at, false)),
         _ => None,
@@ -32,7 +34,7 @@ pub(crate) fn split_line(r: &mut Reader<'_>) -> Res<V> {
     let (tools, faces) = if projects {
         (Vec::new(), r.entities_from(at))
     } else {
-        let lists = r.trace.iter().filter(|object| object.at > at);
+        let lists = objects.iter().filter(|object| object.at > at);
         let lists = lists.filter(|object| &*object.class == "suObList");
         let lists = lists.map(|object| object.at).collect::<Vec<_>>();
         let [tools, faces, again] = lists[..] else {
@@ -56,13 +58,15 @@ pub(crate) fn split_line(r: &mut Reader<'_>) -> Res<V> {
 /// The byte of a projection in one direction, and the zero bytes after it that end the object of a
 /// split line.
 const SPLIT_LINE_TAIL: usize = 8;
+const SPLIT_LINE_TAIL_ZEROS: usize = SPLIT_LINE_TAIL - 1;
 
 /// Whether the split line that ends here projects in one direction. `None` where its tail starts
 /// before the end of its projection, which starts at `projection`, or has another form.
 fn one_way(r: &Reader<'_>, projection: usize) -> Option<bool> {
     let from = *r.ends.get(&projection)?;
     let at = r.p.checked_sub(SPLIT_LINE_TAIL).filter(|at| *at >= from)?;
-    if !r.zeros(at + 1, SPLIT_LINE_TAIL - 1) {
+    let zeros_at = at.checked_add(1)?;
+    if !r.zeros(zeros_at, SPLIT_LINE_TAIL_ZEROS) {
         return None;
     }
     match r.byte(at).ok()? {

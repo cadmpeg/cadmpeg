@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter alignment for two occurrences of the same native edge.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::periods::lifted;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::math::minimum::{narrowed, Minimum};
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::super::{parameter_cache::memoize, rolling_ball_patch::fit_edge_with_error};
 use super::{curve_point, interval_parameter, Use, GAP_MM};
@@ -33,11 +35,11 @@ pub(super) fn edge_relation(first: &Use, second: &Use) -> Option<bool> {
 fn evaluate_uv(pcurve: &PcurveGeometry, t: f64) -> Option<Point2> {
     eval::decode::pcurve_uv(EvaluationAdmission::Standard, pcurve, t)
         .ok()
-        .map(cadmpeg_ir::units::FinitePoint2::get)
+        .map(cadmpeg_ir::scalar::FinitePoint2::get)
 }
 
 fn solved_lift(surface: &SolvedSurfaceGeometry, uv: Point2) -> Option<Point3> {
-    eval::decode::surface_point_solved(EvaluationAdmission::Standard, surface, uv.u, uv.v)
+    eval::decode::surface_point(EvaluationAdmission::Standard, surface, uv.u, uv.v)
         .ok()
         .map(FinitePoint3::get)
 }
@@ -49,7 +51,7 @@ fn fit_on_surface(
     max_lift: f64,
     lift: impl Fn(Point2) -> Option<Point3>,
 ) -> Option<(PcurveGeometry, f64)> {
-    let range = curve.full_knot_endpoints().endpoints();
+    let range = curve.full_knot_endpoints();
     let fit = tolerances
         .iter()
         .find_map(|tolerance| fit_edge_with_error(range, &uv_at, *tolerance))?;
@@ -87,8 +89,8 @@ fn align_with_tolerance(
     max_endpoint_gap: f64,
 ) -> Option<()> {
     let same = edge_relation(first, second)?;
-    let [lo, hi] = first.curve.full_knot_endpoints().endpoints();
-    let [s0, s1] = second.curve.full_knot_endpoints().endpoints();
+    let [lo, hi] = first.curve.full_knot_endpoints();
+    let [s0, s1] = second.curve.full_knot_endpoints();
     let [start, end] = if same { [s0, s1] } else { [s1, s0] };
     let second_at = |fraction: f64| interval_parameter([start, end], fraction);
     let eval_second = memoize(|fraction| curve_point(&second.curve, second_at(fraction)));
@@ -115,13 +117,7 @@ fn align_with_tolerance(
         }
         let mut ranked = Vec::new();
         for (i, pair) in samples.windows(2).enumerate() {
-            let direction = pair[1].vector_from(pair[0]);
-            let norm = direction.dot(direction);
-            if norm <= 0.0 || !norm.is_finite() {
-                return None;
-            }
-            let fraction = (point.vector_from(pair[0]).dot(direction) / norm).clamp(0.0, 1.0);
-            let distance = point.distance(pair[0].translated(direction, fraction));
+            let distance = point.segment_distance_if_nondegenerate(pair[0], pair[1])?;
             ranked.push((i, distance));
         }
         let &(index, _) = ranked.iter().min_by(|(_, a), (_, b)| a.total_cmp(b))?;
@@ -131,7 +127,9 @@ fn align_with_tolerance(
                 && i.checked_sub(1)
                     .and_then(|j| ranked.get(j))
                     .is_none_or(|&(_, d)| distance < d)
-                && ranked.get(i + 1).is_none_or(|&(_, d)| distance <= d)
+                && i.checked_add(1)
+                    .and_then(|j| ranked.get(j))
+                    .is_none_or(|&(_, d)| distance <= d)
         }) {
             return None;
         }
@@ -207,7 +205,7 @@ fn reproject_with_tolerance(
     max_lift: f64,
 ) -> Option<Use> {
     let same = edge_relation(edge, occurrence)?;
-    let [lo, hi] = occurrence.curve.full_knot_endpoints().endpoints();
+    let [lo, hi] = occurrence.curve.full_knot_endpoints();
     let occurrence_range = if same { [lo, hi] } else { [hi, lo] };
     let seed_fn = |fraction| {
         evaluate_uv(
@@ -218,10 +216,10 @@ fn reproject_with_tolerance(
     let (pcurve, lift_error_mm) = match surface {
         SolvedSurfaceGeometry::Nurbs(spline) => project_spline(edge, spline, seed_fn)?,
         analytic => {
-            let range = edge.curve.full_knot_endpoints().endpoints();
+            let range = edge.curve.full_knot_endpoints();
             let project = |parameter| {
                 let fraction =
-                    cadmpeg_ir::math::parameter_fraction(parameter, range[0], range[1])?.get();
+                    cadmpeg_ir::scalar::parameter_fraction(parameter, range[0], range[1])?.get();
                 let seed = seed_fn(fraction);
                 let point = curve_point(&edge.curve, parameter)?;
                 let mut uv = eval::analytic_surface_parameters_solved(analytic, point)?.get();
@@ -254,22 +252,23 @@ pub(super) fn project_spline(
     spline: &NurbsSurface,
     seed: impl Fn(f64) -> Option<Point2>,
 ) -> Option<(PcurveGeometry, f64)> {
-    let range = edge.curve.full_knot_endpoints().endpoints();
+    let range = edge.curve.full_knot_endpoints();
     let lift = |uv: Point2| {
         eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, spline, uv.u, uv.v)
             .ok()
             .map(FinitePoint3::get)
     };
     let project = |parameter| {
-        let fraction = cadmpeg_ir::math::parameter_fraction(parameter, range[0], range[1])?.get();
+        let fraction = cadmpeg_ir::scalar::parameter_fraction(parameter, range[0], range[1])?.get();
         let seed = seed(fraction)?;
         let point = curve_point(&edge.curve, parameter)?;
-        let uv = eval::nurbs_surface_parameter_near_point(
+        let uv = eval::nurbs_surface_parameter_and_point_near_point(
             EvaluationAdmission::Standard,
             spline,
             point,
             Some(seed),
         )
+        .map(|found| found.map(|(uv, _)| uv))
         .ok()??
         .get();
         let lifted = lift(uv)?;

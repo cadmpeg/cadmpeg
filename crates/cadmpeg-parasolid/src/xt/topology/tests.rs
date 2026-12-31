@@ -85,7 +85,7 @@ impl FixedLayout for FixtureLayout {
 fn a_spun_profile_range_is_stated_only_by_distinct_finite_bounds() {
     assert_eq!(super::spun_profile_range([0.5, 1.5]), Some([0.5, 1.5]));
     assert_eq!(super::spun_profile_range([1.5, 0.5]), Some([1.5, 0.5]));
-    let missing = crate::xt::driver::MISSING_TOLERANCE;
+    let missing = crate::records::fields::NULL_REAL;
     for unusable in [
         [0.5, 0.5],
         [0.0, -0.0],
@@ -808,6 +808,19 @@ fn face_record(xmt: u16, next_face: u16, shell: u16) -> Vec<u8> {
 }
 
 #[test]
+fn a_hollow_body_keeps_both_shells_in_the_region_chain() {
+    let mut stream = shell_record(0x100, 0x101, 1);
+    put_ref(&mut stream, 12, 0x102); // Link the outer shell to the cavity.
+    stream.extend(face_record(0x101, 1, 0x100));
+    stream.extend(shell_record(0x102, 0x103, 1));
+    stream.extend(face_record(0x103, 1, 0x102));
+
+    let graph = Graph::parse(&stream, &FixtureLayout);
+    assert_eq!(graph.body_shape_shells().count(), 2);
+    assert_eq!(graph.body_shape_face_count(), 2);
+}
+
+#[test]
 fn cyclic_shell_face_chains_are_rejected_in_one_lap() {
     const SHELLS: u16 = 1024;
     let mut stream = Vec::new();
@@ -848,6 +861,25 @@ fn last_face_shells_count_their_faces_from_the_shell_index() {
         let face = shell.xmt() + 1;
         assert_eq!(graph.shell_face_xmts(shell), Some(vec![face, face + 1]));
     }
+}
+
+/// `docs/formats/parasolid.md`: `face_anchor` heads the chain of the front faces of a sheet.
+#[test]
+fn a_sheet_shell_can_head_its_two_face_chains_with_two_faces() {
+    let faces = |anchor: u16| {
+        let mut stream = shell_record(0x100, 0x101, anchor);
+        stream.extend(face_record(0x101, 0x102, 0x100));
+        stream.extend(face_record(0x102, 1, 0x100));
+        stream.extend(face_record(0x103, 1, 0x200));
+        let graph = Graph::parse(&stream, &FixtureLayout);
+        let shells = graph.body_shape_shells().collect::<Vec<_>>();
+        let [shell] = shells[..] else {
+            return None;
+        };
+        graph.shell_face_xmts(shell)
+    };
+    assert_eq!(faces(0x102), Some(vec![0x101, 0x102]));
+    assert_eq!(faces(0x103), None, "a face of another shell");
 }
 
 #[test]
@@ -987,7 +1019,7 @@ fn a_graph_owned_point_has_no_magnitude_limit() {
         graph
             .get(NodeKind::Point, 11)
             .and_then(Node::point_position)
-            .map(cadmpeg_ir::units::FinitePoint3::get),
+            .map(cadmpeg_ir::scalar::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(
             1_001_000.0,
             f64::from_bits(1) * 1000.0,
@@ -1062,11 +1094,11 @@ fn a_missing_next_loop_leaves_the_chain_unresolved_and_the_prefix_readable() {
         Err(FaceLoopFailure::InvalidLoopChain { loop_xmt: 99 })
     );
     assert_eq!(
-        graph.face_loop_rings_before(
+        graph.face_loop_rings_until(
             4,
-            99,
             &std::collections::BTreeSet::new(),
-            UnpairedFinLink::Refused
+            UnpairedFinLink::Refused,
+            Some(99),
         ),
         Ok(rings)
     );
@@ -1558,6 +1590,62 @@ fn a_reciprocal_ring_has_no_unpaired_forward_link() {
     let rings = graph.face_loop_rings(4).expect("the ring closes");
     assert_eq!(rings, vec![(5, vec![30, 31, 32])]);
     assert!(!graph.ring_forward_link_unpaired(5, &rings[0].1));
+}
+
+#[test]
+fn body_node_ids_ignores_detached_fin_pointing_to_valid_loop() {
+    let mut stream = topology_partition_stream();
+    // Append an unlinked FIN whose loop back-pointer names the valid loop 5,
+    // with null edge (1) and null vertex (1), not reachable from loop 5's ring.
+    let mut detached = record(17, 23);
+    put_ref(&mut detached, 2, 99);
+    put_ref(&mut detached, 6, 5);
+    put_ref(&mut detached, 8, 99);
+    put_ref(&mut detached, 10, 99);
+    put_ref(&mut detached, 12, 1);
+    put_ref(&mut detached, 14, 1);
+    put_ref(&mut detached, 16, 1);
+    put_ref(&mut detached, 18, 1);
+    detached[22] = b'+';
+    stream.extend_from_slice(&detached);
+
+    let graph = Graph::parse(&stream, &FixtureLayout);
+    assert_eq!(graph.face_loop_rings(4), Ok(vec![(5, vec![7])]));
+    let scope = XtIdScope::new("test", "s0").expect("scope");
+    let body_id: BodyId = scope.id_from_display_kind("body", 2).expect("body id");
+    let ids = body_node_ids(&graph, &scope, "body").expect("body node ids");
+    assert!(
+        ids.contains_key(&body_id),
+        "valid body {body_id} should not be dropped by a detached FIN: {ids:?}"
+    );
+}
+
+#[test]
+fn declared_composite_curve_accepts_chart_with_null_end_terms() {
+    // Type-38 INTERSECTION with chart = 14 (>1), start term = 15 (>1), end term = 1 (null).
+    let mut stream = TYPE_38_SCHEMA_HEADER.to_vec();
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&12u16.to_be_bytes());
+    payload.extend_from_slice(&100u32.to_be_bytes());
+    for value in [1u16, 1, 1, 1, 1] {
+        payload.extend_from_slice(&value.to_be_bytes());
+    }
+    payload.push(b'+');
+    for value in [10u16, 11, 14, 15, 1, 1] {
+        payload.extend_from_slice(&value.to_be_bytes());
+    }
+    stream.extend_from_slice(&payload);
+
+    let declared = declared_composite_curves(&stream, &FixtureLayout, XtKind::Partition);
+    assert_eq!(
+        declared.len(),
+        1,
+        "expected chart with null end term to decode"
+    );
+    assert_eq!(declared[0].xmt, 12);
+    assert_eq!(declared[0].references[2].map(u32::from), Some(14));
+    assert_eq!(declared[0].references[3].map(u32::from), Some(15));
+    assert_eq!(declared[0].references[4], None);
 }
 
 fn pre11004_fin_record(xmt: u16, loop_xmt: u16, edge_xmt: u16, vertex_xmt: u16) -> Vec<u8> {

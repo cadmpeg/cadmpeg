@@ -3,17 +3,18 @@
 use crate::validate::design::fixture::{
     assert_finding, assert_no_design_finding, design_findings, family_findings, set_base,
 };
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{EvaluationStatus, StateBase};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::queries::design::DesignRecords;
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::test_support::design::{document, id};
 use cadmpeg_ir::topology::{Edge, EdgeEnds, FaceLoops, Loop, Shell};
-use cadmpeg_ir::units::FinitePoint3;
 
 fn delta(ir: &mut CadIr) -> &mut Topology {
     &mut ir.design.evaluations[0]
@@ -44,9 +45,8 @@ fn loop_of(ir: &CadIr, face: usize) -> Loop {
 }
 
 fn messages(ir: &CadIr, rule: &str) -> Vec<(Option<String>, String)> {
-    design_findings(ir)
+    crate::validate::design::fixture::design_rule_findings(ir, rule, None)
         .into_iter()
-        .filter(|finding| finding.rule.as_str() == rule)
         .map(|finding| (finding.entity, finding.message))
         .collect()
 }
@@ -297,7 +297,7 @@ fn the_findings_of_resolved_states_do_not_depend_on_the_workers() {
     let with = |workers| {
         family_findings(&ir, Check::Design, |ctx, ir, ids, findings| {
             let records = DesignRecords::new(ir);
-            super::super::check_resolved_states(ctx, &records, ids, workers, findings)
+            super::super::check_resolved_states(ctx, &records, ids, None, workers, findings)
         })
     };
     let serial = with(1);
@@ -498,7 +498,7 @@ fn compared_of_skips_base_when_now_is_clean_and_preserves_inherited_suppression(
     use super::Compared;
     let ir = document();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let doc = cadmpeg_ir::native::view::NativeView::new(&ir, None);
+    let doc = cadmpeg_ir::document::native_view::NativeView::new(&ir, None);
     let empty = Topology::default();
     let clean = Compared::of(&ctx, doc, || empty.clone(), empty.clone(), false, None).unwrap();
     assert!(clean.inherited.is_empty());

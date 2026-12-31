@@ -428,9 +428,8 @@ impl SectionRelationKind {
             _ => return Ok(()),
         };
         for length in lengths {
-            *length = Length::new(length.get() * scale.get()).ok_or_else(|| {
-                CodecError::NotImplemented("Creo scaled length must be finite".into())
-            })?;
+            crate::decode::build::units::scale_checked(length, scale)
+                .map_err(crate::decode::build::units::LengthScaleOverflow::into_error)?;
         }
         Ok(())
     }
@@ -517,7 +516,7 @@ mod tests {
         let stored = relation(distance(f64::MAX)).expect("stated distance");
         assert!(matches!(
             SectionRelation::read(stored, PositiveReal::new(25.4)),
-            Err(CodecError::NotImplemented(_))
+            Err(CodecError::Malformed(_))
         ));
     }
 

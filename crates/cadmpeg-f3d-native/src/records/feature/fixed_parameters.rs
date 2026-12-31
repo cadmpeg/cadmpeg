@@ -223,32 +223,33 @@ impl DesignFixedFilletLaw {
     }
 }
 
-/// One Fillet radius law carried by fixed scalar lanes.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignFixedFilletGroupWire {
-    /// Optional explicit dimensionless tangency-weight lane.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_tangency_weight"
-    )]
-    tangency_weight: Option<DesignFixedFilletScalar>,
-    /// One constant radius, or endpoint radii followed by intermediate radii,
-    /// in source centimetres.
-    radii: Vec<FiniteReal>,
-    /// Referenced radius scalar records in semantic radius order.
-    radius_record_indexes: Vec<u32>,
-    /// Byte offsets of the radius scalars in semantic radius order.
-    radius_offsets: Vec<u64>,
-    /// Normalized edge-chain positions paired with the intermediate radii.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    intermediate_parameters: Vec<FiniteReal>,
-    /// Referenced intermediate-position scalar records in source order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    intermediate_parameter_record_indexes: Vec<u32>,
-    /// Byte offsets of intermediate-position scalars in source order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    intermediate_parameter_offsets: Vec<u64>,
+crate::wire_forms::wire_forms! {
+    /// One Fillet radius law carried by fixed scalar lanes.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignFixedFilletGroupWire;
+    #[derive(Serialize)]
+    struct DesignFixedFilletGroupWireRef<'a>;
+    {
+        /// Optional explicit dimensionless tangency-weight lane.
+        #[serde(default, deserialize_with = "deserialize_tangency_weight", skip_serializing_if = "Option::is_none")]
+        tangency_weight: Option<DesignFixedFilletScalar> => Option<&'a DesignFixedFilletScalar>,
+        /// One constant radius, or endpoint radii followed by intermediate radii,
+        /// in source centimetres.
+        radii: Vec<FiniteReal> => FilletRadiusColumn<'a>,
+        /// Referenced radius scalar records in semantic radius order.
+        radius_record_indexes: Vec<u32> => FilletRadiusColumn<'a>,
+        /// Byte offsets of the radius scalars in semantic radius order.
+        radius_offsets: Vec<u64> => FilletRadiusColumn<'a>,
+        /// Normalized edge-chain positions paired with the intermediate radii.
+        #[serde(default, skip_serializing_if = "SliceColumn::is_empty")]
+        intermediate_parameters: Vec<FiniteReal> => SliceColumn<'a, DesignFixedFilletIntermediate, FiniteReal>,
+        /// Referenced intermediate-position scalar records in source order.
+        #[serde(default, skip_serializing_if = "SliceColumn::is_empty")]
+        intermediate_parameter_record_indexes: Vec<u32> => SliceColumn<'a, DesignFixedFilletIntermediate, u32>,
+        /// Byte offsets of intermediate-position scalars in source order.
+        #[serde(default, skip_serializing_if = "SliceColumn::is_empty")]
+        intermediate_parameter_offsets: Vec<u64> => SliceColumn<'a, DesignFixedFilletIntermediate, u64>,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -277,21 +278,6 @@ impl Serialize for FilletRadiusColumn<'_> {
             }
         }
     }
-}
-
-#[derive(Serialize)]
-struct DesignFixedFilletGroupWireRef<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tangency_weight: Option<&'a DesignFixedFilletScalar>,
-    radii: FilletRadiusColumn<'a>,
-    radius_record_indexes: FilletRadiusColumn<'a>,
-    radius_offsets: FilletRadiusColumn<'a>,
-    #[serde(skip_serializing_if = "SliceColumn::is_empty")]
-    intermediate_parameters: SliceColumn<'a, DesignFixedFilletIntermediate, FiniteReal>,
-    #[serde(skip_serializing_if = "SliceColumn::is_empty")]
-    intermediate_parameter_record_indexes: SliceColumn<'a, DesignFixedFilletIntermediate, u32>,
-    #[serde(skip_serializing_if = "SliceColumn::is_empty")]
-    intermediate_parameter_offsets: SliceColumn<'a, DesignFixedFilletIntermediate, u64>,
 }
 
 impl Serialize for DesignFixedFilletGroup {
@@ -384,44 +370,6 @@ impl TryFrom<DesignFixedFilletGroupWire> for DesignFixedFilletGroup {
             }
         };
         Self::try_new(wire.tangency_weight, law)
-    }
-}
-
-#[cfg(test)]
-impl From<DesignFixedFilletGroup> for DesignFixedFilletGroupWire {
-    fn from(group: DesignFixedFilletGroup) -> Self {
-        Self {
-            tangency_weight: group.tangency_weight,
-            radii: group.law.radii().map(|scalar| scalar.value).collect(),
-            radius_record_indexes: group
-                .law
-                .radii()
-                .map(|scalar| scalar.record_index)
-                .collect(),
-            radius_offsets: group
-                .law
-                .radii()
-                .map(|scalar| scalar.value_offset)
-                .collect(),
-            intermediate_parameters: group
-                .law
-                .intermediate()
-                .iter()
-                .map(|row| row.parameter.value)
-                .collect(),
-            intermediate_parameter_record_indexes: group
-                .law
-                .intermediate()
-                .iter()
-                .map(|row| row.parameter.record_index)
-                .collect(),
-            intermediate_parameter_offsets: group
-                .law
-                .intermediate()
-                .iter()
-                .map(|row| row.parameter.value_offset)
-                .collect(),
-        }
     }
 }
 

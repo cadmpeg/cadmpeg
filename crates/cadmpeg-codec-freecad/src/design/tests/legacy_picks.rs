@@ -8,7 +8,7 @@ use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
@@ -284,16 +284,16 @@ fn rolled_back_tip_resolves_dress_up_picks_in_current_state() {
     }
 }
 
-const STATELESS_MEMBER_DOCUMENT: &str = r#"<Document SchemaVersion="4" ProgramVersion="1.1" FileVersion="1">
+const LATER_STATE_DOCUMENT: &str = r#"<Document SchemaVersion="4" ProgramVersion="1.1" FileVersion="1">
 <Objects Count="4">
  <Object type="PartDesign::Body" name="Body" id="1"/>
  <Object type="PartDesign::Pad" name="Pad" id="2"/>
- <Object type="Sketcher::SketchObject" name="ExtraSketch" id="3"/>
+ <Object type="PartDesign::Pocket" name="Later" id="3"/>
  <Object type="PartDesign::Fillet" name="Fillet" id="4"/>
 </Objects>
 <ObjectData Count="4">
  <Object name="Body"><Properties Count="3">
-  <Property name="Group" type="App::PropertyLinkList"><LinkList count="3"><Link value="Pad"/><Link value="ExtraSketch"/><Link value="Fillet"/></LinkList></Property>
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="3"><Link value="Pad"/><Link value="Later"/><Link value="Fillet"/></LinkList></Property>
   <Property name="Tip" type="App::PropertyLink"><Link value="Fillet"/></Property>
   <Property name="Shape" type="Part::PropertyPartShape"><Part file="Body.Shape.brp"/></Property>
  </Properties></Object>
@@ -301,7 +301,7 @@ const STATELESS_MEMBER_DOCUMENT: &str = r#"<Document SchemaVersion="4" ProgramVe
   <Property name="BaseFeature" type="App::PropertyLink"><Link value=""/></Property>
   <Property name="Shape" type="Part::PropertyPartShape"><Part file="Pad.Shape.brp"/></Property>
  </Properties></Object>
- <Object name="ExtraSketch"><Properties Count="0"/></Object>
+ <Object name="Later"><Properties Count="0"/></Object>
  <Object name="Fillet"><Properties Count="4">
   <Property name="BaseFeature" type="App::PropertyLink"><Link value="Pad"/></Property>
   <Property name="Base" type="App::PropertyLinkSub"><LinkSub value="Pad" count="1"><Sub value="Edge2"/></LinkSub></Property>
@@ -312,7 +312,7 @@ const STATELESS_MEMBER_DOCUMENT: &str = r#"<Document SchemaVersion="4" ProgramVe
 
 fn witnessed_edge(brep: &[u8]) -> cadmpeg_ir::design::selection::Witness {
     let result = decode_entries(&[
-        ("Document.xml", STATELESS_MEMBER_DOCUMENT.as_bytes()),
+        ("Document.xml", LATER_STATE_DOCUMENT.as_bytes()),
         ("Pad.Shape.brp", brep),
         ("Fillet.Shape.brp", brep),
         ("Body.Shape.brp", brep),
@@ -341,7 +341,7 @@ fn witnessed_edge(brep: &[u8]) -> cadmpeg_ir::design::selection::Witness {
     picks.as_slice()[0]
         .witness
         .clone()
-        .expect("fallback witness geometry when no stored state enters the dress-up")
+        .expect("witness geometry when the entering state is not that of the picked shape")
 }
 
 #[test]

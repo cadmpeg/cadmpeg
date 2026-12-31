@@ -119,9 +119,11 @@ fn scrubbed_set(
         changed: Vec::new(),
         unchecked: Vec::new(),
     };
+    let stream = View::over_retained(&bytes);
     properties(
         &ctx,
-        View::over_retained(&bytes),
+        stream,
+        crate::property_sections::open(stream).unwrap(),
         &mut patched,
         "SummaryInformation",
         &mut report,
@@ -215,4 +217,69 @@ fn sections_in_descending_order_are_scrubbed() {
     assert_ne!(bytes, original);
     assert_eq!(report.changed.len(), 2);
     assert!(!bytes.windows(4).any(|window| window == b"Name"));
+}
+
+#[test]
+fn compound_binary_saved_property_streams_are_scrubbed() {
+    for name in ["Config-0-Properties", "ISolidWorksInformation"] {
+        let mut source =
+            crate::test_support::container::scrub_property_fixture(65001, b"SecretName\0");
+        let entry = &mut source[640..768];
+        entry[..64].fill(0);
+        for (index, unit) in name.encode_utf16().chain(std::iter::once(0)).enumerate() {
+            entry[index * 2..index * 2 + 2].copy_from_slice(&unit.to_le_bytes());
+        }
+        entry[64..66].copy_from_slice(
+            &((u16::try_from(name.encode_utf16().count()).unwrap() + 1) * 2).to_le_bytes(),
+        );
+        let (output, report) = scrub(&source).unwrap();
+        assert!(
+            !output
+                .windows(b"SecretName".len())
+                .any(|w| w == b"SecretName"),
+            "{name} left SecretName unscrubbed: unchecked={:?}",
+            report.unchecked
+        );
+        assert_eq!(report.changed.len(), 1, "{name}");
+    }
+}
+
+#[test]
+fn xml_property_with_fpvals_cache_is_scrubbed() {
+    let xml = br#"<Properties xmlns:v="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property IsEquation="False" name="Author" pid="2"><v:lpwstr>Private</v:lpwstr><FPVals><FPVal>Cached</FPVal></FPVals></property><property IsEquation="False" name="Note" pid="3"><v:lpstr>Value</v:lpstr><FPVals><v:lpstr>CachedTwo</v:lpstr></FPVals></property></Properties>"#;
+    let (bytes, report) = patch(xml);
+    for needle in [b"Private".as_slice(), b"Cached", b"Value", b"CachedTwo"] {
+        assert!(
+            !bytes.windows(needle.len()).any(|w| w == needle),
+            "left {:?} unscrubbed in {}",
+            std::str::from_utf8(needle),
+            String::from_utf8_lossy(&bytes)
+        );
+    }
+    assert_eq!(report.changed.len(), 4);
+}
+
+#[test]
+fn malformed_binary_saved_property_stream_reports_property_set() {
+    let mut source = crate::test_support::container::scrub_property_fixture(65001, b"SecretName\0");
+    let entry = &mut source[640..768];
+    let name = "Config-0-Properties";
+    entry[..64].fill(0);
+    for (index, unit) in name.encode_utf16().chain(std::iter::once(0)).enumerate() {
+        entry[index * 2..index * 2 + 2].copy_from_slice(&unit.to_le_bytes());
+    }
+    entry[64..66].copy_from_slice(
+        &((u16::try_from(name.encode_utf16().count()).unwrap() + 1) * 2).to_le_bytes(),
+    );
+    // Corrupt the section count (bytes 24..28 of the property stream) while keeping 0xfe 0xff.
+    source[1024 + 24..1024 + 28].copy_from_slice(&0_u32.to_le_bytes());
+    let (_, report) = scrub(&source).unwrap();
+    assert!(
+        report
+            .unchecked
+            .iter()
+            .any(|item| item == "Config-0-Properties: malformed property set"),
+        "{:?}",
+        report.unchecked
+    );
 }

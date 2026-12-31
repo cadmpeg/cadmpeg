@@ -2,6 +2,8 @@
 //! `.ol` geometry members (§4): the header, the stream directory, the
 //! preamble block, and the streams the decoder reads.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod attributes;
 mod edges;
 mod surface;
@@ -16,8 +18,8 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, 
 use crate::layout::{ol_directory_entry as entry, ol_header, ol_preamble_block as preamble, token};
 use crate::loss::{LossTally, PvzLossCode};
 use crate::read::{at, record};
-pub(crate) use attributes::{Appearance, AppearanceTable};
-pub(crate) use surface::Mesh;
+pub(crate) use attributes::{Appearance, AppearanceTable, AppearanceTailSummary};
+pub(crate) use surface::{Mesh, SurfaceScopeSummary};
 
 const SIGNATURE_LEN: usize = 10;
 const DIRECTORY_COUNT_LEN: u64 = 4;
@@ -129,10 +131,16 @@ impl<'a> Container<'a> {
             )));
         }
         let mut streams = Vec::with_capacity(entries.len());
-        let sentinel_index = entries.len() - 1;
+        let sentinel_index = entries
+            .len()
+            .checked_sub(1)
+            .ok_or_else(|| CodecError::malformed("geometry directory has no end sentinel"))?;
         for (index, pair) in entries.windows(2).enumerate() {
             let ((id, start), (next_id, stop)) = (pair[0], pair[1]);
-            if index + 1 < sentinel_index && next_id <= id {
+            let next_index = index
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("geometry directory index overflows"))?;
+            if next_index < sentinel_index && next_id <= id {
                 return Err(CodecError::malformed(format_args!(
                     "geometry directory lists stream {next_id:#010x} after {id:#010x}"
                 )));
@@ -183,15 +191,26 @@ pub(crate) fn stored_exact_streams<'m>(
         .collect())
 }
 
-pub(crate) fn stream_part<'m>(name: &str, member: View<'_>, stored: View<'m>) -> Part<'m> {
-    Part::at(
+pub(crate) fn stream_part<'m>(
+    name: &str,
+    member: View<'_>,
+    stored: View<'m>,
+) -> Result<Part<'m>, CodecError> {
+    let offset = stored.start().checked_sub(member.start()).ok_or_else(|| {
+        CodecError::malformed(format_args!(
+            "geometry stream offset {} precedes member start {}",
+            stored.start(),
+            member.start()
+        ))
+    })?;
+    Ok(Part::at(
         "pvz",
         "ol-stream",
-        u64_from_index(stored.start().abs_diff(member.start())),
+        u64_from_index(offset),
         stored.window(),
         [ArenaClass::Model],
     )
-    .in_stream(crate::ids::member_stream_name(name))
+    .in_stream(crate::ids::member_stream_name(name)))
 }
 
 fn is_exact(id: u32) -> bool {
@@ -234,7 +253,7 @@ pub(crate) fn decode(
     let appearances = match container.stream(token::STREAM_ATTRIBUTES) {
         Some(stored) => read_stream(
             ctx,
-            stream_part(name, member, stored),
+            stream_part(name, member, stored)?,
             stored,
             (&mut residue, &mut given_up),
             (token::STREAM_ATTRIBUTES, "attribute"),
@@ -251,7 +270,7 @@ pub(crate) fn decode(
     let meshes = match container.stream(token::STREAM_SURFACE_TESSELLATION) {
         Some(stored) => read_stream(
             ctx,
-            stream_part(name, member, stored),
+            stream_part(name, member, stored)?,
             stored,
             (&mut residue, &mut given_up),
             (token::STREAM_SURFACE_TESSELLATION, "surface tessellation"),
@@ -270,16 +289,16 @@ pub(crate) fn decode(
     if let Some(stored) = container.stream(token::STREAM_EDGE_TESSELLATION) {
         let polylines = read_stream(
             ctx,
-            stream_part(name, member, stored),
+            stream_part(name, member, stored)?,
             stored,
             (&mut residue, &mut given_up),
             (token::STREAM_EDGE_TESSELLATION, "edge tessellation"),
             |stream, local| edges::read(ctx, stream, token::STREAM_EDGE_TESSELLATION, local),
         )?;
         for polyline in polylines.into_iter().flatten() {
-            residue.edge_polylines += 1;
-            residue.edge_points += polyline.points.len();
-            residue.edge_segments += polyline.segments.len();
+            add_count(&mut residue.edge_polylines, 1)?;
+            add_count(&mut residue.edge_points, polyline.points.len())?;
+            add_count(&mut residue.edge_segments, polyline.segments.len())?;
         }
     }
     Ok(MemberGeometry {
@@ -301,7 +320,7 @@ fn read_stream<T>(
 ) -> Result<Option<T>, CodecError> {
     let mut local = MemberResidue::default();
     let value = ctx.decode_part(part, Cause::Unreadable, given_up, || {
-        crate::gzip::expand(ctx, stored)
+        cadmpeg_container::compression::inflate_gzip_member(ctx, stored)
             .and_then(|stream| read(stream, &mut local))
             .map_err(|error| match error {
                 error @ (CodecError::Io(_) | CodecError::ResourceLimit(_)) => error,
@@ -311,23 +330,31 @@ fn read_stream<T>(
             })
     })?;
     if value.is_some() {
-        residue.merge(&local);
+        residue.merge(&local)?;
     }
     Ok(value)
+}
+
+pub(super) fn add_count(target: &mut usize, delta: usize) -> Result<(), CodecError> {
+    *target = target
+        .checked_add(delta)
+        .ok_or_else(|| CodecError::malformed("PVZ geometry counter overflows"))?;
+    Ok(())
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct StreamTally(BTreeMap<u32, usize>);
 
 impl StreamTally {
-    pub(crate) fn count(&mut self, tag: u32) {
-        *self.0.entry(tag).or_default() += 1;
+    pub(crate) fn count(&mut self, tag: u32) -> Result<(), CodecError> {
+        add_count(self.0.entry(tag).or_default(), 1)
     }
 
-    fn absorb(&mut self, other: &Self) {
+    fn absorb(&mut self, other: &Self) -> Result<(), CodecError> {
         for (tag, count) in &other.0 {
-            *self.0.entry(*tag).or_default() += count;
+            add_count(self.0.entry(*tag).or_default(), *count)?;
         }
+        Ok(())
     }
 
     fn is_empty(&self) -> bool {
@@ -353,7 +380,9 @@ pub(crate) struct UnreadReference {
 #[derive(Debug, Default)]
 pub(crate) struct MemberResidue {
     pub(crate) attribute_records: StreamTally,
+    pub(crate) appearance_tail: AppearanceTailSummary,
     pub(crate) surface_records: StreamTally,
+    pub(crate) surface_scope: SurfaceScopeSummary,
     pub(crate) edge_records: StreamTally,
     pub(crate) appearance_orphan_values: usize,
     pub(crate) appearance_redefinitions: usize,
@@ -369,20 +398,29 @@ pub(crate) struct MemberResidue {
 }
 
 impl MemberResidue {
-    fn merge(&mut self, other: &Self) {
-        self.attribute_records.absorb(&other.attribute_records);
-        self.surface_records.absorb(&other.surface_records);
-        self.edge_records.absorb(&other.edge_records);
-        self.appearance_orphan_values += other.appearance_orphan_values;
-        self.appearance_redefinitions += other.appearance_redefinitions;
-        self.appearance_unresolved += other.appearance_unresolved;
+    fn merge(&mut self, other: &Self) -> Result<(), CodecError> {
+        self.attribute_records.absorb(&other.attribute_records)?;
+        self.appearance_tail.absorb(&other.appearance_tail)?;
+        self.surface_records.absorb(&other.surface_records)?;
+        self.surface_scope.absorb(&other.surface_scope)?;
+        self.edge_records.absorb(&other.edge_records)?;
+        add_count(
+            &mut self.appearance_orphan_values,
+            other.appearance_orphan_values,
+        )?;
+        add_count(
+            &mut self.appearance_redefinitions,
+            other.appearance_redefinitions,
+        )?;
+        add_count(&mut self.appearance_unresolved, other.appearance_unresolved)?;
         self.tally.merge(&other.tally);
         self.unread_references
             .extend(other.unread_references.iter().cloned());
-        self.edge_index_tables += other.edge_index_tables;
-        self.edge_polylines += other.edge_polylines;
-        self.edge_points += other.edge_points;
-        self.edge_segments += other.edge_segments;
+        add_count(&mut self.edge_index_tables, other.edge_index_tables)?;
+        add_count(&mut self.edge_polylines, other.edge_polylines)?;
+        add_count(&mut self.edge_points, other.edge_points)?;
+        add_count(&mut self.edge_segments, other.edge_segments)?;
+        Ok(())
     }
 }
 
@@ -395,8 +433,8 @@ pub(crate) struct PackageResidue {
 }
 
 impl PackageResidue {
-    pub(crate) fn absorb(&mut self, name: &str, residue: &MemberResidue) {
-        self.total.merge(residue);
+    pub(crate) fn absorb(&mut self, name: &str, residue: &MemberResidue) -> Result<(), CodecError> {
+        self.total.merge(residue)?;
         for reason in &residue.failed_streams {
             self.failures.push((name.to_owned(), reason.clone()));
         }
@@ -410,6 +448,7 @@ impl PackageResidue {
             self.unknown_streams
                 .push((name.to_owned(), residue.unknown_streams.clone()));
         }
+        Ok(())
     }
 
     pub(crate) fn losses(&self) -> Vec<LossNote> {
@@ -451,10 +490,10 @@ impl PackageResidue {
             .costing("the patches that name the entry have no appearance")
             .loss()
         }));
-        let appearance_defects = total.appearance_orphan_values
-            + total.appearance_redefinitions
-            + total.appearance_unresolved;
-        if appearance_defects > 0 {
+        if total.appearance_orphan_values > 0
+            || total.appearance_redefinitions > 0
+            || total.appearance_unresolved > 0
+        {
             losses.push(PvzLossCode::AttributeAppearanceUnresolved.note(format!(
                 "{} appearance values without a following reference, {} repeated definitions \
                  of one base index, and {} patch appearances with no defined appearance were \
@@ -465,9 +504,14 @@ impl PackageResidue {
             )));
         }
         if !total.surface_records.is_empty() {
+            let scope_note = if total.surface_scope.is_empty() {
+                String::new()
+            } else {
+                format!("; {}", total.surface_scope.describe())
+            };
             losses.push(PvzLossCode::TessellationRecordsUndecoded.note(format!(
                 "surface-tessellation records outside the patch, vertex, and triangle records \
-                 were not transferred: {} (PVZ-15)",
+                 were not transferred: {} (PVZ-15){scope_note}",
                 total.surface_records.describe()
             )));
         }
@@ -488,7 +532,13 @@ impl PackageResidue {
                 }
             )));
         }
-        losses.extend(total.tally.notes(""));
+        let tail_kind = PvzLossCode::AttributeAppearanceTail.kind();
+        losses.extend(total.tally.notes("").map(|mut note| {
+            if note.code == tail_kind && total.appearance_tail.total > 0 {
+                note.message = format!("{}; {}", note.message, total.appearance_tail.describe());
+            }
+            note
+        }));
         losses
     }
 }

@@ -1,89 +1,51 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete counted and ABR lane admission.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{AbrLane, CountedLane, ABR_TERMINATOR, COUNTED_PREFIX, COUNTED_TERMINATOR};
 use crate::om::compact::{CountedIndexMembers, LocatedCompactIndex, NullableCompactIndex};
 use cadmpeg_core::CodecError;
 
 pub(crate) fn abr_lanes(bytes: &[u8]) -> Vec<AbrLane> {
-    let mut lanes = Vec::new();
-    let mut start = 0;
-    while start < bytes.len() {
+    crate::om::scan::frames(bytes, |start| {
         if bytes[start] != 0x11 {
-            start += 1;
-            continue;
+            return None;
         }
-        let mut at = start + 1;
-        let tokens = (|| {
-            let mut slots = [None; 16];
-            for slot in &mut slots {
-                let token = NullableCompactIndex::read(bytes, at)?;
-                at += token.raw().len();
-                *slot = token.atom.map(Into::into);
-            }
-            Some(slots)
-        })();
-        let Some(tokens) = tokens else {
-            start += 1;
-            continue;
-        };
-        let Some(end) = at.checked_add(ABR_TERMINATOR.len()) else {
-            start += 1;
-            continue;
-        };
-        if bytes.get(at..end) == Some(&ABR_TERMINATOR) {
-            if let Some(lane) = AbrLane::<(), usize>::new(tokens, start) {
-                lanes.push(lane);
-            }
-            start = end;
-        } else {
-            start += 1;
-        }
-    }
-    lanes
+        let mut at = start.checked_add(1_usize)?;
+        let tokens = crate::om::read_fixed_array(bytes, &mut at, |bytes, offset| {
+            let token = NullableCompactIndex::read(bytes, offset)?;
+            Some((token.atom.map(Into::into), token.raw().len()))
+        })?;
+        let end = at.checked_add(ABR_TERMINATOR.len())?;
+        (bytes.get(at..end) == Some(&ABR_TERMINATOR))
+            .then(|| (AbrLane::<(), usize>::new(tokens, start), end))
+    })
 }
 
 pub(crate) fn counted_lanes(bytes: &[u8]) -> Result<Vec<CountedLane>, CodecError> {
-    let decode = |start: usize| -> Result<Option<(CountedLane, usize)>, CodecError> {
-        let Some((anchor, members_start, member_count, end)) = (|| {
+    crate::om::scan::try_frames(bytes, |start| {
+        let lane = (|| {
             (bytes.get(start) == Some(&0x01)).then_some(())?;
-            let declared_count = *bytes.get(start + 1)?;
+            let declared_count = *bytes.get(start.checked_add(1_usize)?)?;
             (declared_count >= 3).then_some(())?;
-            let anchor = LocatedCompactIndex::read(bytes, start + usize::from(COUNTED_PREFIX))?;
-            let members_start = anchor.offset + anchor.atom.raw().len();
-            let mut at = members_start;
-            for _ in 0..usize::from(declared_count) - 2 {
-                at += LocatedCompactIndex::read(bytes, at)?.atom.raw().len();
+            let anchor =
+                LocatedCompactIndex::read(bytes, start.checked_add(usize::from(COUNTED_PREFIX))?)?;
+            let mut at = anchor.offset.checked_add(anchor.atom.raw().len())?;
+            let member_count = usize::from(declared_count).checked_sub(2_usize)?;
+            let mut members = Vec::new();
+            for _ in 0..member_count {
+                let token = LocatedCompactIndex::read(bytes, at)?;
+                at = at.checked_add(token.atom.raw().len())?;
+                members.push(token.atom.into());
             }
             let end = at.checked_add(COUNTED_TERMINATOR.len())?;
             (bytes.get(at..end) == Some(&COUNTED_TERMINATOR)).then_some(())?;
-            Some((anchor, members_start, usize::from(declared_count) - 2, end))
-        })() else {
-            return Ok(None);
-        };
-        let mut members = Vec::new();
-        let mut at = members_start;
-        for _ in 0..member_count {
-            let Some(token) = LocatedCompactIndex::read(bytes, at) else {
-                return Ok(None);
-            };
-            at += token.atom.raw().len();
-            members.push(token.atom.into());
-        }
-        Ok(CountedIndexMembers::new(members)
-            .ok()
-            .and_then(|members| CountedLane::<(), usize>::new(anchor.atom.into(), members, start))
-            .map(|lane| (lane, end)))
-    };
-    let mut lanes = Vec::new();
-    let mut start = 0;
-    while start + 4 <= bytes.len() {
-        if let Some((lane, end)) = decode(start)? {
-            lanes.push(lane);
-            start = end;
-        } else {
-            start += 1;
-        }
-    }
-    Ok(lanes)
+            let lane = CountedIndexMembers::new(members).ok().and_then(|members| {
+                CountedLane::<(), usize>::new(anchor.atom.into(), members, start)
+            })?;
+            Some((Some(lane), end))
+        })();
+        Ok(lane)
+    })
 }

@@ -15,10 +15,10 @@ use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::scalar::UnitVector2;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveAngle, PositiveLength};
 use cadmpeg_ir::test_support::design::{document, id, parameter};
 use cadmpeg_ir::transform::Transform2;
-use cadmpeg_ir::units::UnitVector2;
 
 const LINEAR: f64 = 1.0 / 1024.0;
 const ANGULAR: f64 = 1.0 / 1024.0;
@@ -326,8 +326,8 @@ fn spatial_constraints_check_current_active_geometry() {
     use cadmpeg_ir::geometry::analytic::LineCurve;
     use cadmpeg_ir::geometry::InlineCurve;
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::topology::IncreasingParameterInterval;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
     let mut ir = document();
     ir.design.spatial_sketches.push(SpatialSketch::new(
@@ -498,7 +498,7 @@ fn the_distance_between_parallel_lines_is_read_within_the_angular_tolerance() {
     assert_eq!(apart(crossing, 1.0), 0);
     let unbounded = PlanarCurve::InfiniteLine {
         through: point2(1000.0, 5.0),
-        direction: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+        direction: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
     };
     assert_eq!(apart(unbounded.clone(), 5.0), 0);
     assert_eq!(apart(unbounded, 6.0), 1);

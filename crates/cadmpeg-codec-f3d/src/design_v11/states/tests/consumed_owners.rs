@@ -264,6 +264,7 @@ fn consumed_of(
     );
     let consumed = crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
         let reader = Reader {
+            pose_gap: &mut None,
             workers: 1,
             projected_ends: 0,
             ctx,
@@ -281,6 +282,7 @@ fn consumed_of(
             digests: crate::design_v11::states::DigestCache::default(),
             losses: &mut Vec::new(),
             head_consumed: &mut BTreeMap::new(),
+            head_working: &mut BTreeSet::new(),
             inferred: &mut BTreeSet::new(),
         };
         reader.consumed(

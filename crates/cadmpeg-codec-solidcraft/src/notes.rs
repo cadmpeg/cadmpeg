@@ -11,7 +11,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, IdentityKey, PmiId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::pmi::{Placement, PmiAnnotation, PmiDefinition, Presentation, PresentationForm};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use serde_json::Value;
 
 use crate::loss::SolidcraftLossCode;

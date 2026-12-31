@@ -20,7 +20,7 @@ use crate::reader::topology::{
     PCURVE_LOCUS_SAMPLE_COUNT,
 };
 use crate::test_support::assert_valid;
-use crate::test_support::exchange::decode_source;
+use crate::test_support::exchange::{decode_patched, decode_source};
 use crate::test_support::has_loss;
 use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -159,7 +159,7 @@ fn stale_trim_recovery_is_retained_above_step_tolerance() {
         .expect("stale trimmed pcurve use");
     assert_eq!(
         use_.parameter_range
-            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints),
+            .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints),
         Some([1.0, 0.0]),
         "the loop of the reversed shell runs against the edge"
     );
@@ -334,9 +334,11 @@ fn one_document_warning_counts_every_admitted_pcurve_relation() {
 
 #[test]
 fn a_discarded_topology_root_counts_no_admitted_relation() {
-    let source = include_str!("data/tp12_two_admissions.p21")
-        .replace("#55=OPEN_SHELL('',(#54));", "#55=OPEN_SHELL('',(#54,#52));");
-    let decoded = decode_source(source);
+    let decoded = decode_patched(
+        include_str!("data/tp12_two_admissions.p21"),
+        &[("#55=OPEN_SHELL('',(#54));", "#55=OPEN_SHELL('',(#54,#52));")],
+        "",
+    );
 
     assert!(has_loss(
         &decoded.report().losses,
@@ -353,10 +355,11 @@ fn a_discarded_topology_root_counts_no_admitted_relation() {
 
 #[test]
 fn single_pcurve_with_unresolved_vertex_carrier_reports_loss() {
-    let source = std::str::from_utf8(include_bytes!("data/tp09_divergent_interior.p21"))
-        .expect("fixture is UTF-8")
-        .replace("#7=VERTEX_POINT('',#4);", "#7=VERTEX_POINT('',#9);");
-    let decoded = decode_source(source);
+    let decoded = decode_patched(
+        include_str!("data/tp09_divergent_interior.p21"),
+        &[("#7=VERTEX_POINT('',#4);", "#7=VERTEX_POINT('',#9);")],
+        "",
+    );
 
     assert!(has_loss(
         &decoded.report().losses,

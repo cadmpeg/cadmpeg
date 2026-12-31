@@ -7,7 +7,6 @@
 
 use std::cell::Cell;
 
-use super::super::dimensions::from_cache;
 use super::super::parameters::cache_in;
 use super::{error, warning, Site};
 use cadmpeg_ir::design::configuration::DesignConfiguration;
@@ -29,14 +28,11 @@ impl<'v, 'a> Values<'v, 'a> {
     }
 
     pub(super) fn get<T: Bound + Clone>(&self, dimension: &Dimension<T>) -> Option<T> {
-        let (parameter, negated) = match dimension {
-            Dimension::Literal(value) => return Some(value.clone()),
-            Dimension::Parameter(parameter) => (parameter, false),
-            Dimension::Negated(parameter) => (parameter, true),
-        };
-        self.bound.set(true);
-        let (index, chain) = self.configuration?;
-        from_cache(cache_in(index, chain, parameter)?, negated)
+        super::super::dimensions::resolve_dimension(dimension, |parameter| {
+            self.bound.set(true);
+            let (index, chain) = self.configuration?;
+            cache_in(index, chain, parameter)
+        })
     }
 }
 

@@ -50,14 +50,26 @@ pub struct StreamAttributes {
 }
 
 #[derive(Default)]
+struct LazyPositions(OnceCell<HashMap<String, usize>>);
+
+impl LazyPositions {
+    fn get<T>(&self, items: &[T], id: impl Fn(&T) -> &str, target: &str) -> Option<usize> {
+        self.0
+            .get_or_init(|| first_positions(items, id))
+            .get(target)
+            .copied()
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct TopologyPositions {
-    bodies: OnceCell<HashMap<String, usize>>,
-    shells: OnceCell<HashMap<String, usize>>,
-    faces: OnceCell<HashMap<String, usize>>,
-    loops: OnceCell<HashMap<String, usize>>,
-    coedges: OnceCell<HashMap<String, usize>>,
-    edges: OnceCell<HashMap<String, usize>>,
-    vertices: OnceCell<HashMap<String, usize>>,
+    bodies: LazyPositions,
+    shells: LazyPositions,
+    faces: LazyPositions,
+    loops: LazyPositions,
+    coedges: LazyPositions,
+    edges: LazyPositions,
+    vertices: LazyPositions,
 }
 
 fn first_positions<T>(items: &[T], id: impl Fn(&T) -> &str) -> HashMap<String, usize> {
@@ -71,51 +83,37 @@ fn first_positions<T>(items: &[T], id: impl Fn(&T) -> &str) -> HashMap<String, u
 impl TopologyPositions {
     fn body(&self, ir: &CadIr, id: &str) -> Option<usize> {
         self.bodies
-            .get_or_init(|| first_positions(&ir.geometry.bodies, |item| item.id.as_str()))
-            .get(id)
-            .copied()
+            .get(&ir.geometry.bodies, |item| item.id.as_str(), id)
     }
 
     fn shell(&self, ir: &CadIr, id: &str) -> Option<usize> {
         self.shells
-            .get_or_init(|| first_positions(&ir.geometry.shells, |item| item.id.as_str()))
-            .get(id)
-            .copied()
+            .get(&ir.geometry.shells, |item| item.id.as_str(), id)
     }
 
     fn face(&self, ir: &CadIr, id: &str) -> Option<usize> {
         self.faces
-            .get_or_init(|| first_positions(&ir.geometry.faces, |item| item.id.as_str()))
-            .get(id)
-            .copied()
+            .get(&ir.geometry.faces, |item| item.id.as_str(), id)
     }
 
     fn loop_(&self, ir: &CadIr, id: &str) -> Option<usize> {
         self.loops
-            .get_or_init(|| first_positions(&ir.geometry.loops, |item| item.id.as_str()))
-            .get(id)
-            .copied()
+            .get(&ir.geometry.loops, |item| item.id.as_str(), id)
     }
 
     fn coedge(&self, ir: &CadIr, id: &str) -> Option<usize> {
         self.coedges
-            .get_or_init(|| first_positions(&ir.geometry.coedges, |item| item.id.as_str()))
-            .get(id)
-            .copied()
+            .get(&ir.geometry.coedges, |item| item.id.as_str(), id)
     }
 
     fn edge(&self, ir: &CadIr, id: &str) -> Option<usize> {
         self.edges
-            .get_or_init(|| first_positions(&ir.geometry.edges, |item| item.id.as_str()))
-            .get(id)
-            .copied()
+            .get(&ir.geometry.edges, |item| item.id.as_str(), id)
     }
 
     fn vertex(&self, ir: &CadIr, id: &str) -> Option<usize> {
         self.vertices
-            .get_or_init(|| first_positions(&ir.geometry.vertices, |item| item.id.as_str()))
-            .get(id)
-            .copied()
+            .get(&ir.geometry.vertices, |item| item.id.as_str(), id)
     }
 }
 

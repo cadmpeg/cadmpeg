@@ -218,7 +218,17 @@ fn coincident_fragment_ordinals_preserve_the_whole_triangle_across_a_divider() {
 }
 
 fn selected_with_hole(left: f64, right: f64) -> Option<Vec<SketchProfileRegion>> {
+    selected_with_hole_beside(left, right, None, &ProfileGeometryWork::new())
+}
+
+fn selected_with_hole_beside(
+    left: f64,
+    right: f64,
+    other: Option<SketchEntity>,
+    work: &ProfileGeometryWork,
+) -> Option<Vec<SketchProfileRegion>> {
     let (sketch, mut entities, members) = divided_rectangle();
+    entities.extend(other);
     let points = [
         Point2::new(left, 1.0),
         Point2::new(right, 1.0),
@@ -251,7 +261,7 @@ fn selected_with_hole(left: f64, right: f64) -> Option<Vec<SketchProfileRegion>>
             &entities,
             &rings,
             LOOP_UNION_TOLERANCE,
-            &ProfileGeometryWork::new(),
+            work,
             ctx,
             true,
         )
@@ -289,6 +299,47 @@ fn split_exterior_keeps_a_hole_in_its_containing_half() {
     assert_eq!(counts, [0, 1]);
 }
 
+/// A straight spline that starts at (100, 100).
+fn distant_spline(sketch: &Sketch) -> SketchEntity {
+    let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point2::new(100.0, 100.0), Point2::new(110.0, 100.0)],
+        None,
+        false,
+    )
+    .unwrap();
+    SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#distant-spline").unwrap(),
+        sketch.id.clone(),
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)),
+    )
+}
+
+/// The search beside a spline leaves its work to the later selections.
+#[test]
+fn a_distant_spline_changes_no_face_inside_an_outline_with_a_hole() {
+    let (sketch, _, _) = divided_rectangle();
+    let work = ProfileGeometryWork::new();
+    let beside = selected_with_hole_beside(0.5, 1.5, Some(distant_spline(&sketch)), &work);
+    assert_eq!(beside.unwrap(), selected_with_hole(0.5, 1.5).unwrap());
+    assert_eq!(work.arrangement.consumed(), 0);
+
+    let mut limited = ProfileGeometryWork::new();
+    limited.isolated_limit = 1;
+    let beside = selected_with_hole_beside(0.5, 1.5, Some(distant_spline(&sketch)), &limited);
+    assert!(beside.is_none());
+    assert!(limited.notes.get().holds(ProfileNotes::ARRANGEMENT_SKIPPED));
+}
+
+#[test]
+fn one_stored_loop_stays_native_beside_a_spline() {
+    let (sketch, mut entities, members) = divided_rectangle();
+    assert!(selected(&sketch, &entities, &members).is_some());
+    entities.push(distant_spline(&sketch));
+    assert!(selected(&sketch, &entities, &members).is_none());
+}
+
 #[test]
 fn hole_crossing_the_split_is_refused() {
     assert!(selected_with_hole(1.5, 2.5).is_none());
@@ -301,8 +352,8 @@ fn ellipse_rings_refuse_before_spending_the_shared_arrangement_budget() {
         SketchEntityId::mint("synthetic:test:id#ellipse").unwrap(),
         sketch.id.clone(),
         SketchGeometry::Curve(PlanarCurve::Ellipse {
-            center: cadmpeg_ir::units::FinitePoint2::new(Point2::new(1.0, 1.0)).unwrap(),
-            major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+            center: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(1.0, 1.0)).unwrap(),
+            major: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
             radii: [0.25, 0.125]
                 .map(|radius| cadmpeg_ir::scalar::PositiveLength::new(radius).unwrap()),
             range: None,
@@ -319,7 +370,8 @@ fn ellipse_rings_refuse_before_spending_the_shared_arrangement_budget() {
         )],
     ];
     entities.push(ellipse);
-    let work = ProfileGeometryWork::with_arrangement_work(1);
+    let mut work = ProfileGeometryWork::with_arrangement_work(1);
+    work.isolated_limit = 1;
     assert!(crate::test_support::with_decode_context(|ctx| {
         resolve_rings(
             &sketch,
@@ -333,6 +385,7 @@ fn ellipse_rings_refuse_before_spending_the_shared_arrangement_budget() {
     })
     .unwrap()
     .is_none());
+    assert!(!work.notes.get().holds(ProfileNotes::ARRANGEMENT_SKIPPED));
     assert!(work.arrangement.charge_by(1));
 }
 
@@ -546,15 +599,6 @@ fn circle_rings_in_disjoint_boxes_decline_without_containment_work() {
                 LOOP_UNION_TOLERANCE,
                 &rings_only,
                 ctx
-            )?
-            .is_some());
-            assert!(curve_arrangement_faces(
-                &sketch,
-                selected,
-                LOOP_UNION_TOLERANCE,
-                &rings_only,
-                ctx,
-                true
             )?
             .is_some());
         }
@@ -1249,11 +1293,21 @@ fn twin_circles_with_adjacent_pieces_canceling_pi_resolve_with_assumption() {
         crate::loss::F3dLossCode::FeatureProfileCoincidentCirclePieceAssumed.kind()
     );
 
-    let mut reversed = program;
+    let mut reversed = program.clone();
     reversed.reverse();
     let (rev_regions, rev_losses) = run(reversed, true);
     assert_eq!(rev_regions.unwrap().len(), 1);
     assert_eq!(rev_losses.len(), 1);
+
+    let mut beside_a_spline = entities.clone();
+    beside_a_spline.push(distant_spline(&sketch));
+    let work = ProfileGeometryWork::new();
+    assert_eq!(
+        ring_regions(&sketch, &beside_a_spline, &[program], &work),
+        Some(regions)
+    );
+    work.finish_selection();
+    assert_eq!(circle_piece_losses(&work), losses);
 }
 
 #[test]

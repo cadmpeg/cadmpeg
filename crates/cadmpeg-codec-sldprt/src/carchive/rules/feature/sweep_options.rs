@@ -1,52 +1,89 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The options of a sweep that the archive walk reads in place.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::super::reader::{
     Ptr, Reader, WalkedSweep, WalkedSweepCurve, WalkedSweepOptions, V,
 };
 use crate::layout::sweep_options as options;
 use crate::sole::unanimous;
+use cadmpeg_core::decode::View;
 
 const LEADS: [usize; 2] = [0, 6];
 
+/// Validate and decode a 105-byte `sweep_options` record at `offset` in `payload`.
+pub(crate) fn decode(payload: &[u8], offset: usize) -> Option<WalkedSweepOptions> {
+    let frame = payload.get(offset..offset.checked_add(options::LEN)?)?;
+    if View::f64_le_at(frame, options::SCALE)? != options::SCALE_VALUE {
+        return None;
+    }
+    let thin = match *frame.get(options::THIN)? {
+        0 => None,
+        1 => Some(View::u32_le_at(frame, options::WALL_TYPE)?),
+        _ => return None,
+    };
+    let diameter_m = match View::u16_le_at(frame, options::CIRCULAR_SECTION)? {
+        0 => None,
+        1 => {
+            if View::u16_le_at(frame, options::SECTION_WORD)? != options::SECTION_WORD_VALUE {
+                return None;
+            }
+            let diameter = View::f64_le_at(frame, options::DIAMETER)?;
+            (diameter.is_finite() && diameter > 0.0).then_some(diameter)
+        }
+        _ => return None,
+    };
+    Some(WalkedSweepOptions { thin, diameter_m })
+}
+
+/// Find and decode a `sweep_options` record starting at `at` or after 6 zero bytes.
+pub(crate) fn at_slice(payload: &[u8], at: usize) -> Option<(usize, WalkedSweepOptions)> {
+    LEADS.into_iter().find_map(|lead| {
+        let start = at.checked_add(lead)?;
+        let prefix = payload.get(at..start)?;
+        prefix.iter().all(|&byte| byte == 0).then_some(())?;
+        Some((start, decode(payload, start)?))
+    })
+}
+
 pub(super) fn at(reader: &Reader<'_>, at: usize) -> Option<(usize, WalkedSweepOptions)> {
-    let start = LEADS.map(|lead| at + lead).into_iter().find(|start| {
-        reader
-            .pf64(start + options::SCALE)
-            .is_ok_and(|scale| scale == options::SCALE_VALUE)
-    })?;
-    let thin = match reader.byte(start + options::THIN).ok()? {
-        0 => None,
-        1 => Some(reader.pu32(start + options::WALL_TYPE).ok()?),
-        _ => return None,
-    };
-    let diameter_m = match reader.pu16(start + options::CIRCULAR_SECTION).ok()? {
-        0 => None,
-        1 => Some(reader.pf64(start + options::DIAMETER).ok()?)
-            .filter(|diameter| diameter.is_finite() && *diameter > 0.0),
-        _ => return None,
-    };
-    Some((start, WalkedSweepOptions { thin, diameter_m }))
+    at_slice(reader.b, at)
 }
 
 /// The options of a surface sweep in `span`, which stand after the reference of its path: f64 `1`,
 /// a flag byte and two i32 `-1` end that reference.
 pub(super) fn after(
     reader: &Reader<'_>,
-    span: std::ops::Range<usize>,
+    mut span: std::ops::Range<usize>,
 ) -> Option<(usize, WalkedSweepOptions)> {
     let limit = span.end;
     let scaled = |scale: usize| reader.pf64(scale).is_ok_and(|scale| scale == 1.0);
-    let mut ends = span
-        .filter(|&scale| scaled(scale) && reader.ffs(scale + 9, 8))
-        .map(|scale| scale + 17);
-    let options = ends.find_map(|end| at(reader, end));
-    options.filter(|(start, _)| start + options::LEN <= limit)
+    span.find_map(|scale| {
+        if !scaled(scale) {
+            return None;
+        }
+        let ffs_at = scale.checked_add(9)?;
+        let end = scale.checked_add(17)?;
+        if !reader.ffs(ffs_at, 8) {
+            return None;
+        }
+        let (start, opts) = at(reader, end)?;
+        start
+            .checked_add(options::LEN)
+            .filter(|&opt_end| opt_end <= limit)
+            .map(|_| (start, opts))
+    })
 }
 
 pub(super) fn null_curve(reader: &Reader<'_>, start: usize, limit: usize) -> bool {
-    let pointer = start + options::LEN;
-    pointer + 2 <= limit && reader.pu16(pointer).is_ok_and(|pointer| pointer == 0)
+    let Some(pointer) = start.checked_add(options::LEN) else {
+        return false;
+    };
+    let Some(end) = pointer.checked_add(2) else {
+        return false;
+    };
+    end <= limit && reader.pu16(pointer).is_ok_and(|pointer| pointer == 0)
 }
 
 pub(super) fn note_curve(reader: &mut Reader<'_>, sweep: Option<usize>, curve: &Ptr) {
@@ -151,6 +188,18 @@ mod tests {
         };
         assert_eq!(sized(1).expect("options").diameter_m, Some(0.007));
         assert_eq!(sized(0).expect("options").diameter_m, None);
+    }
+
+    #[test]
+    fn a_nonzero_section_word_is_rejected_for_a_circular_section() {
+        let bad_word = read(|bytes| {
+            bytes[options::CIRCULAR_SECTION] = 1;
+            bytes[options::SECTION_WORD..options::SECTION_WORD + 2]
+                .copy_from_slice(&1_u16.to_le_bytes());
+            bytes[options::DIAMETER..options::DIAMETER + 8]
+                .copy_from_slice(&0.01_f64.to_le_bytes());
+        });
+        assert_eq!(bad_word, None);
     }
 
     #[test]

@@ -17,17 +17,17 @@ use crate::test_support::test_dump::{
     set_test_units, table, POINT_CLASS, REV_SURFACE_CLASS,
 };
 use crate::RhinoCodec;
-use cadmpeg_check::draft::ModelCheckpoint;
+use cadmpeg_check::checkpoint::ModelCheckpoint;
 use cadmpeg_ir::codec::Codec as _;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::geometry::{pcurve::PcurveGeometry, Curve, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::native::unknown::NativeUnknownRecord;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::{Body, BodyKind, Point};
 use cadmpeg_ir::unknown::part::Cause;
-use cadmpeg_ir::unknown::NativeUnknownRecord;
 use cadmpeg_ir::{Exactness, SourceObjectAssociation};
 
 mod carrier_copy;
@@ -90,6 +90,19 @@ fn assert_refused(error: &cadmpeg_core::CodecError, operation: &str) {
         ),
         "unexpected refusal: {error}"
     );
+}
+
+fn warns(context: &DecodeContext<'_>, text: &str) -> bool {
+    context
+        .report
+        .phase_warnings
+        .iter()
+        .any(|warning| match warning {
+            super::PhaseWarning::Loss { message, .. } => message.contains(text),
+            super::PhaseWarning::Grouped { family, detail } => {
+                family.contains(text) || detail.contains(text)
+            }
+        })
 }
 
 #[track_caller]
@@ -179,7 +192,7 @@ fn transaction_source_record_bytes_refuse_retained_limit() {
 fn associated_point(id: &str, object_id: &str) -> Point {
     Point::new(
         id.try_into().expect("valid id"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite point"),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite point"),
         Some(SourceObjectAssociation::new(
             cadmpeg_ir::codec_id!("rhino"),
             cadmpeg_core::text::NonBlankString::new(object_id).expect("nonblank source id"),
@@ -217,16 +230,16 @@ fn candidate_validation_propagates_entity_limit() {
 fn hatch_plane_places_and_scales_plane_space_loops_once() {
     let admitted = |values| {
         crate::settings::CoordinateLane::Admitted(
-            cadmpeg_ir::units::FiniteVector::new(values).expect("finite test plane"),
+            cadmpeg_ir::scalar::FiniteVector::new(values).expect("finite test plane"),
         )
     };
     let plane = crate::settings::Plane {
         origin: admitted([10.0, 20.0, 30.0]),
-        xaxis: cadmpeg_ir::units::FiniteVector::new([0.0, 1.0, 0.0]).expect("finite test x axis"),
-        yaxis: cadmpeg_ir::units::FiniteVector::new([-1.0, 0.0, 0.0]).expect("finite test y axis"),
-        zaxis: cadmpeg_ir::units::FiniteVector::new([0.0, 0.0, 1.0]).expect("finite test z axis"),
+        xaxis: cadmpeg_ir::scalar::FiniteVector::new([0.0, 1.0, 0.0]).expect("finite test x axis"),
+        yaxis: cadmpeg_ir::scalar::FiniteVector::new([-1.0, 0.0, 0.0]).expect("finite test y axis"),
+        zaxis: cadmpeg_ir::scalar::FiniteVector::new([0.0, 0.0, 1.0]).expect("finite test z axis"),
         equation: crate::settings::CoordinateLane::Admitted(
-            cadmpeg_ir::units::FiniteVector::new([0.0, 0.0, 1.0, -30.0])
+            cadmpeg_ir::scalar::FiniteVector::new([0.0, 0.0, 1.0, -30.0])
                 .expect("finite test plane equation"),
         ),
     };
@@ -271,7 +284,6 @@ fn region_raw(
     regions: Vec<crate::brep::RawBrepRegion>,
 ) -> crate::brep::RawBrep {
     crate::brep::RawBrep {
-        minor: 3,
         faces: vec![crate::brep::RawBrepFace {
             index: 0,
             loops: Vec::new(),
@@ -439,7 +451,6 @@ fn source_shaped_plane_brep() -> (Vec<u8>, crate::brep::RawBrep) {
     (
         data,
         crate::brep::RawBrep {
-            minor: 2,
             c2: c2_ranges
                 .into_iter()
                 .map(|range| Some(child(line_uuid, range)))
@@ -733,7 +744,7 @@ fn candidate_rejections_distinguish_admission_from_validation() {
                 "rhino:test:point#duplicate"
                     .try_into()
                     .expect("point identity"),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             );
@@ -791,7 +802,7 @@ fn candidate_rejection_restores_native_records_annotations_and_all_model_arenas(
                 }
                 let point = Point::new(
                     "rhino:test:point#duplicate".try_into().unwrap(),
-                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                    cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                         .expect("a finite position is a point"),
                     None,
                 );
@@ -820,7 +831,7 @@ fn successful_candidate_keeps_preceding_arena_order_for_instance_checkpoints() {
         let point = |key| {
             Point::new(
                 format!("rhino:test:point#{key}").try_into().unwrap(),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 Some(SourceObjectAssociation::new(
                     cadmpeg_ir::codec_id!("rhino"),
@@ -1316,7 +1327,7 @@ fn class_report_counts_terminal_outcomes_once() {
 
 fn finite_interval(endpoints: [f64; 2]) -> crate::settings::Interval {
     crate::settings::Interval(
-        cadmpeg_ir::units::FiniteVector::new(endpoints).expect("finite interval"),
+        cadmpeg_ir::scalar::FiniteVector::new(endpoints).expect("finite interval"),
     )
 }
 
@@ -1409,7 +1420,70 @@ fn rigid_placement_turns_an_extrusion_direction() {
     assert_eq!(
         moved
             .native_position()
-            .map(cadmpeg_ir::units::FinitePoint3::get),
+            .map(cadmpeg_ir::scalar::FinitePoint3::get),
         Some(Point3::new(10.0, 1.0, 5.0))
     );
+}
+
+#[test]
+fn invalid_pcurve_key_charges_trim_pcurve_dropped() {
+    let raw = crate::brep::RawBrep::default();
+    let resolved = crate::brep::ResolvedBrep::default();
+    let surfaces = std::collections::HashMap::new();
+    let decoded = with_expand_bytes(&[], |expand| {
+        super::decode_pcurves(
+            expand.ctx(),
+            &[],
+            ArchiveVersion::V5,
+            &raw,
+            &resolved,
+            "bad key",
+            &surfaces,
+        )
+    })
+    .expect("an invalid key omits the pcurves and keeps the read");
+    assert!(decoded.values.is_empty());
+    let warning = decoded
+        .warnings
+        .iter()
+        .find(|warning| warning.contains("identity key"))
+        .expect("the invalid key is reported");
+    assert_eq!(warning.code, Some(RhinoLossCode::TrimPcurveDropped));
+}
+
+#[test]
+fn minor_2_userdata_region_topology_is_validated_and_grouped() {
+    let (_, mut raw) = source_shaped_plane_brep();
+    raw.face_sides = vec![
+        crate::brep::RawBrepFaceSide {
+            index: 0,
+            region: 1,
+            face: 0,
+            direction: 1,
+            source_range: 0..0,
+        },
+        crate::brep::RawBrepFaceSide {
+            index: 1,
+            region: 0,
+            face: 0,
+            direction: -1,
+            source_range: 0..0,
+        },
+    ];
+    let mut infinite = region(0);
+    infinite.sides = vec![1];
+    let mut bounded = region(1);
+    bounded.sides = vec![0];
+    raw.regions = vec![infinite, bounded];
+    let validated = crate::brep::ValidatedRawBrep::try_new(raw.clone()).expect("validate minor 2");
+    assert!(
+        !validated.resolved().face_sides.is_empty(),
+        "minor 2 userdata region face sides were skipped during validation"
+    );
+    let grouping = with_expand_bytes(&[], |expand| {
+        region_shell_groups(expand.ctx(), &raw, validated.resolved(), &[0])
+            .expect("shell-group allocation")
+    });
+    assert!(!grouping.fallback);
+    assert_shells(&grouping, &[1], &[vec![0]]);
 }

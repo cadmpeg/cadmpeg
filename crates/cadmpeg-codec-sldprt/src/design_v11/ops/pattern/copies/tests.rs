@@ -7,8 +7,8 @@ use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::Groups;
 use crate::brep::attrib::NativeIdentity;

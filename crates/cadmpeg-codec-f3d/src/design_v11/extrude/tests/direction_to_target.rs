@@ -4,7 +4,7 @@ use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector3};
 
 use super::*;
 use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
@@ -600,13 +600,14 @@ fn of_face(mut document: Document, down: bool, operation: u64) -> Document {
     let at = scope.byte_offset() + operation;
     let stored = scope.extrude_mut().unwrap();
     stored.extrude_profile = None;
-    let Some(DesignExtrudePrologue::ReferenceAware {
-        operation_offset, ..
-    }) = &mut stored.extrude_prologue
+    let Some(common) = stored
+        .extrude_prologue
+        .as_mut()
+        .and_then(crate::test_support::extrusion::shifted_mut)
     else {
         panic!("reference-aware prologue")
     };
-    *operation_offset = at;
+    common.operation_offset = at;
     let across = Vector3::new(0.0, 1.0, 0.0);
     let plane = PlaneSurface::try_new(Point3::new(0.0, 0.0, 0.0), UP, across).unwrap();
     scope.input_states[0].entities.push(DesignInputEntity {
@@ -639,5 +640,23 @@ fn a_profile_face_gives_the_profile_plane() {
         let stated = of_face(document, down, operation).stated();
         assert_eq!(reversed(&stated), Some(expected), "{z} {down} {operation}");
         assert_eq!(stated.noted(ASSUMED), assumed, "{z} {down} {operation}");
+    }
+}
+
+#[test]
+fn two_targets_with_inclined_plane_settle_order() {
+    let inclined = Vector3::new(0.6, 0.0, 0.8);
+    for (stored, assumed) in [(false, false), (true, true)] {
+        let form = Form {
+            reversed: stored,
+            ..to(DesignExtrudeExtent::TwoSidedToFaces)
+        };
+        let document = with_plane(over_face_at(8.0, form, inclined, false), -8.0);
+        let stated = with_circle(document, [0.0, 0.0])
+            .groups([end(1, 120, 121), end(2, 130, 131)])
+            .stated();
+        assert_eq!(stated.noted(ASSUMED), assumed, "{stored}");
+        assert_eq!(reversed(&stated), Some(false), "{stored}");
+        assert!(!stated.lost("parallel to the profile plane"), "{stored}");
     }
 }

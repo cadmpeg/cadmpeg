@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body records of `CLSID_JMPartOwner` (`docs/formats/solidedge.md` §12.3).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::collections::insert_consistent;
@@ -40,7 +42,8 @@ const END_EXTENDED: u32 = 31;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignBody {
-    pub(crate) creator: u32,
+    pub(crate) body: Option<u32>,
+    pub(crate) creator: Option<u32>,
     pub(crate) features: BTreeSet<u32>,
 }
 
@@ -58,27 +61,35 @@ pub(crate) struct BodyRecords {
 }
 
 pub(crate) fn body_records(cluster: &Cluster<'_>, types: &TypeTable) -> Option<BodyRecords> {
+    recorded_bodies(cluster, types, KIND_DESIGN).map(|design| BodyRecords { design })
+}
+
+/// The bodies of kind `kind` of the only owner object that records one.
+pub(crate) fn recorded_bodies(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    kind: u8,
+) -> Option<Vec<RecordedBody>> {
     let mut sets = cluster
         .objects()
         .filter(|object| types.class_name(object.form, object.flags) == Some(OWNER_CLASS))
         .filter_map(|object| records(object.bytes))
-        .filter(|records| records.iter().any(|record| record.kind == KIND_DESIGN));
+        .filter(|records| records.iter().any(|record| record.kind == kind));
     let records = sets.next()?;
     if sets.next().is_some() {
         return None;
     }
-    Some(BodyRecords {
-        design: records
-            .into_iter()
-            .filter(|record| record.kind == KIND_DESIGN)
-            .map(|record| RecordedBody {
-                copied: record.copied,
-                body_id: record.body_id,
-                creator: record.creator,
-                features: record.features,
-            })
-            .collect(),
-    })
+    let bodies = records
+        .into_iter()
+        .filter(|record| record.kind == kind)
+        .map(|record| RecordedBody {
+            copied: record.copied,
+            body_id: record.body_id,
+            creator: record.creator,
+            features: record.features,
+        })
+        .collect();
+    Some(bodies)
 }
 
 /// What the owner record of one body states about the body (§12.3).
@@ -174,6 +185,13 @@ pub(crate) fn creator_body_ids(
 }
 
 pub(crate) fn sole_design_body(cluster: &Cluster<'_>, types: &TypeTable) -> Option<DesignBody> {
+    let mut created = design_records(cluster, types)?
+        .into_iter()
+        .filter(|body| body.creator.is_some());
+    created.next().filter(|_| created.next().is_none())
+}
+
+pub(crate) fn design_records(cluster: &Cluster<'_>, types: &TypeTable) -> Option<Vec<DesignBody>> {
     let older_form = types.has_legacy_feature_storage();
     let mut sets = cluster
         .objects()
@@ -183,13 +201,12 @@ pub(crate) fn sole_design_body(cluster: &Cluster<'_>, types: &TypeTable) -> Opti
                 .map(design_bodies)
                 .or_else(|| older_form.then(|| older::records(object.bytes)).flatten())
         })
-        .filter(|bodies| !bodies.is_empty());
+        .filter(|bodies: &Vec<DesignBody>| bodies.iter().any(|body| body.creator.is_some()));
     let found = sets.next()?;
     if sets.next().is_some() {
         return None;
     }
-    let [body] = <[DesignBody; 1]>::try_from(found).ok()?;
-    Some(body)
+    Some(found)
 }
 
 /// The entry table of a part owner and the offset after it. The count is at
@@ -236,11 +253,10 @@ fn design_bodies(records: Vec<Record>) -> Vec<DesignBody> {
     records
         .into_iter()
         .filter(|record| record.kind == KIND_DESIGN)
-        .filter_map(|record| {
-            Some(DesignBody {
-                creator: record.creator?,
-                features: record.features,
-            })
+        .map(|record| DesignBody {
+            body: Some(record.body_id),
+            creator: record.creator,
+            features: record.features,
         })
         .collect()
 }
@@ -252,7 +268,8 @@ fn records(bytes: &[u8]) -> Option<Vec<Record>> {
     let count_at = table_end.checked_add(record_count::RECORD_COUNT)?;
     let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
     let mut at = count_at.checked_add(4)?;
-    if count == 0 || count > bytes.len().checked_sub(at)? / (record::LEN + tail::LEN) {
+    let stride = record::LEN.checked_add(tail::LEN)?;
+    if count == 0 || stride == 0 || count > bytes.len().checked_sub(at)?.checked_div(stride)? {
         return None;
     }
     let mut out = Vec::with_capacity(count);

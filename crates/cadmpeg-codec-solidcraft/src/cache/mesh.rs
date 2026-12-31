@@ -8,11 +8,13 @@
 //! them, three corner normals of three binary64 per triangle, all
 //! little-endian. The counts account for every byte after the header.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{ShadedTriangle, TessellationMesh};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use serde_json::Value;
 
 pub(super) const SIGNATURE: &[u8; 8] = b"SCMESH01";
@@ -29,14 +31,6 @@ pub(super) struct MeshBody {
 
 fn malformed(what: &str) -> CodecError {
     CodecError::malformed(format_args!("mesh body slice: {what}"))
-}
-
-fn header_count(header: &Value, key: &str) -> Result<usize, CodecError> {
-    header
-        .get(key)
-        .and_then(Value::as_u64)
-        .and_then(|count| usize::try_from(count).ok())
-        .ok_or_else(|| malformed(key))
 }
 
 fn point(view: &mut View<'_>) -> Result<[f64; 3], CodecError> {
@@ -62,11 +56,11 @@ pub(super) fn read(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<MeshBody,
         .ok_or_else(|| malformed("truncated header"))?;
     let header = std::str::from_utf8(header).map_err(|_| malformed("the header is not UTF-8"))?;
     let header = ctx.parse_json_value(header, "SolidCraft mesh body header")?;
-    let positions = header_count(&header, "positions")?;
-    let triangles = header_count(&header, "triangles")?;
+    let positions = super::count_in(header.get("positions"), "mesh body slice", "positions")?;
+    let triangles = super::count_in(header.get("triangles"), "mesh body slice", "triangles")?;
     let normals = match header.get("corner_normals") {
         None | Some(Value::Null) => 0,
-        Some(_) => header_count(&header, "corner_normals")?,
+        Some(value) => super::count_in(Some(value), "mesh body slice", "corner_normals")?,
     };
     if normals != 0 && normals != triangles {
         return Err(malformed("the corner normals do not cover the triangles"));
@@ -79,10 +73,10 @@ pub(super) fn read(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<MeshBody,
     if expected != view.remaining() {
         return Err(malformed("the counts do not account for the slice"));
     }
-    ctx.charge_entities(
-        cadmpeg_core::decode::u64_from_index(positions + triangles),
-        "solidcraft mesh body",
-    )?;
+    let count = cadmpeg_core::decode::u64_from_index(positions)
+        .checked_add(cadmpeg_core::decode::u64_from_index(triangles))
+        .ok_or_else(|| malformed("counts"))?;
+    ctx.charge_entities(count, "solidcraft mesh body")?;
     let mut vertices = Vec::with_capacity(positions);
     for _ in 0..positions {
         let [x, y, z] = point(&mut view)?;

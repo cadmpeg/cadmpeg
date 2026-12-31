@@ -6,7 +6,7 @@ use cadmpeg_test_support::model::{push_edge, push_vertex};
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::eval::decode::curve_point_solved;
+use cadmpeg_ir::eval::decode::curve_point;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, LineCurve, TorusSurface};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{
@@ -17,11 +17,11 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FiniteVector;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::topology::{
-    Coedge, Face, FaceLoops, IncreasingParameterInterval, Loop, LoopBoundary, LoopBoundaryRole,
-    LoopRing, Region, Sense, Shell,
+    Coedge, Face, FaceLoops, Loop, LoopBoundary, LoopBoundaryRole, LoopRing, Region, Sense, Shell,
 };
-use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::test_support::round_trip::measured;
 
@@ -916,7 +916,7 @@ fn circle_travel(read: &CadIr, stretch: Stretch, height: f64) -> (Point3, Vec<f6
                     let parameter =
                         (f64::from(step) / f64::from(CIRCLE_SAMPLES)).mul_add(end - start, start);
                     stretch.source(
-                        curve_point_solved(&ctx, solved, parameter)
+                        curve_point(&ctx, solved, parameter)
                             .expect("a point on the edge")
                             .get(),
                     )

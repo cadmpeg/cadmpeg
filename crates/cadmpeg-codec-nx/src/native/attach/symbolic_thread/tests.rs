@@ -10,11 +10,11 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
     Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 
 fn thread() -> FeatureSymbolicThread {
     json::from_value(cadmpeg_core::json!({
@@ -173,6 +173,38 @@ fn symbolic_thread_selection_abstains_for_zero_multiple_or_incomplete_ownership(
     let mut missing = fixture(&[("first", "a", 1.)]);
     missing.geometry.points.pop();
     assert_eq!(selected(&missing), FaceOperand::Unread);
+}
+
+#[test]
+fn coaxial_split_cylinders_straddling_axis_sign_threshold_cluster_together() {
+    let ir = {
+        let mut ir = fixture(&[("first", "a", 1.), ("second", "a", 1.)]);
+        for (index, axis) in [
+            Vector3::new(1.01e-10, 0., -1.),
+            Vector3::new(-0.99e-10, 0., 1.),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) =
+                &mut ir.geometry.surfaces[index].geometry
+            else {
+                panic!("expected cylinder surface");
+            };
+            *cylinder = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::new(0., 0., 0.),
+                axis,
+                Vector3::new(0., 1., 0.),
+                1.,
+            )
+            .unwrap();
+        }
+        ir
+    };
+    let FaceOperand::Resolved { faces, .. } = selected(&ir) else {
+        panic!("coaxial split half-cylinders straddling |x|=1e-10 must cluster as one cylinder");
+    };
+    assert_eq!(faces.len(), 2);
 }
 
 fn thread_with(

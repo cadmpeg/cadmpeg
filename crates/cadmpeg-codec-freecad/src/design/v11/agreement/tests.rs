@@ -184,3 +184,92 @@ fn two_cells_that_read_each_other_have_no_value() {
         })
     );
 }
+
+#[test]
+fn uncached_integer_parameter_with_fractional_result_settles_to_none() {
+    use cadmpeg_ir::design::ids::ParameterId;
+    use cadmpeg_ir::design::units::ValueKind;
+    let scope =
+        cadmpeg_ir::ids::ProductDefinitionId::mint("fcstd:model:product_definition#doc").unwrap();
+    let p1_id = ParameterId::mint("fcstd:design:parameter#P1").unwrap();
+    let p2_id = ParameterId::mint("fcstd:design:parameter#P2").unwrap();
+    let p1_expr = expr::parse("5 / 2", &[], &[]).unwrap();
+    let p2_expr = expr::parse(
+        "$0 * 2",
+        &[ParameterRef::new(RefTarget::Parameter(p1_id.clone()))],
+        &[],
+    )
+    .unwrap();
+    let p1 = DesignParameter {
+        kind: Some(ValueKind::Integer),
+        value: None,
+        ..DesignParameter::new(
+            p1_id.clone(),
+            scope.clone(),
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(p1_expr))),
+        )
+    };
+    let p2 = DesignParameter {
+        kind: Some(ValueKind::Quantity(Quantity::of(0, 0, 0, 0))),
+        value: FiniteReal::new(5.0).map(ParameterValue::Number),
+        ..DesignParameter::new(
+            p2_id.clone(),
+            scope,
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(p2_expr))),
+        )
+    };
+    let values = Values::new(&[p1, p2]);
+    assert_eq!(
+        values.known.get(p1_id.as_str()).cloned().flatten(),
+        None,
+        "uncached Integer 5/2 must settle to None"
+    );
+}
+
+#[test]
+fn disagreeing_empty_source_expression_produces_empty_tokens() {
+    use crate::design::stored::StoredParameter;
+    use cadmpeg_ir::design::ids::ParameterId;
+    use cadmpeg_ir::design::units::ValueKind;
+    use std::collections::BTreeMap;
+    let scope =
+        cadmpeg_ir::ids::ProductDefinitionId::mint("fcstd:model:product_definition#doc").unwrap();
+    let id = ParameterId::mint("fcstd:design:parameter#Obj:Angle").unwrap();
+    let param = DesignParameter {
+        kind: Some(ValueKind::Quantity(Quantity::ANGLE)),
+        value: FiniteReal::new(1.0).map(ParameterValue::Number),
+        ..DesignParameter::new(
+            id.clone(),
+            scope,
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(
+                expr::parse("2[rad]", &[], &[]).unwrap(),
+            ))),
+        )
+    };
+    let stored = StoredParameter {
+        id: id.clone(),
+        owner: None,
+        position: 0,
+        name: "Angle".to_owned(),
+        expression: String::new(),
+        value: None,
+        properties: BTreeMap::from([(
+            cadmpeg_core::nonblank_literal!("expression_native_ref"),
+            "engine".to_owned(),
+        )]),
+        native_ref: None,
+    };
+    let mut params = vec![param];
+    let mut losses = Vec::new();
+    super::check(
+        &mut params,
+        [&[stored], &[]],
+        &cadmpeg_ir::units::Tolerances::default(),
+        &mut losses,
+    );
+    let ParameterDefinition::Expression(Expression::Source { tokens, .. }) = &params[0].definition
+    else {
+        panic!("expected source expression: {:?}", params[0].definition);
+    };
+    assert!(tokens.is_empty(), "expected empty tokens, got {tokens:?}");
+}

@@ -10,12 +10,10 @@ use std::collections::BTreeSet;
 use serde_json::Value as Json;
 
 use crate::design::container::Container;
-use crate::design::feature::FeatureOperation;
 use crate::design::ids::ContainerId;
-use crate::design::parameter::ParameterOwner;
 use crate::design::refs::Member;
 use crate::document::Design;
-use crate::queries::history::{currents, Graph, History};
+use crate::queries::history::{currents, visit_owned_by_features, Graph, History, MemberOwner};
 use crate::queries::{malformed, EditError};
 use crate::CadIr;
 
@@ -45,6 +43,15 @@ fn new_member(records: &Design) -> Result<Member, EditError> {
         ("arrangements", records.arrangements.is_empty()),
         ("publications", records.publications.is_empty()),
         ("evaluations", records.evaluations.is_empty()),
+        ("welds", records.welds.is_empty()),
+        ("cable_routes", records.cable_routes.is_empty()),
+        ("motion_studies", records.motion_studies.is_empty()),
+        ("motion_traces", records.motion_traces.is_empty()),
+        ("contact_sets", records.contact_sets.is_empty()),
+        (
+            "configuration_rules",
+            records.configuration_rules.is_empty(),
+        ),
         ("names", records.names.entries().is_empty()),
     ];
     if let Some((arena, _)) = others.iter().find(|(_, empty)| !empty) {
@@ -89,64 +96,18 @@ fn new_member(records: &Design) -> Result<Member, EditError> {
     let (Some(member), None) = (tops.next(), tops.next()) else {
         return refuse("not exactly one feature or container is in no container".into());
     };
-    let sheets: BTreeSet<&str> = records
-        .features
-        .iter()
-        .filter_map(|feature| match &feature.definition.operation {
-            FeatureOperation::Spreadsheet(sheet) => Some(sheet.as_str()),
-            _ => None,
-        })
-        .collect();
-    let sketches: BTreeSet<&str> = records
-        .sketches
-        .iter()
-        .filter(|sketch| features.contains(sketch.owner.as_str()))
-        .map(|sketch| sketch.id.as_str())
-        .chain(
-            records
-                .spatial_sketches
-                .iter()
-                .filter(|sketch| features.contains(sketch.owner.as_str()))
-                .map(|sketch| sketch.id.as_str()),
-        )
-        .collect();
-    let unowned = records.sketches.len() + records.spatial_sketches.len() != sketches.len()
-        || records
-            .sketch_entities
-            .iter()
-            .any(|entity| !sketches.contains(entity.sketch.as_str()))
-        || records
-            .sketch_constraints
-            .iter()
-            .any(|constraint| !sketches.contains(constraint.sketch.as_str()))
-        || records
-            .spatial_sketch_entities
-            .iter()
-            .any(|entity| !sketches.contains(entity.sketch.as_str()))
-        || records
-            .spatial_sketch_constraints
-            .iter()
-            .any(|constraint| !sketches.contains(constraint.sketch.as_str()))
-        || records
-            .spreadsheets
-            .iter()
-            .any(|sheet| !sheets.contains(sheet.id.as_str()))
-        || records
-            .parameters
-            .iter()
-            .any(|parameter| match &parameter.owner {
-                Some(ParameterOwner::Feature(feature)) => !features.contains(feature.as_str()),
-                Some(ParameterOwner::Container(container)) => {
-                    !containers.contains(container.as_str())
-                }
-                Some(ParameterOwner::Attribute(_)) | None => true,
-            })
-        || records.programs.iter().any(|program| {
-            !program
-                .owner
-                .as_ref()
-                .is_some_and(|feature| features.contains(feature.as_str()))
-        });
+    let mut unowned = false;
+    visit_owned_by_features(records, |_, _, owner| {
+        if !matches!(
+            owner,
+            Some(MemberOwner::Feature(feature)) if features.contains(feature.as_str())
+        ) && !matches!(
+            owner,
+            Some(MemberOwner::Container(container)) if containers.contains(container.as_str())
+        ) {
+            unowned = true;
+        }
+    });
     if unowned {
         return refuse("a record is owned by no feature or container of the records".into());
     }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! An in-context group on a face (support type 9).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{blob, f64s, GROUP_END_HEAD};
 use crate::carchive::reader::{bad, Reader, Res};
 use crate::carchive::rules::feature::isblob;
@@ -22,29 +24,64 @@ pub(super) fn chain_and_body(r: &mut Reader<'_>) -> Res<Option<u32>> {
     if count == 0 || count > FACE_SUPPORT_CHAIN_IDS {
         return Ok(None);
     }
-    let ids = 4 * usize::try_from(count).map_err(|_| bad("face support chain count"))?;
-    let words = r.p + 4 + ids;
-    let tail = words + 8 + 48;
-    let body = tail + FACE_SUPPORT_WORDS + 16;
+    let ids = usize::try_from(count)
+        .ok()
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| bad("face support chain count"))?;
+    let Some(words) = r.p.checked_add(4).and_then(|p| p.checked_add(ids)) else {
+        return Ok(None);
+    };
+    let Some(tail) = words.checked_add(8 + 48) else {
+        return Ok(None);
+    };
+    let Some(body) = tail.checked_add(FACE_SUPPORT_WORDS + 16) else {
+        return Ok(None);
+    };
+    let (
+        Some(words_4),
+        Some(words_8),
+        Some(tail_4),
+        Some(tail_8),
+        Some(tail_12),
+        Some(tail_16),
+        Some(tail_f64s),
+        Some(body_4),
+    ) = (
+        words.checked_add(4),
+        words.checked_add(8),
+        tail.checked_add(4),
+        tail.checked_add(8),
+        tail.checked_add(12),
+        tail.checked_add(16),
+        tail.checked_add(FACE_SUPPORT_WORDS),
+        body.checked_add(4),
+    )
+    else {
+        return Ok(None);
+    };
     if !(r.pu32(words)? <= 1
-        && r.pu32(words + 4)? == 0
+        && r.pu32(words_4)? == 0
         && r.pu32(tail)? == 1
-        && r.zeros(tail + 4, 4)
-        && r.pu32(tail + 8)? == 1
-        && r.pu32(tail + 12)? == 1
-        && r.zeros(tail + 16, 8)
+        && r.zeros(tail_4, 4)
+        && r.pu32(tail_8)? == 1
+        && r.pu32(tail_12)? == 1
+        && r.zeros(tail_16, 8)
         && r.pu32(body)? == 1
-        && isblob(r, body + 4)?)
+        && isblob(r, body_4)?)
     {
         return Ok(None);
     }
-    r.p = words + 8;
+    r.p = words_8;
     f64s(r, 6)?;
-    r.p = tail + FACE_SUPPORT_WORDS;
+    r.p = tail_f64s;
     f64s(r, 2)?;
     r.skip(4);
     blob(r)?;
-    if r.zeros(r.p, FACE_SUPPORT_BODY_TAIL) && r.eq(r.p + FACE_SUPPORT_BODY_TAIL, &GROUP_END_HEAD) {
+    if r.zeros(r.p, FACE_SUPPORT_BODY_TAIL)
+        && r.p
+            .checked_add(FACE_SUPPORT_BODY_TAIL)
+            .is_some_and(|p| r.eq(p, &GROUP_END_HEAD))
+    {
         r.skip(2);
         return Ok(Some(0));
     }

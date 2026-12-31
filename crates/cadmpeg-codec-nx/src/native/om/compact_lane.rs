@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved counted and ABR compact-index lanes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::control_index_data_block;
 use crate::container::Container;
 use crate::om::compact_lane::scan::{abr_lanes, counted_lanes};
 use crate::om::compact_lane::{AbrLane, CountedLane};
-use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use serde::Deserialize;
 use wire::{DataBlockAbrReferenceLaneWire, DataBlockCountedIndexLaneWire};
@@ -32,51 +33,77 @@ pub(in crate::native) struct DataBlockAbrReferenceLane {
     source_entry: String,
 }
 
+fn push_resolved_lanes<L, T>(
+    output: &mut Vec<T>,
+    entry_offset: u64,
+    relative_offset: usize,
+    lanes: impl IntoIterator<Item = L>,
+    overflow_message: &'static str,
+    mut build: impl FnMut(L, u64, usize, u32) -> Result<Option<T>, CodecError>,
+) -> Result<(), CodecError> {
+    let Some(source_base) = crate::om::checked_relocate(entry_offset, relative_offset) else {
+        return Ok(());
+    };
+    let mut ordinal: usize = 0;
+    for lane in lanes {
+        let row_ordinal =
+            u32::try_from(ordinal).map_err(|_| CodecError::malformed(overflow_message))?;
+        if let Some(record) = build(lane, source_base, ordinal, row_ordinal)? {
+            output.push(record);
+            ordinal = ordinal
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed(overflow_message))?;
+        }
+    }
+    Ok(())
+}
+
 pub(in crate::native) fn data_block_counted_index_lanes(
     container: &Container,
 ) -> Result<Vec<DataBlockCountedIndexLane>, CodecError> {
     let mut output = Vec::new();
-    for (section_ordinal, (entry, section)) in
-        container.indexed_om_sections().into_iter().enumerate()
-    {
-        let Some((_, _, records)) = section.as_offset_only() else {
-            continue;
-        };
-        let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let block_count = records.len() + 1;
-        for (record_ordinal, block) in records.iter().enumerate() {
-            let block_ordinal = record_ordinal + 1;
-            let Some(source_base) = entry_offset.checked_add(u64_from_index(block.offset)) else {
-                continue;
-            };
-            let mut ordinal = 0usize;
-            for lane in counted_lanes(block.bytes)? {
-                let Some(lane) = lane.into_absolute(source_base) else {
-                    continue;
-                };
-                let Some(frame) = lane.try_resolve(|atom| {
-                    control_index_data_block(section_ordinal, block_count, atom.value())
-                }) else {
-                    continue;
-                };
-                let row_ordinal = u32::try_from(ordinal)
-                    .map_err(|_| CodecError::malformed("NX counted lane ordinal overflows u32"))?;
-
-                output.push(DataBlockCountedIndexLane {
-                    id: format!(
-                        "nx:om-data-block-counted-index-lanes-{section_ordinal}-{block_ordinal}:lane#{ordinal}"
-                    ),
-                    data_block: crate::container::OffsetBlockId::mint(
-                        section_ordinal,
-                        block_ordinal,
-                    ),
-                    ordinal: row_ordinal,
-                    frame,
-                });
-                ordinal += 1;
+    super::column_row::for_each_offset_store_section(
+        container,
+        |section_ordinal, _, entry_offset, _, records| {
+            let block_count = records
+                .len()
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("NX counted lane block count overflows"))?;
+            for (record_ordinal, block) in records.iter().enumerate() {
+                let block_ordinal = record_ordinal.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::malformed("NX counted lane block ordinal overflows")
+                })?;
+                push_resolved_lanes(
+                    &mut output,
+                    entry_offset,
+                    block.offset,
+                    counted_lanes(block.bytes)?,
+                    "NX counted lane ordinal overflows u32",
+                    |lane, source_base, ordinal, row_ordinal| {
+                        let Some(frame) = lane.into_absolute(source_base).and_then(|lane| {
+                            lane.try_resolve(|atom| {
+                                control_index_data_block(section_ordinal, block_count, atom.value())
+                            })
+                        }) else {
+                            return Ok(None);
+                        };
+                        Ok(Some(DataBlockCountedIndexLane {
+                            id: format!(
+                                "nx:om-data-block-counted-index-lanes-{section_ordinal}-{block_ordinal}:lane#{ordinal}"
+                            ),
+                            data_block: crate::container::OffsetBlockId::mint(
+                                section_ordinal,
+                                block_ordinal,
+                            ),
+                            ordinal: row_ordinal,
+                            frame,
+                        }))
+                    },
+                )?;
             }
-        }
-    }
+            Ok(())
+        },
+    )?;
     Ok(output)
 }
 
@@ -84,52 +111,52 @@ pub(in crate::native) fn data_block_abr_reference_lanes(
     container: &Container,
 ) -> Result<Vec<DataBlockAbrReferenceLane>, CodecError> {
     let mut output = Vec::new();
-    for (section_ordinal, (entry, section)) in
-        container.indexed_om_sections().into_iter().enumerate()
-    {
-        let Some((_, storage, records)) = section.as_offset_only() else {
-            continue;
-        };
-        let Some(storage_offset) = records.first().map(|record| record.offset) else {
-            continue;
-        };
-        let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let Some(source_base) = entry_offset.checked_add(u64_from_index(storage_offset)) else {
-            continue;
-        };
-        let block_count = records.len() + 1;
-        let mut ordinal = 0usize;
-        for lane in abr_lanes(storage) {
-            let Some(lane) = lane.into_absolute(source_base) else {
-                continue;
+    super::column_row::for_each_offset_store_section(
+        container,
+        |section_ordinal, entry_name, entry_offset, storage, records| {
+            let Some(storage_offset) = records.first().map(|record| record.offset) else {
+                return Ok(());
             };
-            let Some(frame) = lane.try_resolve(|atom| {
-                Ok(control_index_data_block(
-                    section_ordinal,
-                    block_count,
-                    atom.value(),
-                ))
-            })?
-            else {
-                continue;
-            };
-            let section_number = u32::try_from(section_ordinal)
-                .map_err(|_| CodecError::malformed("NX ABR lane section ordinal overflows u32"))?;
-            let row_ordinal = u32::try_from(ordinal)
-                .map_err(|_| CodecError::malformed("NX ABR lane ordinal overflows u32"))?;
-
-            output.push(DataBlockAbrReferenceLane {
-                id: format!(
-                    "nx:om-data-block-abr-reference-lanes-{section_ordinal}:lane#{ordinal}"
-                ),
-                section_ordinal: section_number,
-                ordinal: row_ordinal,
-                frame,
-                source_entry: entry.name.clone(),
-            });
-            ordinal += 1;
-        }
-    }
+            let block_count = records
+                .len()
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("NX ABR lane block count overflows"))?;
+            push_resolved_lanes(
+                &mut output,
+                entry_offset,
+                storage_offset,
+                abr_lanes(storage),
+                "NX ABR lane ordinal overflows u32",
+                |lane, source_base, ordinal, row_ordinal| {
+                    let Some(lane) = lane.into_absolute(source_base) else {
+                        return Ok(None);
+                    };
+                    let Some(frame) = lane.try_resolve(|atom| {
+                        Ok(control_index_data_block(
+                            section_ordinal,
+                            block_count,
+                            atom.value(),
+                        ))
+                    })?
+                    else {
+                        return Ok(None);
+                    };
+                    let section_number = u32::try_from(section_ordinal).map_err(|_| {
+                        CodecError::malformed("NX ABR lane section ordinal overflows u32")
+                    })?;
+                    Ok(Some(DataBlockAbrReferenceLane {
+                        id: format!(
+                            "nx:om-data-block-abr-reference-lanes-{section_ordinal}:lane#{ordinal}"
+                        ),
+                        section_ordinal: section_number,
+                        ordinal: row_ordinal,
+                        frame,
+                        source_entry: entry_name.to_owned(),
+                    }))
+                },
+            )
+        },
+    )?;
     Ok(output)
 }
 

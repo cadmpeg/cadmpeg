@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `AXIS2_PLACEMENT_2D` and the two-dimensional records that it names.
 
-use cadmpeg_ir::units::HypotDirection2;
+use cadmpeg_ir::scalar::HypotDirection2;
 
 use super::{named_parameter, ValueExt};
 use crate::parse::{Exchange, RawRecord, Value};
@@ -27,32 +27,51 @@ pub(super) fn placement2_references(record: &RawRecord) -> Option<(u64, Option<u
     Some((location, direction))
 }
 
+pub(super) fn resolve_placement2<P>(
+    record: &RawRecord,
+    point: impl FnOnce(u64) -> Option<P>,
+    direction_of: impl FnOnce(u64) -> Option<HypotDirection2>,
+) -> Option<(P, HypotDirection2)> {
+    let (location, x_axis) = placement2_references(record)?;
+    let origin = point(location)?;
+    let x_axis = match x_axis {
+        Some(x_axis) => direction_of(x_axis)?,
+        None => HypotDirection2::X_AXIS,
+    };
+    Some((origin, x_axis))
+}
+
+pub(super) fn pair2(record: &RawRecord, entity: &str) -> Option<[f64; 2]> {
+    match named_parameter(record, entity, 1)?.list()? {
+        [x, y] => Some([x.number()?, y.number()?]),
+        _ => None,
+    }
+}
+
+pub(super) fn direction2_of(record: &RawRecord) -> Option<HypotDirection2> {
+    HypotDirection2::normalized_with_length(pair2(record, "DIRECTION")?)
+        .map(|(direction, _)| direction)
+}
+
 pub(super) fn placement2(exchange: &Exchange, id: u64, unit: f64) -> Option<Placement2> {
-    let (location, x_axis) = placement2_references(exchange.records().get(id)?)?;
+    let (origin, x_axis) = resolve_placement2(
+        exchange.records().get(id)?,
+        |location| point2(exchange, location, unit),
+        |x_axis| direction2_of(exchange.records().get(x_axis)?),
+    )?;
     Some(Placement2 {
-        origin: point2(exchange, location, unit)?,
-        x_axis: match x_axis {
-            Some(x_axis) => direction2(exchange, x_axis)?,
-            None => HypotDirection2::X_AXIS.get(),
-        },
+        origin,
+        x_axis: x_axis.get(),
     })
 }
 
 pub(super) fn point2(exchange: &Exchange, id: u64, unit: f64) -> Option<[f64; 2]> {
-    let point = exchange.records().get(id)?;
-    match named_parameter(point, "CARTESIAN_POINT", 1)?.list()? {
-        [x, y] => Some([x.typed_number()? * unit, y.typed_number()? * unit]),
-        _ => None,
-    }
+    let [x, y] = pair2(exchange.records().get(id)?, "CARTESIAN_POINT")?;
+    Some([x * unit, y * unit])
 }
 
 pub(super) fn direction2(exchange: &Exchange, id: u64) -> Option<[f64; 2]> {
-    let direction = exchange.records().get(id)?;
-    match named_parameter(direction, "DIRECTION", 1)?.list()? {
-        [x, y] => HypotDirection2::normalized_with_length([x.typed_number()?, y.typed_number()?])
-            .map(|(direction, _)| direction.get()),
-        _ => None,
-    }
+    direction2_of(exchange.records().get(id)?).map(HypotDirection2::get)
 }
 
 #[cfg(test)]

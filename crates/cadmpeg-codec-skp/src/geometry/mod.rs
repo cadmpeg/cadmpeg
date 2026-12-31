@@ -2,6 +2,8 @@
 //! Conversion of [`SkpModel`] planar faces, straight edges, curves, arcs, and
 //! display flags into neutral CADIR B-rep topology and carriers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod curves;
 mod face;
 #[cfg(test)]
@@ -12,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::{
@@ -22,15 +25,15 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::radial_rings;
 use cadmpeg_ir::topology::shell_volume::ShellVolume;
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
-    LoopRing, ParameterInterval, Point, Region, Sense, Shell, Vertex,
+    LoopRing, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 
 use self::curves::emit_support_curves;
 use self::face::{prepare_face, PreparedEdge, PreparedFace};
@@ -173,7 +176,10 @@ impl EdgeFaceCsr {
         for face in faces {
             for lp in &face.loops {
                 for &(edge_idx, _) in &lp.coedges {
-                    counts[edge_idx.index()] += 1;
+                    let count = &mut counts[edge_idx.index()];
+                    *count = count.checked_add(1).ok_or_else(|| {
+                        CodecError::Malformed("edge-face adjacency overflow".to_owned())
+                    })?;
                 }
             }
         }
@@ -197,7 +203,9 @@ impl EdgeFaceCsr {
                 for &(edge_idx, reversed) in &lp.coedges {
                     let slot = &mut cursor[edge_idx.index()];
                     entries[*slot] = (fi, reversed);
-                    *slot += 1;
+                    *slot = slot.checked_add(1).ok_or_else(|| {
+                        CodecError::Malformed("edge-face cursor overflow".to_owned())
+                    })?;
                 }
             }
         }
@@ -205,9 +213,19 @@ impl EdgeFaceCsr {
     }
 
     fn uses(&self, edge_idx: usize) -> &[(usize, bool)] {
-        let start = self.offsets[edge_idx];
-        let end = self.offsets[edge_idx + 1];
-        &self.entries[start..end]
+        let Some(start) = self.offsets.get(edge_idx).copied() else {
+            return &[];
+        };
+        let Some(end) = edge_idx
+            .checked_add(1)
+            .and_then(|next| self.offsets.get(next).copied())
+        else {
+            return &[];
+        };
+        match self.entries.get(start..end) {
+            Some(slice) => slice,
+            None => &[],
+        }
     }
 }
 
@@ -277,7 +295,7 @@ impl DefEmitter<'_> {
                 .insert(PresentationItem::Edge { edge: eid.clone() }.into());
         }
         push_edge_display_attribute(self.def_key, key, raw.flags, &eid, ir);
-        out.edges += 1;
+        out.edges = out.edges.checked_add(1)?;
         let pair = (eid, cid);
         self.emitted_edges[i] = Some(pair.clone());
         Some(pair)
@@ -528,9 +546,24 @@ fn emit_definition(
         ir.geometry.shells.push(Shell::new(s_id.clone(), r_id));
 
         match kind {
-            BodyKind::Solid => out.solids += 1,
-            BodyKind::Sheet => out.sheets += 1,
-            BodyKind::Wire => out.wires += 1,
+            BodyKind::Solid => {
+                out.solids = out
+                    .solids
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("solid body count overflow".to_owned()))?;
+            }
+            BodyKind::Sheet => {
+                out.sheets = out
+                    .sheets
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("sheet body count overflow".to_owned()))?;
+            }
+            BodyKind::Wire => {
+                out.wires = out
+                    .wires
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("wire body count overflow".to_owned()))?;
+            }
             BodyKind::General => {}
         }
 
@@ -553,7 +586,13 @@ fn emit_definition(
                 let mut ring_coedge_ids: Vec<CoedgeId> = Vec::with_capacity(n_co);
                 for co_ord in 0..n_co {
                     let (e_idx, raw_rev) = if flip_solid {
-                        lp.coedges[n_co - 1 - co_ord]
+                        let rev_idx = n_co
+                            .checked_sub(1)
+                            .and_then(|last| last.checked_sub(co_ord))
+                            .ok_or_else(|| {
+                                CodecError::Malformed("coedge reverse index underflow".to_owned())
+                            })?;
+                        lp.coedges[rev_idx]
                     } else {
                         lp.coedges[co_ord]
                     };
@@ -610,7 +649,10 @@ fn emit_definition(
                     .hidden_items
                     .insert(PresentationItem::Face { face: f_id }.into());
             }
-            out.faces += 1;
+            out.faces = out
+                .faces
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("face count overflow".to_owned()))?;
         }
 
         radial_rings::link(&mut comp_coedges);
@@ -685,7 +727,10 @@ fn emit_definition(
             if all_hidden {
                 body.visible = Some(false);
             }
-            out.wires += 1;
+            out.wires = out
+                .wires
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("wire body count overflow".to_owned()))?;
         }
     }
 
@@ -721,7 +766,10 @@ fn emit_definition(
             )
             .is_some()
         {
-            out.wires += 1;
+            out.wires = out
+                .wires
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("wire body count overflow"))?;
         }
     }
 

@@ -19,10 +19,23 @@ pub(crate) const AHEAD: Schedule = Schedule {
     idle: 3,
 };
 
+struct Restore {
+    forced: Option<Schedule>,
+    tally: Tally,
+}
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        FORCED.set(self.forced);
+        TALLY.set(self.tally);
+    }
+}
+
 pub(crate) fn scheduled<T>(schedule: Schedule, run: impl FnOnce() -> T) -> (T, Tally) {
-    FORCED.set(Some(schedule));
-    TALLY.set(Tally::default());
+    let _restore = Restore {
+        forced: FORCED.replace(Some(schedule)),
+        tally: TALLY.replace(Tally::default()),
+    };
     let value = run();
-    FORCED.set(None);
     (value, TALLY.take())
 }

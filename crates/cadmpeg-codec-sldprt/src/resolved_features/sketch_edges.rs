@@ -1,5 +1,7 @@
 //! Sketch entity projection from B-rep edges.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design_read::relations::{SketchConstraint, SketchConstraintDefinitionInput};
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use cadmpeg_core::decode::DecodeContext;
@@ -14,8 +16,8 @@ use cadmpeg_ir::geometry::pcurve::image::CurveImage;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::period::nearest_turn;
-use cadmpeg_ir::math::planar::ellipse;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::ellipse;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use std::collections::{BTreeMap, HashMap};
@@ -148,7 +150,7 @@ pub(super) fn nurbs_edge_trim_range(
 ) -> Result<Option<[f64; 2]>, CodecError> {
     if let Some(range) = edge
         .param_range()
-        .map(cadmpeg_ir::units::FiniteVector::get)
+        .map(cadmpeg_ir::scalar::FiniteVector::get)
         .filter(|[start, end]| start != end)
     {
         return Ok(Some(range));
@@ -181,7 +183,7 @@ pub(super) fn nurbs_edge_trim_range(
             return Ok((start != end).then_some([start, end]));
         }
     }
-    let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs) else {
+    let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs) else {
         return Ok(None);
     };
     let [lower, upper] = domain.endpoints();
@@ -222,7 +224,7 @@ fn ccw_edge_range(
 ) -> Option<(bool, [f64; 2])> {
     let sweep = edge
         .param_range()
-        .map(cadmpeg_ir::units::FiniteVector::get)
+        .map(cadmpeg_ir::scalar::FiniteVector::get)
         .filter(|[start, end]| start != end)
         .map(|[start, end]| end - start);
     let hand = if handedness < 0.0 { -1.0 } else { 1.0 };
@@ -232,7 +234,7 @@ fn ccw_edge_range(
     } else {
         (end, start)
     };
-    let turn = |high: f64| (high - low).rem_euclid(TAU);
+    let turn = |high: f64| f64::rem_euclid(high - low, TAU);
     let high = match sweep {
         Some(sweep) => {
             let nearest = nearest_turn(high, low + sweep.abs(), TAU);
@@ -306,14 +308,16 @@ pub(super) fn project_edge(
                 pole
             }
         };
-        let mut index = 0;
+        let mut index = 0_usize;
         let projected = PcurveNurbs::project(nurbs, |pole| {
             let pole = match index {
                 0 => snapped(first, first_target),
                 index if index == last_index => snapped(last, last_target),
                 _ => project(pole),
             };
-            index += 1;
+            if let Some(next) = index.checked_add(1_usize) {
+                index = next;
+            }
             pole
         });
         return match projected {

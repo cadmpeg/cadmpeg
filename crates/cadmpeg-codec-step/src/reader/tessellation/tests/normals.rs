@@ -4,7 +4,7 @@
 use crate::parse::Value;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::scalar::FiniteVector3;
 
 #[test]
 fn tessellation_normal_rows_preserve_extreme_finite_directions() {

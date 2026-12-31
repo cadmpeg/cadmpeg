@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared `SolidCraft` implicit `BodyN` counter and body-maker tracking.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::is_decimal_digits;
 
@@ -9,6 +9,7 @@ use cadmpeg_core::text::is_decimal_digits;
 #[derive(Debug, Clone)]
 pub(crate) struct BodyCounter<Id = u64> {
     makers: BTreeMap<String, Id>,
+    reserved: BTreeSet<String>,
     last: u64,
     uncounted: bool,
 }
@@ -17,6 +18,7 @@ impl<Id> Default for BodyCounter<Id> {
     fn default() -> Self {
         Self {
             makers: BTreeMap::new(),
+            reserved: BTreeSet::new(),
             last: 0,
             uncounted: false,
         }
@@ -28,11 +30,26 @@ impl<Id> BodyCounter<Id> {
     pub(crate) fn from_count(count: u64) -> Self {
         Self {
             makers: BTreeMap::new(),
+            reserved: BTreeSet::new(),
             last: count,
             uncounted: false,
         }
     }
 
+    pub(crate) fn reserve_names(&mut self, names: impl IntoIterator<Item = String>) {
+        for name in names {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some(number) = body_number(trimmed) {
+                self.last = self.last.max(number);
+            }
+            self.reserved.insert(trimmed.to_owned());
+        }
+    }
+
+    #[cfg(test)]
     #[must_use]
     pub(crate) const fn last(&self) -> u64 {
         self.last
@@ -56,9 +73,9 @@ impl<Id> BodyCounter<Id> {
         let mut next = self.last;
         let mut names = Vec::with_capacity(count);
         while names.len() < count {
-            next += 1;
+            next = next.checked_add(1)?;
             let name = format!("Body{next}");
-            if !self.makers.contains_key(&name) {
+            if !self.makers.contains_key(&name) && !self.reserved.contains(&name) {
                 names.push(name);
             }
         }
@@ -74,20 +91,40 @@ impl<Id> BodyCounter<Id> {
         self.uncounted |= allocates;
     }
 
+    /// Registers explicit `body_names` emitted by a feature whose implicit
+    /// body count is untracked (such as a pattern, mirror, or copy move).
+    /// This never clears `uncounted` and never invents implicit `BodyN` names.
+    pub(crate) fn step_explicit(
+        &mut self,
+        id: Option<Id>,
+        explicit_names: impl IntoIterator<Item = String>,
+    ) where
+        Id: Clone,
+    {
+        let Some(id) = id else {
+            return;
+        };
+        for name in explicit_names {
+            self.register(name, id.clone());
+        }
+    }
+
     fn register(&mut self, name: String, id: Id) -> bool {
         if self.makers.contains_key(&name) {
             return false;
         }
-        if let Some(number) = name
-            .strip_prefix("Body")
-            .filter(|rest| is_decimal_digits(rest))
-            .and_then(|rest| rest.parse::<u64>().ok())
-        {
+        if let Some(number) = body_number(&name) {
             self.last = self.last.max(number);
         }
         self.makers.insert(name, id);
         true
     }
+}
+
+fn body_number(name: &str) -> Option<u64> {
+    name.strip_prefix("Body")
+        .filter(|rest| is_decimal_digits(rest))
+        .and_then(|rest| rest.parse::<u64>().ok())
 }
 
 impl<Id: PartialEq> BodyCounter<Id> {
@@ -144,9 +181,13 @@ impl<Id: Clone> BodyCounter<Id> {
             return Vec::new();
         }
         loop {
-            self.last += 1;
+            let Some(next) = self.last.checked_add(1) else {
+                self.uncounted = true;
+                return Vec::new();
+            };
+            self.last = next;
             let name = format!("Body{}", self.last);
-            if !self.makers.contains_key(&name) {
+            if !self.makers.contains_key(&name) && !self.reserved.contains(&name) {
                 self.makers.insert(name.clone(), id);
                 return vec![name];
             }
@@ -201,5 +242,25 @@ mod tests {
         assert!(by_body.is_uncounted());
         counter.step_pattern(false, &[1]);
         assert!(counter.is_uncounted());
+    }
+
+    #[test]
+    fn reserved_names_skip_implicit_allocation_without_blocking_explicit() {
+        let mut counter = BodyCounter::<u64>::default();
+        counter.reserve_names(["Body1".to_owned(), "Body3".to_owned(), "  ".to_owned()]);
+        assert_eq!(counter.last(), 3);
+        assert_eq!(
+            counter.preview_implicit(2),
+            Some(vec!["Body4".into(), "Body5".into()])
+        );
+        assert_eq!(
+            counter.step_maker(Some(1), ["Body1".to_owned()], false),
+            ["Body1"]
+        );
+        assert_eq!(counter.sole_maker("Body1"), Some(&1));
+        assert_eq!(
+            counter.step_maker(Some(2), std::iter::empty(), false),
+            ["Body4"]
+        );
     }
 }

@@ -21,7 +21,7 @@ fn operand_marker(
     let mut marker = SketchInputEntity::new(id, "lane", position, u64::from(position), kind)
         .with_test_identity(object_index, local_id);
     marker.feature_ref = Some("feature".into());
-    marker.coordinates_m = coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
+    marker.coordinates_m = coordinates_m.and_then(cadmpeg_ir::scalar::FiniteVector::new);
     marker
 }
 

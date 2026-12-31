@@ -6,17 +6,19 @@
 //! the profile group and selection, and the tracked results of the side
 //! faces and the body.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 
-use super::super::base_feature::{Dependency, COMPONENT_EDGE, DURATION, EDGE, EPOCH, SKETCH_EDGE};
+use super::super::base_feature::{DURATION, EPOCH};
 use super::super::extrude::ExtrudePlan;
 use super::super::frames::DesignRecords;
-use super::super::sketch::CurveGeometry;
 use super::super::types;
 use super::owned::Owned;
 use super::swept::{
-    allocator, GroupRecords, Place, ResultRecords, ScopeRecords, SelectionRecords, StartRecords,
-    Swept, FIRST_SELECTION_IDENTITY, PROFILE_ROLE,
+    allocator, profile_has_arc, GroupRecords, Place, ResultRecords, ScopeRecords, SelectionRecords,
+    StartRecords, Swept, SweptTopology, FIRST_SELECTION_IDENTITY, PROFILE_ROLE,
+    SECOND_SELECTION_IDENTITY,
 };
 use super::{Context, PARAMETER_DISCRIMINATOR};
 use crate::writer::generate::presentation::TypeRow;
@@ -80,63 +82,14 @@ impl ExtrudeRecords {
 }
 
 impl ExtrudeRecords {
-    pub(super) fn owners(&self) -> Vec<u32> {
-        vec![
-            self.group.record,
-            self.selection.record,
-            self.along[0],
-            self.taper[0],
-            self.start.record,
-            self.scope.record,
-        ]
-    }
-
-    /// The members the `B65B5682` record lists for the `Extrude`.
-    pub(super) fn context_members(&self) -> Vec<u32> {
-        vec![
-            self.selection.record,
-            self.group.record,
-            self.along[0],
-            self.taper[0],
-            self.start.record,
-            self.scope.record,
-        ]
-    }
-
-    pub(super) fn parameters(&self) -> Vec<u32> {
-        vec![self.along[1], self.taper[1]]
-    }
-
-    /// The dependency-table inputs in f3d-open-items.md DR-919's order, and
-    /// the dependents, of the `Extrude` whose profile lies on the `Sketch`
-    /// scope `profile`.
-    pub(super) fn dependencies(
-        &self,
-        component: u32,
-        profile: u32,
-    ) -> (Vec<Dependency>, Vec<Dependency>) {
-        let [along, taper] = [self.along[0], self.taper[0]];
-        let (scope, group, selection, start) = (
-            self.scope.record,
-            self.group.record,
-            self.selection.record,
-            self.start.record,
-        );
-        let inputs = vec![
-            (scope, vec![(component, COMPONENT_EDGE), (start, EDGE)]),
-            (group, vec![(selection, EDGE)]),
-            (selection, vec![(profile, SKETCH_EDGE)]),
-            (start, vec![(group, EDGE), (along, EDGE), (taper, EDGE)]),
-        ];
-        let dependents = vec![
-            (profile, vec![(selection, SKETCH_EDGE)]),
-            (group, vec![(start, EDGE)]),
-            (start, vec![(scope, EDGE)]),
-            (selection, vec![(group, EDGE)]),
-            (along, vec![(start, EDGE)]),
-            (taper, vec![(start, EDGE)]),
-        ];
-        (inputs, dependents)
+    pub(super) fn topology(&self) -> SweptTopology {
+        SweptTopology {
+            scope: self.scope.record,
+            start: self.start.record,
+            selections: vec![(self.group.record, self.selection.record)],
+            param_owners: vec![self.along[0], self.taper[0]],
+            param_ids: vec![self.along[1], self.taper[1]],
+        }
     }
 }
 
@@ -260,10 +213,9 @@ pub(super) fn losses(
             PARAMETER_DISCRIMINATOR.code()
         ),
         format!(
-            "records {} and {} (persistent selection identities: local identities {FIRST_SELECTION_IDENTITY} and {})",
+            "records {} and {} (persistent selection identities: local identities {FIRST_SELECTION_IDENTITY} and {SECOND_SELECTION_IDENTITY})",
             records.start.identity,
             records.selection.identity,
-            FIRST_SELECTION_IDENTITY + 1
         ),
         format!(
             "records {}, {} and {} (record-timestamp tables of the start record, profile group and profile selection: the prefix 01 01)",
@@ -290,14 +242,7 @@ pub(super) fn losses(
     if plan.open_curve {
         entries.push(super::swept::open_curve_entry(records.selection.regions));
     }
-    let arcs = plan.profile.iter().any(|profile_loop| {
-        profile_loop.entries.iter().any(|entry| {
-            ctx.sketches
-                .get(plan.sketch)
-                .and_then(|sketch| sketch.curves.get(entry.curve))
-                .is_some_and(|curve| matches!(curve.geometry, CurveGeometry::Arc { .. }))
-        })
-    });
+    let arcs = profile_has_arc(ctx, plan.sketch, &plan.profile);
     if arcs {
         entries.push(format!(
                 "record {} and the side tokens of each loop that holds an arc (the walk of a loop of lines, with C the loop curve of the largest record index, gives the entry order and the curve of the loop's lowest token, f3d-open-items.md DR-883)",
@@ -315,7 +260,7 @@ pub(super) fn losses(
             "records 199, 200 and 201 (owner collection, B65B5682 and dependency table: f3d-open-items.md DR-919's orders, stated for one Sketch item, applied item by item)".to_owned(),
         );
     }
-    cadmpeg_ir::codec::write::record_residual_unavailable(
+    cadmpeg_ir::codec::write::ListedExportLoss::RecordResidualUnavailable.note(
         "F3D",
         "writes the sketch-driven Extrude with these values where the specification states no rule",
         entries,

@@ -862,22 +862,28 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
     .with_construction(point.construction)
     .with_native_ref(point.native_ref.clone());
     assert!(matches!(
-        exact_atomic_constraint(SketchConstraintKind::Horizontal, &[point, &other_point]),
+        exact_atomic_constraint(
+            SketchConstraintKind::Horizontal,
+            &[point, &other_point],
+            0.0
+        ),
         Some(SketchConstraintDefinition::SameCoordinate {
             axis: SketchAxis::Horizontal,
             ..
         })
     ));
     assert!(matches!(
-        exact_atomic_constraint(SketchConstraintKind::Vertical, &[point, &other_point]),
+        exact_atomic_constraint(SketchConstraintKind::Vertical, &[point, &other_point], 0.0),
         Some(SketchConstraintDefinition::SameCoordinate {
             axis: SketchAxis::Vertical,
             ..
         })
     ));
-    assert!(exact_atomic_constraint(SketchConstraintKind::Horizontal, &[point, point]).is_none());
+    assert!(
+        exact_atomic_constraint(SketchConstraintKind::Horizontal, &[point, point], 0.0).is_none()
+    );
     assert!(matches!(
-        exact_atomic_constraint(SketchConstraintKind::Midpoint, &[line, point]),
+        exact_atomic_constraint(SketchConstraintKind::Midpoint, &[line, point], 0.0),
         Some(SketchConstraintDefinition::Midpoint { .. })
     ));
     for kind in [
@@ -885,7 +891,7 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
         SketchConstraintKind::Curvature,
         SketchConstraintKind::Equal,
     ] {
-        assert!(exact_atomic_constraint(kind, &[line, point]).is_none());
+        assert!(exact_atomic_constraint(kind, &[line, point], 0.0).is_none());
     }
     let other_line = SketchEntity::new(
         SketchEntityId::mint("generated:test:line#other").unwrap(),
@@ -895,15 +901,15 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
     .with_construction(line.construction)
     .with_native_ref(line.native_ref.clone());
     assert!(matches!(
-        exact_atomic_constraint(SketchConstraintKind::Tangent, &[line, &other_line]),
+        exact_atomic_constraint(SketchConstraintKind::Tangent, &[line, &other_line], 0.0),
         Some(SketchConstraintDefinition::Tangent { .. })
     ));
     assert!(matches!(
-        exact_atomic_constraint(SketchConstraintKind::Curvature, &[line, &other_line]),
+        exact_atomic_constraint(SketchConstraintKind::Curvature, &[line, &other_line], 0.0),
         Some(SketchConstraintDefinition::Curvature { .. })
     ));
     assert!(matches!(
-        exact_atomic_constraint(SketchConstraintKind::Equal, &[line, &other_line]),
+        exact_atomic_constraint(SketchConstraintKind::Equal, &[line, &other_line], 0.0),
         Some(SketchConstraintDefinition::Equal { .. })
     ));
     for kind in [
@@ -915,7 +921,7 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
         SketchConstraintKind::Curvature,
         SketchConstraintKind::Equal,
     ] {
-        assert!(exact_atomic_constraint(kind, &[line, line]).is_none());
+        assert!(exact_atomic_constraint(kind, &[line, line], 0.0).is_none());
     }
 }
 
@@ -1328,11 +1334,12 @@ fn nonplanar_sketch_curves_project_in_model_space() {
         &curves,
         &surfaces,
         &entities,
+        0.0,
     );
     assert!(matches!(
         constraints.first().map(|constraint| &constraint.definition), Some(crate::design::sketches::SpatialSketchConstraintDefinition::SplineGroup { entities }) if entities == &[
-            cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(&sketches[0].id, 3, 0),
-            cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(&sketches[0].id, 4, 0),
+            cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketches[0].id, 3, 0),
+            cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketches[0].id, 4, 0),
         ]
     ));
     assert!(matches!(
@@ -1347,7 +1354,7 @@ fn nonplanar_sketch_curves_project_in_model_space() {
         constraints.get(3).map(|constraint| &constraint.definition), Some(crate::design::sketches::SpatialSketchConstraintDefinition::ParallelToDirection {
                 entity,
                 direction,
-            }) if entity == &cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
+            }) if entity == &cadmpeg_f3d_native::ids::neutral_sketch_curve_id(
             &sketches[0].id,
             7,
             0,
@@ -1595,14 +1602,14 @@ fn shared_curve_identity_pairs_project_distinct_entities() {
         .collect::<std::collections::HashSet<_>>();
     assert_eq!(spatial_ids.len(), 4);
     assert!(
-        spatial_ids.contains(&cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
+        spatial_ids.contains(&cadmpeg_f3d_native::ids::neutral_sketch_curve_id(
             &spatial_sketches[0].id,
             6,
             0
         ))
     );
     assert!(
-        !spatial_ids.contains(&cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
+        !spatial_ids.contains(&cadmpeg_f3d_native::ids::neutral_sketch_curve_id(
             &spatial_sketches[0].id,
             5,
             0
@@ -1882,9 +1889,9 @@ fn point_repeating_an_earlier_point_tag_takes_the_record_index_key() {
     .unwrap();
     let sketch = projected.entities[0].sketch.clone();
     let mut expected = vec![
-        cadmpeg_f3d_native::ids::neutral_spatial_sketch_point_id(&sketch, 7),
-        cadmpeg_f3d_native::ids::neutral_spatial_sketch_point_id(&sketch, 8),
-        cadmpeg_f3d_native::ids::neutral_spatial_sketch_record_id(&sketch, 14),
+        cadmpeg_f3d_native::ids::neutral_sketch_point_id(&sketch, 7),
+        cadmpeg_f3d_native::ids::neutral_sketch_point_id(&sketch, 8),
+        cadmpeg_f3d_native::ids::neutral_sketch_record_id(&sketch, 14),
     ];
     expected.sort();
     let ids = projected

@@ -171,3 +171,22 @@ fn the_output_is_held_to_the_expansion_limits() {
     assert!(matches!(error, CodecError::ResourceLimit(limit)
         if limit.dimension == ResourceDimension::DecompressedBytes && limit.limit == 12));
 }
+
+#[test]
+fn dcl_bits_reads_across_byte_boundaries_and_rejects_wide_reads() {
+    let mut bits = crate::compression::DclBits::new(&[0b1011_0101, 0b1100_1010]);
+    assert_eq!(bits.take(0).expect("zero-bit read"), 0);
+    assert_eq!(bits.take(3).expect("first 3 bits"), 0b101);
+    assert_eq!(bits.take(8).expect("byte-crossing 8 bits"), 0b0101_0110);
+    assert_eq!(bits.take(5).expect("remaining 5 bits"), 0b11001);
+    assert!(matches!(
+        bits.take(1),
+        Err(CodecError::Malformed(message)) if message == "truncated DCL implode member"
+    ));
+
+    let mut wide = crate::compression::DclBits::new(&[0xff, 0xff]);
+    assert!(matches!(
+        wide.take(9),
+        Err(CodecError::Malformed(message)) if message == "DCL bit read width overflow"
+    ));
+}

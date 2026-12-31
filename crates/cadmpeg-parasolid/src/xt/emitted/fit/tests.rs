@@ -29,11 +29,13 @@ fn worst(fitted: &CurveGeometry, point: impl Fn(f64) -> Option<Point3>, range: [
     (0..=10_007)
         .map(|i| range[0] + (range[1] - range[0]) * f64::from(i) / 10_007.0)
         .map(|t| {
-            crate::xt::emitted::evaluate::curve_point(&ctx, fitted, t)
-                .expect("evaluation admission")
-                .expect("a point on the fitted curve")
-                .get()
-                .distance(point(t).unwrap())
+            crate::xt::emitted::evaluate::finite(cadmpeg_ir::eval::decode::curve_point(
+                &ctx, fitted, t,
+            ))
+            .expect("evaluation admission")
+            .expect("a point on the fitted curve")
+            .get()
+            .distance(point(t).unwrap())
         })
         .fold(0.0, f64::max)
 }

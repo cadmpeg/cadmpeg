@@ -5,7 +5,9 @@ use super::{
     project_sketch_constraints, scalar_close, spatial_fixed_point_constraints,
     translated_sketch_geometry_matches, RectangularPatternDistanceForm,
 };
-use crate::design::sketches::{SketchConstraintDefinition, SketchGeometry};
+use crate::design::sketches::{
+    CircularStep, SketchCircularPattern, SketchConstraintDefinition, SketchGeometry,
+};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::references::DesignClassTag;
 use cadmpeg_f3d_native::records::sketch_geometry::{
@@ -1206,7 +1208,7 @@ fn spatial_point(point: &SketchPoint) -> crate::design::sketches::SpatialSketchE
     spatial_entity(
         point.record_index,
         crate::design::sketches::SpatialSketchGeometry::Point {
-            position: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            position: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                 1.0, 2.0, 1.5,
             ))
             .unwrap(),
@@ -1306,12 +1308,14 @@ fn a_spatial_fixed_point_that_a_relation_uses_keeps_its_unprojected_loss() {
     let line = spatial_entity(
         99,
         crate::design::sketches::SpatialSketchGeometry::Line {
-            start: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            start: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                 0.0, 0.0, 0.0,
             ))
             .unwrap(),
-            end: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.0, 4.0, 3.0))
-                .unwrap(),
+            end: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                2.0, 4.0, 3.0,
+            ))
+            .unwrap(),
         },
     );
     let coincident = spatial_constraint(Definition::Coincident {
@@ -1363,4 +1367,36 @@ fn a_spatial_fixed_point_that_a_relation_names_keeps_its_unprojected_loss() {
         F3dLossCode::SketchFixedPointUnprojected.kind()
     );
     assert!(unprojected.message.contains(&points[0].id));
+}
+
+#[test]
+fn circular_pattern_resolves_when_seed_is_not_first_slot() {
+    let half = std::f64::consts::FRAC_PI_2;
+    let center = circular_center();
+    let seed = orbit_circle("generated:test:circle#seed", 0.0);
+    let middle = orbit_circle("generated:test:circle#middle", half);
+    let last = orbit_circle("generated:test:circle#last", std::f64::consts::PI);
+    // Stored member order puts a rotated copy first on a non-TAU PerGap arc.
+    let members = [&center, &middle, &last, &seed];
+    let returned = [&middle, &last, &seed, &center];
+    let resolved = exact_circular_pattern(
+        &circular_relation(std::f64::consts::PI),
+        "native",
+        &[],
+        &members,
+        &returned,
+        0.0,
+    );
+    assert!(
+        matches!(
+            resolved,
+            Some(SketchConstraintDefinition::CircularPattern {
+                pattern: SketchCircularPattern {
+                    step: CircularStep::PerGap,
+                    ..
+                }
+            })
+        ),
+        "PerGap circular pattern with rotated copy first should resolve, got {resolved:?}"
+    );
 }

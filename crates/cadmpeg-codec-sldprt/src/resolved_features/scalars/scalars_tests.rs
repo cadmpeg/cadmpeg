@@ -5,6 +5,7 @@ use crate::test_support::history::bare_feature;
 use crate::test_support::history::history;
 use crate::test_support::records::feature_lane;
 use crate::test_support::records::input_name;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 #[test]
 fn indexed_feature_names_preserve_precedence_and_ambiguity() {
@@ -61,11 +62,11 @@ fn indexed_feature_objects_match_the_linear_scans() {
                 if others.is_empty() {
                     return Some(first);
                 }
-                let mut named = std::iter::once(first)
-                    .chain(others)
-                    .filter(|name| name.value == feature.name);
-                let found = named.next()?;
-                return named.next().is_none().then_some(found);
+                return sole(
+                    std::iter::once(first)
+                        .chain(others)
+                        .filter(|name| name.value == feature.name),
+                );
             }
         }
         sole(lane.names.iter().filter(|name| name.value == feature.name))
@@ -230,7 +231,7 @@ fn a_scalar_whose_header_has_the_variant_bit_holds_its_value() {
 fn a_string_parameter_is_no_named_scalar() {
     use crate::resolved_features::{NAME_MARKER, SCALAR_HEADER};
 
-    let empty = [&[0xff, 0xfe, 0xff][..], &[0, 0x40, 0xea, 0x04, 0x80]].concat();
+    let empty = [&STRING_MARKER[..], &[0, 0x40, 0xea, 0x04, 0x80]].concat();
     for (value, scalars) in [(empty, 0), (0.01_f64.to_le_bytes().to_vec(), 1)] {
         let mut payload = NAME_MARKER.to_vec();
         payload.push(1);

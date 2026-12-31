@@ -488,6 +488,10 @@ fn a_plane_supplied_by_a_work_plane_keeps_the_native_reference() {
     assert_eq!(mirror_plane_reference(&plain, &source), native);
     let (fixture, source) = supplied_form();
     assert_eq!(mirror_plane_reference(&fixture, &source), native);
+    assert_eq!(
+        fixture.index().supplying_plane(segment().as_str(), 103),
+        Some(Fixture::SUPPLIER)
+    );
 }
 
 fn with_supplier(
@@ -553,6 +557,11 @@ fn a_plane_reference_that_does_not_prove_the_plane_stays_native() {
             fixture.planes[0].id(),
             "{name}"
         );
+        assert_eq!(
+            fixture.index().supplying_plane(segment().as_str(), 103),
+            None,
+            "{name}"
+        );
     }
 }
 
@@ -590,14 +599,11 @@ fn sheet_metal_parent(
 fn sheet_metal_parent_seeds_stand_for_their_ordered_child_features() {
     use crate::feature::sheet_metal::flange::{CONTOUR_TYPE, FACE_TYPE, TYPE};
     let fixture = Fixture::new(false);
-    let token = segment();
     for type_id in [FACE_TYPE, TYPE, CONTOUR_TYPE] {
         let parent = sheet_metal_parent(type_id, 6, &[4, 2]);
         let index = fixture
             .index()
             .with_sheet_metal_parents(std::iter::once(&parent));
-        assert_eq!(index.seed_ordinals(token.as_str(), 6), [4, 2]);
-        assert_eq!(index.seed_ordinals(token.as_str(), 5), [5]);
         let source = pattern(19, false, &[7], &[]);
         let resolved = index
             .resolve(&source, &fixture.label, seed)

@@ -7,9 +7,7 @@ use cadmpeg_f3d_native::records::parameters::{
     DesignParameter, DesignParameterKind, DesignParameterOwner,
 };
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
-use cadmpeg_f3d_native::records::topology::extrude_selection::{
-    DesignExtrudeSelectionGroup, DesignOperandRole,
-};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionGroup;
 use cadmpeg_ir::report::check::{Check, Finding};
 
 pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
@@ -108,21 +106,11 @@ fn links_hold(
                 })
         });
     let selections = [
-        (
-            construction.profile_group.value,
-            DesignOperandRole::PROFILE,
-            0,
-            1,
-        ),
-        (
-            construction.face_group.value,
-            DesignOperandRole::ROLE_0X10,
-            2,
-            3,
-        ),
+        (construction.profile_group.value, 0, 1),
+        (construction.face_group.value, 2, 3),
     ]
     .into_iter()
-    .all(|(record, role, ordinal, member_ordinal)| {
+    .all(|(record, ordinal, member_ordinal)| {
         let mut matching = groups.iter().filter(|group| {
             design_stream(&group.id) == stream
                 && group.scope_record_index == scope.record_index
@@ -131,8 +119,13 @@ fn links_hold(
         let Some(group) = matching.next() else {
             return false;
         };
+        let role_ok = if ordinal == 2 {
+            super::construction_operands::face_group_role_admitted(scope, group)
+        } else {
+            super::construction_operands::is_emboss_profile_group(scope, group)
+        };
         matching.next().is_none()
-            && group.role() == role
+            && role_ok
             && group.scope_reference_ordinal == ordinal
             && group.members().len() == 1
             && group.members().first().map(|member| &member.value)

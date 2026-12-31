@@ -67,6 +67,8 @@
 //! (`docs/formats/sldprt.md` §2), which state no parameter, and its native
 //! record keeps their values.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::history::literals::literal;
 use crate::history::literals::without_own_name;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -89,7 +91,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 use super::tree::Timeline;
 use crate::design_read::parameters::Parameter;
 use crate::equation::{self, Naming, ParameterNames};
-use crate::history::literals::strip_diameter_modifier;
 use crate::history::literals::{
     conic_rho_number, dimension_display, DimensionText, DisplayNumber, EPS_STORED_DISPLAY,
 };
@@ -111,7 +112,6 @@ use crate::stored::NATIVE_TO_IR;
 
 const UNREAD_KIND: &str = "sldprt:dimension";
 
-const EPS_DISPLAY_READING: f64 = 1.0e-12;
 /// How far a stored value can lie from the number of a text with a unit, relative to the number.
 const EPS_SHOWN_VALUE: f64 = 1.0e-6;
 
@@ -162,11 +162,7 @@ impl<'a> Decoded<'a> {
         let mut named = HashMap::<_, Vec<_>>::new();
         for lane in lanes {
             let lane_stated = stated_parameters(lane, configuration_maps.get(&lane.id));
-            let names = lane
-                .names
-                .iter()
-                .map(|name| (name.id.as_str(), name.value.as_str()))
-                .collect::<HashMap<_, _>>();
+            let names = crate::resolved_features::scalars::name_values(lane);
             for scalar in &lane.scalars {
                 let (Some(feature), Some(&name)) = (
                     scalar.feature_ref.as_deref(),
@@ -648,7 +644,7 @@ fn reads_display(value: &crate::design_read::parameters::ParameterValue, display
         Stored::Boolean(_) | Stored::String(_) => return false,
     };
     let close = |reading: f64| {
-        (number - reading).abs() <= EPS_DISPLAY_READING * number.abs().max(reading.abs()).max(1.0)
+        (number - reading).abs() <= EPS_STORED_DISPLAY * number.abs().max(reading.abs()).max(1.0)
     };
     close(display) || close(display * NATIVE_TO_IR) || close(display.to_radians())
 }
@@ -686,8 +682,16 @@ struct Entry<'a> {
 
 /// Whether two dimensions have one text. One of them can show it as a diameter.
 fn one_text(own: &str, other: &str) -> bool {
-    let [own, other] = [own, other].map(|text| strip_diameter_modifier(text).unwrap_or(text));
-    own == other
+    fn body(text: &str) -> &str {
+        if dimension_display(text)
+            == Some(crate::design_read::parameters::DimensionDisplay::Diameter)
+        {
+            DimensionText::of(text).number
+        } else {
+            text
+        }
+    }
+    body(own) == body(other)
 }
 
 pub(super) struct Readings<'a> {
@@ -789,11 +793,7 @@ impl<'a> Entries<'a> {
             .iter()
             .filter(|lane| lane.configuration.is_none())
             .flat_map(|lane| {
-                let names = lane
-                    .names
-                    .iter()
-                    .map(|name| (name.id.as_str(), name.value.as_str()))
-                    .collect::<HashMap<_, _>>();
+                let names = crate::resolved_features::scalars::name_values(lane);
                 lane.scalars.iter().filter_map(move |scalar| {
                     Some((
                         scalar.feature_ref.as_deref(),
@@ -978,8 +978,9 @@ impl<'a> Entries<'a> {
             .map(|parameter| &parameter.id)
             .collect::<HashSet<_>>();
         for entry in &self.list {
+            let unvalued_user = entry.owner.is_none() && !entry.text.trim().is_empty();
             if !unvalued.contains(&entry.id)
-                || named_parameters(entry.text, entry.owner.as_ref(), &names).is_empty()
+                || (!unvalued_user && named_parameters(entry, entry.text, &names).is_empty())
             {
                 continue;
             }
@@ -1277,7 +1278,10 @@ impl<'a> Entries<'a> {
             let groups = unvalued
                 .iter()
                 .filter_map(|(reason, names)| {
-                    let chunk = names.get(start..names.len().min(start + PARAMETERS_PER_NOTE))?;
+                    let end = start
+                        .checked_add(PARAMETERS_PER_NOTE)
+                        .map_or(names.len(), |end| names.len().min(end));
+                    let chunk = names.get(start..end)?;
                     (!chunk.is_empty())
                         .then(|| format!("{} {} ({})", chunk.len(), reason.why(), chunk.join(", ")))
                 })
@@ -1734,7 +1738,7 @@ fn read_text(
             unvalued: None,
         };
     }
-    let named = named_parameters(text, entry.owner.as_ref(), names);
+    let named = named_parameters(entry, text, names);
     let references = !named.is_empty();
     let shown = DisplayNumber::of(text);
     let bare = shown.map(|shown| shown.number);
@@ -2336,9 +2340,10 @@ fn displayed_literal(
 
 /// Significant decimal digits of one stored value (§5.12).
 const LITERAL_DIGITS: usize = 15;
+const LITERAL_EXPONENT_DIGITS: usize = LITERAL_DIGITS - 1;
 
 fn significant(value: f64) -> Option<f64> {
-    format!("{value:.*e}", LITERAL_DIGITS - 1)
+    format!("{value:.LITERAL_EXPONENT_DIGITS$e}")
         .parse::<f64>()
         .ok()
         .filter(|rounded| rounded.is_finite())
@@ -2373,29 +2378,38 @@ fn is_text(text: &str) -> bool {
         && text.parse::<f64>().is_err()
 }
 
+/// The other parameters that `text`, the text of `entry`, names.
 fn named_parameters(
+    entry: &Entry<'_>,
     text: &str,
-    owner: Option<&FeatureId>,
     names: &ParameterNames,
 ) -> Vec<(Range<usize>, ParameterRef)> {
-    let reference =
-        |parameter: &ParameterId| ParameterRef::new(RefTarget::Parameter(parameter.clone()));
+    let owner = entry.owner.as_ref();
+    let reference = |name: &str| {
+        names
+            .resolve(name, owner)
+            .filter(|parameter| **parameter != entry.id)
+            .map(|parameter| ParameterRef::new(RefTarget::Parameter(parameter.clone())))
+    };
     if is_text(text) {
         let name = text.trim();
-        let start = text.len() - text.trim_start().len();
-        return names
-            .resolve(name, owner)
-            .map(|parameter| (start..start + name.len(), reference(parameter)))
+        let Some(start) = text.len().checked_sub(text.trim_start().len()) else {
+            return Vec::new();
+        };
+        let Some(end) = start.checked_add(name.len()) else {
+            return Vec::new();
+        };
+        return Some(name)
+            .filter(|name| !equation::is_constant(name))
+            .and_then(reference)
+            .map(|named| (start..end, named))
             .into_iter()
             .collect();
     }
     equation::names(text)
         .into_iter()
         .flatten()
-        .filter_map(|name| {
-            let parameter = names.resolve(&name.text, owner)?;
-            Some((name.at, reference(parameter)))
-        })
+        .filter_map(|name| Some((name.at, reference(&name.text)?)))
         .collect()
 }
 
@@ -2426,6 +2440,19 @@ pub(super) mod repeats;
 pub(crate) struct DisplayedLength {
     pub(crate) number: f64,
     pub(crate) mm_per_unit: f64,
+}
+
+#[cfg(test)]
+mod reading_tests {
+    use crate::design_read::parameters::ParameterValue as Stored;
+    use cadmpeg_ir::scalar::Length;
+
+    #[test]
+    fn a_stored_length_near_its_bare_number_reads_it() {
+        let stored = Stored::Length(Length::new(25.4 * (1.0 + 5.0e-10)).unwrap());
+        assert!(super::reads_display(&stored, 25.4));
+        assert!(!super::reads_display(&stored, 25.5));
+    }
 }
 
 #[cfg(test)]

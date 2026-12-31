@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded helpers for inspecting embedded ACIS SAT and binary SAB payloads.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 /// Error returned when a hex-encoded binary chunk is malformed or overflows
 /// the caller's byte cap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HexError {
     OddLength,
     InvalidDigit,
-    #[cfg(test)]
     CapExceeded,
 }
 
@@ -16,19 +17,19 @@ pub(crate) enum HexError {
 /// `AutoCAD` encodes printable ASCII characters in `0x21..=0x7E` as `0x9F - b`
 /// and writes `'A'` (`0x41`) as the two-byte sequence `"^ "` (`0x5E 0x20`).
 pub(crate) fn decode_obfuscated_sat_line(raw: &str, out: &mut Vec<u8>) {
-    let bytes = raw.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'^' && i + 1 < bytes.len() && bytes[i + 1] == b' ' {
+    let mut rest = raw.as_bytes();
+    while let Some((&b, tail)) = rest.split_first() {
+        if let Some(after_escape) = rest.strip_prefix(b"^ ") {
             out.push(b'A');
-            i += 2;
+            rest = after_escape;
         } else if (0x21..=0x7E).contains(&b) {
-            out.push(0x9F - b);
-            i += 1;
+            if let Some(decoded) = 0x9F_u8.checked_sub(b) {
+                out.push(decoded);
+            }
+            rest = tail;
         } else {
             out.push(b);
-            i += 1;
+            rest = tail;
         }
     }
 }
@@ -74,12 +75,13 @@ pub(crate) fn decode_hex_prefix(
     let trimmed = hex.trim();
     let total = hex_decoded_len(trimmed)?;
     let bytes = trimmed.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() && out.len() < max_bytes {
-        let hi = hex_nibble(bytes[i]).ok_or(HexError::InvalidDigit)?;
-        let lo = hex_nibble(bytes[i + 1]).ok_or(HexError::InvalidDigit)?;
+    for pair in bytes.chunks_exact(2) {
+        if out.len() >= max_bytes {
+            break;
+        }
+        let hi = hex_nibble(pair[0]).ok_or(HexError::InvalidDigit)?;
+        let lo = hex_nibble(pair[1]).ok_or(HexError::InvalidDigit)?;
         out.push((hi << 4) | lo);
-        i += 2;
     }
     if total > max_bytes && out.len() == max_bytes {
         return Ok(total);
@@ -89,24 +91,40 @@ pub(crate) fn decode_hex_prefix(
 
 /// Decodes all bytes from an ASCII hex string into `out`, failing when adding
 /// them would exceed `max_bytes`.
-#[cfg(test)]
 pub(crate) fn decode_hex_exact(
     hex: &str,
     out: &mut Vec<u8>,
     max_bytes: usize,
 ) -> Result<usize, HexError> {
     let total = hex_decoded_len(hex)?;
-    if out.len().saturating_add(total) > max_bytes {
+    let next = out.len().checked_add(total).ok_or(HexError::CapExceeded)?;
+    if next > max_bytes {
         return Err(HexError::CapExceeded);
     }
     decode_hex_prefix(hex, out, max_bytes)
 }
 
+/// Normalizes a hexadecimal DXF handle string (group codes `5`, `320`, `350`)
+/// into a `u64` for case- and zero-padding-insensitive binding.
+pub(crate) fn parse_hex_handle(raw: &str) -> Option<u64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    u64::from_str_radix(trimmed, 16).ok().filter(|&h| h != 0)
+}
+
 const fn hex_nibble(b: u8) -> Option<u8> {
     match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
+        b'0'..=b'9' => b.checked_sub(b'0'),
+        b'a'..=b'f' => match b.checked_sub(b'a') {
+            Some(v) => v.checked_add(10),
+            None => None,
+        },
+        b'A'..=b'F' => match b.checked_sub(b'A') {
+            Some(v) => v.checked_add(10),
+            None => None,
+        },
         _ => None,
     }
 }

@@ -6,11 +6,12 @@ use std::ops::Range;
 
 use cadmpeg_core::CodecError;
 
-use super::fillet::{read_named_field_prefix, read_scalars_with, skip_optional_ref, ScalarLane};
+use super::fillet::{read_named_field_prefix, read_scalars_with, ScalarLane};
 use super::row_prefix::positional_body_start;
 use super::{rows_within, surface_array_frames, SplineReplayPrototypes, SurfaceKind, SurfaceRow};
 use crate::interpolation_grid::InterpolationGrid;
 use crate::psb;
+use crate::scalar;
 
 const ARRAYS: [&str; 6] = [
     "i_points",
@@ -44,7 +45,7 @@ fn close(body: &[u8], cursor: usize, named: bool) -> Option<()> {
         body.get(cursor..)?
             .starts_with(&[0xf1, psb::token::ENTITY_REF])
             .then_some(())?;
-        skip_optional_ref(body, cursor.checked_add(1)?)?
+        crate::psb::skip_entity_ref(body, cursor.checked_add(1)?)?
     } else {
         cursor
     };
@@ -91,7 +92,7 @@ struct RowArrays {
 
 fn header(body: &[u8]) -> Option<(Vec<f64>, bool, usize)> {
     let (envelope, end) = read_scalars_with(body, 0, 10, ScalarLane::SurfaceRow)?;
-    let cursor = skip_optional_ref(body, end)?;
+    let cursor = crate::psb::skip_entity_ref(body, end)?;
     let named = body.get(cursor) == Some(&psb::token::NAMED_RECORD);
     let cursor = field(body, cursor, "srf_prim_ptr(splsrf)", named)?;
     (body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
@@ -115,23 +116,20 @@ fn arrays(body: &[u8], previous: Option<Extents>) -> Option<RowArrays> {
     for (index, name) in ARRAYS.iter().enumerate() {
         cursor = field(body, cursor, name, named)?;
         let vector = index < 4;
-        let marker = match (named, vector) {
-            (true, true) => psb::token::SCALAR_BODY,
-            (false, true) => 0xfc,
-            (_, false) => 0xf8,
-        };
-        let extent = if body.get(cursor) == Some(&marker) {
-            let (count, end) = psb::complete_compact_int(body, cursor.checked_add(1)?)?;
+        let marker = if vector { 0xfc } else { 0xf8 };
+        let extent = if named && vector {
+            let header = scalar::dimensioned_scalar_header(body.get(cursor..)?)?;
+            (header.count == 3).then_some(())?;
+            cursor = cursor.checked_add(header.values_start)?;
+            usize::try_from(header.dimensions).ok()?
+        } else if body.get(cursor) == Some(&marker) {
+            let (count, end) = psb::compact_int(body, cursor.checked_add(1)?)?;
             cursor = end;
             usize::try_from(count).ok()?
         } else {
             inherited = true;
             *previous.filter(|_| !named)?.get(index)?
         };
-        if named && vector {
-            (body.get(cursor) == Some(&3)).then_some(())?;
-            cursor = cursor.checked_add(1)?;
-        }
         let scalars = extent.checked_mul(if vector { 3 } else { 1 })?;
         let (array, end) = read_scalars_with(body, cursor, scalars, ScalarLane::SurfaceRow)?;
         *values.get_mut(index)? = array;

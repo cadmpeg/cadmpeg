@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use super::picks::{self, Class};
-use super::{assembly, error, warning, Site};
+use super::{assembly, error, missing_record, warning, Site};
 use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{
@@ -213,9 +213,10 @@ pub(super) fn check_sheet_metal(
                 .is_none_or(|scope| record.scope.as_str() == scope)
         });
         if !in_scope {
-            error(
+            missing_record(
                 findings,
                 site.entity,
+                rule.as_str(),
                 cadmpeg_ir::rule!(
                     "design.sheet-metal-rule-no-rule-feature",
                     "sheet-metal rule {} is no rule of the feature's scope",
@@ -699,18 +700,15 @@ pub(super) fn check_sheet_metal(
             }
             for constraint in constraints {
                 assembly::check_joint(index, site, constraint, findings);
-                let names_tool = constraint.connectors.iter().any(|connector| {
-                    let wire = cadmpeg_ir::string_values::strings_in(connector);
-                    wire.contains(tool.definition.as_str())
+                let has_context = constraint.connectors.iter().any(|connector| {
+                    assembly::connector_picks(connector, &|pick| {
+                        matches!(
+                            &pick.context,
+                            Some(PickContext::Definition(d)) if d.definition == tool.definition
+                        )
+                    })
                 });
-                let has_context = constraint.connectors.iter().any(|connector| match connector {
-                    cadmpeg_ir::design::ops::shared::JointConnector::Entity(selection) => picks::named(selection)
-                        .is_some_and(|picks| {
-                            picks.iter().any(|pick| matches!(&pick.context, Some(PickContext::Definition(d)) if d.definition == tool.definition))
-                        }),
-                    _ => false,
-                });
-                if !names_tool && !has_context {
+                if !has_context {
                     error(
                         findings,
                         site.entity,

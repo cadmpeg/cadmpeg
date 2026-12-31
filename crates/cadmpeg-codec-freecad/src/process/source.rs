@@ -9,13 +9,13 @@ use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 
 use crate::design::names::Names;
 use crate::design::v11::sketches::frame_part;
 use crate::native::{
-    id_key, parse_finite, EntryRecord, ObjectRecord, PropertyBody, PropertyRecord,
+    id_key, parse_finite, EntryRecord, ObjectRecord, PropertyBody, PropertyRecord, ValueRecord,
 };
 use crate::placement::placement_matrix_unreported;
 
@@ -50,6 +50,7 @@ pub(super) fn proxy_class(proxy: &PropertyRecord) -> Option<Class<'_>> {
 }
 
 pub(super) struct Graph<'a> {
+    pub(super) schema: crate::persistence::Vocabulary,
     pub(super) names: Names<'a>,
     properties: HashMap<&'a str, Vec<&'a PropertyRecord>>,
     entries: HashMap<&'a str, &'a EntryRecord<'a>>,
@@ -61,11 +62,13 @@ pub(super) struct Graph<'a> {
 impl<'a> Graph<'a> {
     pub(super) fn new(
         ir: &CadIr,
+        schema: crate::persistence::Vocabulary,
         objects: &'a [ObjectRecord],
         properties: &'a [PropertyRecord],
         entries: &'a [EntryRecord<'a>],
     ) -> Self {
         let mut graph = Self {
+            schema,
             names: Names::new(objects, properties),
             properties: crate::native::properties_by_owner(properties),
             entries: entries
@@ -165,19 +168,23 @@ impl<'a> Graph<'a> {
     }
 
     pub(super) fn points(&self, property: &PropertyRecord) -> Option<Vec<FinitePoint3>> {
-        let [name] = property.side_entries() else {
-            return property.side_entries().is_empty().then(Vec::new);
-        };
-        let entry = self.entries.get(name.as_str()).copied()?;
-        let points = crate::real_list::read(View::over_retained(entry.data())).ok()?;
+        let points = crate::real_list::read_property_list(property, |name| {
+            self.entries
+                .get(name)
+                .copied()
+                .map(|entry| View::over_retained(entry.data()))
+        })
+        .ok()?;
         Some(points.into_iter().map(Into::into).collect())
     }
 }
 
+fn first_value(property: &PropertyRecord) -> Option<&ValueRecord> {
+    crate::facts::unrepeated(property, &property.values().first()?.tag)
+}
+
 pub(super) fn value(property: &PropertyRecord) -> Option<&str> {
-    property
-        .values()
-        .first()?
+    first_value(property)?
         .attributes
         .get("value")
         .map(String::as_str)
@@ -192,7 +199,7 @@ pub(super) fn integer(property: &PropertyRecord) -> Option<i64> {
 }
 
 pub(super) fn flag(property: &PropertyRecord) -> Option<bool> {
-    crate::native::parse_bool(value(property)?)
+    crate::native::property_bool_word(value(property)?)
 }
 
 pub(super) fn strings(property: &PropertyRecord) -> Vec<&str> {
@@ -216,35 +223,20 @@ fn elements<'p>(property: &'p PropertyRecord, tag: &str, attribute: &str) -> Vec
 }
 
 pub(super) fn component(property: &PropertyRecord, axis: &str) -> Option<f64> {
-    let attribute = match axis {
-        "x" => "valueX",
-        "y" => "valueY",
-        "z" => "valueZ",
-        _ => return None,
-    };
-    coordinate(property, attribute)
+    let index = ["x", "y", "z"].iter().position(|name| *name == axis)?;
+    vector(property)?.get(index).copied()
 }
 
 pub(super) fn base(property: &PropertyRecord, axis: &str) -> Option<f64> {
-    let attribute = match axis {
-        "x" => "Px",
-        "y" => "Py",
-        "z" => "Pz",
-        _ => return None,
-    };
-    coordinate(property, attribute)
-}
-
-fn coordinate(property: &PropertyRecord, attribute: &str) -> Option<f64> {
-    parse_finite(property.values().first()?.attributes.get(attribute)?)
+    parse_finite(crate::facts::axis_text(
+        first_value(property)?,
+        axis,
+        ["Px", "Py", "Pz"],
+    )?)
 }
 
 pub(super) fn vector(property: &PropertyRecord) -> Option<[f64; 3]> {
-    Some([
-        component(property, "x")?,
-        component(property, "y")?,
-        component(property, "z")?,
-    ])
+    crate::facts::sole_vector(property).map(cadmpeg_ir::scalar::FiniteVector::get)
 }
 
 pub(super) fn point(property: &PropertyRecord) -> Option<FinitePoint3> {

@@ -8,11 +8,11 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::topology::{EdgeCarrier, PcurveUse};
-use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT};
 
@@ -111,7 +111,7 @@ fn trim_ends(ir: &CadIr, coedge: &cadmpeg_ir::topology::Coedge) -> [Point2; 2] {
         .or_else(|| {
             pcurve
                 .parameter_range()
-                .map(cadmpeg_ir::units::FiniteVector::get)
+                .map(cadmpeg_ir::scalar::FiniteVector::get)
         })
         .expect("a written trim interval");
     [start, end].map(|parameter| {
@@ -206,11 +206,10 @@ fn seam_pcurves_at_one_u_are_written_a_period_apart() {
 #[test]
 fn seam_pcurves_off_the_seam_are_written_as_stated() {
     let ir = cylinder_with_edge_pcurves(1.0);
-    let (_, losses) = written(&ir);
+    let (decoded, losses) = written(&ir);
+    assert_eq!(decoded.geometry.faces.len(), 3, "{losses:#?}");
     assert!(
-        losses
-            .iter()
-            .any(|loss| loss.contains("test:model:pcurve#side-seam-up") && loss.contains("misses")),
+        !losses.iter().any(|loss| loss.contains("misses")),
         "{losses:#?}"
     );
 }
@@ -324,9 +323,26 @@ fn a_face_written_after_the_moves_has_its_trims_on_its_edges() {
 #[test]
 fn a_face_whose_moved_trims_miss_their_edges_is_written() {
     let ir = cylinder_spanning_two_periods(0.01);
-    let (decoded, losses) = written(&ir);
-    assert_eq!(decoded.geometry.faces.len(), 3, "{losses:#?}");
-    assert_loops_meet("off the edges", &decoded);
+    let (report, decoded) = super::write_and_decode(&ir, crate::RhinoArchiveVersion::V8);
+    let losses = report
+        .losses
+        .iter()
+        .map(|loss| format!("{}: {}", loss.code, loss.message))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        decoded.ir().geometry.faces.len(),
+        3,
+        "reader keeps body and drops only failing pcurves: {losses:#?}"
+    );
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::RhinoLossCode::TrimPcurveDropped.kind()),
+        "{:?}",
+        decoded.report().losses
+    );
     assert!(
         losses
             .iter()

@@ -71,6 +71,7 @@ fn a_native_member_states_nothing_that_decides_its_result() {
     ir.design.features[1].definition.operation = FeatureOperation::Native {
         kind: cadmpeg_ir::design::names::CodecName::try_from("test:op".to_owned()).unwrap(),
         marker: None,
+        geometry: None,
         native_options: std::collections::BTreeMap::default(),
         source_settings: std::collections::BTreeMap::default(),
     };
@@ -103,4 +104,25 @@ fn after_an_unordered_container_names_no_state() {
         StateBase::Current(Position::After(Member::Container(id("container", "group")))),
     ));
     assert_finding(&ir, "design.position-after-unordered-container");
+}
+
+#[test]
+fn a_native_member_with_no_geometry_cannot_have_an_own_result() {
+    use cadmpeg_ir::design::feature::NativeGeometry;
+
+    let mut ir = grouped();
+    let mut operation = FeatureOperation::native(cadmpeg_ir::codec_name!("test:bag"));
+    let FeatureOperation::Native { geometry, .. } = &mut operation else {
+        panic!("native operation");
+    };
+    *geometry = Some(NativeGeometry::None);
+    ir.design.features[0].definition.operation = operation;
+    assert_finding(&ir, "design.evaluation-after-member-without-result");
+
+    let FeatureOperation::Native { geometry, .. } = &mut ir.design.features[0].definition.operation
+    else {
+        panic!("native operation");
+    };
+    *geometry = Some(NativeGeometry::Unread);
+    assert_no_finding(&ir, "design.evaluation-after-member-without-result");
 }

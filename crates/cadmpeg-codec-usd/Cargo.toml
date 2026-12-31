@@ -21,6 +21,8 @@ cadmpeg-ir.workspace = true
 cadmpeg-lower.workspace = true
 cadmpeg-tessellate.workspace = true
 crc32fast.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 unicode-ident.workspace = true
 zmij = "1"
 
@@ -30,7 +32,6 @@ cadmpeg-test-features.workspace = true
 # Test-only IR example documents for writer goldens.
 cadmpeg-measure = { workspace = true, features = ["test-support"] }
 cadmpeg-test-support = { workspace = true }
-serde_json.workspace = true
 
 [lints]
 workspace = true

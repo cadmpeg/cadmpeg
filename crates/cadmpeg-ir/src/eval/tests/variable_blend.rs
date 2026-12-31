@@ -7,7 +7,7 @@ use crate::eval::model_surface_point_by_id;
 use crate::eval::tests::bilinear_surface;
 use crate::eval::tests::overflowing_curve_arms::overflowing_placed_line;
 use crate::eval::variable_blend_is_zero_radius;
-use crate::eval::variable_blend_radius;
+use crate::eval::variable_blend_radius_eval;
 use crate::eval::{cacheless_circular_variable_blend_section, ContactTrack, SurfaceFirstOrder};
 use crate::geometry::blends::BlendCrossSection;
 use crate::geometry::blends::BlendRadiusLaw;
@@ -43,8 +43,8 @@ use crate::math::Point2;
 use crate::math::Point3;
 use crate::math::Vector3;
 use crate::scalar::FiniteReal;
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::transform::Transform;
-use crate::units::{FinitePoint3, FiniteVector3};
 use crate::CadIr;
 
 fn variable_blend_eval_fixture(
@@ -190,7 +190,7 @@ fn cacheless_zero_radius_rounded_chamfer_is_ruled_between_contact_tracks() {
             0.0,
             0.5
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(2.0, 3.5, 0.0))
     );
     assert_eq!(
@@ -201,7 +201,7 @@ fn cacheless_zero_radius_rounded_chamfer_is_ruled_between_contact_tracks() {
             1.0,
             0.5
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(10.0, 7.0, 8.5))
     );
     assert_eq!(
@@ -212,7 +212,7 @@ fn cacheless_zero_radius_rounded_chamfer_is_ruled_between_contact_tracks() {
             0.25,
             0.5
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(4.0, 4.375, 2.125))
     );
     let partials = model_surface_partials_by_id(
@@ -253,7 +253,7 @@ fn cacheless_zero_radius_rounded_chamfer_is_ruled_between_contact_tracks() {
             0.25,
             0.5
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(4.0, 4.375, 2.125))
     );
 
@@ -290,7 +290,7 @@ fn cacheless_zero_radius_rounded_chamfer_is_ruled_between_contact_tracks() {
             0.25,
             0.5
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(4.0, 4.375, 2.125))
     );
     assert!(variable_blend_is_zero_radius(
@@ -369,7 +369,7 @@ fn current_variable_blend_uses_the_solved_cache_for_points_and_partials() {
             0.25,
             0.5
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(0.25, 0.5, 0.0))
     );
     let partials = model_surface_partials_by_id(
@@ -438,7 +438,7 @@ fn cacheless_circular_variable_blend_uses_the_common_contact_center() {
             0.0,
             0.5
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(3.0, 0.5, 0.0))
     );
     assert_eq!(
@@ -449,7 +449,7 @@ fn cacheless_circular_variable_blend_uses_the_common_contact_center() {
             1.0,
             0.5
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(0.0, 0.5, 3.0))
     );
     let point = model_surface_point_by_id(
@@ -693,7 +693,7 @@ fn cacheless_constant_rolling_ball_uses_its_spine_as_section_center() {
             0.0,
             0.5
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(3.0, 0.5, 0.0))
     );
     assert_eq!(
@@ -704,7 +704,7 @@ fn cacheless_constant_rolling_ball_uses_its_spine_as_section_center() {
             1.0,
             0.5
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(0.0, 0.5, 3.0))
     );
     let point = model_surface_point_by_id(
@@ -893,7 +893,7 @@ fn cacheless_constant_rolling_ball_uses_its_spine_as_section_center() {
             0.25,
             0.5
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(0.25, 0.5, 0.0))
     );
     let cached_partials = model_surface_partials_by_id(
@@ -1078,28 +1078,31 @@ fn variable_blend_two_ends_radius_extrapolates_its_calibration_line() {
     .admit()
     .expect("finite value");
     assert_eq!(
-        variable_blend_radius(
+        variable_blend_radius_eval(
             crate::eval::admission::EvaluationAdmission::Standard,
             &value,
-            2.0
+            2.0,
+            false
         )
         .map(FiniteReal::get),
         Ok(5.0)
     );
     assert_eq!(
-        variable_blend_radius(
+        variable_blend_radius_eval(
             crate::eval::admission::EvaluationAdmission::Standard,
             &value,
-            3.0
+            3.0,
+            false
         )
         .map(FiniteReal::get),
         Ok(7.0)
     );
     assert_eq!(
-        variable_blend_radius(
+        variable_blend_radius_eval(
             crate::eval::admission::EvaluationAdmission::Standard,
             &value,
-            5.0
+            5.0,
+            false
         )
         .map(FiniteReal::get),
         Ok(11.0)
@@ -1128,10 +1131,11 @@ fn variable_blend_function_uses_its_first_coordinate_as_radius() {
     .admit()
     .expect("finite value");
     assert_eq!(
-        variable_blend_radius(
+        variable_blend_radius_eval(
             crate::eval::admission::EvaluationAdmission::Standard,
             &value,
-            0.5
+            0.5,
+            false
         )
         .map(FiniteReal::get),
         Ok(3.5)
@@ -1209,7 +1213,7 @@ fn a_ruled_variable_blend_whose_support_partial_overflows_keeps_its_point() {
             0.5,
             0.5
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(point)
     );
     assert_eq!(
@@ -1220,7 +1224,7 @@ fn a_ruled_variable_blend_whose_support_partial_overflows_keeps_its_point() {
             0.5,
             0.5
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(point)
     );
     assert_eq!(
@@ -1269,7 +1273,7 @@ fn a_constant_rolling_ball_whose_support_partial_overflows_keeps_its_point() {
             0.0,
             0.5
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(3.0, 0.5, 0.0))
     );
     let point = model_surface_point_by_id(
@@ -1318,7 +1322,7 @@ fn a_circular_variable_blend_whose_contact_pcurve_has_no_tangent_keeps_its_point
             &pcurve,
             0.5
         )
-        .map(crate::units::FinitePoint2::get),
+        .map(crate::scalar::FinitePoint2::get),
         Ok(Point2::new(3.0, 0.5))
     );
     assert_eq!(

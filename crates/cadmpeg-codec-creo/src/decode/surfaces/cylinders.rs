@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hole, split, round, and positional cylinders and cones.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::decode::source_carriers::CarrierRecord;
 use crate::feature::schema::SchemaClass;
 use crate::vecmath::normalize;
@@ -19,7 +21,7 @@ use super::super::feature_history::draft::section_sweep_allows_linear_extrusion;
 use super::super::feature_history::round::{
     round_constant_radius, round_support_envelope_cylinder, slot_fillet_cylinder,
 };
-use super::super::feature_history::selections::agreed_feature_geometry_ids;
+use super::super::feature_history::selections::affected_geometry;
 use super::super::holes::counterbore::{
     counterbore_dimension_tuple_matches_radius, counterbore_dimensions,
     counterbore_patch_geometries,
@@ -27,7 +29,10 @@ use super::super::holes::counterbore::{
 use super::super::holes::placement::cylinder_from_complementary_outline_bounds;
 use super::super::holes::sweep::{circular_sweep_geometry, simple_hole_geometry};
 use super::super::native::annotate;
-use crate::decode::analytic::planes::{is_axis_aligned, placed_planes, reconciled_model_plane};
+use crate::decode::analytic::pcurves::ModelSurfaceIndex;
+use crate::decode::analytic::planes::{
+    is_axis_aligned, placed_planes, reconciled_model_plane, reconciled_plane,
+};
 use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_section_sweep_semantics_conflict, FeatureSchemaClasses,
 };
@@ -37,6 +42,13 @@ use crate::vecmath::dot;
 
 const EPS_CYLINDER_POSITION: f64 = 1.0e-8;
 const EPS_CYLINDER_GEOMETRY: f64 = 1.0e-9;
+
+fn add_cylinder_count(total: &mut usize, delta: usize) -> Result<(), cadmpeg_core::CodecError> {
+    *total = total.checked_add(delta).ok_or_else(|| {
+        cadmpeg_core::CodecError::malformed("Creo cylinder transfer count overflows")
+    })?;
+    Ok(())
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(in super::super) struct PositionalCylinderTransferSummary {
@@ -120,19 +132,22 @@ pub(in super::super) fn transfer_active_datum_cylinders(
         let id = namespaces.surface_id(datum.id)?;
         let frame = datum.frame;
         let cylinder_surface = frame.carrier();
-        transferred += usize::from(source_carriers.admit_row_surface(
-            ctx,
-            ir,
-            annotations,
-            id,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
-            CarrierRecord {
-                section: "ActDatums",
-                offset: datum.offset_in_payload,
-                tag: "active_datum_cylinder",
-                object: format_args!("ActDatums:{}", datum.id),
-            },
-        )?);
+        add_cylinder_count(
+            &mut transferred,
+            usize::from(source_carriers.admit_row_surface(
+                ctx,
+                ir,
+                annotations,
+                id,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
+                CarrierRecord {
+                    section: "ActDatums",
+                    offset: datum.offset_in_payload,
+                    tag: "active_datum_cylinder",
+                    object: format_args!("ActDatums:{}", datum.id),
+                },
+            )?),
+        )?;
     }
     Ok(transferred)
 }
@@ -156,11 +171,12 @@ pub(in super::super) fn transfer_constrained_slot_fillet_cylinders(
     let local_planes = placed_planes(scan)?;
     let mut transferred = 0;
     for feature_id in round_feature_ids {
-        let Some(affected) = agreed_feature_geometry_ids(
+        let Some(affected) = affected_geometry(
             &scan.features.affected_ids,
             &scan.features.replay_affected_ids,
             feature_id,
-        ) else {
+        )
+        .map(|(ids, _)| ids) else {
             continue;
         };
         let Some((cap_ids, support_ids)) = affected.split_at_checked(2) else {
@@ -196,7 +212,7 @@ pub(in super::super) fn transfer_constrained_slot_fillet_cylinders(
                 free_rows.push((row, id));
             }
         }
-        let Some((row, id)) = crate::uniqueness::exactly_one(free_rows.into_iter()) else {
+        let Some((row, id)) = cadmpeg_core::decode::exactly_one(free_rows.into_iter()) else {
             continue;
         };
         let Ok(cylinder_surface) = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
@@ -207,19 +223,22 @@ pub(in super::super) fn transfer_constrained_slot_fillet_cylinders(
         ) else {
             continue;
         };
-        transferred += usize::from(source_carriers.admit_row_surface(
-            ctx,
-            ir,
-            annotations,
-            id,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
-            CarrierRecord {
-                section: "AllFeatur",
-                offset: row.offset,
-                tag: "constrained_slot_fillet_cylinder",
-                object: format_args!("AllFeatur:{}:{}", feature_id, row.id),
-            },
-        )?);
+        add_cylinder_count(
+            &mut transferred,
+            usize::from(source_carriers.admit_row_surface(
+                ctx,
+                ir,
+                annotations,
+                id,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
+                CarrierRecord {
+                    section: "AllFeatur",
+                    offset: row.offset,
+                    tag: "constrained_slot_fillet_cylinder",
+                    object: format_args!("AllFeatur:{}:{}", feature_id, row.id),
+                },
+            )?),
+        )?;
     }
     Ok(transferred)
 }
@@ -264,7 +283,7 @@ fn admit_cap_outline_cylinder(
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
     row: &crate::surface::SurfaceRow,
     geometry: cadmpeg_ir::geometry::analytic::CylinderSurface,
-    tag: &str,
+    tag: &'static str,
 ) -> Result<bool, cadmpeg_core::CodecError> {
     let cylinder_id = row.id;
     let id = crate::identity::compose_checked::<SurfaceId>(
@@ -326,7 +345,7 @@ pub(in super::super) fn transfer_hole_cylinders(
                 geometry,
                 "hole_cap_outline_cylinder",
             )? {
-                transferred += 1;
+                add_cylinder_count(&mut transferred, 1)?;
             }
         }
     }
@@ -412,7 +431,7 @@ pub(in super::super) fn transfer_split_outline_cylinders(
             match cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                 Point3::from(plane.origin),
                 normal,
-                cadmpeg_ir::geometry::derive_reference_direction(normal),
+                cadmpeg_ir::scalar::reference::derive_reference_direction(normal),
             ) {
                 Ok(payload) => payload,
                 Err(_) => continue,
@@ -428,19 +447,22 @@ pub(in super::super) fn transfer_split_outline_cylinders(
                 cylinder_id,
             )?;
             let row = rows[&cylinder_id];
-            transferred += usize::from(source_carriers.admit_row_surface(
-                ctx,
-                ir,
-                annotations,
-                id,
-                geometry.clone(),
-                CarrierRecord {
-                    section: "VisibGeom",
-                    offset: row.offset,
-                    tag: "split_outline_cylinder",
-                    object: format_args!("VisibGeom:{cylinder_id}"),
-                },
-            )?);
+            add_cylinder_count(
+                &mut transferred,
+                usize::from(source_carriers.admit_row_surface(
+                    ctx,
+                    ir,
+                    annotations,
+                    id,
+                    geometry.clone(),
+                    CarrierRecord {
+                        section: "VisibGeom",
+                        offset: row.offset,
+                        tag: "split_outline_cylinder",
+                        object: format_args!("VisibGeom:{cylinder_id}"),
+                    },
+                )?),
+            )?;
         }
     }
     Ok(transferred)
@@ -485,7 +507,10 @@ fn round_edge_cylinder_frame(
             origin: first_support.origin,
             normal: first_normal,
         };
-        for second_support in support_planes.iter().copied().skip(first_index + 1) {
+        let Some(next_index) = first_index.checked_add(1) else {
+            continue;
+        };
+        for second_support in support_planes.iter().copied().skip(next_index) {
             let Some(second_normal) = normalize(second_support.normal) else {
                 continue;
             };
@@ -494,14 +519,8 @@ fn round_edge_cylinder_frame(
                 normal: second_normal,
             };
             let cross_norm_squared = dot(
-                <[f64; 3]>::from(
-                    cadmpeg_ir::math::Vector3::from(first_normal)
-                        .cross(cadmpeg_ir::math::Vector3::from(second_normal)),
-                ),
-                <[f64; 3]>::from(
-                    cadmpeg_ir::math::Vector3::from(first_normal)
-                        .cross(cadmpeg_ir::math::Vector3::from(second_normal)),
-                ),
+                crate::vecmath::cross(first_normal, second_normal),
+                crate::vecmath::cross(first_normal, second_normal),
             );
             if cross_norm_squared <= EPS_CYLINDER_GEOMETRY {
                 continue;
@@ -631,16 +650,13 @@ fn unique_support_tangent_cylinder_frame(
         if dot(axis, normal).abs() > EPS_CYLINDER_GEOMETRY {
             return None;
         }
-        let mut axis_indices = (0..3).filter(|index| {
+        let axis_indices = (0..3).filter(|index| {
             normal[*index].abs() > 1.0 - EPS_CYLINDER_GEOMETRY
                 && (0..3)
                     .filter(|other| *other != *index)
                     .all(|other| normal[other].abs() <= EPS_CYLINDER_GEOMETRY)
         });
-        let axis_index = axis_indices.next()?;
-        if axis_indices.next().is_some() {
-            return None;
-        }
+        let axis_index = cadmpeg_core::decode::exactly_one(axis_indices)?;
         let plane_offset = dot(normal, plane.origin);
         let candidates = || {
             [
@@ -738,7 +754,10 @@ fn perpendicular_round_edge_cylinder_frame(
             origin: first_support.origin,
             normal: first_normal,
         };
-        for second_support in support_planes.iter().copied().skip(first_index + 1) {
+        let Some(next_index) = first_index.checked_add(1) else {
+            continue;
+        };
+        for second_support in support_planes.iter().copied().skip(next_index) {
             let Some(second_normal) = normalize(second_support.normal) else {
                 continue;
             };
@@ -968,11 +987,15 @@ pub(in super::super) fn transfer_positional_cylinders(
         }
     }
     let mut round_edge_support_planes = BTreeMap::new();
+    let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
     for (surface_id, plane_ids) in adjacent_plane_ids {
         let mut planes = Vec::new();
         for plane_id in plane_ids {
+            let model_surface = model_surfaces
+                .named("creo:visibgeom:surface#", plane_id)
+                .map(|named| named.map(|surface| source_carriers.surface_geometry(surface)));
             if let Some(plane) =
-                reconciled_model_plane(&local_planes, ir, source_carriers, plane_id)
+                reconciled_plane(local_planes.get(&plane_id).copied(), model_surface)
             {
                 planes.push(plane);
             }
@@ -1023,7 +1046,7 @@ pub(in super::super) fn transfer_positional_cylinders(
             .then(|| record.type24_round_edge_envelope())
             .flatten();
         if round_edge_envelope.is_some() {
-            summary.round_edge_complete_envelopes += 1;
+            add_cylinder_count(&mut summary.round_edge_complete_envelopes, 1)?;
         }
         let round_support_frame = if feature_class == Some(SchemaClass::Round) {
             match record.type24_scalar_frame_round_envelope() {
@@ -1051,7 +1074,7 @@ pub(in super::super) fn transfer_positional_cylinders(
             }
         };
         if axial_interval_corner_candidates.is_some() {
-            summary.axial_interval_corner_envelopes += 1;
+            add_cylinder_count(&mut summary.axial_interval_corner_envelopes, 1)?;
         }
         let axial_interval_corner_frame = support_planes.and_then(|planes| {
             axial_interval_corner_candidates
@@ -1061,7 +1084,7 @@ pub(in super::super) fn transfer_positional_cylinders(
                 })
         });
         if axial_interval_corner_frame.is_some() {
-            summary.axial_interval_corner_solved_carriers += 1;
+            add_cylinder_count(&mut summary.axial_interval_corner_solved_carriers, 1)?;
         }
         let perpendicular_result =
             support_planes
@@ -1092,31 +1115,43 @@ pub(in super::super) fn transfer_positional_cylinders(
         });
         if round_edge_envelope.is_some() {
             if support_planes.is_none_or(|planes| planes.len() < 2) {
-                summary.round_edge_missing_support_planes += 1;
+                add_cylinder_count(&mut summary.round_edge_missing_support_planes, 1)?;
             } else if round_edge_frame.is_some() {
-                summary.round_edge_solved_carriers += 1;
+                add_cylinder_count(&mut summary.round_edge_solved_carriers, 1)?;
             } else {
-                summary.round_edge_unsolved_carriers += 1;
+                add_cylinder_count(&mut summary.round_edge_unsolved_carriers, 1)?;
                 if let Some(Err(failure)) = perpendicular_result {
                     match failure {
                         PerpendicularRoundEdgeFailure::NoPerpendicularSupportPair => {
-                            summary.round_edge_no_perpendicular_support_pair += 1;
+                            add_cylinder_count(
+                                &mut summary.round_edge_no_perpendicular_support_pair,
+                                1,
+                            )?;
                         }
                         PerpendicularRoundEdgeFailure::EndpointIncidenceMismatch => {
-                            summary.round_edge_endpoint_incidence_mismatch += 1;
+                            add_cylinder_count(
+                                &mut summary.round_edge_endpoint_incidence_mismatch,
+                                1,
+                            )?;
                         }
                         PerpendicularRoundEdgeFailure::RadiusProjectionMismatch => {
-                            summary.round_edge_radius_projection_mismatch += 1;
+                            add_cylinder_count(
+                                &mut summary.round_edge_radius_projection_mismatch,
+                                1,
+                            )?;
                         }
                         PerpendicularRoundEdgeFailure::NonuniqueRadius => {
-                            summary.round_edge_nonunique_radius += 1;
+                            add_cylinder_count(&mut summary.round_edge_nonunique_radius, 1)?;
                         }
                         PerpendicularRoundEdgeFailure::CarrierValidationFailure => {
-                            summary.round_edge_carrier_validation_failure += 1;
+                            add_cylinder_count(
+                                &mut summary.round_edge_carrier_validation_failure,
+                                1,
+                            )?;
                         }
                     }
                 } else {
-                    summary.round_edge_replay_conflict += 1;
+                    add_cylinder_count(&mut summary.round_edge_replay_conflict, 1)?;
                 }
             }
         }
@@ -1221,6 +1256,7 @@ pub(in super::super) fn transfer_positional_cylinders(
                 ctx,
                 surface,
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
+                "positional_cylinder_frame_reconciled",
             )?;
             annotate(
                 annotations,
@@ -1245,9 +1281,11 @@ pub(in super::super) fn transfer_positional_cylinders(
                 object: format_args!("VisibGeom:{}", record.surface_id),
             },
         )?;
-        summary.transferred += 1;
-        summary.round_edge_transferred_carriers +=
-            usize::from(mechanism == CylinderFrameMechanism::RoundEdgeEndpoint);
+        add_cylinder_count(&mut summary.transferred, 1)?;
+        add_cylinder_count(
+            &mut summary.round_edge_transferred_carriers,
+            usize::from(mechanism == CylinderFrameMechanism::RoundEdgeEndpoint),
+        )?;
     }
     for (row, (frame, point_outline)) in named_rows {
         if scan.surfaces.withheld_cap_surface_ids.contains(&row.id) {
@@ -1267,7 +1305,12 @@ pub(in super::super) fn transfer_positional_cylinders(
             .iter_mut()
             .find(|surface| surface.id == id)
         {
-            source_carriers.replace_surface_geometry(ctx, surface, geometry)?;
+            source_carriers.replace_surface_geometry(
+                ctx,
+                surface,
+                geometry,
+                "named_first_row_cylinder",
+            )?;
             continue;
         }
         source_carriers.admit_row_surface(
@@ -1283,9 +1326,7 @@ pub(in super::super) fn transfer_positional_cylinders(
                 object: format_args!("VisibGeom:{}", row.id),
             },
         )?;
-        summary.transferred = summary.transferred.checked_add(1).ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed("Creo cylinder transfer count overflows")
-        })?;
+        add_cylinder_count(&mut summary.transferred, 1)?;
     }
     Ok(summary)
 }
@@ -1502,19 +1543,22 @@ pub(in super::super) fn transfer_positional_cones(
             record.surface_id,
         )?;
         let cone_surface = super::apex_cone(frame.frame(), frame.half_angle());
-        transferred += usize::from(source_carriers.admit_row_surface(
-            ctx,
-            ir,
-            annotations,
-            id,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)),
-            CarrierRecord {
-                section: "VisibGeom",
-                offset: row.offset,
-                tag: "positional_cone_frame",
-                object: format_args!("VisibGeom:{}", record.surface_id),
-            },
-        )?);
+        add_cylinder_count(
+            &mut transferred,
+            usize::from(source_carriers.admit_row_surface(
+                ctx,
+                ir,
+                annotations,
+                id,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)),
+                CarrierRecord {
+                    section: "VisibGeom",
+                    offset: row.offset,
+                    tag: "positional_cone_frame",
+                    object: format_args!("VisibGeom:{}", record.surface_id),
+                },
+            )?),
+        )?;
     }
     Ok(transferred)
 }
@@ -1558,7 +1602,7 @@ pub(in super::super) fn transfer_circular_sweep_cylinders(
                 sweep.geometry,
                 "circular_sweep_cap_outline_cylinder",
             )? {
-                transferred += 1;
+                add_cylinder_count(&mut transferred, 1)?;
             }
         }
     }
@@ -1596,19 +1640,22 @@ pub(in super::super) fn transfer_cross_section_planes(
         ) else {
             continue;
         };
-        transferred += usize::from(source_carriers.admit_row_surface(
-            ctx,
-            ir,
-            annotations,
-            id,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
-            CarrierRecord {
-                section: "Xsections",
-                offset: frame.offset,
-                tag: "cross_section_plane_local_system",
-                object: format_args!("Xsections:{}", frame.surface_id),
-            },
-        )?);
+        add_cylinder_count(
+            &mut transferred,
+            usize::from(source_carriers.admit_row_surface(
+                ctx,
+                ir,
+                annotations,
+                id,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
+                CarrierRecord {
+                    section: "Xsections",
+                    offset: frame.offset,
+                    tag: "cross_section_plane_local_system",
+                    object: format_args!("Xsections:{}", frame.surface_id),
+                },
+            )?),
+        )?;
     }
     for plane in &scan.planes.cross_section_outlines {
         let id = crate::identity::compose_checked::<SurfaceId>(
@@ -1622,19 +1669,22 @@ pub(in super::super) fn transfer_cross_section_planes(
         ) else {
             continue;
         };
-        transferred += usize::from(source_carriers.admit_row_surface(
-            ctx,
-            ir,
-            annotations,
-            id,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
-            CarrierRecord {
-                section: "Xsections",
-                offset: plane.offset,
-                tag: "cross_section_plane_outline_held_coordinate",
-                object: format_args!("Xsections:{}", plane.surface_id),
-            },
-        )?);
+        add_cylinder_count(
+            &mut transferred,
+            usize::from(source_carriers.admit_row_surface(
+                ctx,
+                ir,
+                annotations,
+                id,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
+                CarrierRecord {
+                    section: "Xsections",
+                    offset: plane.offset,
+                    tag: "cross_section_plane_outline_held_coordinate",
+                    object: format_args!("Xsections:{}", plane.surface_id),
+                },
+            )?),
+        )?;
     }
     Ok(transferred)
 }

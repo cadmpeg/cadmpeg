@@ -7,9 +7,10 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::OccurrenceId;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::{Tessellation, TessellationId};
+use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::transform::Transform;
 
 use crate::loss::FreecadLossCode;
@@ -290,7 +291,11 @@ impl Scene<'_, '_> {
         }
         let _depth = self.ctx.enter_nested("expand FCStd mesh placement")?;
         if stack.iter().any(|entry| entry == object) {
-            return Err(CodecError::malformed("mesh prototype cycle"));
+            let message = format!(
+                "mesh prototype cycle through {object} at {}",
+                sink.path.join("/")
+            );
+            return push_loss(self.ctx, sink.losses, message);
         }
         if let Some(meshes) = self.meshes.get(object) {
             for mesh in meshes {
@@ -317,10 +322,16 @@ impl Scene<'_, '_> {
         let Some(record) = self.records.get(object) else {
             return Ok(());
         };
+        let link_array = matches!(record.node, ProductNode::Occurrence(_))
+            && self
+                .own_occurrences
+                .get(object)
+                .is_some_and(|parent| self.children.contains_key(parent.id.as_str()));
         if !matches!(
             record.node,
             ProductNode::Part(_) | ProductNode::LinkGroup { .. } | ProductNode::Array(_)
-        ) {
+        ) && !link_array
+        {
             sink.loss(self.ctx, object)?;
             return Ok(());
         }
@@ -414,7 +425,8 @@ fn world_transform(
         return Ok(*transform);
     }
     if !active.insert(occurrence.id.as_str().to_owned()) {
-        return Err(CodecError::malformed("mesh occurrence parent cycle"));
+        cache.insert(occurrence.id.as_str().to_owned(), None);
+        return Ok(None);
     }
     let parent = match parents.get(&occurrence.id) {
         None => Some(Transform::identity()),

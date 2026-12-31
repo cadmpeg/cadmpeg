@@ -3,6 +3,8 @@
 //! states it: the profile feature it consumes, the template it starts, and the
 //! side of its thickness (`docs/formats/sldprt.md` §2, sheet metal).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::View;
@@ -24,6 +26,8 @@ const GAP_END: usize = GAP_MIDDLE + 2 + 8;
 const CLOSING_ZEROS: usize = 16;
 const CLOSING_BLOCK: usize = GAP_END + CLOSING_ZEROS;
 const OBJECT_SLACK: usize = 64;
+/// The last of the four words where its second byte is a flag of value 1.
+const FLAGGED_LAST_WORD: u32 = 0x101;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Side {
@@ -36,17 +40,21 @@ pub(crate) struct BaseFlange {
     pub(crate) feature: String,
     pub(crate) profile: Option<String>,
     pub(crate) template: Option<String>,
+    /// No template stands before the flange: it adds to an existing sheet.
+    pub(crate) attached: bool,
     pub(crate) side: Option<Side>,
-    /// The first tail flag word is `1` beside the side word `1`: the side is
-    /// stated, and the first word, whose role is open (EV-23), is unread.
-    pub(crate) first_flag_unread: bool,
+    /// The first tail flag word is `1` beside the side word `1`, or the last
+    /// tail word holds a flag byte: the side is stated, and the flag, whose
+    /// role is open (EV-23), is unread.
+    pub(crate) flag_unread: bool,
 }
 
 struct Reading {
     profile: Option<String>,
     template: Option<String>,
+    attached: bool,
     side: Option<Side>,
-    first_flag_unread: bool,
+    flag_unread: bool,
 }
 
 pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> Vec<BaseFlange> {
@@ -72,9 +80,10 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
                 feature: feature.id.clone(),
                 profile: object(|reading| &reading.profile),
                 template: object(|reading| &reading.template),
+                attached: unanimous(readings.iter().map(|reading| reading.attached))
+                    .unwrap_or_default(),
                 side,
-                first_flag_unread: side.is_some()
-                    && readings.iter().any(|reading| reading.first_flag_unread),
+                flag_unread: side.is_some() && readings.iter().any(|reading| reading.flag_unread),
             });
         }
     }
@@ -92,8 +101,8 @@ fn lane_reading(
         .map_or(lane.native_payload.len(), |(offset, _)| *offset);
     let window = lane.native_payload.get(start..end)?;
     let words = tail_words(window);
-    let side = words.and_then(side_of);
-    let first_flag_unread = side.is_some() && matches!(words, Some((1, 1)));
+    let side = words.and_then(|(first, second, _)| side_of((first, second)));
+    let flag_unread = side.is_some() && matches!(words, Some((1, 1, _) | (_, _, true)));
     let mut profile = None;
     let mut template = None;
     for id in lane_objects::before(lane, start) {
@@ -106,8 +115,9 @@ fn lane_reading(
                 return Some(Reading {
                     profile: None,
                     template: None,
+                    attached: false,
                     side,
-                    first_flag_unread,
+                    flag_unread,
                 });
             }
             Some(GAUGE_TABLE_CLASS) => {}
@@ -121,15 +131,20 @@ fn lane_reading(
     }
     Some(Reading {
         profile,
+        attached: template.is_none(),
         template,
         side,
-        first_flag_unread,
+        flag_unread,
     })
 }
 
-fn tail_words(window: &[u8]) -> Option<(u32, u32)> {
+fn tail_words(window: &[u8]) -> Option<(u32, u32, bool)> {
     let last = window.len().checked_sub(CLOSING_BLOCK)?;
-    let first = last.max(OBJECT_SLACK) - OBJECT_SLACK;
+    let first = if last >= OBJECT_SLACK {
+        last.checked_sub(OBJECT_SLACK)?
+    } else {
+        0
+    };
     let mut found = None;
     for at in first..=last {
         if let Some(words) = words_at(window, at) {
@@ -143,25 +158,28 @@ fn tail_words(window: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// The flag words of a closing block that starts at `at`: two flag words that
-/// are `0` or `1`, u32 `1` twice, five zero bytes, an f64 gap, a u16 `0`, an
+/// are `0` or `1`, u32 `1`, u32 `1` or `0x101`, five zero bytes, an f64 gap, a u16 `0`, an
 /// f64 gap, and sixteen zero bytes.
-fn words_at(window: &[u8], at: usize) -> Option<(u32, u32)> {
-    let word = |index: usize| View::u32_le_at(window, at + index * 4);
+fn words_at(window: &[u8], at: usize) -> Option<(u32, u32, bool)> {
+    let word = |index: usize| {
+        index
+            .checked_mul(4)
+            .and_then(|offset| at.checked_add(offset))
+            .and_then(|pos| View::u32_le_at(window, pos))
+    };
     let (first, second) = (word(0)?, word(1)?);
     (first <= 1
         && second <= 1
         && word(2)? == 1
-        && word(3)? == 1
-        && zeros(window, at + FLAGS_END, ZERO_RUN)
-        && zeros(window, at + GAP_MIDDLE, 2)
-        && zeros(window, at + GAP_END, CLOSING_ZEROS))
-    .then_some((first, second))
+        && [1, FLAGGED_LAST_WORD].contains(&word(3)?)
+        && zeros(window, at.checked_add(FLAGS_END)?, ZERO_RUN)
+        && zeros(window, at.checked_add(GAP_MIDDLE)?, 2)
+        && zeros(window, at.checked_add(GAP_END)?, CLOSING_ZEROS))
+    .then_some((first, second, word(3)? == FLAGGED_LAST_WORD))
 }
 
 fn zeros(bytes: &[u8], at: usize, len: usize) -> bool {
-    bytes
-        .get(at..at + len)
-        .is_some_and(|run| run.iter().all(|&byte| byte == 0))
+    crate::word::zeros_at(bytes, at, len)
 }
 
 /// The side the flag words state. The second word is the side: `1` along the
@@ -251,11 +269,34 @@ mod tests {
                     feature: "flange".into(),
                     profile: Some("profile".into()),
                     template: Some("template".into()),
+                    attached: false,
                     side: Some(side),
-                    first_flag_unread: words == (1, 1),
+                    flag_unread: words == (1, 1),
                 }]
             );
         }
+    }
+
+    #[test]
+    fn a_flag_byte_in_the_last_tail_word_keeps_the_side_and_is_unread() {
+        let mut flagged = stream((0, 0));
+        let mut payload = flagged.native_payload.to_vec();
+        payload[70 + 13] = 1;
+        flagged.native_payload = payload.into();
+        let flanges = read(&[sheet()], &[flagged]);
+        assert_eq!(flanges[0].side, Some(Side::Reversed));
+        assert!(flanges[0].flag_unread);
+    }
+
+    #[test]
+    fn a_flange_with_no_template_before_it_adds_to_the_sheet() {
+        let mut history = sheet();
+        history.features[1].input_class = Some("moEdgeFlange_c".into());
+        let flanges = read(&[history], &[stream((0, 1))]);
+        assert_eq!(flanges[0].template, None);
+        assert!(flanges[0].attached);
+        assert_eq!(flanges[0].side, Some(Side::Forward));
+        assert!(!read(&[sheet()], &[])[0].attached);
     }
 
     #[test]
@@ -289,7 +330,8 @@ mod tests {
                 profile: Some("profile".into()),
                 template: Some("template".into()),
                 side: None,
-                first_flag_unread: false,
+                attached: false,
+                flag_unread: false,
             }]
         );
     }

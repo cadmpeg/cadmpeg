@@ -34,7 +34,7 @@ fn point_on_last_record(stream: &[u8], uv: [f64; 2]) -> Point3 {
             .expect("no resource limit")
             .expect("a surface");
         let [u, v] = chart.point(uv);
-        eval::decode::surface_point_solved(EvaluationAdmission::Standard, &surface, u, v)
+        eval::decode::surface_point(EvaluationAdmission::Standard, &surface, u, v)
             .expect("a point")
             .get()
     })
@@ -133,5 +133,58 @@ fn a_left_handed_frame_turns_the_angle_the_other_way() {
             [angular_scale * FRAC_PI_2, slant],
         ),
         [0.0, -(radius + slant * cosine), slant * sine],
+    );
+}
+
+fn cylinder_with_tail(u: [f64; 2], tail: u8, value: f64) -> Vec<u8> {
+    let mut payload = vec![0; 24];
+    payload.push(0x2e);
+    scalars(&mut payload, &[1.0, 1.0, 3.0, u[0], u[1], -5.0, 5.0]);
+    payload.push(tail);
+    scalars(&mut payload, &[value]);
+    b2_frame(0x28, 0x05, &payload)
+}
+
+#[test]
+fn a_cylinder_repeats_the_origin_of_its_range() {
+    let range = [1.0, 7.0];
+    let origin = 4.0 - 3.0 * PI;
+    assert_close(
+        point_on_last_record(
+            &cylinder_with_tail(range, 0x03, origin),
+            [3.0 * FRAC_PI_2, 2.0],
+        ),
+        [0.0, 3.0, 2.0],
+    );
+    // Any finite range origin whose full-turn domain [ro, ro + 2*PI*R] contains [u0, u1]
+    // is accepted; an origin whose domain misses [u0, u1] is refused.
+    assert_close(
+        point_on_last_record(
+            &cylinder_with_tail(range, 0x03, origin + 0.5),
+            [3.0 * FRAC_PI_2, 2.0],
+        ),
+        [0.0, 3.0, 2.0],
+    );
+    let stream = cylinder_with_tail(range, 0x03, origin - 20.0);
+    let records = crate::wire::records::consolidated_records(&stream);
+    let journal = AllocationJournal::new(&records);
+    let tables = CarrierTables::build(&stream, &records);
+    crate::test_support::with_service_context(|ctx| {
+        let a5_by_pos = HashMap::new();
+        let resolver = tables.resolver(ctx, &stream, &[], &journal, &a5_by_pos);
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        assert!(resolver
+            .resolve_surface_and_chart(records.last().expect("a record"), None, &mut refusal, 0)
+            .expect("no resource limit")
+            .is_none());
+    });
+}
+
+#[test]
+fn a_cylinder_states_the_scale_of_its_angular_chart() {
+    let stream = cylinder_with_tail([0.0, 3.0 * PI], 0x06, 2.0);
+    assert_close(
+        point_on_last_record(&stream, [0.75 * PI, 2.0]),
+        [0.0, 3.0, 2.0],
     );
 }

@@ -160,7 +160,7 @@ fn offset_uses_the_matching_positive_dimension_parameter() {
             .iter_mut()
             .find(|(native, _)| *native == id)
             .expect("dimension")
-            .1 = ParameterValue::Length(Length::new(value * 10.0).expect("length"));
+            .1 = ParameterValue::Length(Length::new(value * MM_PER_CM).expect("length"));
         assert_eq!(fixture.operation(), Err(NativeReason::Slot(9)));
     }
     let mut fixture = Operands::new();

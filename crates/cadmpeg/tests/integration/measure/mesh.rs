@@ -399,7 +399,8 @@ fn geometry_diff_names_a_refused_face() {
 #[test]
 fn mesh_instances_scope_is_unaffected_by_edge_or_face_selectors() {
     use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::ExternalDocument;
 
     let dir = tempfile::tempdir().unwrap();
     let mut ir = unit_cube().expect("unit cube");

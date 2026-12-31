@@ -24,24 +24,26 @@ impl PrimaryFrames {
     }
 
     pub(super) fn exclude(&self, candidate: &NodeCandidate) -> bool {
-        let index = self
-            .records
-            .partition_point(|record| record.end <= candidate.pos);
-        let inside = self
-            .records
-            .get(index)
-            .is_some_and(|record| record.start < candidate.pos);
-        inside || self.overlaps_edge(candidate)
+        range_starts_before(&self.records, |record| record, candidate.pos, candidate.pos)
+            || range_starts_before(
+                &self.edges,
+                |frame| &frame.range,
+                candidate.pos,
+                candidate.end,
+            )
     }
+}
 
-    fn overlaps_edge(&self, candidate: &NodeCandidate) -> bool {
-        let index = self
-            .edges
-            .partition_point(|frame| frame.range.end <= candidate.pos);
-        self.edges
-            .get(index)
-            .is_some_and(|frame| frame.range.start < candidate.end)
-    }
+fn range_starts_before<T>(
+    items: &[T],
+    range: impl Fn(&T) -> &Range<usize>,
+    pos: usize,
+    limit: usize,
+) -> bool {
+    let index = items.partition_point(|item| range(item).end <= pos);
+    items
+        .get(index)
+        .is_some_and(|item| range(item).start < limit)
 }
 
 const UNPROJECTED_BODY_LINKS: [&str; 7] = [
@@ -194,10 +196,12 @@ fn body_records(
         let framed = node
             .real("res_size")
             .zip(res_linear)
-            .is_some_and(|(size, linear)| {
-                (1.0..=1.0e6).contains(&size) && linear > 0.0 && linear <= 1.0e-2
-            });
-        if let Some(body_type) = node.byte("body_type").filter(|_| framed) {
+            .is_some_and(|(size, linear)| super::body_resolution_plausible(size, linear));
+        if let Some(body_type) = node
+            .byte("body_type")
+            .or_else(|| node.integer("body_type").and_then(|v| u8::try_from(v).ok()))
+            .filter(|_| framed)
+        {
             types.insert(node.index(), body_type);
         }
     };

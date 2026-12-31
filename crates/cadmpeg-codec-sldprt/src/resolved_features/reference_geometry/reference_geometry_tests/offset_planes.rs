@@ -5,6 +5,7 @@ use crate::resolved_features::datums::{Datums, Plane, PlaneFace};
 use crate::resolved_features::stream_votes::StreamVotes;
 use crate::test_support::history::history;
 use crate::test_support::records::history_feature;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
@@ -117,7 +118,7 @@ fn offset_plane_frame_keeps_the_source_u_axis_for_an_opposite_or_tilted_stored_f
 /// field left to the caller.
 fn name_record(token: u16, name: &str) -> Vec<u8> {
     let mut record = token.to_le_bytes().to_vec();
-    record.extend_from_slice(&[0xff, 0xfe, 0xff]);
+    record.extend_from_slice(&STRING_MARKER);
     record.push(u8::try_from(name.encode_utf16().count()).unwrap());
     for unit in name.encode_utf16() {
         record.extend_from_slice(&unit.to_le_bytes());

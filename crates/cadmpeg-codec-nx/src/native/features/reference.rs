@@ -30,20 +30,27 @@ impl serde::Serialize for super::FeatureOperationBody11Continuation {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        super::borrowed_wires::serialize_feature_header(
+            &mut wire,
+            &self.id,
+            &self.operation_label,
+        )?;
         wire.serialize_entry("body_reference_ordinal", &self.body_reference_ordinal)?;
         wire.serialize_entry("body_object_index", &self.body_object_index)?;
-        wire.serialize_entry("continuation_index", &self.continuation.atom.value())?;
-        wire.serialize_entry(
+        super::borrowed_wires::serialize_token_pair(
+            &mut wire,
+            "continuation_index",
             "raw_continuation_index",
-            &NativeBytes::from(self.continuation.atom.raw()),
+            self.continuation.atom.value(),
+            self.continuation.atom.raw(),
         )?;
         wire.serialize_entry("continuation_source_offset", &self.continuation.offset)?;
-        wire.serialize_entry("terminal_object_index", &self.terminal.value())?;
-        wire.serialize_entry(
+        super::borrowed_wires::serialize_token_pair(
+            &mut wire,
+            "terminal_object_index",
             "raw_terminal_object_index",
-            &NativeBytes::from(self.terminal.raw()),
+            self.terminal.value(),
+            self.terminal.raw(),
         )?;
         wire.serialize_entry("terminal_source_offset", &self.terminal_source_offset)?;
         wire.end()
@@ -77,14 +84,12 @@ impl TryFrom<Body11ContinuationWire> for super::FeatureOperationBody11Continuati
             operation_label: wire.operation_label,
             body_reference_ordinal: wire.body_reference_ordinal,
             body_object_index: wire.body_object_index,
-            continuation: crate::om::compact::LocatedCompactIndex {
-                atom: crate::om::compact::CompactIndexAtom::from_wire(
-                    wire.continuation_index,
-                    &wire.raw_continuation_index,
-                )
-                .map_err(|error| format!("continuation_index: {error}"))?,
-                offset: wire.continuation_source_offset,
-            },
+            continuation: crate::om::compact::LocatedCompactIndex::from_wire(
+                wire.continuation_index,
+                &wire.raw_continuation_index,
+                wire.continuation_source_offset,
+                "continuation_index",
+            )?,
             terminal: ReferenceIndexToken::from_wire(
                 wire.terminal_object_index,
                 &wire.raw_terminal_object_index,

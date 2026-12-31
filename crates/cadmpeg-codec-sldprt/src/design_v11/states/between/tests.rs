@@ -6,12 +6,12 @@ use std::sync::Mutex;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{EvaluationStatus, HeldState, StateBase};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_parasolid::deltas::replay::MainLine;
 use cadmpeg_parasolid::records::node_type::{GROUP, POINT};
@@ -261,7 +261,7 @@ fn try_replayed_under(
             if first + second > 0 {
                 records.points.push(cadmpeg_ir::topology::Point::new(
                     cadmpeg_ir::ids::PointId::mint(format!("sldprt:brep:point#{mark}")).unwrap(),
-                    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                    cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                         f64::from(mark),
                         0.0,
                         0.0,

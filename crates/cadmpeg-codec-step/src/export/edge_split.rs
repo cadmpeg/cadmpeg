@@ -8,7 +8,8 @@ use cadmpeg_ir::eval::edge_range::{directed_range, model_curve_period, vertex_pa
 use cadmpeg_ir::eval::{curve_endpoints_coincident, finite_or_refusal, model_curve_point_by_id};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::{Edge, IncreasingParameterInterval, Sense};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::topology::{Edge, Sense};
 
 pub(super) enum Split {
     Whole,
@@ -47,7 +48,7 @@ pub(super) fn midpoint(
     };
     let stated = edge
         .param_range()
-        .map(cadmpeg_ir::units::FiniteVector::get)
+        .map(cadmpeg_ir::scalar::FiniteVector::get)
         .or(curve
             .parameter_range
             .map(IncreasingParameterInterval::endpoints));

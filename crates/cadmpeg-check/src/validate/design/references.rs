@@ -2,13 +2,12 @@
 //! Every record a design record names by a typed id is in the document
 //! (part 10: every reference of a neutral record resolves).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
-use crate::validate::message_names;
+use crate::validate::OwnerFindings;
 use cadmpeg_ir::design::walk::{Named, Reference};
 use cadmpeg_ir::queries::design::DesignRecords;
 use cadmpeg_ir::report::check::{Check, Finding};
-use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::schema::ArenaRecord;
 
 pub(super) struct Resolver<'a, 'v> {
@@ -16,6 +15,7 @@ pub(super) struct Resolver<'a, 'v> {
     appearances: HashSet<&'a str>,
     assets: HashSet<&'a str>,
     materials: HashSet<&'a str>,
+    motion_studies: HashSet<&'a str>,
     programs: HashSet<&'a str>,
     rules: HashSet<&'a str>,
     spreadsheets: HashSet<&'a str>,
@@ -34,6 +34,7 @@ impl<'a, 'v> Resolver<'a, 'v> {
             appearances: ids(&model.appearances),
             assets: ids(&model.assets),
             materials: ids(&model.physical_materials),
+            motion_studies: ids(&design.motion_studies),
             programs: ids(&design.programs),
             rules: ids(&design.sheet_metal_rules),
             spreadsheets: ids(&design.spreadsheets),
@@ -52,6 +53,7 @@ impl<'a, 'v> Resolver<'a, 'v> {
             Named::Definition => records.definitions.contains_key(id),
             Named::Feature => records.features.contains_key(id),
             Named::Material => self.materials.contains(id),
+            Named::MotionStudy => self.motion_studies.contains(id),
             Named::Occurrence => records.occurrences.contains_key(id),
             Named::Parameter => records.parameters.contains_key(id),
             Named::Program => self.programs.contains(id),
@@ -82,6 +84,7 @@ fn label(kind: Named) -> &'static str {
         Named::Definition => "product definition",
         Named::Feature => "feature",
         Named::Material => "material",
+        Named::MotionStudy => "motion study",
         Named::Occurrence => "occurrence",
         Named::Parameter => "parameter",
         Named::Program => "parameter program",
@@ -98,30 +101,12 @@ pub(super) fn report<'a>(dangling: Vec<(&'a str, Reference<'a>)>, findings: &mut
     if dangling.is_empty() {
         return;
     }
-    let mut named: BTreeMap<&str, Vec<&str>> = dangling
-        .iter()
-        .map(|(record, _)| (*record, Vec::new()))
-        .collect();
-    for finding in findings.iter() {
-        if finding.check != Check::Design || finding.severity != Severity::Error {
-            continue;
-        }
-        if let Some(messages) = finding
-            .entity
-            .as_deref()
-            .and_then(|entity| named.get_mut(entity))
-        {
-            messages.push(&finding.message);
-        }
-    }
+    let mut owned = OwnerFindings::of(Check::Design);
     let mut seen = HashSet::new();
     let dangling: Vec<_> = dangling
         .into_iter()
         .filter(|(record, reference)| {
-            (*record == reference.id
-                || !named[record]
-                    .iter()
-                    .any(|message| message_names(message, reference.id)))
+            (*record == reference.id || !owned.names(findings, record, reference.id))
                 && seen.insert((*record, reference.kind, reference.id))
         })
         .collect();

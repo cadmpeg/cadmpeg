@@ -48,8 +48,8 @@ use cadmpeg_ir::scalar::NonZeroLength;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::BTreeMap;
 
-fn finite_local_system(values: [f64; 12]) -> cadmpeg_ir::units::FiniteVector<12> {
-    cadmpeg_ir::units::FiniteVector::new(values).expect("finite local system fixture")
+fn finite_local_system(values: [f64; 12]) -> cadmpeg_ir::scalar::FiniteVector<12> {
+    cadmpeg_ir::scalar::FiniteVector::new(values).expect("finite local system fixture")
 }
 
 fn local_system_frame(values: [f64; 12]) -> FeatureParameterFrame {

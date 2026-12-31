@@ -2,7 +2,7 @@
 //! Bounds for positive-weight rational control polygons.
 
 use crate::math::portable::Portable;
-use crate::math::sum::ExactSignedSum;
+use crate::scalar::sum::ExactSignedSum;
 use crate::scalar::FiniteReal;
 
 /// Global rational curve speed bound about `origin` over the active knot domain.

@@ -154,6 +154,34 @@ fn a_path_records_its_object_and_property() {
         ["Box", "Placement", "Base", "x"]
     );
     assert_eq!(path("$A$1").components, ["$A$1"]);
+
+    let unit_alias = path("<<Data>>.H");
+    assert_eq!(unit_alias.origin, Origin::Label);
+    assert_eq!(unit_alias.components, ["Data", "H"]);
+    assert_eq!(path("Sheet.H").components, ["Sheet", "H"]);
+    assert_eq!(path("Sheet.H.Value").components, ["Sheet", "H", "Value"]);
+    assert_eq!(path("Obj.Sub.m").components, ["Obj", "Sub", "m"]);
+    assert_eq!(path(".H").origin, Origin::Own);
+    assert_eq!(path(".H").components, ["H"]);
+    assert_eq!(path("Sheet.e").components, ["Sheet", "e"]);
+    assert_eq!(path("Sheet.pi").components, ["Sheet", "pi"]);
+    assert!(path("<<Data>>.H[0]").indexed);
+    assert_eq!(path("<<Data>>.H[0]").components, ["Data", "H"]);
+    for rejected in ["<<Data>>.°", "<<Data>>.'", "<<Data>>.\""] {
+        assert_eq!(
+            parse(rejected).err(),
+            Some(Unparsed::Syntax),
+            "{rejected:?}"
+        );
+    }
+    assert!(matches!(parse("H").unwrap(), Node::Unit(_)));
+    assert!(matches!(
+        parse("2 H").unwrap(),
+        Node::Number {
+            text: "2",
+            unit: Some(_)
+        }
+    ));
 }
 
 #[test]

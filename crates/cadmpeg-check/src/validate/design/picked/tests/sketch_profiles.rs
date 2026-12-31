@@ -29,10 +29,10 @@ use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveLength};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{UnitVector2, UnitVector3};
+use cadmpeg_ir::scalar::{UnitVector2, UnitVector3};
 
 fn square() -> Vec<PlanarCurve> {
     vec![
@@ -246,6 +246,24 @@ fn round_corners_judge_spline_and_spatial_sketch_curves() {
     );
     let axis = LineCurve::new(FinitePoint3::ZERO, UnitVector3::X_AXIS);
     assert!(found(spatial(InlineCurve::Line(axis))).is_empty());
+    let bent_nurbs = NurbsCurve::from_lanes(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![p3(0.0, 0.0), p3(5.0, 5.0), p3(10.0, 0.0)],
+        None,
+        false,
+    )
+    .unwrap();
+    let placed_bent = InlineCurve::Transformed {
+        basis: Box::new(InlineCurve::Nurbs(bent_nurbs)),
+        transform: cadmpeg_ir::transform::Transform::affine([
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ])
+        .unwrap(),
+    };
+    assert_eq!(found(spatial(placed_bent)).len(), 1);
 }
 
 #[test]

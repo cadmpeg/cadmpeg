@@ -154,11 +154,11 @@ pub(crate) fn identity_resolution_defers_material_and_parent_colors() {
             .layer
             .as_ref()
             .map(|layer| layer.name.as_str()),
-        None
+        Some("Layer")
     );
     assert!(warnings.iter().any(|warning| {
         warning.code == Some(crate::loss::RhinoLossCode::DuplicateRecordResolved)
-            && warning.contains("ambiguous layer index -1")
+            && warning.contains("repeated layer index -1")
     }));
 
     attributes.color_source = crate::objects::ColorSource::Parent;
@@ -217,12 +217,17 @@ fn identity_resolution_keys_nil_and_duplicate_uuids_by_record() {
     );
     assert_eq!(
         warnings
-            .messages()
-            .filter(|message| !message.contains("references missing layer index"))
+            .iter()
+            .filter(|warning| !warning.message.contains("references missing layer index"))
+            .map(|warning| (warning.code, warning.message.as_str()))
             .collect::<Vec<_>>(),
-        [format!(
-            "duplicate object UUID {}",
-            Uuid::from_wire([1; 16])
+        [(
+            Some(crate::loss::RhinoLossCode::DuplicateRecordResolved),
+            format!(
+                "object rhino:object:record#000002: duplicate object UUID {}",
+                Uuid::from_wire([1; 16])
+            )
+            .as_str()
         )],
         "a nil UUID is not a finding"
     );
@@ -850,4 +855,108 @@ fn material_color_source_resolves_unique_material_and_reports_ambiguous_or_missi
         warning.code == Some(crate::loss::RhinoLossCode::DuplicateRecordResolved)
             && warning.contains("ambiguous material index")
     }));
+}
+
+#[test]
+fn unknown_v2_attribute_tag_warns_about_skipped_bytes() {
+    let mut bytes = vec![0x20];
+    bytes.extend([0_u8; 16]);
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.push(200);
+    bytes.extend([1, 2, 3, 4]);
+    let mut warnings = Diagnostics::new();
+    let _attrs = parse_attributes(
+        &bytes,
+        0..bytes.len(),
+        0..bytes.len(),
+        ArchiveVersion::V5,
+        None,
+        &mut warnings,
+    )
+    .expect("unknown attribute tag stops parsing gracefully");
+    assert!(
+        !warnings.is_empty(),
+        "expected warning when unknown V2 attribute tag skips trailing bytes"
+    );
+}
+
+#[test]
+fn malformed_class_userdata_keeps_class_wrapper() {
+    let archive = ArchiveVersion::V5;
+    let point_bytes = point_payload([1.0, 2.0, 3.0]);
+    let mut body = crc_chunk(archive, 0x0002_fffb, &POINT_CLASS);
+    body.extend(crc_chunk(archive, 0x0002_fffc, &point_bytes));
+    // malformed CLASS_USERDATA chunk (version 2 with truncated body)
+    body.extend(long_chunk(archive, 0x0002_7ffd, &[0x20, 0x01]));
+    body.extend(short_chunk(archive, 0x8002_7fff, 0));
+    let wrapper = long_chunk(archive, 0x0002_7ffa, &body);
+    let mut warnings = Diagnostics::new();
+    let (class, userdata) = crate::class_wrapper::parse_class_wrapper_with_userdata(
+        &wrapper,
+        0..wrapper.len(),
+        archive,
+        &mut warnings,
+    )
+    .expect("malformed userdata must not drop valid class wrapper");
+    assert_eq!(class.class_uuid, Uuid::from_wire(POINT_CLASS));
+    assert!(userdata.is_empty());
+    assert!(
+        !warnings.is_empty(),
+        "expected warning for dropped malformed class userdata"
+    );
+}
+
+#[test]
+fn active_space_is_normalized_across_v1_and_v2_attributes() {
+    // V1 (archive V4) minor 6 writes active_space = 1, meaning page_space (canonical 2).
+    let v1_bytes = fixed_attributes(6, 0, None);
+    let v1_with_page = parse_whole(&v1_bytes, ArchiveVersion::V4, None).expect("v1 page");
+    assert!(!v1_with_page.model_space);
+    assert_eq!(v1_with_page.active_space, 2);
+
+    // V1 (archive V4) minor 6 with wire byte 0 means model_space (canonical 1).
+    let mut v1_model_bytes = v1_bytes.clone();
+    let pos = v1_model_bytes.len() - 5;
+    assert_eq!(v1_model_bytes[pos], 1);
+    v1_model_bytes[pos] = 0;
+    let v1_model = parse_whole(&v1_model_bytes, ArchiveVersion::V4, None).expect("v1 model");
+    assert!(v1_model.model_space);
+    assert_eq!(v1_model.active_space, 1);
+
+    // V2 (archive V5) omitted tag 19 defaults to model_space (canonical 1).
+    let v2_default = tagged_attributes(&[], 0);
+    let v2_default_attrs = parse_whole(&v2_default, ArchiveVersion::V5, None).expect("v2 default");
+    assert!(v2_default_attrs.model_space);
+    assert_eq!(v2_default_attrs.active_space, 1);
+
+    // V2 (archive V5) explicit tag 19 = 1 means model_space (canonical 1).
+    let v2_model = tagged_attributes(&[(19, vec![1])], 0);
+    let v2_model_attrs = parse_whole(&v2_model, ArchiveVersion::V5, None).expect("v2 model");
+    assert!(v2_model_attrs.model_space);
+    assert_eq!(v2_model_attrs.active_space, 1);
+
+    // V2 (archive V5) explicit tag 19 = 2 means page_space (canonical 2).
+    let v2_page = tagged_attributes(&[(19, vec![2])], 0);
+    let v2_page_attrs = parse_whole(&v2_page, ArchiveVersion::V5, None).expect("v2 page");
+    assert!(!v2_page_attrs.model_space);
+    assert_eq!(v2_page_attrs.active_space, 2);
+}
+
+#[test]
+fn object_identity_warning_names_stored_record_id() {
+    let mut attrs =
+        parse_whole(&fixed_attributes(1, 0, None), ArchiveVersion::V4, None).expect("attributes");
+    attrs.object_id = Uuid::nil();
+    attrs.layer_index = 99;
+    let objects = vec![ObjectRecord::Framed(Box::new(descriptor(attrs, 10)))];
+    let metadata = settings::DocumentMetadata::default();
+    let mut warnings = Diagnostics::new();
+    let _resolved =
+        crate::objects::resolve_identities(objects, &metadata, &mut warnings).expect("resolved");
+    assert!(
+        warnings
+            .messages()
+            .any(|msg| msg.contains("rhino:object:record#000000")),
+        "{warnings:?}"
+    );
 }

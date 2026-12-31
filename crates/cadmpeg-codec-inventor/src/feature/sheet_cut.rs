@@ -23,16 +23,16 @@ pub(super) fn accepts(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> bool
         && super::enum16(source, 0, PmDcFeatureEnumFamily::PartOperation, index) == Some(2)
 }
 
-pub(super) fn losses() -> [cadmpeg_ir::report::loss::LossNote; 2] {
-    use crate::loss::InventorLossCode;
-    [
-        InventorLossCode::FeatureSheetMetalCutLayoutAssumed.note(
-            "Sheet-metal Cut assumes the extrusion profile, direction polarity, distance, extent, origin, and result slots.",
-        ),
-        InventorLossCode::FeatureSheetMetalCutControlsNative.note(
-            "Sheet-metal Cut retains cut_across_bends and cut_normal_to_flat in native options; the neutral extrusion drops these controls.",
-        ),
-    ]
+pub(super) fn layout_loss() -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::InventorLossCode::FeatureSheetMetalCutLayoutAssumed.note(
+        "Sheet-metal Cut assumes the extrusion profile, direction polarity, distance, extent, origin, and result slots.",
+    )
+}
+
+pub(super) fn controls_loss() -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::InventorLossCode::FeatureSheetMetalCutControlsNative.note(
+        "Sheet-metal Cut retains cut_across_bends and cut_normal_to_flat in native options; the neutral extrusion drops these controls.",
+    )
 }
 
 pub(super) fn control_slots(source: &PmDcFeature) -> [usize; 2] {
@@ -48,6 +48,38 @@ pub(super) fn extent(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Optio
         Some(super::EXTENT_THROUGH_ALL)
     } else {
         super::enum16(source, 6, PmDcFeatureEnumFamily::Extent, index)
+    }
+}
+
+pub(super) fn control_losses(
+    source: &PmDcFeature,
+    index: &ProjectionIndex<'_>,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let [across, normal] = control_slots(source);
+    let mut enabled = false;
+    let mut unread = Vec::new();
+    for (slot, name) in [(across, "cut_across_bends"), (normal, "cut_normal_to_flat")] {
+        match super::boolean(source, slot, index) {
+            Some(true) => enabled = true,
+            Some(false) => {}
+            None => unread.push(name),
+        }
+    }
+    match (enabled, unread.is_empty()) {
+        (false, true) => None,
+        (true, true) => Some(controls_loss()),
+        (false, false) => Some(
+            crate::loss::InventorLossCode::FeatureSheetMetalCutControlsNative.note(format!(
+                "Sheet-metal Cut control slot(s) for {} do not select a Boolean record and stay unread.",
+                unread.join(", ")
+            )),
+        ),
+        (true, false) => Some(
+            crate::loss::InventorLossCode::FeatureSheetMetalCutControlsNative.note(format!(
+                "Sheet-metal Cut retains cut_across_bends and cut_normal_to_flat in native options; control slot(s) for {} do not select a Boolean record and stay unread.",
+                unread.join(", ")
+            )),
+        ),
     }
 }
 
@@ -129,5 +161,37 @@ mod tests {
             notes[0].code.local_code(),
             "feature.extrusion-operands-native"
         );
+    }
+
+    #[test]
+    fn unread_control_slots_emit_loss_naming_them() {
+        use super::super::tests::{test_feature, test_projection_index, test_property};
+        use super::super::PmDcFeaturePropertyKind;
+        let source = test_feature(100, 34, &[(31, 1), (33, 2)]);
+        let index = test_projection_index(&[], &[], &[], &[], &[], &[], &[], &[]);
+        let note = control_losses(&source, &index).expect("unread control loss");
+        assert_eq!(
+            note.code.local_code(),
+            "feature.sheet-metal-cut-controls-native"
+        );
+        assert!(note.message.contains("cut_across_bends"));
+        assert!(note.message.contains("cut_normal_to_flat"));
+
+        let properties = [test_property(
+            0,
+            PmDcFeaturePropertyKind::Boolean {
+                name: String::new(),
+                name_value: 0,
+                value: true,
+            },
+        )];
+        let index = test_projection_index(&properties, &[], &[], &[], &[], &[], &[], &[]);
+        let note = control_losses(&source, &index).expect("mixed control loss");
+        assert_eq!(
+            note.code.local_code(),
+            "feature.sheet-metal-cut-controls-native"
+        );
+        assert!(note.message.contains("cut_normal_to_flat"));
+        assert!(!note.message.contains("cut_across_bends do"));
     }
 }

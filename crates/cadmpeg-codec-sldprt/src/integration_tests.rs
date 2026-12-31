@@ -20,6 +20,7 @@ mod extrude_start_block;
 mod extrude_start_offset;
 mod extrude_to_vertex;
 mod extrusion_block_74;
+mod face_colors;
 mod member_offsets;
 mod mesh_bodies;
 mod native_skeleton;
@@ -153,9 +154,7 @@ fn compound_pipeline_aligns_detection_inspection_blocks_cache_directory_and_meta
 fn parasolid_pipeline_composes_closed_open_analytic_freeform_and_degenerate_topology() {
     let cube = cadmpeg_parasolid::xt::encode::write_transmit_stream(
         &cadmpeg_ir::examples::unit_cube().unwrap(),
-        &crate::writer::emitter_profile(
-            cadmpeg_parasolid::xt::encode::SchemaDiscriminant::SchSw33103,
-        ),
+        &crate::writer::emitter_profile(),
     )
     .unwrap();
     let mut cube_source = outer_header();
@@ -557,7 +556,7 @@ fn the_patch_path_names_the_preserved_dialect() {
     let mut edited = result.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,
@@ -631,7 +630,7 @@ fn an_empty_wrapped_stream_gives_up_nothing_and_an_edit_patches() {
     let mut edited = result.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,

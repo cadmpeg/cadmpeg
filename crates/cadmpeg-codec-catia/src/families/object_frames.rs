@@ -2,15 +2,14 @@
 //! Length-framed A8 and B5 records of an object stream
 //! (`docs/formats/catia.md` §6.6 and §6.7).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::ops::Range;
 
-use cadmpeg_core::decode::{index_from_u32, View};
-
 use super::a5a8::records::a8_child_run_start;
-
-const WORD_LEAD: u8 = 0xb7;
+use crate::wire::records::{ConsolidatedFamily, ConsolidatedFrameWidth, FrameHeader};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ObjectFrame {
@@ -19,43 +18,37 @@ pub(crate) struct ObjectFrame {
     pub(crate) object_id: u32,
     pub(crate) family: u8,
     pub(crate) class: u8,
-    header: u8,
+    payload_start: usize,
 }
 
 pub(crate) fn object_frame_lead(byte: u8) -> bool {
-    matches!(byte, 0xa8 | 0xb5 | WORD_LEAD)
+    matches!(byte, 0xa8 | 0xaa | 0xb5 | 0xb7)
 }
 
 impl ObjectFrame {
     pub(crate) fn at(bytes: &[u8], start: usize) -> Option<Self> {
-        let class = *bytes.get(start + 2)?;
-        let (family, header, length, id_at) = match (*bytes.get(start)?, *bytes.get(start + 1)?) {
-            (0xb5, 0x03 | 0x13 | 0x83 | 0x93) => (0xb5, 8, usize::from(*bytes.get(start + 3)?), 4),
-            (WORD_LEAD, 0x0b) => (0xb5, 10, usize::from(*bytes.get(start + 3)?), 4),
-            (0xa8, 0x03 | 0x13 | 0x83 | 0x93) => (
-                0xa8,
-                11,
-                index_from_u32(View::u32_le_at(bytes, start + 3)?),
-                7,
-            ),
-            _ => return None,
+        let header = FrameHeader::read(bytes.get(start..)?, true)?;
+        if header.token.width() != ConsolidatedFrameWidth::Four {
+            return None;
+        }
+        let family = match header.family {
+            ConsolidatedFamily::A => 0xa8,
+            ConsolidatedFamily::B => 0xb5,
         };
-        let object_id = View::u32_le_at(bytes, start + id_at)?;
-        let end = start
-            .checked_add(usize::from(header))?
-            .checked_add(length)?;
+        let payload_start = start.checked_add(header.payload_at)?;
+        let end = payload_start.checked_add(header.payload_len)?;
         (end <= bytes.len()).then_some(Self {
             start,
             end,
-            object_id,
+            object_id: header.token.value(),
             family,
-            class,
-            header,
+            class: header.class,
+            payload_start,
         })
     }
 
     pub(crate) fn payload_start(&self) -> usize {
-        self.start + usize::from(self.header)
+        self.payload_start
     }
 
     pub(crate) fn payload<'a>(&self, bytes: &'a [u8]) -> Option<&'a [u8]> {
@@ -109,10 +102,8 @@ impl Iterator for ObjectFrames<'_> {
             self.children.start = child.end;
             return Some(child);
         }
-        let joined = std::mem::take(&mut self.joined)
-            .then(|| ObjectFrame::at(self.bytes, after_coordinates(self.bytes, self.position)))
-            .flatten();
-        let frame = joined.or_else(|| next_frame(self.bytes, self.position))?;
+        let (_, next) = next_after(self.bytes, self.position, std::mem::take(&mut self.joined));
+        let (frame, _) = next?;
         self.position = frame.end;
         self.joined = true;
         if frame.family == 0xa8 {
@@ -135,10 +126,35 @@ pub(in crate::families) fn object_stream_frames(
     }
 }
 
+fn next_after(
+    bytes: &[u8],
+    position: usize,
+    try_join: bool,
+) -> (usize, Option<(ObjectFrame, bool)>) {
+    let at = if try_join {
+        after_coordinates(bytes, position)
+    } else {
+        position
+    };
+    if try_join {
+        if let Some(frame) = ObjectFrame::at(bytes, at) {
+            return (at, Some((frame, true)));
+        }
+    }
+    (at, next_frame(bytes, at).map(|frame| (frame, false)))
+}
+
 fn next_frame(bytes: &[u8], position: usize) -> Option<ObjectFrame> {
-    let after_lead = position.checked_add(1)?;
-    memchr::memchr3_iter(0x03, 0x13, 0x83, bytes.get(after_lead..)?)
-        .find_map(|flag| ObjectFrame::at(bytes, position + flag))
+    bytes
+        .get(position..)?
+        .iter()
+        .enumerate()
+        .filter(|(_, byte)| object_frame_lead(**byte))
+        .find_map(|(offset, _)| {
+            position
+                .checked_add(offset)
+                .and_then(|at| ObjectFrame::at(bytes, at))
+        })
 }
 
 fn after_coordinates(bytes: &[u8], mut position: usize) -> usize {
@@ -154,18 +170,18 @@ fn after_coordinates(bytes: &[u8], mut position: usize) -> usize {
 
 pub(in crate::families) fn object_stream_run_ranges(bytes: &[u8]) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
-    let mut next = ObjectFrame::at(bytes, 0).or_else(|| next_frame(bytes, 0));
-    while let Some(first) = next {
+    let (_, mut next) = next_after(bytes, 0, true);
+    while let Some((first, _)) = next {
         let mut position = first.end;
-        loop {
-            position = after_coordinates(bytes, position);
-            let Some(frame) = ObjectFrame::at(bytes, position) else {
-                break;
-            };
-            position = frame.end;
-        }
+        next = loop {
+            let (after, found) = next_after(bytes, position, true);
+            position = after;
+            match found {
+                Some((frame, true)) => position = frame.end,
+                other => break other,
+            }
+        };
         ranges.push(first.start..position);
-        next = next_frame(bytes, position);
     }
     ranges
 }

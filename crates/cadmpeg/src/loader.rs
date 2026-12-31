@@ -6,13 +6,12 @@ use std::path::Path;
 
 use anyhow::{anyhow, Context};
 use cadmpeg_core::decode::{ContentScope, DecodeArena, DecodeContext, View};
-use cadmpeg_ir::codec::{Confidence, ContentDigest, DecodeOptions, FormatId};
+use cadmpeg_ir::codec::{Confidence, ContentDigest, DecodeOptions};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::{CadIr, DecodeSidecar, ReadFailure, ReadOptions};
 
-use cadmpeg_registry::{
-    ForcedInput, InputCatalog, ResolveSourceError, ResolvedSource, Selection, DETECTION_PREFIX_LEN,
-};
+use cadmpeg_registry::{ForcedInput, InputCatalog, ResolveSourceError, ResolvedSource, Selection};
 
 use crate::application::artifact_store::{self, PayloadSpool, SidecarLoad};
 use crate::application::document::{LoadOrigin, LoadedDocument};
@@ -50,6 +49,33 @@ pub(crate) enum DigestReaders {
     Any,
     None,
     Writer(FormatId),
+}
+
+pub(crate) struct ResolvedFile<'a> {
+    pub(crate) file: File,
+    pub(crate) prefix: Vec<u8>,
+    pub(crate) source: ResolvedSource<'a>,
+}
+
+pub(crate) fn load_resolved_artifact(
+    catalog: &InputCatalog,
+    path: &Path,
+    options: &DecodeOptions,
+    mut resolved: ResolvedFile<'_>,
+) -> Result<LoadedDocument, ApplicationError> {
+    use std::io::Seek as _;
+    resolved
+        .file
+        .seek(std::io::SeekFrom::Start(0))
+        .with_context(|| format!("rewinding {}", path.display()))?;
+    resolved.prefix.clear();
+    let companions = companions::Directory::beside(path);
+    let arena = DecodeArena::new();
+    let ctx =
+        DecodeContext::new(&arena, &options.policy, options.demand).with_companions(&companions);
+    let document = load_with_resolved(catalog, path, options, ctx, resolved, DigestReaders::Any)?;
+    print_load_notice(path, &document);
+    Ok(document)
 }
 
 pub(crate) fn load_artifact_spooled(
@@ -132,17 +158,41 @@ fn load(
         None => ctx,
     };
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
-    let mut prefix =
-        cadmpeg_container::compound::read_detection_prefix(&ctx, &mut file, DETECTION_PREFIX_LEN)
-            .map_err(|error| artifact_store::read_error(path, error))?;
-    let resolved = catalog
-        .resolve_seekable_source(&ctx, View::over_retained(&prefix), &mut file, forced)
-        .map_err(|error| match error {
-            ResolveSourceError::Codec(error) => {
-                ApplicationError::from(artifact_store::read_error(path, error))
-            }
-            error => ApplicationError::from(detection_failure(&error)),
-        })?;
+    let (prefix, resolved) =
+        cadmpeg_registry::read_and_resolve_seekable_source(catalog, &ctx, &mut file, forced)
+            .map_err(|error| match error {
+                ResolveSourceError::Codec(error) => {
+                    ApplicationError::from(artifact_store::read_error(path, error))
+                }
+                error => ApplicationError::from(detection_failure(&error)),
+            })?;
+    load_with_resolved(
+        catalog,
+        path,
+        options,
+        ctx,
+        ResolvedFile {
+            file,
+            prefix,
+            source: resolved,
+        },
+        readers,
+    )
+}
+
+fn load_with_resolved(
+    catalog: &InputCatalog,
+    path: &Path,
+    options: &DecodeOptions,
+    ctx: DecodeContext<'_>,
+    resolved: ResolvedFile<'_>,
+    readers: DigestReaders,
+) -> Result<LoadedDocument, ApplicationError> {
+    let ResolvedFile {
+        mut file,
+        mut prefix,
+        source: resolved,
+    } = resolved;
     match resolved {
         ResolvedSource::Native { codec, selection } => {
             let format_id = codec.id();
@@ -210,7 +260,7 @@ fn load(
     let sidecar = artifact_store::load_matching_sidecar(path, &prefix, max_bytes)?;
     let loaded = match sidecar {
         SidecarLoad::Absent => LoadedDocument::read(read, input_bytes, None),
-        SidecarLoad::Stale(loss) => LoadedDocument::read(read, input_bytes, Some(loss)),
+        SidecarLoad::Stale(loss) => LoadedDocument::read(read, input_bytes, Some(*loss)),
         SidecarLoad::Matching(sidecar, notes) => {
             let DecodeSidecar {
                 report, fidelity, ..

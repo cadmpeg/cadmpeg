@@ -8,10 +8,11 @@
 //! pair is the up axis. A viewport list, a client-type name list, the
 //! unit-system reference and the reference slots between the pairs have
 //! several widths, so the pairs move with them.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
-use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::bytes::{zeros_in, Utf16Controls};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::up_axis::UpAxis;
 
@@ -22,7 +23,7 @@ use crate::layout::base_feature_asset_settings as settings;
 use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::{
-    local_reference_target, lp_utf16_bounded_view_no_control, TYPED_LOCAL_REFERENCE_LEN,
+    local_reference_target, lp_utf16_bounded_view, TYPED_LOCAL_REFERENCE_LEN,
 };
 
 const RECORD_INDEX: u32 = 0;
@@ -80,9 +81,10 @@ fn same(a: [f64; 3], b: [f64; 3]) -> bool {
 }
 
 fn pair_at(record: &[u8], at: usize) -> Option<Pair> {
+    let up_offset = settings::UP_A.checked_sub(settings::FRONT_A)?;
     Some((
         View::f64s_le_at(record, at)?,
-        View::f64s_le_at(record, at.checked_add(settings::UP_A - settings::FRONT_A)?)?,
+        View::f64s_le_at(record, at.checked_add(up_offset)?)?,
     ))
 }
 
@@ -155,7 +157,8 @@ fn client_type_names_len(record: &[u8], at: usize) -> Option<usize> {
     let names = at.checked_add(4)?;
     let mut end = names;
     for _ in 0..View::u32_le_at(record, at)? {
-        (_, end) = lp_utf16_bounded_view_no_control(record, end, 1..=CLIENT_TYPE_UNITS)?;
+        (_, end) =
+            lp_utf16_bounded_view(record, end, 1..=CLIENT_TYPE_UNITS, Utf16Controls::Reject)?;
     }
     end.checked_sub(names)
 }
@@ -211,35 +214,57 @@ fn pairs(bytes: &[u8], at: usize) -> Option<(Pair, Pair)> {
     let key_end = settings::KEY.checked_add(settings::KEY_VALUE.len())?;
     (record.get(settings::KEY..key_end)? == settings::KEY_VALUE).then_some(())?;
     let unit_at = unit_system_at(record);
+    let front_delta = settings::FRONT_A.checked_sub(UNIT_SYSTEM_END)?;
+    let client_count_delta = CLIENT_TYPE_COUNT.checked_sub(UNIT_SYSTEM_END)?;
+    let named_views_delta = settings::NAMED_VIEWS.checked_sub(UNIT_SYSTEM_END)?;
+    let scale_delta = settings::SCENE_SCALE.checked_sub(settings::SCENE_CENTRE)?;
+    let front_b_delta = settings::FRONT_B.checked_sub(settings::SCENE_CENTRE)?;
     let mut closed = reference_widths(record, unit_at, true).flat_map(|unit| {
-        let unit_end = unit_at + unit;
-        let front = unit_end + (settings::FRONT_A - UNIT_SYSTEM_END);
-        let names = client_type_names_len(record, unit_end + (CLIENT_TYPE_COUNT - UNIT_SYSTEM_END))
-            .unwrap_or(0);
-        let first_slot = unit_end + names + (settings::NAMED_VIEWS - UNIT_SYSTEM_END);
-        reference_widths(record, first_slot, true).flat_map(move |first| {
-            let separator = first_slot + first;
-            let untyped = unit != TYPED_LOCAL_REFERENCE_LEN && first != TYPED_LOCAL_REFERENCE_LEN;
-            separator_widths(record, separator, untyped).flat_map(move |gap| {
-                let second_slot = separator + gap;
-                reference_widths(record, second_slot, true).filter_map(move |second| {
-                    (gap == 1 || second != TYPED_LOCAL_REFERENCE_LEN).then_some(())?;
-                    let centre = second_slot + second;
-                    let scale = View::f64s_le_at(
-                        record,
-                        centre + (settings::SCENE_SCALE - settings::SCENE_CENTRE),
-                    )?;
-                    same(scale, SCENE_SCALE_VALUE).then_some(())?;
-                    Some((
-                        pair_at(record, front)?,
-                        pair_at(
-                            record,
-                            centre + (settings::FRONT_B - settings::SCENE_CENTRE),
-                        )?,
-                    ))
-                })
+        let Some(unit_end) = unit_at.checked_add(unit) else {
+            return Vec::new();
+        };
+        let (Some(front), Some(client_at)) = (
+            unit_end.checked_add(front_delta),
+            unit_end.checked_add(client_count_delta),
+        ) else {
+            return Vec::new();
+        };
+        let names = client_type_names_len(record, client_at).unwrap_or(0);
+        let Some(first_slot) = unit_end
+            .checked_add(names)
+            .and_then(|pos| pos.checked_add(named_views_delta))
+        else {
+            return Vec::new();
+        };
+        reference_widths(record, first_slot, true)
+            .flat_map(move |first| {
+                let Some(separator) = first_slot.checked_add(first) else {
+                    return Vec::new();
+                };
+                let untyped =
+                    unit != TYPED_LOCAL_REFERENCE_LEN && first != TYPED_LOCAL_REFERENCE_LEN;
+                separator_widths(record, separator, untyped)
+                    .flat_map(move |gap| {
+                        let Some(second_slot) = separator.checked_add(gap) else {
+                            return Vec::new();
+                        };
+                        reference_widths(record, second_slot, true)
+                            .filter_map(move |second| {
+                                (gap == 1 || second != TYPED_LOCAL_REFERENCE_LEN).then_some(())?;
+                                let centre = second_slot.checked_add(second)?;
+                                let scale =
+                                    View::f64s_le_at(record, centre.checked_add(scale_delta)?)?;
+                                same(scale, SCENE_SCALE_VALUE).then_some(())?;
+                                Some((
+                                    pair_at(record, front)?,
+                                    pair_at(record, centre.checked_add(front_b_delta)?)?,
+                                ))
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>()
             })
-        })
+            .collect::<Vec<_>>()
     });
     let closed = match (closed.next(), closed.next()) {
         (Some(pairs), None) => Some(pairs),

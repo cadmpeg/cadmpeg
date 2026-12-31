@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve edge-selection operands to stable edge identities.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::scope_members::Operands;
 use cadmpeg_core::matching::{self, Matching};
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::ids::{self, native_stream};
 use cadmpeg_f3d_native::records::{
-    feature::{scope::DesignParameterScope, work_geometry::DesignEdgeTreatmentVertexOperand},
+    feature::{
+        scope::DesignParameterScope, scope_layout::sole,
+        work_geometry::DesignEdgeTreatmentVertexOperand,
+    },
     topology::{
         construction::DesignConstructionOperandGroup,
         edge_identity::{DesignEdgeIdentityOperand, DesignEdgeOperand},
@@ -16,7 +21,7 @@ use std::collections::{BTreeSet, HashSet};
 
 pub(crate) mod group_edges;
 pub(crate) mod shared_edge;
-mod surface_patch;
+pub(crate) mod surface_patch;
 use group_edges::GroupEdges;
 use shared_edge::common_edges;
 use surface_patch::{surface_patch_grouped_recipe_edges, SurfacePatchRecipeEdges};
@@ -34,8 +39,8 @@ fn sorted_transition_slots(slots: &[i64]) -> Vec<i64> {
 pub(in crate::design) fn edge_group(
     group: &DesignConstructionOperandGroup,
     groups: &[DesignConstructionOperandGroup],
-    operands: &[DesignEdgeOperand],
-    identity_operands: &[DesignEdgeIdentityOperand],
+    operands: &Operands<'_, DesignEdgeOperand>,
+    identity_operands: &Operands<'_, DesignEdgeIdentityOperand>,
     previous_state_id: Option<i64>,
 ) -> GroupEdges {
     edge_group_with_transition_chain(
@@ -56,8 +61,8 @@ pub(in crate::design) fn edge_group(
 fn surface_patch_edges(
     group: &DesignConstructionOperandGroup,
     groups: &[DesignConstructionOperandGroup],
-    operands: &[DesignEdgeOperand],
-    identity_operands: &[DesignEdgeIdentityOperand],
+    operands: &Operands<'_, DesignEdgeOperand>,
+    identity_operands: &Operands<'_, DesignEdgeIdentityOperand>,
     face_boundaries: &[cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary],
     previous_state_id: Option<i64>,
 ) -> GroupEdges {
@@ -70,7 +75,6 @@ fn surface_patch_edges(
             previous_state_id,
         )
     };
-    let stream = native_stream(&group.id);
     let mut member_ids = HashSet::new();
     for member in group.members() {
         if !member_ids.insert(member.value) {
@@ -79,17 +83,9 @@ fn surface_patch_edges(
     }
     let mut matched_operands = Vec::new();
     for member in group.members() {
-        let mut matches = operands.iter().filter(|operand| {
-            native_stream(&operand.id) == stream
-                && operand.scope_record_index == group.scope_record_index
-                && operand.record_index() == member.value
-        });
-        let Some(operand) = matches.next() else {
+        let Some(operand) = operands.sole(group, member.value) else {
             return GroupEdges::Unread;
         };
-        if matches.next().is_some() {
-            return GroupEdges::Unread;
-        }
         matched_operands.push(operand);
     }
     let edges = match surface_patch_grouped_recipe_edges(&matched_operands, face_boundaries) {
@@ -124,7 +120,7 @@ fn surface_patch_edges(
     };
     let mut edge_slots = Vec::new();
     for edge in &edges {
-        let Some(slot) = stable_edge_slot(edge) else {
+        let Some(slot) = stable_slot(edge.as_str()) else {
             return fallback();
         };
         edge_slots.push(slot);
@@ -132,9 +128,8 @@ fn surface_patch_edges(
     GroupEdges::state(state_id, edge_slots)
 }
 
-fn stable_edge_slot(edge: &cadmpeg_ir::ids::EdgeId) -> Option<i64> {
-    edge.as_str()
-        .rsplit_once('#')?
+fn stable_slot(id: &str) -> Option<i64> {
+    id.rsplit_once('#')?
         .1
         .split(':')
         .next()?
@@ -145,8 +140,8 @@ fn stable_edge_slot(edge: &cadmpeg_ir::ids::EdgeId) -> Option<i64> {
 fn edge_flange_edges(
     group: &DesignConstructionOperandGroup,
     groups: &[DesignConstructionOperandGroup],
-    operands: &[DesignEdgeOperand],
-    identity_operands: &[DesignEdgeIdentityOperand],
+    operands: &Operands<'_, DesignEdgeOperand>,
+    identity_operands: &Operands<'_, DesignEdgeIdentityOperand>,
     previous_state_id: Option<i64>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> GroupEdges {
@@ -166,7 +161,7 @@ fn edge_flange_edges(
 
 fn edge_flange_updated_edges(
     group: &DesignConstructionOperandGroup,
-    operands: &[DesignEdgeOperand],
+    operands: &Operands<'_, DesignEdgeOperand>,
     selection: &GroupEdges,
     previous_state_id: Option<i64>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -185,7 +180,7 @@ fn edge_flange_updated_edges(
         if !record_indices.insert(member.value) {
             return None;
         }
-        let operand = sole_group_operand(group, member.value, operands)?;
+        let operand = operands.sole(group, member.value)?;
         members.push(operand);
     }
     let mut candidate_sets = Vec::new();
@@ -256,25 +251,10 @@ fn contributes_context_only(operand: &DesignEdgeOperand) -> bool {
     ) == Some(EdgeAssignmentCandidates::Context)
 }
 
-fn sole_group_operand<'a>(
-    group: &DesignConstructionOperandGroup,
-    member: u32,
-    operands: &'a [DesignEdgeOperand],
-) -> Option<&'a DesignEdgeOperand> {
-    let stream = native_stream(&group.id);
-    let mut matching = operands.iter().filter(|operand| {
-        native_stream(&operand.id) == stream
-            && operand.scope_record_index == group.scope_record_index
-            && operand.record_index() == member
-    });
-    let operand = matching.next()?;
-    matching.next().is_none().then_some(operand)
-}
-
 fn name_unsettled_members(
     group: &DesignConstructionOperandGroup,
-    operands: &[DesignEdgeOperand],
-    identity_operands: &[DesignEdgeIdentityOperand],
+    operands: &Operands<'_, DesignEdgeOperand>,
+    identity_operands: &Operands<'_, DesignEdgeIdentityOperand>,
     mut selection: GroupEdges,
 ) -> GroupEdges {
     let GroupEdges::State {
@@ -289,21 +269,17 @@ fn name_unsettled_members(
     let Some(members) = group
         .members()
         .iter()
-        .map(|member| sole_group_operand(group, member.value, operands))
+        .map(|member| operands.sole(group, member.value))
         .collect::<Option<Vec<_>>>()
     else {
         return selection;
     };
     let assigned = unique_edge_group_assignment(&members)
         .is_some_and(|edges| edges.as_slice() == slots.as_slice());
-    let stream = native_stream(&group.id);
     let identities = |record_index: u32| {
-        identity_operands.iter().filter(move |identity| {
-            native_stream(&identity.id) == stream
-                && identity.scope_record_index == group.scope_record_index
-                && identity.group_record_index == group.record_index
-                && identity.record_index() == record_index
-        })
+        identity_operands
+            .at(group, record_index)
+            .filter(move |identity| identity.group_record_index == group.record_index)
     };
     if !assigned {
         let own = members
@@ -378,9 +354,9 @@ fn named_faces_miss_edge(operand: &DesignEdgeOperand, edge: i64) -> bool {
 #[derive(Clone, Copy)]
 pub(crate) struct EdgeTreatmentInputs<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
-    pub(crate) operands: &'a [DesignEdgeOperand],
-    pub(crate) identity_operands: &'a [DesignEdgeIdentityOperand],
-    pub(crate) vertex_operands: &'a [DesignEdgeTreatmentVertexOperand],
+    pub(crate) operands: &'a Operands<'a, DesignEdgeOperand>,
+    pub(crate) identity_operands: &'a Operands<'a, DesignEdgeIdentityOperand>,
+    pub(crate) vertex_operands: &'a Operands<'a, DesignEdgeTreatmentVertexOperand>,
     pub(crate) histories: &'a [cadmpeg_f3d_native::history_records::AsmHistory],
     pub(crate) previous_state_id: Option<i64>,
     pub(crate) treatment_radius: Option<f64>,
@@ -397,7 +373,11 @@ fn treatment_group(
         treatment_group_with_corners(group, input, (&mut assumptions, shared_transition));
     let complete = selection.complete().is_some();
     selection = mark_side_neighbor_selection(group, input.operands, selection, losses);
-    if complete && (assumptions.deleted_set || assumptions.first_side_pair) {
+    if complete
+        && (assumptions.deleted_set
+            || assumptions.first_side_pair
+            || assumptions.leftover_partition)
+    {
         selection = selection.assumed();
     }
     if complete && assumptions.deleted_set {
@@ -408,6 +388,12 @@ fn treatment_group(
     }
     if complete && assumptions.first_side_pair {
         losses.push(first_side_pair_note(group));
+    }
+    if complete && assumptions.leftover_partition {
+        losses.push(crate::loss::F3dLossCode::HistoricalEdgeSelectionLeftoverAssumed.note(format!(
+            "Group {} is read with the assumption that it takes the transition edges that the other groups of its scope do not take.",
+            group.id
+        )));
     }
     selection
 }
@@ -434,11 +420,11 @@ pub(crate) fn treated_pieces_note(
 
 fn mark_side_neighbor_selection(
     group: &DesignConstructionOperandGroup,
-    operands: &[DesignEdgeOperand],
+    operands: &Operands<'_, DesignEdgeOperand>,
     mut selection: GroupEdges,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> GroupEdges {
-    for operand in operands {
+    for operand in operands.iter() {
         if operand.scope_record_index == group.scope_record_index
             && native_stream(&operand.id) == native_stream(&group.id)
             && group
@@ -498,25 +484,10 @@ fn treatment_group_with_corners(
     let mut corner_slots = Vec::new();
     let mut edge_members = Vec::new();
     for (ordinal, member) in group.members().iter().copied().enumerate() {
-        let edge_count = operands
-            .iter()
-            .filter(|operand| {
-                native_stream(&operand.id) == stream
-                    && operand.scope_record_index == group.scope_record_index
-                    && operand.record_index() == member.value
-            })
-            .count();
-        let corner = u32::try_from(ordinal).ok().and_then(|ordinal| {
-            let mut matches = vertex_operands.iter().filter(|operand| {
-                native_stream(&operand.id) == stream
-                    && operand.scope_record_index == group.scope_record_index
-                    && operand.group_record_index == group.record_index
-                    && operand.group_member_ordinal == ordinal
-                    && operand.recipe.record_index() == member.value
-            });
-            let corner = matches.next()?;
-            matches.next().is_none().then_some(corner)
-        });
+        let edge_count = operands.at(group, member.value).count();
+        let corner = u32::try_from(ordinal)
+            .ok()
+            .and_then(|ordinal| vertex_operands.sole_member(group, ordinal, member.value));
         match (edge_count, corner) {
             (1, None) => {
                 edge_members.push(member);
@@ -594,6 +565,7 @@ fn treatment_group_with_corners(
 struct EdgeGroupAssumptions {
     deleted_set: bool,
     first_side_pair: bool,
+    leftover_partition: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -605,8 +577,8 @@ enum EdgeGroupProof {
 fn edge_group_with_transition_chain(
     group: &DesignConstructionOperandGroup,
     groups: &[DesignConstructionOperandGroup],
-    operands: &[DesignEdgeOperand],
-    identity_operands: &[DesignEdgeIdentityOperand],
+    operands: &Operands<'_, DesignEdgeOperand>,
+    identity_operands: &Operands<'_, DesignEdgeIdentityOperand>,
     previous_state_id: Option<i64>,
     (proof, members_override, assumptions, shared_transition): (
         EdgeGroupProof,
@@ -639,15 +611,10 @@ fn edge_group_with_transition_chain(
             .unwrap_or(GroupEdges::Unresolved)
         }
     };
-    let stream = native_stream(&group.id);
-    let has_surface_patch_operand = operands.iter().any(|operand| {
-        native_stream(&operand.id) == stream
-            && operand.scope_record_index == group.scope_record_index
-            && members
-                .iter()
-                .any(|member| member.value == operand.record_index())
-            && operand.surface_patch_recipe_structure.is_some()
-    });
+    let has_surface_patch_operand = members
+        .iter()
+        .flat_map(|member| operands.at(group, member.value))
+        .any(|operand| operand.surface_patch_recipe_structure.is_some());
     if has_surface_patch_operand {
         let mut member_ids = HashSet::new();
         for member in members {
@@ -657,12 +624,7 @@ fn edge_group_with_transition_chain(
         }
         let mut matched_operands = Vec::new();
         for member in members.iter().map(|member| &member.value) {
-            let mut matches = operands.iter().filter(|operand| {
-                native_stream(&operand.id) == stream
-                    && operand.scope_record_index == group.scope_record_index
-                    && operand.record_index() == *member
-            });
-            let Some(operand) = matches.next().filter(|_| matches.next().is_none()) else {
+            let Some(operand) = operands.sole(group, *member) else {
                 return unmatched_selection(previous_state_id);
             };
             matched_operands.push(operand);
@@ -708,13 +670,7 @@ fn edge_group_with_transition_chain(
     let mut identity_matches = Vec::new();
     let mut identities_complete = true;
     for member in members.iter().map(|member| &member.value) {
-        let mut matches = identity_operands.iter().filter(|operand| {
-            native_stream(&operand.id) == stream
-                && operand.scope_record_index == group.scope_record_index
-                && operand.group_record_index == group.record_index
-                && operand.record_index() == *member
-        });
-        let Some(operand) = matches.next().filter(|_| matches.next().is_none()) else {
+        let Some(operand) = sole_identity(group, *member, identity_operands) else {
             identities_complete = false;
             break;
         };
@@ -729,47 +685,29 @@ fn edge_group_with_transition_chain(
         *found |= shared;
         shared
     });
-    let has_recipe_operands = members.iter().map(|member| &member.value).all(|member| {
-        let mut matches = operands.iter().filter(|operand| {
-            native_stream(&operand.id) == stream
-                && operand.scope_record_index == group.scope_record_index
-                && operand.record_index() == *member
-        });
-        matches.next().is_some() && matches.next().is_none()
-    });
+    let has_recipe_operands = members
+        .iter()
+        .map(|member| &member.value)
+        .all(|member| operands.sole(group, *member).is_some());
     let has_unstructured_recipe_operand =
         members.iter().map(|member| &member.value).any(|member| {
-            operands.iter().any(|operand| {
-                native_stream(&operand.id) == stream
-                    && operand.scope_record_index == group.scope_record_index
-                    && operand.record_index() == *member
-                    && !operand.recipe_program.is_empty()
-                    && !reads_edge_recipe(operand)
-            })
+            operands
+                .at(group, *member)
+                .any(|operand| !operand.recipe_program.is_empty() && !reads_edge_recipe(operand))
         });
     if has_recipe_operands && has_unstructured_recipe_operand {
         return unmatched_selection(previous_state_id);
     }
-    let has_standard_recipe_operands = members.iter().map(|member| &member.value).any(|member| {
-        operands.iter().any(|operand| {
-            native_stream(&operand.id) == stream
-                && operand.scope_record_index == group.scope_record_index
-                && operand.record_index() == *member
-                && reads_edge_recipe(operand)
-        })
-    });
+    let has_standard_recipe_operands = members
+        .iter()
+        .map(|member| &member.value)
+        .any(|member| operands.at(group, *member).any(reads_edge_recipe));
     let has_concrete_recipe_evidence = members.iter().map(|member| &member.value).any(|member| {
-        let mut matches = operands.iter().filter(|operand| {
-            native_stream(&operand.id) == stream
-                && operand.scope_record_index == group.scope_record_index
-                && operand.record_index() == *member
-        });
-        matches.next().is_some_and(|operand| {
-            matches.next().is_none()
-                && (operand.resolved_edge_slot.is_some()
-                    || !operand.changed_boundary_edge_slots.is_empty()
-                    || !operand.deleted_boundary_edge_slots.is_empty()
-                    || !operand.treatment_radius_candidates.is_empty())
+        operands.sole(group, *member).is_some_and(|operand| {
+            operand.resolved_edge_slot.is_some()
+                || !operand.changed_boundary_edge_slots.is_empty()
+                || !operand.deleted_boundary_edge_slots.is_empty()
+                || !operand.treatment_radius_candidates.is_empty()
         })
     });
     let identity_transition_slots = if allow_edge_treatment_transition_chain
@@ -816,12 +754,7 @@ fn edge_group_with_transition_chain(
     let recipe_supports_transition_chain = |chain: &[i64]| -> bool {
         let mut member_operands = Vec::new();
         for member in members.iter().map(|member| &member.value) {
-            let mut matches = operands.iter().filter(|operand| {
-                native_stream(&operand.id) == stream
-                    && operand.scope_record_index == group.scope_record_index
-                    && operand.record_index() == *member
-            });
-            let Some(operand) = matches.next().filter(|_| matches.next().is_none()) else {
+            let Some(operand) = operands.sole(group, *member) else {
                 return false;
             };
             member_operands.push(operand);
@@ -930,17 +863,9 @@ fn edge_group_with_transition_chain(
         if !member_identities.insert(*member) {
             return unmatched_selection(previous_state_id);
         }
-        let mut matches = operands.iter().filter(|operand| {
-            native_stream(&operand.id) == stream
-                && operand.scope_record_index == group.scope_record_index
-                && operand.record_index() == *member
-        });
-        let Some(operand) = matches.next() else {
+        let Some(operand) = operands.sole(group, *member) else {
             return unmatched_selection(previous_state_id);
         };
-        if matches.next().is_some() {
-            return unmatched_selection(previous_state_id);
-        }
         matched_operands.push(operand);
     }
     let recipe_state_id = || {
@@ -1054,6 +979,7 @@ fn edge_group_with_transition_chain(
         }
         if slots.is_none() {
             slots = scope_partition_edge_group_candidates(group, groups, operands, members);
+            assumptions.leftover_partition = slots.is_some();
         }
         slots
     };
@@ -1158,8 +1084,8 @@ fn edge_group_with_transition_chain(
 fn hem_edges(
     group: &DesignConstructionOperandGroup,
     groups: &[DesignConstructionOperandGroup],
-    operands: &[DesignEdgeOperand],
-    identity_operands: &[DesignEdgeIdentityOperand],
+    operands: &Operands<'_, DesignEdgeOperand>,
+    identity_operands: &Operands<'_, DesignEdgeIdentityOperand>,
     previous_state_id: Option<i64>,
 ) -> GroupEdges {
     let selection = edge_group(
@@ -1179,15 +1105,7 @@ fn hem_edges(
     else {
         return selection;
     };
-    let mut matching_operands = operands.iter().filter(|operand| {
-        native_stream(&operand.id) == native_stream(&group.id)
-            && operand.scope_record_index == group.scope_record_index
-            && operand.record_index() == *member
-    });
-    let Some(operand) = matching_operands
-        .next()
-        .filter(|_| matching_operands.next().is_none())
-    else {
+    let Some(operand) = operands.sole(group, *member) else {
         return selection;
     };
     let Some(edge) = hem_transition_edge_slot(operand) else {
@@ -1643,21 +1561,30 @@ fn transition_complete_edge_group_candidates(
     None
 }
 
+fn sole_identity<'a>(
+    group: &DesignConstructionOperandGroup,
+    member: u32,
+    identities: &Operands<'a, DesignEdgeIdentityOperand>,
+) -> Option<&'a DesignEdgeIdentityOperand> {
+    sole(
+        identities
+            .at(group, member)
+            .filter(|identity| identity.group_record_index == group.record_index),
+    )
+}
+
 fn transition_is_shared_by_sibling_group(
     group: &DesignConstructionOperandGroup,
-    identity_operands: &[DesignEdgeIdentityOperand],
+    identity_operands: &Operands<'_, DesignEdgeIdentityOperand>,
     identities: &[&DesignEdgeIdentityOperand],
 ) -> bool {
     let Some(first) = identities.first() else {
         return false;
     };
     let transition = sorted_transition_slots(&first.transition_edge_candidates);
-    let stream = native_stream(&group.id);
     !transition.is_empty()
-        && identity_operands.iter().any(|operand| {
-            native_stream(&operand.id) == stream
-                && operand.scope_record_index == group.scope_record_index
-                && operand.group_record_index != group.record_index
+        && identity_operands.in_scope(group).any(|operand| {
+            operand.group_record_index != group.record_index
                 && sorted_transition_slots(&operand.transition_edge_candidates) == transition
         })
 }
@@ -1670,9 +1597,9 @@ pub(crate) struct ScopeTreatmentGroup<'a> {
 #[derive(Clone, Copy)]
 pub(crate) struct ScopeTreatmentInputs<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
-    pub(crate) operands: &'a [DesignEdgeOperand],
-    pub(crate) identity_operands: &'a [DesignEdgeIdentityOperand],
-    pub(crate) vertex_operands: &'a [DesignEdgeTreatmentVertexOperand],
+    pub(crate) operands: &'a Operands<'a, DesignEdgeOperand>,
+    pub(crate) identity_operands: &'a Operands<'a, DesignEdgeIdentityOperand>,
+    pub(crate) vertex_operands: &'a Operands<'a, DesignEdgeTreatmentVertexOperand>,
     pub(crate) histories: &'a [cadmpeg_f3d_native::history_records::AsmHistory],
     pub(crate) previous_state_id: Option<i64>,
 }
@@ -1792,22 +1719,17 @@ fn partition_leftover_treatment_groups(
         if !members.insert(member.value) {
             return false;
         }
-        let mut matches = input.identity_operands.iter().filter(|operand| {
-            native_stream(&operand.id) == stream
-                && operand.scope_record_index == target_group.scope_record_index
-                && operand.group_record_index == target_group.record_index
-                && operand.record_index() == member.value
-        });
-        let Some(identity) = matches.next().filter(|_| matches.next().is_none()) else {
+        let Some(identity) = sole_identity(target_group, member.value, input.identity_operands)
+        else {
             return false;
         };
         if identity.resolved_edge_slot.is_some()
             || !identity.resolved_edge_slots.is_empty()
-            || input.operands.iter().any(|operand| {
-                native_stream(&operand.id) == stream
-                    && operand.scope_record_index == target_group.scope_record_index
-                    && operand.record_index() == member.value
-            })
+            || input
+                .operands
+                .at(target_group, member.value)
+                .next()
+                .is_some()
         {
             return false;
         }
@@ -1861,16 +1783,18 @@ fn partition_leftover_treatment_groups(
             }
         }
     }
-    if input.identity_operands.iter().any(|operand| {
-        native_stream(&operand.id) == stream
-            && operand.scope_record_index == target_group.scope_record_index
-            && sorted_transition_slots(&operand.transition_edge_candidates) == transition
-            && !groups.iter().any(|scope_group| {
-                scope_group
-                    .group
-                    .is_some_and(|group| group.record_index == operand.group_record_index)
-            })
-    }) {
+    if input
+        .identity_operands
+        .in_scope(target_group)
+        .any(|operand| {
+            sorted_transition_slots(&operand.transition_edge_candidates) == transition
+                && !groups.iter().any(|scope_group| {
+                    scope_group
+                        .group
+                        .is_some_and(|group| group.record_index == operand.group_record_index)
+                })
+        })
+    {
         return false;
     }
     let leftover = transition
@@ -2099,7 +2023,7 @@ fn first_side_pair_changed_candidates(
         .filter(|lane| !lane.is_empty())
         .collect::<Vec<_>>();
     for (i, left) in shared_lanes.iter().enumerate() {
-        for right in &shared_lanes[i + 1..] {
+        for right in shared_lanes.get(i.checked_add(1_usize)?..)? {
             if left.iter().any(|edge| right.contains(edge)) {
                 return None;
             }
@@ -2120,7 +2044,7 @@ fn first_side_pair_changed_candidates(
     }
     let mut candidates = Vec::new();
     for (i, left) in changed_lanes.iter().enumerate() {
-        for right in &changed_lanes[i + 1..] {
+        for right in changed_lanes.get(i.checked_add(1_usize)?..)? {
             for edge in *left {
                 if right.contains(edge) {
                     candidates.push(*edge);
@@ -2178,6 +2102,41 @@ pub(crate) fn first_side_shared_edges(operands: &[&DesignEdgeOperand]) -> Option
     covering_edges(&primary_side_changed_group_candidate_sets(operands)?)
 }
 
+/// Whether each of the two names that a recipe gives the faces of its edge
+/// belongs to one face of the preceding state, and `edge` is the only edge that
+/// the two faces share among the edges that the transition deletes. A face that
+/// only some Design references of a name join has the name too.
+pub(crate) fn is_edge_of_sole_faces(operand: &DesignEdgeOperand, edge: i64) -> bool {
+    let [_, _, 2, first, _, second, _, ..] = *operand.recipe_program.as_slice() else {
+        return false;
+    };
+    let (Ok(first), Ok(second)) = (usize::try_from(first), usize::try_from(second)) else {
+        return false;
+    };
+    let lanes =
+        cadmpeg_f3d_native::records::dimensions::reference_lanes(&operand.recipe_references);
+    let sole_face = |ordinal: usize| {
+        let context =
+            DesignEdgeRecipeReferenceContext::at(&operand.recipe_reference_contexts, ordinal)?;
+        let [face] = context.preceding_faces.as_slice() else {
+            return None;
+        };
+        let lane = lanes.get(ordinal).copied().unwrap_or_default();
+        lane.iter()
+            .flat_map(|reference| &reference.candidate_faces)
+            .all(|named| named == face)
+            .then_some(face)
+    };
+    let shared = common_edges([first, second].map(|name| changed_reference_edges(operand, name)));
+    sole_face(first)
+        .zip(sole_face(second))
+        .is_some_and(|(first, second)| first != second)
+        && shared.is_some_and(|mut shared| {
+            shared.retain(|edge| operand.transition_deleted_edge_slots.contains(edge));
+            shared == [edge]
+        })
+}
+
 /// The candidate edges of an unresolved member by each reading of its recipe
 /// that gives some: its selectors and references, and its first side.
 pub(crate) fn member_edge_readings(operand: &DesignEdgeOperand) -> Vec<Vec<i64>> {
@@ -2198,42 +2157,15 @@ pub(crate) fn member_edge_readings(operand: &DesignEdgeOperand) -> Vec<Vec<i64>>
 }
 
 fn primary_side_peeled_edges(operands: &[&DesignEdgeOperand]) -> Option<Vec<Option<i64>>> {
-    let mut work = primary_side_changed_group_candidate_sets(operands)?;
-    let mut used = HashSet::new();
-    for set in &work {
-        if let [edge] = set.as_slice() {
-            if !used.insert(*edge) {
-                return None;
-            }
-        }
-    }
-    loop {
-        let mut changed = false;
-        for set in &mut work {
-            if set.len() <= 1 {
-                continue;
-            }
-            let before = set.len();
-            set.retain(|edge| !used.contains(edge));
-            if set.is_empty() {
-                return None;
-            }
-            if set.len() < before {
-                changed = true;
-                if let [edge] = set.as_slice() {
-                    if !used.insert(*edge) {
-                        return None;
-                    }
-                }
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    let settled = work
+    let work = primary_side_changed_group_candidate_sets(operands)?;
+    let matching = distinct_edges(&work)?;
+    let settled = matching
+        .possible(|member| work[member].iter().copied())
         .into_iter()
-        .map(|set| (set.len() == 1).then(|| set[0]))
+        .map(|edges| match edges.as_slice() {
+            [edge] => Some(*edge),
+            _ => None,
+        })
         .collect::<Vec<_>>();
     let newly_settled = operands
         .iter()
@@ -2295,7 +2227,7 @@ struct EdgeGroupMember<'a> {
 fn scope_partition_edge_group_candidates<'a>(
     target: &DesignConstructionOperandGroup,
     groups: &'a [DesignConstructionOperandGroup],
-    operands: &'a [DesignEdgeOperand],
+    operands: &'a Operands<'a, DesignEdgeOperand>,
     target_members: &[cadmpeg_f3d_native::records::identity::Located<u32>],
 ) -> Option<Vec<i64>> {
     let stream = native_stream(&target.id)?;
@@ -2304,39 +2236,26 @@ fn scope_partition_edge_group_candidates<'a>(
     for group in groups.iter().filter(|group| {
         native_stream(&group.id) == Some(stream)
             && group.scope_record_index == target.scope_record_index
-            && group.lost_edge_references.is_empty()
-            && !(if group.id == target.id {
-                target_members
-            } else {
-                group.members()
-            })
-            .is_empty()
     }) {
+        if !group.lost_edge_references.is_empty() {
+            return None;
+        }
         let group_members = if group.id == target.id {
             target_members
         } else {
             group.members()
         };
+        if group_members.is_empty() {
+            return None;
+        }
         let mut members = Vec::new();
-        let mut complete = true;
         for member in group_members.iter().map(|member| &member.value) {
-            let mut matches = operands.iter().filter(|operand| {
-                native_stream(&operand.id) == Some(stream)
-                    && operand.scope_record_index == group.scope_record_index
-                    && operand.record_index() == *member
-            });
-            let Some(operand) = matches.next().filter(|_| matches.next().is_none()) else {
-                complete = false;
-                break;
-            };
+            let operand = operands.sole(group, *member)?;
             members.push(EdgeGroupMember {
                 identity: operand.record_index(),
                 resolved_edge: resolved_edge_operand(operand),
                 deleted_boundary_edges: &operand.deleted_boundary_edge_slots,
             });
-        }
-        if !complete {
-            continue;
         }
         if group.id == target.id {
             target_ordinal = Some(scope_groups.len());
@@ -2425,7 +2344,7 @@ fn common_deleted_edge_group_candidates<'a>(
         .into_iter()
         .filter_map(|(edge_bearing, candidates)| edge_bearing.then_some(candidates));
     let first = candidate_sets.next()?;
-    let mut member_count = 1;
+    let mut member_count = 1_usize;
     let mut candidates = Vec::new();
     for candidate in first {
         candidates.push(*candidate);
@@ -2433,7 +2352,7 @@ fn common_deleted_edge_group_candidates<'a>(
     candidates.sort_unstable_by(Ord::cmp);
     candidates.dedup();
     for candidate_set in candidate_sets {
-        member_count += 1;
+        member_count = member_count.checked_add(1_usize)?;
         let mut normalized = Vec::new();
         for candidate in candidate_set {
             normalized.push(*candidate);
@@ -2657,13 +2576,13 @@ fn changed_boundary_count_edge_group_candidates<'a>(
         Item = &'a [cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
     >,
 ) -> Option<Vec<i64>> {
-    let mut member_count = 0;
+    let mut member_count = 0_usize;
     let mut candidates = Vec::new();
     for selectors in members {
         if selectors.is_empty() {
             return None;
         }
-        member_count += 1;
+        member_count = member_count.checked_add(1_usize)?;
         for edge in selectors
             .iter()
             .flat_map(|selector| selector.boundary_count_matching_edge_slots.iter().copied())
@@ -2761,14 +2680,7 @@ fn secondary_side_neighbor_edge(operand: &DesignEdgeOperand) -> Option<i64> {
     let [face] = common.preceding_faces.as_slice() else {
         return None;
     };
-    let face = face
-        .as_str()
-        .rsplit_once('#')?
-        .1
-        .split(':')
-        .next()?
-        .parse::<i64>()
-        .ok()?;
+    let face = stable_slot(face.as_str())?;
     let mut selected = candidates.into_iter().filter(|edge| {
         operand
             .changed_boundary_edge_contexts
@@ -2795,16 +2707,9 @@ fn primary_side_changed_reference_candidates(operand: &DesignEdgeOperand) -> Opt
 
 fn primary_side_changed_reference_evidence(operand: &DesignEdgeOperand) -> Option<Vec<i64>> {
     let ordinals = primary_side_reference_ordinals(operand)?;
-    let [first_ordinal, second_ordinal] = ordinals.as_slice() else {
-        return None;
-    };
-    let mut shared = common_edges(
-        [first_ordinal, second_ordinal].map(|ordinal| changed_reference_edges(operand, *ordinal)),
-    )?;
-    if !operand.transition_deleted_edge_slots.is_empty() {
-        shared.retain(|edge| operand.transition_deleted_edge_slots.contains(edge));
-    }
-    (!shared.is_empty()).then_some(shared)
+    (ordinals.len() == 2)
+        .then(|| primary_side_changed_reference_pair_evidence(operand))
+        .flatten()
 }
 
 fn changed_reference_edges(operand: &DesignEdgeOperand, ordinal: usize) -> Option<&[i64]> {
@@ -2825,7 +2730,7 @@ pub(crate) fn primary_side_changed_reference_pair_evidence(
         .collect::<Option<Vec<_>>>()?;
     let mut shared = Vec::new();
     for (index, first) in lanes.iter().enumerate() {
-        for second in &lanes[index + 1..] {
+        for second in lanes.get(index.checked_add(1_usize)?..)? {
             for &edge in *first {
                 if second.contains(&edge)
                     && (operand.transition_deleted_edge_slots.is_empty()
@@ -2921,7 +2826,7 @@ pub(super) fn edge_operand_reference_edge_sets(
         let source = match &operand.local_topology_references {
             Some(ordinals) => usize::try_from(ordinals.get(selected)?.get())
                 .ok()?
-                .checked_sub(1)?,
+                .checked_sub(1_usize)?,
             None => selected,
         };
         if terminal {
@@ -3011,7 +2916,7 @@ where
         if candidate == Some(edge) {
             continue;
         }
-        let mut distinct_matches = 0;
+        let mut distinct_matches = 0_usize;
         for (index, edges) in reference_edge_sets.clone().enumerate() {
             if !edges.contains(&edge)
                 || reference_edge_sets.clone().take(index).any(|prior| {
@@ -3021,7 +2926,7 @@ where
             {
                 continue;
             }
-            distinct_matches += 1;
+            distinct_matches = distinct_matches.checked_add(1_usize)?;
             if distinct_matches == 2 {
                 break;
             }
@@ -3211,9 +3116,9 @@ pub(in crate::design) fn treatment_edges(
         group,
         EdgeTreatmentInputs {
             groups,
-            operands,
-            identity_operands,
-            vertex_operands: &[],
+            operands: &Operands::of(operands),
+            identity_operands: &Operands::of(identity_operands),
+            vertex_operands: &Operands::of(&[]),
             histories: &[],
             previous_state_id,
             treatment_radius,

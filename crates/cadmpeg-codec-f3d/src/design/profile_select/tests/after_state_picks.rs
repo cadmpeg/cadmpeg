@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_histories::ScopeHistories;
+use crate::design::scope_members::Operands;
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis, AsmHistoricalEdge,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
@@ -10,7 +12,6 @@ use cadmpeg_f3d_native::history_records::{
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
 };
-use std::collections::HashMap;
 
 pub(super) fn rectangle_cap(
     topology: &mut AsmHistoricalTopology,
@@ -182,7 +183,7 @@ fn bind_cap_pick(
                 curve_resolution: &super::super::SketchCurveSelectionResolution {
                     groups: &[],
                     paths: super::super::EntitySelectionPathResolution {
-                        operands: &[],
+                        operands: Operands::held(&[]),
                         profile_curves: &[],
                         placements: &[],
                         curve_identities: &[],
@@ -197,7 +198,7 @@ fn bind_cap_pick(
                     spatial_sketches: &[],
                     spatial_entities: &[],
                     histories: &histories,
-                    scope_histories: &HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance: 1e-6,
                     angular_tolerance: 1e-9,
                     profile_work: &work,

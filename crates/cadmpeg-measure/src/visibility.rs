@@ -10,6 +10,7 @@ use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::products::{owner, Occurrence, ProductDefinition};
+use cadmpeg_ir::queries::DisplayQueries;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::CadIr;
 
@@ -17,7 +18,7 @@ use crate::instances::{owned_occurrences, path_cycles, resolve_shown_bodies};
 use crate::{fast_map_with_capacity, FastMap, Selection};
 
 pub(crate) fn body_instance(
-    ir: &CadIr,
+    display: &DisplayQueries<'_>,
     body: &BodyId,
     chain: &[&OccurrenceId],
     ctx: &DecodeContext<'_>,
@@ -29,7 +30,7 @@ pub(crate) fn body_instance(
         path: (!path.0.is_empty()).then_some(path),
         state: None,
     };
-    Ok(ir.effective_visibility(&target).ok())
+    Ok(display.visibility(&target).ok())
 }
 
 pub(crate) fn bodies<'ir>(
@@ -79,6 +80,7 @@ pub(crate) fn bodies<'ir>(
         );
     }
     let display = DisplayIndex::of(ir);
+    let placed = DisplayQueries::of(ir);
     let mut out = HashMap::new();
     while let Some((from, definition, path)) = pending.pop() {
         ctx.charge_entities(1, "measure visibility instance")?;
@@ -100,7 +102,7 @@ pub(crate) fn bodies<'ir>(
                     path: Some(steps.clone()),
                     state: None,
                 };
-                ir.effective_visibility(&target).ok()
+                placed.visibility(&target).ok()
             };
             out.entry(body.as_str())
                 .and_modify(|held| *held = either(*held, visible))

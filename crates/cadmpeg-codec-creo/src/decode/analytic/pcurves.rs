@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Analytic pcurve carrier transfer and native pcurve helpers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::decode::source_carriers::CarrierRecord;
 use crate::vecmath::normalize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -14,17 +16,14 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 
 use crate::container::ContainerScan;
 
-use super::super::surfaces::intersection_resolve::{
-    curve_contains_points, curve_contains_stored_sample,
-};
+use super::super::surfaces::intersection_resolve::curve_contains_stored_sample;
 use super::super::surfaces::intersections::carrier_intersection_curve;
 use super::carriers::{placed_carriers, surface_carrier};
 use super::edges::{
@@ -49,7 +48,6 @@ macro_rules! require_some {
 }
 
 const EPS_AGREE: f64 = 1.0e-9;
-const EPS_ORTHO: f64 = 1.0e-10;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 const EPS_SAMPLED_PLANAR_CIRCLE: f64 = EPS_STORED_SAMPLE;
 const SAMPLED_PLANAR_CIRCLE_SAGITTA_RATIO: f64 = 10.0;
@@ -64,14 +62,6 @@ const MODEL_SURFACE_PREFIXES: [&str; 3] = [
     "creo:novisgeom:surface#",
     "creo:actdatums:surface#",
 ];
-
-fn unique_model_surface(surfaces: &[Surface], face_id: u32) -> Option<&Surface> {
-    let position = MODEL_SURFACE_PREFIXES
-        .into_iter()
-        .find_map(|prefix| NamedSurfaces::find(surfaces, prefix, face_id))?
-        .unique()?;
-    surfaces.get(position)
-}
 
 pub(in crate::decode) struct ModelSurfaceIndex<'a> {
     surfaces: &'a [Surface],
@@ -262,11 +252,11 @@ pub(in crate::decode) fn unresolved_pcurve_chart_losses(
         .collect()
 }
 
-fn topology_ignored_surface_ids(
+fn topology_ignored_surface_ids_from(
+    unresolved_plane_charts: &BTreeSet<u32>,
     scan: &ContainerScan,
-    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
 ) -> BTreeSet<u32> {
-    let mut ignored = unresolved_plane_chart_ids(scan, source_carriers);
+    let mut ignored = unresolved_plane_charts.clone();
     if matches!(
         scan.framing.layout,
         crate::container::Layout::LegacyAscii(_)
@@ -280,6 +270,13 @@ fn topology_ignored_surface_ids(
         );
     }
     ignored
+}
+
+fn topology_ignored_surface_ids(
+    scan: &ContainerScan,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+) -> BTreeSet<u32> {
+    topology_ignored_surface_ids_from(&unresolved_plane_chart_ids(scan, source_carriers), scan)
 }
 
 pub(in crate::decode) fn canonicalized_pcurve_endpoints(
@@ -331,10 +328,18 @@ enum TwoChartMapping {
     },
 }
 
+fn add_pcurve_count(counter: &mut usize, delta: usize) -> Result<(), cadmpeg_core::CodecError> {
+    *counter = counter.checked_add(delta).ok_or_else(|| {
+        cadmpeg_core::CodecError::malformed("Creo pcurve diagnostic counter overflow")
+    })?;
+    Ok(())
+}
+
 fn map_two_chart_endpoint_sets(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     model_surfaces: &ModelSurfaceIndex<'_>,
+    unresolved: &BTreeSet<u32>,
     pcurve: &crate::curve::TwoChartPcurveSamples,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<TwoChartMapping, cadmpeg_core::CodecError> {
@@ -344,14 +349,17 @@ fn map_two_chart_endpoint_sets(
     let (Some(first), Some(last)) = (pcurve.samples.first(), pcurve.samples.last()) else {
         return Ok(TwoChartMapping::NoSamples);
     };
-    let unresolved = unresolved_plane_chart_ids(scan, source_carriers);
     let surfaces = pcurve.faces.map(|face_id| {
         (!unresolved.contains(&face_id))
             .then(|| model_surfaces.unique(face_id))
             .flatten()
     });
     let mut mapped = surfaces.map(|surface| surface.is_some());
-    let missing_surface_paths = usize::from(!mapped[0]) + usize::from(!mapped[1]);
+    let missing_surface_paths = usize::from(!mapped[0])
+        .checked_add(usize::from(!mapped[1]))
+        .ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("Creo two-chart missing surface count overflow")
+        })?;
     let mut unevaluable_paths = 0;
     let mut mismatch = false;
     for sample in &pcurve.samples {
@@ -376,7 +384,7 @@ fn map_two_chart_endpoint_sets(
             };
             if points[face_index].is_none() {
                 mapped[face_index] = false;
-                unevaluable_paths += 1;
+                add_pcurve_count(&mut unevaluable_paths, 1_usize)?;
             }
         }
         if let [Some(first), Some(second)] = &points {
@@ -414,7 +422,8 @@ fn map_two_chart_endpoint_sets(
             ctx,
             scan,
             pcurve,
-            model_surfaces.surfaces,
+            model_surfaces,
+            unresolved,
             source_carriers,
             None,
         )?
@@ -434,11 +443,19 @@ pub(in crate::decode) fn mapped_two_chart_endpoint_sets(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     model_surfaces: &ModelSurfaceIndex<'_>,
+    unresolved: &BTreeSet<u32>,
     pcurve: &crate::curve::TwoChartPcurveSamples,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<Option<TwoChartEndpointSets>, cadmpeg_core::CodecError> {
     Ok(
-        match map_two_chart_endpoint_sets(ctx, scan, model_surfaces, pcurve, source_carriers)? {
+        match map_two_chart_endpoint_sets(
+            ctx,
+            scan,
+            model_surfaces,
+            unresolved,
+            pcurve,
+            source_carriers,
+        )? {
             TwoChartMapping::Mapped {
                 endpoint_sets,
                 surface_mismatch: false,
@@ -531,19 +548,34 @@ pub(in crate::decode) struct PcurveEndpointDiagnostics {
 
 impl PcurveEndpointDiagnostics {
     pub(in crate::decode) fn paths(&self) -> usize {
-        self.mapped_paths + self.missing_surfaces + self.unevaluable_paths
+        [
+            self.mapped_paths,
+            self.missing_surfaces,
+            self.unevaluable_paths,
+        ]
+        .into_iter()
+        .sum()
     }
 
     pub(in crate::decode) fn two_chart_mapped_records(&self) -> usize {
-        self.two_chart_complete_records + self.two_chart_partial_records
+        [
+            self.two_chart_complete_records,
+            self.two_chart_partial_records,
+        ]
+        .into_iter()
+        .sum()
     }
 
     pub(in crate::decode) fn carrier_unknown_paths(&self) -> usize {
-        self.carrier_unknown_missing_surface_paths
-            + self.carrier_unknown_missing_carrier_paths
-            + self.carrier_unknown_unsupported_pair_paths
-            + self.carrier_unknown_parallel_plane_paths
-            + self.carrier_unknown_unsupported_path_paths
+        [
+            self.carrier_unknown_missing_surface_paths,
+            self.carrier_unknown_missing_carrier_paths,
+            self.carrier_unknown_unsupported_pair_paths,
+            self.carrier_unknown_parallel_plane_paths,
+            self.carrier_unknown_unsupported_path_paths,
+        ]
+        .into_iter()
+        .sum()
     }
 }
 
@@ -569,18 +601,13 @@ impl PcurvePathActivity {
         {
             topology_faces.insert(row.id, row.faces);
         }
-        let unique_prototypes = cadmpeg_core::decode::unique_keys(
-            scan.curves
-                .prototype_topology
-                .iter()
-                .map(|row| row.curve_id),
-        );
-        let mut prototype_faces = BTreeMap::new();
-        for row in &scan.curves.prototype_topology {
-            if unique_prototypes.contains(&row.curve_id) {
-                prototype_faces.insert(row.curve_id, row.faces);
-            }
-        }
+        let prototype_faces =
+            crate::identity::uniquely_identified_rows(&scan.curves.prototype_topology, |row| {
+                row.curve_id
+            })
+            .into_iter()
+            .map(|row| (row.curve_id, row.faces))
+            .collect();
         Self {
             active_paths,
             topology_faces,
@@ -650,14 +677,8 @@ fn pcurve_plane_carrier_status(
         ));
     };
     if dot(
-        <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(face_plane.normal)
-                .cross(cadmpeg_ir::math::Vector3::from(other_plane.normal)),
-        ),
-        <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(face_plane.normal)
-                .cross(cadmpeg_ir::math::Vector3::from(other_plane.normal)),
-        ),
+        crate::vecmath::cross(face_plane.normal, other_plane.normal),
+        crate::vecmath::cross(face_plane.normal, other_plane.normal),
     ) <= PCURVE_CARRIER_PARALLEL_EPS_SQUARED
     {
         return Ok(PcurveCarrierStatus::Unknown(
@@ -699,8 +720,15 @@ fn pcurve_face_carriers<'a>(
     faces: [Option<NonZeroU32>; 2],
     face_index: usize,
 ) -> Result<(&'a Surface, CarrierEquation, CarrierEquation), PcurveCarrierUnknownReason> {
-    let face_id = faces[face_index];
-    let other_id = faces[1 - face_index];
+    let face_id = *faces
+        .get(face_index)
+        .ok_or(PcurveCarrierUnknownReason::UnsupportedPath)?;
+    let other_index = 1_usize
+        .checked_sub(face_index)
+        .ok_or(PcurveCarrierUnknownReason::UnsupportedPath)?;
+    let other_id = *faces
+        .get(other_index)
+        .ok_or(PcurveCarrierUnknownReason::UnsupportedPath)?;
     let surface = face_id
         .and_then(|id| model_surfaces.unique(id.get()))
         .ok_or(PcurveCarrierUnknownReason::MissingSurface)?;
@@ -712,56 +740,33 @@ fn pcurve_face_carriers<'a>(
     Ok((surface, carrier(face_id)?, carrier(other_id)?))
 }
 
-fn pcurve_path_carrier_status(
+fn pcurve_carrier_status(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     model_surfaces: &ModelSurfaceIndex<'_>,
     carriers: &BTreeMap<u32, CarrierEquation>,
-    faces: [Option<NonZeroU32>; 2],
-    face_index: usize,
+    (faces, face_index): ([Option<NonZeroU32>; 2], usize),
     endpoints: [[f64; 2]; 2],
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    endpoint_proof: bool,
 ) -> Result<PcurveCarrierStatus, cadmpeg_core::CodecError> {
     let (surface, face_carrier, other_carrier) =
         match pcurve_face_carriers(model_surfaces, carriers, faces, face_index) {
             Ok(resolved) => resolved,
             Err(reason) => return Ok(PcurveCarrierStatus::Unknown(reason)),
         };
-    pcurve_plane_carrier_status(
-        ctx,
-        source_carriers.surface_geometry(surface),
-        face_carrier,
-        other_carrier,
-        endpoints,
-    )
-}
-
-fn pcurve_endpoint_carrier_status(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    model_surfaces: &ModelSurfaceIndex<'_>,
-    carriers: &BTreeMap<u32, CarrierEquation>,
-    faces: [Option<NonZeroU32>; 2],
-    face_index: usize,
-    endpoints: [[f64; 2]; 2],
-    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
-) -> Result<PcurveCarrierStatus, cadmpeg_core::CodecError> {
-    let (surface, face_carrier, other_carrier) =
-        match pcurve_face_carriers(model_surfaces, carriers, faces, face_index) {
-            Ok(resolved) => resolved,
-            Err(reason) => return Ok(PcurveCarrierStatus::Unknown(reason)),
-        };
+    let geometry = source_carriers.surface_geometry(surface);
+    if !endpoint_proof {
+        return pcurve_plane_carrier_status(ctx, geometry, face_carrier, other_carrier, endpoints);
+    }
     let mut valid = true;
     for uv in endpoints {
         if !valid {
             break;
         }
-        let Some(point) = cadmpeg_ir::eval::finite_or_refusal(
-            cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
-                ctx,
-                source_carriers.surface_geometry(surface),
-                uv[0],
-                uv[1],
-            ))?,
-        )?
+        let Some(point) =
+            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                cadmpeg_ir::eval::decode::surface_point(ctx, geometry, uv[0], uv[1]),
+            )?)?
         else {
             valid = false;
             break;
@@ -789,12 +794,12 @@ fn map_pcurve_paths(
     };
     for (face_id, endpoints) in paths {
         let Some(face_id) = face_id else {
-            result.missing_surfaces += 1;
+            add_pcurve_count(&mut result.missing_surfaces, 1_usize)?;
             continue;
         };
         let face_id = face_id.get();
         let Some(surface) = model_surfaces.unique(face_id) else {
-            result.missing_surfaces += 1;
+            add_pcurve_count(&mut result.missing_surfaces, 1_usize)?;
             continue;
         };
         let [first, second] = endpoints.map(|uv| -> Result<_, cadmpeg_core::CodecError> {
@@ -815,7 +820,7 @@ fn map_pcurve_paths(
             Ok(Some([point.x, point.y, point.z]))
         });
         let [Some(first), Some(second)] = [first?, second?] else {
-            result.unevaluable_paths += 1;
+            add_pcurve_count(&mut result.unevaluable_paths, 1_usize)?;
             continue;
         };
         result.mapped.push(MappedPcurvePath {
@@ -899,15 +904,6 @@ fn pcurve_mismatch_detail(
     })
 }
 
-pub(in crate::decode) fn pcurve_edge_endpoint_evidence(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &ContainerScan,
-    ir: &CadIr,
-    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
-) -> Result<BTreeMap<u32, PcurveEndpointEvidence>, cadmpeg_core::CodecError> {
-    Ok(pcurve_edge_endpoint_evidence_with_diagnostics(ctx, scan, ir, source_carriers)?.0)
-}
-
 fn pcurve_edge_endpoint_evidence_with_diagnostics(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -937,7 +933,8 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
     ),
     cadmpeg_core::CodecError,
 > {
-    let ignored_surface_ids = topology_ignored_surface_ids(scan, source_carriers);
+    let unresolved_plane_charts = unresolved_plane_chart_ids(scan, source_carriers);
+    let ignored_surface_ids = topology_ignored_surface_ids_from(&unresolved_plane_charts, scan);
     let path_activity = PcurvePathActivity::from_scan(scan);
     let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
     let mut candidates = BTreeMap::<u32, Vec<PcurveEndpointEvidence>>::new();
@@ -950,7 +947,7 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
                              endpoint_tolerance: f64|
      -> Result<(), cadmpeg_core::CodecError> {
         if scan.surfaces.withholds_curve_charts(curve_id) {
-            diagnostics.unmapped_records += 1;
+            add_pcurve_count(&mut diagnostics.unmapped_records, 1_usize)?;
             return Ok(());
         }
         let mut mapped_paths = Vec::new();
@@ -963,56 +960,59 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
                 [(face_id, endpoints)],
                 source_carriers,
             )?;
-            diagnostics.missing_surfaces += mapped.missing_surfaces;
-            diagnostics.unevaluable_paths += mapped.unevaluable_paths;
-            diagnostics.mapped_paths += mapped.mapped.len();
+            add_pcurve_count(&mut diagnostics.missing_surfaces, mapped.missing_surfaces)?;
+            add_pcurve_count(&mut diagnostics.unevaluable_paths, mapped.unevaluable_paths)?;
+            add_pcurve_count(&mut diagnostics.mapped_paths, mapped.mapped.len())?;
             mapped_paths.extend(mapped.mapped.iter().copied());
-            let carrier_status = if endpoint_carrier_proof {
-                pcurve_endpoint_carrier_status(
-                    ctx,
-                    &model_surfaces,
-                    carriers,
-                    faces,
-                    face_index,
-                    endpoints,
-                    source_carriers,
-                )?
-            } else {
-                pcurve_path_carrier_status(
-                    ctx,
-                    &model_surfaces,
-                    carriers,
-                    faces,
-                    face_index,
-                    endpoints,
-                    source_carriers,
-                )?
-            };
+            let carrier_status = pcurve_carrier_status(
+                ctx,
+                &model_surfaces,
+                carriers,
+                (faces, face_index),
+                endpoints,
+                source_carriers,
+                endpoint_carrier_proof,
+            )?;
             match carrier_status {
                 PcurveCarrierStatus::Validated => {
                     carrier_proof_available = true;
-                    diagnostics.carrier_validated_paths += 1;
+                    add_pcurve_count(&mut diagnostics.carrier_validated_paths, 1_usize)?;
                     carrier_mapped_paths.extend(mapped.mapped);
                 }
                 PcurveCarrierStatus::Rejected => {
                     carrier_proof_available = true;
-                    diagnostics.carrier_rejected_paths += 1;
+                    add_pcurve_count(&mut diagnostics.carrier_rejected_paths, 1_usize)?;
                 }
                 PcurveCarrierStatus::Unknown(reason) => match reason {
                     PcurveCarrierUnknownReason::MissingSurface => {
-                        diagnostics.carrier_unknown_missing_surface_paths += 1;
+                        add_pcurve_count(
+                            &mut diagnostics.carrier_unknown_missing_surface_paths,
+                            1_usize,
+                        )?;
                     }
                     PcurveCarrierUnknownReason::MissingCarrier => {
-                        diagnostics.carrier_unknown_missing_carrier_paths += 1;
+                        add_pcurve_count(
+                            &mut diagnostics.carrier_unknown_missing_carrier_paths,
+                            1_usize,
+                        )?;
                     }
                     PcurveCarrierUnknownReason::UnsupportedPair => {
-                        diagnostics.carrier_unknown_unsupported_pair_paths += 1;
+                        add_pcurve_count(
+                            &mut diagnostics.carrier_unknown_unsupported_pair_paths,
+                            1_usize,
+                        )?;
                     }
                     PcurveCarrierUnknownReason::ParallelPlanePair => {
-                        diagnostics.carrier_unknown_parallel_plane_paths += 1;
+                        add_pcurve_count(
+                            &mut diagnostics.carrier_unknown_parallel_plane_paths,
+                            1_usize,
+                        )?;
                     }
                     PcurveCarrierUnknownReason::UnsupportedPath => {
-                        diagnostics.carrier_unknown_unsupported_path_paths += 1;
+                        add_pcurve_count(
+                            &mut diagnostics.carrier_unknown_unsupported_path_paths,
+                            1_usize,
+                        )?;
                     }
                 },
             }
@@ -1023,7 +1023,7 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
             mapped_paths
         };
         if carrier_proof_available && selected_paths.is_empty() {
-            diagnostics.carrier_rejected_records += 1;
+            add_pcurve_count(&mut diagnostics.carrier_rejected_records, 1_usize)?;
         }
         match pcurve_endpoint_evidence_from_mapped_with_tolerance(
             &selected_paths,
@@ -1031,8 +1031,11 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
             endpoint_tolerance,
         ) {
             Some(evidence) => {
-                diagnostics.accepted_records += 1;
-                diagnostics.complete_records += usize::from(evidence.complete);
+                add_pcurve_count(&mut diagnostics.accepted_records, 1_usize)?;
+                add_pcurve_count(
+                    &mut diagnostics.complete_records,
+                    usize::from(evidence.complete),
+                )?;
                 match candidates.entry(curve_id) {
                     std::collections::btree_map::Entry::Occupied(mut entry) => {
                         entry.get_mut().push(evidence);
@@ -1044,10 +1047,10 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
                 }
             }
             None if selected_paths.is_empty() && !carrier_proof_available => {
-                diagnostics.unmapped_records += 1;
+                add_pcurve_count(&mut diagnostics.unmapped_records, 1_usize)?;
             }
             None => {
-                diagnostics.inconsistent_records += 1;
+                add_pcurve_count(&mut diagnostics.inconsistent_records, 1_usize)?;
                 if diagnostics.mismatch_samples.len() < PCURVE_MISMATCH_SAMPLE_LIMIT {
                     if let Some(detail) = pcurve_mismatch_detail(curve_id, &selected_paths) {
                         diagnostics.mismatch_samples.push(detail);
@@ -1080,17 +1083,20 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
             (pcurve.curve_id, pcurve.faces, first, second, true)
         }))
     {
-        diagnostics.records += 1;
+        add_pcurve_count(&mut diagnostics.records, 1_usize)?;
         if let Some(active) = path_activity.selected_paths(curve_id, faces, prototype) {
             let active_count = active.into_iter().filter(|is_active| *is_active).count();
-            diagnostics.inactive_paths += 2 - active_count;
+            let inactive = 2_usize.checked_sub(active_count).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("Creo pcurve active path count exceeds 2")
+            })?;
+            add_pcurve_count(&mut diagnostics.inactive_paths, inactive)?;
             match active_count {
-                0 => diagnostics.inactive_records += 1,
-                1 => diagnostics.partial_records += 1,
+                0 => add_pcurve_count(&mut diagnostics.inactive_records, 1_usize)?,
+                1 => add_pcurve_count(&mut diagnostics.partial_records, 1_usize)?,
                 _ => {}
             }
         } else {
-            diagnostics.topology_mismatch_records += 1;
+            add_pcurve_count(&mut diagnostics.topology_mismatch_records, 1_usize)?;
         }
         let mut paths = Vec::new();
         for path in
@@ -1108,14 +1114,20 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
     }
     for pcurve in &scan.curves.two_chart_pcurves {
         let faces = pcurve.faces.map(NonZeroU32::new);
-        diagnostics.records += 1;
-        diagnostics.two_chart_records += 1;
-        let mapping =
-            map_two_chart_endpoint_sets(ctx, scan, &model_surfaces, pcurve, source_carriers)?;
+        add_pcurve_count(&mut diagnostics.records, 1_usize)?;
+        add_pcurve_count(&mut diagnostics.two_chart_records, 1_usize)?;
+        let mapping = map_two_chart_endpoint_sets(
+            ctx,
+            scan,
+            &model_surfaces,
+            &unresolved_plane_charts,
+            pcurve,
+            source_carriers,
+        )?;
         let (endpoint_sets, surface_mismatch) = match mapping {
             TwoChartMapping::Withheld => (None, false),
             TwoChartMapping::NoSamples => {
-                diagnostics.two_chart_no_sample_records += 1;
+                add_pcurve_count(&mut diagnostics.two_chart_no_sample_records, 1_usize)?;
                 (None, false)
             }
             TwoChartMapping::Mapped {
@@ -1124,32 +1136,44 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
                 unevaluable_paths,
                 surface_mismatch,
             } => {
-                diagnostics.two_chart_missing_surface_paths += missing_surface_paths;
-                diagnostics.two_chart_unevaluable_paths += unevaluable_paths;
-                diagnostics.two_chart_surface_mismatch_records += usize::from(surface_mismatch);
+                add_pcurve_count(
+                    &mut diagnostics.two_chart_missing_surface_paths,
+                    missing_surface_paths,
+                )?;
+                add_pcurve_count(
+                    &mut diagnostics.two_chart_unevaluable_paths,
+                    unevaluable_paths,
+                )?;
+                add_pcurve_count(
+                    &mut diagnostics.two_chart_surface_mismatch_records,
+                    usize::from(surface_mismatch),
+                )?;
                 (endpoint_sets, surface_mismatch)
             }
         };
         let Some(endpoint_sets) = endpoint_sets else {
-            diagnostics.two_chart_unmapped_records += 1;
+            add_pcurve_count(&mut diagnostics.two_chart_unmapped_records, 1_usize)?;
             process_paths(pcurve.curve_id, faces, Vec::new(), true, false, EPS_AGREE)?;
             continue;
         };
         if endpoint_sets.complete() {
-            diagnostics.two_chart_complete_records += 1;
+            add_pcurve_count(&mut diagnostics.two_chart_complete_records, 1_usize)?;
         } else {
-            diagnostics.two_chart_partial_records += 1;
+            add_pcurve_count(&mut diagnostics.two_chart_partial_records, 1_usize)?;
         }
         if let Some(active) = path_activity.selected_paths(pcurve.curve_id, faces, false) {
             let active_count = active.into_iter().filter(|is_active| *is_active).count();
-            diagnostics.inactive_paths += 2 - active_count;
+            let inactive = 2_usize.checked_sub(active_count).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("Creo pcurve active path count exceeds 2")
+            })?;
+            add_pcurve_count(&mut diagnostics.inactive_paths, inactive)?;
             match active_count {
-                0 => diagnostics.inactive_records += 1,
-                1 => diagnostics.partial_records += 1,
+                0 => add_pcurve_count(&mut diagnostics.inactive_records, 1_usize)?,
+                1 => add_pcurve_count(&mut diagnostics.partial_records, 1_usize)?,
                 _ => {}
             }
         } else {
-            diagnostics.topology_mismatch_records += 1;
+            add_pcurve_count(&mut diagnostics.topology_mismatch_records, 1_usize)?;
         }
         let mut paths = Vec::new();
         for path in faces
@@ -1187,12 +1211,12 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
     );
     for pcurve in short_pcurves {
         let faces = pcurve.faces.map(NonZeroU32::new);
-        diagnostics.records += 1;
+        add_pcurve_count(&mut diagnostics.records, 1_usize)?;
         if let Some(active) = path_activity.selected_paths(pcurve.curve_id, faces, false) {
-            diagnostics.inactive_paths += usize::from(!active[0]);
-            diagnostics.inactive_records += usize::from(!active[0]);
+            add_pcurve_count(&mut diagnostics.inactive_paths, usize::from(!active[0]))?;
+            add_pcurve_count(&mut diagnostics.inactive_records, usize::from(!active[0]))?;
         } else {
-            diagnostics.topology_mismatch_records += 1;
+            add_pcurve_count(&mut diagnostics.topology_mismatch_records, 1_usize)?;
         }
         let [face_0_endpoints, _] = canonicalized_pcurve_endpoints(
             scan,
@@ -1231,7 +1255,7 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
                 },
             );
         } else {
-            diagnostics.conflicting_curves += 1;
+            add_pcurve_count(&mut diagnostics.conflicting_curves, 1_usize)?;
         }
     }
     diagnostics.evidence = evidence.len();
@@ -1246,7 +1270,9 @@ fn pcurve_edge_endpoints(
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<BTreeMap<u32, [[f64; 3]; 2]>, cadmpeg_core::CodecError> {
     let mut endpoints = BTreeMap::new();
-    for (curve_id, evidence) in pcurve_edge_endpoint_evidence(ctx, scan, ir, source_carriers)? {
+    for (curve_id, evidence) in
+        pcurve_edge_endpoint_evidence_with_diagnostics(ctx, scan, ir, source_carriers)?.0
+    {
         endpoints.insert(curve_id, evidence.points);
     }
     Ok(endpoints)
@@ -1260,106 +1286,38 @@ fn sampled_planar_circle_carrier(
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = geometry else {
         return None;
     };
-    let points: Vec<[f64; 2]> = samples
+    let point2s: Vec<Point2> = samples
         .samples
         .iter()
-        .map(|sample| sample[face_index])
+        .map(|sample| Point2::new(sample[face_index][0], sample[face_index][1]))
         .collect();
-    if points.len() < 4 || points.iter().flatten().any(|value| !value.is_finite()) {
+    if point2s.len() < 4
+        || point2s
+            .iter()
+            .any(|point| !point.u.is_finite() || !point.v.is_finite())
+    {
         return None;
     }
-    let first = points[0];
-    let second = *points.iter().max_by(|left, right| {
-        let distance = |point: &[f64; 2]| {
-            let dx = point[0] - first[0];
-            let dy = point[1] - first[1];
-            dx * dx + dy * dy
-        };
-        distance(left).total_cmp(&distance(right))
-    })?;
-    let span = (second[0] - first[0]).hypot(second[1] - first[1]);
-    if span <= EPS_NEAR_ZERO {
-        return None;
-    }
-    let max_area_point = points.iter().copied().max_by(|left, right| {
-        let area = |point: &[f64; 2]| {
-            ((second[0] - first[0]) * (point[1] - first[1])
-                - (second[1] - first[1]) * (point[0] - first[0]))
-                .abs()
-        };
-        area(left).total_cmp(&area(right))
-    })?;
-    let max_area = ((second[0] - first[0]) * (max_area_point[1] - first[1])
-        - (second[1] - first[1]) * (max_area_point[0] - first[0]))
-        .abs();
-    let sagitta = max_area / span;
-    if !sagitta.is_finite()
+    let (triangle, span, sagitta) = crate::curve::widest_circle_triangle(&point2s)?;
+    let max_area = sagitta * span;
+    if span <= EPS_NEAR_ZERO
+        || !sagitta.is_finite()
         || max_area <= EPS_NEAR_ZERO * span * span
         || sagitta <= SAMPLED_PLANAR_CIRCLE_SAGITTA_RATIO * EPS_SAMPLED_PLANAR_CIRCLE
     {
         return None;
     }
-    let third = max_area_point;
-    let [first_pt, second_pt, third_pt] = [first, second, third].map(|[u, v]| Point2::new(u, v));
-    let (three_pt_center, three_pt_radius) = circle::through(first_pt, second_pt, third_pt)?;
+    let (center, radius, best_error) = crate::curve::fit_planar_circle(&point2s, triangle)?;
+    if radius <= EPS_NEAR_ZERO
+        || radius > span * SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT
+        || best_error > EPS_SAMPLED_PLANAR_CIRCLE
+    {
+        return None;
+    }
     let Point2 {
-        u: mut center_u,
-        v: mut center_v,
-    } = three_pt_center.get();
-    let mut radius = three_pt_radius;
-    let max_radial_error = |cu: f64, cv: f64, r: f64| -> f64 {
-        points
-            .iter()
-            .map(|point| ((point[0] - cu).hypot(point[1] - cv) - r).abs())
-            .fold(0.0_f64, f64::max)
-    };
-    let mut best_error = max_radial_error(center_u, center_v, radius);
-    if let Ok(count_u32) = u32::try_from(points.len()) {
-        let count_f64 = f64::from(count_u32);
-        let mean_u = points.iter().map(|point| point[0]).sum::<f64>() / count_f64;
-        let mean_v = points.iter().map(|point| point[1]).sum::<f64>() / count_f64;
-        let (mut suu, mut suv, mut svv) = (0.0, 0.0, 0.0);
-        let (mut suuu, mut svvv, mut suvv, mut svuu) = (0.0, 0.0, 0.0, 0.0);
-        for point in &points {
-            let du = point[0] - mean_u;
-            let dv = point[1] - mean_v;
-            let uu = du * du;
-            let vv = dv * dv;
-            suu += uu;
-            suv += du * dv;
-            svv += vv;
-            suuu += uu * du;
-            svvv += vv * dv;
-            suvv += du * vv;
-            svuu += dv * uu;
-        }
-        let det = suu * svv - suv * suv;
-        if det.is_finite() && det.abs() > EPS_NEAR_ZERO * (suu * svv).max(1.0e-18) {
-            let rhs_u = 0.5 * (suuu + suvv);
-            let rhs_v = 0.5 * (svvv + svuu);
-            let uc = (rhs_u * svv - rhs_v * suv) / det;
-            let vc = (suu * rhs_v - suv * rhs_u) / det;
-            let rad_sq = uc * uc + vc * vc + (suu + svv) / count_f64;
-            if uc.is_finite() && vc.is_finite() && rad_sq.is_finite() && rad_sq > 0.0 {
-                let kasa_u = mean_u + uc;
-                let kasa_v = mean_v + vc;
-                let kasa_r = rad_sq.sqrt();
-                let kasa_error = max_radial_error(kasa_u, kasa_v, kasa_r);
-                if kasa_error.is_finite() && kasa_error < best_error {
-                    center_u = kasa_u;
-                    center_v = kasa_v;
-                    radius = kasa_r;
-                    best_error = kasa_error;
-                }
-            }
-        }
-    }
-    if radius <= EPS_NEAR_ZERO || radius > span * SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT {
-        return None;
-    }
-    if !best_error.is_finite() || best_error > EPS_SAMPLED_PLANAR_CIRCLE {
-        return None;
-    }
+        u: center_u,
+        v: center_v,
+    } = center.get();
     let origin = plane.origin().get();
     let axis = *plane.frame().axis().as_raw();
     let reference = *plane.frame().reference().as_raw();
@@ -1382,7 +1340,8 @@ fn sampled_surface_intersection_carrier(
     samples: &crate::curve::TwoChartPcurveSamples,
     face_index: usize,
 ) -> Option<CurveGeometry> {
-    let other_surface = model_surfaces.unique(samples.faces[1 - face_index])?;
+    let other_surface =
+        model_surfaces.unique(*samples.faces.get(1_usize.checked_sub(face_index)?)?)?;
     let other_geometry = source_carriers.surface_geometry(other_surface);
     let face_carrier = surface_carrier(geometry)?;
     let other_carrier = surface_carrier(other_geometry)?;
@@ -1418,7 +1377,7 @@ pub(in crate::decode) fn linear_pcurve_carrier(
         return None;
     };
     let isoline = Isoline::of(surface, fixed, start[coordinate])?;
-    let curve = isoline.curve(start[1 - coordinate])?;
+    let curve = isoline.curve(*start.get(1_usize.checked_sub(coordinate)?)?)?;
     Some(CurveGeometry::Solved(curve.geometry))
 }
 
@@ -1552,7 +1511,13 @@ pub(in crate::decode) fn settle_admitted_sampled_pcurve_losses(
         &["creo:visibgeom:curve#", "creo:novisgeom:curve#"],
     );
     let chart_paths = crate::curve::ChartPaths::new(&scan.curves.two_chart_pcurves);
+    let unresolved = crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind();
+    let open = cadmpeg_ir::report::loss::subjects(losses, &unresolved);
+    let mut settled = BTreeSet::new();
     for curve_id in chart_paths.curve_ids() {
+        if !open.contains(&curve_id.to_string()) {
+            continue;
+        }
         let Some(curve_pos) = model_curves.unique(curve_id) else {
             continue;
         };
@@ -1601,14 +1566,72 @@ pub(in crate::decode) fn settle_admitted_sampled_pcurve_losses(
             }
         }
         if checked && all_agree {
-            cadmpeg_ir::report::loss::withdraw(
-                losses,
-                &crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind(),
-                curve_id,
-            );
+            settled.insert(curve_id.to_string());
         }
     }
+    cadmpeg_ir::report::loss::withdraw_all(losses, &unresolved, &settled);
     Ok(())
+}
+
+fn candidate_agrees_with_geometry(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    geometry: &CurveGeometry,
+    candidate: &CurveGeometry,
+    points: Option<[[f64; 3]; 2]>,
+    tolerance: f64,
+) -> Result<bool, cadmpeg_core::CodecError> {
+    let parameters: [f64; 5] = match (points, candidate.solved()) {
+        (Some([start, end]), Some(SolvedCurveGeometry::Line(line))) => {
+            let origin = line.origin().get();
+            let dir = *line.direction().as_raw();
+            let [t0, t1] = [start, end].map(|p| Point3::from(p).vector_from(origin).dot(dir));
+            PCURVE_CARRIER_SAMPLE_PARAMETERS.map(|f| t0.mul_add(1.0 - f, t1 * f))
+        }
+        (
+            Some([start, end]),
+            Some(conic @ (SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_))),
+        ) => match (
+            cadmpeg_ir::eval::edge_range::conic_angle(conic, Point3::from(start)),
+            cadmpeg_ir::eval::edge_range::conic_angle(conic, Point3::from(end)),
+        ) {
+            (Some(t0), Some(t1)) => {
+                let mut delta = f64::rem_euclid(t1 - t0, std::f64::consts::TAU);
+                if delta > std::f64::consts::PI {
+                    delta -= std::f64::consts::TAU;
+                }
+                if delta.abs() <= EPS_NEAR_ZERO {
+                    [0.0, 0.2, 0.4, 0.6, 0.8].map(|f| t0 + f * std::f64::consts::TAU)
+                } else {
+                    PCURVE_CARRIER_SAMPLE_PARAMETERS.map(|f| t0 + f * delta)
+                }
+            }
+            _ => PCURVE_CARRIER_SAMPLE_PARAMETERS,
+        },
+        (
+            Some([start, end]),
+            Some(SolvedCurveGeometry::Parabola(_) | SolvedCurveGeometry::Hyperbola(_)),
+        ) => match (
+            super::edges::nonperiodic_conic_parameter(candidate, start),
+            super::edges::nonperiodic_conic_parameter(candidate, end),
+        ) {
+            (Some(t0), Some(t1)) => {
+                PCURVE_CARRIER_SAMPLE_PARAMETERS.map(|f| t0.mul_add(1.0 - f, t1 * f))
+            }
+            _ => PCURVE_CARRIER_SAMPLE_PARAMETERS,
+        },
+        _ => PCURVE_CARRIER_SAMPLE_PARAMETERS,
+    };
+    for parameter in parameters {
+        let point = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+            cadmpeg_ir::eval::decode::curve_point(ctx, candidate, parameter),
+        )?)?;
+        if !point.is_some_and(|point| {
+            curve_contains_stored_sample(geometry, [[point.x, point.y, point.z]; 2], tolerance)
+        }) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The carrier that the chart of one face gives for a curve.
@@ -1626,6 +1649,8 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<BTreeSet<CurveId>, cadmpeg_core::CodecError> {
+    let unresolved_plane_charts = unresolved_plane_chart_ids(scan, source_carriers);
+    let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
     for pcurve in &scan.curves.two_chart_pcurves {
         if scan
             .curves
@@ -1636,14 +1661,15 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                 ctx,
                 scan,
                 pcurve,
-                &ir.geometry.surfaces,
+                &model_surfaces,
+                &unresolved_plane_charts,
                 source_carriers,
                 Some(losses),
             )?;
         }
     }
     let reconciled_endpoints = pcurve_edge_endpoints(ctx, scan, ir, source_carriers)?;
-    let ignored_surface_ids = topology_ignored_surface_ids(scan, source_carriers);
+    let ignored_surface_ids = topology_ignored_surface_ids_from(&unresolved_plane_charts, scan);
     let mut candidates = BTreeMap::<u32, Vec<PathCarrier>>::new();
     let mut evaluable_path_counts = BTreeMap::<u32, usize>::new();
     {
@@ -1690,7 +1716,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
             if evaluable {
                 match evaluable_path_counts.entry(curve_id) {
                     std::collections::btree_map::Entry::Occupied(mut entry) => {
-                        *entry.get_mut() += 1;
+                        add_pcurve_count(entry.get_mut(), 1_usize)?;
                     }
                     std::collections::btree_map::Entry::Vacant(entry) => {
                         entry.insert(1);
@@ -1814,6 +1840,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                 ctx,
                 scan,
                 &model_surfaces,
+                &unresolved_plane_charts,
                 pcurve,
                 source_carriers,
             )?
@@ -1957,23 +1984,12 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                 compatible = false;
                 break;
             }
-            for parameter in [0.0, 0.25, 0.5, 0.75, 1.0] {
-                let point =
-                    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::curve_point(ctx, candidate, parameter),
-                    )?)?;
-                if !point.is_some_and(|point| {
-                    curve_contains_stored_sample(
-                        geometry,
-                        [[point.x, point.y, point.z]; 2],
-                        tolerance,
-                    )
-                }) {
-                    compatible = false;
-                    break;
-                }
+            if !candidate_agrees_with_geometry(ctx, geometry, candidate, points, tolerance)? {
+                compatible = false;
+                break;
             }
-            if !compatible {
+            if !candidate_agrees_with_geometry(ctx, candidate, geometry, points, tolerance)? {
+                compatible = false;
                 break;
             }
         }
@@ -2285,20 +2301,17 @@ pub(in crate::decode) type NativePcurveCandidates =
     BTreeMap<(u32, u32), Vec<([[f64; 2]; 2], usize)>>;
 
 pub(in crate::decode) fn bounded_cylinder_circle_parameter_range(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     geometry: &mut CurveGeometry,
     faces: [u32; 2],
-    surfaces: &[Surface],
+    (surfaces, positions): (&[Surface], &ModelSurfacePositions),
     points: [[f64; 3]; 2],
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
-) -> Result<Option<[f64; 2]>, cadmpeg_core::CodecError> {
-    if !matches!(geometry.solved(), Some(SolvedCurveGeometry::Circle(_)))
-        || !curve_contains_points(geometry, points)
-    {
-        return Ok(None);
+) -> Option<[f64; 2]> {
+    if !matches!(geometry.solved(), Some(SolvedCurveGeometry::Circle(_))) {
+        return None;
     }
-    let mut selected: Option<[f64; 2]> = None;
+    let mut frames = Vec::new();
     for face in faces {
         let Some(record) =
             crate::surface::unique_surface_parameter(&scan.surfaces.parameters, face)
@@ -2308,7 +2321,8 @@ pub(in crate::decode) fn bounded_cylinder_circle_parameter_range(
         if record.kind() != crate::surface::SurfaceKind::Cylinder {
             continue;
         }
-        let Some(surface) = unique_model_surface(surfaces, face)
+        let Some(surface) = positions
+            .unique(surfaces, face)
             .map(|surface| source_carriers.surface_geometry(surface))
         else {
             continue;
@@ -2322,102 +2336,26 @@ pub(in crate::decode) fn bounded_cylinder_circle_parameter_range(
         let origin = <[f64; 3]>::from(cylinder.origin().get());
         let axis = <[f64; 3]>::from(*cylinder.frame().axis().as_raw());
         let u = <[f64; 3]>::from(*cylinder.frame().reference().as_raw());
-        let v = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(u)),
-        );
         let radius = cylinder.radius().get();
         let Some(frame) =
             crate::surface::PositionalCylinderFrame::new(origin, axis, u, radius, None)
         else {
             continue;
         };
-        let Some([angular, axial]) = crate::surface::bends::parameter_bounds(&record.body, frame)
-        else {
+        let Some(bounds) = crate::surface::bends::parameter_bounds(&record.body, frame) else {
             continue;
         };
-        let scale = points
-            .into_iter()
-            .flatten()
-            .chain(origin)
-            .map(f64::abs)
-            .fold(radius.max(1.0), f64::max);
-        let tolerance = EPS_AGREE * scale;
-        let parameter = |point: [f64; 3]| -> Option<[f64; 2]> {
-            let relative = std::array::from_fn(|i| point[i] - origin[i]);
-            let theta = dot(relative, v).atan2(dot(relative, u));
-            let height = dot(relative, axis);
-            (theta >= angular[0] - EPS_ORTHO
-                && theta <= angular[1] + EPS_ORTHO
-                && height >= axial[0].min(axial[1]) - tolerance
-                && height <= axial[0].max(axial[1]) + tolerance)
-                .then_some([theta.clamp(angular[0], angular[1]), height])
-        };
-        let [Some(first), Some(second)] = points.map(parameter) else {
-            return Ok(None);
-        };
-        if (first[1] - second[1]).abs() > tolerance {
-            return Ok(None);
-        }
-        let angle = f64::midpoint(first[0], second[0]);
-        let height = f64::midpoint(first[1], second[1]);
-        let interior = std::array::from_fn(|i| {
-            origin[i] + radius * (u[i] * angle.cos() + v[i] * angle.sin()) + axis[i] * height
-        });
-        let Some(candidate) = periodic_conic_edge_parameter_range(ctx, geometry, points, interior)?
-        else {
-            return Ok(None);
-        };
-        let first = require_some!(cadmpeg_ir::eval::finite_or_refusal(
-            cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::curve_point(
-                ctx,
-                geometry,
-                candidate[0],
-            ))?
-        )?);
-        let first = require_some!(finite_model_point([first.x, first.y, first.z]));
-        let [Some(start), Some(end)] = points.map(finite_model_point) else {
-            return Ok(None);
-        };
-        let candidate = match [
-            model_points_agree(first, start),
-            model_points_agree(first, end),
-        ] {
-            [true, false] => candidate,
-            [false, true] => [candidate[1], candidate[0]],
-            _ => return Ok(None),
-        };
-        if selected.is_some_and(|selected| {
-            selected
-                .into_iter()
-                .zip(candidate)
-                .any(|(a, b)| (a - b).abs() > EPS_AGREE)
-        }) {
-            return Ok(None);
-        }
-        selected = Some(candidate);
+        frames.push((frame, bounds));
     }
-    if let Some([first, second]) = selected {
-        let Some(SolvedCurveGeometry::Circle(circle)) = geometry.solved() else {
-            return Ok(None);
-        };
-        let center = <[f64; 3]>::from(circle.center().get());
-        let axis = <[f64; 3]>::from(*circle.frame().axis().as_raw());
-        let direction = if second > first { 1.0 } else { -1.0 };
-        let Some(reference) = normalize(std::array::from_fn(|i| points[0][i] - center[i])) else {
-            return Ok(None);
-        };
-        let Ok(oriented) = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            circle.center().get(),
-            Vector3::from(axis.map(|value| direction * value)),
-            Vector3::from(reference),
-            circle.radius().get(),
-        ) else {
-            return Ok(None);
-        };
-        *geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(oriented));
-        return Ok(Some([0.0, (second - first).abs()]));
-    }
-    Ok(selected)
+    super::edges::circle_interval_in_cylinder_frames(
+        geometry,
+        points,
+        frames,
+        super::edges::CylinderIntervalTolerances {
+            position_scale: EPS_AGREE,
+            angle_eps: EPS_AGREE,
+        },
+    )
 }
 
 pub(in crate::decode) fn pcurve_backed_periodic_conic_parameter_range(
@@ -2467,7 +2405,7 @@ pub(in crate::decode) fn sampled_pcurve_periodic_conic_parameter_range(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[&crate::curve::TwoChartPcurveSamples],
     geometry: &mut CurveGeometry,
-    surfaces: &[Surface],
+    (surfaces, positions): (&[Surface], &ModelSurfacePositions),
     points: [[f64; 3]; 2],
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<Option<[f64; 2]>, cadmpeg_core::CodecError> {
@@ -2477,20 +2415,43 @@ pub(in crate::decode) fn sampled_pcurve_periodic_conic_parameter_range(
     if record.samples.len() < 3 {
         return Ok(None);
     }
-    let sample = record.samples[record.samples.len() / 2];
-    let [Some(first), Some(second)] = record
-        .faces
-        .map(|face| unique_model_surface(surfaces, face))
+    let Some(&sample) = record
+        .samples
+        .len()
+        .checked_div(2_usize)
+        .and_then(|mid| record.samples.get(mid))
     else {
         return Ok(None);
     };
-    let charts = [first, second].map(|surface| source_carriers.surface_geometry(surface));
-    let Some([interior, twin]) = paired_points(ctx, charts, sample)? else {
-        return Ok(None);
+    let charts = record.faces.map(|face| {
+        positions
+            .unique(surfaces, face)
+            .map(|surface| source_carriers.surface_geometry(surface))
+    });
+    let interior = match charts {
+        [Some(first), Some(second)] => {
+            let Some([interior, twin]) = paired_points(ctx, [first, second], sample)? else {
+                return Ok(None);
+            };
+            if !points_agree_within(interior, twin, EPS_STORED_SAMPLE) {
+                return Ok(None);
+            }
+            interior
+        }
+        [Some(surface), None] => {
+            let Some(point) = chart_point(ctx, surface, sample[0])? else {
+                return Ok(None);
+            };
+            point
+        }
+        [None, Some(surface)] => {
+            let Some(point) = chart_point(ctx, surface, sample[1])? else {
+                return Ok(None);
+            };
+            point
+        }
+        [None, None] => return Ok(None),
     };
-    if !points_agree_within(interior, twin, EPS_STORED_SAMPLE) {
-        return Ok(None);
-    }
     let Some(candidate) = periodic_conic_edge_parameter_range_containing(
         geometry,
         points,
@@ -2562,6 +2523,7 @@ pub(in crate::decode) fn unique_oriented_native_pcurve(
     Ok(selected)
 }
 
+pub(in crate::decode) mod conic_samples;
 pub(super) mod stated_accuracy;
 
 #[cfg(test)]

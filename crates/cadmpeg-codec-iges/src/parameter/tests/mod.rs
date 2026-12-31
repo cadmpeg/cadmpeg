@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::directory::DirectoryEntry;
+use crate::directory::{DirectoryEntry, SeqIndex};
 use crate::test_support::{directory_target, iges_arena};
 use cadmpeg_core::serde_erase::json;
-use std::collections::BTreeMap;
 
 use super::analyze_trailing_pointer_groups_for_global_table;
 use super::entity_primary_end;
@@ -123,8 +122,8 @@ fn token_parameter_record(sequence: u32, values: Vec<TokenValue>) -> ParameterRe
     )
 }
 
-fn boundary_case(record: &ParameterRecord, directory: &BTreeMap<u32, &DirectoryEntry>) -> String {
-    let entry = directory.get(&record.directory_sequence);
+fn boundary_case(record: &ParameterRecord, directory: &SeqIndex<&DirectoryEntry>) -> String {
+    let entry = directory.get(record.directory_sequence);
     format!(
         "type and form {:?}, {} generic candidates, tokens {:?}",
         entry.map(|entry| (entry.entity_type, entry.form)),
@@ -140,7 +139,7 @@ fn boundary_case(record: &ParameterRecord, directory: &BTreeMap<u32, &DirectoryE
 #[track_caller]
 fn analyzed_boundaries(
     record: &ParameterRecord,
-    directory: &BTreeMap<u32, &DirectoryEntry>,
+    directory: &SeqIndex<&DirectoryEntry>,
     count: usize,
 ) -> TrailingPointerAnalysis {
     let analysis = analyze_trailing_pointer_groups_for_global_table(
@@ -157,7 +156,7 @@ fn analyzed_boundaries(
 fn assert_candidate_counts(
     analysis: &TrailingPointerAnalysis,
     record: &ParameterRecord,
-    directory: &BTreeMap<u32, &DirectoryEntry>,
+    directory: &SeqIndex<&DirectoryEntry>,
     primary_end: Option<usize>,
     count: usize,
 ) {
@@ -176,7 +175,7 @@ fn assert_candidate_counts(
 }
 
 #[track_caller]
-fn assert_no_groups(record: &ParameterRecord, directory: &BTreeMap<u32, &DirectoryEntry>) {
+fn assert_no_groups(record: &ParameterRecord, directory: &SeqIndex<&DirectoryEntry>) {
     let analysis = analyzed_boundaries(record, directory, 0);
     assert!(
         analysis.pointer_groups().is_none(),
@@ -188,7 +187,7 @@ fn assert_no_groups(record: &ParameterRecord, directory: &BTreeMap<u32, &Directo
 #[track_caller]
 fn assert_sole_groups(
     record: &ParameterRecord,
-    directory: &BTreeMap<u32, &DirectoryEntry>,
+    directory: &SeqIndex<&DirectoryEntry>,
     token_start: usize,
     associations: &[u32],
     properties: &[u32],
@@ -263,9 +262,6 @@ pub(super) fn directory_target_with_form(
 
 fn by_sequence<'a>(
     entries: impl IntoIterator<Item = &'a DirectoryEntry>,
-) -> BTreeMap<u32, &'a DirectoryEntry> {
-    entries
-        .into_iter()
-        .map(|entry| (entry.sequence, entry))
-        .collect()
+) -> crate::directory::SeqIndex<&'a DirectoryEntry> {
+    crate::directory::seq_index(entries)
 }

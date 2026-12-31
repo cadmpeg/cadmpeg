@@ -7,8 +7,8 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{FinitePoint3, OrthogonalPlaneFrame};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, OrthogonalPlaneFrame};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Node {

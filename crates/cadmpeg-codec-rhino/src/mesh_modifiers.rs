@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! XML-backed mesh modifier userdata attached to object attributes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
 use crate::class_wrapper::{
@@ -62,20 +63,34 @@ pub(crate) const MESH_MODIFIER_PLUGIN: Uuid = Uuid::from_canonical([
     0xf2, 0x93, 0xde, 0x5c, 0xd1, 0xff, 0x46, 0x7a, 0x9b, 0xd1, 0xca, 0xc8, 0xec, 0x4b, 0x2e, 0x6b,
 ]);
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SerializedUuid(pub(crate) Uuid);
+
+impl serde::Serialize for SerializedUuid {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(&self.0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct MeshModifiers {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) displacement: Option<DisplacementModifier>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) edge_softening: Option<EdgeSofteningModifier>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) thickening: Option<ThickeningModifier>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) curve_piping: Option<CurvePipingModifier>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) shut_lining: Option<ShutLiningModifier>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct DisplacementModifier {
     pub(crate) xml_version: i32,
     pub(crate) on: bool,
-    pub(crate) texture: Option<Uuid>,
+    pub(crate) texture: Option<SerializedUuid>,
     pub(crate) channel: i32,
     pub(crate) black_point: FiniteReal,
     pub(crate) white_point: FiniteReal,
@@ -93,21 +108,22 @@ pub(crate) struct DisplacementModifier {
     pub(crate) sub_items: Vec<DisplacementSubItem>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct DisplacementSubItem {
     pub(crate) face_index: i32,
     pub(crate) on: bool,
-    pub(crate) texture: Option<Uuid>,
+    pub(crate) texture: Option<SerializedUuid>,
     pub(crate) channel: i32,
     pub(crate) black_point: FiniteReal,
     pub(crate) white_point: FiniteReal,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct EdgeSofteningModifier {
     pub(crate) xml_version: i32,
     pub(crate) on: bool,
     pub(crate) softening: FiniteReal,
+    #[serde(flatten)]
     pub(crate) options: EdgeSofteningOptions,
     pub(crate) edge_angle_threshold: FiniteReal,
 }
@@ -120,10 +136,11 @@ pub(crate) struct EdgeSofteningOptions {
     pub(crate) force_softening: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct ThickeningModifier {
     pub(crate) xml_version: i32,
     pub(crate) on: bool,
+    #[serde(flatten)]
     pub(crate) options: ThickeningOptions,
     pub(crate) distance: FiniteReal,
 }
@@ -136,7 +153,7 @@ pub(crate) struct ThickeningOptions {
     pub(crate) offset_only: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct CurvePipingModifier {
     pub(crate) xml_version: i32,
     pub(crate) on: bool,
@@ -172,9 +189,9 @@ impl CapType {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct ShutLiningCurve {
-    pub(crate) uuid: Option<Uuid>,
+    pub(crate) uuid: Option<SerializedUuid>,
     pub(crate) radius: FiniteReal,
     pub(crate) profile: i32,
     pub(crate) enabled: bool,
@@ -182,10 +199,11 @@ pub(crate) struct ShutLiningCurve {
     pub(crate) is_bump: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct ShutLiningModifier {
     pub(crate) xml_version: i32,
     pub(crate) on: bool,
+    #[serde(flatten)]
     pub(crate) options: ShutLiningOptions,
     pub(crate) curves: Vec<ShutLiningCurve>,
 }
@@ -205,6 +223,27 @@ pub(crate) fn parse_attribute_userdata(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Option<MeshModifiers>, FramingError> {
+    for (class, item, label) in [
+        (DISPLACEMENT_CLASS, DISPLACEMENT_ITEM, "displacement"),
+        (EDGE_SOFTENING_CLASS, EDGE_SOFTENING_ITEM, "edge-softening"),
+        (THICKENING_CLASS, THICKENING_ITEM, "thickening"),
+        (CURVE_PIPING_CLASS, CURVE_PIPING_ITEM, "curve-piping"),
+        (SHUT_LINING_CLASS, SHUT_LINING_ITEM, "shut-lining"),
+    ] {
+        if let Some(note) = crate::class_wrapper::repeated_userdata_item(
+            descriptors,
+            class,
+            item,
+            UserdataSource::Stated(MESH_MODIFIER_PLUGIN),
+            format_args!("mesh modifier {label}"),
+            "first serialized record wins",
+        ) {
+            warnings.push_coded(
+                crate::loss::RhinoLossCode::DuplicateRecordResolved,
+                note.message,
+            );
+        }
+    }
     let displacement = parse_modifier(
         ctx,
         bytes,
@@ -318,8 +357,11 @@ fn parse_xml_userdata(
     let xml = match xml_version {
         1 => {
             let bytes = settings::utf16_payload(&mut reader)?;
-            cadmpeg_core::decode::utf16le_text(bytes, bytes.len() / 2, false).map_err(|error| {
-                if matches!(error, cadmpeg_core::CodecError::ResourceLimit(_)) {
+            let code_units = bytes.len().checked_div(2).ok_or_else(|| {
+                FramingError::structural(reader.position(), "invalid UTF-16 byte length")
+            })?;
+            cadmpeg_core::decode::utf16le_text(bytes, code_units, false).map_err(|error| {
+                if crate::loss::PartError::is_limit(&error) {
                     error.into()
                 } else {
                     FramingError::structural(reader.position(), "invalid UTF-16 surrogate sequence")
@@ -408,7 +450,7 @@ fn parse_xml(
             Ok(DisplacementModifier {
                 xml_version,
                 on: field_bool(displacement, "on", false)?,
-                texture: field_uuid(displacement, "texture"),
+                texture: field_uuid(displacement, "texture").map(SerializedUuid),
                 channel: field_i32(displacement, "channel", 0)?,
                 black_point: field_f64(displacement, "black-point", 0.0)?,
                 white_point: field_f64(displacement, "white-point", 1.0)?,
@@ -528,7 +570,7 @@ fn parse_shut_lining_xml(
 
 fn parse_shut_lining_curve(node: roxmltree::Node<'_, '_>) -> Result<ShutLiningCurve, FramingError> {
     Ok(ShutLiningCurve {
-        uuid: field_uuid_untyped(node, "uuid"),
+        uuid: field_uuid_untyped(node, "uuid").map(SerializedUuid),
         radius: field_f64_untyped(node, "radius", FiniteReal::ONE),
         profile: field_i32_untyped(node, "profile", 0)?,
         enabled: field_bool_untyped(node, "enabled", false),
@@ -541,7 +583,7 @@ fn parse_sub_item(node: roxmltree::Node<'_, '_>) -> Result<DisplacementSubItem, 
     Ok(DisplacementSubItem {
         face_index: field_i32(node, "sub-index", -1)?,
         on: field_bool(node, "sub-on", false)?,
-        texture: field_uuid(node, "sub-texture"),
+        texture: field_uuid(node, "sub-texture").map(SerializedUuid),
         channel: field_i32(node, "sub-channel", 0)?,
         black_point: field_f64(node, "sub-black-point", 0.0)?,
         white_point: field_f64(node, "sub-white-point", 1.0)?,
@@ -1285,6 +1327,24 @@ mod tests {
         )
         .is_none());
         assert!(ignored_warnings.is_empty());
+
+        let mut dup_warnings = Diagnostics::new();
+        let valid_disp = v2_payload("<xml><new-displacement-object-data /></xml>");
+        let _ = parse_attribute_userdata(
+            &valid_disp,
+            &[
+                descriptor(&valid_disp, Some(MESH_MODIFIER_PLUGIN)),
+                descriptor(&valid_disp, Some(MESH_MODIFIER_PLUGIN)),
+            ],
+            ArchiveVersion::V6,
+            &mut dup_warnings,
+        );
+        assert!(
+            dup_warnings.iter().any(|warning| {
+                warning.code == Some(crate::loss::RhinoLossCode::DuplicateRecordResolved)
+            }),
+            "expected DuplicateRecordResolved for repeated displacement modifier: {dup_warnings:?}"
+        );
 
         let malformed_edge = v2_payload("<xml><edge-softening-object-data>");
         let mut edge_warnings = Diagnostics::new();

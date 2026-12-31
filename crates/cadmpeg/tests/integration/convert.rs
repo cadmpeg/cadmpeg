@@ -23,6 +23,8 @@ use cadmpeg_ir::examples::unit_cube;
 use predicates::prelude::predicate;
 use tempfile::tempdir;
 
+#[cfg(feature = "step")]
+use crate::binary_support::forced_overwrite;
 #[cfg(any(
     feature = "usd",
     feature = "step",
@@ -49,7 +51,7 @@ fn point_fixture(dir: &std::path::Path, key: &str) -> std::path::PathBuf {
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         cadmpeg_ir::ids::PointId::mint(format!("cadir:model:point#{key}"))
             .expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -996,9 +998,7 @@ fn existing_output_requires_force() {
     let dir = tempdir().unwrap();
     let input = cube_fixture(dir.path(), "cube.cadir.json");
     let output = dir.path().join("cube.step");
-    fs::write(&output, b"keep").unwrap();
-
-    assert_refused(
+    let written = forced_overwrite(
         &[
             "convert",
             input.to_str().unwrap(),
@@ -1007,23 +1007,10 @@ fn existing_output_requires_force() {
             "-o",
             output.to_str().unwrap(),
         ],
-        &["pass --force to overwrite"],
+        &output,
+        "pass --force to overwrite",
     );
-    assert_eq!(fs::read(&output).unwrap(), b"keep");
-
-    cadmpeg()
-        .args([
-            "convert",
-            input.to_str().unwrap(),
-            "-f",
-            "step",
-            "-o",
-            output.to_str().unwrap(),
-            "--force",
-        ])
-        .assert()
-        .success();
-    assert!(fs::read(&output).unwrap().starts_with(b"ISO-10303-21"));
+    assert!(written.starts_with(b"ISO-10303-21"));
 }
 
 #[cfg(all(feature = "iges", feature = "step"))]
@@ -1587,7 +1574,7 @@ fn source_replay_does_not_report_cadir_read_stubs_as_carried() {
         &policy,
         cadmpeg_core::decode::DecodeDepth::Design,
     );
-    let digest = cadmpeg_ir::hash::content_digest(&ctx, &ir).unwrap();
+    let digest = cadmpeg_ir::document_digest::content_digest(&ctx, &ir).unwrap();
     let sidecar = cadmpeg_ir::decode_sidecar_path(&document).unwrap();
     let mut metadata: serde_json::Value = read_json(&sidecar);
     metadata["ir_sha256"] = json::to_value(cadmpeg_ir::hash::digest::Sha256Digest::digest(

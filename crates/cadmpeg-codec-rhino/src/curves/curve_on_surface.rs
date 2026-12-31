@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Curve-on-surface construction decoding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::loss::Diagnostics;
 use cadmpeg_core::decode::DecodeContext;
@@ -39,11 +40,12 @@ pub(crate) fn decode(
     let mut reader = BoundedReader::new(data, range.start, range.end)?;
     let mut warnings = Diagnostics::new();
     let c2 = next_class_wrapper(data, &mut reader, archive, &mut warnings)?;
-    let decoded = crate::curves::decode_inner_2d(
+    let decoded = crate::curves::decode_inner(
         ctx,
         data,
         c2.class_uuid,
         c2.class_data_range,
+        crate::curves::CurveSpace::Parameter2d,
         archive,
         depth,
     )?;
@@ -56,12 +58,13 @@ pub(crate) fn decode(
             "curve-on-surface C2 object is not a curve",
         ));
     };
+    let presence_offset = reader.position();
     let has_model_curve = match reader.i32()? {
         0 => false,
         1 => true,
         _ => {
             return Err(GeometryError::malformed(
-                reader.position() - 4,
+                presence_offset,
                 "invalid curve-on-surface C3 presence",
             ))
         }
@@ -79,7 +82,7 @@ pub(crate) fn decode(
             data,
             c3.class_uuid,
             c3.class_data_range,
-            scale,
+            crate::curves::CurveSpace::Model(scale),
             archive,
             depth,
         )?;
@@ -108,7 +111,14 @@ pub(crate) fn decode(
         archive,
         depth,
         &|reader, depth| {
-            crate::curves::decode_embedded_curve(ctx, data, reader, scale, archive, depth)
+            crate::curves::decode_embedded_curve(
+                ctx,
+                data,
+                reader,
+                crate::curves::CurveSpace::Model(scale),
+                archive,
+                depth,
+            )
         },
     )?;
     warnings.append(&mut surface_warnings);

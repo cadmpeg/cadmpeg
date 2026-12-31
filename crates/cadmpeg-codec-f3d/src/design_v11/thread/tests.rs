@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::scope_histories::ScopeHistories;
 use crate::design_v11::body::tests::{group, referring, scope, scope_at, Document, Stated, STREAM};
 use crate::design_v11::records::Records;
 use crate::design_v11::StateTailsIndex;
@@ -67,6 +68,7 @@ fn a_thread_of_a_stored_length_states_the_end_that_it_is_measured_from() {
     for (form, name) in [
         (DesignThreadForm::Standard, "high"),
         (DesignThreadForm::StandardOwnersLeading, "low"),
+        (DesignThreadForm::StandardOwnersTrailing, "low"),
         (DesignThreadForm::CompactOwnersLeading, "high"),
         (DesignThreadForm::CompactOwnersTrailing, "low"),
     ] {
@@ -190,7 +192,7 @@ fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
     let unprojected = |operation: &FeatureOperation,
                        scopes: &[&DesignParameterScope],
                        suppressed: [bool; 2],
-                       histories: [Option<&HashMap<String, String>>; 2]| {
+                       histories: [Option<&ScopeHistories>; 2]| {
         let [hole, thread] = [scopes[0], scopes[1]];
         let records = crate::design_v11::records::Records {
             design_parameter_scopes: scopes.iter().map(|scope| (*scope).clone()).collect(),
@@ -230,12 +232,16 @@ fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
     assert!(unprojected(&with_thread, &pair, [false; 2], [None; 2]).is_empty());
     assert!(unprojected(&with_thread, &idle, [true; 2], [None; 2]).is_empty());
     let bound = |thread_history: &str| {
-        HashMap::from([
+        crate::test_support::history::settled_histories([
             (hole.id.clone(), "history a".to_owned()),
             (thread.id.clone(), thread_history.to_owned()),
         ])
     };
-    let [same, other, none] = [bound("history a"), bound("history b"), HashMap::new()];
+    let [same, other, none] = [
+        bound("history a"),
+        bound("history b"),
+        ScopeHistories::default(),
+    ];
     for histories in [[Some(&same), None], [Some(&none), Some(&same)]] {
         assert!(unprojected(&with_thread, &pair, [false; 2], histories).is_empty());
     }
@@ -439,6 +445,8 @@ fn a_hole_owns_the_consumed_result_of_its_thread() {
     assert!(!continues(&hole, &thread));
 }
 
+mod assumed_state;
+
 #[test]
 fn the_thread_of_a_hole_charges_an_unread_length() {
     let mut stored = construction();
@@ -492,7 +500,7 @@ fn a_hole_keeps_the_end_that_its_thread_of_a_set_length_is_measured_from() {
                 record_index: 41,
                 scope_record_index: 40,
                 local_ordinal: 1,
-                evaluated_value: 0.4,
+                evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(0.4).unwrap(),
                 evaluated_value_offset: 160,
                 parameter_record_index: 40,
                 owned_ordinal: 0,
@@ -557,6 +565,102 @@ fn a_hole_keeps_the_end_that_its_thread_of_a_set_length_is_measured_from() {
         assert_eq!(stated.lost(unread), expected.is_none());
         assert_eq!(stated.noted(F3dLossCode::ThreadEndAssumed), assumed);
     }
+}
+
+#[test]
+fn scalar_fallback_reports_loss_for_thread() {
+    let mut stored = construction();
+    stored.full_length = Some(false);
+    let missing = document(&stored).owners([(20, 0.0), (30, 1.2)]).stated();
+    assert!(
+        missing.noted(F3dLossCode::FeatureCachedParameterAssumed),
+        "expected FeatureCachedParameterAssumed for thread, got: {:?}",
+        missing.losses
+    );
+
+    let mut untyped = document(&stored).owners([(20, 0.0), (30, 1.2)]);
+    let native_ref = "f3d:Design/BulkStream.dat:parameter#30".to_owned();
+    let parameter_id =
+        cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#30").unwrap();
+    untyped
+        .parameters
+        .push(cadmpeg_ir::design::parameter::DesignParameter {
+            owner: Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(
+                untyped.id(),
+            )),
+            native_ref: cadmpeg_ir::native::native_record_id(native_ref.clone()),
+            ..cadmpeg_ir::design::parameter::DesignParameter::new(
+                parameter_id,
+                cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#test").unwrap(),
+                cadmpeg_ir::design::parameter::ParameterDefinition::Unset,
+            )
+        });
+    untyped.places.insert(
+        native_ref,
+        crate::design_v11::parameters::OwnerPlace {
+            list: (STREAM.to_owned(), 10),
+            owner_index: 30,
+            ordinal: 0,
+            evaluated: cadmpeg_ir::scalar::FiniteReal::new(1.2).unwrap(),
+        },
+    );
+    let untyped = untyped.stated();
+    assert!(
+        untyped.noted(F3dLossCode::FeatureParameterUnitAssumed),
+        "expected FeatureParameterUnitAssumed for thread, got: {:?}",
+        untyped.losses
+    );
+}
+
+#[test]
+fn scalar_disagreeing_with_parameter_value_is_not_silently_bound() {
+    let mut stored = construction();
+    stored.full_length = Some(false);
+    let mut doc = document(&stored).owners([(20, 0.0), (30, 1.2)]);
+    let native_ref = "f3d:Design/BulkStream.dat:parameter#30".to_owned();
+    let parameter_id =
+        cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#30").unwrap();
+    let mut parameter = cadmpeg_ir::design::parameter::DesignParameter::new(
+        parameter_id,
+        cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#test").unwrap(),
+        cadmpeg_ir::design::parameter::ParameterDefinition::Unset,
+    );
+    parameter.owner = Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(
+        doc.id(),
+    ));
+    parameter.native_ref = cadmpeg_ir::native::native_record_id(native_ref.clone());
+    parameter.kind = Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+        cadmpeg_ir::design::units::Quantity::LENGTH,
+    ));
+    parameter.value = Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
+        cadmpeg_ir::scalar::FiniteReal::new(7.0).unwrap(),
+    ));
+    doc.parameters.push(parameter);
+    doc.places.insert(
+        native_ref,
+        crate::design_v11::parameters::OwnerPlace {
+            list: (STREAM.to_owned(), 10),
+            owner_index: 30,
+            ordinal: 0,
+            evaluated: cadmpeg_ir::scalar::FiniteReal::new(1.2).unwrap(),
+        },
+    );
+    let stated = doc.stated();
+    let FeatureOperation::Thread(thread) = &stated.operation else {
+        panic!("expected thread")
+    };
+    assert_eq!(
+        thread.spec.length,
+        Some(ThreadLength::Blind(Dimension::Literal(
+            PositiveLength::new(12.0).unwrap()
+        ))),
+        "expected literal 12.0 mm when parameter disagrees with stored 1.2 cm owner, got {:?}",
+        thread.spec.length
+    );
+    assert!(
+        !stated.losses.is_empty(),
+        "expected a loss when scalar owner disagrees with parameter value"
+    );
 }
 
 /// A body with one face on a helical surface of the pitch and the radius of [`construction`].

@@ -4,16 +4,15 @@
 
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, View};
 
-use super::side_controls::{last_words, ONE_SIDED, SYMMETRIC};
+use super::side_controls::{MARKED_LAST_WORDS, ONE_SIDED, SYMMETRIC};
 use super::{extrude_distance_tail, member_slots_end};
-use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::layout::current_extrude_non_target_extent_pair as extent_pair;
 use crate::layout::current_extrude_operation_fields as extrude_fields;
 use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeDistanceTail, DesignExtrudeExtent, DesignExtrudePrologue,
 };
 
-const MEASUREMENTS: [usize; 2] = last_words(MARKED_REFERENCE_LEN);
+const MEASUREMENTS: [usize; 2] = MARKED_LAST_WORDS;
 
 fn direction(extent: Option<DesignExtrudeExtent>) -> Option<u32> {
     match extent? {
@@ -30,8 +29,7 @@ pub(super) fn with_distance_tail(
     reference_members: &[u32],
 ) -> DesignExtrudePrologue {
     if let DesignExtrudePrologue::LegacyShifted {
-        operation_offset,
-        side_extent_discriminator_offsets: [first, _],
+        common,
         extent,
         distance_tail,
         ..
@@ -41,7 +39,10 @@ pub(super) fn with_distance_tail(
             .and_then(|direction| {
                 read_tail(
                     bytes,
-                    [*operation_offset, *first],
+                    [
+                        common.operation_offset,
+                        common.side_extent_discriminator_offsets[0],
+                    ],
                     reference_count_at,
                     reference_members,
                     direction,
@@ -92,7 +93,7 @@ pub(crate) fn distance_tail_admitted(
     reference_count_offset: u64,
 ) -> bool {
     let DesignExtrudePrologue::LegacyShifted {
-        side_extent_discriminator_offsets: [first, _],
+        common,
         extent,
         distance_tail: Some(tail),
         ..
@@ -100,6 +101,7 @@ pub(crate) fn distance_tail_admitted(
     else {
         return true;
     };
+    let first = common.side_extent_discriminator_offsets[0];
     let after_first = |place: usize| first.checked_add(u64_from_index(place));
     tail.states(extent)
         && Some(tail.target_option_offset) == after_first(extent_pair::TARGET_OPTION)

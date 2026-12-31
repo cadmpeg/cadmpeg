@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit IGES B-rep topology projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::composite::CompositeIndex;
 use super::curve_uses::AgreedRange;
-use super::geometry::{entry_transform, ProjectionOutcome};
+use super::geometry::ProjectionOutcome;
 use super::pointer;
 use super::trimming::{chain_ends, mapped_pcurve_ends, pcurve_geometry};
 use cadmpeg_ir::unknown::part::Cause;
@@ -15,16 +17,17 @@ use crate::parameter::{pointers::CurveUses, ParameterRecord};
 use cadmpeg_check::draft::{CommitSession, ModelDraft};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, Identity, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     radial_rings, AnchoredVertexUse, Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundary,
     PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -131,8 +134,10 @@ fn vertex_use_anchor(
 ) -> Option<&CoedgeId> {
     (1..=use_count).find_map(|distance| {
         let neighbour = match loop_sense {
-            Sense::Forward => (use_index + use_count - distance) % use_count,
-            Sense::Reversed => (use_index + distance) % use_count,
+            Sense::Forward => use_index
+                .checked_add(use_count.checked_sub(distance)?)?
+                .checked_rem(use_count)?,
+            Sense::Reversed => use_index.checked_add(distance)?.checked_rem(use_count)?,
         };
         coedge_by_use.get(&neighbour)
     })
@@ -196,19 +201,22 @@ fn topology_vertex(
     vertex_key: (u32, usize),
     recorded_points: &mut Vec<(PointId, crate::ids::Stem)>,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<VertexId>, CodecError> {
+) -> Result<Option<(VertexId, bool)>, CodecError> {
     let (list, index) = vertex_key;
     if let Some(existing) = vertex_ids.get(&(list, index)) {
-        return Ok(Some(existing.clone()));
+        return Ok(Some((existing.clone(), false)));
     }
     let Some(position) = FinitePoint3::new(vertex_lists[&list][index]) else {
         return Ok(None);
     };
 
-    let point_id = crate::ids::point(&stem.child(list).slot(index + 1));
+    let slot = index
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("IGES vertex slot overflows"))?;
+    let point_id = crate::ids::point(&stem.child(list).slot(slot));
     let point = Point::new(point_id.clone(), position, None);
     recorded_points.push((point_id.clone(), stem.clone()));
-    let vertex_id = crate::ids::vertex(&stem.child(list).slot(index + 1));
+    let vertex_id = crate::ids::vertex(&stem.child(list).slot(slot));
     ctx.charge_entities(1, "iges_geometry_brep")?;
     candidate.geometry_mut().points.push(point);
     ctx.charge_entities(1, "iges_geometry_brep")?;
@@ -216,9 +224,10 @@ fn topology_vertex(
         .geometry_mut()
         .vertices
         .push(Vertex::new(vertex_id.clone(), point_id));
-    Ok(Some(
+    Ok(Some((
         vertex_ids.entry((list, index)).or_insert(vertex_id).clone(),
-    ))
+        true,
+    )))
 }
 
 /// The neutral uses of one Type 508 parameter-curve collection, in the
@@ -236,20 +245,19 @@ fn project_pcurve_uses(
 ) -> Result<Vec<PcurveUse>, PcurveProjectionError> {
     let mut projected = Vec::new();
     for (index, ((isoparametric, _), (geometry, range))) in uses.iter().zip(resolved).enumerate() {
-        let parameter_range = cadmpeg_ir::units::FiniteVector::new(range).ok_or(
+        let parameter_range = cadmpeg_ir::scalar::FiniteVector::new(range).ok_or(
             PcurveProjectionError::Invalid(PcurveMetadata::NON_FINITE_PARAMETER_RANGE),
         )?;
         let use_range = match traversal {
             Sense::Forward => None,
             Sense::Reversed => Some(
-                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
-                    range[1], range[0],
-                ])
-                .map_err(|_| {
-                    PcurveProjectionError::Invalid(
-                        "a parameter curve has no interval whose reversal a use can state",
-                    )
-                })?,
+                cadmpeg_ir::scalar::DirectedParameterRange::new([range[1], range[0]]).map_err(
+                    |_| {
+                        PcurveProjectionError::Invalid(
+                            "a parameter curve has no interval whose reversal a use can state",
+                        )
+                    },
+                )?,
             ),
         };
         let checked_tolerance = fit_tolerance
@@ -285,9 +293,11 @@ type ResolvedPcurveUses = Vec<(PcurveGeometry, [f64; 2])>;
 struct ResolvedPcurve {
     use_: (PcurveGeometry, [f64; 2]),
     ends: (FinitePoint3, FinitePoint3),
+    outside_support: bool,
 }
 
 type BodyPcurves = BTreeMap<(u32, u32), Option<ResolvedPcurve>>;
+type PrecomputedPcurves = std::collections::HashMap<(u32, u32), Option<ResolvedPcurve>>;
 
 struct BodyPcurveIndexes<'a> {
     model: Option<cadmpeg_ir::index::ModelIndex<'a>>,
@@ -306,10 +316,11 @@ fn resolve_pcurve(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     sequence: u32,
     support: &SurfaceSupport<'_>,
-    tolerance: f64,
+    shared: &BrepSharedContext<'_, '_>,
     ctx: &DecodeContext<'_>,
     composite_index: Option<&CompositeIndex>,
 ) -> Result<Option<ResolvedPcurve>, super::composite::CompositeCurveError> {
+    let tolerance = shared.tolerance;
     let Some((geometry, range)) = pcurve_geometry(
         index,
         sequence,
@@ -329,7 +340,42 @@ fn resolve_pcurve(
     let Some(ends) = mapped_pcurve_ends(index, support.id, &use_, tolerance, ctx)? else {
         return Ok(None);
     };
-    Ok(Some(ResolvedPcurve { use_, ends }))
+    let support_bounds = super::trimming::surface_parameter_bounds(index, support.id, ctx)?
+        .or_else(|| {
+            super::trimming::nurbs_support_domain(index, support.id)
+                .map(|[u, v]| [Some(u[0]), Some(u[1]), Some(v[0]), Some(v[1])])
+        });
+    let intervals = super::trimming::surface_parameter_bound_intervals(
+        support_bounds,
+        support.id,
+        shared.entries,
+        shared.records,
+        shared.precision,
+    );
+    let periodic = super::trimming::periodic_surface_parameters(support.geometry);
+    let pcurve_curve_id = crate::ids::curve(&crate::ids::Stem::directory(sequence));
+    let outside_support = super::trimming::pcurve_bounds_on_support_with_source(
+        index,
+        &super::trimming::PcurveSupport {
+            surface_id: support.id,
+            geometry: support.geometry,
+            factor: support.factor,
+        },
+        &pcurve_curve_id,
+        (&use_.0, use_.1),
+        (intervals, periodic, tolerance),
+        &super::trimming::PcurveSource {
+            entries: shared.entries,
+            records: shared.records,
+            precision: shared.precision,
+        },
+        ctx,
+    )? != super::trimming::PcurveBounds::Within;
+    Ok(Some(ResolvedPcurve {
+        use_,
+        ends,
+        outside_support,
+    }))
 }
 
 #[derive(Default)]
@@ -399,15 +445,21 @@ fn missing_pcurve(ir: &CadIr, uses: &[(bool, u32)]) -> Option<u32> {
     })
 }
 
+struct PcurveCache<'p> {
+    seen: &'p mut BodyPcurves,
+    precomputed: Option<&'p PrecomputedPcurves>,
+}
+
 fn resolve_pcurve_uses<'a>(
-    source: &'a CadIr,
+    shared: &BrepSharedContext<'a, '_>,
     uses: &[(bool, u32)],
     support: &SurfaceSupport<'_>,
     endpoints: PcurveEndpointCheck,
     ctx: &DecodeContext<'_>,
     indexes: &mut BrepPcurveLookup<'a, '_>,
-    body_pcurves: &mut BodyPcurves,
-) -> Result<Option<(ResolvedPcurveUses, Sense)>, super::composite::CompositeCurveError> {
+    cache: &mut PcurveCache<'_>,
+) -> Result<Option<(ResolvedPcurveUses, Sense, bool)>, super::composite::CompositeCurveError> {
+    let source = shared.ir;
     let PcurveEndpointCheck {
         start: expected_start,
         end: expected_end,
@@ -415,7 +467,7 @@ fn resolve_pcurve_uses<'a>(
         allow_reversed,
     } = endpoints;
     if uses.is_empty() {
-        return Ok(Some((Vec::new(), Sense::Forward)));
+        return Ok(Some((Vec::new(), Sense::Forward, false)));
     }
     let (index, composite_index) = match indexes {
         BrepPcurveLookup::Owned(owned) => {
@@ -442,37 +494,47 @@ fn resolve_pcurve_uses<'a>(
     };
     let mut resolved = Vec::new();
     let mut mapped = Vec::new();
+    let mut outside_support = false;
     for (_, sequence) in uses {
         let key = (*sequence, support.sequence);
-        let pcurve = match body_pcurves.get(&key) {
-            Some(Some(pcurve)) => pcurve.clone(),
-            seen => {
-                let repeated = seen.is_some();
-                let Some(pcurve) =
-                    resolve_pcurve(index, *sequence, support, tolerance, ctx, composite_index)?
-                else {
-                    return Ok(None);
-                };
-                body_pcurves.insert(key, repeated.then(|| pcurve.clone()));
-                pcurve
+        let pcurve = if let Some(pre) = cache.precomputed.and_then(|map| map.get(&key)) {
+            let Some(pcurve) = pre.as_ref() else {
+                return Ok(None);
+            };
+            pcurve.clone()
+        } else {
+            match cache.seen.get(&key) {
+                Some(Some(pcurve)) => pcurve.clone(),
+                seen => {
+                    let repeated = seen.is_some();
+                    let Some(pcurve) =
+                        resolve_pcurve(index, *sequence, support, shared, ctx, composite_index)?
+                    else {
+                        return Ok(None);
+                    };
+                    cache.seen.insert(key, repeated.then(|| pcurve.clone()));
+                    pcurve
+                }
             }
         };
+        outside_support |= pcurve.outside_support;
         resolved.push(pcurve.use_);
         mapped.push(pcurve.ends);
     }
     let Some((start, end)) = chain_ends(&mapped, tolerance) else {
         return Ok(None);
     };
-    if start.distance(expected_start) <= tolerance && end.distance(expected_end) <= tolerance {
-        return Ok(Some((resolved, Sense::Forward)));
-    }
-    if allow_reversed
-        && start.distance(expected_end) <= tolerance
-        && end.distance(expected_start) <= tolerance
-    {
-        return Ok(Some((resolved, Sense::Reversed)));
-    }
-    Ok(None)
+    let order = EndMisses::new(
+        [start, end].map(FinitePoint3::get),
+        [expected_start, expected_end],
+    )
+    .within(tolerance);
+    let sense = match order {
+        Some(EndOrder::Along | EndOrder::Either) => Sense::Forward,
+        Some(EndOrder::Against) if allow_reversed => Sense::Reversed,
+        _ => return Ok(None),
+    };
+    Ok(Some((resolved, sense, outside_support)))
 }
 
 struct BrepSharedContext<'a, 'entry> {
@@ -484,6 +546,9 @@ struct BrepSharedContext<'a, 'entry> {
     loops: &'a BTreeMap<u32, Vec<LoopUse>>,
     vertex_lists: &'a BTreeMap<u32, Vec<Point3>>,
     edge_lists: &'a BTreeMap<u32, Vec<EdgeDefinition>>,
+    entries: &'a crate::directory::SeqIndex<&'entry DirectoryEntry>,
+    records: &'a BTreeMap<u32, &'entry ParameterRecord>,
+    precision: crate::global::RealPrecision,
     factor: f64,
     tolerance: f64,
     _marker: std::marker::PhantomData<&'entry DirectoryEntry>,
@@ -508,6 +573,24 @@ fn stage_brep_body<'a, 'entry>(
     shared: &BrepSharedContext<'a, 'entry>,
     edges_by_curve: &mut BrepEdgesLookup<'_>,
     pcurve_indexes: &mut BrepPcurveLookup<'a, '_>,
+    ctx: &DecodeContext<'_>,
+) -> Result<StagedBrepBody<'entry>, CodecError> {
+    stage_brep_body_with_precomputed(
+        definition,
+        shared,
+        edges_by_curve,
+        pcurve_indexes,
+        None,
+        ctx,
+    )
+}
+
+fn stage_brep_body_with_precomputed<'a, 'entry>(
+    definition: &BodyDefinition<'entry>,
+    shared: &BrepSharedContext<'a, 'entry>,
+    edges_by_curve: &mut BrepEdgesLookup<'_>,
+    pcurve_indexes: &mut BrepPcurveLookup<'a, '_>,
+    precomputed: Option<&PrecomputedPcurves>,
     ctx: &DecodeContext<'_>,
 ) -> Result<StagedBrepBody<'entry>, CodecError> {
     let ir = shared.ir;
@@ -537,6 +620,7 @@ fn stage_brep_body<'a, 'entry>(
     let mut assumed_loop_shells = Vec::new();
     let mut valid = true;
     let mut needs = None;
+    let mut body_incomplete = false;
     for (shell_sequence, shell_sense) in definition.shells.iter().copied() {
         let shell_definition = &shared.shell_definitions[&shell_sequence];
         let shell_stem = if shell_sequence == entry.sequence && definition.shells.len() == 1 {
@@ -550,7 +634,26 @@ fn stage_brep_body<'a, 'entry>(
         if about_face_uses {
             assumed_loop_shells.push(shell_sequence);
         }
+        let mut shell_faces_kept = 0_usize;
+        let mut shell_incomplete = false;
         for &(face_sequence, native_face_sense) in &shell_definition.faces {
+            let geom = candidate.geometry_mut();
+            let snap_points = geom.points.len();
+            let snap_vertices = geom.vertices.len();
+            let snap_edges = geom.edges.len();
+            let snap_pcurves = geom.pcurves.len();
+            let snap_coedges = geom.coedges.len();
+            let snap_loops = geom.loops.len();
+            let snap_faces = geom.faces.len();
+            let snap_rec_faces = recorded_faces.len();
+            let snap_rec_points = recorded_points.len();
+            let mut face_vertex_keys = Vec::new();
+            let mut face_edge_keys = Vec::new();
+            let mut face_consumed = Vec::new();
+            let mut face_radial = Vec::new();
+            let mut face_added_curves = Vec::new();
+            let mut face_gaps = vertex_gaps.begin_face();
+            let mut face_pcurve_outside: Option<&'static str> = None;
             let face_sense = compose_sense(native_face_sense, shell_sense);
             let loop_sense = if about_face_uses {
                 shell_sense
@@ -567,8 +670,8 @@ fn stage_brep_body<'a, 'entry>(
                 .map(|surface| &surface.geometry)
             else {
                 needs = Some(face_definition.surface);
-                valid = false;
-                break;
+                shell_incomplete = true;
+                continue;
             };
             let face_id = crate::ids::face(&shell_stem.child(face_sequence));
             recorded_faces.push((face_id.clone(), face_sequence));
@@ -605,7 +708,7 @@ fn stage_brep_body<'a, 'entry>(
                         else {
                             continue;
                         };
-                        let Some(vertex) = topology_vertex(
+                        let Some((vertex, inserted)) = topology_vertex(
                             &mut candidate,
                             &mut vertex_ids,
                             shared.vertex_lists,
@@ -615,8 +718,20 @@ fn stage_brep_body<'a, 'entry>(
                             ctx,
                         )?
                         else {
-                            continue;
+                            super::push_geometry_loss(
+                                &mut losses,
+                                entry,
+                                Cause::Undecoded,
+                                format_args!(
+                                    "a loop vertex position states a non-finite coordinate"
+                                ),
+                            );
+                            valid = false;
+                            break;
                         };
+                        if inserted {
+                            face_vertex_keys.push((*vertex_list, *vertex_index));
+                        }
                         let after =
                             vertex_use_anchor(&coedge_by_use, use_index, uses.len(), loop_sense)
                                 .cloned();
@@ -628,8 +743,8 @@ fn stage_brep_body<'a, 'entry>(
                                     .to_owned(),
                             );
                         }
-                        let Some((resolved, _)) = (match resolve_pcurve_uses(
-                            ir,
+                        let Some((resolved, _, outside)) = (match resolve_pcurve_uses(
+                            shared,
                             pcurves,
                             &SurfaceSupport {
                                 sequence: face_definition.surface,
@@ -645,7 +760,10 @@ fn stage_brep_body<'a, 'entry>(
                             },
                             ctx,
                             pcurve_indexes,
-                            &mut body_pcurves,
+                            &mut PcurveCache {
+                                seen: &mut body_pcurves,
+                                precomputed,
+                            },
                         ) {
                             Ok(resolved) => resolved,
                             Err(error) => {
@@ -679,6 +797,9 @@ fn stage_brep_body<'a, 'entry>(
                             valid = false;
                             break;
                         };
+                        if outside && face_pcurve_outside.is_none() {
+                            face_pcurve_outside = Some("loop vertex-use");
+                        }
                         let projected = match project_pcurve_uses(
                             &mut candidate,
                             pcurves,
@@ -710,7 +831,7 @@ fn stage_brep_body<'a, 'entry>(
                         (edge_definition.start_list, edge_definition.start_index),
                         (edge_definition.end_list, edge_definition.end_index),
                     ] {
-                        placed = topology_vertex(
+                        let vertex_placed = topology_vertex(
                             &mut candidate,
                             &mut vertex_ids,
                             shared.vertex_lists,
@@ -718,9 +839,11 @@ fn stage_brep_body<'a, 'entry>(
                             (list, index),
                             &mut recorded_points,
                             ctx,
-                        )?
-                        .is_some()
-                            && placed;
+                        )?;
+                        if matches!(vertex_placed, Some((_, true))) {
+                            face_vertex_keys.push((list, index));
+                        }
+                        placed = vertex_placed.is_some() && placed;
                     }
                     if !placed {
                         super::push_geometry_loss(
@@ -749,8 +872,8 @@ fn stage_brep_body<'a, 'entry>(
                                 .to_owned(),
                         );
                     }
-                    let Some((resolved, mut pcurve_traversal)) = (match resolve_pcurve_uses(
-                        ir,
+                    let Some((resolved, mut pcurve_traversal, outside)) = (match resolve_pcurve_uses(
+                        shared,
                         pcurves,
                         &SurfaceSupport {
                             sequence: face_definition.surface,
@@ -766,7 +889,10 @@ fn stage_brep_body<'a, 'entry>(
                         },
                         ctx,
                         pcurve_indexes,
-                        &mut body_pcurves,
+                        &mut PcurveCache {
+                            seen: &mut body_pcurves,
+                            precomputed,
+                        },
                     ) {
                         Ok(resolved) => resolved,
                         Err(error) => {
@@ -798,6 +924,9 @@ fn stage_brep_body<'a, 'entry>(
                         valid = false;
                         break;
                     };
+                    if outside && face_pcurve_outside.is_none() {
+                        face_pcurve_outside = Some("loop edge-use");
+                    }
                     let edge_id = if let Some(id) = edge_ids.get(&edge_key) {
                         id.clone()
                     } else {
@@ -843,6 +972,7 @@ fn stage_brep_body<'a, 'entry>(
                                 ranges,
                                 [(vertices[0], natural_start), (vertices[1], natural_end)],
                                 shared.tolerance,
+                                &mut face_gaps,
                             )?,
                             None => AgreedRange::Unstated,
                         };
@@ -873,8 +1003,14 @@ fn stage_brep_body<'a, 'entry>(
                                 break;
                             }
                         };
-                        let id = crate::ids::edge(&stem.child(edge_key.0).slot(edge_key.1 + 1));
-                        added_curves.insert(curve_id.as_str().to_owned());
+                        let slot = edge_key
+                            .1
+                            .checked_add(1)
+                            .ok_or_else(|| CodecError::malformed("IGES edge slot overflows"))?;
+                        let id = crate::ids::edge(&stem.child(edge_key.0).slot(slot));
+                        if added_curves.insert(curve_id.as_str().to_owned()) {
+                            face_added_curves.push(curve_id.as_str().to_owned());
+                        }
                         let carrier = match cadmpeg_ir::topology::EdgeCarrier::new(
                             Some(curve_id),
                             Some(range.get()),
@@ -904,6 +1040,7 @@ fn stage_brep_body<'a, 'entry>(
                             ..Edge::new(id.clone(), carrier)
                         });
                         edge_ids.insert(edge_key, id.clone());
+                        face_edge_keys.push(edge_key);
                         id
                     };
                     if *sense == Sense::Reversed
@@ -961,10 +1098,9 @@ fn stage_brep_body<'a, 'entry>(
                     };
                     let coedge_id = coedge_ids[coedge_position].clone();
                     let use_sense = compose_sense(*sense, loop_sense);
-                    radial
-                        .entry((shell_sequence, edge_key.0, edge_key.1))
-                        .or_default()
-                        .push(use_sense);
+                    let radial_key = (shell_sequence, edge_key.0, edge_key.1);
+                    radial.entry(radial_key).or_default().push(use_sense);
+                    face_radial.push(radial_key);
 
                     ctx.charge_entities(1, "iges_geometry_brep")?;
                     candidate.geometry_mut().coedges.push(Coedge {
@@ -1053,10 +1189,56 @@ fn stage_brep_body<'a, 'entry>(
                     face: face_id.clone(),
                     boundary,
                 });
-                consumed.insert(loop_sequence);
+                if consumed.insert(loop_sequence) {
+                    face_consumed.push(loop_sequence);
+                }
             }
             if !valid {
-                break;
+                valid = true;
+                let geom = candidate.geometry_mut();
+                geom.points.truncate(snap_points);
+                geom.vertices.truncate(snap_vertices);
+                geom.edges.truncate(snap_edges);
+                geom.pcurves.truncate(snap_pcurves);
+                geom.coedges.truncate(snap_coedges);
+                geom.loops.truncate(snap_loops);
+                geom.faces.truncate(snap_faces);
+                recorded_faces.truncate(snap_rec_faces);
+                recorded_points.truncate(snap_rec_points);
+                for key in face_vertex_keys {
+                    vertex_ids.remove(&key);
+                }
+                for key in face_edge_keys {
+                    edge_ids.remove(&key);
+                }
+                for seq in face_consumed {
+                    consumed.remove(&seq);
+                }
+                for key in face_radial.into_iter().rev() {
+                    if let Some(senses) = radial.get_mut(&key) {
+                        senses.pop();
+                        if senses.is_empty() {
+                            radial.remove(&key);
+                        }
+                    }
+                }
+                for curve_id in face_added_curves {
+                    added_curves.remove(&curve_id);
+                }
+                vertex_gaps.rollback(face_gaps);
+                shell_incomplete = true;
+                continue;
+            }
+            if let Some(kind) = face_pcurve_outside {
+                super::push_attributed_loss(
+                    &mut losses,
+                    entry,
+                    IgesLossCode::BoundaryPcurveOutsideSupportDomain,
+                    format_args!(
+                        "{kind} parameter curve on face D{face_sequence} \
+                         leaves the support surface parameter domain"
+                    ),
+                );
             }
             let face_loops = match &face_definition.loops {
                 FaceLoopPointers::OuterFirst { outer, inner } => {
@@ -1075,6 +1257,9 @@ fn stage_brep_body<'a, 'entry>(
                 }
             };
 
+            shell_faces_kept = shell_faces_kept
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("IGES shell face count overflows"))?;
             ctx.charge_entities(1, "iges_geometry_brep")?;
             candidate.geometry_mut().faces.push(Face::new(
                 face_id.clone(),
@@ -1085,9 +1270,11 @@ fn stage_brep_body<'a, 'entry>(
             ));
             consumed.insert(face_sequence);
         }
-        if !valid {
+        if shell_faces_kept == 0 {
+            valid = false;
             break;
         }
+        body_incomplete |= shell_incomplete;
 
         ctx.charge_entities(1, "iges_geometry_brep")?;
         candidate
@@ -1134,7 +1321,7 @@ fn stage_brep_body<'a, 'entry>(
             candidate: None,
         });
     }
-    if definition.closed && closed_shell_radial_is_inconsistent(&radial) {
+    if definition.closed && !body_incomplete && closed_shell_radial_is_inconsistent(&radial) {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -1155,7 +1342,7 @@ fn stage_brep_body<'a, 'entry>(
             candidate: None,
         });
     }
-    if definition.closed {
+    if definition.closed && !body_incomplete {
         for (opposed, agreeing) in face_senses::settle(&mut candidate, shared, ctx)? {
             super::push_attributed_loss(
                 &mut losses,
@@ -1216,10 +1403,20 @@ fn stage_brep_body<'a, 'entry>(
         region_shells,
     ));
 
+    let body_kind = if body_incomplete {
+        super::push_retained_geometry_loss(
+            &mut losses,
+            entry,
+            format_args!("shell topology retained readable faces after skipping damaged faces"),
+        );
+        BodyKind::Sheet
+    } else {
+        definition.kind
+    };
     ctx.charge_entities(1, "iges_geometry_brep")?;
     candidate.geometry_mut().bodies.push(Body {
         transform: definition.transform,
-        ..Body::new(body_id, definition.kind)
+        ..Body::new(body_id, body_kind)
     });
     candidate.model_mut().finalize();
     Ok(StagedBrepBody {
@@ -1287,7 +1484,7 @@ pub(super) fn project(
     supports: &mut BTreeMap<u32, BTreeSet<u32>>,
 ) -> Result<ProjectionOutcome, CodecError> {
     let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let factor = global.length_factor_mm();
@@ -1301,13 +1498,7 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 502 && entry.form == 1)
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         if entry.transform != 0 {
@@ -1330,11 +1521,17 @@ pub(super) fn project(
         };
         let mut points = Vec::new();
         for index in 0..count {
-            let start = 2 + index * 3;
+            let Some(start) = index
+                .checked_mul(3)
+                .and_then(|offset| 2_usize.checked_add(offset))
+            else {
+                points.clear();
+                break;
+            };
             let values = [
                 record.number(start),
-                record.number(start + 1),
-                record.number(start + 2),
+                start.checked_add(1).and_then(|at| record.number(at)),
+                start.checked_add(2).and_then(|at| record.number(at)),
             ];
             let [Some(x), Some(y), Some(z)] = values else {
                 points.clear();
@@ -1344,7 +1541,12 @@ pub(super) fn project(
                 points.clear();
                 break;
             }
-            points.push(Point3::new(x * factor, y * factor, z * factor));
+            let point = Point3::new(x * factor, y * factor, z * factor);
+            if !point.is_finite() {
+                points.clear();
+                break;
+            }
+            points.push(point);
         }
         if points.len() != count {
             super::push_geometry_loss(
@@ -1371,13 +1573,7 @@ pub(super) fn project(
             );
             continue;
         }
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let Some(count) = record.count(1).filter(|count| *count > 0) else {
@@ -1392,12 +1588,18 @@ pub(super) fn project(
         let mut edges = Vec::new();
         let mut needs = None;
         for item in 0..count {
-            let start = 2 + item * 5;
+            let Some(start) = item
+                .checked_mul(5)
+                .and_then(|offset| 2_usize.checked_add(offset))
+            else {
+                edges.clear();
+                break;
+            };
             let Some(edge) = pointer(record, start)
-                .zip(pointer(record, start + 1))
-                .zip(list_index(record, start + 2))
-                .zip(pointer(record, start + 3))
-                .zip(list_index(record, start + 4))
+                .zip(start.checked_add(1).and_then(|at| pointer(record, at)))
+                .zip(start.checked_add(2).and_then(|at| list_index(record, at)))
+                .zip(start.checked_add(3).and_then(|at| pointer(record, at)))
+                .zip(start.checked_add(4).and_then(|at| list_index(record, at)))
                 .map(
                     |((((curve, start_list), start_index), end_list), end_index)| EdgeDefinition {
                         curve,
@@ -1457,13 +1659,7 @@ pub(super) fn project(
             );
             continue;
         }
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let Some(count) = record
@@ -1486,7 +1682,7 @@ pub(super) fn project(
                 uses.clear();
                 break;
             };
-            let Some(list) = pointer(record, index + 1) else {
+            let Some(list) = index.checked_add(1).and_then(|at| pointer(record, at)) else {
                 uses.clear();
                 break;
             };
@@ -1495,7 +1691,8 @@ pub(super) fn project(
             {
                 supports.entry(list).or_default().insert(entry.sequence);
             }
-            let Some(item_index) = list_index(record, index + 2) else {
+            let Some(item_index) = index.checked_add(2).and_then(|at| list_index(record, at))
+            else {
                 uses.clear();
                 break;
             };
@@ -1512,7 +1709,7 @@ pub(super) fn project(
                     pcurves.clear();
                     break;
                 };
-                let isoparametric = match record.integer(at - 1) {
+                let isoparametric = match at.checked_sub(1).and_then(|pos| record.integer(pos)) {
                     Some(1) => true,
                     Some(0) => false,
                     _ => {
@@ -1524,14 +1721,25 @@ pub(super) fn project(
                     pcurves.clear();
                     break;
                 };
-                if entries.get(&sequence).is_none_or(|entry| {
-                    entry.status.use_flag(global.global_table()) != Some(UseFlag::Parametric)
+                if entries.get(sequence).is_none_or(|target| {
+                    target.status.use_flag(global.global_table()) != Some(UseFlag::Parametric)
                 }) {
-                    if !entries.contains_key(&sequence) {
+                    if entries.contains_key(sequence) {
+                        super::push_attributed_loss(
+                            &mut losses,
+                            entry,
+                            IgesLossCode::DirectoryMetadataNoncanonical,
+                            format_args!(
+                                "IGES Type 508 loop D{} parameter curve D{sequence} declares \
+                                 non-parametric Entity Use Flag; retained",
+                                entry.sequence,
+                            ),
+                        );
+                    } else {
                         needs = Some(sequence);
+                        pcurves.clear();
+                        break;
                     }
-                    pcurves.clear();
-                    break;
                 }
                 pcurves.push((isoparametric, sequence));
             }
@@ -1541,7 +1749,7 @@ pub(super) fn project(
             }
             let use_ = match use_type {
                 0 => {
-                    let sense = match record.integer(index + 3) {
+                    let sense = match index.checked_add(3).and_then(|at| record.integer(at)) {
                         Some(1) => Sense::Forward,
                         Some(0) => Sense::Reversed,
                         _ => {
@@ -1630,13 +1838,7 @@ pub(super) fn project(
             );
             continue;
         }
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let Some(surface) = pointer(record, 1) else {
@@ -1682,7 +1884,10 @@ pub(super) fn project(
         let mut rest = Vec::new();
         let mut valid_pointers = true;
         for index in 1..count {
-            let Some(sequence) = pointer(record, 4 + index) else {
+            let Some(sequence) = 4_usize
+                .checked_add(index)
+                .and_then(|at| pointer(record, at))
+            else {
                 valid_pointers = false;
                 break;
             };
@@ -1746,13 +1951,7 @@ pub(super) fn project(
             );
             continue;
         }
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let Some(count) = record.count(1).filter(|count| *count > 0) else {
@@ -1767,11 +1966,19 @@ pub(super) fn project(
         let mut face_uses = Vec::new();
         let mut needs = None;
         for index in 0..count {
-            let Some(face) = pointer(record, 2 + index * 2) else {
+            let Some(face) = index
+                .checked_mul(2)
+                .and_then(|offset| 2_usize.checked_add(offset))
+                .and_then(|at| pointer(record, at))
+            else {
                 face_uses.clear();
                 break;
             };
-            let sense = match record.integer(3 + index * 2) {
+            let sense = match index
+                .checked_mul(2)
+                .and_then(|offset| 3_usize.checked_add(offset))
+                .and_then(|at| record.integer(at))
+            {
                 Some(1) => Sense::Forward,
                 Some(0) => Sense::Reversed,
                 _ => {
@@ -1828,13 +2035,7 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 186 && entry.form == 0)
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let Some(outer) = pointer(record, 1) else {
@@ -1871,11 +2072,19 @@ pub(super) fn project(
         let mut shell_uses = vec![(outer, outer_sense)];
         let mut valid = true;
         for index in 0..void_count {
-            let Some(shell) = pointer(record, 4 + index * 2) else {
+            let Some(shell) = index
+                .checked_mul(2)
+                .and_then(|offset| 4_usize.checked_add(offset))
+                .and_then(|at| pointer(record, at))
+            else {
                 valid = false;
                 break;
             };
-            let sense = match record.integer(5 + index * 2) {
+            let sense = match index
+                .checked_mul(2)
+                .and_then(|offset| 5_usize.checked_add(offset))
+                .and_then(|at| record.integer(at))
+            {
                 Some(1) => Sense::Forward,
                 Some(0) => Sense::Reversed,
                 _ => {
@@ -1912,21 +2121,12 @@ pub(super) fn project(
         for (sequence, _) in &shell_uses {
             referenced_closed_shells.insert(*sequence);
         }
-        let transform =
-            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                Ok(transform) => (entry.transform != 0).then_some(transform),
-                Err(error) => {
-                    let message = error.non_resource()?;
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        message.needs(),
-                        message.cause(),
-                        format_args!("{message}"),
-                    );
-                    continue;
-                }
-            };
+        let Some(transform) =
+            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+        else {
+            continue;
+        };
+        let transform = (entry.transform != 0).then_some(transform);
 
         body_definitions.push(BodyDefinition {
             entry,
@@ -1975,7 +2175,102 @@ pub(super) fn project(
     let schedule = cadmpeg_core::parallelism::Schedule::default();
     let mut pre_staged = Vec::new();
     let mut committed_bodies = 0_usize;
-    if body_definitions.len() >= 2 && !schedule.runs_serially() {
+    let mut single_body_precomputed: Option<PrecomputedPcurves> = None;
+    let body_face_count = |definition: &BodyDefinition<'_>| -> usize {
+        definition
+            .shells
+            .iter()
+            .filter_map(|(sequence, _)| shell_definitions.get(sequence))
+            .map(|shell| shell.faces.len())
+            .sum()
+    };
+    if body_definitions.len() == 1
+        && body_face_count(&body_definitions[0]) >= 64
+        && !schedule.runs_serially()
+    {
+        let definition = &body_definitions[0];
+        let shared = BrepSharedContext {
+            ir,
+            surface_positions: &surface_positions,
+            curve_positions: &curve_positions,
+            shell_definitions: &shell_definitions,
+            faces: &faces,
+            loops: &loops,
+            vertex_lists: &vertex_lists,
+            edge_lists: &edge_lists,
+            entries: &entries,
+            records: &records,
+            precision: global.real_precision(),
+            factor,
+            tolerance,
+            _marker: std::marker::PhantomData,
+        };
+        let mut seen_keys = BTreeSet::<(u32, u32)>::new();
+        let mut face_pcurve_jobs: Vec<(u32, u32)> = Vec::new();
+        for &(shell_sequence, _) in &definition.shells {
+            let Some(shell_def) = shell_definitions.get(&shell_sequence) else {
+                continue;
+            };
+            for &(face_sequence, _) in &shell_def.faces {
+                let face_def = &faces[&face_sequence];
+                for loop_sequence in face_def.loops.iter() {
+                    for use_ in &loops[&loop_sequence] {
+                        let pcurves = match use_ {
+                            LoopUse::Edge { pcurves, .. } | LoopUse::Vertex { pcurves, .. } => {
+                                pcurves
+                            }
+                        };
+                        for &(_, pc_seq) in pcurves {
+                            let key = (pc_seq, face_def.surface);
+                            if seen_keys.insert(key) {
+                                face_pcurve_jobs.push(key);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !face_pcurve_jobs.is_empty() {
+            let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+            let composite_index = CompositeIndex::from_ir(ir);
+            let computed =
+                ctx.try_map_chunks(&face_pcurve_jobs, 32, |fork_ctx, &(pc_seq, surface_seq)| {
+                    let surface_id = crate::ids::surface(&crate::ids::Stem::directory(surface_seq));
+                    let Some(support_geometry) = surface_positions
+                        .get(surface_id.as_str())
+                        .and_then(|position| ir.geometry.surfaces.get(*position))
+                        .map(|surface| &surface.geometry)
+                    else {
+                        return Ok::<_, CodecError>(None);
+                    };
+                    let support = SurfaceSupport {
+                        sequence: surface_seq,
+                        id: &surface_id,
+                        geometry: support_geometry,
+                        factor,
+                    };
+                    match resolve_pcurve(
+                        &model_index,
+                        pc_seq,
+                        &support,
+                        &shared,
+                        fork_ctx,
+                        Some(&composite_index),
+                    ) {
+                        Ok(resolved) => Ok(Some(((pc_seq, surface_seq), resolved))),
+                        Err(error) => {
+                            error.non_resource()?;
+                            Ok(None)
+                        }
+                    }
+                })?;
+            let mut map = PrecomputedPcurves::with_capacity(face_pcurve_jobs.len());
+            for (key, value) in computed.flatten() {
+                map.insert(key, value);
+            }
+            single_body_precomputed = Some(map);
+        }
+    } else if body_definitions.len() >= 2 && !schedule.runs_serially() {
         let base_edges_by_curve = EdgesByCurve::from_edges(&ir.geometry.edges);
         let pcurve_cache = std::sync::OnceLock::new();
         let shared = BrepSharedContext {
@@ -1987,17 +2282,12 @@ pub(super) fn project(
             loops: &loops,
             vertex_lists: &vertex_lists,
             edge_lists: &edge_lists,
+            entries: &entries,
+            records: &records,
+            precision: global.real_precision(),
             factor,
             tolerance,
             _marker: std::marker::PhantomData,
-        };
-        let body_face_count = |definition: &BodyDefinition<'_>| -> usize {
-            definition
-                .shells
-                .iter()
-                .filter_map(|(sequence, _)| shell_definitions.get(sequence))
-                .map(|shell| shell.faces.len())
-                .sum()
         };
         let mut order: Vec<usize> = (0..body_definitions.len()).collect();
         order.sort_by(|&left, &right| {
@@ -2045,7 +2335,9 @@ pub(super) fn project(
                     potential_edge_curves.extend(staged.added_curves.iter().cloned());
                 }
                 pre_staged.push(staged);
-                committed_bodies += 1;
+                committed_bodies = committed_bodies
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("IGES committed body count overflows"))?;
             }
         }
     }
@@ -2076,17 +2368,21 @@ pub(super) fn project(
             loops: &loops,
             vertex_lists: &vertex_lists,
             edge_lists: &edge_lists,
+            entries: &entries,
+            records: &records,
+            precision: global.real_precision(),
             factor,
             tolerance,
             _marker: std::marker::PhantomData,
         };
         let mut edges_lookup = BrepEdgesLookup::Owned(&mut edges_by_curve);
         let mut pcurve_lookup = BrepPcurveLookup::Owned(&mut pcurve_indexes);
-        let staged = stage_brep_body(
+        let staged = stage_brep_body_with_precomputed(
             definition,
             &shared,
             &mut edges_lookup,
             &mut pcurve_lookup,
+            single_body_precomputed.as_ref(),
             ctx,
         )?;
         drop(pcurve_indexes);

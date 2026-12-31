@@ -85,3 +85,23 @@ fn overlapping_logical_record_streams_are_charged_for_what_exceeds_the_file() {
             if refused.operation == "catia_logical_stream_bytes"
     ));
 }
+
+#[test]
+fn a_stream_longer_than_the_file_is_not_a_record_source() {
+    let mut scan = crate::test_support::with_service_context(|ctx| {
+        crate::container::scan_bytes(ctx, standard_catpart())
+    })
+    .expect("scan the container");
+    let half = u32::try_from(scan.data.len() / 2).expect("fixture value fits u32");
+    let mut repeated = test_descriptor("Repeated", 1, half);
+    repeated.extents = vec![repeated.extents[0].clone(); 3];
+    scan.inner = None;
+    scan.outer = Some(InnerDir {
+        inner: 0,
+        header_offset: 0,
+        descriptors: vec![test_descriptor("First", 0, half), repeated],
+    });
+    let sources = consolidated_record_sources(&scan);
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].len(), 1);
+}

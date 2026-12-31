@@ -318,9 +318,9 @@ fn project_hole<'a>(
         &[],
         histories,
         &lanes,
-        (None, None),
+        (None, None, None),
         witnessed,
-        &StreamVotes::default(),
+        &mut StreamVotes::default(),
     )
     .unwrap();
     if let (Some(hole_rec), Some(pos_rec)) = (

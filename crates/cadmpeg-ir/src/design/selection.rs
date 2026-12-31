@@ -21,21 +21,19 @@ use super::ids::{ContainerId, PublicationId};
 use super::names::{CodecName, NameKind, NativeName, TopoName};
 use super::ops::sketch::{Planar, SketchEntity};
 use super::refs::{ConfigurationRef, EntityRef, Position};
+use crate::brep::Topology;
 use crate::design::ids::FeatureId;
 use crate::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
-use crate::document::Topology;
-use crate::geometry::parallel::planes;
 use crate::geometry::{InlineCurve, InlineSurface};
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::math::Point3;
 use crate::members::BodySelectionError;
+use crate::scalar::UnitVector3;
 use crate::scalar::{Angle, FiniteReal, Length};
+use crate::scalar::{FinitePoint2, FinitePoint3};
 use crate::structural_order::StructuralOrd;
+use crate::topology::parallel::planes;
 use crate::topology::Sense;
-use crate::units::UnitVector3;
-use crate::units::{FinitePoint2, FinitePoint3};
-
-mod witness;
 
 mod sealed {
     pub trait Order {}
@@ -800,6 +798,20 @@ impl OccurrencePath {
             .map(|step| step.occurrence.occurrence_id())
             .collect()
     }
+
+    /// The occurrence id of the first step, or `None` if the path is empty or
+    /// its first step is `Native`.
+    #[must_use]
+    pub fn first_occurrence_id(&self) -> Option<&OccurrenceId> {
+        self.0.first()?.occurrence.occurrence_id()
+    }
+
+    /// The occurrence id of the last step, or `None` if the path is empty or
+    /// its last step is `Native`.
+    #[must_use]
+    pub fn last_occurrence_id(&self) -> Option<&OccurrenceId> {
+        self.0.last()?.occurrence.occurrence_id()
+    }
 }
 
 /// The path through occurrences of this document, outermost first, each read
@@ -888,6 +900,26 @@ pub enum PrincipalEntity {
     Origin,
     /// The frame.
     Frame,
+}
+
+impl PickTarget {
+    /// Whether this target names a curve or edge, or a sketch entity.
+    ///
+    /// When `any_kind` is `true`, a multi-kind entity name matches if any of
+    /// its kinds is [`NameKind::Curve`] or [`NameKind::Edge`]; otherwise only a
+    /// sole `Curve` or `Edge` kind matches.
+    #[must_use]
+    pub fn picks_curve(&self, any_kind: bool) -> bool {
+        match self {
+            Self::Entity(name) if any_kind => {
+                let kinds = name.kinds();
+                kinds.contains(&NameKind::Curve) || kinds.contains(&NameKind::Edge)
+            }
+            Self::Entity(name) => matches!(name.kind(), Some(NameKind::Edge | NameKind::Curve)),
+            Self::SketchEntity(_) | Self::SpatialSketchEntity(_) => true,
+            _ => false,
+        }
+    }
 }
 
 impl PrincipalEntity {
@@ -1487,8 +1519,8 @@ impl<'de> Deserialize<'de> for NativeSelections {
 mod tests {
     use super::PrincipalEntity;
     use crate::math::Point3;
+    use crate::scalar::UnitVector3;
     use crate::topology::Sense;
-    use crate::units::UnitVector3;
 
     #[test]
     fn a_principal_plane_gives_the_sense_and_distance_of_a_parallel_plane() {

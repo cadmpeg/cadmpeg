@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{face_placement, projection};
+use super::projection;
 use std::collections::BTreeSet;
 
 use super::*;
@@ -136,19 +136,4 @@ fn a_paired_point_off_its_lines_stays_native() {
     );
     assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
     assert!(loss.message.starts_with("1 "));
-}
-
-#[test]
-fn a_face_exclusion_does_not_recount_paired_points() {
-    use crate::sketch::exclude_face_placed;
-
-    let inventory = paired_on_square([0x8000_0008, 0x8000_000b]);
-    let mut projected = projection(&inventory);
-    assert_eq!(projected.unprojected_paired, 0);
-    assert_eq!(projected.reads.constraints.len(), 2);
-    let face = face_placement(&inventory.sketches[0].header, 1, 11);
-    exclude_face_placed(&mut projected, &inventory, &[face]).expect("face exclusion");
-    assert!(projected.reads.constraints.is_empty());
-    assert_eq!(projected.assembly_face_constraints, 2);
-    assert_eq!(projected.unprojected_paired, 0);
 }

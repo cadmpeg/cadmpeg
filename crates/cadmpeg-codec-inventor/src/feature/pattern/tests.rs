@@ -254,7 +254,7 @@ fn pattern_signature(operation: &Operation) -> serde_json::Value {
         "direction": axis.direction.get(), "spacing": axis.spacing.get(), "count": axis.count, "symmetric": axis.symmetric,
         "whole_length": axis.whole_length, "count_parameter": axis.count_parameter.as_ref().map(cadmpeg_ir::design::ids::ParameterId::as_str)
     }));
-    cadmpeg_core::json!({ "seeds": seeds, "direction": direction.map(cadmpeg_ir::units::NonzeroVector3::get),
+    cadmpeg_core::json!({ "seeds": seeds, "direction": direction.map(cadmpeg_ir::scalar::NonzeroVector3::get),
         "spacing": spacing.get(), "count": count, "symmetric": symmetric, "second": second, "omitted": omitted })
 }
 
@@ -911,7 +911,7 @@ fn both_pattern_directions_apply_each_reversal_independently() {
 fn cached_edge_directions_check_both_source_slots_and_their_frame_lengths() {
     for version in [19, 25, 29, 30, 31] {
         assert!(project_fixture(&pattern(version, true), |operands, _, _| {
-            operands.note_record("generated", 93, super::super::FACE_ITEM_TYPE);
+            operands.note_record("generated", 93, crate::pmdc::class_offsets::FACE_ITEM_TYPE);
             for ordinal in [87, 89] {
                 operands
                     .raw
@@ -1205,6 +1205,45 @@ fn a_circular_pattern_seeds_a_rectangular_pattern() {
         );
     })
     .is_some());
+}
+
+#[test]
+fn oblique_work_axis_scaled_by_seven_matches_cached_span() {
+    let mut bytes = content_at(7, 25, &[-1, 3]);
+    for value in [0u32; 4] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    push_fields(&mut bytes, "u16:2 u16:0x3000 u32:0");
+    for value in [0.0, 0.0, 0.0, 0.7, 1.4, 2.1] {
+        bytes.extend_from_slice(&f64::to_le_bytes(value));
+    }
+    bytes.push(0);
+    let axis = with_bytes(&bytes, |ctx, source| {
+        super::super::parse_work_axis(ctx, source, 25)
+    })
+    .expect("valid synthetic pattern fixture");
+    let cached_axis = Located::new(
+        axis,
+        RecordTypeId::from_bytes(WORK_AXIS_TYPE),
+        segment(),
+        91,
+    );
+    let source = pattern(25, false);
+    let feature = project_fixture(&source, |operands, _, properties| {
+        operands
+            .raw
+            .insert(("generated".into(), 91), Some(WORK_AXIS_TYPE));
+        if let Some(Some(Operand::Line { span, .. })) =
+            operands.records.get_mut(&("generated".into(), 87))
+        {
+            *span = Vector3::new(0.1, 0.2, 0.3);
+        }
+        properties.push(cached_axis);
+    });
+    assert!(
+        feature.is_some(),
+        "oblique work axis scaled by 7 must match cached span"
+    );
 }
 
 mod body_seeds;

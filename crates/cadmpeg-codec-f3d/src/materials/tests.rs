@@ -19,6 +19,7 @@ use zip::CompressionMethod;
 
 use crate::loss::F3dLossCode;
 use crate::test_support::body_map_fixture::resolved_body_binding;
+use crate::test_support::lp_utf16;
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::native_fixture::{
     f3d_native, f3d_native_mut, update_f3d_native, TestEncode,
@@ -33,13 +34,9 @@ use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::zip_fixture::{
     f3d_with_smbh, f3d_with_smbh_and_instance_properties, f3d_with_smbh_and_protein, with_scan,
 };
-use crate::test_support::{lp_ascii, lp_utf16};
 use crate::F3dCodec;
 
-use super::{
-    decode_definition_catalog_record, merge_definition_catalog_record, DefinitionCatalog,
-    RECORD_MARKER, STREAM_HEADER_LEN,
-};
+use super::{RECORD_MARKER, STREAM_HEADER_LEN};
 
 fn three_record_instance() -> Vec<u8> {
     instance_of(&[
@@ -285,59 +282,6 @@ fn a_zstandard_protein_archive_decodes_and_patches() {
 }
 
 #[test]
-fn definition_catalog_uses_page_boundaries_when_payload_contains_a_start_marker() {
-    let category: String = std::iter::repeat_n('x', 0x1_0080).collect();
-    let mut logical = RECORD_MARKER.to_vec();
-    lp_ascii(&mut logical, "GenericSchema");
-    logical.push(0);
-    lp_ascii(&mut logical, "Prism-001");
-    lp_ascii(&mut logical, "Prism-001");
-    logical.extend_from_slice(&2_u32.to_le_bytes());
-    lp_ascii(&mut logical, &category);
-    lp_ascii(&mut logical, "Default");
-    lp_ascii(&mut logical, "Generated appearance");
-    logical.extend_from_slice(&0_u32.to_le_bytes());
-    logical.extend_from_slice(&1_u32.to_le_bytes());
-    lp_ascii(&mut logical, "");
-
-    let paged = super::page_logical(&logical).expect("page catalog record");
-    let frames = cadmpeg_protein::framing::record_frames(&paged).expect("frame catalog pages");
-    let [frame] = frames.as_slice() else {
-        panic!("marker-shaped length prefix must remain inside one logical record")
-    };
-    let decoded =
-        decode_definition_catalog_record(frame.bytes()).expect("decode framed definition record");
-    assert_eq!(decoded.schema, "GenericSchema");
-    assert_eq!(decoded.asset_id, "Prism-001");
-    assert_eq!(decoded.category.as_deref(), Some(category.as_str()));
-}
-
-#[test]
-fn definition_catalog_uses_asset_and_schema_identity() {
-    fn definition(asset: &str, category: &str) -> DefinitionCatalog {
-        DefinitionCatalog {
-            schema: "PrismMetalSchema".into(),
-            asset_id: asset.into(),
-            category: Some(category.into()),
-        }
-    }
-
-    let mut definitions = std::collections::HashMap::new();
-    merge_definition_catalog_record(&mut definitions, definition("Prism-256", "Metal/Steel"));
-    merge_definition_catalog_record(&mut definitions, definition("Prism-256", "Metal/Steel"));
-    assert_eq!(definitions.len(), 1);
-
-    merge_definition_catalog_record(&mut definitions, definition("Prism-256", "Metal/Stainless"));
-    let key = ("Prism-256".to_owned(), "PrismMetalSchema".to_owned());
-    assert_eq!(definitions[&key].category, None);
-
-    let mut second_schema = definition("Prism-256", "Metal/Steel");
-    second_schema.schema = "GenericSchema".into();
-    merge_definition_catalog_record(&mut definitions, second_schema);
-    assert_eq!(definitions.len(), 2);
-}
-
-#[test]
 fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let first = resolved_body_binding(
@@ -391,6 +335,7 @@ fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
         &std::collections::HashMap::new(),
         &super::index_body_bindings(&[first, second]),
         &mut super::BodySelections::default(),
+        &mut Vec::new(),
     )
     .expect("blob-qualified material binding");
     let [binding] = projected.as_slice() else {
@@ -667,13 +612,6 @@ fn unknown_texture_distance_unit_omits_typed_texture_and_counts_loss() {
     assert!(catalog.appearances[0].textures.is_empty());
 }
 
-fn schema_appearances(
-    records: &[cadmpeg_protein::DecodedRecord],
-) -> Result<(Vec<cadmpeg_ir::appearance::Appearance>, usize), cadmpeg_core::CodecError> {
-    super::appearances_from_schema_records(records)
-        .map(|catalog| (catalog.appearances, catalog.untyped_distances))
-}
-
 #[test]
 fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
     use cadmpeg_ir::appearance::{Appearance, AppearanceTarget};
@@ -732,6 +670,7 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
             owner: crate::materials::EntryOwner::Unknown,
             common_form: true,
         }],
+        &std::collections::BTreeSet::new(),
     )
     .expect("unique face appearance");
 
@@ -787,6 +726,7 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
             owner: crate::materials::EntryOwner::Unknown,
             common_form: true,
         }],
+        &std::collections::BTreeSet::new(),
     )
     .expect("a face material attribute with two GUID operands selects none");
     let [loss] = losses.as_slice() else {
@@ -853,8 +793,12 @@ fn legacy_face_assignment_color_precedes_appearance_base_but_not_brep_color() {
     };
 
     let mut ir = make_ir();
-    crate::decode::resolve_face_appearance_bindings(&mut ir, std::slice::from_ref(&assignment))
-        .expect("legacy face assignment");
+    crate::decode::resolve_face_appearance_bindings(
+        &mut ir,
+        std::slice::from_ref(&assignment),
+        &std::collections::BTreeSet::new(),
+    )
+    .expect("legacy face assignment");
     assert_eq!(ir.geometry.faces[0].color, Some(assignment_color));
     assert_eq!(ir.model.appearance_bindings.len(), 1);
 
@@ -863,6 +807,7 @@ fn legacy_face_assignment_color_precedes_appearance_base_but_not_brep_color() {
     crate::decode::resolve_face_appearance_bindings(
         &mut explicit,
         std::slice::from_ref(&assignment),
+        &std::collections::BTreeSet::new(),
     )
     .expect("explicit face color");
     assert_eq!(explicit.geometry.faces[0].color, Some(explicit_color));
@@ -872,6 +817,7 @@ fn legacy_face_assignment_color_precedes_appearance_base_but_not_brep_color() {
     crate::decode::resolve_face_appearance_bindings(
         &mut no_asset,
         std::slice::from_ref(&assignment),
+        &std::collections::BTreeSet::new(),
     )
     .expect("face color independent of appearance lookup");
     assert_eq!(no_asset.geometry.faces[0].color, Some(assignment_color));
@@ -915,6 +861,7 @@ fn duplicate_face_assignments_with_conflicting_colors_state_none() {
     let losses = crate::decode::resolve_face_appearance_bindings(
         &mut ir,
         &[assignment(0.25), assignment(0.75)],
+        &std::collections::BTreeSet::new(),
     )
     .expect("the face states no colour");
     assert_eq!(ir.geometry.faces[0].color, None);
@@ -1436,7 +1383,7 @@ fn a_protein_appearance_record_truncated_past_its_guid_is_refused() {
     super::push_lp_text(&mut logical, "GenericSchema").unwrap();
     super::push_lp_text(&mut logical, guid).unwrap();
     logical.extend_from_slice(&u32::MAX.to_le_bytes());
-    let instance = super::page_logical(&logical).unwrap();
+    let instance = cadmpeg_protein::framing::page_logical(&logical).unwrap();
 
     let options = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -1496,10 +1443,334 @@ fn transparent_generic_record(transparency: f64) -> cadmpeg_protein::DecodedReco
 }
 
 #[test]
-fn generic_transparency_refuses_values_outside_the_unit_interval() {
+fn generic_transparency_outside_unit_interval_is_reported_without_applying() {
     for transparency in [-0.25, 1.25] {
         let record = transparent_generic_record(transparency);
-        let error = schema_appearances(&[record]).unwrap_err();
-        assert!(error.to_string().contains("generic_transparency"));
+        let catalog = super::appearances_from_schema_records(&[record])
+            .expect("invalid transparency does not drop the catalog");
+        assert_eq!(
+            catalog.appearances[0]
+                .base_color
+                .map(cadmpeg_ir::topology::Color::a),
+            Some(1.0)
+        );
+        assert_eq!(
+            catalog.invalid_transparencies,
+            ["11111111-2222-3333-4444-555555555555"]
+        );
     }
+}
+
+#[test]
+fn a_corrupt_schema_does_not_abort_healthy_schema_decoding() {
+    let mut color = Vec::new();
+    for channel in [0.25_f64, 0.5, 0.75, 1.0] {
+        color.extend_from_slice(&channel.to_le_bytes());
+    }
+    color.push(0);
+    let instance = instance_of(&[("GenericSchema", "healthy-guid", &color)]);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    let mut protein = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, content) in [
+        ("Schemas/BadSchema.xml", &b"<Schema><UID val=\"Bad"[..]),
+        (
+            "Schemas/GenericSchema.xml",
+            &br#"<Schema><UID val="GenericSchema"/><Color id="generic_diffuse" allowconnectedassets="single"/></Schema>"#[..],
+        ),
+        ("AssetData/InstanceProperties.bin", instance.as_slice()),
+    ] {
+        protein.start_file(name, stored).unwrap();
+        protein.write_all(content).unwrap();
+    }
+    let protein = protein.finish().unwrap().into_inner();
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut archive, stored);
+    archive
+        .start_file(
+            "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein",
+            stored,
+        )
+        .unwrap();
+    archive.write_all(&protein).unwrap();
+    let decoded =
+        crate::test_support::native_fixture::decode_full(&archive.finish().unwrap().into_inner());
+    let [appearance] = decoded.ir().model.appearances.as_slice() else {
+        panic!(
+            "expected one decoded appearance, got {}",
+            decoded.ir().model.appearances.len()
+        );
+    };
+    assert_eq!(
+        appearance.base_color,
+        cadmpeg_ir::topology::Color::new(0.25, 0.5, 0.75, 1.0),
+        "healthy schema must decode even when another schema entry is corrupt"
+    );
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == cadmpeg_ir::unknown::part::Cause::Unreadable.kind()));
+}
+
+#[test]
+fn invalid_transparency_keeps_valid_appearances_and_charges_loss() {
+    let generic_record = |transparency: f64| {
+        let mut values = Vec::new();
+        for channel in [0.25_f64, 0.5, 0.75, 1.0] {
+            values.extend_from_slice(&channel.to_le_bytes());
+        }
+        values.extend_from_slice(&transparency.to_le_bytes());
+        values
+    };
+    let bad = generic_record(1.25);
+    let good = generic_record(0.25);
+    let instance = instance_of(&[
+        ("GenericSchema", "bad-transparency-guid", &bad),
+        ("GenericSchema", "good-transparency-guid", &good),
+    ]);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    let mut protein = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, content) in [
+        (
+            "Schemas/GenericSchema.xml",
+            &br#"<Schema><UID val="GenericSchema"/><Color id="generic_diffuse"/><Float id="generic_transparency"/></Schema>"#[..],
+        ),
+        ("AssetData/InstanceProperties.bin", instance.as_slice()),
+    ] {
+        protein.start_file(name, stored).unwrap();
+        protein.write_all(content).unwrap();
+    }
+    let protein = protein.finish().unwrap().into_inner();
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut archive, stored);
+    archive
+        .start_file(
+            "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein",
+            stored,
+        )
+        .unwrap();
+    archive.write_all(&protein).unwrap();
+    let decoded =
+        crate::test_support::native_fixture::decode_full(&archive.finish().unwrap().into_inner());
+    let appearances = &decoded.ir().model.appearances;
+    assert_eq!(appearances.len(), 2, "both appearances must survive");
+    let invalid = appearances
+        .iter()
+        .find(|appearance| appearance.asset_guid.as_deref() == Some("bad-transparency-guid"))
+        .expect("invalid appearance kept");
+    assert_eq!(
+        invalid.base_color,
+        cadmpeg_ir::topology::Color::new(0.25, 0.5, 0.75, 1.0)
+    );
+    let valid = appearances
+        .iter()
+        .find(|appearance| appearance.asset_guid.as_deref() == Some("good-transparency-guid"))
+        .expect("valid appearance kept");
+    assert_eq!(
+        valid.base_color,
+        cadmpeg_ir::topology::Color::new(0.25, 0.5, 0.75, 0.75)
+    );
+    assert_eq!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "material.transparency-invalid")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn odd_guid_and_conflicting_appearances_keep_first_reading_and_charge_loss() {
+    let instance = instance_of(&[
+        ("GenericSchema", "phys #1: bad", &[]),
+        ("GenericSchema", "dup-guid", &[]),
+        ("PrismOpaqueSchema", "dup-guid", &[]),
+    ]);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    let mut protein = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, content) in [
+        (
+            "Schemas/GenericSchema.xml",
+            &br#"<Schema><UID val="GenericSchema"/></Schema>"#[..],
+        ),
+        (
+            "Schemas/PrismOpaqueSchema.xml",
+            &br#"<Schema><UID val="PrismOpaqueSchema"/></Schema>"#[..],
+        ),
+        ("AssetData/InstanceProperties.bin", instance.as_slice()),
+    ] {
+        protein.start_file(name, stored).unwrap();
+        protein.write_all(content).unwrap();
+    }
+    let protein = protein.finish().unwrap().into_inner();
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut archive, stored);
+    archive
+        .start_file(
+            "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein",
+            stored,
+        )
+        .unwrap();
+    archive.write_all(&protein).unwrap();
+    let decoded =
+        crate::test_support::native_fixture::decode_full(&archive.finish().unwrap().into_inner());
+    let appearances = &decoded.ir().model.appearances;
+    assert_eq!(appearances.len(), 2);
+    assert!(appearances
+        .iter()
+        .any(|appearance| appearance.asset_guid.as_deref() == Some("phys #1: bad")));
+    let dup = appearances
+        .iter()
+        .find(|appearance| appearance.asset_guid.as_deref() == Some("dup-guid"))
+        .expect("first reading kept");
+    assert_eq!(dup.schema.as_deref(), Some("GenericSchema"));
+    assert_eq!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::MaterialGuidAmbiguous.kind())
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn conflicting_physical_materials_keep_first_and_description_names_material() {
+    fn phys_record<'a>(guid: &'a str, base: &'a str, label: &str) -> (&'a str, &'a str, Vec<u8>) {
+        let mut values = Vec::new();
+        super::push_lp_text(&mut values, label).unwrap();
+        (guid, base, values)
+    }
+    let make_protein = |records: &[(&str, &str, Vec<u8>)], description: &str| {
+        let mut instance = Vec::new();
+        for (guid, base, values) in records {
+            let mut logical = RECORD_MARKER.to_vec();
+            for field in ["PhysMatSchema", guid, base, ""] {
+                super::push_lp_text(&mut logical, field).unwrap();
+            }
+            logical.extend_from_slice(values);
+            if instance.is_empty() {
+                instance
+                    .extend_from_slice(&(u32::try_from(super::PAGE_SIZE).unwrap()).to_le_bytes());
+                instance.extend_from_slice(&[0; STREAM_HEADER_LEN - 4]);
+            }
+            let body = &logical[RECORD_MARKER.len()..];
+            let mut page = super::TERMINAL_MARKER.to_vec();
+            page.extend_from_slice(&u16::try_from(body.len()).unwrap().to_le_bytes());
+            page.extend_from_slice(&[0; 2]);
+            page.extend_from_slice(body);
+            page.resize(super::PAGE_SIZE, 0);
+            instance.extend_from_slice(&page);
+        }
+        let mut def = RECORD_MARKER.to_vec();
+        super::push_lp_text(&mut def, "PhysMatSchema").unwrap();
+        def.push(0);
+        super::push_lp_text(&mut def, "SteelBase").unwrap();
+        super::push_lp_text(&mut def, "SteelBase").unwrap();
+        def.extend_from_slice(&2_u32.to_le_bytes());
+        super::push_lp_text(&mut def, "Metal/Steel").unwrap();
+        super::push_lp_text(&mut def, "Default").unwrap();
+        super::push_lp_text(&mut def, description).unwrap();
+        def.extend_from_slice(&0_u32.to_le_bytes());
+        def.extend_from_slice(&0_u32.to_le_bytes());
+        let catalog = cadmpeg_protein::framing::page_logical(&def).unwrap();
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+        let mut protein = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, content) in [
+            (
+                "Schemas/PhysMatSchema.xml",
+                &br#"<Schema><UID val="PhysMatSchema"/><String id="physmat_Label"/></Schema>"#[..],
+            ),
+            ("AssetData/InstanceProperties.bin", instance.as_slice()),
+            (
+                "AssetData/DefinitionIteratorProperties.bin",
+                catalog.as_slice(),
+            ),
+        ] {
+            protein.start_file(name, stored).unwrap();
+            protein.write_all(content).unwrap();
+        }
+        protein.finish().unwrap().into_inner()
+    };
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut archive, stored);
+    archive
+        .start_file(
+            "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein",
+            stored,
+        )
+        .unwrap();
+    archive
+        .write_all(&make_protein(
+            &[phys_record("PHYS-1", "SteelBase", "")],
+            "Carbon steel",
+        ))
+        .unwrap();
+    archive
+        .start_file(
+            "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.1.protein",
+            stored,
+        )
+        .unwrap();
+    archive
+        .write_all(&make_protein(
+            &[phys_record("phys-1", "SteelBase", "Other Steel")],
+            "Carbon steel",
+        ))
+        .unwrap();
+    let bytes = archive.finish().unwrap().into_inner();
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, root) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &bytes,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .unwrap();
+    let scan = crate::container::scan(&ctx, root).unwrap();
+    let assets = super::decode_assets(&ctx, &scan).unwrap();
+    assert_eq!(
+        assets
+            .phys_defs
+            .get("phys-1")
+            .and_then(|m| m.name.as_deref()),
+        Some("Carbon steel")
+    );
+    assert_eq!(
+        assets
+            .losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::MaterialGuidAmbiguous.kind())
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn generic_connection_delta_rejects_u32_max_length_and_advances_valid_entries() {
+    let mut overflowing = vec![0_u8; 112];
+    overflowing[102] = 1;
+    overflowing[104..108].copy_from_slice(&1_u32.to_le_bytes());
+    overflowing[108..112].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(super::generic_connection_delta(&overflowing, 0), None);
+
+    let mut one_entry = vec![0_u8; 115];
+    one_entry[102] = 1;
+    one_entry[104..108].copy_from_slice(&1_u32.to_le_bytes());
+    one_entry[108..112].copy_from_slice(&3_u32.to_le_bytes());
+    assert_eq!(super::generic_connection_delta(&one_entry, 0), Some(12));
+
+    let mut two_entries = vec![0_u8; 123];
+    two_entries[102] = 1;
+    two_entries[104..108].copy_from_slice(&2_u32.to_le_bytes());
+    two_entries[108..112].copy_from_slice(&2_u32.to_le_bytes());
+    two_entries[114..118].copy_from_slice(&5_u32.to_le_bytes());
+    assert_eq!(super::generic_connection_delta(&two_entries, 0), Some(20));
+
+    let mut zero_entries = vec![0_u8; 103];
+    zero_entries[102] = 0;
+    assert_eq!(super::generic_connection_delta(&zero_entries, 0), Some(0));
 }

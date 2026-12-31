@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Persistent references, class tags, lost-edge references, visual tokens and material assignments.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::identity::{DesignEntityId, RecordedValue};
 use serde::{Deserialize, Serialize};
@@ -79,7 +80,12 @@ impl DesignClassTag {
     pub fn code(&self) -> u32 {
         self.0
             .bytes()
-            .fold(0, |value, digit| value * 10 + u32::from(digit - b'0'))
+            .try_fold(0_u32, |value, digit| {
+                value
+                    .checked_mul(10)?
+                    .checked_add(u32::from(digit.checked_sub(b'0')?))
+            })
+            .unwrap_or(0)
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -108,20 +114,6 @@ pub struct LostEdgeReference {
     pub next_class_tag: DesignClassTag,
     /// Record index of the following indexed record.
     pub next_record_index: u32,
-}
-
-#[derive(Serialize)]
-struct LostEdgeReferenceWireRef<'a> {
-    id: &'a str,
-    record_byte_offset: u64,
-    class_tag_offset: u64,
-    class_tag: &'a str,
-    record_index: u32,
-    record_index_offset: u64,
-    byte_offset: u64,
-    next_byte_offset: u64,
-    next_class_tag: &'a str,
-    next_record_index: u32,
 }
 
 impl Serialize for LostEdgeReference {
@@ -168,43 +160,55 @@ impl LostEdgeReference {
         self.record_byte_offset
     }
     pub fn class_tag_offset(&self) -> u64 {
-        self.record_byte_offset + 4
+        self.record_byte_offset
+            .checked_add(4)
+            .unwrap_or(self.record_byte_offset)
     }
     pub fn record_index_offset(&self) -> u64 {
-        self.record_byte_offset + 7
+        self.record_byte_offset
+            .checked_add(7)
+            .unwrap_or(self.record_byte_offset)
     }
     pub fn byte_offset(&self) -> u64 {
-        self.record_byte_offset + 29
+        self.record_byte_offset
+            .checked_add(29)
+            .unwrap_or(self.record_byte_offset)
     }
     pub fn next_byte_offset(&self) -> u64 {
-        self.record_byte_offset + 48
+        self.record_byte_offset
+            .checked_add(48)
+            .unwrap_or(self.record_byte_offset)
     }
 }
 
-/// A construction-history edge selection that Fusion could not re-resolve.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct LostEdgeReferenceWire {
-    /// Globally unique deterministic identifier for this native record.
-    id: String,
-    /// Byte offset of the unresolved record's indexed header.
-    record_byte_offset: u64,
-    /// Byte offset of the unresolved record's three-byte class tag.
-    class_tag_offset: u64,
-    /// Source per-file dynamic three-digit ASCII class tag of the unresolved record.
-    class_tag: String,
-    /// Source `BulkStream` record index of the unresolved edge selection.
-    record_index: u32,
-    /// Byte offset of `record_index`.
-    record_index_offset: u64,
-    /// Byte offset of the `EDGE_REFERENCE_LOST` marker in its Design `BulkStream`.
-    byte_offset: u64,
-    /// Byte offset of the indexed header immediately following this record.
-    next_byte_offset: u64,
-    /// Per-file dynamic class tag of the following indexed record.
-    next_class_tag: String,
-    /// Record index of the following indexed record.
-    next_record_index: u32,
+crate::wire_forms::wire_forms! {
+    /// A construction-history edge selection that Fusion could not re-resolve.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct LostEdgeReferenceWire;
+    #[derive(Serialize)]
+    struct LostEdgeReferenceWireRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native record.
+        id: String => &'a str,
+        /// Byte offset of the unresolved record's indexed header.
+        record_byte_offset: u64,
+        /// Byte offset of the unresolved record's three-byte class tag.
+        class_tag_offset: u64,
+        /// Source per-file dynamic three-digit ASCII class tag of the unresolved record.
+        class_tag: String => &'a str,
+        /// Source `BulkStream` record index of the unresolved edge selection.
+        record_index: u32,
+        /// Byte offset of `record_index`.
+        record_index_offset: u64,
+        /// Byte offset of the `EDGE_REFERENCE_LOST` marker in its Design `BulkStream`.
+        byte_offset: u64,
+        /// Byte offset of the indexed header immediately following this record.
+        next_byte_offset: u64,
+        /// Per-file dynamic class tag of the following indexed record.
+        next_class_tag: String => &'a str,
+        /// Record index of the following indexed record.
+        next_record_index: u32,
+    }
 }
 
 impl TryFrom<LostEdgeReferenceWire> for LostEdgeReference {
@@ -237,24 +241,6 @@ impl TryFrom<LostEdgeReferenceWire> for LostEdgeReference {
             );
         }
         Ok(record)
-    }
-}
-
-#[cfg(test)]
-impl From<LostEdgeReference> for LostEdgeReferenceWire {
-    fn from(record: LostEdgeReference) -> Self {
-        Self {
-            record_byte_offset: record.record_byte_offset(),
-            class_tag_offset: record.class_tag_offset(),
-            record_index_offset: record.record_index_offset(),
-            byte_offset: record.byte_offset(),
-            next_byte_offset: record.next_byte_offset(),
-            id: record.id,
-            class_tag: record.class_tag.into(),
-            record_index: record.record_index,
-            next_class_tag: record.next_class_tag.into(),
-            next_record_index: record.next_record_index,
-        }
     }
 }
 
@@ -335,26 +321,6 @@ pub struct DesignMaterialAssignment {
     pub visual_preset: Option<RecordedValue<String>>,
 }
 
-#[derive(Serialize)]
-struct DesignMaterialAssignmentWireRef<'a> {
-    id: &'a str,
-    asm_body_key: u64,
-    asm_body_key_offset: u64,
-    entity_suffix_offset: u64,
-    entity_id: &'a str,
-    entity_id_offset: u64,
-    visual_guid: &'a DesignVisualToken,
-    visual_guid_offset: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    physical_token: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    physical_token_offset: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    visual_preset: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    visual_preset_offset: Option<u64>,
-}
-
 impl Serialize for DesignMaterialAssignment {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         DesignMaterialAssignmentWireRef {
@@ -381,54 +347,42 @@ impl Serialize for DesignMaterialAssignment {
     }
 }
 
-/// One Design `BulkStream` material assignment joining a design entity to visual assets.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct DesignMaterialAssignmentWire {
-    /// Globally unique deterministic identifier for this native record.
-    id: String,
-    /// ASM body key resolved through the Design body map.
-    asm_body_key: u64,
-    /// Byte offset of the body-map ASM key.
-    asm_body_key_offset: u64,
-    /// Byte offset of the body-map entity suffix.
-    entity_suffix_offset: u64,
-    /// UTF-16 design-entity id.
-    entity_id: String,
-    /// Byte offset of the UTF-16 entity-id code units.
-    entity_id_offset: u64,
-    /// Complete serialized visual token.
-    visual_guid: DesignVisualToken,
-    /// Byte offset of the UTF-16 visual-token code units.
-    visual_guid_offset: u64,
-    /// Physical-material token, when present.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_physical_token"
-    )]
-    physical_token: Option<String>,
-    /// Byte offset of the UTF-16 physical token, when present.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_physical_token_offset"
-    )]
-    physical_token_offset: Option<u64>,
-    /// Visual preset name, when present.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_visual_preset"
-    )]
-    visual_preset: Option<String>,
-    /// Byte offset of the UTF-16 preset name, when present.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_visual_preset_offset"
-    )]
-    visual_preset_offset: Option<u64>,
+crate::wire_forms::wire_forms! {
+    /// One Design `BulkStream` material assignment joining a design entity to visual assets.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignMaterialAssignmentWire;
+    #[derive(Serialize)]
+    struct DesignMaterialAssignmentWireRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native record.
+        id: String => &'a str,
+        /// ASM body key resolved through the Design body map.
+        asm_body_key: u64,
+        /// Byte offset of the body-map ASM key.
+        asm_body_key_offset: u64,
+        /// Byte offset of the body-map entity suffix.
+        entity_suffix_offset: u64,
+        /// UTF-16 design-entity id.
+        entity_id: String => &'a str,
+        /// Byte offset of the UTF-16 entity-id code units.
+        entity_id_offset: u64,
+        /// Complete serialized visual token.
+        visual_guid: DesignVisualToken => &'a DesignVisualToken,
+        /// Byte offset of the UTF-16 visual-token code units.
+        visual_guid_offset: u64,
+        /// Physical-material token, when present.
+        #[serde(default, deserialize_with = "deserialize_physical_token", skip_serializing_if = "Option::is_none")]
+        physical_token: Option<String> => Option<&'a str>,
+        /// Byte offset of the UTF-16 physical token, when present.
+        #[serde(default, deserialize_with = "deserialize_physical_token_offset", skip_serializing_if = "Option::is_none")]
+        physical_token_offset: Option<u64>,
+        /// Visual preset name, when present.
+        #[serde(default, deserialize_with = "deserialize_visual_preset", skip_serializing_if = "Option::is_none")]
+        visual_preset: Option<String> => Option<&'a str>,
+        /// Byte offset of the UTF-16 preset name, when present.
+        #[serde(default, deserialize_with = "deserialize_visual_preset_offset", skip_serializing_if = "Option::is_none")]
+        visual_preset_offset: Option<u64>,
+    }
 }
 
 impl TryFrom<DesignMaterialAssignmentWire> for DesignMaterialAssignment {
@@ -455,25 +409,5 @@ impl TryFrom<DesignMaterialAssignmentWire> for DesignMaterialAssignment {
                 "visual_preset",
             )?,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignMaterialAssignment> for DesignMaterialAssignmentWire {
-    fn from(value: DesignMaterialAssignment) -> Self {
-        Self {
-            id: value.id,
-            asm_body_key: value.asm_body_key,
-            asm_body_key_offset: value.asm_body_key_offset,
-            entity_suffix_offset: value.entity_suffix_offset,
-            entity_id: value.entity_id.into_string(),
-            entity_id_offset: value.entity_id_offset,
-            visual_guid: value.visual_guid,
-            visual_guid_offset: value.visual_guid_offset,
-            physical_token_offset: value.physical_token.as_ref().map(|field| field.offset),
-            physical_token: value.physical_token.map(|field| field.value),
-            visual_preset_offset: value.visual_preset.as_ref().map(|field| field.offset),
-            visual_preset: value.visual_preset.map(|field| field.value),
-        }
     }
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A planar sketch of the design as a native sketch on a default plane.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,9 +23,9 @@ use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::FinitePoint2;
 
 use super::super::sketch::{Curve, Dimension, DimensionClass, Operand, Point, Relation, Sketch};
 use super::super::tree::Plane;
@@ -303,8 +305,9 @@ impl<'a> Geometry<'a> {
     }
 
     fn own_point(&mut self, at: [f64; 2], kind: u32) -> usize {
+        let index = self.points.len();
         self.points.push(Point { at, kind });
-        self.points.len() - 1
+        index
     }
 
     fn curve(
@@ -317,8 +320,9 @@ impl<'a> Geometry<'a> {
             PlanarCurve::Line { start, end } => {
                 let start = self.point(id, START, frame.place(start.get()), 1)?;
                 let end = self.point(id, END, frame.place(end.get()), 1)?;
+                let index = self.lines.len();
                 self.lines.push(Curve::Line { start, end });
-                Ok(Operand::Line(self.lines.len() - 1))
+                Ok(Operand::Line(index))
             }
             PlanarCurve::Circle { center, radius } => {
                 let centre = self.point(id, CENTRE, frame.place(center.get()), 1)?;
@@ -326,8 +330,9 @@ impl<'a> Geometry<'a> {
                 let radius = radius.get() * IR_TO_NATIVE;
                 let (sin, cos) = CIRCLE_POINT_DEGREES.to_radians().portable_sin_cos();
                 let on = self.own_point([at[0] + radius * cos, at[1] + radius * sin], 1);
+                let index = self.arcs.len();
                 self.arcs.push(Curve::Circle { on, centre });
-                Ok(Operand::Arc(self.arcs.len() - 1))
+                Ok(Operand::Arc(index))
             }
             PlanarCurve::Arc { center, .. } => {
                 let [start, end] = curve
@@ -342,8 +347,9 @@ impl<'a> Geometry<'a> {
                 let start = self.point(id, start.0, start.1, 2)?;
                 let end = self.point(id, end.0, end.1, 2)?;
                 let centre = self.point(id, CENTRE, frame.place(center.get()), 2)?;
+                let index = self.arcs.len();
                 self.arcs.push(Curve::Arc { start, end, centre });
-                Ok(Operand::Arc(self.arcs.len() - 1))
+                Ok(Operand::Arc(index))
             }
             _ => Err(format!("sketch entity {id} has no native curve form here")),
         }
@@ -400,7 +406,7 @@ impl<'a> Geometry<'a> {
     fn chains(&self, ir: &CadIr, sketch: &DesignSketch) -> Option<(Arrangement, Vec<Vec<usize>>)> {
         let position = |id: &SketchEntityId| match self.handles.get(id) {
             Some(Operand::Line(position)) => Some(*position),
-            Some(Operand::Arc(position)) => Some(self.lines.len() + position),
+            Some(Operand::Arc(position)) => self.lines.len().checked_add(*position),
             Some(Operand::Point(_)) | None => None,
         };
         let walked = profile_check::curves(&sketch.id, &ir.design.sketch_entities)

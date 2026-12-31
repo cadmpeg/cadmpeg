@@ -4,6 +4,8 @@
 //! A boundary that turns about the axis once or twice holds an arc that was
 //! read on the wrong side of its end points. [`arcs_to_turn`] names the arcs.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::geometry::analytic::CircleCurve;
@@ -58,7 +60,7 @@ impl RevolutionChart {
             }
             _ => return None,
         };
-        let reference = cadmpeg_ir::geometry::derive_reference_direction(axis);
+        let reference = cadmpeg_ir::scalar::reference::derive_reference_direction(axis);
         Some(Self {
             origin,
             axis,
@@ -71,7 +73,8 @@ impl RevolutionChart {
     pub(super) fn uv(&self, point: Point3) -> Option<[f64; 2]> {
         let offset = point.vector_from(self.origin);
         let v = offset.dot(self.axis);
-        let radial = offset - self.axis.scale(v);
+        let axial = self.axis.scale(v);
+        let radial = Vector3::new(offset.x - axial.x, offset.y - axial.y, offset.z - axial.z);
         if radial.norm() <= ANALYTIC_CURVE_ENDPOINT_TOLERANCE {
             return None;
         }
@@ -159,7 +162,7 @@ impl LoopEdge {
     }
 
     pub(super) fn line(edge: usize, start: [f64; 2], end: [f64; 2]) -> Self {
-        let du = (end[0] - start[0] + PI).rem_euclid(TAU) - PI;
+        let du = f64::rem_euclid(end[0] - start[0] + PI, TAU) - PI;
         Self::straight(edge, du, start, end)
     }
 }
@@ -194,9 +197,7 @@ pub(super) fn loop_edge(
     let range = match (arc.range, arcs, solved) {
         (Some(range), ..) => range,
         (None, Some(arcs), _) => shorter_arc(arcs),
-        (None, None, Some(SolvedCurveGeometry::Nurbs(nurbs))) => {
-            nurbs.full_knot_endpoints().endpoints()
-        }
+        (None, None, Some(SolvedCurveGeometry::Nurbs(nurbs))) => nurbs.full_knot_endpoints(),
         _ => return Ok(None),
     };
     let other = arcs
@@ -241,6 +242,7 @@ fn sample_curve_uv(
     chart: &RevolutionChart,
 ) -> Result<Option<SampledCurveUv>, cadmpeg_core::CodecError> {
     const SAMPLES: u32 = 16;
+    const SAMPLE_POINTS: usize = 17;
 
     let point_at = |parameter| {
         let point = cadmpeg_ir::eval::decode::curve_point(ctx, curve, parameter);
@@ -254,7 +256,7 @@ fn sample_curve_uv(
     } else {
         (range[1], range[0])
     };
-    let mut pts = Vec::with_capacity(usize::try_from(SAMPLES).unwrap_or(16) + 1);
+    let mut pts = Vec::with_capacity(SAMPLE_POINTS);
     let mut prev_u: Option<f64> = None;
     let mut acc_u = 0.0_f64;
     for step in 0..=SAMPLES {
@@ -267,7 +269,7 @@ fn sample_curve_uv(
             return Ok(None);
         };
         if let Some(pu) = prev_u {
-            let step_du = (u - pu + PI).rem_euclid(TAU) - PI;
+            let step_du = f64::rem_euclid(u - pu + PI, TAU) - PI;
             acc_u += step_du;
         }
         prev_u = Some(u);
@@ -299,12 +301,15 @@ pub(super) fn arcs_to_turn(edges: &[LoopEdge], limit: &WindingTolerance) -> Opti
         .iter()
         .enumerate()
         .filter_map(|(idx, e)| {
+            if edges.iter().filter(|other| other.edge == e.edge).count() != 1 {
+                return None;
+            }
             let flip = e.flip.as_ref()?;
             ((flip.du - e.du - want_delta).abs() <= limit.flip).then_some((idx, flip))
         })
         .collect();
     let span_limit = TAU + limit.span;
-    if need.abs() == 1 {
+    if matches!(need, 1 | -1) {
         let mut valid = Vec::new();
         let mut box_improved = Vec::new();
         for &(idx, flip) in &candidates {
@@ -327,7 +332,10 @@ pub(super) fn arcs_to_turn(edges: &[LoopEdge], limit: &WindingTolerance) -> Opti
     } else if candidates.len() <= 12 {
         let mut valid = Vec::new();
         for (a, &(first, first_flip)) in candidates.iter().enumerate() {
-            for &(second, second_flip) in &candidates[a + 1..] {
+            let Some(rest) = a.checked_add(1).and_then(|start| candidates.get(start..)) else {
+                continue;
+            };
+            for &(second, second_flip) in rest {
                 if edges[first].edge == edges[second].edge {
                     continue;
                 }
@@ -379,8 +387,11 @@ fn evaluate_uv_loop(edges: &[LoopEdge], flip_indices: &[usize]) -> UvLoopEval {
     let mut has_crossing = false;
     let mut has_overlap = false;
     for i in 0..n {
-        for j in (i + 1)..n {
-            let adj = j == i + 1 || (i == 0 && j + 1 == n);
+        let Some(next_i) = i.checked_add(1) else {
+            continue;
+        };
+        for j in next_i..n {
+            let adj = j == next_i || (i == 0 && j.checked_add(1) == Some(n));
             let pi = &edge_polys[i];
             let pj = &edge_polys[j];
             if pi.len() == 2
@@ -493,5 +504,39 @@ mod tests {
             Some(2)
         );
         assert_eq!(arcs_to_turn(&twice(13), &ROW_WINDING), None);
+    }
+
+    #[test]
+    fn repeated_edge_with_opposite_du_is_not_turned() {
+        let side = |edge, from: f64, to: f64| LoopEdge::straight(edge, 0.0, [0.0, from], [0.0, to]);
+        let loop_edges = [
+            side(0, 0.0, 1.0),
+            level(1, 1.0, 1.0, Some([0.0; 2])),
+            side(2, 1.0, 2.0),
+            level(1, 2.0, -1.0, Some([0.0; 2])),
+            side(3, 2.0, 0.0),
+            level(4, 0.0, TAU, None),
+        ];
+        assert_eq!(arcs_to_turn(&loop_edges, &ROW_WINDING), None);
+    }
+
+    #[test]
+    fn repeated_edge_in_need_two_loop_is_not_turned() {
+        let side = |edge, from: f64, to: f64| LoopEdge::straight(edge, 0.0, [0.0, from], [0.0, to]);
+        // Flipping [0, 4] (repeated edge 1 and single edge 4) turns this into a
+        // simple C-shaped polygon with u_span == TAU, zero crossings, zero overlaps.
+        // Without filtering repeated edges before the need.abs() == 2 branch,
+        // arcs_to_turn selects [0, 4] (turning one copy of repeated edge 1).
+        let loop_edges = [
+            level(1, 0.0, TAU / 4.0, Some([0.0; 2])),
+            side(2, 0.0, 1.0),
+            level(1, 1.0, -TAU / 4.0, Some([0.0; 2])),
+            side(3, 1.0, 2.0),
+            level(4, 2.0, 1.25 * TAU, Some([0.0; 2])),
+            side(5, 2.0, 3.0),
+            level(6, 3.0, 0.75 * TAU, None),
+            side(7, 3.0, 0.0),
+        ];
+        assert_eq!(arcs_to_turn(&loop_edges, &ROW_WINDING), None);
     }
 }

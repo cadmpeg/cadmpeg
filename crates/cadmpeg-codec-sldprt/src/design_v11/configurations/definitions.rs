@@ -10,19 +10,24 @@
 //! other feature whose lane states it otherwise is named in a loss, and so is
 //! one that is stated otherwise than by the active configuration's lane, or
 //! whose lane holds an alternative that is not read.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::text::NamedCount;
-use cadmpeg_ir::design::configuration::{DesignConfiguration, FeatureStateOverride};
+use cadmpeg_ir::design::configuration::{
+    DesignConfiguration, FeatureStateOverride, ParameterLookup, Stated as ConfiguredStatements,
+};
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
+use cadmpeg_ir::design::ids::{ParameterId, ParameterProgramId};
 use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
+use cadmpeg_ir::design::program::ParameterProgram;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveAngle;
 
@@ -148,7 +153,11 @@ pub(in crate::design_v11) fn project(
             }
         }
     }
-    for record in &mut configurations.records {
+    // The feature states are written after the loop, which reads the parameter
+    // values that a record inherits from the others.
+    let mut states = Vec::new();
+    let records = &configurations.records;
+    for (place, record) in records.iter().enumerate() {
         if active == Some(&record.id) {
             continue;
         }
@@ -191,7 +200,18 @@ pub(in crate::design_v11) fn project(
             if inputs_held {
                 restate_selected_inputs(&mut restated, own);
             }
-            let partial = || partial(own, record, parameters);
+            let active_nodes = nodes.unwrap_or(&read.nodes);
+            let record_ref = feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str);
+            if let Some(own_nodes) = read.configuration_nodes.get(&record.id) {
+                restate_profile(&mut restated, own, record_ref, active_nodes, own_nodes);
+            }
+            let partial = || {
+                let level_of = |id: &ConfigurationId| records.iter().find(|level| &level.id == id);
+                partial(own, &record.chain(level_of).levels, parameters)
+            };
             if !alternatives::same(&restated, own, partial) {
                 differs(&feature.id);
             }
@@ -199,18 +219,8 @@ pub(in crate::design_v11) fn project(
             if inputs_held {
                 restate_selected_inputs(&mut definition, own);
             }
-            let active_nodes = nodes.unwrap_or(&read.nodes);
             if let Some(own_nodes) = read.configuration_nodes.get(&record.id) {
-                restate_profile(
-                    &mut definition,
-                    own,
-                    feature
-                        .native_ref
-                        .as_ref()
-                        .map(cadmpeg_ir::ids::Identity::as_str),
-                    active_nodes,
-                    own_nodes,
-                );
+                restate_profile(&mut definition, own, record_ref, active_nodes, own_nodes);
             }
             let inherited = if table_pattern {
                 inherited_table_definition(
@@ -228,8 +238,7 @@ pub(in crate::design_v11) fn project(
                     definition: Some(definition),
                     ..FeatureStateOverride::new()
                 };
-                let features = &mut record.overrides.features;
-                features.insert(feature.id.clone(), state);
+                states.push((place, feature.id.clone(), state));
             }
         }
         let own = read.configuration_nodes.get(&record.id);
@@ -239,6 +248,10 @@ pub(in crate::design_v11) fn project(
                 differs(&node.id);
             }
         }
+    }
+    for (place, feature, state) in states {
+        let features = &mut configurations.records[place].overrides.features;
+        features.insert(feature, state);
     }
     (!unstated.is_empty()).then(|| {
         SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
@@ -260,12 +273,15 @@ fn inherited_table_definition<'a>(
     base_definition: &'a FeatureDefinition,
 ) -> &'a FeatureDefinition {
     let mut cursor = parents.get(configuration).and_then(Option::as_ref);
-    let mut steps = 0;
+    let mut steps = 0_usize;
     while let Some(parent) = cursor {
         if steps >= parents.len() {
             break;
         }
-        steps += 1;
+        let Some(next) = steps.checked_add(1_usize) else {
+            break;
+        };
+        steps = next;
         if let Some(definition) = target_defs.get(&(parent.clone(), feature.clone())) {
             return definition;
         }
@@ -332,7 +348,7 @@ fn restate_profile(
 
 fn partial(
     own: &FeatureDefinition,
-    configuration: &DesignConfiguration,
+    chain: &[&DesignConfiguration],
     parameters: &[DesignParameter],
 ) -> bool {
     let FeatureOperation::Revolve(revolve) = &own.operation else {
@@ -343,22 +359,39 @@ fn partial(
     };
     let angle = match &**end {
         Limit::Amount(Dimension::Literal(angle)) => Some(angle.get()),
-        Limit::Amount(Dimension::Parameter(id)) => {
-            let value = match configuration.overrides.parameters.get(id) {
-                Some(own) => own.value.as_ref(),
-                None => parameters
-                    .iter()
-                    .find(|parameter| parameter.id == *id)
-                    .and_then(|parameter| parameter.value.as_ref()),
-            };
-            match value {
-                Some(ParameterValue::Number(angle)) => Some(angle.get()),
-                _ => None,
-            }
-        }
+        Limit::Amount(Dimension::Parameter(id)) => match value_in(chain, parameters, id) {
+            Some(ParameterValue::Number(angle)) => Some(angle.get()),
+            _ => None,
+        },
         _ => None,
     };
     !full_turn(angle.and_then(PositiveAngle::new))
+}
+
+/// The parameters as a list: a decoded document has no parameter programs.
+struct Listed<'a>(&'a [DesignParameter]);
+
+impl<'a> ParameterLookup<'a> for Listed<'a> {
+    fn parameter(&self, id: &ParameterId) -> Option<&'a DesignParameter> {
+        self.0.iter().find(|parameter| &parameter.id == id)
+    }
+
+    fn program(&self, _: &ParameterProgramId) -> Option<&'a ParameterProgram> {
+        None
+    }
+}
+
+/// The value of the parameter in the configuration whose chain, nearest
+/// first, is `chain`.
+fn value_in<'a>(
+    chain: &[&'a DesignConfiguration],
+    parameters: &'a [DesignParameter],
+    id: &ParameterId,
+) -> Option<&'a ParameterValue> {
+    let listed = Listed(parameters);
+    let record = listed.parameter(id)?;
+    let levels = chain.iter().map(|level| &level.overrides.parameters);
+    listed.cache_over(record, levels, ConfiguredStatements::of(chain))
 }
 
 fn sketches(node: &Node) -> (Option<(&SketchId, bool)>, Option<&SpatialSketchId>) {

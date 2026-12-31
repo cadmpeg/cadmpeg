@@ -2,29 +2,27 @@
 //! Browser work planes as datum-plane history features.
 
 use cadmpeg_ir::design::construction::PlaneValue;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::node::{Node, NodeKind};
-use super::operation::PlaneFrame;
 use super::PmDcWorkPlane;
-use crate::units::MM_PER_CM;
+use crate::sketch::read::PlaneFrame;
 
-const EPS_WORK_PLANE_FRAME: f64 = 1.0e-10;
-
+use crate::units::EPS_FRAME_TIGHT;
 pub(crate) const NATIVE_KIND: &str = "WorkPlane";
 
 pub(crate) fn frame(record: &PmDcWorkPlane) -> Option<PlaneFrame> {
     let u = Vector3::from(record.u_axis.map(cadmpeg_ir::scalar::FiniteReal::get));
     let v = Vector3::from(record.v_axis.map(cadmpeg_ir::scalar::FiniteReal::get));
-    if (u.norm() - 1.0).abs() > EPS_WORK_PLANE_FRAME
-        || (v.norm() - 1.0).abs() > EPS_WORK_PLANE_FRAME
-        || u.dot(v).abs() > EPS_WORK_PLANE_FRAME
+    if (u.norm() - 1.0).abs() > EPS_FRAME_TIGHT
+        || (v.norm() - 1.0).abs() > EPS_FRAME_TIGHT
+        || u.dot(v).abs() > EPS_FRAME_TIGHT
     {
         return None;
     }
-    let origin = record.origin.map(|value| value.get() * MM_PER_CM);
-    PlaneFrame::new(Point3::new(origin[0], origin[1], origin[2]), u.cross(v), u)
+    let origin = super::work_geometry::position(&record.origin)?;
+    PlaneFrame::new(origin.get(), u.cross(v), u)
 }
 
 pub(crate) fn plane(record: &PmDcWorkPlane) -> Option<PlaneValue> {

@@ -5,11 +5,7 @@
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::{
-    Members, OrderedSelection, PickContext, Picked, Picks, Witness,
-};
-use cadmpeg_ir::geometry::analytic::PlaneSurface;
-use cadmpeg_ir::geometry::InlineSurface;
+use cadmpeg_ir::design::selection::{Members, OrderedSelection, PickContext, Picked, Picks};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
@@ -19,9 +15,7 @@ use super::other_component::frame;
 use crate::design::decode::operands::limit_places::selects_profile;
 use crate::loss::F3dLossCode;
 use crate::xref::operation_pose::agree;
-use cadmpeg_f3d_native::ids::document_prefix;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
-use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const HOLDER: &str = "the component that holds the profile selection";
@@ -37,15 +31,27 @@ pub(super) fn state(
         return;
     };
     let picks = members.as_slice();
-    if stored.is_empty() || !document_prefix(&source.scope.id).is_empty() {
+    // The Extrude itself owns the sketch of a cap profile.
+    if stored.is_empty() || source.scope.extrude_cap_profile().is_some() {
         return;
     }
     let groups = source.read.groups(source.scope).iter();
     let sole = groups.filter(|group| selects_profile(group)).count() == 1;
-    let reach = match stored {
-        [places] if sole => source.read.profile_reach(places, source.component, picks),
+    let sole = match stored {
+        [places] if sole => Some(places),
         _ => None,
     };
+    if lacks_component(picks, source) {
+        state_without_component(
+            stored,
+            sole.as_slice(),
+            picks,
+            (HOLDER, native_options),
+            source,
+        );
+        return;
+    }
+    let reach = sole.and_then(|places| source.read.profile_reach(places, source.component, picks));
     let Some(reach) = reach else {
         if !source
             .read
@@ -60,6 +66,52 @@ pub(super) fn state(
     }
 }
 
+/// Whether the feature belongs to an archive member, and it or one of `picks`
+/// states no component. A pick states one through its planar Sketch.
+fn lacks_component(picks: &[Picked], source: &Source<'_>) -> bool {
+    source.lacks_member_component()
+        || source.is_of_member() && !source.read.sketches_state_component(picks)
+}
+
+/// Keep the placement at the pick for a selection of an archive member where
+/// the feature or its Sketch states no component. The present placements then reach no reader,
+/// and a component that stands as at the pick needs the placement as well.
+/// `covered` are the entries of `stored` for the groups of `picks`; they give
+/// one placement.
+fn state_without_component(
+    stored: &[DesignProfilePlaces],
+    covered: &[&DesignProfilePlaces],
+    picks: &[Picked],
+    (holder, native_options): (&'static str, &mut NativeOptions),
+    source: &mut Source<'_>,
+) {
+    let sole = covered.first();
+    let confirmed = sole.and_then(|places| {
+        source
+            .read
+            .member_places_confirmed(source.scope, places, source.home(), picks)
+    });
+    let picked = sole
+        .filter(|places| confirmed != Some(false) && !coincides(places))
+        .and_then(|places| places.source.placement_in(&places.own));
+    let stated = picked.is_some_and(|picked| state_placement(picked, native_options, source));
+    let placed = stored
+        .iter()
+        .all(|places| coincides(places) || stated && covered.contains(&places));
+    if !placed || confirmed == Some(false) || stated && confirmed.is_none() {
+        source.unread.push(holder);
+    }
+}
+
+/// Whether the component of the selection and the component of the feature had
+/// one frame at the pick.
+fn coincides(places: &DesignProfilePlaces) -> bool {
+    places
+        .source
+        .placement_in(&places.own)
+        .is_some_and(|picked| agree(Transform::identity(), picked))
+}
+
 /// The record that names `pick`.
 fn picked_record(pick: &Picked) -> Option<u32> {
     let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
@@ -69,17 +121,6 @@ fn picked_record(pick: &Picked) -> Option<u32> {
         return None;
     };
     u32::try_from(*record).ok()
-}
-
-/// The witness of `face`, whose plane has the outward normal of the face.
-fn outward_witness(face: &DesignInputEntity) -> Witness {
-    let mut witness = face.witness.clone();
-    if let Some(InlineSurface::Plane(plane)) = &mut witness.surface {
-        if face.reversed {
-            *plane = PlaneSurface::new(plane.origin(), plane.frame().with_axis_reversed());
-        }
-    }
-    witness
 }
 
 /// State the faces of another component that the picks of `profile` select: the
@@ -98,7 +139,10 @@ pub(super) fn state_faces(
         context,
         placement,
         own_confirmed,
-    }) = source.read.profile_face_reach(first, source.component)
+        own_stated,
+    }) = source
+        .read
+        .profile_face_reach(first, source.component, source.home())
     else {
         return false;
     };
@@ -109,7 +153,7 @@ pub(super) fn state_faces(
             let face = faces.iter().find(|face| face.record_index == record)?;
             Some(Picked {
                 context: context.clone(),
-                witness: Some(outward_witness(&face.face)),
+                witness: Some(face.face.outward_witness()),
                 ..pick.clone()
             })
         })
@@ -130,10 +174,12 @@ pub(super) fn state_faces(
         source.unread.push(HOLDER);
         return true;
     };
-    if own_confirmed && placement.is_some_and(|present| agree(present, picked)) {
+    let stands = placement.is_some_and(|present| agree(present, picked));
+    if stands && own_stated && own_confirmed == Some(true) {
         return true;
     }
-    if !own_confirmed || !state_placement(picked, native_options, source) {
+    let stated = own_confirmed != Some(false) && state_placement(picked, native_options, source);
+    if !stated || own_confirmed.is_none() {
         source.unread.push(HOLDER);
     }
     true
@@ -146,7 +192,7 @@ pub(super) fn charge_unplaced_faces(source: &Source<'_>, losses: &mut Vec<LossNo
         losses.push(F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
             "Feature {} keeps its profile as a native pick: the occurrence of the component that holds its faces does not read.",
             source.feature
-        )));
+        )).with_entity(source.feature.as_str()));
     }
 }
 
@@ -157,7 +203,7 @@ pub(in crate::design_v11) fn state_revolve(
     source: &mut Source<'_>,
 ) {
     let stored = source.scope.operand_places.as_slice();
-    if stored.is_empty() || !document_prefix(&source.scope.id).is_empty() {
+    if stored.is_empty() {
         return;
     }
     let of = |role: DesignOperandRole| {
@@ -174,7 +220,7 @@ pub(in crate::design_v11) fn state_revolve(
         _ => &[],
     };
     let picks = [profile_picks, axis_picks].concat();
-    let reach = match (of_profile, of_axis) {
+    let pair = match (of_profile, of_axis) {
         (Some(places), Some(other))
             if places.own == other.own
                 && places.source == other.source
@@ -182,10 +228,26 @@ pub(in crate::design_v11) fn state_revolve(
                 && !axis_picks.is_empty()
                 && axis_picks.iter().all(|pick| pick.witness.is_none()) =>
         {
-            source.read.profile_reach(places, source.component, &picks)
+            Some([places, other])
         }
         _ => None,
     };
+    if lacks_component(&picks, source) {
+        let covered: &[_] = match &pair {
+            Some(pair) => pair,
+            None => &[],
+        };
+        state_without_component(
+            stored,
+            covered,
+            &picks,
+            (OPERAND_HOLDER, native_options),
+            source,
+        );
+        return;
+    }
+    let reach =
+        pair.and_then(|[places, _]| source.read.profile_reach(places, source.component, &picks));
     let held = of_profile
         .into_iter()
         .chain(of_axis)
@@ -219,14 +281,18 @@ pub(in crate::design_v11) fn state_revolve(
 
 pub(in crate::design_v11) fn charge(source: &mut Source<'_>) {
     let stored = source.scope.operand_places.as_slice();
-    if document_prefix(&source.scope.id).is_empty()
-        && !stored.iter().all(|places| stands(places, source))
-    {
+    if !stored.iter().all(|places| stands(places, source)) {
         source.unread.push(OPERAND_HOLDER);
     }
 }
 
+/// Whether an operand group whose picks state no context needs none. In an
+/// archive member nothing shows that the picks state their component, so only
+/// one frame at the pick settles it.
 fn stands(places: &DesignProfilePlaces, source: &Source<'_>) -> bool {
+    if source.is_of_member() {
+        return coincides(places);
+    }
     source
         .read
         .place_stands(places, (source.component, None), agree)

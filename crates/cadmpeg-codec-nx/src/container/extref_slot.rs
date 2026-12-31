@@ -3,9 +3,21 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::WireCode,
+)]
 #[serde(try_from = "u8", into = "u8")]
 #[repr(u8)]
+#[wire(repr = u8, error = "slot must be one of 0, 1, 2, 3")]
 pub(crate) enum ExtrefSlot {
     First = 0,
     Second = 1,
@@ -21,33 +33,17 @@ impl ExtrefSlot {
     }
 
     pub(crate) fn offset(self) -> u64 {
-        cadmpeg_core::decode::u64_from_index(
-            crate::layout::extrefstream_handle_set_record::ID_SLOTS,
-        ) + u64::from(u8::from(self)) * 4
-    }
-}
-
-impl From<ExtrefSlot> for u8 {
-    fn from(slot: ExtrefSlot) -> Self {
-        match slot {
-            ExtrefSlot::First => 0,
-            ExtrefSlot::Second => 1,
-            ExtrefSlot::Third => 2,
-            ExtrefSlot::Fourth => 3,
-        }
-    }
-}
-
-impl TryFrom<u8> for ExtrefSlot {
-    type Error = &'static str;
-    fn try_from(slot: u8) -> Result<Self, Self::Error> {
-        match slot {
-            0 => Ok(Self::First),
-            1 => Ok(Self::Second),
-            2 => Ok(Self::Third),
-            3 => Ok(Self::Fourth),
-            _ => Err("slot must be one of 0, 1, 2, 3"),
-        }
+        const FIRST: usize = crate::layout::extrefstream_handle_set_record::ID_SLOTS;
+        const SECOND: usize = FIRST + 4;
+        const THIRD: usize = FIRST + 8;
+        const FOURTH: usize = FIRST + 12;
+        let offset = match self {
+            Self::First => FIRST,
+            Self::Second => SECOND,
+            Self::Third => THIRD,
+            Self::Fourth => FOURTH,
+        };
+        cadmpeg_core::decode::u64_from_index(offset)
     }
 }
 

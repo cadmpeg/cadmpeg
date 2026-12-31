@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Views, drawings, and view-dependent presentation relationships.
 
-use super::geometry::{entry_transform, ProjectionOutcome};
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use super::geometry::ProjectionOutcome;
 use super::properties::{
     attached_properties, attached_property, property_value, PropertyRead, PropertyValue,
 };
@@ -15,21 +17,22 @@ use crate::profile::{color_definition_type, line_font_definition_type};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, Placed, Sheet, SheetSize, View};
+use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, Placed, Sheet, SheetSize, View};
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, NonzeroVector};
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector, NonzeroVector};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn finite_vector(record: &ParameterRecord, start: usize) -> Option<FiniteVector<3>> {
     let values = [
         record.number_or(start, 0.0)?,
-        record.number_or(start + 1, 0.0)?,
-        record.number_or(start + 2, 0.0)?,
+        record.number_or(start.checked_add(1_usize)?, 0.0)?,
+        record.number_or(start.checked_add(2_usize)?, 0.0)?,
     ];
     FiniteVector::new(values)
 }
@@ -125,10 +128,8 @@ fn view_directory_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bo
 
 fn views_visible_directory_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bool {
     entry.entity_type == 402
-        && match global_table {
-            GlobalTable::V4_0 => matches!(entry.form, 3 | 4),
-            _ => matches!(entry.form, 3 | 4 | 19),
-        }
+        && matches!(entry.form, 3 | 4 | 19)
+        && crate::profile::envelope_a_admits(entry.entity_type, entry.form, global_table)
         && entry.status.subordinate() == Some(Subordinate::Independent)
         && (!matches!(global_table, GlobalTable::V5_0 | GlobalTable::V5Later)
             || entry.status.use_flag(global_table) == Some(UseFlag::Annotation))
@@ -174,7 +175,7 @@ pub(super) fn project(
     pending: &mut Vec<PendingDrawing>,
 ) -> Result<ProjectionOutcome, CodecError> {
     let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let mut view_transforms = BTreeMap::new();
@@ -183,12 +184,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 406 && matches!(entry.form, 16 | 17))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         if property_value(entry.form, record).is_some() {
@@ -206,12 +203,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 404 && matches!(entry.form, 0 | 1))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let properties = attached_properties(trailing_pointer_analysis, record.directory_sequence);
@@ -230,34 +223,51 @@ pub(super) fn project(
                 );
             }
         }
-        let view_count = record.count(1);
-        let width = if entry.form == 0 { 3 } else { 4 };
+        let view_count = drawing_view_count(record);
+        let width: usize = if entry.form == 0 { 3 } else { 4 };
         let views_valid = view_count.is_some_and(|count| {
             (0..count).all(|index| {
-                let start = 2 + index * width;
-                super::pointer(record, start)
-                    .and_then(|sequence| entries.get(&sequence).copied())
-                    .is_some_and(|view| {
-                        view.entity_type == 410 && view.status.is_logically_dependent()
-                    })
-                    && (start + 1..=start + 2).all(|index| record.number(index).is_some())
-                    && (entry.form == 0
-                        || match record.value(start + 3) {
-                            None | Some(crate::parameter::TokenValue::Omitted) => true,
-                            _ => record.number(start + 3).is_some(),
-                        })
+                (|| -> Option<()> {
+                    let start: usize = index.checked_mul(width)?.checked_add(2_usize)?;
+                    let view = super::pointer(record, start)
+                        .and_then(|sequence| entries.get(sequence).copied())?;
+                    if view.entity_type != 410 || !view.status.is_logically_dependent() {
+                        return None;
+                    }
+                    record.number(start.checked_add(1_usize)?)?;
+                    record.number(start.checked_add(2_usize)?)?;
+                    if entry.form != 0 {
+                        let angle_index = start.checked_add(3_usize)?;
+                        match record.value(angle_index) {
+                            None | Some(crate::parameter::TokenValue::Omitted) => {}
+                            _ => {
+                                record.number(angle_index)?;
+                            }
+                        }
+                    }
+                    Some(())
+                })()
+                .is_some()
             })
         });
-        let annotation_count_index = 2 + view_count.unwrap_or_default() * width;
-        let annotation_count = record.count(annotation_count_index);
-        let annotations_valid = annotation_count.is_some_and(|count| {
-            (0..count).all(|index| {
-                super::pointer(record, annotation_count_index + 1 + index)
-                    .and_then(|sequence| entries.get(&sequence).copied())
-                    .is_some_and(|annotation| {
-                        annotation.status.use_flag(global.global_table())
-                            == Some(UseFlag::Annotation)
-                            && annotation.status.is_physically_dependent()
+        let annotation_count_index = view_count
+            .and_then(|count| count.checked_mul(width))
+            .and_then(|span| span.checked_add(2_usize));
+        let annotations_valid = annotation_count_index.is_some_and(|annotation_count_index| {
+            record.count(annotation_count_index).is_some_and(|count| {
+                annotation_count_index
+                    .checked_add(1_usize)
+                    .and_then(|start| start.checked_add(count).map(|end| (start, end)))
+                    .is_some_and(|(start, end)| {
+                        (start..end).all(|index| {
+                            super::pointer(record, index)
+                                .and_then(|sequence| entries.get(sequence).copied())
+                                .is_some_and(|annotation| {
+                                    annotation.status.use_flag(global.global_table())
+                                        == Some(UseFlag::Annotation)
+                                        && annotation.status.is_physically_dependent()
+                                })
+                        })
                     })
             })
         });
@@ -292,12 +302,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 410 && matches!(entry.form, 0 | 1))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let view_number_valid = record.integer_or(1, 0).is_some();
@@ -312,15 +318,17 @@ pub(super) fn project(
                 let target_valid = stated_target(entry.transform, &entries)
                     .is_some_and(|target| target.entity_type == 124 && target.form == 0);
                 if target_valid {
-                    match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                        Ok(transform) => {
-                            view_transforms.insert(entry.sequence, transform);
-                            true
-                        }
-                        Err(error) => {
-                            error.non_resource()?;
-                            false
-                        }
+                    if let Some(transform) = super::try_entry_transform(
+                        entry,
+                        &entries,
+                        &records,
+                        global.matrix_context(),
+                        ctx,
+                    )? {
+                        view_transforms.insert(entry.sequence, transform);
+                        true
+                    } else {
+                        false
                     }
                 } else {
                     false
@@ -409,12 +417,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 402 && entry.form == 19)
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let count = record.count(1).filter(|count| *count > 0);
@@ -424,10 +428,26 @@ pub(super) fn project(
         let blocks_valid = if let Some(count) = count {
             let mut valid = true;
             for index in 0..count {
-                let start = 2 + index * 6;
+                let Some(start) = index
+                    .checked_mul(6_usize)
+                    .and_then(|offset| offset.checked_add(2_usize))
+                else {
+                    valid = false;
+                    break;
+                };
+                let (Some(i1), Some(i2), Some(i3), Some(i4), Some(i5)) = (
+                    start.checked_add(1_usize),
+                    start.checked_add(2_usize),
+                    start.checked_add(3_usize),
+                    start.checked_add(4_usize),
+                    start.checked_add(5_usize),
+                ) else {
+                    valid = false;
+                    break;
+                };
                 let view = super::pointer(record, start).filter(|sequence| {
                     entries
-                        .get(sequence)
+                        .get(*sequence)
                         .is_some_and(|target| target.entity_type == 410)
                 });
                 if view != last_view {
@@ -437,25 +457,25 @@ pub(super) fn project(
                     last_breakpoint = None;
                 }
                 let view_order_valid = view.is_some_and(|view| !closed_views.contains(&view));
-                let breakpoint = record.number(start + 1).and_then(FiniteReal::new);
+                let breakpoint = record.number(i1).and_then(FiniteReal::new);
                 let breakpoint_order_valid = breakpoint.is_some_and(|value| {
                     last_breakpoint.is_none_or(|previous| value.get() > previous.get())
                 });
                 last_view = view;
                 last_breakpoint = breakpoint;
-                let display_valid = record.integer(start + 2).is_some_and(display_flag_valid);
-                let color_valid = match record.value(start + 3) {
+                let display_valid = record.integer(i2).is_some_and(display_flag_valid);
+                let color_valid = match record.value(i3) {
                     None | Some(crate::parameter::TokenValue::Omitted) => true,
-                    _ => record.integer(start + 3).is_some_and(|value| {
+                    _ => record.integer(i3).is_some_and(|value| {
                         standard_color_valid(value)
                             || negated_target(value, &entries).is_some_and(|target| {
                                 color_definition_type(target.entity_type, target.form)
                             })
                     }),
                 };
-                let font_valid = match record.value(start + 4) {
+                let font_valid = match record.value(i4) {
                     None | Some(crate::parameter::TokenValue::Omitted) => true,
-                    _ => record.integer(start + 4).is_some_and(|value| {
+                    _ => record.integer(i4).is_some_and(|value| {
                         value == 0
                             || standard_line_font_valid(value)
                             || negated_target(value, &entries).is_some_and(|target| {
@@ -463,9 +483,9 @@ pub(super) fn project(
                             })
                     }),
                 };
-                let weight_valid = match record.value(start + 5) {
+                let weight_valid = match record.value(i5) {
                     None | Some(crate::parameter::TokenValue::Omitted) => true,
-                    _ => record.integer(start + 5).is_some_and(|value| value >= 0),
+                    _ => record.integer(i5).is_some_and(|value| value >= 0),
                 };
                 if !(view_order_valid
                     && breakpoint_order_valid
@@ -499,64 +519,70 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 402 && matches!(entry.form, 3 | 4))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let view_count = record.count(1).filter(|count| *count > 0);
         let entity_count =
             crate::parameter::view_visibility_entity_count(record, global.global_table());
-        let block_width = if entry.form == 3 { 1 } else { 5 };
+        let block_width: usize = if entry.form == 3 { 1 } else { 5 };
         let views_valid = view_count.is_some_and(|count| {
             (0..count).all(|index| {
-                let start = 3 + index * block_width;
-                super::pointer(record, start)
-                    .and_then(|sequence| entries.get(&sequence).copied())
-                    .is_some_and(|view| {
-                        view.entity_type == 410
-                            && records.get(&view.sequence).is_some_and(|view_record| {
-                                has_association_back_pointer(
-                                    view_record,
-                                    entry.sequence,
-                                    trailing_pointer_analysis,
-                                )
+                (|| -> Option<()> {
+                    let start: usize = index.checked_mul(block_width)?.checked_add(3_usize)?;
+                    let view = super::pointer(record, start)
+                        .and_then(|sequence| entries.get(sequence).copied())?;
+                    if view.entity_type != 410
+                        || !records.get(&view.sequence).is_some_and(|view_record| {
+                            has_association_back_pointer(
+                                view_record,
+                                entry.sequence,
+                                trailing_pointer_analysis,
+                            )
+                        })
+                    {
+                        return None;
+                    }
+                    if entry.form != 3 {
+                        let line_font = record.integer(start.checked_add(1_usize)?)?;
+                        let definition = record.integer(start.checked_add(2_usize)?)?;
+                        let color = record.integer_or(start.checked_add(3_usize)?, 0)?;
+                        let weight = record.integer(start.checked_add(4_usize)?)?;
+                        let font_ok = line_font == 0 || standard_line_font_valid(line_font);
+                        let definition_ok = if line_font == 0 {
+                            stated_target(definition, &entries).is_some_and(|target| {
+                                line_font_definition_type(target.entity_type, target.form)
                             })
-                    })
-                    && (entry.form == 3 || {
-                        let line_font = record.integer(start + 1);
-                        let definition = record.integer(start + 2);
-                        let color = record.integer_or(start + 3, 0);
-                        let weight = record.integer(start + 4);
-                        line_font.is_some_and(|value| value == 0 || standard_line_font_valid(value))
-                            && definition.is_some_and(|value| {
-                                if line_font == Some(0) {
-                                    stated_target(value, &entries).is_some_and(|target| {
-                                        line_font_definition_type(target.entity_type, target.form)
-                                    })
-                                } else {
-                                    value == 0
-                                }
-                            })
-                            && color.is_some_and(|value| {
-                                standard_color_valid(value)
-                                    || negated_target(value, &entries).is_some_and(|target| {
-                                        color_definition_type(target.entity_type, target.form)
-                                    })
-                            })
-                            && weight.is_some_and(|value| value >= 0)
-                    })
+                        } else {
+                            definition == 0
+                        };
+                        let color_ok = standard_color_valid(color)
+                            || negated_target(color, &entries).is_some_and(|target| {
+                                color_definition_type(target.entity_type, target.form)
+                            });
+                        if !(font_ok && definition_ok && color_ok && weight >= 0) {
+                            return None;
+                        }
+                    }
+                    Some(())
+                })()
+                .is_some()
             })
         });
-        let entities_valid = view_count.zip(entity_count).is_some_and(|(views, count)| {
-            (0..count).all(|index| {
-                super::pointer(record, 3 + views * block_width + index)
-                    .is_some_and(|sequence| entries.contains_key(&sequence))
+        let entities_valid = view_count
+            .zip(entity_count)
+            .and_then(|(views, count)| {
+                let start = views.checked_mul(block_width)?.checked_add(3_usize)?;
+                let end = start.checked_add(count)?;
+                Some(start..end)
             })
-        });
+            .is_some_and(|range| {
+                range.into_iter().all(|index| {
+                    super::pointer(record, index)
+                        .is_some_and(|sequence| entries.contains_key(sequence))
+                })
+            });
         if views_visible_directory_valid(entry, global.global_table())
             && views_valid
             && entities_valid
@@ -638,9 +664,106 @@ fn view_frame(model_to_view: Transform) -> Result<ViewFrame, &'static str> {
 
 pub(crate) struct PendingDrawing {
     drawing: Drawing,
+    /// The entities that a sheet lists among its annotations.
+    annotations: Vec<u32>,
+    /// The millimetre length of the drawing-space unit of a sheet, where it
+    /// resolves.
+    unit: Option<f64>,
+    /// Where the source states the record.
     provenance: cadmpeg_ir::SourceProvenance,
 }
 
+/// The sheet that lists an annotation, and the millimetre length of its
+/// drawing-space unit where that resolves.
+pub(super) type SheetSpace = (DrawingId, Option<f64>);
+
+/// The first sheet of `pending` that lists each annotation.
+pub(super) fn sheet_spaces(pending: &[PendingDrawing]) -> BTreeMap<u32, SheetSpace> {
+    let mut spaces = BTreeMap::new();
+    for sheet in pending {
+        for annotation in &sheet.annotations {
+            spaces
+                .entry(*annotation)
+                .or_insert_with(|| (sheet.drawing.id.clone(), sheet.unit));
+        }
+    }
+    spaces
+}
+
+/// Charges each sheet of `pending` for the annotations that it lists and
+/// that are not among `placed`, the annotations placed on the first sheet
+/// that lists them.
+pub(super) fn settle_annotations(
+    pending: &mut [PendingDrawing],
+    placed: &BTreeSet<u32>,
+    losses: &mut Vec<LossNote>,
+) {
+    let spaces = sheet_spaces(pending);
+    for sheet in pending {
+        let left = sheet
+            .annotations
+            .iter()
+            .filter(|&annotation| {
+                !placed.contains(annotation)
+                    || spaces
+                        .get(annotation)
+                        .is_none_or(|(on, _)| *on != sheet.drawing.id)
+            })
+            .count();
+        if left == 0 {
+            continue;
+        }
+        sheet.drawing.unstated = Some(Unstated::Members);
+        losses.push(
+            IgesLossCode::DrawingAnnotationsNotProjected
+                .note(format!(
+                    "the {left} drawing-space annotation(s) of the drawing are not stated"
+                ))
+                .with_provenance(sheet.provenance.clone()),
+        );
+    }
+}
+
+/// The number of views that the Type 404 drawing `record` places. An omitted
+/// count is zero.
+fn drawing_view_count(record: &ParameterRecord) -> Option<usize> {
+    record
+        .count(1)
+        .or_else(|| (record.integer_or(1, 0) == Some(0)).then_some(0))
+}
+
+/// The entities that the Type 404 drawing `record` of form `form` lists
+/// among its annotations. A view count that does not read lists nothing.
+pub(super) fn listed_annotations(record: &ParameterRecord, form: i64) -> Vec<u32> {
+    let width = match form {
+        0 => 3,
+        1 => 4,
+        _ => return Vec::new(),
+    };
+    let Some(count_index) = drawing_view_count(record)
+        .and_then(|views| views.checked_mul(width))
+        .and_then(|span| span.checked_add(2))
+    else {
+        return Vec::new();
+    };
+    let Some(count) = record.count(count_index) else {
+        return Vec::new();
+    };
+    let Some(start) = count_index.checked_add(1_usize) else {
+        return Vec::new();
+    };
+    let Some(end) = start.checked_add(count) else {
+        return Vec::new();
+    };
+    (start..end)
+        .filter_map(|index| super::pointer(record, index))
+        .collect()
+}
+
+/// States each record of `pending` that the entity budget left by every other
+/// record admits, in order. Each record takes one entity and a refused one
+/// takes none, so once a view is refused every later record is refused too,
+/// and no stated sheet places a view whose record is not stated.
 pub(crate) fn admit(
     ir: &mut CadIr,
     pending: Vec<PendingDrawing>,
@@ -650,26 +773,19 @@ pub(crate) fn admit(
     for PendingDrawing {
         mut drawing,
         provenance,
+        ..
     } in pending
     {
         if !crate::depth::delivers_native_arenas(ctx) {
             drawing.native_ref = None;
         }
-        if ctx
-            .admit_optional(0, 1, "admit IGES drawing record")
-            .is_err()
-        {
-            losses.push(
-                IgesLossCode::DrawingRecordNotProjected
-                    .note(
-                        "the record is not stated: the entities budget left by the model cannot \
-                         hold it",
-                    )
-                    .with_provenance(provenance),
-            );
-            continue;
+        if super::admit_last(ctx, losses, 1, "admit IGES drawing record", |reason| {
+            IgesLossCode::DrawingRecordNotProjected
+                .note(format!("the record {reason}"))
+                .with_provenance(provenance)
+        }) {
+            ir.model.drawings.push(drawing);
         }
-        ir.model.drawings.push(drawing);
     }
 }
 
@@ -716,9 +832,15 @@ fn view_units(
         else {
             continue;
         };
-        let width = if entry.form == 0 { 3 } else { 4 };
-        for index in 0..record.count(1).unwrap_or_default() {
-            if let Some(view) = super::pointer(record, 2 + index * width) {
+        let width: usize = if entry.form == 0 { 3 } else { 4 };
+        for index in 0..drawing_view_count(record).unwrap_or_default() {
+            let Some(field) = index
+                .checked_mul(width)
+                .and_then(|offset| offset.checked_add(2_usize))
+            else {
+                break;
+            };
+            if let Some(view) = super::pointer(record, field) {
                 placing.entry(view).or_default().push(unit);
             }
         }
@@ -766,6 +888,8 @@ fn project_views(
             drawing.native_ref = Some(super::entity_record(entry.sequence));
             drawing.unstated = unstated.then_some(Unstated::Members);
             pending.push(PendingDrawing {
+                annotations: Vec::new(),
+                unit: None,
                 drawing,
                 provenance: entry.loss_provenance(),
             });
@@ -889,7 +1013,7 @@ fn view_scale(
 
 struct Drawings<'a> {
     records: &'a BTreeMap<u32, &'a ParameterRecord>,
-    entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
+    entries: &'a crate::directory::SeqIndex<&'a DirectoryEntry>,
     trailing_pointer_analysis: &'a BTreeMap<u32, TrailingPointerAnalysis>,
 }
 
@@ -904,7 +1028,7 @@ impl Drawings<'_> {
             Some(TrailingPointerAnalysis::Ambiguous { candidates: 0, .. }) => {
                 let form = self
                     .entries
-                    .get(&record.directory_sequence)
+                    .get(record.directory_sequence)
                     .map_or(0, |entry| entry.form);
                 (record.tokens().len() <= crate::parameter::drawing_primary_end(record, form))
                     .then_some(&[][..])
@@ -984,11 +1108,21 @@ fn project_sheets(
         };
         let unit = units.get(&entry.sequence).copied().flatten();
         let mut unstated = false;
-        let width = if entry.form == 0 { 3 } else { 4 };
-        let view_count = record.count(1).unwrap_or_default();
+        let width: usize = if entry.form == 0 { 3 } else { 4 };
+        let view_count = drawing_view_count(record).unwrap_or_default();
         let mut items = Vec::with_capacity(view_count);
         for index in 0..view_count {
-            let start = 2 + index * width;
+            let Some(start) = index
+                .checked_mul(width)
+                .and_then(|offset| offset.checked_add(2_usize))
+            else {
+                break;
+            };
+            let (Some(x_index), Some(y_index)) =
+                (start.checked_add(1_usize), start.checked_add(2_usize))
+            else {
+                break;
+            };
             let Some(sequence) = super::pointer(record, start) else {
                 continue;
             };
@@ -1005,7 +1139,7 @@ fn project_sheets(
                 continue;
             };
             let position = unit
-                .zip(record.number(start + 1).zip(record.number(start + 2)))
+                .zip(record.number(x_index).zip(record.number(y_index)))
                 .and_then(|(factor, (x, y))| {
                     let position = FiniteVector::new([x * factor, y * factor]);
                     if position.is_none() {
@@ -1021,7 +1155,9 @@ fn project_sheets(
                     position
                 });
             let rotation = if entry.form == 1 {
-                record.number_or(start + 3, 0.0)
+                start
+                    .checked_add(3_usize)
+                    .and_then(|angle_index| record.number_or(angle_index, 0.0))
             } else {
                 Some(0.0)
             }
@@ -1031,19 +1167,6 @@ fn project_sheets(
                 rotation,
                 ..Placed::new(view.clone())
             });
-        }
-        let annotation_count = record.count(2 + view_count * width).unwrap_or_default();
-        if annotation_count > 0 {
-            unstated = true;
-            super::push_attributed_loss(
-                losses,
-                entry,
-                IgesLossCode::DrawingAnnotationsNotProjected,
-                format_args!(
-                    "the {annotation_count} drawing-space annotation(s) of the drawing are not \
-                     stated"
-                ),
-            );
         }
         let size = match drawings.property(record, 16) {
             Some(PropertyRead::Value {
@@ -1093,6 +1216,8 @@ fn project_sheets(
         drawing.native_ref = Some(super::entity_record(entry.sequence));
         drawing.unstated = unstated.then_some(Unstated::Members);
         pending.push(PendingDrawing {
+            annotations: listed_annotations(record, entry.form),
+            unit,
             drawing,
             provenance: entry.loss_provenance(),
         });

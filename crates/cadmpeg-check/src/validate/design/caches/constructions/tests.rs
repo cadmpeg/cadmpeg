@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeMap;
-
-use crate::validate::design::fixture::design_findings;
 use cadmpeg_ir::design::configuration::ParameterOverride;
 use cadmpeg_ir::design::construction::{
     kinds, AnyConstruction, Construction, ConstructionInput, ConstructionKind, InputReference,
@@ -19,10 +16,10 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::test_support::design::{document, id, parameter};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 const LINEAR: f64 = 1.0 / 1024.0;
 
@@ -30,14 +27,7 @@ fn construction<K: ConstructionKind>(
     inputs: Vec<ConstructionInput>,
     value: Option<K::Value>,
 ) -> Construction<K> {
-    Construction {
-        inputs,
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: value,
-        resolved_in: BTreeMap::new(),
-    }
+    Construction::new(inputs, value)
 }
 
 fn input(
@@ -96,14 +86,14 @@ fn offset_plane(distance: Dimension<Length>, resolved: PlaneValue) -> Constructi
 }
 
 fn warnings(ir: &CadIr) -> Vec<String> {
-    design_findings(ir)
-        .into_iter()
-        .filter(|finding| {
-            finding.severity == Severity::Warning
-                && finding.rule.as_str() == "design.construction-misses-input"
-        })
-        .map(|finding| finding.message)
-        .collect()
+    crate::validate::design::fixture::design_rule_findings(
+        ir,
+        "design.construction-misses-input",
+        Some(Severity::Warning),
+    )
+    .into_iter()
+    .map(|finding| finding.message)
+    .collect()
 }
 
 #[test]
@@ -261,4 +251,204 @@ fn an_angle_plane_meets_its_angle_in_either_sign_and_its_supplement() {
         assert!(warnings(&acute(angle)).is_empty(), "{angle}");
     }
     assert_eq!(warnings(&acute(110.0)).len(), 1);
+}
+
+#[test]
+fn a_midway_plane_lies_between_its_reference_planes() {
+    use cadmpeg_ir::design::refs::EntityRef;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    let geometry = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
+    let z_faces: Vec<_> = geometry
+        .faces
+        .iter()
+        .filter_map(|face| {
+            let surface = geometry.surfaces.iter().find(|s| s.id == face.surface)?;
+            let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry
+            else {
+                return None;
+            };
+            (plane.frame().axis().as_raw().z.abs() > 0.9)
+                .then(|| (plane.origin().get().z, face.id.clone()))
+        })
+        .collect();
+    assert_eq!(z_faces.len(), 2, "{z_faces:?}");
+    let (z_low, z_high) = (
+        z_faces[0].0.min(z_faces[1].0),
+        z_faces[0].0.max(z_faces[1].0),
+    );
+    let mid = 0.5 * (z_low + z_high);
+    let picks: Vec<Picked> = z_faces
+        .into_iter()
+        .enumerate()
+        .map(|(idx, (_, face_id))| {
+            let within = if idx == 0 {
+                cadmpeg_ir::test_support::design::feature("extrude")
+            } else {
+                cadmpeg_ir::test_support::design::feature("fillet")
+            };
+            let mut pick = Picked::new(PickTarget::Native {
+                within: Some(cadmpeg_ir::design::selection::NativeOwner::Feature(within)),
+            });
+            pick.resolved = Some(vec![EntityRef::Face(face_id)]);
+            pick
+        })
+        .collect();
+    let midway = |z: f64, normal: [f64; 3]| {
+        let mut ir = datum(DatumElement::Plane(construction(
+            vec![input(
+                Subject::Whole,
+                Relation::Midway,
+                Some(InputReference::Picks(Selection::new(
+                    Anchor::Current,
+                    Picks::Named(Members::new(picks.clone()).unwrap()),
+                ))),
+                None,
+            )],
+            Some(plane_at(z, normal)),
+        )));
+        ir.geometry = geometry.clone();
+        ir
+    };
+    assert!(warnings(&midway(mid, [0.0, 0.0, 1.0])).is_empty());
+    assert!(warnings(&midway(mid, [0.0, 0.0, -1.0])).is_empty());
+    assert_eq!(warnings(&midway(mid + 0.3, [0.0, 0.0, 1.0])).len(), 1);
+    assert_eq!(warnings(&midway(mid, [0.0, 0.6, 0.8])).len(), 1);
+}
+
+#[test]
+fn an_axis_of_a_conical_face_matches_its_axis() {
+    use cadmpeg_ir::design::construction::AxisValue;
+    use cadmpeg_ir::design::refs::EntityRef;
+    use cadmpeg_ir::geometry::analytic::ConeSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    let mut geometry = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
+    let face_id = geometry.faces[0].id.clone();
+    let surface_id = geometry.faces[0].surface.clone();
+    let cone = ConeSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        3.0,
+        1.0,
+        0.5,
+    )
+    .unwrap();
+    geometry
+        .surfaces
+        .iter_mut()
+        .find(|s| s.id == surface_id)
+        .unwrap()
+        .geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone));
+    let mut pick = Picked::new(PickTarget::Native { within: None });
+    pick.resolved = Some(vec![EntityRef::Face(face_id)]);
+    let axis_of = |dir: [f64; 3]| {
+        let mut ir = datum(DatumElement::Axis(construction(
+            vec![input(
+                Subject::Whole,
+                Relation::AxisOf,
+                Some(InputReference::Picks(Selection::new(
+                    Anchor::Current,
+                    Picks::Named(Members::new(vec![pick.clone()]).unwrap()),
+                ))),
+                None,
+            )],
+            Some(AxisValue {
+                origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                direction: UnitVector3::new(Vector3::new(dir[0], dir[1], dir[2])).unwrap(),
+            }),
+        )));
+        ir.geometry = geometry.clone();
+        ir
+    };
+    assert!(warnings(&axis_of([0.0, 0.0, 1.0])).is_empty());
+    assert_eq!(warnings(&axis_of([1.0, 0.0, 0.0])).len(), 1);
+}
+
+#[test]
+fn a_center_of_a_conical_face_is_not_compared_to_its_origin() {
+    use cadmpeg_ir::design::refs::EntityRef;
+    use cadmpeg_ir::geometry::analytic::ConeSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    let mut geometry = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
+    let face_id = geometry.faces[0].id.clone();
+    let surface_id = geometry.faces[0].surface.clone();
+    let cone = ConeSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        3.0,
+        1.0,
+        0.5,
+    )
+    .unwrap();
+    geometry
+        .surfaces
+        .iter_mut()
+        .find(|s| s.id == surface_id)
+        .unwrap()
+        .geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone));
+    let mut pick = Picked::new(PickTarget::Native { within: None });
+    pick.resolved = Some(vec![EntityRef::Face(face_id)]);
+    let mut ir = datum(DatumElement::Points(vec![construction(
+        vec![input(
+            Subject::Whole,
+            Relation::Center,
+            Some(InputReference::Picks(Selection::new(
+                Anchor::Current,
+                Picks::Named(Members::new(vec![pick]).unwrap()),
+            ))),
+            None,
+        )],
+        Some(FinitePoint3::new(Point3::new(9.0, 9.0, 9.0)).unwrap()),
+    )]));
+    ir.geometry = geometry;
+    assert!(warnings(&ir).is_empty());
+}
+
+#[test]
+fn an_axis_of_a_toroidal_face_matches_its_axis() {
+    use cadmpeg_ir::design::construction::AxisValue;
+    use cadmpeg_ir::design::refs::EntityRef;
+    use cadmpeg_ir::geometry::analytic::TorusSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    let mut geometry = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
+    let face_id = geometry.faces[0].id.clone();
+    let surface_id = geometry.faces[0].surface.clone();
+    let torus = TorusSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        5.0,
+        1.0,
+    )
+    .unwrap();
+    geometry
+        .surfaces
+        .iter_mut()
+        .find(|s| s.id == surface_id)
+        .unwrap()
+        .geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus));
+    let mut pick = Picked::new(PickTarget::Native { within: None });
+    pick.resolved = Some(vec![EntityRef::Face(face_id)]);
+    let axis_of = |dir: [f64; 3]| {
+        let mut ir = datum(DatumElement::Axis(construction(
+            vec![input(
+                Subject::Whole,
+                Relation::AxisOf,
+                Some(InputReference::Picks(Selection::new(
+                    Anchor::Current,
+                    Picks::Named(Members::new(vec![pick.clone()]).unwrap()),
+                ))),
+                None,
+            )],
+            Some(AxisValue {
+                origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                direction: UnitVector3::new(Vector3::new(dir[0], dir[1], dir[2])).unwrap(),
+            }),
+        )));
+        ir.geometry = geometry.clone();
+        ir
+    };
+    assert!(warnings(&axis_of([0.0, 0.0, 1.0])).is_empty());
+    assert_eq!(warnings(&axis_of([1.0, 0.0, 0.0])).len(), 1);
 }

@@ -2,6 +2,8 @@
 //! Dense record-table index, per-record flags, reachability bitsets,
 //! generation-stamped cycle marks, and entity identity cache for `decode_graph`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{AdmittedPrefix, Identity};
@@ -113,11 +115,6 @@ impl RecordKind {
     pub(super) fn is_analytic_curve(self) -> bool {
         matches!(self, Self::Straight | Self::Ellipse | Self::DegenerateCurve)
     }
-
-    #[inline]
-    pub(super) fn is_known_head(self) -> bool {
-        !matches!(self, Self::MeshSurface | Self::Transform | Self::Other)
-    }
 }
 
 pub(super) const FLAG_HAS_SUBTYPE_OPEN: u8 = TokenSlice::FLAG_HAS_SUBTYPE_OPEN;
@@ -175,6 +172,7 @@ pub(super) struct RecordTableView {
     pub(super) flags: Vec<u8>,
     pub(super) lookup: RecordLookup,
     pub(super) has_duplicates: bool,
+    pub(super) duplicate_count: usize,
     pub(super) is_sorted_by_index: bool,
     pub(super) analytic_carriers: Vec<usize>,
     pub(super) faces: Vec<usize>,
@@ -252,6 +250,7 @@ impl RecordTableView {
 
         let dense_limit = len.checked_mul(4).map(|scaled| scaled.max(1024));
         let mut has_duplicates = false;
+        let mut duplicate_count = 0_usize;
         let lookup = if len <= SMALL_SORTED_LEN {
             let mut entries: Vec<(i64, u32)> = Vec::with_capacity(len);
             for (pos, &idx) in indices.iter().enumerate() {
@@ -263,12 +262,18 @@ impl RecordTableView {
             let mut write = 0_usize;
             for read in 0..entries.len() {
                 let entry = entries[read];
-                if write > 0 && entries[write - 1].0 == entry.0 {
+                let prev = write.checked_sub(1);
+                if let Some(prev) = prev.filter(|&p| entries[p].0 == entry.0) {
                     has_duplicates = true;
-                    entries[write - 1] = entry;
+                    duplicate_count = duplicate_count.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("ASM duplicate record count overflows usize")
+                    })?;
+                    entries[prev] = entry;
                 } else {
                     entries[write] = entry;
-                    write += 1;
+                    write = write.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("ASM record table length overflows usize")
+                    })?;
                 }
             }
             entries.truncate(write);
@@ -301,6 +306,12 @@ impl RecordTableView {
                             let slot = &mut table[slot_idx];
                             if *slot != NONE_POS {
                                 has_duplicates = true;
+                                duplicate_count =
+                                    duplicate_count.checked_add(1).ok_or_else(|| {
+                                        CodecError::malformed(
+                                            "ASM duplicate record count overflows usize",
+                                        )
+                                    })?;
                             }
                             *slot = pos_u32;
                         }
@@ -318,6 +329,9 @@ impl RecordTableView {
                         })?;
                         if map.insert(idx, pos_u32).is_some() {
                             has_duplicates = true;
+                            duplicate_count = duplicate_count.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed("ASM duplicate record count overflows usize")
+                            })?;
                         }
                     }
                     RecordLookup::Sparse(map)
@@ -331,6 +345,7 @@ impl RecordTableView {
             flags,
             lookup,
             has_duplicates,
+            duplicate_count,
             is_sorted_by_index,
             analytic_carriers,
             faces,
@@ -384,6 +399,8 @@ pub(super) const R_EMITTED_PROC_CURVE: u32 = 1 << 20;
 pub(super) const R_KEPT_TRANSFORM: u32 = 1 << 21;
 pub(super) const R_PCURVE_INTCURVE: u32 = 1 << 22;
 pub(super) const R_RANGED_EDGE: u32 = 1 << 23;
+pub(super) const R_COEDGE_OWNER_MISMATCH: u32 = 1 << 24;
+pub(super) const R_CONSUMED_TOPOLOGY: u32 = 1 << 25;
 
 #[derive(Default)]
 pub(super) struct ReachCounts {
@@ -558,72 +575,81 @@ impl ReachableBits {
     }
 
     #[inline]
+    fn inc_count_if(count: &mut usize, fresh: bool) {
+        if fresh {
+            if let Some(next) = count.checked_add(1) {
+                *count = next;
+            }
+        }
+    }
+
+    #[inline]
     pub(super) fn mark_face(&mut self, canon_pos: usize) -> bool {
         let fresh = self.insert(canon_pos, R_FACE);
-        self.counts.faces += usize::from(fresh);
+        Self::inc_count_if(&mut self.counts.faces, fresh);
         fresh
     }
 
     #[inline]
     pub(super) fn mark_loop(&mut self, canon_pos: usize) -> bool {
         let fresh = self.insert(canon_pos, R_LOOP);
-        self.counts.loops += usize::from(fresh);
+        Self::inc_count_if(&mut self.counts.loops, fresh);
         fresh
     }
 
     #[inline]
     pub(super) fn mark_coedge(&mut self, canon_pos: usize) -> bool {
         let fresh = self.insert(canon_pos, R_COEDGE);
-        self.counts.coedges += usize::from(fresh);
+        Self::inc_count_if(&mut self.counts.coedges, fresh);
         fresh
     }
 
     #[inline]
     pub(super) fn mark_edge(&mut self, canon_pos: usize) -> bool {
         let fresh = self.insert(canon_pos, R_EDGE);
-        self.counts.edges += usize::from(fresh);
+        Self::inc_count_if(&mut self.counts.edges, fresh);
         fresh
     }
 
     #[inline]
     pub(super) fn mark_vertex(&mut self, canon_pos: usize) -> bool {
         let fresh = self.insert(canon_pos, R_VERTEX);
-        self.counts.vertices += usize::from(fresh);
+        Self::inc_count_if(&mut self.counts.vertices, fresh);
         fresh
     }
 
     #[inline]
     pub(super) fn mark_point(&mut self, canon_pos: usize) -> bool {
         let fresh = self.insert(canon_pos, R_POINT);
-        self.counts.points += usize::from(fresh);
+        Self::inc_count_if(&mut self.counts.points, fresh);
         fresh
     }
 
     #[inline]
     pub(super) fn mark_surface(&mut self, canon_pos: usize) -> bool {
         let fresh = self.insert(canon_pos, R_SURFACE);
-        self.counts.surfaces += usize::from(fresh);
+        Self::inc_count_if(&mut self.counts.surfaces, fresh);
         fresh
     }
 
     #[inline]
     pub(super) fn mark_unknown_surface(&mut self, canon_pos: usize) -> bool {
         let fresh = self.insert(canon_pos, R_UNKNOWN_SURFACE);
-        self.counts.surfaces += usize::from(fresh);
+        Self::inc_count_if(&mut self.counts.surfaces, fresh);
         fresh
     }
 
     #[inline]
     pub(super) fn mark_curve(&mut self, canon_pos: usize) -> bool {
         let fresh = self.insert(canon_pos, R_CURVE);
-        self.counts.curves += usize::from(fresh);
+        Self::inc_count_if(&mut self.counts.curves, fresh);
         fresh
     }
 
     #[inline]
     pub(super) fn mark_pcurve(&mut self, canon_pos: usize) -> bool {
         let fresh = self.insert(canon_pos, R_PCURVE);
-        self.counts.pcurves += usize::from(fresh);
+        Self::inc_count_if(&mut self.counts.pcurves, fresh);
         fresh
     }
 }
@@ -825,5 +851,31 @@ mod tests {
             let scoped = crate::ids::brep_id!(format, cadmpeg_ir::ids::FaceId, "entity", 10);
             assert_eq!(scoped.as_str(), "f3d:brep/blob-7/brep:entity#10");
         });
+    }
+
+    #[test]
+    fn duplicate_record_number_reports_a_loss() {
+        let records = vec![
+            record(5, "point", vec![Token::Position([0.0, 0.0, 0.0])]),
+            record(5, "point", vec![Token::Position([1.0, 0.0, 0.0])]),
+        ];
+        let brep = crate::test_support::with_service_context(&[], |ctx| {
+            super::super::decode_with_header(
+                ctx,
+                &records,
+                &[],
+                None,
+                "stream",
+                crate::asm_format!("f3d"),
+                super::super::DecodePurpose::Model,
+            )
+            .expect("decode succeeds")
+        })
+        .expect("service context");
+        let losses = brep.losses();
+        assert!(
+            !losses.is_empty(),
+            "duplicate record index 5 was silently overwritten with no loss"
+        );
     }
 }

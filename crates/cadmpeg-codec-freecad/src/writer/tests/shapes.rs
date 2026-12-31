@@ -3,8 +3,8 @@
 
 use std::io::Cursor;
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, ParabolaCurve, SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
@@ -38,6 +38,58 @@ pub(super) fn read_back(ir: &CadIr) -> Topology {
 }
 
 #[test]
+fn faces_sharing_a_surface_emit_one_surface_record() {
+    use std::io::Read;
+    let mut ir = solid_cylinder();
+    let original_faces = ir.geometry.faces.len();
+    let planes: Vec<usize> = ir
+        .geometry
+        .faces
+        .iter()
+        .enumerate()
+        .filter(|(_, face)| {
+            ir.geometry
+                .surfaces
+                .iter()
+                .find(|s| s.id == face.surface)
+                .is_some_and(|s| {
+                    matches!(s.geometry.solved(), Some(SolvedSurfaceGeometry::Plane(_)))
+                })
+        })
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(planes.len(), 2, "solid_cylinder should have two planes");
+    let shared_surface = ir.geometry.faces[planes[0]].surface.clone();
+    ir.geometry.faces[planes[1]].surface = shared_surface;
+    let mut zip = zip::ZipArchive::new(Cursor::new(archive_of(&ir))).expect("read written zip");
+    let brp_name = (0..zip.len())
+        .find_map(|index| {
+            let name = zip.by_index(index).ok()?.name().ok()?.into_owned();
+            std::path::Path::new(&name)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("brp"))
+                .then_some(name)
+        })
+        .expect("written .brp entry");
+    let mut text = String::new();
+    zip.by_name(&brp_name)
+        .expect("open .brp")
+        .read_to_string(&mut text)
+        .expect("read .brp text");
+    let count: usize = text
+        .lines()
+        .find_map(|line| line.strip_prefix("Surfaces "))
+        .expect("Surfaces header")
+        .parse()
+        .expect("Surfaces count");
+    assert_eq!(
+        count,
+        original_faces - 1,
+        "shared surface must be written once; got {count} for {original_faces} faces"
+    );
+}
+
+#[test]
 fn a_transparency_is_written_as_a_whole_percentage() {
     let mut ir = solid_cylinder();
     let color = |alpha| cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, alpha).unwrap();
@@ -52,7 +104,8 @@ fn a_transparency_is_written_as_a_whole_percentage() {
 #[test]
 fn a_suppressed_component_is_omitted() {
     use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+    use cadmpeg_ir::ExternalDocument;
 
     let mut ir = solid_cylinder();
     let bodies = vec![ir.geometry.bodies[0].id.clone()];
@@ -82,7 +135,7 @@ fn a_suppressed_component_is_omitted() {
         ir.model
             .occurrences
             .iter()
-            .any(|occurrence| occurrence.name.as_deref() == Some("fcstd:native:object#Occurrence0"))
+            .any(|occurrence| occurrence.name.as_deref() == Some("fcstd:native:object#Product1"))
     };
     let (placed, _) = write(&ir);
     assert!(places(&placed));

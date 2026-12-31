@@ -484,6 +484,268 @@ fn protein_fixture(mut zip: Vec<u8>, has_directory: bool) -> Vec<u8> {
 }
 
 #[test]
+fn protein_decodes_definition_categories_and_physical_material_densities() {
+    use cadmpeg_test_support::bytes::push_lp;
+    use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+    let mut phys = Vec::new();
+    for field in ["PhysMatSchema", "phys-1", "SteelBase", ""] {
+        push_lp(&mut phys, field);
+    }
+    push_lp(&mut phys, "Alloy Steel");
+    phys.extend_from_slice(&[1, 1]);
+    phys.extend_from_slice(&1_u32.to_le_bytes());
+    push_lp(&mut phys, "struct-1");
+
+    let mut structural = Vec::new();
+    for field in ["StructuralMetalSchema", "struct-1", "SteelStruct", ""] {
+        push_lp(&mut structural, field);
+    }
+    structural.extend_from_slice(&0x11001_u32.to_le_bytes());
+    structural.extend_from_slice(&7850.0_f64.to_le_bytes());
+
+    let paged_records = |records: &[&[u8]]| {
+        let mut out = u32::try_from(cadmpeg_protein::PAGE_SIZE)
+            .expect("page size")
+            .to_le_bytes()
+            .to_vec();
+        out.resize(cadmpeg_protein::STREAM_HEADER_LEN, 0);
+        for record in records {
+            out.extend_from_slice(cadmpeg_protein::TERMINAL_MARKER);
+            out.extend_from_slice(
+                &u16::try_from(record.len())
+                    .expect("record fits terminal page")
+                    .to_le_bytes(),
+            );
+            out.extend_from_slice(&1_u16.to_le_bytes());
+            out.extend_from_slice(record);
+            let used = out.len() - cadmpeg_protein::STREAM_HEADER_LEN;
+            out.resize(
+                cadmpeg_protein::STREAM_HEADER_LEN
+                    + used.next_multiple_of(cadmpeg_protein::PAGE_SIZE),
+                0,
+            );
+        }
+        out
+    };
+    let instance = paged_records(&[&phys, &structural]);
+
+    let mut def = Vec::new();
+    push_lp(&mut def, "PhysMatSchema");
+    def.push(0);
+    push_lp(&mut def, "SteelBase");
+    push_lp(&mut def, "SteelBase");
+    def.extend_from_slice(&2_u32.to_le_bytes());
+    push_lp(&mut def, "Metal/Steel");
+    push_lp(&mut def, "Default");
+    push_lp(&mut def, "Carbon steel");
+    def.extend_from_slice(&0_u32.to_le_bytes());
+    def.extend_from_slice(&0_u32.to_le_bytes());
+    let catalog = paged_records(&[&def]);
+
+    let phys_schema = br#"<Schema><UID val="PhysMatSchema"/><String id="physmat_Label" val=""/><Reference id="physmat_aspects" allowconnectedassets="multiple" val=""/></Schema>"#;
+    let struct_schema = br#"<Schema><UID val="StructuralMetalSchema"/><Float id="structural_Density" unit="KilogramPerCubicMeter" val="0"/></Schema>"#;
+    let bytes = protein_fixture(
+        archive(&[
+            RawEntry::stored("Schemas/PhysMatSchema.xml", phys_schema),
+            RawEntry::stored("Schemas/StructuralMetalSchema.xml", struct_schema),
+            RawEntry::stored("AssetData/InstanceProperties.bin", &instance),
+            RawEntry::stored("AssetData/DefinitionIteratorProperties.bin", &catalog),
+        ]),
+        true,
+    );
+    let options = DecodeOptions {
+        demand: DecodeDepth::Design.into(),
+        ..DecodeOptions::default()
+    };
+    let decoded = InventorCodec
+        .decode(&mut std::io::Cursor::new(&bytes), &options)
+        .expect("Inventor document with Protein catalog decodes");
+    let phys_appearance = decoded
+        .ir()
+        .model
+        .appearances
+        .iter()
+        .find(|appearance| appearance.asset_guid.as_deref() == Some("phys-1"))
+        .expect("PhysMatSchema appearance");
+    assert_eq!(phys_appearance.category.as_deref(), Some("Metal/Steel"));
+    let [material] = decoded.ir().model.physical_materials.as_slice() else {
+        panic!(
+            "expected one physical material, got {:?}",
+            decoded.ir().model.physical_materials
+        );
+    };
+    assert_eq!(material.name.as_deref(), Some("Alloy Steel"));
+    let density = material.density.expect("physical density").get();
+    assert!((density - 7850.0 * 1e-9).abs() < 1e-15, "density={density}");
+}
+
+fn paged_protein_records(records: &[&[u8]]) -> Vec<u8> {
+    let mut out = u32::try_from(cadmpeg_protein::PAGE_SIZE)
+        .expect("page size")
+        .to_le_bytes()
+        .to_vec();
+    out.resize(cadmpeg_protein::STREAM_HEADER_LEN, 0);
+    for record in records {
+        out.extend_from_slice(cadmpeg_protein::TERMINAL_MARKER);
+        out.extend_from_slice(
+            &u16::try_from(record.len())
+                .expect("record fits terminal page")
+                .to_le_bytes(),
+        );
+        out.extend_from_slice(&1_u16.to_le_bytes());
+        out.extend_from_slice(record);
+        let used = out.len() - cadmpeg_protein::STREAM_HEADER_LEN;
+        out.resize(
+            cadmpeg_protein::STREAM_HEADER_LEN + used.next_multiple_of(cadmpeg_protein::PAGE_SIZE),
+            0,
+        );
+    }
+    out
+}
+
+fn protein_phys_record(guid: &str, base: &str, label: &str, aspects: &[&str]) -> Vec<u8> {
+    use cadmpeg_test_support::bytes::push_lp;
+    let mut phys = Vec::new();
+    for field in ["PhysMatSchema", guid, base, ""] {
+        push_lp(&mut phys, field);
+    }
+    push_lp(&mut phys, label);
+    if aspects.is_empty() {
+        phys.push(0);
+    } else {
+        phys.extend_from_slice(&[1, 1]);
+        phys.extend_from_slice(
+            &u32::try_from(aspects.len())
+                .expect("aspect count")
+                .to_le_bytes(),
+        );
+        for aspect in aspects {
+            push_lp(&mut phys, aspect);
+        }
+    }
+    phys
+}
+
+fn protein_def_record(schema: &str, asset: &str, category: &str) -> Vec<u8> {
+    use cadmpeg_test_support::bytes::push_lp;
+    let mut def = Vec::new();
+    push_lp(&mut def, schema);
+    def.push(0);
+    push_lp(&mut def, asset);
+    push_lp(&mut def, asset);
+    def.extend_from_slice(&2_u32.to_le_bytes());
+    push_lp(&mut def, category);
+    push_lp(&mut def, "Default");
+    push_lp(&mut def, "");
+    def.extend_from_slice(&0_u32.to_le_bytes());
+    def.extend_from_slice(&0_u32.to_le_bytes());
+    def
+}
+
+#[test]
+fn protein_odd_guid_conflict_and_thermal_density_fallback() {
+    use cadmpeg_test_support::bytes::push_lp;
+    use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+    let odd = protein_phys_record("phys #1: bad", "Odd", "Odd Name", &[]);
+    let first = protein_phys_record("DUP-1", "Dup", "First", &["therm-1"]);
+    let conflict = protein_phys_record("dup-1", "Dup", "Second", &[]);
+    let mut thermal = Vec::new();
+    for field in ["ThermalSolidSchema", "therm-1", "Therm", ""] {
+        push_lp(&mut thermal, field);
+    }
+    thermal.extend_from_slice(&0x11001_u32.to_le_bytes());
+    thermal.extend_from_slice(&2700.0_f64.to_le_bytes());
+    let instance = paged_protein_records(&[&odd, &first, &conflict, &thermal]);
+
+    let phys_schema = br#"<Schema><UID val="PhysMatSchema"/><String id="physmat_Label" val=""/><Reference id="physmat_aspects" allowconnectedassets="multiple" val=""/></Schema>"#;
+    let therm_schema = br#"<Schema><UID val="ThermalSolidSchema"/><Float id="thermal_Density" unit="KilogramPerCubicMeter" val="0"/></Schema>"#;
+    let bytes = protein_fixture(
+        archive(&[
+            RawEntry::stored("Schemas/PhysMatSchema.xml", phys_schema),
+            RawEntry::stored("Schemas/ThermalSolidSchema.xml", therm_schema),
+            RawEntry::stored("AssetData/InstanceProperties.bin", &instance),
+        ]),
+        true,
+    );
+    let options = DecodeOptions {
+        demand: DecodeDepth::Design.into(),
+        ..DecodeOptions::default()
+    };
+    let decoded = InventorCodec
+        .decode(&mut std::io::Cursor::new(&bytes), &options)
+        .expect("odd GUID and conflicting material must not abort decode");
+    let materials = &decoded.ir().model.physical_materials;
+    assert_eq!(materials.len(), 2);
+    let dup = materials
+        .iter()
+        .find(|m| m.name.as_deref() == Some("First"))
+        .expect("first reading kept");
+    assert!((dup.density.expect("thermal density").get() - 2700.0 * 1e-9).abs() < 1e-15);
+    assert!(materials
+        .iter()
+        .any(|m| m.name.as_deref() == Some("Odd Name")));
+    assert_eq!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == crate::loss::InventorLossCode::ProteinGuidAmbiguous.kind())
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn protein_disagreeing_definition_catalog_members_collapse_category() {
+    use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+    let phys = protein_phys_record("phys-1", "SteelBase", "Steel", &[]);
+    let instance = paged_protein_records(&[&phys]);
+    let def_a = paged_protein_records(&[&protein_def_record(
+        "PhysMatSchema",
+        "SteelBase",
+        "Metal/Steel",
+    )]);
+    let def_b = paged_protein_records(&[&protein_def_record(
+        "PhysMatSchema",
+        "SteelBase",
+        "Metal/Stainless",
+    )]);
+    let phys_schema = br#"<Schema><UID val="PhysMatSchema"/><String id="physmat_Label" val=""/><Reference id="physmat_aspects" allowconnectedassets="multiple" val=""/></Schema>"#;
+    let bytes = protein_fixture(
+        archive(&[
+            RawEntry::stored("Schemas/PhysMatSchema.xml", phys_schema),
+            RawEntry::stored("AssetData/InstanceProperties.bin", &instance),
+            RawEntry::stored("A/DefinitionIteratorProperties.bin", &def_a),
+            RawEntry::stored("B/DefinitionIteratorProperties.bin", &def_b),
+        ]),
+        true,
+    );
+    let options = DecodeOptions {
+        demand: DecodeDepth::Design.into(),
+        ..DecodeOptions::default()
+    };
+    let decoded = InventorCodec
+        .decode(&mut std::io::Cursor::new(&bytes), &options)
+        .expect("disagreeing catalogs decode");
+    let phys_appearance = decoded
+        .ir()
+        .model
+        .appearances
+        .iter()
+        .find(|appearance| appearance.asset_guid.as_deref() == Some("phys-1"))
+        .expect("PhysMatSchema appearance");
+    assert_eq!(phys_appearance.category, None);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::InventorLossCode::MaterialCatalogConflict.kind()));
+}
+
+#[test]
 fn a_failed_schema_does_not_hide_independent_instance_damage_or_limits() {
     use cadmpeg_test_support::zip_fixture::{archive, RawEntry, DEFLATE};
     use std::io::Write as _;
@@ -891,7 +1153,7 @@ fn a_loose_face_in_an_assembly_carrier_is_given_up_without_its_bodies() {
             (WELDMENT_RECORD_TYPE, 0x8000_0002_u32.to_le_bytes().to_vec()),
             (BODY_NODE_TYPE, content(1)),
         ],
-        vec![(crate::feature::KERNEL_ENTITY_LINK_TYPE, link)],
+        vec![(crate::pmdc::class_offsets::KERNEL_ENTITY_LINK_TYPE, link)],
         18,
         true,
     );

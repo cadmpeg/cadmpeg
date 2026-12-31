@@ -208,24 +208,29 @@ impl DesignHistoricalLoopBoundary {
     }
 }
 
-/// Ordered coedge and edge membership of one historical face loop.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignHistoricalFaceLoopWire {
-    /// Stable ASM loop slot.
-    loop_slot: i64,
-    /// Stable coedge slots in cyclic loop order.
-    coedge_slots: Vec<i64>,
-    /// Stable edge slots aligned one-to-one with `coedge_slots`.
-    edge_slots: Vec<i64>,
-    /// Stable boundary-vertex slots preceding the aligned coedges.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    vertex_slots: Vec<i64>,
-    /// Stable point-carrier slots aligned one-to-one with `vertex_slots`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    point_slots: Vec<i64>,
-    /// Model-space positions aligned one-to-one with `point_slots`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    positions: Vec<cadmpeg_ir::math::Point3>,
+crate::wire_forms::wire_forms! {
+    /// Ordered coedge and edge membership of one historical face loop.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignHistoricalFaceLoopWire;
+    #[derive(Serialize)]
+    struct DesignHistoricalFaceLoopWireRef<'a>;
+    {
+        /// Stable ASM loop slot.
+        loop_slot: i64,
+        /// Stable coedge slots in cyclic loop order.
+        coedge_slots: Vec<i64> => LoopColumn<'a>,
+        /// Stable edge slots aligned one-to-one with `coedge_slots`.
+        edge_slots: Vec<i64> => LoopColumn<'a>,
+        /// Stable boundary-vertex slots preceding the aligned coedges.
+        #[serde(default, skip_serializing_if = "LoopColumn::is_empty")]
+        vertex_slots: Vec<i64> => LoopColumn<'a>,
+        /// Stable point-carrier slots aligned one-to-one with `vertex_slots`.
+        #[serde(default, skip_serializing_if = "LoopColumn::is_empty")]
+        point_slots: Vec<i64> => LoopColumn<'a>,
+        /// Model-space positions aligned one-to-one with `point_slots`.
+        #[serde(default, skip_serializing_if = "LoopColumn::is_empty")]
+        positions: Vec<cadmpeg_ir::math::Point3> => LoopColumn<'a>,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -314,19 +319,6 @@ impl Serialize for LoopColumn<'_> {
     }
 }
 
-#[derive(Serialize)]
-struct DesignHistoricalFaceLoopWireRef<'a> {
-    loop_slot: i64,
-    coedge_slots: LoopColumn<'a>,
-    edge_slots: LoopColumn<'a>,
-    #[serde(skip_serializing_if = "LoopColumn::is_empty")]
-    vertex_slots: LoopColumn<'a>,
-    #[serde(skip_serializing_if = "LoopColumn::is_empty")]
-    point_slots: LoopColumn<'a>,
-    #[serde(skip_serializing_if = "LoopColumn::is_empty")]
-    positions: LoopColumn<'a>,
-}
-
 impl Serialize for DesignHistoricalFaceLoopContext {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let column = |kind| LoopColumn {
@@ -404,53 +396,6 @@ impl TryFrom<DesignHistoricalFaceLoopWire> for DesignHistoricalFaceLoopContext {
             loop_slot: wire.loop_slot,
             boundary,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignHistoricalFaceLoopContext> for DesignHistoricalFaceLoopWire {
-    fn from(context: DesignHistoricalFaceLoopContext) -> Self {
-        let mut wire = Self {
-            loop_slot: context.loop_slot,
-            coedge_slots: Vec::new(),
-            edge_slots: Vec::new(),
-            vertex_slots: Vec::new(),
-            point_slots: Vec::new(),
-            positions: Vec::new(),
-        };
-        match context.boundary {
-            DesignHistoricalLoopBoundary::Coedges(rows) => {
-                for row in rows {
-                    wire.coedge_slots.push(row.coedge_slot);
-                    wire.edge_slots.push(row.edge_slot);
-                }
-            }
-            DesignHistoricalLoopBoundary::Vertices(rows) => {
-                for row in rows {
-                    wire.coedge_slots.push(row.coedge.coedge_slot);
-                    wire.edge_slots.push(row.coedge.edge_slot);
-                    wire.vertex_slots.push(row.vertex_slot);
-                }
-            }
-            DesignHistoricalLoopBoundary::Points(rows) => {
-                for row in rows {
-                    wire.coedge_slots.push(row.vertex.coedge.coedge_slot);
-                    wire.edge_slots.push(row.vertex.coedge.edge_slot);
-                    wire.vertex_slots.push(row.vertex.vertex_slot);
-                    wire.point_slots.push(row.point_slot);
-                }
-            }
-            DesignHistoricalLoopBoundary::Positions(rows) => {
-                for row in rows {
-                    wire.coedge_slots.push(row.point.vertex.coedge.coedge_slot);
-                    wire.edge_slots.push(row.point.vertex.coedge.edge_slot);
-                    wire.vertex_slots.push(row.point.vertex.vertex_slot);
-                    wire.point_slots.push(row.point.point_slot);
-                    wire.positions.push(row.position);
-                }
-            }
-        }
-        wire
     }
 }
 

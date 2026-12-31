@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The one value that a set of candidates gives.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) use cadmpeg_core::agreement::{unanimous, unanimous_by};
 
 pub(crate) fn sole<T>(items: impl IntoIterator<Item = T>) -> Option<T> {
@@ -19,22 +21,33 @@ pub(crate) fn only_match<K: Copy + PartialEq, A: Copy, B: Copy>(
     second: &[(K, B)],
     fits: impl Fn(A, B) -> bool,
 ) -> Option<[K; 2]> {
-    let fits = &fits;
-    same_two(first.iter().flat_map(|&(a, left)| {
-        second
-            .iter()
-            .filter(move |&&(b, right)| a != b && fits(left, right))
-            .map(move |&(b, _)| [a, b])
-    }))
+    only_pairs_with(first, |_| second, fits)
 }
 
 pub(crate) fn only_pair<K: Copy + PartialEq, V: Copy>(
     items: &[(K, V)],
     fits: impl Fn(V, V) -> bool,
 ) -> Option<[K; 2]> {
+    only_pairs_with(
+        items,
+        |index| {
+            index
+                .checked_add(1)
+                .and_then(|start| items.get(start..))
+                .unwrap_or(&[])
+        },
+        fits,
+    )
+}
+
+fn only_pairs_with<'a, K: Copy + PartialEq, A: Copy, B: Copy + 'a>(
+    first: &'a [(K, A)],
+    candidates: impl Fn(usize) -> &'a [(K, B)],
+    fits: impl Fn(A, B) -> bool,
+) -> Option<[K; 2]> {
     let fits = &fits;
-    same_two(items.iter().enumerate().flat_map(|(index, &(a, left))| {
-        items[index + 1..]
+    same_two(first.iter().enumerate().flat_map(|(index, &(a, left))| {
+        candidates(index)
             .iter()
             .filter(move |&&(b, right)| a != b && fits(left, right))
             .map(move |&(b, _)| [a, b])
@@ -60,7 +73,14 @@ pub(crate) fn same_ends<A: Copy, B: Copy>(
 
 #[cfg(test)]
 mod tests {
-    use super::{only_match, only_pair};
+    use super::{only_match, only_pair, sole};
+
+    #[test]
+    fn the_one_item_is_kept_only_when_it_is_alone() {
+        assert_eq!(sole(0..0), None);
+        assert_eq!(sole(0..1), Some(0));
+        assert_eq!(sole(0..2), None);
+    }
 
     #[test]
     fn a_second_pair_of_other_items_leaves_no_answer() {

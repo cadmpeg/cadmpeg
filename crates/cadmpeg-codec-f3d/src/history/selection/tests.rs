@@ -1,28 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::bind_face_selection;
 use crate::design::face_resolve::FaceSelection;
+use crate::design::scope_members::Operands;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 fn group(face_role: &str) -> DesignConstructionOperandGroup {
-    cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-        "id": "f3d:test:construction-group#20", "scope_record_index": 10,
-        "scope_reference_ordinal": 2, "record_index": 20, "byte_offset": 0, "class_tag": "338",
-        "members": [21], "member_offsets": [0],
-        "frame": {
-            "member_count_offset": 0, "auxiliary_record_indices": [],
-            "auxiliary_record_offsets": [], "auxiliary_paths": [],
-            "trailing_record_indices": [], "trailing_record_offsets": [],
-            "trailing_transforms": [], "trailing_dual_transforms": [], "trailing_flags": [],
-            "opaque_index": 1, "opaque_index_offset": 18, "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 22, "variant": false
-        },
-        "role": cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::FACES.raw(),
-        "extrude_role": "faces", "extrude_face_role": face_role, "role_offset": 0,
-        "paired_class_tag": "261", "paired_byte_offset": 0
-    }))
-    .unwrap()
+    let mut wire = crate::test_support::history::operand_group_wire(
+        "f3d:test:construction-group#20",
+        10,
+        &[21],
+    );
+    wire["scope_reference_ordinal"] = cadmpeg_core::json!(2);
+    wire["record_index"] = cadmpeg_core::json!(20);
+    wire["class_tag"] = cadmpeg_core::json!("338");
+    wire["role"] = cadmpeg_core::json!(
+        cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::FACES.raw()
+    );
+    wire["extrude_role"] = cadmpeg_core::json!("faces");
+    wire["extrude_face_role"] = cadmpeg_core::json!(face_role);
+    wire["paired_class_tag"] = cadmpeg_core::json!("261");
+    wire["paired_byte_offset"] = cadmpeg_core::json!(0);
+    cadmpeg_core::serde_erase::json::from_value(wire).unwrap()
 }
 
 fn operand() -> DesignFaceOperand {
@@ -38,7 +38,7 @@ fn bind(group: &DesignConstructionOperandGroup, operand: &DesignFaceOperand) -> 
         &mut selection,
         &scope,
         std::slice::from_ref(group),
-        std::slice::from_ref(operand),
+        &Operands::of(std::slice::from_ref(operand)),
         &[],
     );
     selection
@@ -123,13 +123,27 @@ fn shared_loops_and_coedges_preserve_face_ambiguity() {
         (Pcurve, 31),
         (Surface, 40),
     ]);
-    let mut found = super::FastMap::default();
-    super::identity_faces(&topology, &queries, |kind, key, face| {
-        found.insert((kind, key), face);
-    });
+    let history = crate::test_support::history::history(
+        "f3d:test:history".into(),
+        0,
+        None,
+        false,
+        vec![(
+            crate::test_support::history::delta_state(
+                "f3d:test:state#1".into(),
+                "f3d:test:history",
+                1,
+            ),
+            Some(topology.clone()),
+            Vec::new(),
+        )],
+    );
+    let mut by_state = super::FastMap::default();
+    by_state.insert(0, queries.clone());
+    let found = super::StateFaces::collect_history_faces(&history, &by_state);
     for key in queries {
         assert_eq!(
-            found.get(&key).copied(),
+            found.get(&(0, key.0, key.1)).copied(),
             super::unique_identity_face(key, &topology)
         );
     }
@@ -150,7 +164,7 @@ fn body_recipe_and_edge_identity_bind_expected_slots() {
     };
     use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand;
     use cadmpeg_ir::ids::FaceId;
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashSet;
 
     let candidate = FaceId::mint("f3d:brep:entity#10").expect("identity grammar");
     let relation = |owner_ref, member_refs| AsmHistoricalRelation {
@@ -203,7 +217,7 @@ fn body_recipe_and_edge_identity_bind_expected_slots() {
     let mut recipe_operands = Vec::new();
     let mut edge_scopes = Vec::new();
     let mut edge_operands = Vec::new();
-    let mut scope_histories = HashMap::new();
+    let mut scope_histories = crate::design::scope_histories::HistoryDraft::default();
 
     for index in 0..4_u32 {
         let base_state = i64::from(index) * 10 + 1;
@@ -257,7 +271,7 @@ fn body_recipe_and_edge_identity_bind_expected_slots() {
                 draft.history_state_id = Some(curr_id);
             })
             .unwrap();
-        scope_histories.insert(r_scope.id.clone(), hist_id.clone());
+        scope_histories.infer(r_scope.id.clone(), hist_id.clone());
         recipe_scopes.push(r_scope);
 
         recipe_operands.push(
@@ -333,7 +347,7 @@ fn body_recipe_and_edge_identity_bind_expected_slots() {
                 "paired_byte_offset": 200
             }))
             .expect("Fillet scope");
-        scope_histories.insert(fillet_scope.id.clone(), hist_id.clone());
+        scope_histories.infer(fillet_scope.id.clone(), hist_id.clone());
         edge_scopes.push(fillet_scope);
 
         edge_operands.push(

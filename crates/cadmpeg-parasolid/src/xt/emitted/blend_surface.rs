@@ -8,6 +8,7 @@
 //! the contact on the first support to the contact on the second, and cubic
 //! along the spine. Its oriented normal points away from the ball centre.
 
+use cadmpeg_ir::eval::decode;
 use cadmpeg_ir::math::array::cross;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap};
@@ -23,16 +24,17 @@ use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeom
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-use super::blend_patches::{build_surface, section_arc, spline_closes, BlendPatch, SpineExtent};
+use super::blend_patches::{
+    build_surface, section_arc, spline_closes, BlendPatch, SpineExtent, CONTACT_RADIUS_RELATIVE,
+};
 use super::spine_samples::{closed_form_parameter, SpineSamples};
-use crate::xt::emitted::evaluate;
+use crate::xt::emitted::evaluate::{self, finite};
 use crate::xt::emitted::replay_solves::SurfaceDigestScope;
 
 // resource-cap: MAX_PATCHES = 4
 const MAX_PATCHES: usize = 512;
 const SEED_PATCHES: usize = 4;
 const EDGE_SAMPLES: usize = 32;
-const CONTACT_RELATIVE_TOLERANCE: f64 = 1.0e-3;
 const CENTER_RELATIVE_TOLERANCE: f64 = 1.0e-10;
 const CENTER_STEPS: usize = 16;
 const TANGENT_STEP: f64 = 1.0e-6;
@@ -109,7 +111,7 @@ pub(crate) fn sample_edge(
     let start = boundary.len();
     for index in 0..=EDGE_SAMPLES {
         let fraction = fraction_of(index, EDGE_SAMPLES);
-        if let Some(point) = evaluate::curve_point(ctx, curve, lerp(range, fraction))? {
+        if let Some(point) = finite(decode::curve_point(ctx, curve, lerp(range, fraction)))? {
             boundary.push(point.get());
         }
     }
@@ -164,7 +166,8 @@ pub(crate) fn solve(
     })?;
     for stretch in [widened, extent] {
         if let Some(cache) = fit_stretch(stretch, &|| solve_over(ctx, inputs, &spine, stretch))? {
-            let holds = passes_through(ctx, &cache, &spine, stretch.range, inputs.vertices)?;
+            let holds = passes_through(ctx, &cache, &spine, stretch.range, inputs.vertices)?
+                && passes_through(ctx, &cache, &spine, stretch.range, inputs.boundary)?;
             return Ok(Some(SolvedBlend { cache, holds }));
         }
         if widened == extent {
@@ -237,7 +240,7 @@ fn passes_through(
     extent: [f64; 2],
     vertices: &[Point3],
 ) -> Result<bool, CodecError> {
-    let threshold = cache.fit_tolerance + VERTEX_ALLOWANCE;
+    let threshold = (cache.fit_tolerance + VERTEX_ALLOWANCE).min(1.0e-4);
     let miss = largest_miss_within(ctx, cache, spine, extent, vertices, None, Some(threshold))?;
     Ok(miss <= threshold)
 }
@@ -482,8 +485,12 @@ impl<'a> Spine<'a> {
         ctx: &DecodeContext<'_>,
         parameter: f64,
     ) -> Result<Option<Point3>, CodecError> {
-        let point = evaluate::curve_point(ctx, self.projected.curve, self.in_period(parameter))?;
-        Ok(point.map(cadmpeg_ir::units::FinitePoint3::get))
+        let point = finite(decode::curve_point(
+            ctx,
+            self.projected.curve,
+            self.in_period(parameter),
+        ))?;
+        Ok(point.map(cadmpeg_ir::scalar::FinitePoint3::get))
     }
 
     /// The parameter moved into the domain of a closed spine by whole periods.
@@ -694,7 +701,7 @@ impl Solver<'_, '_> {
             }
         }
         Ok(best.filter(|section| {
-            section.deviation <= radius * CONTACT_RELATIVE_TOLERANCE
+            section.deviation <= radius * CONTACT_RADIUS_RELATIVE
                 && norm(sub(section.center, stored)) <= radius
         }))
     }
@@ -738,7 +745,10 @@ impl Solver<'_, '_> {
             }
         }
         let breaks = kept;
-        let pieces = SEED_PATCHES.div_ceil(breaks.len() - 1).max(1);
+        let Some(spans) = breaks.len().checked_sub(1).filter(|&count| count > 0) else {
+            return Vec::new();
+        };
+        let pieces = SEED_PATCHES.div_ceil(spans).max(1);
         let mut ranges = Vec::new();
         for pair in breaks.windows(2) {
             if let [low, high] = *pair {
@@ -809,33 +819,14 @@ fn foot(
     span_hint: &mut Option<[usize; 2]>,
 ) -> Result<Option<(Vec3, Option<Point2>)>, CodecError> {
     let point = to_point(center);
-    let parameters = match support {
+    match support {
         SolvedSurfaceGeometry::Plane(_)
         | SolvedSurfaceGeometry::Cylinder(_)
         | SolvedSurfaceGeometry::Sphere(_)
-        | SolvedSurfaceGeometry::Torus(_) => {
-            cadmpeg_ir::eval::analytic_surface_parameters_solved(support, point)
-                .map(cadmpeg_ir::units::FinitePoint2::get)
-        }
-        SolvedSurfaceGeometry::Cone(cone) => {
-            if cone.ratio().get() != 1.0 {
-                return Ok(None);
-            }
-            let origin = to3(cone.origin().get());
-            let axis = vector(*cone.frame().axis().as_raw());
-            let reference = vector(*cone.frame().reference().as_raw());
-            let offset = sub(center, origin);
-            let along = dot(offset, axis);
-            let across = dot(offset, reference);
-            let transverse = dot(offset, cross(axis, reference));
-            let slope = cone.half_angle().get().tan();
-            let radius = cone.radius().get();
-            let height =
-                (along + slope * (across.hypot(transverse) - radius)) / (1.0 + slope * slope);
-            if radius + height * slope <= 0.0 {
-                return Ok(None);
-            }
-            Some(Point2::new(transverse.atan2(across), height))
+        | SolvedSurfaceGeometry::Torus(_)
+        | SolvedSurfaceGeometry::Cone(_) => {
+            Ok(evaluate::analytic_surface_foot_solved(support, point)
+                .map(|(contact, _)| (to3(contact), None)))
         }
         SolvedSurfaceGeometry::Nurbs(nurbs) => {
             if let Some(uv_seed) = seed {
@@ -851,18 +842,13 @@ fn foot(
                     return Ok(Some((to3(contact), Some(uv))));
                 }
             }
-            return Ok(evaluate::nurbs_surface_parameter_and_point_near_point(
-                ctx, nurbs, point, seed,
-            )?
-            .map(|(parameters, contact)| (to3(contact.get()), Some(parameters.get()))));
+            Ok(
+                evaluate::nurbs_surface_parameter_and_point_near_point(ctx, nurbs, point, seed)?
+                    .map(|(parameters, contact)| (to3(contact.get()), Some(parameters.get()))),
+            )
         }
-        _ => None,
-    };
-    let Some(parameters) = parameters else {
-        return Ok(None);
-    };
-    let contact = evaluate::solved_surface_point(ctx, support, parameters.u, parameters.v)?;
-    Ok(contact.map(|contact| (to3(contact.get()), None)))
+        _ => Ok(None),
+    }
 }
 
 fn arc_distance(point: Vec3, section: &Section) -> f64 {

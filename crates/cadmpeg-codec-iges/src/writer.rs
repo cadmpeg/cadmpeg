@@ -26,7 +26,7 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::end_order::{sense_from_inside, EndOrder};
+use cadmpeg_ir::eval::end_order::{chain_follows, sense_from_inside, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::model_surface_point;
 use cadmpeg_ir::eval::EvaluationFailure;
@@ -45,21 +45,23 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::queries::carrier_display::CarrierRef;
 use cadmpeg_ir::report::{
     export::{CensusBasis, EntityCensus},
     loss::LossNote,
 };
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector, OrthonormalFrame3};
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::topology::loop_order::open_joints;
 use cadmpeg_ir::topology::radial_rings::ring;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::{
-    BodyKind, Coedge, Color, Edge, FaceBoundary, IncreasingParameterInterval, Loop,
-    LoopBoundaryRole, PcurveUse, Region, Sense, Shell,
+    BodyKind, Coedge, Color, Edge, FaceBoundary, Loop, LoopBoundaryRole, PcurveUse, Region, Sense,
+    Shell,
 };
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FinitePoint2, FiniteVector, OrthonormalFrame3};
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::edge_ranges::{edges_with_directed_uses, state_edge_ranges, EdgeRangeNotes};
 use cadmpeg_lower::solved_form_pcurves::{undrawn_message, with_redrawn_pcurves};
@@ -87,6 +89,8 @@ enum EntityStatus {
     BothDependent,
     PhysicallyDependentEdgeList,
     ParameterCurve,
+    Annotation,
+    AnnotationComponent,
 }
 
 impl EntityStatus {
@@ -97,6 +101,7 @@ impl EntityStatus {
                 | Self::BothDependent
                 | Self::PhysicallyDependentEdgeList
                 | Self::ParameterCurve
+                | Self::AnnotationComponent
         )
     }
 
@@ -109,6 +114,8 @@ impl EntityStatus {
             Self::BothDependent => "00030000",
             Self::PhysicallyDependentEdgeList => "00010001",
             Self::ParameterCurve => "00010500",
+            Self::Annotation => "00000100",
+            Self::AnnotationComponent => "00010100",
         }
     }
 }
@@ -159,10 +166,12 @@ const _: () = assert!(
 );
 
 const WRITER_ENTITY_TYPES: &[u32] = &[
-    100, 102, 104, 108, 110, 116, 120, 122, 123, 124, 126, 128, 141, 142, 143, 144, 186, 190, 192,
-    194, 196, 198, 308, 314, 406, 408, 502, 504, 508, 510, 514,
+    100, 102, 104, 106, 108, 110, 116, 120, 122, 123, 124, 126, 128, 141, 142, 143, 144, 186, 190,
+    192, 194, 196, 198, 202, 206, 212, 214, 216, 218, 222, 308, 314, 406, 408, 502, 504, 508, 510,
+    514,
 ];
 
+mod annotations;
 mod assemblies;
 mod bounded_faces;
 mod covered_uses;
@@ -171,6 +180,7 @@ mod dispositions;
 use degrade::{named, naming, Unwritten};
 mod exact;
 mod mixed_shells;
+mod open_solids;
 mod placement;
 mod pole_edges;
 mod rational_support;
@@ -234,10 +244,11 @@ const SYNTHESIS_COVERAGE: ArenaDispositions = {
         drawings: Omitted,
         tessellations: Omitted,
         point_clouds: Omitted,
+        saved_views: Omitted,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Omitted,
-        pmi: Omitted,
+        pmi: Reported,
         presentation_layers: Omitted,
         physical_materials: Omitted,
         mass_properties: Omitted,
@@ -503,11 +514,7 @@ fn source_color(
 /// `component`, it is `component * 100`, which reads back within one unit in
 /// the last place.
 fn color_percent(component: f64) -> f64 {
-    let scaled = component * 100.0;
-    (0..17)
-        .filter_map(|digits| format!("{scaled:.digits$e}").parse::<f64>().ok())
-        .find(|percent| percent / 100.0 == component)
-        .unwrap_or(scaled)
+    cadmpeg_ir::math::shortest_decimal(component * 100.0, |percent| percent / 100.0 == component)
 }
 
 fn writable_name(name: &str) -> bool {
@@ -682,8 +689,8 @@ fn synthesize(
     Ok(synthesis)
 }
 
-/// `ir` without its cage bodies and its partial topology, with the losses of
-/// the partial topology. IGES holds no cage, so a cage body is not written
+/// `ir` without its cage bodies and its partial topology, and with each solid
+/// that does not close as a sheet, with the losses of both. IGES holds no cage, so a cage body is not written
 /// either (§5.6); the `subds` coverage charges the cage.
 fn complete_topology<'ir>(
     ctx: &DecodeContext<'_>,
@@ -699,10 +706,16 @@ fn complete_topology<'ir>(
     };
     let complete =
         cadmpeg_ir::codec::write::without_partial_topology(ctx, cageless.as_ref(), "IGES", form)?;
-    Ok(match complete {
+    let (complete, mut losses) = match complete {
         Some((complete, losses)) => (Cow::Owned(complete), losses),
         None => (cageless, Vec::new()),
-    })
+    };
+    if !version.defines_solids() {
+        return Ok((complete, losses));
+    }
+    let (complete, open) = open_solids::as_sheets(complete);
+    losses.extend(open);
+    Ok((complete, losses))
 }
 
 /// The file that holds `parts`, the written parts of `ir`, in their order.
@@ -722,6 +735,7 @@ fn joined_parts(
         losses.append(&mut part.losses);
         append_part(&mut entities, &mut presentations, part)?;
     }
+    annotations::append(ir, version, &mut entities, &mut presentations, &mut losses)?;
     let mut presented = presentations
         .iter()
         .map(|(index, presentation)| (*index, dispositions::Presented::of(presentation)))
@@ -869,7 +883,7 @@ fn written_part(
     } else {
         bounded_faces::classified_loops(ctx, covered.as_ref(), version)?
     };
-    let stated = exact::state_pcurves(ctx, covered.as_ref(), admitted)?;
+    let (stated, band_losses) = exact::state_pcurves(ctx, covered.as_ref(), admitted)?;
     let without_pcurve = stated
         .geometry
         .coedges
@@ -885,8 +899,9 @@ fn written_part(
         .filter(|(coedge, _)| without_pcurve.contains(coedge))
         .map(|(_, loss)| loss)
         .collect::<Vec<_>>();
-    let (restated, omitted_pcurves, seam_cuts) =
+    let (restated, mut omitted_pcurves, seam_cuts) =
         rational_support::rational_analytic_supports(ctx, stated.as_ref(), admitted)?;
+    omitted_pcurves.extend(band_losses);
     let (placed, placement_losses) = placement::placed_bodies(ctx, restated.as_ref())?;
     let wire_bodies::Restated {
         document: unwired,
@@ -921,6 +936,16 @@ fn written_part(
     losses.extend(pole_losses);
     losses.extend(unwritable_losses);
     losses.extend(near.vertex_losses);
+    losses.extend(
+        (ir.geometry.coedges.iter())
+            .filter(|coedge| coedge.use_curve.is_some())
+            .map(|coedge| {
+                IgesLossCode::WriterCoedgeCurveOmitted.note(format!(
+                    "IGES states one curve for each edge: the own curve of coedge {} is not written",
+                    coedge.id
+                ))
+            }),
+    );
     losses.extend(placed_near.losses.into_iter().map(|(_, loss)| loss));
     losses.extend(placed_near.vertex_losses);
     losses.extend(placement_losses);
@@ -989,12 +1014,14 @@ fn written_part(
     ignored.restated = restated_curves;
     let mut presentations = BTreeMap::new();
 
+    let curve_lookup = CurveLookup::new(ir);
     let entities = if has_brep_topology(ir) {
         brep_entities(
             ctx,
             token,
-            &validate_brep_topology(ctx, &index, &ignored, version, &mut losses)?,
+            &validate_brep_topology(ctx, &index, &ignored, &curve_lookup, version, &mut losses)?,
             &ignored,
+            &curve_lookup,
             &mut presentations,
             &mut losses,
         )?
@@ -1002,27 +1029,32 @@ fn written_part(
         topology_entities(
             ctx,
             token,
-            &validate_trimmed_sheet_topology(ctx, &index, &ignored, version, &mut losses)?,
-            &ignored,
-            &seam_cuts,
+            &validate_trimmed_sheet_topology(
+                ctx,
+                &index,
+                &ignored,
+                &curve_lookup,
+                version,
+                &mut losses,
+            )?,
+            (&ignored, &seam_cuts),
+            &curve_lookup,
             &mut presentations,
             &mut losses,
         )?
     } else {
-        if let Some(body) = ir
-            .geometry
-            .bodies
-            .iter()
-            .find(|body| !is_decoder_free_geometry_body(body))
-        {
-            return Err(naming(body.id.as_str())(CodecError::NotImplemented(
-                format!(
-                    "IGES semantic writer does not encode faceless body {}",
-                    body.id
-                ),
-            )));
+        let bodies = ir.geometry.bodies.iter();
+        let faceless = bodies.filter(|body| !is_decoder_free_geometry_body(body));
+        let refused = faceless.map(|body| {
+            naming(body.id.as_str())(CodecError::NotImplemented(format!(
+                "IGES semantic writer does not encode faceless body {}",
+                body.id
+            )))
+        });
+        if let Some(unwritten) = Unwritten::together(refused.collect()) {
+            return Err(unwritten);
         }
-        let ownership = ownership::SourceOwnership::build(token, ir);
+        let ownership = ownership::SourceOwnership::build(ctx, token, ir)?;
         let mut entities = Vec::new();
         let mut consumed_points = std::collections::BTreeSet::new();
         let mut consumed_curves = BTreeSet::<String>::new();
@@ -1038,14 +1070,20 @@ fn written_part(
                 surface.id.as_str(),
                 |entities, losses| {
                     append_surface_entities(
-                        ctx, entities, ir, surface, version, &ownership, losses,
+                        ctx,
+                        entities,
+                        ir,
+                        &curve_lookup,
+                        surface,
+                        (version, &ownership),
+                        losses,
                     )?;
                     Ok(())
                 },
             )?;
         }
         mark_native_construction_curves(
-            ir,
+            &curve_lookup,
             ir.geometry
                 .surfaces
                 .iter()
@@ -1064,6 +1102,7 @@ fn written_part(
                         FreeEdge {
                             ir,
                             index: &index,
+                            lookup: &curve_lookup,
                             version,
                             ownership: &ownership,
                         },
@@ -1082,6 +1121,7 @@ fn written_part(
             token,
             UnownedCurves {
                 ir,
+                lookup: &curve_lookup,
                 version,
                 ownership: &ownership,
                 ignored: &BTreeSet::new(),
@@ -1094,16 +1134,43 @@ fn written_part(
 
         FreeRecordPlan {
             ir,
+            lookup: &curve_lookup,
             ownership: &ownership,
             ignored: &IgnoredCarrierGeometry::default(),
             path: "free-geometry",
         }
         .append_points(&mut entities, &consumed_points, &mut losses);
+        for (kind, id) in ir
+            .geometry
+            .loops
+            .iter()
+            .map(|r| ("loop", r.id.as_str()))
+            .chain(
+                ir.geometry
+                    .coedges
+                    .iter()
+                    .map(|r| ("coedge", r.id.as_str())),
+            )
+            .chain(
+                ir.geometry
+                    .pcurves
+                    .iter()
+                    .map(|r| ("pcurve", r.id.as_str())),
+            )
+        {
+            report_unowned_topology_record(kind, id, &mut losses);
+        }
         entities
     };
-    for entity in &entities {
-        ensure_version_support(std::slice::from_ref(entity), version)
-            .map_err(|error| Unwritten::of(error, entity.restates.iter().cloned().collect()))?;
+    let unsupported = entities.iter().filter_map(|entity| {
+        let error = ensure_version_support(std::slice::from_ref(entity), version).err()?;
+        Some(Unwritten::of(
+            error,
+            entity.restates.iter().cloned().collect(),
+        ))
+    });
+    if let Some(unwritten) = Unwritten::together(unsupported.collect()) {
+        return Err(unwritten);
     }
     let minimum_resolution = match &unwired {
         Cow::Borrowed(_) => minimum_resolution_for_output(ctx, &index)?,
@@ -1147,6 +1214,7 @@ fn coedge_nurbs<'ir>(
 struct FreeEdge<'a, 'ir> {
     ir: &'ir CadIr,
     index: &'a TopologyIndex<'ir>,
+    lookup: &'a CurveLookup<'ir>,
     version: crate::IgesVersion,
     ownership: &'a ownership::SourceOwnership<'ir>,
 }
@@ -1163,6 +1231,7 @@ fn append_free_edge(
     let FreeEdge {
         ir,
         index,
+        lookup,
         version,
         ownership,
     } = request;
@@ -1185,6 +1254,7 @@ fn append_free_edge(
         entities,
         ir,
         CurveEntityRequest {
+            lookup,
             version,
             curve_id,
             geometry: &geometry,
@@ -1195,7 +1265,7 @@ fn append_free_edge(
         },
     )?;
     ensure_version_support(&entities[first..], version)?;
-    mark_curve_descendants(ir, curve_id, consumed_curves)?;
+    mark_curve_descendants(lookup, curve_id, consumed_curves)?;
     let mut restated = vec![edge.id.as_str().to_owned()];
     for vertex in edge.vertices() {
         let point = vertex_point_id(index, vertex)?;
@@ -1420,13 +1490,22 @@ fn unbounded_analytic_surfaces(ir: &CadIr) -> BTreeSet<&str> {
 fn validate_analytic_surface_context(ir: &CadIr) -> Result<Option<LossNote>, Unwritten> {
     let unbounded = unbounded_analytic_surfaces(ir);
     if !has_brep_topology(ir) {
-        if let Some(surface) = ir.geometry.surfaces.iter().find(|surface| {
-            is_analytic_surface(surface) && !unbounded.contains(surface.id.as_str())
-        }) {
-            return Err(naming(surface.id.as_str())(CodecError::NotImplemented(format!(
-                "IGES analytic surface {} requires B-rep topology for Type 192 through 198 output; the writer restates it as a rational Type 128 only over a finite domain of at most one turn that holds its faces, and a cylinder or cone face that states no loop has no finite domain",
-                surface.id
-            ))));
+        let failures = ir
+            .geometry
+            .surfaces
+            .iter()
+            .filter(|surface| {
+                is_analytic_surface(surface) && !unbounded.contains(surface.id.as_str())
+            })
+            .map(|surface| {
+                naming(surface.id.as_str())(CodecError::NotImplemented(format!(
+                    "IGES analytic surface {} requires B-rep topology for Type 192 through 198 output; the writer restates it as a rational Type 128 only over a finite domain of at most one turn that holds its faces, and a cylinder or cone face that states no loop has no finite domain",
+                    surface.id
+                )))
+            })
+            .collect::<Vec<_>>();
+        if let Some(first) = Unwritten::together(failures) {
+            return Err(first);
         }
     }
     if unbounded.is_empty() {
@@ -1475,64 +1554,31 @@ impl crate::IgesVersion {
         if !WRITER_ENTITY_TYPES.contains(&entity.type_code) {
             return false;
         }
-        match self {
-            crate::IgesVersion::V4_0 => matches!(
-                (entity.type_code, entity.form),
-                (
-                    100 | 102
-                        | 108
-                        | 110
-                        | 116
-                        | 120
-                        | 122
-                        | 124
-                        | 126
-                        | 128
-                        | 142
-                        | 144
-                        | 308
-                        | 314
-                        | 408,
-                    0
-                ) | (104, 0 | 2 | 3)
-                    | (406, 15)
-            ),
-            crate::IgesVersion::V5_0 => matches!(
-                (entity.type_code, entity.form),
-                (
-                    100 | 102
-                        | 108
-                        | 110
-                        | 116
-                        | 120
-                        | 122
-                        | 124
-                        | 126
-                        | 128
-                        | 141
-                        | 142
-                        | 143
-                        | 144
-                        | 308
-                        | 314
-                        | 408,
-                    0
-                ) | (104, 1..=3)
-                    | (406, 15)
-            ),
-            crate::IgesVersion::V5_1 | crate::IgesVersion::V5_2 | crate::IgesVersion::V5_3 => {
-                match entity.type_code {
-                    100 | 102 | 116 | 120 | 122 | 123 | 124 | 126 | 128 | 141 | 142 | 143 | 144
-                    | 186 | 308 | 314 | 408 => entity.form == 0,
-                    110 => matches!(entity.form, 0..=2),
-                    104 => matches!(entity.form, 0 | 2 | 3),
-                    190 | 192 | 194 | 196 | 198 => entity.form == 1,
-                    502 | 504 | 508 | 510 => entity.form == 1,
-                    406 => entity.form == 15,
-                    514 => entity.form == 1 || (entity.form == 2 && self.defines_open_shells()),
-                    _ => false,
-                }
+        if matches!(
+            entity.type_code,
+            106 | 202 | 206 | 212 | 214 | 216 | 218 | 222
+        ) || (entity.type_code == 406 && matches!(entity.form, 28 | 29 | 31))
+        {
+            return annotations::version_admits(self, entity.type_code, entity.form);
+        }
+        let table = crate::version::VersionFlag::from_write_version(self).global_table();
+        if !crate::profile::envelope_a_admits(i64::from(entity.type_code), entity.form, table) {
+            return false;
+        }
+        match entity.type_code {
+            104 => match self {
+                crate::IgesVersion::V5_0 => matches!(entity.form, 1..=3),
+                _ => matches!(entity.form, 0 | 2 | 3),
+            },
+            108 => {
+                matches!(self, crate::IgesVersion::V4_0 | crate::IgesVersion::V5_0)
+                    && entity.form == 0
             }
+            124 | 126 | 128 => entity.form == 0,
+            190 | 192 | 194 | 196 | 198 => entity.form == 1,
+            406 => entity.form == 15,
+            514 => entity.form == 1 || (entity.form == 2 && self.defines_open_shells()),
+            _ => true,
         }
     }
 }
@@ -1627,9 +1673,14 @@ fn solid_shell_roles<'r>(
 
 fn has_trimmed_sheet_topology(ir: &CadIr) -> bool {
     !ir.geometry.faces.is_empty()
-        || !ir.geometry.loops.is_empty()
-        || !ir.geometry.coedges.is_empty()
-        || !ir.geometry.pcurves.is_empty()
+}
+
+fn supported_bodies(ir: &CadIr) -> Vec<&cadmpeg_ir::topology::Body> {
+    ir.geometry
+        .bodies
+        .iter()
+        .filter(|body| !is_decoder_free_geometry_body(body))
+        .collect()
 }
 
 fn has_brep_topology(ir: &CadIr) -> bool {
@@ -1656,12 +1707,14 @@ fn has_brep_topology(ir: &CadIr) -> bool {
     if !cadmpeg_core::decode::repeated_keys(used_edges).is_empty() {
         return true;
     }
+    let child_lists = ir.geometry.child_lists();
     if ir.geometry.bodies.iter().any(|body| {
         if is_decoder_free_geometry_body(body) || body.kind != BodyKind::Sheet {
             return false;
         }
-        ir.geometry
+        child_lists
             .stated_body_regions(&body.id)
+            .iter()
             .any(|region| region.stated_shells().count() != 1)
     }) {
         return true;
@@ -1816,8 +1869,9 @@ fn unsolved_carriers(
         .collect::<BTreeSet<_>>();
     let mut restated = BTreeSet::new();
     if !curves.is_empty() {
+        let curve_lookup = CurveLookup::new(ir);
         for surface in native {
-            match native_construction_curves(ir, surface) {
+            match native_construction_curves(&curve_lookup, surface) {
                 Ok(used) => {
                     let unsolved = used
                         .into_iter()
@@ -1926,7 +1980,7 @@ impl UsedTopology {
             id,
             format_args!("loop {}", loop_.id),
         )?;
-        if coedge.owner_loop != loop_.id || coedge.use_curve.is_some() {
+        if coedge.owner_loop != loop_.id {
             return Err(CodecError::malformed(format_args!(
                 "IGES coedge {id} is not a valid loop use"
             )));
@@ -1946,10 +2000,15 @@ impl UsedTopology {
         index: &'a TopologyIndex<'a>,
         (face, surface): (&cadmpeg_ir::topology::Face, &'a Surface),
         (coedge, edge): (&'a Coedge, &Edge),
+        losses: &mut Vec<LossNote>,
     ) -> Result<(), Unwritten> {
         let span = written_edge(ctx, index, edge, &mut self.vertices)?;
         let orientation = coedge_orientation(ctx, index, (face, surface), (coedge, edge), &span);
-        Ok(validate_brep_pcurve_uses(&orientation, &coedge.pcurves)?)
+        Ok(validate_brep_pcurve_uses(
+            &orientation,
+            &coedge.pcurves,
+            losses,
+        )?)
     }
 
     /// Adds `unwritten` to `refused`, so that the check goes on. A record that
@@ -1987,7 +2046,14 @@ impl UsedTopology {
                 .bodies
                 .iter()
                 .filter(|body| is_decoder_free_geometry_body(body))
-                .flat_map(|body| index.ir.geometry.stated_body_regions(&body.id))
+                .flat_map(|body| {
+                    index
+                        .model
+                        .child_lists()
+                        .stated_body_regions(&body.id)
+                        .iter()
+                        .copied()
+                })
                 .flat_map(cadmpeg_ir::topology::Region::stated_shells)
                 .filter_map(|shell| index.records.shells(shell.as_str()))
                 .flat_map(Shell::free_vertices)
@@ -2067,16 +2133,12 @@ fn validate_brep_topology<'a>(
     ctx: &DecodeContext<'_>,
     index: &'a TopologyIndex<'a>,
     ignored_carriers: &IgnoredCarrierGeometry,
+    lookup: &CurveLookup<'a>,
     version: crate::IgesVersion,
     losses: &mut Vec<LossNote>,
 ) -> Result<ValidatedTopology<'a>, Unwritten> {
     let ir = index.ir;
-    let bodies = ir
-        .geometry
-        .bodies
-        .iter()
-        .filter(|body| !is_decoder_free_geometry_body(body))
-        .collect::<Vec<_>>();
+    let bodies = supported_bodies(ir);
     if bodies.is_empty() {
         return Err(CodecError::NotImplemented(
             "IGES B-rep writer requires at least one supported body".into(),
@@ -2147,10 +2209,7 @@ fn validate_brep_topology<'a>(
                     shell_id,
                     format_args!("region {}", region.id),
                 )?;
-                let shell_faces = ir
-                    .geometry
-                    .stated_shell_faces(&shell.id)
-                    .collect::<Vec<_>>();
+                let shell_faces = index.model.child_lists().stated_shell_faces(&shell.id);
                 if shell.region != region.id || shell_faces.is_empty() {
                     return Err(CodecError::malformed(format_args!(
                         "IGES shell {} is not a nonempty shell of region {}",
@@ -2197,7 +2256,7 @@ fn validate_brep_topology<'a>(
                             &face.surface,
                             format_args!("face {}", face.id),
                         )?;
-                        surface_entities_for_ir(ctx, ir, surface, 0, version)?;
+                        surface_entities_for_ir(ctx, ir, lookup, surface, 0, version)?;
                         if matches!(
                             surface.geometry,
                             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_))
@@ -2244,7 +2303,13 @@ fn validate_brep_topology<'a>(
                                     .entry(edge.id.as_str().to_owned())
                                     .or_default()
                                     .push(coedge.id.as_str().to_owned());
-                                used.checked_edge(ctx, index, (face, surface), (coedge, edge))?;
+                                used.checked_edge(
+                                    ctx,
+                                    index,
+                                    (face, surface),
+                                    (coedge, edge),
+                                    losses,
+                                )?;
                             }
                             for (vertex_id, after, pcurves) in loop_.vertex_occurrences() {
                                 if after
@@ -2265,7 +2330,7 @@ fn validate_brep_topology<'a>(
                                 used.vertices.insert(vertex.id.as_str().to_owned());
                                 let orientation =
                                     vertex_orientation(ctx, index, (face, surface), loop_, vertex)?;
-                                validate_brep_pcurve_uses(&orientation, pcurves)?;
+                                validate_brep_pcurve_uses(&orientation, pcurves, losses)?;
                             }
                         }
                         Ok(())
@@ -2362,6 +2427,7 @@ fn append_surfaces(
     ctx: &DecodeContext<'_>,
     entities: &mut Vec<Entity>,
     ir: &CadIr,
+    lookup: &CurveLookup<'_>,
     version: crate::IgesVersion,
     ownership: &ownership::SourceOwnership<'_>,
     losses: &mut Vec<LossNote>,
@@ -2373,9 +2439,16 @@ fn append_surfaces(
         if unbounded.contains(id) {
             continue;
         }
-        if let Some(index) =
-            append_surface_entities(ctx, entities, ir, surface, version, ownership, losses)
-                .map_err(naming(id))?
+        if let Some(index) = append_surface_entities(
+            ctx,
+            entities,
+            ir,
+            lookup,
+            surface,
+            (version, ownership),
+            losses,
+        )
+        .map_err(naming(id))?
         {
             indices.insert(id.to_owned(), index);
         }
@@ -2387,6 +2460,7 @@ fn append_surfaces(
 /// curves and points are written.
 struct FreeRecordPlan<'a, 'ir> {
     ir: &'ir CadIr,
+    lookup: &'a CurveLookup<'ir>,
     ownership: &'a ownership::SourceOwnership<'ir>,
     ignored: &'a IgnoredCarrierGeometry,
     path: &'a str,
@@ -2405,7 +2479,7 @@ impl FreeRecordPlan<'_, '_> {
         losses: &mut Vec<LossNote>,
     ) -> Result<(), Unwritten> {
         mark_native_construction_curves(
-            self.ir,
+            self.lookup,
             self.ir
                 .geometry
                 .surfaces
@@ -2418,6 +2492,7 @@ impl FreeRecordPlan<'_, '_> {
             token,
             UnownedCurves {
                 ir: self.ir,
+                lookup: self.lookup,
                 version,
                 ownership: self.ownership,
                 ignored: &self.ignored.curves,
@@ -2474,18 +2549,19 @@ fn append_pcurves(
     Ok(indices)
 }
 
-fn brep_entities(
+fn brep_entities<'ir>(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
-    topology: &ValidatedTopology<'_>,
+    topology: &ValidatedTopology<'ir>,
     ignored_carriers: &IgnoredCarrierGeometry,
+    lookup: &CurveLookup<'ir>,
     presentations: &mut BTreeMap<usize, Presentation>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Entity>, Unwritten> {
     let index = topology.index;
     let ir = index.ir;
     let display = DisplayIndex::of(ir);
-    let ownership = ownership::SourceOwnership::build(token, ir);
+    let ownership = ownership::SourceOwnership::build(ctx, token, ir)?;
     let version = topology.version;
     let mut topology_point_ids = std::collections::BTreeSet::new();
     for coedge in topology.coedges.values() {
@@ -2498,14 +2574,10 @@ fn brep_entities(
             topology_point_ids.insert(vertex_point_id(index, vertex)?.as_str().to_owned());
         }
     }
-    let bodies = ir
-        .geometry
-        .bodies
-        .iter()
-        .filter(|body| !is_decoder_free_geometry_body(body))
-        .collect::<Vec<_>>();
+    let bodies = supported_bodies(ir);
     let mut entities = Vec::new();
-    let surface_indices = append_surfaces(ctx, &mut entities, ir, version, &ownership, losses)?;
+    let surface_indices =
+        append_surfaces(ctx, &mut entities, ir, lookup, version, &ownership, losses)?;
 
     let mut topology_edge_ids = std::collections::BTreeSet::new();
     for coedge in topology.coedges.values() {
@@ -2529,6 +2601,7 @@ fn brep_entities(
                 &mut entities,
                 ir,
                 CurveEntityRequest {
+                    lookup,
                     version,
                     curve_id,
                     geometry: &geometry,
@@ -2539,13 +2612,14 @@ fn brep_entities(
                 },
             )?;
             edge_curve_indices.insert(edge.id.as_str().to_owned(), index);
-            mark_curve_descendants(ir, curve_id, &mut consumed_curve_ids)?;
+            mark_curve_descendants(lookup, curve_id, &mut consumed_curve_ids)?;
             Ok(())
         })?;
     }
 
     let free = FreeRecordPlan {
         ir,
+        lookup,
         ownership: &ownership,
         ignored: ignored_carriers,
         path: "B-rep",
@@ -2621,19 +2695,31 @@ fn brep_entities(
     } else {
         Vec::new()
     };
+    let bodies_by_id = bodies
+        .iter()
+        .map(|body| (body.id.as_str(), *body))
+        .collect::<BTreeMap<_, _>>();
+    let regions_by_body = ir
+        .geometry
+        .regions
+        .iter()
+        .map(|region| (region.body.as_str(), region))
+        .collect::<BTreeMap<_, _>>();
+    let mut faces_by_shell = BTreeMap::<&str, Vec<&cadmpeg_ir::topology::Face>>::new();
+    for face in &ir.geometry.faces {
+        faces_by_shell
+            .entry(face.shell.as_str())
+            .or_default()
+            .push(face);
+    }
     for body_id in body_ids {
         named(&body_id, || {
-            let body = bodies
-                .iter()
-                .find(|body| body.id.as_str() == body_id)
-                .ok_or_else(|| {
-                    CodecError::malformed(format_args!("IGES body {body_id} is missing"))
-                })?;
-            let region = ir
-                .geometry
-                .regions
-                .iter()
-                .find(|region| region.body.as_str() == body_id)
+            let body = bodies_by_id.get(body_id.as_str()).copied().ok_or_else(|| {
+                CodecError::malformed(format_args!("IGES body {body_id} is missing"))
+            })?;
+            let region = regions_by_body
+                .get(body_id.as_str())
+                .copied()
                 .ok_or_else(|| {
                     CodecError::malformed(format_args!("IGES body {body_id} has no region"))
                 })?;
@@ -2654,7 +2740,10 @@ fn brep_entities(
             let mut body_loop_ids = Vec::new();
             let mut body_face_ids = Vec::new();
             for shell in &shells {
-                for face in ir.geometry.stated_shell_faces(&shell.id) {
+                for face in faces_by_shell
+                    .get(shell.id.as_str())
+                    .map_or(&[][..], Vec::as_slice)
+                {
                     body_face_ids.push(face.id.clone());
                     for loop_id in face_boundary(face)? {
                         let loop_ = required(
@@ -2935,9 +3024,9 @@ fn brep_entities(
                 shells
                     .iter()
                     .map(|shell| {
-                        ir.geometry
-                            .stated_shell_faces(&shell.id)
-                            .collect::<Vec<_>>()
+                        faces_by_shell
+                            .get(shell.id.as_str())
+                            .map_or_else(Vec::new, Clone::clone)
                     })
                     .collect()
             } else {
@@ -3155,6 +3244,12 @@ fn used_brep_pcurve_ids(
     ids
 }
 
+fn report_unowned_topology_record(kind: &str, id: &str, losses: &mut Vec<LossNote>) {
+    losses.push(IgesLossCode::WriterUnownedTopologyOmitted.note(format!(
+        "IGES does not encode unowned {kind} topology record {id}"
+    )));
+}
+
 fn report_unowned_topology(
     ir: &CadIr,
     loops: &BTreeSet<String>,
@@ -3194,9 +3289,7 @@ fn report_unowned_topology(
                 .map(|x| ("pcurve", x.id.as_str(), pcurves)),
         );
     for (kind, id, _) in omitted.filter(|(_, id, used)| !used.contains(*id)) {
-        losses.push(IgesLossCode::WriterUnownedTopologyOmitted.note(format!(
-            "IGES does not encode unowned {kind} topology record {id}"
-        )));
+        report_unowned_topology_record(kind, id, losses);
     }
 }
 
@@ -3282,6 +3375,13 @@ fn ignored_carrier_geometry(
             }
         }
     }
+    let mut pcurves_by_start = ir
+        .geometry
+        .pcurves
+        .iter()
+        .filter_map(|pcurve| Some((pcurve.parameter_range()?.get()[0], pcurve)))
+        .collect::<Vec<_>>();
+    pcurves_by_start.sort_by(|left, right| left.0.total_cmp(&right.0));
     let mut ignored = IgnoredCarrierGeometry::default();
     for edge in &ir.geometry.edges {
         if topology_edge_ids.contains(edge.id.as_str()) {
@@ -3344,50 +3444,51 @@ fn ignored_carrier_geometry(
                     })
         });
         let mut is_pcurve_carrier = false;
-        for pcurve in &ir.geometry.pcurves {
-            let Some(range) = pcurve.parameter_range() else {
-                continue;
+        if let Some(edge_range) = edge.param_range() {
+            let edge_range = edge_range.get();
+            let window = edge_range[0].abs().max(1.0) * EPS_WRITE_DEGENERATE * 2.0;
+            let first =
+                pcurves_by_start.partition_point(|(start, _)| *start < edge_range[0] - window);
+            let mut end_cache = BTreeMap::<u64, Option<cadmpeg_ir::scalar::FinitePoint3>>::new();
+            let mut end_matches = |param: f64,
+                                   vertex: Option<&cadmpeg_ir::ids::VertexId>|
+             -> Result<bool, CodecError> {
+                let key = param.to_bits();
+                let cached = match end_cache.get(&key) {
+                    Some(&value) => value,
+                    None => {
+                        let value = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
+                            cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
+                            &curve.geometry,
+                            param,
+                        ))?;
+                        end_cache.insert(key, value);
+                        value
+                    }
+                };
+                Ok(vertex
+                    .and_then(|v| vertex_position(index, v))
+                    .zip(cached)
+                    .is_some_and(|(point, eval)| {
+                        same_point(point.get(), eval.get(), matching_topology_tolerance)
+                    }))
             };
-            if !curve_matches_pcurve(&curve.geometry, range.get(), pcurve)
-                || !edge
-                    .param_range()
-                    .is_some_and(|edge_range| same_range(edge_range.get(), range.get()))
-            {
-                continue;
-            }
-            let evaluated_start = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
-                &curve.geometry,
-                range[0],
-            ))?;
-            let (Some(start), Some(evaluated_start)) = (
-                edge.start()
-                    .and_then(|vertex| vertex_position(index, vertex)),
-                evaluated_start,
-            ) else {
-                continue;
-            };
-            if !same_point(
-                start.get(),
-                evaluated_start.get(),
-                matching_topology_tolerance,
-            ) {
-                continue;
-            }
-            let evaluated_end = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
-                &curve.geometry,
-                range[1],
-            ))?;
-            let (Some(end), Some(evaluated_end)) = (
-                edge.end().and_then(|vertex| vertex_position(index, vertex)),
-                evaluated_end,
-            ) else {
-                continue;
-            };
-            if same_point(end.get(), evaluated_end.get(), matching_topology_tolerance) {
-                is_pcurve_carrier = true;
-                break;
+            for &(start_param, pcurve) in &pcurves_by_start[first..] {
+                if start_param > edge_range[0] + window {
+                    break;
+                }
+                let Some(range) = pcurve.parameter_range() else {
+                    continue;
+                };
+                if !same_range(edge_range, range.get())
+                    || !curve_matches_pcurve(&curve.geometry, range.get(), pcurve)
+                {
+                    continue;
+                }
+                if end_matches(range[0], edge.start())? && end_matches(range[1], edge.end())? {
+                    is_pcurve_carrier = true;
+                    break;
+                }
             }
         }
         if is_model_carrier || is_pcurve_carrier {
@@ -3462,19 +3563,19 @@ fn undefined_bounded_surface(
     ))
 }
 
-fn topology_entities(
+fn topology_entities<'ir>(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
-    topology: &ValidatedTopology<'_>,
-    ignored_carriers: &IgnoredCarrierGeometry,
-    seam_cuts: &rational_support::SeamCuts,
+    topology: &ValidatedTopology<'ir>,
+    (ignored_carriers, seam_cuts): (&IgnoredCarrierGeometry, &rational_support::SeamCuts),
+    lookup: &CurveLookup<'ir>,
     presentations: &mut BTreeMap<usize, Presentation>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Entity>, Unwritten> {
     let index = topology.index;
     let ir = index.ir;
     let display = DisplayIndex::of(ir);
-    let ownership = ownership::SourceOwnership::build(token, ir);
+    let ownership = ownership::SourceOwnership::build(ctx, token, ir)?;
     let version = topology.version;
     let topology_edge_ids = topology
         .coedges
@@ -3482,7 +3583,8 @@ fn topology_entities(
         .map(|coedge| coedge.edge.as_str().to_owned())
         .collect::<std::collections::BTreeSet<_>>();
     let mut entities = Vec::new();
-    let surface_indices = append_surfaces(ctx, &mut entities, ir, version, &ownership, losses)?;
+    let surface_indices =
+        append_surfaces(ctx, &mut entities, ir, lookup, version, &ownership, losses)?;
 
     let faces = in_id_order(&ir.geometry.faces);
     let mut boundaries = Vec::new();
@@ -3573,7 +3675,7 @@ fn topology_entities(
         }
         named(edge.id.as_str(), || {
             let (curve_id, _, geometry) = edge_carrier(index, edge)?;
-            mark_curve_descendants(ir, curve_id, &mut consumed_curves)?;
+            mark_curve_descendants(lookup, curve_id, &mut consumed_curves)?;
             let mut restated = vec![edge.id.as_str().to_owned()];
             for vertex in edge.vertices() {
                 let point = vertex_point_id(index, vertex)?.as_str().to_owned();
@@ -3585,6 +3687,7 @@ fn topology_entities(
             };
             let span = edge_span(ctx, index, edge, &geometry)?;
             let request = CurveEntityRequest {
+                lookup,
                 version,
                 curve_id,
                 geometry: &geometry,
@@ -3617,6 +3720,7 @@ fn topology_entities(
 
     let free = FreeRecordPlan {
         ir,
+        lookup,
         ownership: &ownership,
         ignored: ignored_carriers,
         path: "trimmed-sheet",
@@ -3642,6 +3746,7 @@ fn topology_entities(
                     index,
                     &mut entities,
                     CurveOnSurfaceEntityRequest {
+                        lookup,
                         version,
                         boundary,
                         surface_index: *surface_index,
@@ -3827,6 +3932,7 @@ fn validate_trimmed_sheet_topology<'a>(
     ctx: &DecodeContext<'_>,
     index: &'a TopologyIndex<'a>,
     ignored_carriers: &IgnoredCarrierGeometry,
+    lookup: &CurveLookup<'a>,
     version: crate::IgesVersion,
     losses: &mut Vec<LossNote>,
 ) -> Result<ValidatedTopology<'a>, Unwritten> {
@@ -3841,12 +3947,7 @@ fn validate_trimmed_sheet_topology<'a>(
         )
         .into());
     }
-    let supported_bodies = ir
-        .geometry
-        .bodies
-        .iter()
-        .filter(|body| !is_decoder_free_geometry_body(body))
-        .collect::<Vec<_>>();
+    let supported_bodies = supported_bodies(ir);
     let supported_body_ids = supported_bodies
         .iter()
         .map(|body| body.id.clone())
@@ -3870,18 +3971,18 @@ fn validate_trimmed_sheet_topology<'a>(
         || supported_shell_count != ir.geometry.faces.len()
     {
         let geometry = &ir.geometry;
+        let child_lists = geometry.child_lists();
         let records = supported_bodies
             .iter()
             .filter(|body| {
-                let regions = geometry.stated_body_regions(&body.id).collect::<Vec<_>>();
-                let [region] = regions[..] else {
+                let [region] = child_lists.stated_body_regions(&body.id) else {
                     return true;
                 };
                 let shells = region.stated_shells().collect::<Vec<_>>();
                 let [shell] = shells[..] else {
                     return true;
                 };
-                geometry.stated_shell_faces(shell).count() != 1
+                child_lists.stated_shell_faces(shell).len() != 1
             })
             .map(|body| body.id.as_str())
             .chain(
@@ -3931,12 +4032,9 @@ fn validate_trimmed_sheet_topology<'a>(
                 shell_id,
                 format_args!("region {}", region.id),
             )?;
-            let shell_faces = ir
-                .geometry
-                .stated_shell_faces(&shell.id)
-                .collect::<Vec<_>>();
+            let shell_faces = index.model.child_lists().stated_shell_faces(&shell.id);
             let ([face], true) = (
-                &shell_faces[..],
+                shell_faces,
                 shell.region == region.id && shell.members.is_empty(),
             ) else {
                 return Err(CodecError::NotImplemented(format!(
@@ -3979,7 +4077,7 @@ fn validate_trimmed_sheet_topology<'a>(
                 &face.surface,
                 format_args!("face {}", face.id),
             )?;
-            surface_entities_for_ir(ctx, ir, surface, 0, version)?;
+            surface_entities_for_ir(ctx, ir, lookup, surface, 0, version)?;
             let loops = face_loop_order(index, face)?;
             let trimmed = !is_unclassified(face);
             let mut bounded_representation = None;
@@ -4041,7 +4139,7 @@ fn validate_trimmed_sheet_topology<'a>(
                         ))
                         .into());
                     }
-                    used.checked_edge(ctx, index, (face, surface), (coedge, edge))?;
+                    used.checked_edge(ctx, index, (face, surface), (coedge, edge), losses)?;
                 }
             }
             Ok(())
@@ -4344,6 +4442,7 @@ fn boundary_entity(
 
 #[derive(Clone, Copy)]
 struct CurveOnSurfaceEntityRequest<'a, 'ir> {
+    lookup: &'a CurveLookup<'ir>,
     version: crate::IgesVersion,
     boundary: &'a WrittenBoundary<'ir>,
     surface_index: usize,
@@ -4358,6 +4457,7 @@ fn curve_on_surface_entity(
     request: CurveOnSurfaceEntityRequest<'_, '_>,
 ) -> Result<Entity, CodecError> {
     let CurveOnSurfaceEntityRequest {
+        lookup,
         version,
         boundary,
         surface_index,
@@ -4388,6 +4488,7 @@ fn curve_on_surface_entity(
         let carrier = &written.carrier;
         if let Some(span) = span {
             let request = CurveEntityRequest {
+                lookup,
                 version,
                 curve_id: carrier.curve_id,
                 geometry: &carrier.geometry,
@@ -4417,6 +4518,7 @@ fn curve_on_surface_entity(
                 },
                 CarrierEntity::ReversedCopy => {
                     let request = CurveEntityRequest {
+                        lookup,
                         version,
                         curve_id: carrier.curve_id,
                         geometry: &carrier.geometry,
@@ -4701,11 +4803,12 @@ fn procedural_pcurve_source_map(
         ))
     })?;
     let geometry = flatten_curve(solved_curve(source_curve)?)?;
+    let lookup = CurveLookup::new(ir);
     let carrier_interval = construction_carrier_interval(
         ctx,
         ir,
-        directrix,
-        &geometry,
+        &lookup,
+        (directrix, &geometry),
         procedural,
         stated.unwrap_or([0.0, 1.0]),
     )?;
@@ -4758,7 +4861,7 @@ fn source_pcurve(
     nurbs
         .try_map_control_points(|_, point| {
             let point = point.get();
-            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+            cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
                 point.u.mul_add(u_factor, u_offset),
                 point.v,
             ))
@@ -4804,7 +4907,7 @@ fn reverse_nurbs(
     let non_finite =
         || CodecError::malformed("IGES reversed NURBS knot or parameter is non-finite");
     let reflect = |parameter| {
-        cadmpeg_ir::math::reflect_parameter(parameter, start, end).ok_or_else(non_finite)
+        cadmpeg_ir::scalar::reflect_parameter(parameter, start, end).ok_or_else(non_finite)
     };
     let mut reversed = nurbs.into_owned();
     reversed
@@ -5038,6 +5141,7 @@ fn one_parameter_constant(points: &[Point2]) -> bool {
 fn validate_brep_pcurve_uses(
     orientation: &PcurveOrientationContext<'_, '_>,
     uses: &[PcurveUse],
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     for pcurve_use in uses {
         let pcurve = required(
@@ -5063,7 +5167,14 @@ fn validate_brep_pcurve_uses(
         }
         pcurve_entity(orientation.ctx, orientation.index, pcurve, Sense::Forward)?;
     }
-    orientation.validate(uses)
+    let (_, assumed) = orientation.orientation_checked(uses)?;
+    if assumed {
+        losses.push(IgesLossCode::WriterPcurveDirectionAssumed.note(format!(
+            "closed parameter-curve chain direction for {} could not be decided; traversal direction assumed",
+            orientation.owner
+        )));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -5081,7 +5192,11 @@ impl UseDirection {
     }
 }
 
-const CLOSED_CHAIN_STEP: f64 = 1.0e-6;
+/// The part of an edge at which a closed chain that leaves its start is compared with it.
+const EPS_CLOSED_CHAIN_STEP: f64 = 1.0e-6;
+/// The parts of an edge at which a closed chain is compared with it. The larger parts serve an edge
+/// or a chain that stands still at its start.
+const CLOSED_CHAIN_STEPS: [f64; 3] = [EPS_CLOSED_CHAIN_STEP, 1.0 / 64.0, 0.25];
 
 fn evaluated<T, P>(result: Result<T, EvaluationFailure<P>>) -> Result<Option<T>, CodecError> {
     match result {
@@ -5114,21 +5229,26 @@ struct PcurveOrientationContext<'a, 'c> {
 }
 
 impl<'a> PcurveOrientationContext<'a, '_> {
-    fn validate(&self, uses: &[PcurveUse]) -> Result<(), CodecError> {
-        self.orientation(uses).map(|_| ())
+    fn orientation(&self, uses: &[PcurveUse]) -> Result<Sense, CodecError> {
+        self.orientation_checked(uses).map(|(sense, _)| sense)
     }
 
-    fn orientation(&self, uses: &[PcurveUse]) -> Result<Sense, CodecError> {
+    fn orientation_checked(&self, uses: &[PcurveUse]) -> Result<(Sense, bool), CodecError> {
         let traversal = self.direction.traversal;
         if uses.is_empty() {
-            return Ok(traversal);
+            return Ok((traversal, false));
         }
         let mapped = self.map(uses)?;
         let reach = self.reach(uses)?;
         match self.end_order(&mapped, reach.written) {
-            Some(EndOrder::Along) => Ok(traversal),
-            Some(EndOrder::Against) => Ok(traversal.reversed()),
-            Some(EndOrder::Either) => Ok(self.closed_chain_direction(uses)?.unwrap_or(traversal)),
+            Some(EndOrder::Along) => Ok((traversal, false)),
+            Some(EndOrder::Against) => Ok((traversal.reversed(), false)),
+            // A vertex has no edge to compare with. Its chain keeps the stored direction.
+            Some(EndOrder::Either) if self.coedge.is_none() => Ok((traversal, false)),
+            Some(EndOrder::Either) => match self.closed_chain_direction(uses)? {
+                Some(sense) => Ok((sense, false)),
+                None => Ok((traversal, true)),
+            },
             None => Err(CodecError::malformed(format_args!(
                 "IGES {} pcurve chain endpoints disagree with its directed support edge",
                 self.owner
@@ -5167,27 +5287,52 @@ impl<'a> PcurveOrientationContext<'a, '_> {
         Ok(Reach { stated, written })
     }
 
-    fn end_order(&self, mapped: &[(Point3, Point3)], reach: f64) -> Option<EndOrder> {
+    fn end_order(&self, mapped: &[[Point3; 2]], reach: f64) -> Option<EndOrder> {
         let (start, end) = if self.direction.traversal == Sense::Forward {
             (self.natural_start, self.natural_end)
         } else {
             (self.natural_end, self.natural_start)
         };
-        EndOrder::of(
-            pcurve_chain_matches(mapped, start, end, reach),
-            pcurve_chain_matches(mapped, end, start, reach),
-        )
+        let follows = |ends| {
+            chain_follows(mapped, ends, |_, left, right| {
+                left.distance(right) <= reach.max(coordinate_rounding(left, right))
+            })
+        };
+        EndOrder::of(follows([start, end]), follows([end, start]))
     }
 
     fn closed_chain_direction(&self, uses: &[PcurveUse]) -> Result<Option<Sense>, CodecError> {
-        let ([pcurve_use], Some(coedge)) = (uses, self.coedge) else {
+        let Some(coedge) = self.coedge else {
+            return Ok(None);
+        };
+        let mut moving = Vec::new();
+        for pcurve_use in uses {
+            let Some(pcurve) = self.index.records.pcurves(pcurve_use.pcurve.as_str()) else {
+                return Ok(None);
+            };
+            let [from, to] = match &pcurve_use.parameter_range {
+                Some(range) => range.endpoints(),
+                None => match pcurve.parameter_range() {
+                    Some(range) => range.finite_components().map(FiniteReal::get),
+                    None => return Ok(None),
+                },
+            };
+            if from != to {
+                moving.push((pcurve, [from, to]));
+            }
+        }
+        let (Some(&(pcurve, [from, to])), Some(parts)) = (
+            moving.first(),
+            cadmpeg_core::convert::f64_from_index(moving.len()),
+        ) else {
             return Ok(None);
         };
         let edge = coedge_edge(self.index, coedge)?;
         let (.., geometry) = edge_carrier(self.index, edge)?;
         let span = edge_span(self.ctx, self.index, edge, &geometry)?;
         let [edge_start, edge_end] = span.range.finite_components().map(FiniteReal::get);
-        let step = (edge_end - edge_start) * CLOSED_CHAIN_STEP;
+        // The first pcurve covers one part of the edge. The parts are taken as equal.
+        let edge_part = (edge_end - edge_start) / parts;
         let edge_point = |parameter: f64| {
             evaluated(cadmpeg_ir::eval::decode::curve_point(
                 cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
@@ -5195,46 +5340,39 @@ impl<'a> PcurveOrientationContext<'a, '_> {
                 parameter,
             ))
         };
-        let (Some(forward), Some(backward)) =
-            (edge_point(edge_start + step)?, edge_point(edge_end - step)?)
-        else {
-            return Ok(None);
-        };
-        let Some(pcurve) = self.index.records.pcurves(pcurve_use.pcurve.as_str()) else {
-            return Ok(None);
-        };
-        let [from, to] = match &pcurve_use.parameter_range {
-            Some(range) => range.endpoints(),
-            None => match pcurve.parameter_range() {
-                Some(range) => range.finite_components().map(FiniteReal::get),
-                None => return Ok(None),
-            },
-        };
-        let Some(uv) = evaluated(cadmpeg_ir::eval::decode::pcurve_uv(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
-            &pcurve.geometry,
-            from + (to - from) * CLOSED_CHAIN_STEP,
-        ))?
-        else {
-            return Ok(None);
-        };
-        let Some(probe) = evaluated(model_surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
-            &self.index.model,
-            self.surface,
-            uv.u,
-            uv.v,
-        ))?
-        else {
-            return Ok(None);
-        };
-        Ok(sense_from_inside(
-            probe.get(),
-            [forward.get(), backward.get()],
-        ))
+        for fraction in CLOSED_CHAIN_STEPS {
+            let step = edge_part * fraction;
+            let (Some(forward), Some(backward)) =
+                (edge_point(edge_start + step)?, edge_point(edge_end - step)?)
+            else {
+                continue;
+            };
+            let Some(uv) = evaluated(cadmpeg_ir::eval::decode::pcurve_uv(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
+                &pcurve.geometry,
+                from + (to - from) * fraction,
+            ))?
+            else {
+                continue;
+            };
+            let Some(probe) = evaluated(model_surface_point(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
+                &self.index.model,
+                self.surface,
+                uv.u,
+                uv.v,
+            ))?
+            else {
+                continue;
+            };
+            if let Some(sense) = sense_from_inside(probe.get(), [forward.get(), backward.get()]) {
+                return Ok(Some(sense));
+            }
+        }
+        Ok(None)
     }
 
-    fn map(&self, uses: &[PcurveUse]) -> Result<Vec<(Point3, Point3)>, CodecError> {
+    fn map(&self, uses: &[PcurveUse]) -> Result<Vec<[Point3; 2]>, CodecError> {
         let mut mapped = Vec::new();
         for pcurve_use in uses {
             let pcurve = required(
@@ -5306,9 +5444,9 @@ impl<'a> PcurveOrientationContext<'a, '_> {
             };
             let (start, end) = (finite(start, "start")?.get(), finite(end, "end")?.get());
             mapped.push(if use_runs_backward(pcurve_use) {
-                (end, start)
+                [end, start]
             } else {
-                (start, end)
+                [start, end]
             });
         }
         Ok(mapped)
@@ -5427,24 +5565,6 @@ fn use_runs_backward(pcurve_use: &PcurveUse) -> bool {
 /// Whether the chain runs from `expected_start` to `expected_end` without a gap
 /// wider than `reach` or the rounding of the coordinates. The gap is a
 /// distance, as Global field 19 is.
-fn pcurve_chain_matches(
-    mapped: &[(Point3, Point3)],
-    expected_start: Point3,
-    expected_end: Point3,
-    reach: f64,
-) -> bool {
-    let meets = |left: Point3, right: Point3| {
-        left.distance(right) <= reach.max(coordinate_rounding(left, right))
-    };
-    mapped
-        .first()
-        .is_some_and(|(start, _)| meets(*start, expected_start))
-        && mapped
-            .last()
-            .is_some_and(|(_, end)| meets(*end, expected_end))
-        && mapped.windows(2).all(|pair| meets(pair[0].1, pair[1].0))
-}
-
 /// The rounding of coordinates of the size of `left` and `right`.
 fn coordinate_rounding(left: Point3, right: Point3) -> f64 {
     point_coordinate_scale(left).max(point_coordinate_scale(right))
@@ -5626,8 +5746,8 @@ struct CurveSpan {
 fn construction_carrier_interval(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
-    directrix: &CurveId,
-    geometry: &CurveGeometry,
+    lookup: &CurveLookup<'_>,
+    (directrix, geometry): (&CurveId, &CurveGeometry),
     procedural: &cadmpeg_ir::geometry::ProceduralSurface,
     fallback: [f64; 2],
 ) -> Result<[f64; 2], CodecError> {
@@ -5636,11 +5756,8 @@ fn construction_carrier_interval(
         .map(cadmpeg_ir::geometry::RecordBounds::get)
     {
         None | Some([None, None, _, _]) => {
-            if let Some(range) = ir
-                .geometry
-                .curves
-                .iter()
-                .find(|curve| curve.id == *directrix)
+            if let Some(range) = lookup
+                .curve(directrix)
                 .and_then(|curve| curve.parameter_range)
             {
                 return Ok(range.endpoints());
@@ -5648,13 +5765,10 @@ fn construction_carrier_interval(
             if matches!(
                 geometry,
                 CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
-            ) && ir
-                .geometry
-                .edges
-                .iter()
-                .any(|edge| edge.curve() == Some(directrix))
+            ) && !lookup.edges(directrix).is_empty()
             {
-                curve_reference_span(ctx, ir, directrix, geometry).map(|span| span.range.get())
+                curve_reference_span(ctx, ir, lookup, directrix, geometry)
+                    .map(|span| span.range.get())
             } else {
                 Ok(fallback)
             }
@@ -5680,7 +5794,7 @@ fn append_free_point_entity(
     losses: &mut Vec<LossNote>,
 ) -> bool {
     let status = ownership.status(point.source_object.as_ref());
-    if status.is_physically_dependent() {
+    if status.is_physically_dependent() || !ownership.stands_alone(CarrierRef::Point(&point.id)) {
         report_unowned_support(losses, point.id.as_str());
         return false;
     }
@@ -5784,9 +5898,9 @@ fn append_surface_entities(
     ctx: &DecodeContext<'_>,
     entities: &mut Vec<Entity>,
     ir: &CadIr,
+    lookup: &CurveLookup<'_>,
     surface: &Surface,
-    version: crate::IgesVersion,
-    ownership: &ownership::SourceOwnership<'_>,
+    (version, ownership): (crate::IgesVersion, &ownership::SourceOwnership<'_>),
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<usize>, CodecError> {
     let Some(status) = ownership.surface_status(surface) else {
@@ -5794,13 +5908,13 @@ fn append_surface_entities(
         return Ok(None);
     };
     let base_index = entities.len();
-    let mut additions = surface_entities_for_ir(ctx, ir, surface, base_index, version)?;
+    let mut additions = surface_entities_for_ir(ctx, ir, lookup, surface, base_index, version)?;
     restate(&mut additions, surface.id.as_str());
     if let Some(entity) = additions.last_mut() {
         entity.status = status;
         entity
             .restates
-            .extend(native_construction_curves(ir, surface)?);
+            .extend(native_construction_curves(lookup, surface)?);
     }
     let surface_offset = additions
         .len()
@@ -5816,6 +5930,7 @@ fn append_surface_entities(
 fn surface_entities_for_ir(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
+    lookup: &CurveLookup<'_>,
     surface: &Surface,
     base_index: usize,
     version: crate::IgesVersion,
@@ -5851,10 +5966,10 @@ fn surface_entities_for_ir(
                 })?;
             match procedural.definition() {
                 ProceduralSurfaceDefinition::Revolution(_) => {
-                    revolution_surface_entities(ctx, ir, construction, base_index, version)
+                    revolution_surface_entities(ctx, ir, lookup, construction, base_index, version)
                 }
                 ProceduralSurfaceDefinition::Extrusion(_) => {
-                    extrusion_surface_entities(ctx, ir, construction, base_index, version)
+                    extrusion_surface_entities(ctx, ir, lookup, construction, base_index, version)
                 }
                 _ => Err(CodecError::NotImplemented(
                     "IGES semantic writer only encodes procedural Revolution and Extrusion surfaces as native entities".into(),
@@ -5865,9 +5980,120 @@ fn surface_entities_for_ir(
     }
 }
 
+struct SweptDirectrix<'a, 'ir> {
+    lookup: &'a CurveLookup<'ir>,
+    id: &'a CurveId,
+    geometry: &'a CurveGeometry,
+    carrier_interval: [f64; 2],
+    parameter_interval: IncreasingParameterInterval,
+    entity_label: &'a str,
+    curve_role: &'a str,
+    version: crate::IgesVersion,
+    base_index: usize,
+}
+
+fn swept_profile_ends(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    profile: &SweptDirectrix<'_, '_>,
+) -> Result<
+    (
+        cadmpeg_ir::scalar::FinitePoint3,
+        cadmpeg_ir::scalar::FinitePoint3,
+    ),
+    CodecError,
+> {
+    let start_label = format!("{} {} start", profile.entity_label, profile.curve_role);
+    let end_label = format!("{} {} terminate", profile.entity_label, profile.curve_role);
+    if matches!(
+        profile.geometry,
+        CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
+    ) {
+        let span = curve_reference_span(ctx, ir, profile.lookup, profile.id, profile.geometry)?;
+        if !same_range(span.range.get(), profile.parameter_interval.endpoints()) {
+            return Err(CodecError::NotImplemented(format!(
+                "IGES {} composite {} range is not its canonical Type 102 range",
+                profile.entity_label, profile.curve_role
+            )));
+        }
+        return Ok((
+            admitted_point(span.start, &start_label)?,
+            admitted_point(span.end, &end_label)?,
+        ));
+    }
+    let evaluation_interval = if matches!(
+        profile.geometry,
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
+    ) {
+        profile.carrier_interval
+    } else {
+        profile.parameter_interval.endpoints()
+    };
+    let end_point = |parameter, label: &str| match cadmpeg_ir::eval::decode::curve_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
+        profile.geometry,
+        parameter,
+    ) {
+        Ok(point) => Ok(point),
+        Err(EvaluationFailure::NonFinite(_)) => Err(non_finite_point(label)),
+        Err(EvaluationFailure::NoValue | EvaluationFailure::WorkExhausted) => Err(
+            CodecError::malformed(format_args!("IGES {label} cannot be evaluated")),
+        ),
+        Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit.into()),
+    };
+    Ok((
+        end_point(evaluation_interval[0], &start_label)?,
+        end_point(evaluation_interval[1], &end_label)?,
+    ))
+}
+
+fn append_directrix_entity(
+    ctx: &DecodeContext<'_>,
+    entities: &mut Vec<Entity>,
+    ir: &CadIr,
+    profile: &SweptDirectrix<'_, '_>,
+    span: &CurveSpan,
+) -> Result<usize, CodecError> {
+    let local_index = append_curve_entity(
+        ctx,
+        entities,
+        ir,
+        CurveEntityRequest {
+            lookup: profile.lookup,
+            version: profile.version,
+            curve_id: profile.id,
+            geometry: profile.geometry,
+            span: Some(span),
+            sense: Sense::Forward,
+            status: EntityStatus::PhysicallyDependent,
+            reference_offset: profile.base_index,
+        },
+    )?;
+    if matches!(
+        profile.geometry,
+        CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
+    ) && entities[local_index].type_code != 102
+    {
+        return Err(CodecError::NotImplemented(format!(
+            "IGES {} Type 102 requires at least two constituent entities, so the {} \
+             composite {} {} of one constituent has no entity with its \
+             parameter range",
+            profile.version.name(),
+            profile.entity_label,
+            profile.curve_role,
+            profile.id
+        )));
+    }
+    profile
+        .base_index
+        .checked_add(local_index)
+        .ok_or_else(|| CodecError::Malformed("IGES entity index overflows".into()))
+}
+
 fn extrusion_surface_entities(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
+    lookup: &CurveLookup<'_>,
     construction: &cadmpeg_ir::ids::ProceduralSurfaceId,
     base_index: usize,
     version: crate::IgesVersion,
@@ -5922,52 +6148,23 @@ fn extrusion_surface_entities(
     let carrier_interval = construction_carrier_interval(
         ctx,
         ir,
-        directrix,
-        &geometry,
+        lookup,
+        (directrix, &geometry),
         procedural,
         [start_parameter, terminate_parameter],
     )?;
-    let (start, end) = if matches!(
-        &geometry,
-        CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
-    ) {
-        let span = curve_reference_span(ctx, ir, directrix, &geometry)?;
-        if !same_range(span.range.get(), [start_parameter, terminate_parameter]) {
-            return Err(CodecError::NotImplemented(
-                "IGES Type 122 composite directrix range is not its canonical Type 102 range"
-                    .into(),
-            ));
-        }
-        (
-            admitted_point(span.start, "Type 122 directrix start")?,
-            admitted_point(span.end, "Type 122 directrix terminate")?,
-        )
-    } else {
-        let evaluation_interval = if matches!(
-            &geometry,
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
-        ) {
-            carrier_interval
-        } else {
-            [start_parameter, terminate_parameter]
-        };
-        let directrix_end = |parameter, label: &str| match cadmpeg_ir::eval::decode::curve_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
-            &geometry,
-            parameter,
-        ) {
-            Ok(point) => Ok(point),
-            Err(EvaluationFailure::NonFinite(_)) => Err(non_finite_point(label)),
-            Err(EvaluationFailure::NoValue | EvaluationFailure::WorkExhausted) => Err(
-                CodecError::malformed(format_args!("IGES {label} cannot be evaluated")),
-            ),
-            Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit.into()),
-        };
-        (
-            directrix_end(evaluation_interval[0], "Type 122 directrix start")?,
-            directrix_end(evaluation_interval[1], "Type 122 directrix terminate")?,
-        )
+    let profile = SweptDirectrix {
+        lookup,
+        id: directrix,
+        geometry: &geometry,
+        carrier_interval,
+        parameter_interval,
+        entity_label: "Type 122",
+        curve_role: "directrix",
+        version,
+        base_index,
     };
+    let (start, end) = swept_profile_ends(ctx, ir, &profile)?;
     let inferred_target = admitted_point(
         start.translated(direction.get(), 1.0),
         "Type 122 inferred terminate point",
@@ -5985,35 +6182,8 @@ fn extrusion_surface_entities(
         end: end.get(),
     };
     let mut entities = Vec::new();
-    let directrix_local_index = append_curve_entity(
-        ctx,
-        &mut entities,
-        ir,
-        CurveEntityRequest {
-            version,
-            curve_id: directrix,
-            geometry: &geometry,
-            span: Some(&directrix_span),
-            sense: Sense::Forward,
-            status: EntityStatus::PhysicallyDependent,
-            reference_offset: base_index,
-        },
-    )?;
-    if matches!(
-        &geometry,
-        CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
-    ) && entities[directrix_local_index].type_code != 102
-    {
-        return Err(CodecError::NotImplemented(format!(
-            "IGES {} Type 102 requires at least two constituent entities, so the Type 122 \
-             composite directrix {directrix} of one constituent has no entity with its \
-             parameter range",
-            version.name()
-        )));
-    }
-    let directrix_index = base_index
-        .checked_add(directrix_local_index)
-        .ok_or_else(|| CodecError::Malformed("IGES entity index overflows".into()))?;
+    let directrix_index =
+        append_directrix_entity(ctx, &mut entities, ir, &profile, &directrix_span)?;
     let [target_x, target_y, target_z] = target.coordinates();
     entities.push(Entity {
         type_code: 122,
@@ -6080,6 +6250,7 @@ impl RevolutionSweep {
 fn revolution_surface_entities(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
+    lookup: &CurveLookup<'_>,
     construction: &cadmpeg_ir::ids::ProceduralSurfaceId,
     base_index: usize,
     version: crate::IgesVersion,
@@ -6135,116 +6306,89 @@ fn revolution_surface_entities(
     let carrier_interval = construction_carrier_interval(
         ctx,
         ir,
-        directrix,
-        &geometry,
+        lookup,
+        (directrix, &geometry),
         procedural,
         [start_parameter, terminate_parameter],
     )?;
-    let evaluation_interval = if matches!(
-        &geometry,
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
-    ) {
-        carrier_interval
-    } else {
-        [start_parameter, terminate_parameter]
+    let profile = SweptDirectrix {
+        lookup,
+        id: directrix,
+        geometry: &geometry,
+        carrier_interval,
+        parameter_interval,
+        entity_label: "Type 120",
+        curve_role: "generatrix",
+        version,
+        base_index,
     };
-    let start = cadmpeg_ir::eval::decode::curve_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
-        &geometry,
-        evaluation_interval[0],
-    )
-    .map_err(|failure| match failure {
-        EvaluationFailure::ResourceLimit(limit) => CodecError::ResourceLimit(limit),
-        EvaluationFailure::NoValue
-        | EvaluationFailure::NonFinite(_)
-        | EvaluationFailure::WorkExhausted => {
-            CodecError::Malformed("IGES Type 120 generatrix start cannot be evaluated".into())
-        }
-    })?;
-    let end = cadmpeg_ir::eval::decode::curve_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
-        &geometry,
-        evaluation_interval[1],
-    )
-    .map_err(|failure| match failure {
-        EvaluationFailure::ResourceLimit(limit) => CodecError::ResourceLimit(limit),
-        EvaluationFailure::NoValue
-        | EvaluationFailure::NonFinite(_)
-        | EvaluationFailure::WorkExhausted => {
-            CodecError::Malformed("IGES Type 120 generatrix terminate cannot be evaluated".into())
-        }
-    })?;
+    let (start, end) = swept_profile_ends(ctx, ir, &profile)?;
     let axis_direction = axis_direction.to_unit_length();
-    let (axis_geometry, axis_span) =
-        match revolution_axis_curve(ir, axis_origin.get(), *axis_direction.as_raw(), None).filter(
-            |_| {
-                !matches!(
-                    source_curve.geometry.solved(),
-                    Some(SolvedCurveGeometry::Transformed(_))
-                )
+    let (axis_geometry, axis_span) = match (!matches!(
+        source_curve.geometry.solved(),
+        Some(SolvedCurveGeometry::Transformed(_))
+    ))
+    .then(|| {
+        revolution_axis_curve(
+            &lookup.construction.support_curves,
+            axis_origin.get(),
+            *axis_direction.as_raw(),
+            None,
+        )
+    })
+    .flatten()
+    {
+        Some(axis) => {
+            let geometry = flatten_curve(solved_curve(axis)?)?;
+            let span = curve_reference_span(ctx, ir, lookup, &axis.id, &geometry)?;
+            (geometry, span)
+        }
+        None => (
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                cadmpeg_ir::geometry::analytic::LineCurve::new(axis_origin, axis_direction),
+            )),
+            CurveSpan {
+                range: FiniteVector::from([FiniteReal::ZERO, FiniteReal::ONE]),
+                start: *axis_origin,
+                end: axis_origin.translated(*axis_direction.as_raw(), 1.0),
             },
-        ) {
-            Some(axis) => {
-                let geometry = flatten_curve(solved_curve(axis)?)?;
-                let span = curve_reference_span(ctx, ir, &axis.id, &geometry)?;
-                (geometry, span)
-            }
-            None => (
-                CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::new(axis_origin, axis_direction),
-                )),
-                CurveSpan {
-                    range: FiniteVector::from([FiniteReal::ZERO, FiniteReal::ONE]),
-                    start: *axis_origin,
-                    end: axis_origin.translated(*axis_direction.as_raw(), 1.0),
-                },
-            ),
-        };
+        ),
+    };
     let generatrix_span = CurveSpan {
-        range: FiniteVector::from(cadmpeg_ir::topology::ParameterInterval::from(
+        range: FiniteVector::from(cadmpeg_ir::scalar::ParameterInterval::from(
             parameter_interval,
         )),
         start: start.get(),
         end: end.get(),
     };
-    let directrix_index = base_index
-        .checked_add(1)
-        .ok_or_else(|| CodecError::Malformed("IGES entity index overflows".into()))?;
-    Ok(vec![
-        curve_entity(
-            ctx,
-            axis_geometry.solved().ok_or_else(|| {
-                CodecError::NotImplemented("IGES carrier has no solved geometry".into())
-            })?,
-            Some(&axis_span),
-            version,
-        )?,
-        curve_entity(
-            ctx,
-            geometry.solved().ok_or_else(|| {
-                CodecError::NotImplemented("IGES carrier has no solved geometry".into())
-            })?,
-            Some(&generatrix_span),
-            version,
-        )?,
-        Entity {
-            type_code: 120,
-            form: 0,
-            label: "REVOLVE",
-            status: EntityStatus::Independent,
-            parameter_body: format!(
-                "{},{},{},{};",
-                reference_marker(base_index),
-                reference_marker(directrix_index),
-                number(finite(start_angle, "Type 120 start angle")?),
-                number(finite(terminate_angle, "Type 120 terminate angle")?)
-            )
-            .into_bytes(),
-            transform: None,
-            restates: Vec::new(),
-            spline_claims: None,
-        },
-    ])
+    let mut entities = vec![curve_entity(
+        ctx,
+        axis_geometry.solved().ok_or_else(|| {
+            CodecError::NotImplemented("IGES carrier has no solved geometry".into())
+        })?,
+        Some(&axis_span),
+        version,
+    )?];
+    let directrix_index =
+        append_directrix_entity(ctx, &mut entities, ir, &profile, &generatrix_span)?;
+    entities.push(Entity {
+        type_code: 120,
+        form: 0,
+        label: "REVOLVE",
+        status: EntityStatus::Independent,
+        parameter_body: format!(
+            "{},{},{},{};",
+            reference_marker(base_index),
+            reference_marker(directrix_index),
+            number(finite(start_angle, "Type 120 start angle")?),
+            number(finite(terminate_angle, "Type 120 terminate angle")?)
+        )
+        .into_bytes(),
+        transform: None,
+        restates: Vec::new(),
+        spline_claims: None,
+    });
+    Ok(entities)
 }
 
 fn surface_entities(
@@ -6463,15 +6607,28 @@ fn encode_nurbs_surface(
 ) -> Result<Entity, CodecError> {
     let u_count = nurbs.u_count();
     let v_count = nurbs.v_count();
-    let u_degree = usize::try_from(nurbs.u_degree())
-        .map_err(|_| CodecError::Malformed("IGES surface u degree overflows usize".into()))?;
-    let v_degree = usize::try_from(nurbs.v_degree())
-        .map_err(|_| CodecError::Malformed("IGES surface v degree overflows usize".into()))?;
     let u_knots = nurbs.u_knots().finite_knots().collect::<Vec<_>>();
     let v_knots = nurbs.v_knots().finite_knots().collect::<Vec<_>>();
+    let domain_of = |degree, knots: &[FiniteReal], count, axis| {
+        let raw: Vec<f64> = knots.iter().map(|knot| knot.get()).collect();
+        let [start, end] = cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(degree, &raw, count)
+            .ok_or_else(|| {
+                CodecError::NotImplemented(format!(
+                    "IGES NURBS surface has no active {axis} knot domain"
+                ))
+            })?;
+        Ok::<_, CodecError>([
+            FiniteReal::new(start).ok_or_else(|| {
+                CodecError::Malformed(format!("IGES surface {axis} domain start is non-finite"))
+            })?,
+            FiniteReal::new(end).ok_or_else(|| {
+                CodecError::Malformed(format!("IGES surface {axis} domain end is non-finite"))
+            })?,
+        ])
+    };
     let natural = [
-        [u_knots[u_degree], u_knots[u_count]],
-        [v_knots[v_degree], v_knots[v_count]],
+        domain_of(nurbs.u_degree(), &u_knots, u_count, "u")?,
+        domain_of(nurbs.v_degree(), &v_knots, v_count, "v")?,
     ];
     let [u_range, v_range] = active_ranges.unwrap_or(natural);
     if [u_range, v_range]
@@ -6661,7 +6818,8 @@ fn vertex_position(records: &impl ModelRecords, vertex_id: &VertexId) -> Option<
 const NESTED_COMPOSITE: &str = "IGES writer composite curve";
 
 #[derive(Clone, Copy)]
-struct CurveEntityRequest<'a> {
+struct CurveEntityRequest<'a, 'ir> {
+    lookup: &'a CurveLookup<'ir>,
     version: crate::IgesVersion,
     curve_id: &'a CurveId,
     geometry: &'a CurveGeometry,
@@ -6671,16 +6829,49 @@ struct CurveEntityRequest<'a> {
     reference_offset: usize,
 }
 
+struct CurveLookup<'ir> {
+    records: cadmpeg_ir::index::records::TopologyRecords<'ir>,
+    edges_by_curve: BTreeMap<&'ir str, Vec<&'ir Edge>>,
+    construction: ConstructionCurveIndex<'ir>,
+}
+
+impl<'ir> CurveLookup<'ir> {
+    fn new(ir: &'ir CadIr) -> Self {
+        let mut edges_by_curve = BTreeMap::<&'ir str, Vec<&'ir Edge>>::new();
+        for edge in &ir.geometry.edges {
+            if let Some(curve) = edge.curve() {
+                edges_by_curve.entry(curve.as_str()).or_default().push(edge);
+            }
+        }
+        Self {
+            records: cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry),
+            edges_by_curve,
+            construction: ConstructionCurveIndex::build(ir),
+        }
+    }
+
+    fn curve(&self, id: &CurveId) -> Option<&'ir cadmpeg_ir::geometry::Curve> {
+        self.records.curves(id.as_str())
+    }
+
+    fn edges(&self, id: &CurveId) -> &[&'ir Edge] {
+        self.edges_by_curve
+            .get(id.as_str())
+            .map_or(&[][..], Vec::as_slice)
+    }
+}
+
 fn append_curve_entity(
     ctx: &DecodeContext<'_>,
     entities: &mut Vec<Entity>,
     ir: &CadIr,
-    request: CurveEntityRequest<'_>,
+    request: CurveEntityRequest<'_, '_>,
 ) -> Result<usize, CodecError> {
     let mut emitter = CurveEntityEmitter {
         ctx,
         entities,
         ir,
+        lookup: request.lookup,
         active: BTreeSet::new(),
         version: request.version,
         reference_offset: request.reference_offset,
@@ -6698,7 +6889,7 @@ fn append_curve_constituents(
     ctx: &DecodeContext<'_>,
     entities: &mut Vec<Entity>,
     ir: &CadIr,
-    request: CurveEntityRequest<'_>,
+    request: CurveEntityRequest<'_, '_>,
 ) -> Result<Vec<usize>, CodecError> {
     let CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) = request.geometry
     else {
@@ -6708,6 +6899,7 @@ fn append_curve_constituents(
         ctx,
         entities,
         ir,
+        lookup: request.lookup,
         active: BTreeSet::from([request.curve_id.clone()]),
         version: request.version,
         reference_offset: request.reference_offset,
@@ -6715,16 +6907,17 @@ fn append_curve_constituents(
     emitter.append_composite_constituents(segments, request.sense)
 }
 
-struct CurveEntityEmitter<'a> {
-    ctx: &'a DecodeContext<'a>,
+struct CurveEntityEmitter<'a, 'c, 'ir> {
+    ctx: &'a DecodeContext<'c>,
     entities: &'a mut Vec<Entity>,
     ir: &'a CadIr,
+    lookup: &'a CurveLookup<'ir>,
     active: BTreeSet<CurveId>,
     version: crate::IgesVersion,
     reference_offset: usize,
 }
 
-impl CurveEntityEmitter<'_> {
+impl CurveEntityEmitter<'_, '_, '_> {
     fn append(
         &mut self,
         curve_id: &CurveId,
@@ -6810,18 +7003,12 @@ impl CurveEntityEmitter<'_> {
         };
         let mut children = Vec::new();
         for segment in ordered {
-            let child = self
-                .ir
-                .geometry
-                .curves
-                .iter()
-                .find(|curve| curve.id == segment.curve)
-                .ok_or_else(|| {
-                    CodecError::malformed(format_args!(
-                        "IGES composite curve references missing child {}",
-                        segment.curve
-                    ))
-                })?;
+            let child = self.lookup.curve(&segment.curve).ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "IGES composite curve references missing child {}",
+                    segment.curve
+                ))
+            })?;
             let child_geometry = flatten_curve(solved_curve(child)?)?;
             let child_sense = match (sense, segment.same_sense) {
                 (Sense::Forward, true) | (Sense::Reversed, false) => Sense::Forward,
@@ -6844,6 +7031,7 @@ impl CurveEntityEmitter<'_> {
                 let child_span = curve_reference_span_inner(
                     self.ctx,
                     self.ir,
+                    self.lookup,
                     &segment.curve,
                     &child_geometry,
                     &mut self.active,
@@ -6869,15 +7057,17 @@ impl CurveEntityEmitter<'_> {
 fn curve_reference_span(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
+    lookup: &CurveLookup<'_>,
     curve_id: &CurveId,
     geometry: &CurveGeometry,
 ) -> Result<CurveSpan, CodecError> {
-    curve_reference_span_inner(ctx, ir, curve_id, geometry, &mut BTreeSet::new())
+    curve_reference_span_inner(ctx, ir, lookup, curve_id, geometry, &mut BTreeSet::new())
 }
 
 fn curve_reference_span_inner(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
+    lookup: &CurveLookup<'_>,
     curve_id: &CurveId,
     geometry: &CurveGeometry,
     active: &mut BTreeSet<CurveId>,
@@ -6893,20 +7083,21 @@ fn curve_reference_span_inner(
             let mut child_spans = Vec::new();
             let mut total = 0.0;
             for segment in segments {
-                let child = ir
-                    .geometry
-                    .curves
-                    .iter()
-                    .find(|curve| curve.id == segment.curve)
-                    .ok_or_else(|| {
-                        CodecError::malformed(format_args!(
-                            "IGES composite curve {curve_id} references missing child {}",
-                            segment.curve
-                        ))
-                    })?;
+                let child = lookup.curve(&segment.curve).ok_or_else(|| {
+                    CodecError::malformed(format_args!(
+                        "IGES composite curve {curve_id} references missing child {}",
+                        segment.curve
+                    ))
+                })?;
                 let child_geometry = flatten_curve(solved_curve(child)?)?;
-                let child_span =
-                    curve_reference_span_inner(ctx, ir, &segment.curve, &child_geometry, active)?;
+                let child_span = curve_reference_span_inner(
+                    ctx,
+                    ir,
+                    lookup,
+                    &segment.curve,
+                    &child_geometry,
+                    active,
+                )?;
                 let width = child_span.range[1] - child_span.range[0];
                 if !width.is_finite() || width <= 0.0 {
                     return Err(CodecError::malformed(format_args!(
@@ -6938,12 +7129,7 @@ fn curve_reference_span_inner(
                     "IGES composite curve {curve_id} parameter span overflows"
                 ))
             })?;
-            let matching_edges = ir
-                .geometry
-                .edges
-                .iter()
-                .filter(|edge| edge.curve() == Some(curve_id))
-                .collect::<Vec<_>>();
+            let matching_edges = lookup.edges(curve_id);
             match matching_edges.split_first() {
                 None => Ok(CurveSpan {
                     range: derived_range,
@@ -6993,19 +7179,11 @@ fn curve_reference_span_inner(
             }
         }
         _ => {
-            let matching_edges = ir
-                .geometry
-                .edges
-                .iter()
-                .filter(|edge| edge.curve() == Some(curve_id))
-                .collect::<Vec<_>>();
+            let matching_edges = lookup.edges(curve_id);
             match matching_edges.split_first() {
                 None => {
-                    let range = match ir
-                        .geometry
-                        .curves
-                        .iter()
-                        .find(|curve| curve.id == *curve_id)
+                    let range = match lookup
+                        .curve(curve_id)
                         .and_then(|curve| curve.parameter_range)
                     {
                         Some(range) => range.into(),
@@ -7085,79 +7263,102 @@ fn curve_reference_span_inner(
     result
 }
 
+struct ConstructionCurveIndex<'ir> {
+    support_curves: Vec<&'ir cadmpeg_ir::geometry::Curve>,
+}
+
+impl<'ir> ConstructionCurveIndex<'ir> {
+    fn build(ir: &'ir CadIr) -> Self {
+        let support_curves = ir
+            .geometry
+            .curves
+            .iter()
+            .filter(|curve| is_support_curve(curve))
+            .collect();
+        Self { support_curves }
+    }
+
+    fn mark_curves(
+        &self,
+        lookup: &CurveLookup<'ir>,
+        surface: &Surface,
+        consumed: &mut BTreeSet<String>,
+    ) -> Result<(), CodecError> {
+        let SurfaceGeometry::Procedural {
+            construction,
+            cache: None,
+        } = &surface.geometry
+        else {
+            return Ok(());
+        };
+        let Some(procedural) = lookup.records.procedural_surfaces(construction.as_str()) else {
+            return Ok(());
+        };
+        let directrix = match procedural.definition() {
+            ProceduralSurfaceDefinition::Revolution(definition_payload) => {
+                definition_payload.directrix()
+            }
+            ProceduralSurfaceDefinition::Extrusion(definition_payload) => {
+                definition_payload.directrix()
+            }
+            _ => return Ok(()),
+        };
+        let placement = lookup
+            .curve(directrix)
+            .and_then(|curve| match curve.geometry.solved() {
+                Some(SolvedCurveGeometry::Transformed(placed)) => Some(placed),
+                _ => None,
+            });
+        let mut curves = vec![directrix];
+        if let Some(placed) = placement {
+            curves.extend(
+                self.support_curves
+                    .iter()
+                    .filter(|curve| curve.geometry.solved() == Some(placed.basis()))
+                    .map(|curve| &curve.id),
+            );
+        }
+        if let ProceduralSurfaceDefinition::Revolution(definition_payload) = procedural.definition()
+        {
+            if let Some(axis) = revolution_axis_curve(
+                &self.support_curves,
+                definition_payload.axis_origin().get(),
+                *definition_payload.axis_direction().as_raw(),
+                placement.map(cadmpeg_ir::geometry::PlacedCurve::transform),
+            ) {
+                curves.push(&axis.id);
+            }
+        }
+        for curve in curves {
+            mark_curve_descendants(lookup, curve, consumed)?;
+        }
+        Ok(())
+    }
+}
+
 fn mark_native_construction_curves<'ir>(
-    ir: &'ir CadIr,
+    lookup: &CurveLookup<'ir>,
     surfaces: impl Iterator<Item = &'ir Surface>,
     consumed: &mut BTreeSet<String>,
 ) -> Result<(), CodecError> {
     for surface in surfaces {
-        consumed.extend(native_construction_curves(ir, surface)?);
+        lookup.construction.mark_curves(lookup, surface, consumed)?;
     }
     Ok(())
 }
 
 fn native_construction_curves(
-    ir: &CadIr,
+    lookup: &CurveLookup<'_>,
     surface: &Surface,
 ) -> Result<BTreeSet<String>, CodecError> {
     let mut found = BTreeSet::new();
-    let SurfaceGeometry::Procedural {
-        construction,
-        cache: None,
-    } = &surface.geometry
-    else {
-        return Ok(found);
-    };
-    let Some(procedural) = ir
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .find(|procedural| procedural.id == *construction)
-    else {
-        return Ok(found);
-    };
-    let directrix = match procedural.definition() {
-        ProceduralSurfaceDefinition::Revolution(definition_payload) => {
-            definition_payload.directrix()
-        }
-        ProceduralSurfaceDefinition::Extrusion(definition_payload) => {
-            definition_payload.directrix()
-        }
-        _ => return Ok(found),
-    };
-    let placement = ir
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id == *directrix)
-        .and_then(|curve| match curve.geometry.solved() {
-            Some(SolvedCurveGeometry::Transformed(placed)) => Some(placed),
-            _ => None,
-        });
-    let mut curves = vec![directrix];
-    if let Some(placed) = placement {
-        curves.extend(
-            ir.geometry
-                .curves
-                .iter()
-                .filter(|curve| {
-                    is_support_curve(curve) && curve.geometry.solved() == Some(placed.basis())
-                })
-                .map(|curve| &curve.id),
-        );
-    }
-    if let ProceduralSurfaceDefinition::Revolution(definition_payload) = procedural.definition() {
-        if let Some(axis) = revolution_axis_curve(
-            ir,
-            definition_payload.axis_origin().get(),
-            *definition_payload.axis_direction().as_raw(),
-            placement.map(cadmpeg_ir::geometry::PlacedCurve::transform),
-        ) {
-            curves.push(&axis.id);
-        }
-    }
-    for curve in curves {
-        mark_curve_descendants(ir, curve, &mut found)?;
+    if matches!(
+        &surface.geometry,
+        SurfaceGeometry::Procedural { cache: None, .. }
+    ) {
+        lookup
+            .construction
+            .mark_curves(lookup, surface, &mut found)?;
     }
     Ok(found)
 }
@@ -7174,7 +7375,7 @@ fn is_support_curve(curve: &cadmpeg_ir::geometry::Curve) -> bool {
 /// of a revolution and runs along its axis direction. That line is the axis
 /// of revolution of the source Type 120 entity.
 fn revolution_axis_curve<'ir>(
-    ir: &'ir CadIr,
+    support_curves: &[&'ir cadmpeg_ir::geometry::Curve],
     origin: Point3,
     direction: Vector3,
     placement: Option<&cadmpeg_ir::transform::Transform>,
@@ -7190,22 +7391,21 @@ fn revolution_axis_curve<'ir>(
             )),
         }
     };
-    let mut lines = ir.geometry.curves.iter().filter(|curve| {
-        is_support_curve(curve)
-            && curve
-                .geometry
-                .solved()
-                .and_then(|solved| flatten_curve(solved).ok())
-                .is_some_and(|geometry| match geometry {
-                    CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) => placed_axis(&line)
-                        .is_some_and(|(line_origin, line_direction)| {
-                            same_point(line_origin, origin, 0.0)
-                                && same_float(line_direction.x, direction.x)
-                                && same_float(line_direction.y, direction.y)
-                                && same_float(line_direction.z, direction.z)
-                        }),
-                    _ => false,
-                })
+    let mut lines = support_curves.iter().copied().filter(|curve| {
+        curve
+            .geometry
+            .solved()
+            .and_then(|solved| flatten_curve(solved).ok())
+            .is_some_and(|geometry| match geometry {
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) => placed_axis(&line)
+                    .is_some_and(|(line_origin, line_direction)| {
+                        same_point(line_origin, origin, 0.0)
+                            && same_float(line_direction.x, direction.x)
+                            && same_float(line_direction.y, direction.y)
+                            && same_float(line_direction.z, direction.z)
+                    }),
+                _ => false,
+            })
     });
     let line = lines.next()?;
     lines.next().is_none().then_some(line)
@@ -7214,6 +7414,7 @@ fn revolution_axis_curve<'ir>(
 #[derive(Clone, Copy)]
 struct UnownedCurves<'a, 'ir> {
     ir: &'ir CadIr,
+    lookup: &'a CurveLookup<'ir>,
     version: crate::IgesVersion,
     ownership: &'a ownership::SourceOwnership<'ir>,
     ignored: &'a BTreeSet<String>,
@@ -7231,6 +7432,7 @@ fn append_unowned_curves(
 ) -> Result<usize, CodecError> {
     let UnownedCurves {
         ir,
+        lookup,
         version,
         ownership,
         ignored,
@@ -7247,6 +7449,18 @@ fn append_unowned_curves(
     let mut curves = ir.geometry.curves.iter().collect::<Vec<_>>();
     curves.sort_by_key(|curve| (listed.contains(&curve.id), curve.id.as_str()));
     let line_forms = source_line_forms(token, ir);
+    let mut standing = curves
+        .iter()
+        .map(|curve| &curve.id)
+        .filter(|curve| ownership.stands_alone(CarrierRef::Curve(curve)))
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let mut composites = standing.iter().cloned().collect::<Vec<_>>();
+    while let Some(composite) = composites.pop() {
+        let parts = lookup.curve(&composite).map(wire_bodies::listed);
+        composites
+            .extend((parts.into_iter().flatten()).filter(|part| standing.insert(part.clone())));
+    }
     let mut ignored_curves = 0_usize;
     let mut dependent = Vec::new();
     for curve in curves {
@@ -7258,7 +7472,7 @@ fn append_unowned_curves(
             continue;
         }
         let status = ownership.status(curve.source_object.as_ref());
-        if status.is_physically_dependent() {
+        if status.is_physically_dependent() || !standing.contains(&curve.id) {
             dependent.push((curve, status));
             continue;
         }
@@ -7281,18 +7495,19 @@ fn append_unowned_curves(
                     (curve.parameter_range, &geometry, form)
                 {
                     append_unbounded_line(entities, &curve.id, line, form, status, version)?;
-                    mark_curve_descendants(ir, &curve.id, consumed)?;
+                    mark_curve_descendants(lookup, &curve.id, consumed)?;
                     return Ok(());
                 }
                 let span = curve
                     .parameter_range
-                    .map(|_| curve_reference_span(ctx, ir, &curve.id, &geometry))
+                    .map(|_| curve_reference_span(ctx, ir, lookup, &curve.id, &geometry))
                     .transpose()?;
                 append_curve_entity(
                     ctx,
                     entities,
                     ir,
                     CurveEntityRequest {
+                        lookup,
                         version,
                         curve_id: &curve.id,
                         geometry: &geometry,
@@ -7303,7 +7518,7 @@ fn append_unowned_curves(
                     },
                 )?;
                 ensure_version_support(&entities[first..], version)?;
-                mark_curve_descendants(ir, &curve.id, consumed)?;
+                mark_curve_descendants(lookup, &curve.id, consumed)?;
                 Ok(())
             },
         )?;
@@ -7369,7 +7584,7 @@ fn append_unbounded_line(
         )));
     }
     let origin = line.origin().get();
-    let direction = cadmpeg_ir::units::UnitVector3::normalized(*line.direction().as_raw())
+    let direction = cadmpeg_ir::scalar::UnitVector3::normalized(*line.direction().as_raw())
         .map(|direction| *direction.as_raw())
         .ok_or_else(|| CodecError::NotImplemented("IGES line direction has no unit form".into()))?;
     let magnitude = point_coordinate_scale(origin);
@@ -7378,7 +7593,7 @@ fn append_unbounded_line(
         step *= 2.0;
     }
     let through = origin.translated(direction, step);
-    let stated = cadmpeg_ir::units::UnitVector3::normalized(through.vector_from(origin))
+    let stated = cadmpeg_ir::scalar::UnitVector3::normalized(through.vector_from(origin))
         .map(|stated| *stated.as_raw());
     if !stated.is_some_and(|stated| (stated - direction).norm() <= UNBOUNDED_LINE_DIRECTION) {
         return Err(CodecError::NotImplemented(
@@ -7412,7 +7627,7 @@ fn append_unbounded_line(
 }
 
 fn mark_curve_descendants(
-    ir: &CadIr,
+    lookup: &CurveLookup<'_>,
     curve_id: &CurveId,
     consumed: &mut BTreeSet<String>,
 ) -> Result<(), CodecError> {
@@ -7431,16 +7646,11 @@ fn mark_curve_descendants(
         if !consumed.insert(curve_id.as_str().to_owned()) {
             continue;
         }
-        let curve = ir
-            .geometry
-            .curves
-            .iter()
-            .find(|curve| curve.id == *curve_id)
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "IGES curve reference points to missing curve {curve_id}"
-                ))
-            })?;
+        let curve = lookup.curve(curve_id).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "IGES curve reference points to missing curve {curve_id}"
+            ))
+        })?;
         if let Some(SolvedCurveGeometry::Composite { segments, .. }) = curve.geometry.solved() {
             active.insert(curve_id);
             pending.push((curve_id, false));
@@ -7466,7 +7676,8 @@ fn edge_span(
                 edge.id
             ))
         })?;
-        return curve_reference_span(ctx, records.ir(), curve_id, geometry);
+        let lookup = CurveLookup::new(records.ir());
+        return curve_reference_span(ctx, records.ir(), &lookup, curve_id, geometry);
     }
     let range = edge.param_range().ok_or_else(|| {
         CodecError::NotImplemented(format!(
@@ -7609,7 +7820,7 @@ fn conic_coefficients(major: f64, minor: f64) -> Result<[FiniteReal; 3], CodecEr
         ));
     }
     let shift = (-(minimum + maximum) / 2).clamp(lower, upper);
-    let scale = cadmpeg_ir::math::scale_power_of_two;
+    let scale = cadmpeg_ir::scalar::scale_power_of_two;
     let coefficients = [
         scale(1.0 / (a * a), shift + exponents[0]),
         scale(1.0 / (b * b), shift + exponents[1]),
@@ -8161,8 +8372,8 @@ fn placement(origin: Point3, x_axis: Vector3, y_axis: Vector3) -> Result<Placeme
     let y_axis = divided(y_axis - x_axis.scale(x_axis.dot(y_axis)));
     let z_axis = divided(x_axis.cross(y_axis));
     let column = |axis: Vector3, field: &str| {
-        cadmpeg_ir::units::FiniteVector3::new(axis)
-            .map(cadmpeg_ir::units::FiniteVector3::components)
+        cadmpeg_ir::scalar::FiniteVector3::new(axis)
+            .map(cadmpeg_ir::scalar::FiniteVector3::components)
             .ok_or_else(|| {
                 CodecError::NotImplemented(format!(
                     "IGES writer computed the non-finite placement {field} {axis:?}, which \
@@ -8229,8 +8440,8 @@ fn hyperbola_point(
 ) -> Result<[FiniteReal; 2], CodecError> {
     (|| {
         let parameter = FiniteReal::new(parameter)?;
-        let (_, major_cosh) = cadmpeg_ir::math::scaled_sinh_cosh(major_radius, parameter).ok()?;
-        let minor_sinh = match cadmpeg_ir::math::scaled_sinh_cosh(minor_radius, parameter) {
+        let (_, major_cosh) = cadmpeg_ir::scalar::scaled_sinh_cosh(major_radius, parameter).ok()?;
+        let minor_sinh = match cadmpeg_ir::scalar::scaled_sinh_cosh(minor_radius, parameter) {
             Ok((sinh, _)) => Some(sinh),
             Err((sinh, _)) => FiniteReal::new(sinh),
         }?;
@@ -8533,10 +8744,8 @@ fn generated_global(
 fn generated_maximum_coordinate(entities: &[Entity]) -> f64 {
     entities
         .iter()
-        .try_fold(0.0_f64, |bound, entity| {
-            generated_entity_coordinate_bound(entity).map(|value| bound.max(value))
-        })
-        .unwrap_or(0.0)
+        .filter_map(generated_entity_coordinate_bound)
+        .fold(0.0_f64, f64::max)
 }
 
 fn generated_entity_coordinate_bound(entity: &Entity) -> Option<f64> {

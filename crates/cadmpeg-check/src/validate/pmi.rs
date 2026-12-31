@@ -14,7 +14,7 @@ use super::record_finding;
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_ir::design::parameter::Tolerance;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::index::identities::BorrowedIdentities;
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::pmi::modifiers::ToleranceModifier;
 use cadmpeg_ir::pmi::{
     DimensionModifier, MeasuredAlong, MeasuredIn, Movable, Placement, PmiDefinition,
@@ -22,66 +22,25 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::report::check::Ruled;
 use cadmpeg_ir::report::check::{Check, Finding};
-use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::transform::Transform;
 use nominals::BoundParameters;
 use std::collections::BTreeSet;
 
 fn error(findings: &mut Vec<Finding>, annotation: &str, message: Ruled<'_>) {
-    record_finding(
-        findings,
-        Check::Pmi,
-        Severity::Error,
-        Some(annotation),
-        message,
-    );
+    crate::validate::record_error(findings, Check::Pmi, annotation, message);
 }
 
-pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
+pub(super) fn check_pmi(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
+    let ir: &CadIr = ids.ir();
     if ir.model.pmi.is_empty() {
         return;
     }
     let bound_parameters = BoundParameters::new(ir);
-    let definitions = BorrowedIdentities::build(|add| {
-        for annotation in &ir.model.pmi {
-            add(annotation.id.as_str(), &annotation.definition);
-        }
-    });
-    macro_rules! typed_identities {
-        ($home:ident, $arena:ident) => {
-            BorrowedIdentities::build(|add| {
-                for item in &ir.$home.$arena {
-                    add(item.id.as_str(), ());
-                }
-            })
-        };
-    }
-    let bodies = typed_identities!(geometry, bodies);
-    let faces = typed_identities!(geometry, faces);
-    let edges = typed_identities!(geometry, edges);
-    let vertices = typed_identities!(geometry, vertices);
-    let points = typed_identities!(geometry, points);
-    let curves = typed_identities!(geometry, curves);
-    let products = typed_identities!(model, product_definitions);
-    let occurrences = typed_identities!(model, occurrences);
-    let surfaces = typed_identities!(geometry, surfaces);
-    let subds = typed_identities!(geometry, subds);
-    let tessellations = typed_identities!(model, tessellations);
-    let features = BorrowedIdentities::build(|add| {
-        for feature in &ir.design.features {
-            add(feature.id.as_str(), ());
-        }
-    });
-    let assets = BorrowedIdentities::build(|add| {
-        for asset in &ir.model.assets {
-            add(asset.id.as_str(), ());
-        }
-    });
-    let drawings = BorrowedIdentities::build(|add| {
-        for drawing in &ir.model.drawings {
-            add(drawing.id.as_str(), drawing);
-        }
-    });
+    let mut known_framed = std::collections::HashSet::new();
+    let definition_of = |id: &str| {
+        ids.pmi(id, StandardIndex)
+            .map(|annotation| &annotation.definition)
+    };
     let composites = ir.model.pmi.iter().filter_map(|annotation| {
         if let PmiDefinition::GeometricTolerance { composite_of, .. } = &annotation.definition {
             Some((
@@ -109,12 +68,9 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
         })
         .then(|| context::Context::new(ir));
     for annotation in &ir.model.pmi {
-        for key in annotation
-            .native_options
-            .keys()
-            .filter(|key| annotation.source_settings.contains_key(*key))
+        for key in
+            super::shared_option_keys(&annotation.native_options, &annotation.source_settings)
         {
-            let key = key.as_str();
             error(
                 findings,
                 annotation.id.as_str(),
@@ -170,37 +126,22 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
             );
         }
         for target in annotation.targets.iter().chain(further()) {
-            let resolved = match &target.entity {
-                PmiTarget::Body { body } => bodies.contains(body.as_str()),
-                PmiTarget::Face { face } => faces.contains(face.as_str()),
-                PmiTarget::Edge { edge } => edges.contains(edge.as_str()),
-                PmiTarget::Vertex { vertex } => vertices.contains(vertex.as_str()),
-                PmiTarget::Point { point } => points.contains(point.as_str()),
-                PmiTarget::Curve { curve } => curves.contains(curve.as_str()),
-                PmiTarget::Product { product } => products.contains(product.as_str()),
-                PmiTarget::Occurrence { occurrence } => occurrences.contains(occurrence.as_str()),
-                PmiTarget::Surface { surface } => surfaces.contains(surface.as_str()),
-                PmiTarget::Subd { subd } => subds.contains(subd.as_str()),
-                PmiTarget::Tessellation { tessellation } => {
-                    tessellations.contains(tessellation.as_str())
+            if let PmiTarget::Annotation { annotation: target } = &target.entity {
+                if let Some(definition) = definition_of(target.as_str()) {
+                    if !matches!(definition, PmiDefinition::Dimension(_)) {
+                        record_finding(
+                            findings,
+                            Check::Pmi,
+                            cadmpeg_ir::report::Severity::Error,
+                            Some(annotation.id.as_str()),
+                            cadmpeg_ir::rule!(
+                                "pmi.unresolved-pmi-target",
+                                "{}",
+                                "unresolved PMI target"
+                            ),
+                        );
+                    }
                 }
-                PmiTarget::Annotation { annotation } => matches!(
-                    definitions.get(annotation.as_str()).copied(),
-                    Some(PmiDefinition::Dimension(_))
-                ),
-                PmiTarget::Feature { feature } => features.contains(feature.as_str()),
-                PmiTarget::ViewElement { .. }
-                | PmiTarget::External { .. }
-                | PmiTarget::Unresolved { .. } => true,
-            };
-            if !resolved {
-                record_finding(
-                    findings,
-                    Check::Pmi,
-                    cadmpeg_ir::report::Severity::Error,
-                    Some(annotation.id.as_str()),
-                    cadmpeg_ir::rule!("pmi.unresolved-pmi-target", "{}", "unresolved PMI target"),
-                );
             }
             if matches!(target.entity, PmiTarget::Annotation { .. }) && target.current().is_none() {
                 error(
@@ -223,7 +164,7 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                         ),
                     );
                 }
-                match drawings.get(view.as_str()).copied() {
+                match ids.drawings(view.as_str(), StandardIndex) {
                     Some(drawing) if drawing.accepts_view() => {
                         if let Some(ViewElementRef::Curve(index)) = element {
                             if !drawing.accepts_curve(*index) {
@@ -253,7 +194,7 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
             PmiDefinition::DatumSystem { references } => {
                 for reference in references {
                     if !matches!(
-                        definitions.get(reference.datum.as_str()).copied(),
+                        definition_of(reference.datum.as_str()),
                         Some(PmiDefinition::Datum { .. })
                     ) {
                         record_finding(
@@ -282,7 +223,7 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                 ..
             } => {
                 if let Some(id) = composite_of {
-                    if !matches!(definitions.get(id.as_str()).copied(),
+                    if !matches!(definition_of(id.as_str()),
                         Some(PmiDefinition::GeometricTolerance { tolerance: parent, .. }) if parent == tolerance)
                     {
                         error(findings, annotation.id.as_str(), cadmpeg_ir::rule!(
@@ -357,7 +298,7 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                 }
                 if let Some(id) = datum_system {
                     if !matches!(
-                        definitions.get(id.as_str()).copied(),
+                        definition_of(id.as_str()),
                         Some(PmiDefinition::DatumSystem { .. })
                     ) {
                         record_finding(
@@ -402,7 +343,6 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                 }
                 let id = annotation.id.as_str();
                 nominals::check_bound_nominal(&bound_parameters, id, dimension, findings);
-                tolerances::check_dimension_tolerance(id, dimension, findings);
                 tolerances::check_dimension_statements(
                     stated.then_some(context.as_ref()).flatten(),
                     &bound_parameters,
@@ -421,9 +361,8 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                     );
                 }
                 if let Some(MeasuredIn::View(view)) = &dimension.measured {
-                    if !drawings
-                        .get(view.as_str())
-                        .copied()
+                    if !ids
+                        .drawings(view.as_str(), StandardIndex)
                         .is_some_and(cadmpeg_ir::drawings::Drawing::accepts_view)
                     {
                         error(
@@ -437,9 +376,8 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                     }
                 }
                 if let Some(MeasuredIn::Sheet(sheet)) = &dimension.measured {
-                    if !drawings
-                        .get(sheet.as_str())
-                        .copied()
+                    if !ids
+                        .drawings(sheet.as_str(), StandardIndex)
                         .is_some_and(cadmpeg_ir::drawings::Drawing::accepts_sheet)
                     {
                         error(
@@ -509,7 +447,7 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
             }
             PmiDefinition::Presentation(presentation) => {
                 for id in &presentation.semantics {
-                    if !definitions.contains(id.as_str()) {
+                    if ids.pmi(id.as_str(), StandardIndex).is_none() {
                         record_finding(
                             findings,
                             Check::Pmi,
@@ -523,38 +461,12 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                         break;
                     }
                 }
-                for curve in &presentation.curves {
-                    if !curves.contains(curve.as_str()) {
-                        error(
-                            findings,
-                            annotation.id.as_str(),
-                            cadmpeg_ir::rule!(
-                                "pmi.unresolved-curve",
-                                "presentation curve names no curve"
-                            ),
-                        );
-                        break;
-                    }
-                }
-                for asset in &presentation.assets {
-                    if !assets.contains(asset.as_str()) {
-                        error(
-                            findings,
-                            annotation.id.as_str(),
-                            cadmpeg_ir::rule!(
-                                "pmi.unresolved-asset",
-                                "presentation asset names no asset"
-                            ),
-                        );
-                        break;
-                    }
-                }
                 check_placement(
                     annotation.id.as_str(),
                     presentation,
                     stated,
-                    &definitions,
-                    &drawings,
+                    ids,
+                    &mut known_framed,
                     findings,
                 );
                 if let Some(PresentationForm::Dimension(display)) = &presentation.form {
@@ -571,7 +483,7 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                     if (display.negated.is_some() || display.line_directions.is_some())
                         && presentation.semantics.iter().any(|semantic| {
                             matches!(
-                                definitions.get(semantic.as_str()).copied(),
+                                definition_of(semantic.as_str()),
                                 Some(PmiDefinition::Dimension(dimension))
                                     if dimension.dimension.is_angular()
                             )
@@ -622,7 +534,7 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                 }
                 let is_datum = |id: &cadmpeg_ir::ids::PmiId| {
                     matches!(
-                        definitions.get(id.as_str()).copied(),
+                        definition_of(id.as_str()),
                         Some(PmiDefinition::Datum { .. })
                     )
                 };
@@ -688,12 +600,17 @@ fn states_two_dimensional(presentation: &cadmpeg_ir::pmi::Presentation) -> bool 
     }
 }
 
-fn check_placement(
-    owner: &str,
-    presentation: &cadmpeg_ir::pmi::Presentation,
+struct FrameLookup<'a, 'b> {
+    ids: &'b ModelIndex<'a>,
+    known_framed: &'b mut std::collections::HashSet<&'a str>,
+}
+
+fn check_placement<'a>(
+    owner: &'a str,
+    presentation: &'a cadmpeg_ir::pmi::Presentation,
     stated: bool,
-    definitions: &BorrowedIdentities<'_, &PmiDefinition>,
-    drawings: &BorrowedIdentities<'_, &cadmpeg_ir::drawings::Drawing>,
+    ids: &ModelIndex<'a>,
+    known_framed: &mut std::collections::HashSet<&'a str>,
     findings: &mut Vec<Finding>,
 ) {
     let framed = match &presentation.placement {
@@ -711,9 +628,8 @@ fn check_placement(
             plane.is_proper_rigid()
         }
         Some(Placement::Drawing { on, .. }) => {
-            let framed = drawings
-                .get(on.as_str())
-                .copied()
+            let framed = ids
+                .drawings(on.as_str(), StandardIndex)
                 .is_some_and(cadmpeg_ir::drawings::Drawing::accepts_placement);
             if !framed {
                 error(
@@ -728,16 +644,9 @@ fn check_placement(
             framed
         }
         Some(Placement::Annotation { on, .. }) => {
-            let mut seen = BTreeSet::from([owner.to_owned()]);
-            referent_gives_frame(
-                owner,
-                on.as_str(),
-                stated,
-                definitions,
-                drawings,
-                &mut seen,
-                findings,
-            )
+            let mut seen = BTreeSet::from([owner]);
+            let mut lookup = FrameLookup { ids, known_framed };
+            referent_gives_frame(owner, on.as_str(), stated, &mut lookup, &mut seen, findings)
         }
         Some(Placement::Point(_)) | None => false,
     };
@@ -757,65 +666,69 @@ fn check_placement(
     }
 }
 
-fn referent_gives_frame(
-    owner: &str,
-    on: &str,
+fn referent_gives_frame<'a>(
+    owner: &'a str,
+    mut on: &'a str,
     stated: bool,
-    definitions: &BorrowedIdentities<'_, &PmiDefinition>,
-    drawings: &BorrowedIdentities<'_, &cadmpeg_ir::drawings::Drawing>,
-    seen: &mut BTreeSet<String>,
+    lookup: &mut FrameLookup<'a, '_>,
+    seen: &mut BTreeSet<&'a str>,
     findings: &mut Vec<Finding>,
 ) -> bool {
-    if !seen.insert(on.to_owned()) {
-        error(
-            findings,
-            owner,
-            cadmpeg_ir::rule!(
-                "pmi.placement-annotation-cycle",
-                "placement annotation links form a cycle"
-            ),
-        );
-        return false;
-    }
-    let Some(PmiDefinition::Presentation(presentation)) = definitions.get(on).copied() else {
-        error(
-            findings,
-            owner,
-            cadmpeg_ir::rule!(
-                "pmi.placement-annotation-names-no-presentation",
-                "placement names no presentation"
-            ),
-        );
-        return false;
-    };
-    let framed = match &presentation.placement {
-        Some(Placement::Plane { plane, .. }) => plane.is_proper_rigid(),
-        Some(Placement::Drawing { on, .. }) => drawings
-            .get(on.as_str())
-            .copied()
-            .is_some_and(cadmpeg_ir::drawings::Drawing::accepts_placement),
-        Some(Placement::Annotation { on, .. }) => {
-            return referent_gives_frame(
-                owner,
-                on.as_str(),
-                stated,
-                definitions,
-                drawings,
-                seen,
+    loop {
+        if lookup.known_framed.contains(on) {
+            lookup.known_framed.extend(seen.iter().copied());
+            return true;
+        }
+        if !seen.insert(on) {
+            error(
                 findings,
+                owner,
+                cadmpeg_ir::rule!(
+                    "pmi.placement-annotation-cycle",
+                    "placement annotation links form a cycle"
+                ),
+            );
+            return false;
+        }
+        let Some(PmiDefinition::Presentation(presentation)) = lookup
+            .ids
+            .pmi(on, StandardIndex)
+            .map(|annotation| &annotation.definition)
+        else {
+            error(
+                findings,
+                owner,
+                cadmpeg_ir::rule!(
+                    "pmi.placement-annotation-names-no-presentation",
+                    "placement names no presentation"
+                ),
+            );
+            return false;
+        };
+        let framed = match &presentation.placement {
+            Some(Placement::Plane { plane, .. }) => plane.is_proper_rigid(),
+            Some(Placement::Drawing { on, .. }) => lookup
+                .ids
+                .drawings(on.as_str(), StandardIndex)
+                .is_some_and(cadmpeg_ir::drawings::Drawing::accepts_placement),
+            Some(Placement::Annotation { on: next, .. }) => {
+                on = next.as_str();
+                continue;
+            }
+            Some(Placement::Point(_)) | None => false,
+        };
+        if framed {
+            lookup.known_framed.extend(seen.iter().copied());
+        } else if stated {
+            error(
+                findings,
+                owner,
+                cadmpeg_ir::rule!(
+                    "pmi.placement-annotation-without-frame",
+                    "placement annotation names a presentation that states no frame"
+                ),
             );
         }
-        Some(Placement::Point(_)) | None => false,
-    };
-    if stated && !framed {
-        error(
-            findings,
-            owner,
-            cadmpeg_ir::rule!(
-                "pmi.placement-annotation-without-frame",
-                "placement annotation names a presentation that states no frame"
-            ),
-        );
+        return framed;
     }
-    framed
 }

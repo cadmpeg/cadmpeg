@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A8 sampled parameter correspondences between source-local curve representations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
 use serde::{Deserialize, Serialize};
 
 use crate::families::parameter_map::{paired_sites, within};
@@ -29,7 +31,7 @@ pub(crate) fn parse(payload: &[u8]) -> Option<SampledParameterMap> {
     let reference_domain = IncreasingParameterInterval::between(leading[0], leading[1])?;
     let co_domain = IncreasingParameterInterval::between(leading[3], leading[4])?;
     let fit_tolerance = NonNegativeReal::new(leading[2].get())?;
-    let tail = arrays_start + count * 16;
+    let tail = arrays_start.checked_add(count.checked_mul(16)?)?;
     let active = crate::wire::bytes::read_f64_array::<3>(payload, tail)?;
     let active_reference_range = IncreasingParameterInterval::between(active[0], active[1])?;
     if active[2].get().to_bits() != fit_tolerance.get().to_bits()
@@ -38,7 +40,7 @@ pub(crate) fn parse(payload: &[u8]) -> Option<SampledParameterMap> {
     {
         return None;
     }
-    let mut view = View::over_retained(&payload[arrays_start..tail]);
+    let mut view = View::over_retained(payload.get(arrays_start..tail)?);
     let mut reference_parameters = Vec::new();
     let mut co_parameters = Vec::new();
     for parameters in [&mut reference_parameters, &mut co_parameters] {
@@ -83,12 +85,13 @@ fn layout(payload: &[u8]) -> Option<(u32, u32, [FiniteReal; 5], usize, usize)> {
     let mut position = 1;
     let reference = object_ref(payload, &mut position)?;
     let co_curve = object_ref(payload, &mut position)?;
-    if payload.get(position..position.checked_add(2)?) != Some(&[0x81, 0x15]) {
+    let tag_end = position.checked_add(2)?;
+    if payload.get(position..tag_end) != Some(&[0x81, 0x15]) {
         return None;
     }
-    position += 2;
+    position = tag_end;
     let leading = crate::wire::bytes::read_f64_array::<5>(payload, position)?;
-    position += 40;
+    position = position.checked_add(40)?;
     let count = usize::try_from(object_ref(payload, &mut position)?).ok()?;
     if count < 2 {
         return None;

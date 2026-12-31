@@ -5,7 +5,6 @@
 use std::f64::consts::PI;
 use std::io::Cursor;
 
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
 use cadmpeg_ir::geometry::curve_payloads::SubsetCurveConstruction;
@@ -18,6 +17,7 @@ use cadmpeg_ir::ids::{CurveId, ProceduralCurveId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::{CadIr, Codec, SourceGeometryRole, SourceObjectAssociation};
 
+use crate::test_support::write_at;
 use crate::{IgesCodec, IgesVersion};
 
 const END_TOLERANCE: f64 = 1.0e-9;
@@ -73,21 +73,12 @@ fn line(origin: Point3, direction: Vector3) -> SolvedCurveGeometry {
 }
 
 fn written(ir: &CadIr) -> (CadIr, Vec<String>) {
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(ir, None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
-        .expect("the writer plans the document");
-    let losses = plan
-        .report()
+    let (report, bytes) = write_at(ir, IgesVersion::V5_3);
+    let losses = report
         .losses
         .iter()
         .map(|loss| format!("{}: {}", loss.code, loss.message))
         .collect();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).expect("the writer writes");
     let decoded = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("the written file decodes");
@@ -108,7 +99,7 @@ fn trims(ir: &CadIr) -> Vec<[Point3; 2]> {
                         parameter,
                     )
                     .ok()
-                    .map(cadmpeg_ir::units::FinitePoint3::get)
+                    .map(cadmpeg_ir::scalar::FinitePoint3::get)
                 };
                 Some([at(start)?, at(end)?])
             })

@@ -109,12 +109,12 @@ fn sketch_geometry_identity_uses_owner_and_native_persistent_ids() {
     let spatial = SpatialSketchId::mint("f3d:model:spatial-sketch#Design/A@10").unwrap();
     let other_spatial = SpatialSketchId::mint("f3d:model:spatial-sketch#Design/A@11").unwrap();
     assert_ne!(
-        cadmpeg_f3d_native::ids::neutral_spatial_sketch_point_id(&spatial, 42),
-        cadmpeg_f3d_native::ids::neutral_spatial_sketch_point_id(&other_spatial, 42)
+        cadmpeg_f3d_native::ids::neutral_sketch_point_id(&spatial, 42),
+        cadmpeg_f3d_native::ids::neutral_sketch_point_id(&other_spatial, 42)
     );
     assert_ne!(
-        cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(&spatial, 42, 0),
-        cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(&other_spatial, 42, 0)
+        cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&spatial, 42, 0),
+        cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&other_spatial, 42, 0)
     );
 }
 

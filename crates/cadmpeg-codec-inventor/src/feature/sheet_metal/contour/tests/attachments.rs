@@ -85,7 +85,7 @@ fn native_contour_retains_unique_item_matched_brep_revisions() {
         geometry::EdgeGeometry,
         historical::{EdgeKey, SelectedEdge},
     };
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
 
     context_run(|ctx| {
         for invalid in [None, Some("item"), Some("owners")] {

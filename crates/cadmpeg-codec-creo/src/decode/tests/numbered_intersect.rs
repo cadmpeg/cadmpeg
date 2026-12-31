@@ -158,7 +158,7 @@ fn normalization_rejects_overflowed_finite_vectors() {
 #[test]
 fn conflicting_named_edge_rows_refuse_the_edges_of_a_legacy_round() {
     let edges = |scan: &_| {
-        feature_edge_selection(scan, &CadIr::empty(), 10).expect("compute the edge selection")
+        feature_edge_selection(scan, &CadIr::empty(), 10, None).expect("compute the edge selection")
     };
     let mut scan = crate::test_support::empty_container_scan();
     scan.features
@@ -256,9 +256,9 @@ fn full_turn_section_carriers_classify_analytic_revolution_surfaces() {
     )
     .expect("valid section frame");
     let axis = RevolutionAxis {
-        origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+        origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
             .expect("finite point fixture"),
-        direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0))
+        direction: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0))
             .expect("valid direction fixture"),
     };
     let line = |start: [f64; 2], end: [f64; 2]| {

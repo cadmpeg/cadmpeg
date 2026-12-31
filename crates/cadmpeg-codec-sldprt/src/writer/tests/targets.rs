@@ -3,7 +3,8 @@
 
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{RetainedSourceRecord, SourceFidelity};
 use std::io::Cursor;
 
@@ -88,7 +89,7 @@ fn sourced_ir(dialect: &'static str) -> CadIr {
     ir.state_root_definition(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         crate::assembly::root_definition_id(),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     )
     .expect("one root definition");
     ir

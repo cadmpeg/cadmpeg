@@ -21,6 +21,8 @@
 //! and a record field holding a `serde_json::Value` states its own shape, so
 //! the descent is counted against [`MAX_NATIVE_NESTING_DEPTH`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::serde_erase::json;
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -33,7 +35,8 @@ use cadmpeg_core::CodecError;
 
 use serde::ser::{self, Serialize};
 
-use super::{nests_too_deep_message, NativeConvertError, Nesting, MAX_NATIVE_NESTING_DEPTH};
+use super::NativeConvertError;
+use crate::json_text::{nests_too_deep_message, Nesting, MAX_NATIVE_NESTING_DEPTH};
 
 // serde_json's RawValue Serialize protocol. The RawValue owner fixtures check
 // this spelling against the dependency's actual serializer.
@@ -62,7 +65,9 @@ struct Member {
 fn write_json_str(out: &mut Vec<u8>, text: &str) -> serde_json::Result<()> {
     let bytes = text.as_bytes();
     if bytes.iter().all(|&b| b >= 0x20 && b != b'"' && b != b'\\') {
-        out.reserve(bytes.len() + 2);
+        if let Some(needed) = bytes.len().checked_add(2) {
+            out.reserve(needed);
+        }
         out.push(b'"');
         out.extend_from_slice(bytes);
         out.push(b'"');
@@ -72,18 +77,9 @@ fn write_json_str(out: &mut Vec<u8>, text: &str) -> serde_json::Result<()> {
 }
 
 #[inline]
-fn write_u64(out: &mut Vec<u8>, mut value: u64) {
+fn write_u64(out: &mut Vec<u8>, value: u64) {
     let mut buf = [0_u8; 20];
-    let mut pos = 20;
-    loop {
-        pos -= 1;
-        buf[pos] = b'0' + u8::try_from(value % 10).unwrap_or(0);
-        value /= 10;
-        if value == 0 {
-            break;
-        }
-    }
-    out.extend_from_slice(&buf[pos..]);
+    out.extend_from_slice(super::writer::format_u64(value, &mut buf).as_bytes());
 }
 
 #[inline]
@@ -140,12 +136,14 @@ impl Members {
     fn close(mut self, out: &mut Vec<u8>) {
         self.sort();
         if !self.in_order {
-            let body = self.start + 1..out.len();
-            reorder(
-                out,
-                body,
-                self.entries.iter().map(|(_, member)| &member.text),
-            );
+            if let Some(body_start) = self.start.checked_add(1) {
+                let end = out.len();
+                reorder(
+                    out,
+                    body_start..end,
+                    self.entries.iter().map(|(_, member)| &member.text),
+                );
+            }
         }
         out.push(b'}');
     }
@@ -162,15 +160,12 @@ impl Members {
         let member_range = self.entries[id_pos].1.text.clone();
         let member_value = self.entries[id_pos].1.value;
         let raw_id = &out[member_value..member_range.end];
-        let id = if raw_id.len() >= 2
-            && raw_id[0] == b'"'
-            && raw_id[raw_id.len() - 1] == b'"'
-            && raw_id[1..raw_id.len() - 1]
-                .iter()
-                .all(|&b| b >= 0x20 && b != b'\\' && b != b'"')
+        let id = if let Some(inner) = raw_id
+            .strip_prefix(b"\"")
+            .and_then(|rest| rest.strip_suffix(b"\""))
+            .filter(|inner| inner.iter().all(|&b| b >= 0x20 && b != b'\\' && b != b'"'))
         {
-            let text = std::str::from_utf8(&raw_id[1..raw_id.len() - 1])
-                .map_err(|_| NativeConvertError::MissingId)?;
+            let text = std::str::from_utf8(inner).map_err(|_| NativeConvertError::MissingId)?;
             crate::ids::Identity::new(text)?
         } else {
             let id =
@@ -179,15 +174,17 @@ impl Members {
         };
         let (_, id_member) = self.entries.remove(id_pos);
         let already_canonical = self.start == 0
-            && id_member.text.start == self.start + 1
+            && Some(id_member.text.start) == self.start.checked_add(1)
             && self
                 .entries
                 .is_sorted_by_key(|(_, member)| member.text.start);
         if !already_canonical {
-            let body = self.start + 1..out.len();
-            let order = std::iter::once(&id_member.text)
-                .chain(self.entries.iter().map(|(_, member)| &member.text));
-            reorder(out, body, order);
+            if let Some(body_start) = self.start.checked_add(1) {
+                let body = body_start..out.len();
+                let order = std::iter::once(&id_member.text)
+                    .chain(self.entries.iter().map(|(_, member)| &member.text));
+                reorder(out, body, order);
+            }
         }
         out.push(b'}');
         let slice = std::str::from_utf8(&out[self.start..]).map_err(|_| {
@@ -207,29 +204,47 @@ fn reorder<'m>(
     else {
         return;
     };
-    let mut aside = Vec::with_capacity(body.len() - longest_text.len());
+    let Some(aside_cap) = body.len().checked_sub(longest_text.len()) else {
+        return;
+    };
+    let mut aside = Vec::with_capacity(aside_cap);
     let mut target = body.start;
     for (index, text) in order.clone().enumerate() {
         if index != longest {
             aside.extend_from_slice(&out[text.clone()]);
         }
         if index < longest {
-            target += text.len() + 1;
+            let Some(step) = text.len().checked_add(1) else {
+                return;
+            };
+            let Some(next) = target.checked_add(step) else {
+                return;
+            };
+            target = next;
         }
     }
     out.copy_within(longest_text.clone(), target);
     let mut at = body.start;
-    let mut read = 0;
+    let mut read = 0_usize;
     for (index, text) in order.enumerate() {
         if index > 0 {
             out[at] = b',';
-            at += 1;
+            let Some(next) = at.checked_add(1) else {
+                return;
+            };
+            at = next;
         }
+        let Some(at_end) = at.checked_add(text.len()) else {
+            return;
+        };
         if index != longest {
-            out[at..at + text.len()].copy_from_slice(&aside[read..read + text.len()]);
-            read += text.len();
+            let Some(read_end) = read.checked_add(text.len()) else {
+                return;
+            };
+            out[at..at_end].copy_from_slice(&aside[read..read_end]);
+            read = read_end;
         }
-        at += text.len();
+        at = at_end;
     }
 }
 
@@ -379,7 +394,9 @@ fn enter<'a>(
         Some(depth) => {
             let nested = ctx.enter_nested(WORK)?;
             if let Some(seen) = nesting.as_deref_mut() {
-                let containers = MAX_NATIVE_NESTING_DEPTH + 1 - depth;
+                let containers = const { MAX_NATIVE_NESTING_DEPTH + 1 }
+                    .checked_sub(depth)
+                    .ok_or_else(|| <Error as ser::Error>::custom(nests_too_deep_message()))?;
                 seen.containers = seen.containers.max(containers);
                 seen.levels = seen.levels.max(containers);
             }
@@ -410,9 +427,52 @@ fn open_map<'a, 'o>(
             unsorted: None,
             in_order: true,
         },
-        key: None,
+        key: PendingKey::default(),
         depth,
     })
+}
+
+#[derive(Default)]
+pub(super) struct PendingKey(Option<String>);
+
+impl PendingKey {
+    pub(super) fn push<T: Serialize + ?Sized>(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        key: &T,
+    ) -> Result<(), Error> {
+        if self.0.is_some() {
+            return Err(ser::Error::custom(
+                "key serialized before the preceding value",
+            ));
+        }
+        self.0 = Some(key.serialize(CanonKey { ctx })?);
+        Ok(())
+    }
+
+    pub(super) fn take(&mut self) -> Result<String, Error> {
+        self.0
+            .take()
+            .ok_or_else(|| <Error as ser::Error>::custom("value serialized before key"))
+    }
+
+    pub(super) fn finish(&self) -> Result<(), Error> {
+        if self.0.is_some() {
+            return Err(ser::Error::custom("map ended before the pending value"));
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn serialize_bytes_as_seq<S: ser::Serializer>(
+    serializer: S,
+    value: &[u8],
+) -> Result<S::Ok, S::Error> {
+    let mut seq = serializer.serialize_seq(Some(value.len()))?;
+    for byte in value {
+        ser::SerializeSeq::serialize_element(&mut seq, byte)?;
+    }
+    ser::SerializeSeq::end(seq)
 }
 
 pub(super) struct CanonText<'a, 'o> {
@@ -435,7 +495,12 @@ impl<'a, 'o> CanonText<'a, 'o> {
         out: &'o mut Vec<u8>,
         nesting: &'o mut Nesting,
     ) -> Self {
-        Self::within(ctx, MAX_NATIVE_NESTING_DEPTH + 1, out, Some(nesting))
+        Self::within(
+            ctx,
+            const { MAX_NATIVE_NESTING_DEPTH + 1 },
+            out,
+            Some(nesting),
+        )
     }
 
     pub(super) fn within(
@@ -445,7 +510,11 @@ impl<'a, 'o> CanonText<'a, 'o> {
         mut nesting: Option<&'o mut Nesting>,
     ) -> Self {
         if let Some(seen) = nesting.as_deref_mut() {
-            seen.levels = seen.levels.max(MAX_NATIVE_NESTING_DEPTH + 2 - depth);
+            seen.levels = seen.levels.max(
+                const { MAX_NATIVE_NESTING_DEPTH + 2 }
+                    .checked_sub(depth)
+                    .unwrap_or(seen.levels),
+            );
         }
         Self {
             ctx,
@@ -481,10 +550,10 @@ impl<'a, 'o> ser::Serializer for CanonText<'a, 'o> {
     type SerializeSeq = CanonSeq<'a, 'o>;
     type SerializeTuple = CanonSeq<'a, 'o>;
     type SerializeTupleStruct = CanonSeq<'a, 'o>;
-    type SerializeTupleVariant = CanonVariantSeq<'a, 'o>;
+    type SerializeTupleVariant = CanonVariant<'a, CanonSeq<'a, 'o>>;
     type SerializeMap = CanonMap<'a, 'o>;
     type SerializeStruct = CanonStruct<'a, 'o>;
-    type SerializeStructVariant = CanonVariantMap<'a, 'o>;
+    type SerializeStructVariant = CanonVariant<'a, CanonMap<'a, 'o>>;
 
     fn serialize_bool(self, value: bool) -> Result<Written, Error> {
         self.out
@@ -570,11 +639,7 @@ impl<'a, 'o> ser::Serializer for CanonText<'a, 'o> {
     }
 
     fn serialize_bytes(self, value: &[u8]) -> Result<Written, Error> {
-        let mut bytes = self.serialize_seq(Some(value.len()))?;
-        for byte in value {
-            ser::SerializeSeq::serialize_element(&mut bytes, byte)?;
-        }
-        ser::SerializeSeq::end(bytes)
+        serialize_bytes_as_seq(self, value)
     }
 
     fn serialize_none(self) -> Result<Written, Error> {
@@ -662,20 +727,13 @@ impl<'a, 'o> ser::Serializer for CanonText<'a, 'o> {
     }
 
     fn serialize_tuple_variant(
-        mut self,
+        self,
         _name: &'static str,
         _index: u32,
         variant: &'static str,
         len: usize,
-    ) -> Result<CanonVariantSeq<'a, 'o>, Error> {
-        let (depth, nested) = enter(self.ctx, self.depth, &mut self.nesting)?;
-        open_variant(self.out, variant)?;
-        Ok(CanonVariantSeq {
-            _nested: nested,
-            variant,
-            seq: CanonText::within(self.ctx, depth, self.out, self.nesting)
-                .serialize_seq(Some(len))?,
-        })
+    ) -> Result<CanonVariant<'a, CanonSeq<'a, 'o>>, Error> {
+        self.open_variant_with(variant, |s| s.serialize_seq(Some(len)))
     }
 
     fn serialize_map(self, len: Option<usize>) -> Result<CanonMap<'a, 'o>, Error> {
@@ -701,19 +759,13 @@ impl<'a, 'o> ser::Serializer for CanonText<'a, 'o> {
     }
 
     fn serialize_struct_variant(
-        mut self,
+        self,
         _name: &'static str,
         _index: u32,
         variant: &'static str,
         len: usize,
-    ) -> Result<CanonVariantMap<'a, 'o>, Error> {
-        let (depth, nested) = enter(self.ctx, self.depth, &mut self.nesting)?;
-        open_variant(self.out, variant)?;
-        Ok(CanonVariantMap {
-            _nested: nested,
-            variant,
-            map: open_map(self.ctx, depth, self.out, self.nesting, Some(len))?,
-        })
+    ) -> Result<CanonVariant<'a, CanonMap<'a, 'o>>, Error> {
+        self.open_variant_with(variant, |s| s.serialize_map(Some(len)))
     }
 
     fn collect_str<T: Display + ?Sized>(self, value: &T) -> Result<Written, Error> {
@@ -788,7 +840,10 @@ impl ser::SerializeSeq for CanonSeq<'_, '_> {
             .map(|element| element.place(self.out));
         match written {
             Ok(()) => {
-                self.len += 1;
+                self.len = self
+                    .len
+                    .checked_add(1)
+                    .ok_or_else(|| <Error as ser::Error>::custom("sequence length overflow"))?;
                 Ok(())
             }
             Err(error) => {
@@ -831,24 +886,40 @@ impl ser::SerializeTupleStruct for CanonSeq<'_, '_> {
     }
 }
 
-pub(super) struct CanonVariantSeq<'a, 'o> {
+pub(super) struct CanonVariant<'a, T> {
     _nested: DepthGuard<'a>,
     variant: &'static str,
-    seq: CanonSeq<'a, 'o>,
+    inner: T,
 }
 
-impl ser::SerializeTupleVariant for CanonVariantSeq<'_, '_> {
+impl<'a> CanonText<'a, '_> {
+    fn open_variant_with<T>(
+        mut self,
+        variant: &'static str,
+        inner: impl FnOnce(Self) -> Result<T, Error>,
+    ) -> Result<CanonVariant<'a, T>, Error> {
+        let (depth, nested) = enter(self.ctx, self.depth, &mut self.nesting)?;
+        open_variant(self.out, variant)?;
+        Ok(CanonVariant {
+            _nested: nested,
+            variant,
+            inner: inner(CanonText::within(self.ctx, depth, self.out, self.nesting))?,
+        })
+    }
+}
+
+impl ser::SerializeTupleVariant for CanonVariant<'_, CanonSeq<'_, '_>> {
     type Ok = Written;
     type Error = Error;
 
     fn serialize_field<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
         let variant = self.variant;
-        ser::SerializeSeq::serialize_element(&mut self.seq, value)
+        ser::SerializeSeq::serialize_element(&mut self.inner, value)
             .map_err(|error| error.within(|| Step::Key(variant.to_owned())))
     }
 
     fn end(self) -> Result<Written, Error> {
-        self.seq.close().push(b'}');
+        self.inner.close().push(b'}');
         Ok(Written::Text)
     }
 }
@@ -859,7 +930,7 @@ pub(super) struct CanonMap<'a, 'o> {
     out: &'o mut Vec<u8>,
     nesting: Option<&'o mut Nesting>,
     members: Members,
-    key: Option<String>,
+    key: PendingKey,
     depth: usize,
 }
 
@@ -911,9 +982,7 @@ impl<'o> CanonMap<'_, 'o> {
     }
 
     fn finish(self) -> Result<(Members, &'o mut Vec<u8>), Error> {
-        if self.key.is_some() {
-            return Err(ser::Error::custom("map ended before the pending value"));
-        }
+        self.key.finish()?;
         Ok((self.members, self.out))
     }
 }
@@ -923,20 +992,11 @@ impl ser::SerializeMap for CanonMap<'_, '_> {
     type Error = Error;
 
     fn serialize_key<T: Serialize + ?Sized>(&mut self, key: &T) -> Result<(), Error> {
-        if self.key.is_some() {
-            return Err(ser::Error::custom(
-                "key serialized before the preceding value",
-            ));
-        }
-        self.key = Some(key.serialize(CanonKey { ctx: self.ctx })?);
-        Ok(())
+        self.key.push(self.ctx, key)
     }
 
     fn serialize_value<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
-        let key = self
-            .key
-            .take()
-            .ok_or_else(|| <Error as ser::Error>::custom("value serialized before key"))?;
+        let key = self.key.take()?;
         self.insert(Cow::Owned(key), value)
     }
 
@@ -1002,7 +1062,7 @@ impl ser::SerializeStruct for CanonStruct<'_, '_> {
                     return Err(ser::Error::custom("raw JSON payload must be a string"));
                 };
                 let start = out.len();
-                match super::replay::emit(
+                match crate::json_text::replay::emit(
                     &json,
                     CanonText::within(ctx, *depth, out, nesting.as_deref_mut()),
                     *depth,
@@ -1034,13 +1094,7 @@ impl ser::SerializeStruct for CanonStruct<'_, '_> {
     }
 }
 
-pub(super) struct CanonVariantMap<'a, 'o> {
-    _nested: DepthGuard<'a>,
-    variant: &'static str,
-    map: CanonMap<'a, 'o>,
-}
-
-impl ser::SerializeStructVariant for CanonVariantMap<'_, '_> {
+impl ser::SerializeStructVariant for CanonVariant<'_, CanonMap<'_, '_>> {
     type Ok = Written;
     type Error = Error;
 
@@ -1050,13 +1104,13 @@ impl ser::SerializeStructVariant for CanonVariantMap<'_, '_> {
         value: &T,
     ) -> Result<(), Error> {
         let variant = self.variant;
-        self.map
+        self.inner
             .insert(Cow::Borrowed(key), value)
             .map_err(|error| error.within(|| Step::Key(variant.to_owned())))
     }
 
     fn end(self) -> Result<Written, Error> {
-        let (members, out) = self.map.finish()?;
+        let (members, out) = self.inner.finish()?;
         members.close(out);
         out.push(b'}');
         Ok(Written::Text)

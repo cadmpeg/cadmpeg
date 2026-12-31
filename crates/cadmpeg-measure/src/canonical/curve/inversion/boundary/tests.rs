@@ -4,8 +4,8 @@ use super::BoundaryIndex;
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::eval::{nearest_boundary_witness, BoundaryWitness};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint3;
 
 const FIT_TOLERANCE: f64 = 1e-8;
 

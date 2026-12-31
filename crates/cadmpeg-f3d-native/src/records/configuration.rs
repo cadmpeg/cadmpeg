@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Admitted configuration documents and the configuration tables they hold.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::CodecError;
@@ -66,7 +67,10 @@ struct DesignConfigurationWire {
 
 impl Serialize for DesignConfiguration {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(Some(4 + usize::from(self.active_row.is_some())))?;
+        let field_count = 4_usize
+            .checked_add(usize::from(self.active_row.is_some()))
+            .ok_or_else(|| serde::ser::Error::custom("configuration field count overflows"))?;
+        let mut map = serializer.serialize_map(Some(field_count))?;
         map.serialize_entry("id", &self.id())?;
         map.serialize_entry("entry_name", &self.entry_name)?;
         map.serialize_entry("kind", &self.kind())?;
@@ -218,19 +222,6 @@ impl TryFrom<DesignConfigurationWire> for DesignConfiguration {
                 .map_err(|error| error.to_string())?;
         }
         Ok(record)
-    }
-}
-
-#[cfg(test)]
-impl From<DesignConfiguration> for DesignConfigurationWire {
-    fn from(value: DesignConfiguration) -> Self {
-        Self {
-            id: value.id(),
-            kind: value.kind(),
-            payload: Value::Object(value.payload),
-            entry_name: value.entry_name,
-            active_row: value.active_row,
-        }
     }
 }
 

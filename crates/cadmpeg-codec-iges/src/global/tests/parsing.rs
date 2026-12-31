@@ -58,12 +58,7 @@ fn inspect_parses_alternate_delimiters_and_cross_card_hollerith() {
     );
     let bytes = fixed_ascii_with_global(global.as_bytes());
 
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(bytes),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap();
+    let summary = crate::test_support::inspect_default(&bytes);
 
     assert!(summary.notes.contains(&"parameter_delimiter=^".into()));
     assert!(summary.notes.contains(&"record_delimiter=!".into()));
@@ -141,11 +136,7 @@ fn global_numeric_fields_reject_embedded_and_trailing_blanks() {
             "{value:?}: {:#?}",
             result.report().losses
         );
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("field 7")));
+        assert!(crate::test_support::mentions(result.report(), "field 7"));
     }
 }
 
@@ -404,10 +395,11 @@ fn empty_global_record_retains_independent_directory_and_source() {
         report_code_count(recovered.report(), IgesLossCode::GlobalNoncanonicalFraming),
         1,
     );
-    assert!(recovered.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::GlobalNoncanonicalFraming.kind()
-            && loss.message.contains("default comma and semicolon grammar")
-    }));
+    assert!(crate::test_support::code_has_text(
+        recovered.report(),
+        IgesLossCode::GlobalNoncanonicalFraming,
+        "default comma and semicolon grammar",
+    ));
     let namespace = recovered.ir().native.namespace_any("iges").unwrap();
     assert_eq!(namespace.arenas()["entities"].len(), 1);
     assert_eq!(

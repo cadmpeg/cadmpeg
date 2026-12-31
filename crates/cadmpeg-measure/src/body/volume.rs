@@ -24,9 +24,8 @@ use crate::value::{
     Unavailable, Unit,
 };
 
+use cadmpeg_ir::physics::CUBIC_MM_PER_CUBIC_M;
 const TRIM_FACTORS: [f64; 3] = [1.0 / 3.0, 1.0 / 4.0, 1.0 / 5.0];
-
-const CUBIC_MILLIMETRES_PER_CUBIC_METRE: f64 = 1.0e9;
 
 const TENSOR_ENTRIES: [(usize, usize); 6] = [(0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (2, 0)];
 
@@ -330,7 +329,7 @@ impl VolumeInput<'_> {
         };
         let (mass, inertia) = match self.density {
             Some(density) => {
-                let per_cubic_millimetre = density.get() / CUBIC_MILLIMETRES_PER_CUBIC_METRE;
+                let per_cubic_millimetre = density.get() / CUBIC_MM_PER_CUBIC_M;
                 let mass = match self.volume_errors(&sum.flux, terms, volume) {
                     Ok(volume_errors) => measured(
                         Scalar::new(per_cubic_millimetre * volume),

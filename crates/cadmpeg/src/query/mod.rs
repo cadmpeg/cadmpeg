@@ -396,7 +396,7 @@ impl SectionShape {
             Self::Null => "null".to_owned(),
             Self::Array(len) => format!("{len} entries"),
             Self::Object(len) => format!("object with {len} fields"),
-            Self::Scalar(text) => cell(text),
+            Self::Scalar(text) => text.clone(),
         }
     }
 }
@@ -1175,11 +1175,62 @@ fn parse_artifact<'de>(
     }
 }
 
+fn escaped_byte(byte: u8) -> Option<&'static str> {
+    match byte {
+        b'\\' => Some("\\\\"),
+        b'\t' => Some("\\t"),
+        b'\n' => Some("\\n"),
+        b'\r' => Some("\\r"),
+        _ => None,
+    }
+}
+
+pub(crate) fn write_cell(out: &mut impl std::io::Write, text: &str) -> std::io::Result<()> {
+    let mut start = 0;
+    for (index, byte) in text.bytes().enumerate() {
+        let Some(escaped) = escaped_byte(byte) else {
+            continue;
+        };
+        if start < index {
+            out.write_all(&text.as_bytes()[start..index])?;
+        }
+        out.write_all(escaped.as_bytes())?;
+        start = index + 1;
+    }
+    if start < text.len() {
+        out.write_all(&text.as_bytes()[start..])?;
+    }
+    Ok(())
+}
+
+pub(crate) fn write_tsv_row<S: AsRef<str>>(
+    out: &mut impl std::io::Write,
+    cells: impl IntoIterator<Item = S>,
+) -> std::io::Result<()> {
+    let mut first = true;
+    for value in cells {
+        if !first {
+            out.write_all(b"\t")?;
+        }
+        first = false;
+        write_cell(out, value.as_ref())?;
+    }
+    out.write_all(b"\n")
+}
+
 pub(crate) fn cell(text: &str) -> String {
-    escape_with(
-        text,
-        &[('\\', "\\\\"), ('\t', "\\t"), ('\n', "\\n"), ('\r', "\\r")],
-    )
+    let mut out = String::with_capacity(text.len());
+    let mut start = 0;
+    for (index, byte) in text.bytes().enumerate() {
+        let Some(escaped) = escaped_byte(byte) else {
+            continue;
+        };
+        out.push_str(&text[start..index]);
+        out.push_str(escaped);
+        start = index + 1;
+    }
+    out.push_str(&text[start..]);
+    out
 }
 
 /// `text` with each character that `escapes` names replaced.
@@ -1194,10 +1245,6 @@ pub(crate) fn escape_with(text: &str, escapes: &[(char, &str)]) -> String {
     out
 }
 
-fn opt(text: Option<&String>) -> String {
-    text.map(|value| cell(value)).unwrap_or_default()
-}
-
 fn print_json(view: &str, payload: impl Serialize) -> Result<()> {
     #[derive(Serialize)]
     struct Body<'a, T> {
@@ -1207,7 +1254,10 @@ fn print_json(view: &str, payload: impl Serialize) -> Result<()> {
     impl<T: Serialize> crate::reporting::ReportBody for Body<'_, T> {}
     println!(
         "{}",
-        crate::reporting::command_report_json("query", Body { payload, view })?
+        crate::reporting::command_report_json(
+            crate::reporting::ReportCommand::Query,
+            Body { payload, view },
+        )?
     );
     Ok(())
 }
@@ -1240,7 +1290,7 @@ impl SummaryCell {
             Self::Text(text) => text.clone(),
             Self::Structured(value) | Self::JsonOnly(value) => {
                 json::from_slice::<serde_json::Value>(value.get().as_bytes())
-                    .map_or_else(|_| cell(value.get()), |value| flat_cell(&value))
+                    .map_or_else(|_| value.get().to_owned(), |value| flat_cell(&value))
             }
         }
     }
@@ -1249,13 +1299,13 @@ impl SummaryCell {
 fn flat_cell(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::Null => "null".to_owned(),
-        serde_json::Value::String(text) => cell(text),
+        serde_json::Value::String(text) => text.clone(),
         serde_json::Value::Array(items) => {
             items.iter().map(flat_cell).collect::<Vec<_>>().join(",")
         }
         serde_json::Value::Object(fields) => fields
             .iter()
-            .map(|(key, value)| format!("{}={}", cell(key), flat_cell(value)))
+            .map(|(key, value)| format!("{key}={}", flat_cell(value)))
             .collect::<Vec<_>>()
             .join(","),
         other => other.to_string(),
@@ -1271,17 +1321,17 @@ fn summary(artifact: &Artifact, json_output: bool) -> Result<()> {
         vec![("kind".to_owned(), artifact.kind_name().to_owned().into())];
     match artifact {
         Artifact::Report(report) => {
-            rows.push(("command".to_owned(), cell(&report.command).into()));
-            rows.push(("status".to_owned(), cell(&report.status).into()));
+            rows.push(("command".to_owned(), report.command.clone().into()));
+            rows.push(("status".to_owned(), report.status.clone().into()));
             if let Some(refusal) = &report.refusal {
                 if let Some(stage) = &refusal.stage {
-                    rows.push(("refusal_stage".to_owned(), cell(stage).into()));
+                    rows.push(("refusal_stage".to_owned(), stage.clone().into()));
                 }
                 if let Some(code) = &refusal.code {
-                    rows.push(("refusal_code".to_owned(), cell(code).into()));
+                    rows.push(("refusal_code".to_owned(), code.clone().into()));
                 }
                 if let Some(message) = &refusal.message {
-                    rows.push(("refusal_message".to_owned(), cell(message).into()));
+                    rows.push(("refusal_message".to_owned(), message.clone().into()));
                 }
                 push_dialect_layers_summary(&mut rows, "refusal", refusal.dialects.as_ref())?;
                 if let Some(target) = &refusal.target {
@@ -1292,11 +1342,11 @@ fn summary(artifact: &Artifact, json_output: bool) -> Result<()> {
                 }
             }
             if let Some(generator) = &report.generator {
-                rows.push(("generator".to_owned(), cell(generator).into()));
+                rows.push(("generator".to_owned(), generator.clone().into()));
             }
             if let Some(summary) = &report.summary {
                 if let Some(format) = summary.identity.format() {
-                    rows.push(("inspect_format".to_owned(), cell(format).into()));
+                    rows.push(("inspect_format".to_owned(), format.to_owned().into()));
                 }
                 push_dialect_layers_summary(
                     &mut rows,
@@ -1358,10 +1408,10 @@ fn summary(artifact: &Artifact, json_output: bool) -> Result<()> {
                 ));
             }
             for (key, shape) in report.edit.iter().flatten() {
-                rows.push((format!("edit.{}", cell(key)), shape.display().into()));
+                rows.push((format!("edit.{key}"), shape.display().into()));
             }
             for (key, shape) in &report.other_sections {
-                rows.push((format!("section.{}", cell(key)), shape.display().into()));
+                rows.push((format!("section.{key}"), shape.display().into()));
             }
             if let Some(export) = &report.export {
                 let (payload, target) = match &export.identity {
@@ -1372,7 +1422,7 @@ fn summary(artifact: &Artifact, json_output: bool) -> Result<()> {
                     None => (None, None),
                 };
                 if let Some(payload) = payload {
-                    rows.push(("export_payload".to_owned(), cell(payload).into()));
+                    rows.push(("export_payload".to_owned(), payload.to_owned().into()));
                 }
                 rows.push((
                     "export_target".to_owned(),
@@ -1385,10 +1435,13 @@ fn summary(artifact: &Artifact, json_output: bool) -> Result<()> {
             }
         }
         Artifact::Cadir(cadir) => {
-            rows.push(("ir_version".to_owned(), cell(&cadir.ir_version).into()));
+            rows.push(("ir_version".to_owned(), cadir.ir_version.clone().into()));
             match &cadir.source {
                 Some(source) => {
-                    rows.push(("source_format".to_owned(), cell(source.format()).into()));
+                    rows.push((
+                        "source_format".to_owned(),
+                        source.format().to_owned().into(),
+                    ));
                     push_dialect_layers_summary(&mut rows, "source", source.dialects())?;
                 }
                 None => rows.push(("source".to_owned(), "null".to_owned().into())),
@@ -1427,12 +1480,15 @@ fn emit_summary(rows: Vec<(String, SummaryCell)>, json_output: bool) -> Result<(
         let map = rows.into_iter().collect::<BTreeMap<_, _>>();
         print_json("summary", map)?;
     } else {
-        println!("field\tvalue");
+        let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+        write_tsv_row(&mut out, ["field", "value"])?;
         for (field, value) in rows {
             if !matches!(value, SummaryCell::JsonOnly(_)) {
-                println!("{field}\t{}", value.tsv());
+                let text = value.tsv();
+                write_tsv_row(&mut out, [field.as_str(), text.as_str()])?;
             }
         }
+        std::io::Write::flush(&mut out)?;
     }
     Ok(())
 }
@@ -1470,7 +1526,7 @@ fn push_measure_summary(rows: &mut Vec<(String, SummaryCell)>, measure: &Measure
     ));
     for (category, count) in per_category {
         rows.push((
-            format!("measure_unavailable.{}", cell(category)),
+            format!("measure_unavailable.{category}"),
             count.to_string().into(),
         ));
     }
@@ -1497,14 +1553,14 @@ fn push_decode_summary(
     dialects: bool,
 ) -> Result<()> {
     if let Some(format) = decode.identity.format() {
-        rows.push(("decode_format".to_owned(), cell(format).into()));
+        rows.push(("decode_format".to_owned(), format.to_owned().into()));
     }
     if let Some(transfer) = decode
         .transfer
         .as_ref()
         .and_then(|state| state.kind.as_ref())
     {
-        rows.push(("decode_transfer".to_owned(), cell(transfer).into()));
+        rows.push(("decode_transfer".to_owned(), transfer.clone().into()));
     }
     if let Some(geometry) = decode
         .transfer
@@ -1609,10 +1665,7 @@ fn push_dialect_layers_summary(
         .map(|layer| layer.dialect().as_str())
         .collect();
     if !extra.is_empty() {
-        rows.push((
-            format!("{prefix}_dialect_extra"),
-            cell(&extra.join(",")).into(),
-        ));
+        rows.push((format!("{prefix}_dialect_extra"), extra.join(",").into()));
     }
     Ok(())
 }
@@ -1628,11 +1681,11 @@ fn push_dialect_summary(
     };
     rows.push((
         format!("{prefix}_dialect_format"),
-        cell(matched.format()).into(),
+        matched.format().to_owned().into(),
     ));
     rows.push((
         format!("{prefix}_dialect"),
-        cell(matched.dialect().as_str()).into(),
+        matched.dialect().as_str().to_owned().into(),
     ));
     let admission = admission_value(matched);
     let admission = admission
@@ -1640,7 +1693,10 @@ fn push_dialect_summary(
         .map_or_else(|| admission.to_string(), cell);
     rows.push((format!("{prefix}_dialect_admission"), admission.into()));
     if let Some(instance) = matched.instance() {
-        rows.push((format!("{prefix}_dialect_instance"), cell(instance).into()));
+        rows.push((
+            format!("{prefix}_dialect_instance"),
+            instance.to_owned().into(),
+        ));
     }
     if !matched.declared().is_empty() {
         rows.push((
@@ -1689,10 +1745,13 @@ fn coverage(artifact: &Artifact, json_output: bool) -> Result<()> {
     if json_output {
         print_json("coverage", counts_json(coverage))?;
     } else {
-        println!("measure\tcount");
+        let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+        write_tsv_row(&mut out, ["measure", "count"])?;
         for (measure, count) in coverage {
-            println!("{}\t{count}", cell(measure));
+            let count = count.to_string();
+            write_tsv_row(&mut out, [measure.as_str(), count.as_str()])?;
         }
+        std::io::Write::flush(&mut out)?;
     }
     if let Some(note) = note {
         eprintln!("{note}");
@@ -1734,17 +1793,26 @@ fn findings(artifact: &Artifact, json_output: bool) -> Result<()> {
             .collect();
         print_json("findings", serde_json::Value::Array(payload))?;
     } else {
-        println!("index\tseverity\tcheck\trule\tentity\tmessage");
+        let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+        write_tsv_row(
+            &mut out,
+            ["index", "severity", "check", "rule", "entity", "message"],
+        )?;
         for (index, finding) in rows.iter().enumerate() {
-            println!(
-                "{index}\t{}\t{}\t{}\t{}\t{}",
-                opt(finding.severity.as_ref()),
-                opt(finding.check.as_ref()),
-                opt(finding.rule.as_ref()),
-                opt(finding.entity.as_ref()),
-                opt(finding.message.as_ref()),
-            );
+            let index = index.to_string();
+            write_tsv_row(
+                &mut out,
+                [
+                    index.as_str(),
+                    finding.severity.as_deref().unwrap_or(""),
+                    finding.check.as_deref().unwrap_or(""),
+                    finding.rule.as_deref().unwrap_or(""),
+                    finding.entity.as_deref().unwrap_or(""),
+                    finding.message.as_deref().unwrap_or(""),
+                ],
+            )?;
         }
+        std::io::Write::flush(&mut out)?;
     }
     if let Some(note) = note {
         eprintln!("{note}");
@@ -1820,20 +1888,22 @@ fn losses(artifact: &Artifact, json_output: bool) -> Result<()> {
             .collect();
         print_json("losses", serde_json::Value::Array(payload))?;
     } else {
-        println!("severity\tcode\tcount\tmessage");
+        let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+        write_tsv_row(&mut out, ["severity", "code", "count", "message"])?;
         for loss in rows {
-            println!(
-                "{}\t{}\t{}\t{}",
-                opt(loss.severity.as_ref()),
-                loss.code
-                    .as_ref()
-                    .map(|code| cell(&code.display()))
-                    .unwrap_or_default(),
-                loss.count
-                    .map_or_else(String::new, |count| count.to_string()),
-                opt(loss.message.as_ref()),
-            );
+            let code = loss.code.as_ref().map(LossCodeProbe::display);
+            let count = loss.count.map(|count| count.to_string());
+            write_tsv_row(
+                &mut out,
+                [
+                    loss.severity.as_deref().unwrap_or(""),
+                    code.as_deref().unwrap_or(""),
+                    count.as_deref().unwrap_or(""),
+                    loss.message.as_deref().unwrap_or(""),
+                ],
+            )?;
         }
+        std::io::Write::flush(&mut out)?;
     }
     if let Some(note) = note {
         eprintln!("{note}");
@@ -1875,10 +1945,16 @@ fn print_count_rows(rows: &[(String, String, u64)], json_output: bool) -> Result
         }
         print_json("counts", serde_json::Value::Object(map))?;
     } else {
-        println!("namespace\tarena\tentries");
+        let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+        write_tsv_row(&mut out, ["namespace", "arena", "entries"])?;
         for (namespace, arena, entries) in rows {
-            println!("{}\t{}\t{entries}", cell(namespace), cell(arena));
+            let entries = entries.to_string();
+            write_tsv_row(
+                &mut out,
+                [namespace.as_str(), arena.as_str(), entries.as_str()],
+            )?;
         }
+        std::io::Write::flush(&mut out)?;
     }
     Ok(())
 }
@@ -1901,14 +1977,17 @@ fn counts(artifact: &Artifact, json_output: bool) -> Result<()> {
             if json_output {
                 print_json("counts", counts_json(entity_counts))?;
             } else {
-                println!("namespace\tarena\tentries");
+                let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+                write_tsv_row(&mut out, ["namespace", "arena", "entries"])?;
                 for (arena, entries) in entity_counts {
                     let (home, key) = cadmpeg_ir::ArenaName::parse(arena)
                         .map_or(("model", arena.as_str()), |name| {
                             (name.home().as_str(), name.key())
                         });
-                    println!("{home}\t{}\t{entries}", cell(key));
+                    let entries = entries.to_string();
+                    write_tsv_row(&mut out, [home, key, entries.as_str()])?;
                 }
+                std::io::Write::flush(&mut out)?;
             }
             if let Some(note) = note {
                 eprintln!("{note}");

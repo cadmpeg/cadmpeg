@@ -9,11 +9,9 @@ use offset_fixture::offset;
 
 #[test]
 fn a_weighted_pole_beyond_the_real_range_is_refused() {
-    let poles = super::weighted_metres_vec(
-        cadmpeg_ir::math::Point3::new(1.0e300, 0.0, 0.0),
-        1.0e20,
-        &profile(),
-    );
+    let poles = [1.0e300, 0.0, 0.0].map(|coordinate| {
+        crate::xt::encode::length::weighted_metres(coordinate, 1.0e20, profile().length_scale)
+    });
     let mut out = super::Sink {
         bytes: Vec::new(),
         declared: None,
@@ -61,7 +59,7 @@ fn a_coloured_cube_writes_its_attribute_family() {
 
 pub(super) fn pcurve_model() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry};
-    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
     use cadmpeg_ir::topology::PcurveUse;
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let mut ends = crate::test_support::pcurve::first_coedge_ends(&ir).expect("the coedge ends");
@@ -189,8 +187,8 @@ fn carrier_model() -> cadmpeg_ir::document::CadIr {
         ),
     );
     let poles = vec![
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite pole"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).expect("finite pole"),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite pole"),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).expect("finite pole"),
     ];
     let nurbs_curve = NurbsCurve::new(
         1,
@@ -219,8 +217,9 @@ pub(super) fn extended_model() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CurveId, PointId, ShellId, VertexId};
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval, Point, Shell, Vertex};
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::scalar::ParameterInterval;
+    use cadmpeg_ir::topology::{CoedgeUseCurve, Point, Shell, Vertex};
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let curve_id = CurveId::mint("test:model:curve#local").expect("identity grammar");
     ir.geometry.curves.push(Curve::new(
@@ -327,7 +326,7 @@ fn a_pcurve_range_trims_a_use_that_states_no_range() {
             cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                 None,
                 range.map(|range| {
-                    cadmpeg_ir::units::FiniteVector::new(range).expect("finite range")
+                    cadmpeg_ir::scalar::FiniteVector::new(range).expect("finite range")
                 }),
                 None,
             );
@@ -479,7 +478,7 @@ fn bounded_edge_trim(
     }
     ir.geometry.edges[0].carrier = cadmpeg_ir::topology::EdgeCarrier::Bounded(
         curve,
-        cadmpeg_ir::topology::ParameterInterval::new(interval).expect("an interval"),
+        cadmpeg_ir::scalar::ParameterInterval::new(interval).expect("an interval"),
     );
     let stream = write_transmit_stream(&ir, &profile()).expect("the edge states a stream");
     let graph = read_back(&stream);
@@ -554,7 +553,7 @@ fn a_face_tolerance_states_its_metre_value() {
     assert_eq!(
         tolerances
             .iter()
-            .filter(|value| **value == crate::xt::driver::MISSING_TOLERANCE)
+            .filter(|value| **value == crate::records::fields::NULL_REAL)
             .count(),
         5
     );
@@ -1026,7 +1025,7 @@ fn a_periodic_spline_states_that_it_is_closed() {
     let mut in_space = carrier_model();
     let points = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
         .map(|[x, y]| {
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, 0.0)).expect("finite pole")
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(x, y, 0.0)).expect("finite pole")
         })
         .to_vec();
     let curve = NurbsCurve::new(
@@ -1434,7 +1433,7 @@ fn a_pcurve_range_that_rounds_to_its_domain_states_no_fin_trim() {
         },
         metadata: PcurveMetadata::general(
             None,
-            Some(cadmpeg_ir::units::FiniteVector::new(range).expect("finite range")),
+            Some(cadmpeg_ir::scalar::FiniteVector::new(range).expect("finite range")),
             None,
         ),
     };
@@ -1462,7 +1461,7 @@ fn spun_profile_limits_read_back_as_profile_parameters() {
     use cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::topology::IncreasingParameterInterval;
+    use cadmpeg_ir::scalar::IncreasingParameterInterval;
     let half = std::f64::consts::FRAC_PI_2;
     for range in [None, Some([-half, half]), Some([0.0, std::f64::consts::PI])] {
         let mut ir = example_cube();
@@ -1522,4 +1521,213 @@ fn a_trim_end_that_nothing_places_holds_null_reals() {
     assert_eq!(ends.points, [[1.0, 0.0, 0.0], [super::NULL_REAL; 3]]);
     let ends = super::TrimEnds::new([0.0, 1.0], [None, None], Some([known; 2]), &profile());
     assert_eq!(ends.points, [[1.0, 0.0, 0.0]; 2]);
+}
+
+#[test]
+fn bounded_edge_on_polyline_writes_untrimmed_polyline_and_reads_back() {
+    use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples, PolylineVertex};
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::CurveId;
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::topology::EdgeCarrier;
+
+    let mut ir = example_cube();
+    let id = CurveId::mint("test:model:curve#trimmed_polyline").expect("identity grammar");
+    let polyline = PolylineCurve::new(
+        PolylineSamples::Parameterized {
+            vertices: vec![
+                PolylineVertex {
+                    parameter: 0.0,
+                    point: Point3::new(0.0, 0.0, 0.0),
+                },
+                PolylineVertex {
+                    parameter: 1.0,
+                    point: Point3::new(1.0, 0.0, 0.0),
+                },
+                PolylineVertex {
+                    parameter: 2.0,
+                    point: Point3::new(2.0, 0.0, 0.0),
+                },
+            ]
+            .try_into()
+            .expect("polyline samples"),
+        },
+        0.0,
+    )
+    .expect("valid polyline");
+    ir.geometry.curves.push(Curve::new(
+        id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)),
+    ));
+    ir.geometry.edges[0].carrier = EdgeCarrier::new(Some(id), Some([0.0, 1.0])).expect("bounded");
+    let stream = write_transmit_stream(&ir, &profile()).expect("polyline stream");
+    let records = framed(&stream);
+    let [polyline_index] = indices_of(&records, crate::records::node_type::POLYLINE)[..] else {
+        panic!("one POLYLINE node");
+    };
+    assert!(
+        !records.nodes().any(|node| {
+            node.kind() == crate::records::node_type::TRIMMED_CURVE
+                && node.pointer("basis_curve") == Some(polyline_index)
+        }),
+        "must not emit undocumented TRIMMED_CURVE over POLYLINE"
+    );
+    assert!(
+        records.nodes().any(|node| {
+            node.kind() == crate::records::node_type::EDGE
+                && node.pointer("curve") == Some(polyline_index)
+        }),
+        "EDGE.curve must name the POLYLINE directly"
+    );
+    let graph = read_back(&stream);
+    assert!(
+        graph
+            .trimmed_curves()
+            .iter()
+            .all(|trimmed| trimmed.state.basis() != polyline_index),
+        "read-back graph must hold no TRIMMED_CURVE over POLYLINE"
+    );
+}
+
+#[test]
+fn bounded_edge_on_surface_curve_states_a_trimmed_curve() {
+    use cadmpeg_ir::ids::CurveId;
+    use cadmpeg_ir::topology::EdgeCarrier;
+
+    let mut ir = surface_curve_model([0.0, 2.0]);
+    let id = CurveId::mint("test:model:crv#surface-curve").expect("identity grammar");
+    ir.geometry.edges[0].carrier = EdgeCarrier::new(Some(id), Some([0.0, 1.0])).expect("bounded");
+    let stream = write_transmit_stream(&ir, &profile()).expect("trimmed surface curve stream");
+    let records = framed(&stream);
+    let [sp_curve] = indices_of(&records, crate::records::node_type::SP_CURVE)[..] else {
+        panic!("one SP_CURVE node");
+    };
+    let trim = records
+        .nodes()
+        .find(|node| {
+            node.kind() == crate::records::node_type::TRIMMED_CURVE
+                && node.pointer("basis_curve") == Some(sp_curve)
+        })
+        .expect("bounded edge on a surface curve must emit a TRIMMED_CURVE over it");
+    assert_eq!(
+        [trim.real("parm_1"), trim.real("parm_2")],
+        [Some(0.0), Some(1.0)]
+    );
+    let graph = read_back(&stream);
+    assert!(graph
+        .trimmed_curves()
+        .iter()
+        .any(|trimmed| trimmed.state.basis() == sp_curve));
+}
+
+#[test]
+fn bounded_edge_on_trimmed_surface_curve_reads_back() {
+    use cadmpeg_ir::ids::CurveId;
+    use cadmpeg_ir::topology::EdgeCarrier;
+
+    let mut ir = surface_curve_model([0.0, 1.5]);
+    let id = CurveId::mint("test:model:crv#surface-curve").expect("identity grammar");
+    ir.geometry.edges[0].carrier = EdgeCarrier::new(Some(id), Some([0.25, 1.25])).expect("bounded");
+    let stream = write_transmit_stream(&ir, &profile()).expect("nested trimmed surface curve");
+    let records = framed(&stream);
+    let [sp_curve] = indices_of(&records, crate::records::node_type::SP_CURVE)[..] else {
+        panic!("one SP_CURVE node");
+    };
+    let graph = read_back(&stream);
+    let inner = graph
+        .trimmed_curves()
+        .into_iter()
+        .find(|trimmed| trimmed.state.basis() == sp_curve)
+        .expect("inner TRIMMED_CURVE over SP_CURVE");
+    let inner_xmt = inner.xmt;
+    let inner_params = records
+        .nodes()
+        .find(|node| node.index() == inner_xmt)
+        .expect("inner node");
+    assert_eq!(
+        [inner_params.real("parm_1"), inner_params.real("parm_2")],
+        [Some(0.0), Some(1.5)]
+    );
+    let outer = graph
+        .trimmed_curves()
+        .into_iter()
+        .find(|trimmed| trimmed.state.basis() == inner_xmt)
+        .expect("outer TRIMMED_CURVE over inner TRIMMED_CURVE");
+    let outer_params = records
+        .nodes()
+        .find(|node| node.index() == outer.xmt)
+        .expect("outer node");
+    assert_eq!(
+        [outer_params.real("parm_1"), outer_params.real("parm_2")],
+        [Some(0.25), Some(1.25)]
+    );
+    assert!(
+        records.nodes().any(|node| {
+            node.kind() == crate::records::node_type::EDGE
+                && node.pointer("curve") == Some(outer.xmt)
+        }),
+        "EDGE.curve must name the outer TRIMMED_CURVE"
+    );
+}
+
+#[test]
+fn a_curve_with_a_tiny_valid_weight_writes_its_homogeneous_poles() {
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::math::Point3;
+
+    let mut ir = example_cube();
+    let tiny = 1.0e-20_f64;
+    let nurbs = NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1000.0, 0.0, 0.0)],
+        Some(vec![tiny, tiny]),
+        false,
+    )
+    .expect("valid tiny-weight NURBS curve");
+    ir.geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
+    let stream = write_transmit_stream(&ir, &profile()).expect("tiny weight curve must write");
+    let graph = read_back(&stream);
+    let [b_curve] = indices_of(&framed(&stream), crate::records::node_type::B_CURVE)[..] else {
+        panic!("one B_CURVE node");
+    };
+    assert!(graph
+        .get(crate::xt::node_kind::NodeKind::BCurve, b_curve)
+        .is_some());
+}
+
+#[test]
+fn two_region_body_links_sibling_regions() {
+    use cadmpeg_ir::ids::{RegionId, ShellId};
+    use cadmpeg_ir::topology::{Region, Shell};
+
+    let mut ir = example_cube();
+    let body = ir.geometry.bodies[0].id.clone();
+    let second = RegionId::mint("test:model:region#second").expect("identity grammar");
+    let shell = ShellId::mint("test:model:shell#second").expect("identity grammar");
+    ir.geometry
+        .shells
+        .push(Shell::new(shell.clone(), second.clone()));
+    ir.geometry
+        .regions
+        .push(Region::new(second, body, vec![shell]));
+    let stream = write_transmit_stream(&ir, &profile()).expect("two-region stream");
+    let records = framed(&stream);
+    let regions: Vec<_> = records
+        .nodes()
+        .filter(|node| node.kind() == crate::records::node_type::REGION)
+        .collect();
+    assert!(regions.len() >= 2);
+    let ids: std::collections::BTreeSet<_> = regions
+        .iter()
+        .map(crate::records::primary::node::Node::index)
+        .collect();
+    let linked = regions.iter().any(|node| {
+        let next = node.pointer("next");
+        let prev = node.pointer("previous");
+        next.is_some_and(|n| n != 1 && ids.contains(&n))
+            || prev.is_some_and(|p| p != 1 && ids.contains(&p))
+    });
+    assert!(linked, "sibling regions must be linked in the REGION chain");
 }

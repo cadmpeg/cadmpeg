@@ -21,6 +21,7 @@ use super::names::Names;
 use super::options;
 use super::sketches::Owners;
 
+mod class_steps;
 mod curves;
 mod datums;
 mod dressup;
@@ -83,6 +84,7 @@ fn native(kind: &str, native_options: NativeOptions) -> Result<Projected, CodecE
     Ok(Projected::whole(FeatureOperation::Native {
         kind: options::key(kind)?,
         marker: None,
+        geometry: None,
         native_options,
         source_settings: NativeOptions::new(),
     }))
@@ -154,14 +156,18 @@ pub(super) fn operation(
             },
             options,
         )?,
+        Operation::ClassStep(step) => class_steps::step(step, &record.id, stated, options)?,
         Operation::Helix(helix) => curves::helix(helix, options),
         Operation::CurveEquation { frame, .. } => {
             curves::equation(frame.as_ref(), record.native_ref.as_deref(), options)
         }
-        Operation::Native { .. } => match &record.class {
-            Some(class) => native(&class.to_string(), options)?,
-            None => native(record.family.as_deref().unwrap_or("feature"), options)?,
-        },
+        Operation::Native { .. } => {
+            match (stated.owners.listed_sketch(&record.id), &record.class) {
+                (Some(sketch), _) => Projected::whole(FeatureOperation::Sketch(sketch.clone())),
+                (None, Some(class)) => native(&class.to_string(), options)?,
+                (None, None) => native(record.family.as_deref().unwrap_or("feature"), options)?,
+            }
+        }
     })
 }
 

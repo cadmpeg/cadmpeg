@@ -12,8 +12,8 @@ fn revolve_signature(
     operation: &Operation,
 ) -> (
     &ProfileRead,
-    cadmpeg_ir::units::FinitePoint3,
-    cadmpeg_ir::units::NonzeroVector3,
+    cadmpeg_ir::scalar::FinitePoint3,
+    cadmpeg_ir::scalar::NonzeroVector3,
     cadmpeg_ir::scalar::PositiveAngle,
     BodyBoolean,
 ) {
@@ -202,7 +202,9 @@ fn generated_revolve_projection(
             parameter: reference(71),
             ..Default::default()
         },
-        crate::record_identity::RecordTypeId::from_bytes(crate::feature::revolve::DIMENSION_TYPE),
+        crate::record_identity::RecordTypeId::from_bytes(
+            crate::pmdc::class_offsets::DIMENSION_TYPE,
+        ),
         segment().clone(),
         80,
     )];
@@ -234,12 +236,13 @@ fn generated_revolve_projection(
     properties = properties
         .into_iter()
         .map(|record| {
-            use crate::feature::{
-                AUXILIARY_ENUM_TYPE, BOOLEAN_TYPE, BOUNDARY_PATCH_TYPE, EXTENT_TYPE,
-                FEATURE_DIMENSIONS_TYPE, OBJECT_COLLECTION_TYPE, PART_OPERATION_TYPE,
-                PROFILE_SELECTION_TYPE, SURFACE_BODY_TYPE,
+            use crate::feature::{BOOLEAN_TYPE, OBJECT_COLLECTION_TYPE, SURFACE_BODY_TYPE};
+            use crate::pmdc::class_offsets::WORK_AXIS_TYPE;
+            use crate::pmdc::class_offsets::{AUXILIARY_ENUM_TYPE, EXTENT_TYPE};
+            use crate::pmdc::class_offsets::{
+                BOUNDARY_PATCH_TYPE, FEATURE_DIMENSIONS_TYPE, PART_OPERATION_TYPE,
+                PROFILE_SELECTION_TYPE,
             };
-            use crate::sketch::spatial::WORK_AXIS_TYPE;
             let type_id = match &record.kind {
                 PmDcFeaturePropertyKind::Enumeration {
                     family: PmDcFeatureEnumFamily::PartOperation,
@@ -376,7 +379,7 @@ fn a_quarter_turn_reaches_the_side_that_the_work_axis_span_selects() {
         };
         let axis = cadmpeg_ir::design::construction::AxisValue {
             origin,
-            direction: cadmpeg_ir::units::UnitVector3::normalized(direction.get())
+            direction: cadmpeg_ir::scalar::UnitVector3::normalized(direction.get())
                 .expect("a nonzero axis direction"),
         };
         let profile = [Point3::new(15.0, 0.0, 0.0), Point3::new(25.0, 3.0, 0.0)];

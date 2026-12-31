@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `RSe` storage navigation and stable governing types.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::text::is_decimal_digits;
 use std::collections::{btree_map, BTreeMap, HashMap};
@@ -137,6 +138,10 @@ impl Family {
         }
     }
 
+    pub(crate) const fn is_drawing_content(self) -> bool {
+        !matches!(self, Self::Application)
+    }
+
     pub(crate) const fn type_name(self) -> &'static str {
         match self {
             Self::Document => "DlDocDcSegmentType",
@@ -150,9 +155,63 @@ impl Family {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum PresentationFamily {
+    #[serde(rename = "DxDocDcSegmentType")]
+    Document,
+    #[serde(rename = "DxDcSegmentType")]
+    Design,
+    #[serde(rename = "DxBRxSegmentType")]
+    Browser,
+    #[serde(rename = "DxGRxSegmentType")]
+    Graphics,
+    #[serde(rename = "DxAppSegmentType")]
+    Application,
+    #[serde(rename = "DxViewSegmentType")]
+    View,
+    #[serde(rename = "IpnDocSegmentType")]
+    IpnDocument,
+    #[serde(rename = "IpnStoryboardSegmentType")]
+    Storyboard,
+    #[serde(rename = "PresentationDocSegmentType")]
+    PresentationDocument,
+}
+
+impl PresentationFamily {
+    pub(crate) fn from_type_name(name: &str) -> Option<Self> {
+        match name {
+            "DxDocDcSegmentType" => Some(Self::Document),
+            "DxDcSegmentType" => Some(Self::Design),
+            "DxBRxSegmentType" => Some(Self::Browser),
+            "DxGRxSegmentType" => Some(Self::Graphics),
+            "DxAppSegmentType" => Some(Self::Application),
+            "DxViewSegmentType" => Some(Self::View),
+            "IpnDocSegmentType" => Some(Self::IpnDocument),
+            "IpnStoryboardSegmentType" => Some(Self::Storyboard),
+            "PresentationDocSegmentType" => Some(Self::PresentationDocument),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn type_name(self) -> &'static str {
+        match self {
+            Self::Document => "DxDocDcSegmentType",
+            Self::Design => "DxDcSegmentType",
+            Self::Browser => "DxBRxSegmentType",
+            Self::Graphics => "DxGRxSegmentType",
+            Self::Application => "DxAppSegmentType",
+            Self::View => "DxViewSegmentType",
+            Self::IpnDocument => "IpnDocSegmentType",
+            Self::Storyboard => "IpnStoryboardSegmentType",
+            Self::PresentationDocument => "PresentationDocSegmentType",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SegmentKind {
     Drawing(Family),
+    Presentation(PresentationFamily),
     PmBRep,
     MbBRep,
     PmDc,
@@ -182,6 +241,8 @@ pub(crate) struct RegistryJoin {
 pub(crate) enum DocumentKind {
     Part,
     Assembly,
+    Drawing,
+    Presentation,
     Mixed,
     Unknown,
 }
@@ -191,6 +252,8 @@ impl DocumentKind {
         match self {
             Self::Part => "part",
             Self::Assembly => "assembly",
+            Self::Drawing => "drawing",
+            Self::Presentation => "presentation",
             Self::Mixed => "mixed_part_assembly",
             Self::Unknown => "unknown",
         }
@@ -201,6 +264,9 @@ impl SegmentKind {
     fn classify(display_name: &str, type_name: Option<&str>) -> Self {
         if let Some(family) = type_name.and_then(Family::from_type_name) {
             return Self::Drawing(family);
+        }
+        if let Some(family) = type_name.and_then(PresentationFamily::from_type_name) {
+            return Self::Presentation(family);
         }
         match type_name {
             Some("PmBrepSegmentType") => Self::PmBRep,
@@ -227,6 +293,7 @@ impl SegmentKind {
     pub(crate) fn label(&self) -> &str {
         match self {
             Self::Drawing(family) => family.type_name(),
+            Self::Presentation(family) => family.type_name(),
             Self::PmBRep => "pm_brep",
             Self::MbBRep => "mb_brep",
             Self::PmDc => "pm_dc",
@@ -261,6 +328,16 @@ pub(crate) struct SegmentMeta<'a> {
     pub(crate) body_form: u8,
     pub(crate) body: View<'a>,
     pub(crate) tables: MetaTables<'a>,
+}
+
+impl SegmentMeta<'_> {
+    pub(crate) fn version_major(&self) -> u8 {
+        meta_version_major(&self.header_values)
+    }
+}
+
+pub(crate) fn meta_version_major(header_values: &[u16; 8]) -> u8 {
+    header_values[5].to_le_bytes()[0]
 }
 
 #[derive(Debug)]
@@ -310,16 +387,25 @@ impl<'a> SegmentDescriptor<'a> {
     }
 
     pub(crate) fn version_major(&self) -> Option<u8> {
-        self.registry.map(|join| join.version_major)
+        self.registry.map(|join| join.version_major).or_else(|| {
+            if let SegmentMetaState::Parsed(meta) = &self.meta {
+                Some(meta.version_major())
+            } else {
+                None
+            }
+        })
     }
 
     pub(crate) fn readable_version(&self) -> Option<u8> {
-        self.version_major().filter(|&version| {
-            crate::pmdc::record_version_supported(version)
-                && (matches!(self.kind, SegmentKind::PmDc | SegmentKind::PmBRep)
-                    || !crate::pmdc::class_offsets::stores_class_offsets(version))
-        })
+        self.version_major()
+            .filter(|&version| readable_version_for(self.kind.label(), version))
     }
+}
+
+pub(crate) fn readable_version_for(kind: &str, version: u8) -> bool {
+    crate::pmdc::record_version_supported(version)
+        && (matches!(kind, "pm_dc" | "pm_brep")
+            || !crate::pmdc::class_offsets::stores_class_offsets(version))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -530,7 +616,33 @@ impl<'a> RseInventory<'a> {
                 streams.inventory(snapshot, entry, stream_part(entry, kind), unread.as_ref())?;
             }
         }
-        let schema = registry_schema(&database_descriptors);
+        let (schema, schemas_disagree) = registry_schema(
+            database_descriptors
+                .iter()
+                .filter_map(DatabaseDescriptor::declared_schema),
+        );
+        if schemas_disagree {
+            let target = snapshot.stream("RSeStorage/RSeSegInfo").or_else(|| {
+                database_descriptors
+                    .iter()
+                    .find(|descriptor| descriptor.declared_schema().is_some())
+                    .and_then(|descriptor| snapshot.stream_by_id(descriptor.stream))
+            });
+            if let Some(target) = target {
+                let error = CodecError::malformed(
+                    "RSe databases declare disagreeing schemas; assuming schema 31",
+                );
+                let part = Part::at(
+                    "inventor",
+                    "rse-schema-conflict",
+                    0,
+                    &[],
+                    [ArenaClass::Model, ArenaClass::Design],
+                )
+                .in_stream(cadmpeg_ir::stream_name!("inventor:").with_suffix(target.path()));
+                streams.add([PartOutcome::damaged(part, &error)]);
+            }
+        }
         let registry = match snapshot.stream("RSeStorage/RSeSegInfo") {
             None => database_descriptors
                 .iter()
@@ -746,11 +858,24 @@ fn document_kind_for_segments(segments: &[SegmentDescriptor<'_>]) -> DocumentKin
                 | SegmentKind::AmRx
         )
     });
+    let has_drawing = segments.iter().any(|segment| {
+        matches!(
+            segment.kind,
+            SegmentKind::Drawing(family) if family.is_drawing_content()
+        )
+    });
+    let has_presentation = segments
+        .iter()
+        .any(|segment| matches!(segment.kind, SegmentKind::Presentation(_)));
     match (has_part, has_assembly) {
         (true, false) => DocumentKind::Part,
         (false, true) => DocumentKind::Assembly,
         (true, true) => DocumentKind::Mixed,
-        (false, false) => DocumentKind::Unknown,
+        (false, false) => match (has_drawing, has_presentation) {
+            (true, false) => DocumentKind::Drawing,
+            (false, true) => DocumentKind::Presentation,
+            _ => DocumentKind::Unknown,
+        },
     }
 }
 
@@ -792,23 +917,26 @@ fn join_registry<B>(segments: &mut [SegmentDescriptor<'_, B>], registry: &Segmen
     }
 }
 
+const BULK_PREFIX_LEN: usize = envelope::FORM - envelope::PREFIX;
+
 fn parse_bulk_stream<'a>(
     ctx: &DecodeContext<'a>,
     source: View<'a>,
 ) -> Result<BulkEnvelope<'a>, CodecError> {
     let mut header = source;
-    let prefix = crate::reader::array::<{ envelope::FORM - envelope::PREFIX }>(
-        &mut header,
-        "bulk envelope prefix",
-    )?;
+    let prefix = crate::reader::array::<BULK_PREFIX_LEN>(&mut header, "bulk envelope prefix")?;
     let form = BulkForm(crate::reader::u16(&mut header, "bulk envelope form")?);
     if header.remaining() == 0 {
         return Err(CodecError::Malformed(
             "RSe bulk envelope has no compressed member".into(),
         ));
     }
+    let compressed_start = source
+        .start()
+        .checked_add(envelope::LEN)
+        .ok_or_else(|| CodecError::Malformed("RSe bulk member offset overflows".into()))?;
     let compressed = source
-        .child(source.start() + envelope::LEN, source.end())
+        .child(compressed_start, source.end())
         .ok_or_else(|| CodecError::Malformed("RSe bulk member range is invalid".into()))?;
     let expanded = expand_rse_body(ctx, compressed, form.compression_method())?;
     Ok(BulkEnvelope {
@@ -876,28 +1004,31 @@ fn frame_segment_records<'a>(
                 SegmentBulkState::Malformed(detail) => SegmentBulkState::Malformed(detail),
                 SegmentBulkState::Framed(bulk) => {
                     let token = Some(segment.pair.token.as_str());
-                    let records = match (&segment.meta, segment.registry) {
-                        (SegmentMetaState::Parsed(meta), Some(registry)) => {
+                    let records = match &segment.meta {
+                        SegmentMetaState::Parsed(meta) => {
+                            let version = segment
+                                .registry
+                                .map_or_else(|| meta.version_major(), |join| join.version_major);
                             let tables = &meta.tables;
                             if tables.block_table.failure().is_some() || tables.type_table.failure().is_some() {
                                 RecordFrameState::Unavailable(
                                     "malformed container: RSe record framing requires the admitted metadata block and type tables".into(),
                                 )
                             } else {
-                                match frame_bulk_records(bulk.expanded, tables, registry.version_major, token) {
+                                match frame_bulk_records(bulk.expanded, tables, version, token) {
                                     Ok((mut records, trailer)) => {
                                         streams.add([trailer]);
                                         if matches!(
                                             segment.kind,
                                             SegmentKind::PmDc | SegmentKind::PmBRep | SegmentKind::AmDc
                                         ) {
-                                            number_by_reference(&mut records, registry.version_major)?;
+                                            number_by_reference(&mut records, version)?;
                                         }
                                         if matches!(
                                             segment.kind,
                                             SegmentKind::PmDc | SegmentKind::PmBRep
                                         ) {
-                                            remove_class_offsets(ctx, &mut records, registry.version_major)?;
+                                            remove_class_offsets(ctx, &mut records, version)?;
                                         }
                                         RecordFrameState::Framed(records)
                                     },
@@ -911,10 +1042,7 @@ fn frame_segment_records<'a>(
                                 }
                             }
                         }
-                        (SegmentMetaState::Parsed(_), None) => RecordFrameState::Unavailable(
-                            "malformed container: RSe record framing requires the segment registry version".into()
-                        ),
-                        _ => RecordFrameState::Unavailable(
+                        SegmentMetaState::Malformed { .. } => RecordFrameState::Unavailable(
                             "malformed container: RSe record framing requires parsed segment metadata".into()
                         ),
                     };
@@ -1007,7 +1135,7 @@ fn parse_meta_stream_v8<'a>(
     let compressed = cursor.rest("metadata body")?;
     let body = expand_rse_body(ctx, compressed, body_form)?;
     let mut tables = parse_meta_tables(body, token)?;
-    if header_values[5] & 0xff == 10 && tables.references[0].count.is_none() {
+    if meta_version_major(&header_values) == 10 && tables.references[0].count.is_none() {
         let section = &tables.sections[6];
         if let Ok(entries) = crate::records::long_references::read(ctx, section, 10) {
             tables.long_references = entries;
@@ -1052,18 +1180,17 @@ pub(crate) fn fuzz_bulk_stream(ctx: &DecodeContext<'_>, source: View<'_>) {
 }
 
 /// The schema whose registry grammar applies: the grammar of the one schema
-/// every `RSeDb` stream declared ([`RseSchema::grammar`]), otherwise schema 31.
-fn registry_schema(databases: &[DatabaseDescriptor]) -> RseSchema {
-    let mut declared = databases
-        .iter()
-        .filter_map(DatabaseDescriptor::declared_schema);
+/// every `RSeDb` stream declared ([`RseSchema::grammar`]), otherwise schema 31
+/// with a disagreement flag.
+fn registry_schema(declared: impl IntoIterator<Item = RseSchema>) -> (RseSchema, bool) {
+    let mut declared = declared.into_iter();
     let Some(first) = declared.next() else {
-        return RseSchema::SCHEMA_31;
+        return (RseSchema::SCHEMA_31, false);
     };
     if declared.all(|schema| schema == first) {
-        first.grammar()
+        (first.grammar(), false)
     } else {
-        RseSchema::SCHEMA_31
+        (RseSchema::SCHEMA_31, true)
     }
 }
 
@@ -1189,15 +1316,12 @@ pub(crate) fn direct_rse_child(path: &str) -> Option<&str> {
 }
 
 pub(crate) fn database_band(path: &str) -> Option<StorageBand> {
-    let mut components = path.split('/');
-    let storage = components.next()?;
-    let band = components.next()?;
-    let name = components.next()?;
-    (storage.eq_ignore_ascii_case("RSeStorage")
-        && name.eq_ignore_ascii_case("RSeDb")
-        && components.next().is_none())
-    .then(|| StorageBand::parse(band))
-    .flatten()
+    match segment_stream_child(path) {
+        Some((SegmentStorage::Band(band), name)) if name.eq_ignore_ascii_case("RSeDb") => {
+            Some(band)
+        }
+        _ => None,
+    }
 }
 
 const LAST_STORED_POSITION_REFERENCE_MAJOR: u8 = 15;
@@ -1334,9 +1458,9 @@ fn select_carrier<'a>(
             "{name} contains {carrier_count} typed kernel-carrier records; expected one"
         ));
     };
-    let Some(version) = segment.registry.map(|join| join.version_major) else {
+    let Some(version) = segment.version_major() else {
         return ActiveCarrierState::Unavailable(format!(
-            "{name} segment version is unavailable from the registry"
+            "{name} segment version is unavailable from the registry or metadata"
         ));
     };
     match parse_carrier(
@@ -1381,15 +1505,17 @@ pub(crate) fn take_derived_issues(
         .segments
         .iter()
         .filter(|segment| {
-            segment.registry.is_some_and(|join| {
-                crate::pmdc::class_offsets::stores_class_offsets(join.version_major)
-            })
+            segment
+                .version_major()
+                .is_some_and(crate::pmdc::class_offsets::stores_class_offsets)
         })
         .map(|segment| segment.pair.token.key())
         .collect::<Vec<_>>();
     let before = issues.len();
     issues.retain(|issue| !derived.contains(&&issue.segment_token));
-    before - issues.len()
+    let after = issues.len();
+    debug_assert!(before >= after);
+    before.abs_diff(after)
 }
 
 #[cfg(test)]
@@ -1496,10 +1622,6 @@ mod tests {
 
     #[test]
     fn class_offset_brep_kernel_links_reach_their_own_reader() {
-        const KERNEL_LINK: [u8; 16] = [
-            0x21, 0x75, 0x0f, 0xcc, 0xd1, 0x11, 0x27, 0x80, 0xe3, 0x86, 0x19, 0x96, 0x22, 0x59,
-            0x01, 0x7a,
-        ];
         let mut plain = Vec::new();
         push_fields(&mut plain, "u32:1 u16:2 u32:3");
         plain.push(0);
@@ -1513,7 +1635,10 @@ mod tests {
                 crate::test_support::test_fixtures::primary_envelope_fixture_with_brep_records(
                     &crate::test_support::test_fixtures::acis_sphere_kernel_stream(21_800),
                     &[([0x39; 16], vec![0x27; 24])],
-                    vec![(KERNEL_LINK, marked.clone())],
+                    vec![(
+                        crate::pmdc::class_offsets::KERNEL_ENTITY_LINK_TYPE,
+                        marked.clone(),
+                    )],
                     major,
                     false,
                 );
@@ -1629,6 +1754,48 @@ mod tests {
             "a body failure keeps the declaration the stream did read"
         );
         assert!(!detail.is_empty());
+    }
+
+    #[test]
+    fn rse_inventory_reports_disagreeing_database_schemas_when_registry_parses() {
+        let dummy = ([0x71; 16], vec![0_u8; 8]);
+        let mut streams_vec = crate::test_support::test_fixtures::companion_rse_streams(
+            29,
+            &[crate::test_support::test_fixtures::CompanionSegmentSpec {
+                display_name: "DlDocDcSegment",
+                segment_id: [0x61; 16],
+                type_name: "DlDocDcSegmentType",
+                version: 19,
+                records: std::slice::from_ref(&dummy),
+            }],
+        );
+        streams_vec.push((
+            "RSeStorage/V2/RSeDb".to_owned(),
+            crate::test_support::test_fixtures::database_fixture_bytes(31),
+        ));
+        let refs: Vec<(&str, &[u8])> = streams_vec
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_slice()))
+            .collect();
+        let file = crate::test_support::test_fixtures::build_cfb(
+            crate::container::INVENTOR_PART_CLASS,
+            &refs,
+        );
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&file, &arena, &DecodePolicy::service())
+            .expect("fixture context");
+        let snapshot = CompoundSnapshot::new(&ctx, root).expect("compound snapshot");
+        let mut ledger = StreamLedger::default();
+        let inventory = RseInventory::build(&ctx, &snapshot, &mut ledger).expect("rse inventory");
+        assert!(matches!(inventory.registry, super::ParsedState::Parsed(_)));
+        let give_ups = ledger.give_ups(&ctx, true).expect("give ups");
+        assert!(
+            give_ups.iter().any(|entry| {
+                format!("{entry:?}").contains("rse-schema-conflict")
+                    && format!("{entry:?}").contains("disagreeing schemas")
+            }),
+            "expected rse-schema-conflict give-up, got {give_ups:#?}"
+        );
     }
 
     #[test]

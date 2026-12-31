@@ -13,11 +13,12 @@ use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurf
 use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, PointId, VertexId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::{
-    Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
-    ParameterInterval, Point, Sense, Vertex,
+    Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
+    Sense, Vertex,
 };
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::CadIr;
 
 const RATIO_TOLERANCE: f64 = 1.0e-9;
@@ -394,7 +395,7 @@ struct SeamState<'ov> {
     /// Surfaces that have a procedural definition (skipped for exact analytic seams).
     procedural_surfaces: HashSet<String>,
     /// Extra curves from `overlay.extra_curves_doc`.
-    extra_curves: HashMap<&'ov str, &'ov Curve>,
+    extra_curves: Option<cadmpeg_ir::index::records::TopologyRecords<'ov>>,
     /// Edges overridden by `overlay.edge_overrides`.
     overridden_edges: HashSet<String>,
     /// Coedges overridden by `overlay.coedge_overrides`.
@@ -515,15 +516,8 @@ impl<'ov> SeamState<'ov> {
                 .push(c.id.clone());
         }
 
-        let extra_curves: HashMap<&'ov str, &'ov Curve> = extra_curves_doc
-            .map(|doc| {
-                doc.geometry
-                    .curves
-                    .iter()
-                    .map(|c| (c.id.as_str(), c))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let extra_curves = extra_curves_doc
+            .map(|doc| cadmpeg_ir::index::records::TopologyRecords::new(&doc.geometry));
 
         Some(Self {
             tol,
@@ -640,7 +634,7 @@ impl<'ov> SeamState<'ov> {
         let curve = if let Some(&idx) = self.curve_index.get(curve_id.as_str()) {
             self.curves.get(idx)?
         } else {
-            *self.extra_curves.get(curve_id.as_str())?
+            self.extra_curves.as_ref()?.curves(curve_id.as_str())?
         };
         match curve.geometry.solved()? {
             SolvedCurveGeometry::Circle(circle) => Some(*circle),
@@ -1441,10 +1435,7 @@ impl<'ov> SeamState<'ov> {
                     let c2 = self.mint_coedge(owner_loop.clone(), &e2, sense, old_cid.clone())?;
                     e1_coedges.push(c1.clone());
                     e2_coedges.push(c2.clone());
-                    let pair = match sense {
-                        Sense::Forward => [c1, c2],
-                        Sense::Reversed => [c2, c1],
-                    };
+                    let pair = sense.along([c1, c2]);
                     replacements.insert(old_cid.as_str().to_owned(), pair.clone());
 
                     // Replace `old_cid` in its owning loop (on BOTH the round face

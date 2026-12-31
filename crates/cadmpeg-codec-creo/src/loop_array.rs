@@ -6,19 +6,14 @@
 //! stops at exact frame and row boundaries and does not construct neutral
 //! loops.
 #![deny(clippy::disallowed_methods)]
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::find_from as find;
-use cadmpeg_core::decode::bounded_len;
+use cadmpeg_core::decode::{bounded_len, View};
 
 use crate::psb;
 
 const LO_ARRAY_LABEL: &[u8] = b"lo_array\0";
-const ARRAY_BOUNDARY_LABELS: [&[u8]; 4] = [
-    b"crv_array\0",
-    b"lo_array\0",
-    b"qlt_array\0",
-    b"srf_array\0",
-];
 const PROTOTYPE_FIELDS: [&[u8]; 8] = [
     b"lo_id",
     b"lo_type",
@@ -84,38 +79,31 @@ pub(crate) struct LoopArrayScan {
 fn find_named_field(data: &[u8], start: usize, end: usize, name: &[u8]) -> Option<usize> {
     let window = data.get(start..end)?;
     cadmpeg_core::bytes::find_iter(window, name)
-        .find(|&relative| {
-            relative >= 2
-                && window[relative - 2] == 0xe0
-                && window.get(relative + name.len()) == Some(&0)
+        .find_map(|relative| {
+            let prefix = relative.checked_sub(2)?;
+            let nul_at = relative.checked_add(name.len())?;
+            (window.get(prefix) == Some(&0xe0) && window.get(nul_at) == Some(&0)).then_some(prefix)
         })
-        .map(|relative| start + relative - 2)
+        .and_then(|prefix| start.checked_add(prefix))
 }
 
 fn compact_at(data: &[u8], offset: usize, end: usize) -> Option<(u32, usize)> {
-    crate::psb::complete_compact_int(data, offset)
-        .filter(|&(_, next)| next == offset + 1 || next <= end)
-}
-
-fn frame_end(data: &[u8], start: usize, end: usize) -> usize {
-    ARRAY_BOUNDARY_LABELS
-        .iter()
-        .filter_map(|label| find(data, label, start).filter(|offset| *offset < end))
-        .min()
-        .unwrap_or(end)
+    let one_byte = offset.checked_add(1)?;
+    crate::psb::compact_int(data, offset).filter(|&(_, next)| next == one_byte || next <= end)
 }
 
 fn prototype_close(data: &[u8], start: usize, end: usize, class_id: u32) -> Option<usize> {
     let close_end = end.checked_sub(4)?;
     for offset in start..=close_end {
-        if data.get(offset..offset + 2) != Some(&[0xf1, 0xf7]) {
+        let ref_start = offset.checked_add(2)?;
+        if data.get(offset..ref_start) != Some(&[0xf1, 0xf7]) {
             continue;
         }
-        let Ok((reference, after_reference)) = psb::reference_id(data, offset + 2) else {
+        let Ok((reference, after_reference)) = psb::reference_id(data, ref_start) else {
             continue;
         };
         if reference == class_id && after_reference < end && data[after_reference] == 0xe3 {
-            return Some(after_reference + 1);
+            return after_reference.checked_add(1);
         }
     }
     None
@@ -165,46 +153,61 @@ fn row_prefix(data: &[u8], offset: usize, end: usize) -> Option<Prefix> {
 
 fn row_end(data: &[u8], body_start: usize, end: usize) -> Option<usize> {
     let mut cursor = body_start;
+    let mut depth = 0_usize;
+    let opened = matches!(
+        psb::token_at(data, body_start).map(|token| token.kind),
+        Some(psb::TokenKind::CompoundOpen)
+    );
     while cursor < end {
         let token = psb::token_at(data, cursor)?;
-        if matches!(token.kind, psb::TokenKind::CompoundClose) {
-            return Some(cursor);
+        match token.kind {
+            psb::TokenKind::CompoundOpen if opened => {
+                depth = depth.checked_add(1)?;
+            }
+            psb::TokenKind::CompoundClose => {
+                if opened && depth > 0 {
+                    depth = depth.checked_sub(1)?;
+                }
+                if !opened || depth == 0 {
+                    if !opened {
+                        return Some(cursor);
+                    }
+                    let after = cursor.checked_add(1)?;
+                    if after == end
+                        || row_prefix(data, after, end).is_some_and(|next| {
+                            matches!(
+                                psb::token_at(data, next.body_offset).map(|t| t.kind),
+                                Some(psb::TokenKind::CompoundOpen)
+                            )
+                        })
+                    {
+                        return Some(cursor);
+                    }
+                }
+            }
+            _ => {}
         }
         cursor = cursor.checked_add(std::num::NonZeroUsize::new(token.length)?.get())?;
     }
     None
 }
 
-fn parse_frame(
-    data: &[u8],
-    offset: usize,
-    section_end: usize,
-) -> Option<(LoopArrayFrame, Vec<LoopArrayRecord>)> {
-    let mut cursor = offset.checked_add(LO_ARRAY_LABEL.len())?;
-    let &marker = data.get(cursor)?;
-    let variant = match marker {
-        0xf2 => Some(LayoutMarker::F2),
-        0xf3 => Some(LayoutMarker::F3),
-        0xf8 => None,
-        _ => return None,
+fn parse_frame(data: &[u8], offset: usize) -> Option<(LoopArrayFrame, Vec<LoopArrayRecord>)> {
+    let mut view = View::over_retained(data);
+    view.seek(offset.checked_add(LO_ARRAY_LABEL.len())?)?;
+    let variant = if psb::consume_if(&mut view, 0xf2)? {
+        Some(LayoutMarker::F2)
+    } else if psb::consume_if(&mut view, 0xf3)? {
+        Some(LayoutMarker::F3)
+    } else {
+        None
     };
-    cursor += usize::from(variant.is_some());
-    if data.get(cursor) != Some(&0xf8) {
-        return None;
-    }
-    let (declared_count, after_count) = compact_at(data, cursor + 1, section_end)?;
-    cursor = after_count;
-    if data.get(cursor) != Some(&0xf7) {
-        return None;
-    }
-    let Ok((class_id, after_class)) = psb::reference_id(data, cursor + 1) else {
-        return None;
-    };
-    if class_id == 0 || data.get(after_class..after_class + 2) != Some(&[0xfb, 0xe3]) {
-        return None;
-    }
-    let header_end = after_class + 2;
-    let end = frame_end(data, header_end, section_end);
+    let header = psb::raw_array_header(&mut view, psb::complete_compact, psb::reference)?;
+    let (declared_count, class_id) = (header.count, header.class);
+    (class_id != 0).then_some(())?;
+    psb::expect(&mut view, &[0xe3])?;
+    let header_end = view.position();
+    let end = psb::first_label_in(data, &psb::GEOMETRY_ARRAY_LABELS, header_end, data.len());
 
     let prototype_end = named_prototype_end(data, header_end, end, class_id)?;
     let remaining = end.checked_sub(prototype_end)?;
@@ -245,7 +248,10 @@ fn parse_frame(
             offset: cursor,
             body_offset: prefix.body_offset,
         });
-        cursor = close + 1;
+        let Some(next_cursor) = close.checked_add(1) else {
+            break;
+        };
+        cursor = next_cursor;
     }
     let overfull = records.len() == max_records && row_prefix(data, cursor, end).is_some();
     if overfull {
@@ -273,7 +279,7 @@ pub(crate) fn scan(data: &[u8]) -> LoopArrayScan {
             break;
         };
         search = next_search;
-        let Some((frame, records)) = parse_frame(data, offset, data.len()) else {
+        let Some((frame, records)) = parse_frame(data, offset) else {
             continue;
         };
         result.frames.push(frame);

@@ -1,26 +1,20 @@
 //! One-based arc parameters shared by E5 bounds and current limits.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::scalar::FiniteReal;
 
 const EPS_ARC_LOCAL_BOUND: f64 = 1.0e-9;
 
 pub(super) fn arc_local_parameter(start: f64, end: f64, local: f64) -> Option<FiniteReal> {
-    let width = end - start;
     let tolerance = EPS_ARC_LOCAL_BOUND * (1.0 + local.abs());
-    if !start.is_finite()
-        || !end.is_finite()
-        || !local.is_finite()
-        || width <= 0.0
-        || local < -tolerance
-        || local > width + tolerance
-    {
-        return None;
-    }
-    FiniteReal::new(start + local)
+    crate::families::knot_lane::arc_local(start, end, local, tolerance, false)
+        .and_then(FiniteReal::new)
 }
 
 pub(super) fn arc_span(first_arc: i32, arc: u32) -> Option<usize> {
-    usize::try_from(i64::from(arc) - 1 + i64::from(first_arc)).ok()
+    let shifted = u32::try_from(i64::from(arc).checked_add(i64::from(first_arc))?).ok()?;
+    crate::families::knot_lane::arc_start(0, shifted)
 }
 
 pub(super) fn current_limits(

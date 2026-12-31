@@ -7,17 +7,20 @@
 //! that its archive path states, so that the key of a member does not
 //! change with the order or the number of its placements.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::{EntityRewrite, Model};
+use cadmpeg_ir::arenas::home::EntityRewrite;
+use cadmpeg_ir::document::Model;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{Identity, IdentityKey};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, TextReplacements};
+use cadmpeg_ir::schema::rewrite::typed::TextReplacements;
 use cadmpeg_ir::SourceFidelity;
 
 use super::merge::InstanceScopes;
@@ -112,7 +115,11 @@ impl MemberKeys {
         }
         let scope = member_key(id)?;
         let key = self.keys.get(scope)?;
-        let alone = &id[SCHEME_PREFIX.len() + scope.len() + 1..];
+        let alone_start = SCHEME_PREFIX
+            .len()
+            .checked_add(scope.len())?
+            .checked_add(1)?;
+        let alone = id.get(alone_start..)?;
         Some(format!("{SCHEME_PREFIX}{key}@{alone}"))
     }
 
@@ -146,7 +153,15 @@ impl MemberKeys {
         if let Some(rescoped) = id.rescope_prefix(SCHEME_PREFIX, scope, key) {
             return Ok(Some(rescoped));
         }
-        let alone = &id.as_str()[SCHEME_PREFIX.len() + scope.len() + 1..];
+        let alone_start = SCHEME_PREFIX
+            .len()
+            .checked_add(scope.len())
+            .and_then(|len| len.checked_add(1))
+            .ok_or_else(|| CodecError::malformed("F3Z member key offset overflow"))?;
+        let alone = id
+            .as_str()
+            .get(alone_start..)
+            .ok_or_else(|| CodecError::malformed("F3Z member key offset out of bounds"))?;
         Identity::new(format!("{SCHEME_PREFIX}{key}@{alone}"))
             .map(Some)
             .map_err(CodecError::malformed)
@@ -159,45 +174,34 @@ impl MemberKeys {
 
     fn rekey_text(&self, text: &str) -> Option<String> {
         let definition = MEMBER_DEFINITION_SCOPE;
-        let mut out = String::new();
-        let mut last = 0;
-        for (at, _) in text.match_indices(SCHEME_PREFIX) {
-            if at < last {
-                continue;
-            }
-            let start = at + SCHEME_PREFIX.len();
-            let rest = &text[start..];
-            let end = rest
-                .find(|c: char| c == '@' || c == ':' || c.is_whitespace())
-                .unwrap_or(rest.len());
-            let local = rest[end..].strip_prefix('@').unwrap_or(rest);
+        super::merge::rewrite_scheme_ids(text, false, |full, head, after| {
+            let local = after
+                .strip_prefix('@')
+                .unwrap_or(&full[SCHEME_PREFIX.len()..]);
             let read_at = local.strip_prefix(definition).and_then(|tail| {
                 self.read
                     .iter()
                     .filter(|scope| tail.starts_with(scope.as_str()))
                     .max_by_key(|scope| scope.len())
             });
-            let (span, target) = match read_at {
+            match read_at {
                 Some(read_at) => {
-                    let span = rest.len() - local.len() + definition.len() + read_at.len();
+                    let prefix_len = full
+                        .len()
+                        .checked_sub(SCHEME_PREFIX.len())?
+                        .checked_sub(local.len())?;
+                    let span = prefix_len
+                        .checked_add(definition.len())?
+                        .checked_add(read_at.len())?;
+                    let end = SCHEME_PREFIX.len().checked_add(span)?;
                     let target = self
-                        .map(&text[at..start + span])
-                        .and_then(|id| id.strip_prefix(SCHEME_PREFIX).map(str::to_owned));
-                    (span, target)
+                        .map(full.get(..end)?)
+                        .and_then(|id| id.strip_prefix(SCHEME_PREFIX).map(str::to_owned))?;
+                    Some((span, target))
                 }
-                None if rest[end..].starts_with('@') => (end, self.keys.get(&rest[..end]).cloned()),
-                None => continue,
-            };
-            let Some(target) = target else {
-                continue;
-            };
-            out.push_str(&text[last..start]);
-            out.push_str(&target);
-            last = start + span;
-        }
-        (last != 0).then(|| {
-            out.push_str(&text[last..]);
-            out
+                None if after.starts_with('@') => Some((head.len(), self.keys.get(head)?.clone())),
+                None => None,
+            }
         })
     }
 
@@ -213,15 +217,12 @@ impl MemberKeys {
         if self.keys.is_empty() {
             return Ok(());
         }
-        for loss in losses.iter_mut() {
-            cadmpeg_ir::unknown::part::rescope_stream(loss, &|stream| self.map(stream))?;
-            if let Some(message) = self.rekey_text(&loss.message) {
-                loss.message = message;
-            }
-            cadmpeg_ir::unknown::part::map_give_up(loss, |id| {
-                Ok(self.rekey_text(id).unwrap_or_else(|| id.to_owned()))
-            })?;
-        }
+        super::merge::rescope_losses(
+            losses,
+            |stream| self.map(stream),
+            |message| self.rekey_text(message),
+            |id| self.rekey_text(id).unwrap_or_else(|| id.to_owned()),
+        )?;
         let mut taken = HashSet::<String, FastBuildHasher>::default();
         let mut mapped = Vec::new();
         for occurrence in &ir.model.occurrences {
@@ -243,7 +244,9 @@ impl MemberKeys {
             let mut free = target.clone();
             let mut instance = 0usize;
             while !taken.insert(free.clone()) {
-                instance += 1;
+                instance = instance.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("F3Z occurrence instance ordinal overflow")
+                })?;
                 free = format!("{target}/instance-{instance}");
             }
             occurrences.insert(id.to_owned(), free);
@@ -266,14 +269,16 @@ impl MemberKeys {
                 let mut rescoped = Vec::with_capacity(records.len());
                 let mut targets = Vec::new();
                 for record in records {
-                    if let Some(target_id) = self.map_identity(record.identity(), &occurrences)? {
-                        targets.push((record.id().to_owned(), target_id.as_str().to_owned()));
-                        rescoped.push(super::native_ids::rescope_record_with_id(
-                            ctx, record, name, target_id, &map,
-                        )?);
-                    } else {
-                        rescoped.push(record.clone());
-                    }
+                    let target_id = match self.map_identity(record.identity(), &occurrences)? {
+                        Some(target_id) => {
+                            targets.push((record.id().to_owned(), target_id.as_str().to_owned()));
+                            target_id
+                        }
+                        None => record.identity().clone(),
+                    };
+                    rescoped.push(super::native_ids::rescope_record_with_id(
+                        ctx, record, name, target_id, &map,
+                    )?);
                 }
                 Ok((rescoped, targets))
             })?;
@@ -297,7 +302,7 @@ impl MemberKeys {
         )?;
         let mut model = std::mem::take(&mut ir.model);
         let attributes = std::mem::take(&mut model.attributes);
-        let mut rewrite = Rekey {
+        let mut rewrite = super::merge::MemberRewrite {
             native_text: &native_text,
             ctx,
             map: &map,
@@ -305,11 +310,14 @@ impl MemberKeys {
         ir.model.extend_rewritten(model, &mut rewrite)?;
         let workers = cadmpeg_core::parallelism();
         let rewritten = if attributes.len() >= 128 {
-            let chunks = attributes
-                .chunks((attributes.len() / workers).clamp(32, 256))
-                .collect::<Vec<_>>();
+            let chunk_size = attributes
+                .len()
+                .checked_div(workers)
+                .ok_or_else(|| CodecError::malformed("F3Z worker count is zero"))?
+                .clamp(32, 256);
+            let chunks = attributes.chunks(chunk_size).collect::<Vec<_>>();
             ctx.fork_prefix(workers, &chunks, |ctx, chunk| {
-                let mut rewrite = Rekey {
+                let mut rewrite = super::merge::MemberRewrite {
                     native_text: &native_text,
                     ctx,
                     map: &map,
@@ -354,28 +362,6 @@ impl MemberKeys {
             .file_digests
             .retain(|definition, _| files.contains(definition));
         Ok(())
-    }
-}
-
-struct Rekey<'r, 'a> {
-    native_text: &'r TextReplacements<'r>,
-    ctx: &'r DecodeContext<'a>,
-    map: &'r dyn Fn(&str) -> Option<String>,
-}
-
-impl EntityRewrite for Rekey<'_, '_> {
-    type Error = CodecError;
-
-    fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
-        &mut self,
-        entity: T,
-    ) -> Result<T, CodecError> {
-        let mut map =
-            IdentityMap::new(|id: &str| Ok((self.map)(id).unwrap_or_else(|| id.to_owned())))
-                .with_text_replacements(self.native_text);
-        let rewritten = entity.rewrite_identities(self.ctx, &mut map);
-        map.finish()?;
-        rewritten
     }
 }
 

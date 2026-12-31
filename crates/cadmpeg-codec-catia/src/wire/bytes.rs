@@ -5,11 +5,12 @@
 //! loops: finite `f64` scalars, points, and vectors, returned as the IR's
 //! finite types; 24-bit and compact integer decoders; persistent and
 //! allocation reference tokens; and fixed-size finite `f64` array reads.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 /// Read `N` consecutive little-endian `f64` values, each finite.
 pub(crate) fn read_f64_array<const N: usize>(data: &[u8], start: usize) -> Option<[FiniteReal; N]> {
@@ -37,6 +38,20 @@ pub(crate) fn f64_vector(bytes: &[u8], at: usize) -> Option<FiniteVector3> {
     FiniteVector3::new(Vector3::new(x, y, z))
 }
 
+/// Read the three little-endian `f64` components of a direction or a point that
+/// omits its zeros. Bits 0, 1 and 2 of `omitted` name the omitted components,
+/// and the other bits have no meaning here.
+pub(crate) fn components_without_zeros(view: &mut View<'_>, omitted: u8) -> Option<[f64; 3]> {
+    let mut values = [0.0; 3];
+    for (axis, value) in values.iter_mut().enumerate() {
+        let shift = u32::try_from(axis).ok()?;
+        if omitted.checked_shr(shift)? & 1 == 0 {
+            *value = view.f64_le()?;
+        }
+    }
+    Some(values)
+}
+
 pub(crate) fn u32_le_24(bytes: &[u8], at: usize) -> Option<u32> {
     View::u24_le_at(bytes, at)
 }
@@ -58,15 +73,16 @@ pub(crate) fn compact_uint(view: &mut View<'_>) -> Option<u32> {
     let mut next = *view;
     let lead = next.u8()?;
     let value = if lead % 4 == 1 {
-        u32::from((lead - 1) / 4)
+        u32::from(lead.checked_sub(1)? / 4)
     } else if lead != 0 && lead % 4 == 0 {
         let width = usize::from(lead / 4);
         if width > 4 {
             return None;
         }
-        let mut value = 0u32;
+        let mut value = 0_u32;
         for shift in 0..width {
-            value |= u32::from(next.u8()?) << (8 * shift);
+            let bits = u32::try_from(shift.checked_mul(8)?).ok()?;
+            value |= u32::from(next.u8()?).checked_shl(bits)?;
         }
         value
     } else {
@@ -78,8 +94,8 @@ pub(crate) fn compact_uint(view: &mut View<'_>) -> Option<u32> {
 
 pub(crate) fn persistent_ref(bytes: &[u8], at: &mut usize) -> Option<u32> {
     if bytes.get(*at) == Some(&0x0a) {
-        let value = u32::from(View::u16_le_at(bytes, *at + 1)?);
-        *at += 3;
+        let value = u32::from(View::u16_le_at(bytes, at.checked_add(1)?)?);
+        *at = at.checked_add(3)?;
         Some(value)
     } else {
         compact_int(bytes, at)
@@ -115,23 +131,23 @@ pub(crate) struct AllocationReference {
 pub(crate) fn allocation_reference(bytes: &[u8], at: &mut usize) -> Option<AllocationReference> {
     match *bytes.get(*at)? {
         0x06 => {
-            let value = u32::from(*bytes.get(*at + 1)?);
-            *at += 2;
+            let value = u32::from(*bytes.get(at.checked_add(1)?)?);
+            *at = at.checked_add(2)?;
             Some(AllocationReference {
                 value,
                 encoding: AllocationReferenceEncoding::TaggedU8,
             })
         }
         0x0a => {
-            let value = u32::from(View::u16_le_at(bytes, *at + 1)?);
-            *at += 3;
+            let value = u32::from(View::u16_le_at(bytes, at.checked_add(1)?)?);
+            *at = at.checked_add(3)?;
             Some(AllocationReference {
                 value,
                 encoding: AllocationReferenceEncoding::TaggedU16,
             })
         }
         byte if byte != 0 && matches!(byte % 4, 2 | 3) => {
-            *at += 1;
+            *at = at.checked_add(1)?;
             Some(AllocationReference {
                 value: u32::from(byte >> 2),
                 encoding: if byte % 4 == 3 {
@@ -183,9 +199,21 @@ pub(crate) fn parse_count(bytes: &[u8], position: &mut usize) -> Option<usize> {
     usize::try_from(value).ok()
 }
 
+/// A nonzero reference or element count: `08 <u8>`, `18 <u16le>`, or `80 + n`.
+pub(crate) fn leading_count(data: &[u8]) -> Option<(usize, usize)> {
+    let (count, at) = match *data.first()? {
+        0x08 => (usize::from(*data.get(1)?), 2),
+        0x18 => (usize::from(View::u16_le_at(data, 1)?), 3),
+        lead => (usize::from(lead.checked_sub(0x80)?), 1),
+    };
+    (count != 0).then_some((count, at))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{allocation_reference, compact_uint, AllocationReferenceEncoding};
+    use super::{
+        allocation_reference, compact_uint, components_without_zeros, AllocationReferenceEncoding,
+    };
     use cadmpeg_core::decode::View;
 
     #[test]
@@ -197,6 +225,23 @@ mod tests {
         assert_eq!(read(&[0x05]), (Some(1), 1));
         assert_eq!(read(&[0x08, 0x2a, 0x00]), (Some(42), 3));
         assert_eq!(read(&[0x14, 0x01, 0x00, 0x00, 0x00, 0x00]), (None, 0));
+    }
+
+    #[test]
+    fn an_omitted_component_is_zero_and_takes_no_bytes() {
+        let bytes = [1.5_f64, -2.0, 3.0].map(f64::to_le_bytes).concat();
+        let read = |omitted| {
+            let mut view = View::over_retained(&bytes);
+            (
+                components_without_zeros(&mut view, omitted),
+                view.position(),
+            )
+        };
+        assert_eq!(read(0), (Some([1.5, -2.0, 3.0]), 24));
+        assert_eq!(read(0b010), (Some([1.5, 0.0, -2.0]), 16));
+        assert_eq!(read(0b1000_0111), (Some([0.0; 3]), 0));
+        let mut short = View::over_retained(&bytes[..12]);
+        assert_eq!(components_without_zeros(&mut short, 0b100), None);
     }
 
     #[test]

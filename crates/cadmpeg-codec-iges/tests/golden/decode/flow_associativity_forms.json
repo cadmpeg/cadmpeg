@@ -2,10 +2,15 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -18,7 +23,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -302,7 +308,15 @@
             }
           },
           "id": "iges:model:pmi#D5:1",
-          "native_options": {},
+          "native_options": {
+            "iges:box_width": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 4.0
+              }
+            }
+          },
           "source_settings": {},
           "targets": [],
           "visible": true
@@ -345,6 +359,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -1235,26 +1250,7 @@
       },
       "kind": "classified"
     },
-    "losses": [
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "annotation.note-width-not-stated",
-            "kind": "metadata_not_transferred",
-            "namespace": "iges"
-          }
-        },
-        "message": "string 1 states no box width: its font does not give the character widths",
-        "provenance": {
-          "format": "iges",
-          "offset": 567,
-          "stream": "iges",
-          "tag": "directory_entry:D5"
-        },
-        "severity": "warning"
-      }
-    ],
+    "losses": [],
     "notes": [
       "entities=9",
       "entity.110.form.0=2",
@@ -1292,7 +1288,7 @@
         {
           "outcome": {
             "kind": "retained",
-            "note": "native record retained; semantic projection emitted with an attributed loss",
+            "note": "native record retained; semantic projection emitted",
             "target": "iges:entity:directory#5"
           },
           "source": "D5"

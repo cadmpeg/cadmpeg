@@ -2,6 +2,8 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [
         {
           "active_arrangements": [],
@@ -18,9 +20,12 @@
           "scope": "edrawings:model:definition#0"
         }
       ],
+      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -45,7 +50,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -1143,7 +1149,17 @@
         }
       ],
       "articulations": [],
-      "assets": [],
+      "assets": [
+        {
+          "content": {
+            "data": "/9hzeW50aGV0aWMgcHJldmlldw==",
+            "kind": "embedded"
+          },
+          "id": "edrawings:model:asset#preview-0",
+          "media_type": "image/jpeg",
+          "name": "preview.jpg"
+        }
+      ],
       "attributes": [],
       "colliders": [],
       "declared_measures": [],
@@ -1176,6 +1192,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": [
         {
@@ -1649,7 +1666,7 @@
             "namespace": "edrawings"
           }
         },
-        "message": "1 cameras have no neutral IR type and were not transferred",
+        "message": "1 cameras could not be projected to a neutral view and were not transferred",
         "severity": "warning"
       },
       {

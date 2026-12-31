@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bézier segments and patches through points at equal parameter steps.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::geometry::nurbs::bezier::{cubic_through, value};
@@ -42,13 +43,12 @@ pub(super) fn quintic_poles<const L: usize>(points: [[f64; L]; 6]) -> [[f64; L];
     [first, second, third, fourth, fifth, last]
 }
 
-pub(super) fn segment_knots(breaks: &[f64], degree: usize) -> Vec<f64> {
-    let mut knots = Vec::new();
-    for (index, &at) in breaks.iter().enumerate() {
-        let end = index == 0 || index + 1 == breaks.len();
-        knots.extend(std::iter::repeat_n(at, degree + usize::from(end)));
-    }
-    knots
+pub(super) fn segment_knots(breaks: &[f64], degree: usize) -> Option<Vec<f64>> {
+    Some(crate::nurbs::clamped_uniform_knots(
+        breaks,
+        degree.checked_add(1)?,
+        degree,
+    ))
 }
 
 #[derive(Clone, Copy)]

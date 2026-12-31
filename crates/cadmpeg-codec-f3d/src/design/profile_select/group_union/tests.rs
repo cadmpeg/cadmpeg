@@ -5,8 +5,8 @@ use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::SketchGeometry;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use std::f64::consts::PI;
 
 fn edge(id: &str, range: [f64; 2], reversed: bool) -> SketchProfileBoundaryUse {
@@ -43,7 +43,10 @@ fn first_region_that_is_the_union_of_its_further_regions_adds_no_region() {
     let mut regions = divided_disc();
     let disc = regions[0].clone();
     let halves = regions[1..].to_vec();
-    assert_eq!(remove_union_first_region(&mut regions, 0, 1), Some(disc));
+    assert_eq!(
+        remove_union_first_region(&mut regions, 0, 1, &[]),
+        Some(disc)
+    );
     assert_eq!(regions, halves);
 }
 
@@ -52,7 +55,10 @@ fn a_first_region_with_an_undivided_edge_is_the_union_of_its_further_regions() {
     let mut regions = divided_disc();
     regions[0] = region(vec![edge("circle", [PI, 3.0 * PI], false)]);
     let disc = regions[0].clone();
-    assert_eq!(remove_union_first_region(&mut regions, 0, 1), Some(disc));
+    assert_eq!(
+        remove_union_first_region(&mut regions, 0, 1, &[]),
+        Some(disc)
+    );
 }
 
 #[test]
@@ -63,7 +69,7 @@ fn first_region_stays_when_the_shared_interval_does_not_cancel() {
         edge("circle", [PI, 2.0 * PI], false),
     ]);
     let unchanged = regions.clone();
-    assert_eq!(remove_union_first_region(&mut regions, 0, 1), None);
+    assert_eq!(remove_union_first_region(&mut regions, 0, 1, &[]), None);
     assert_eq!(regions, unchanged);
 }
 

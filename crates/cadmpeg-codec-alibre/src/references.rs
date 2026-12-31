@@ -5,6 +5,7 @@
 //! `CONSTITUENTS` stream repeats each reference as text. The `VERSION` stream
 //! of a file states the reference that names the file itself, in the same
 //! text (`alibre.md` §5.3).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
 
@@ -25,6 +26,9 @@ pub(crate) struct Reference {
 
 const NIL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
+/// Alibre repository document kind for 2D drawing files (`.AD_DRW`).
+pub(crate) const DRAWING_KIND: i64 = 3;
+
 /// A reference as a stream states it, with the GUID of its repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Record {
@@ -37,6 +41,14 @@ pub(crate) struct Record {
 impl Record {
     pub(crate) fn document_id(&self) -> &str {
         &self.reference.document
+    }
+
+    pub(crate) fn kind(&self) -> i64 {
+        self.reference.kind
+    }
+
+    pub(crate) fn reference(&self) -> &Reference {
+        &self.reference
     }
 
     /// Whether every field of a `VERSION` stream is either projected or matches
@@ -194,6 +206,14 @@ impl Reference {
 
     pub(crate) fn kind(&self) -> i64 {
         self.kind
+    }
+
+    pub(crate) fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub(crate) fn document_id(&self) -> &str {
+        &self.document
     }
 }
 

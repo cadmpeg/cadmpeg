@@ -726,20 +726,21 @@ fn tolerant_coedge_cube(record_range: [f64; 2]) -> (CadIr, String) {
     ));
     ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
         curve,
-        parameter_range: cadmpeg_ir::topology::ParameterInterval::new([-2.0, 3.0])
+        parameter_range: cadmpeg_ir::scalar::ParameterInterval::new([-2.0, 3.0])
             .expect("an interval"),
     });
     let record = TolerantCoedgeParameters {
         source_namespace: NativeRecordNamespace::new(cadmpeg_f3d_native::ids::ID_FORMAT),
         coedge: ir.geometry.coedges[0].id.clone(),
         record_index: 0,
-        parameter_range: cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]).expect("finite interval"),
+        parameter_range: cadmpeg_ir::scalar::FiniteVector::new([0.0, 1.0])
+            .expect("finite interval"),
         extension: TolerantCoedgeExtension::EmbeddedCurve {
             target: None,
             curve_reversed: false,
             payload_token_count: 0,
             parameter_range: Some(
-                cadmpeg_ir::units::FiniteVector::new(record_range).expect("finite interval"),
+                cadmpeg_ir::scalar::FiniteVector::new(record_range).expect("finite interval"),
             ),
             trailing_field: None,
         },
@@ -859,8 +860,7 @@ fn a_line_pcurve_past_its_edge_interval_reads_back_on_the_same_interval() {
     });
     ir.geometry.coedges[0].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
         parameter_range: Some(
-            cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([2.0, 3.0])
-                .expect("a range"),
+            cadmpeg_ir::scalar::DirectedParameterRange::new([2.0, 3.0]).expect("a range"),
         ),
         ..cadmpeg_ir::topology::PcurveUse::new(pcurve)
     }];
@@ -869,7 +869,8 @@ fn a_line_pcurve_past_its_edge_interval_reads_back_on_the_same_interval() {
         source_namespace: NativeRecordNamespace::new(cadmpeg_f3d_native::ids::ID_FORMAT),
         coedge: ir.geometry.coedges[0].id.clone(),
         record_index: 0,
-        parameter_range: cadmpeg_ir::units::FiniteVector::new([2.0, 3.0]).expect("finite interval"),
+        parameter_range: cadmpeg_ir::scalar::FiniteVector::new([2.0, 3.0])
+            .expect("finite interval"),
         extension: TolerantCoedgeExtension::None {},
     }];
 
@@ -887,7 +888,7 @@ fn a_line_pcurve_past_its_edge_interval_reads_back_on_the_same_interval() {
         .expect("the tolerant coedge keeps its pcurve");
     assert_eq!(
         use_.parameter_range
-            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints),
+            .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints),
         Some([2.0, 3.0])
     );
     assert_valid(&decoded);

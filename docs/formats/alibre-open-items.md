@@ -276,3 +276,11 @@ Kind 6 also pairs the circle reference of an arc with its endpoint reference. Th
 **Known.** `alibre.md` §5.2 and §5.4 describe attributes 0 (empty list), 4, 6, 8, 13 (null), 11 (empty `PROFILE`), and 12 (`0`). Non-default values, a non-empty or non-`PROFILE` attribute 11, a missing GUID at attribute 9, or extra attributes past index 14 report `alibre/assembly.inclusion-field-unmapped`. When attribute 9 is absent, `DESIGNMEMBER` GUIDs at attributes 5 and 6 have no native inclusion record and report `alibre/assembly.member-guid-unmapped`.
 
 **Need.** Save assemblies with a patterned component, a mirrored component, a suppressed/reference/virtual component, and a non-default inclusion property or override, one change per save. Compare `DESIGNINCLUSION` attributes and `DESIGNMEMBER` GUIDs.
+
+### ALB-27. Drawing (`.AD_DRW`) binary streams, 2D views, dimensions, and annotations
+
+**Question.** What exact stream names and binary or Part 21 layouts do real Alibre Design `.AD_DRW` files use for sheet frames, projected/section/detail views, 2D sketch geometry, dimensions, tolerances, notes, balloons, and BOM tables?
+
+**Known.** `alibre.md` §6 classifies `.AD_DRW` compound files as `alibre:ad-drw`, extracts container summaries, document metadata (`VERSION`, `PROP_DATA`, `STEP_DATA`), sheet/template metadata records, and external 3D model references (`CONSTITUENTS` and `REPOSITORYVERSIONREFERENCE`), and emits explicit typed losses (`alibre/drawing.sheets-not-transferred`, `alibre/drawing.views-not-transferred`, `alibre/drawing.dimensions-not-transferred`, `alibre/drawing.annotations-not-transferred`, `alibre/drawing.models-external`, and `alibre/source.streams-undecoded` for unread binary streams). No committed `.AD_DRW` specimen exists in `corpus/alibre/` yet.
+
+**Need.** Save minimal clean-room `.AD_DRW` specimens from Alibre Design: an empty single-sheet drawing, a drawing with standard orthographic views of `box.AD_PRT`, a drawing with a section view and linear/diameter dimensions, a drawing with notes and a BOM table of `asm_two.AD_ASM`, and a multi-sheet drawing. Compare the CFB directory entries, `VERSION`, `PROP_DATA`, `CONSTITUENTS`, `STEP_DATA`, and any dedicated binary drawing streams.

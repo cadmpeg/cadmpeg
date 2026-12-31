@@ -57,8 +57,8 @@ const fn name_kind(kind: NameKind) -> &'static str {
     }
 }
 
-pub(in crate::validate) fn class(pick: &Picked) -> Class {
-    match &pick.target {
+pub(in crate::validate) fn target_class(target: &PickTarget) -> Class {
+    match target {
         PickTarget::Entity(name) => name.kind().map_or(Class::Unknown, Class::Name),
         PickTarget::Sketch(_) => Class::Sketch,
         PickTarget::SketchEntity(_) => Class::SketchEntity,
@@ -79,20 +79,22 @@ pub(in crate::validate) fn class(pick: &Picked) -> Class {
     }
 }
 
-pub(in crate::validate::design) fn named<O: MemberOrder>(
-    selection: &Selection<O>,
-) -> Option<&[Picked]> {
+pub(in crate::validate) fn class(pick: &Picked) -> Class {
+    target_class(&pick.target)
+}
+
+pub(in crate::validate) fn named<O: MemberOrder>(selection: &Selection<O>) -> Option<&[Picked]> {
     match &selection.picks {
         Picks::Named(members) => Some(members.as_slice()),
         Picks::Unread | Picks::Rule { .. } => None,
     }
 }
 
-pub(super) fn count<O: MemberOrder>(selection: &Selection<O>) -> Option<usize> {
+pub(in crate::validate) fn count<O: MemberOrder>(selection: &Selection<O>) -> Option<usize> {
     named(selection).map(<[Picked]>::len)
 }
 
-pub(super) fn is_empty<O: MemberOrder>(selection: &Selection<O>) -> bool {
+pub(in crate::validate::design) fn is_empty<O: MemberOrder>(selection: &Selection<O>) -> bool {
     match &selection.picks {
         Picks::Unread => false,
         Picks::Named(members) => members.as_slice().is_empty(),
@@ -156,11 +158,16 @@ pub(in crate::validate::design) fn share_pick<A: MemberOrder, B: MemberOrder>(
         .any(|a| second.iter().any(|b| a.key() == b.key()))
 }
 
-pub(super) const fn is_body(class: Class) -> bool {
+pub(in crate::validate) const fn is_body(class: Class) -> bool {
     matches!(
         class,
         Class::Name(NameKind::Body) | Class::FeatureResult | Class::ContainerResult
     )
+}
+
+/// A placed part, or a body of one.
+pub(in crate::validate::design) const fn is_part(class: Class) -> bool {
+    is_body(class) || matches!(class, Class::Component)
 }
 
 pub(super) const fn is_face(class: Class) -> bool {
@@ -175,19 +182,36 @@ pub(super) const fn is_vertex(class: Class) -> bool {
     matches!(class, Class::Name(NameKind::Vertex))
 }
 
-pub(in crate::validate) const fn is_plane(class: Class) -> bool {
+pub(in crate::validate) const fn is_line(class: Class) -> bool {
     matches!(
         class,
-        Class::Name(NameKind::Face | NameKind::Surface)
+        Class::Name(NameKind::Edge | NameKind::Curve)
             | Class::Datum
             | Class::SketchFrame
+            | Class::SketchEntity
+            | Class::SpatialSketchEntity
             | Class::Principal(
-                PrincipalEntity::XyPlane | PrincipalEntity::XzPlane | PrincipalEntity::YzPlane
+                PrincipalEntity::XAxis | PrincipalEntity::YAxis | PrincipalEntity::ZAxis
             )
     )
 }
 
-pub(super) const fn is_point(class: Class) -> bool {
+pub(in crate::validate) const fn holds_faces(class: Class) -> bool {
+    is_plane(class)
+        || matches!(
+            class,
+            Class::Name(NameKind::Body) | Class::FeatureResult | Class::SketchRegion
+        )
+}
+
+pub(in crate::validate) const fn is_plane(class: Class) -> bool {
+    matches!(
+        class,
+        Class::Name(NameKind::Face | NameKind::Surface) | Class::Datum | Class::SketchFrame
+    ) || matches!(class, Class::Principal(entity) if entity.plane_normal().is_some())
+}
+
+pub(in crate::validate) const fn is_point(class: Class) -> bool {
     matches!(
         class,
         Class::Name(NameKind::Vertex)

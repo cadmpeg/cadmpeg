@@ -6,6 +6,8 @@
 //! a spec type, and a run of fields; each field is a token and a value
 //! representation.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
@@ -157,7 +159,10 @@ fn tokens<'a>(
             .ok_or_else(|| malformed("a token is not terminated"))?;
         *slot = String::from_utf8(rest[..end].to_vec())
             .map_err(|_| malformed("a token is not UTF-8 text"))?;
-        rest = &rest[end + 1..];
+        rest = rest
+            .get(end..)
+            .and_then(|tail| tail.get(1..))
+            .ok_or_else(|| malformed("a token is not terminated"))?;
     }
     ctx.retain_bytes(
         cadmpeg_core::decode::u64_from_index(chars.window().len()),
@@ -187,7 +192,10 @@ fn compressed_u32<'a>(
     integers::read(ctx, view, count, Width::Bits32)?
         .into_iter()
         .map(|value| {
-            u32::try_from(value.rem_euclid(1 << 32)).map_err(|_| malformed("an index is negative"))
+            value
+                .checked_rem_euclid(1 << 32)
+                .and_then(|value| u32::try_from(value).ok())
+                .ok_or_else(|| malformed("an index is negative"))
         })
         .collect()
 }

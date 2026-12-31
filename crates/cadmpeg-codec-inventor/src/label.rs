@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature labels: the name, the class, and the participants of a feature,
 //! and the linked header that joins a label to its owner.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashMap;
 
@@ -12,10 +13,6 @@ use serde::{Deserialize, Serialize};
 use crate::pmdc::{reference_list, type_id_string, PmDcReferenceList};
 use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload};
-
-pub(crate) const FEATURE_LABEL_TYPE: [u8; 16] = [
-    0x2b, 0xa4, 0x48, 0x2b, 0xd2, 0x11, 0x58, 0x64, 0x60, 0x00, 0x74, 0xb7, 0x9b, 0x49, 0xeb, 0xb0,
-];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct PmDcLinkedHeader {
@@ -65,11 +62,18 @@ impl TryFrom<String> for ClassId {
         }
         let mut bytes = [0; 16];
         for (byte, digits) in bytes.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
-            let digit = |value: u8| match value {
-                b'0'..=b'9' => value - b'0',
-                _ => value - b'a' + 10,
+            let digit = |digit: u8| match digit {
+                b'0'..=b'9' => digit.checked_sub(b'0'),
+                b'a'..=b'f' => digit.checked_sub(b'a').and_then(|v| v.checked_add(10)),
+                _ => None,
             };
-            *byte = digit(digits[0]) * 16 + digit(digits[1]);
+            let hi = digit(digits[0]).ok_or_else(|| {
+                "class_id must contain 32 lowercase hexadecimal digits".to_owned()
+            })?;
+            let lo = digit(digits[1]).ok_or_else(|| {
+                "class_id must contain 32 lowercase hexadecimal digits".to_owned()
+            })?;
+            *byte = (hi << 4) | lo;
         }
         Ok(Self(bytes.into()))
     }

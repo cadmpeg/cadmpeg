@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::{state_option, NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked};
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -83,13 +83,26 @@ pub(super) fn options(
             .or_default()
             .extend(record.row_classes.iter().map(|class| integer(class.code())));
     }
-    for (name, mut values) in rows {
-        let value = if values.len() == 1 {
-            values.remove(0)
-        } else {
-            NativeOption::List(values)
+    for (name, values) in rows {
+        let Some(value) = NativeOption::of_values(values) else {
+            continue;
         };
-        options.insert(key(name)?, value);
+        let key = key(name)?;
+        if !state_option(&mut options, key.clone(), value.clone()) {
+            if let Some(existing) = options.remove(&key) {
+                let mut combined = match existing {
+                    NativeOption::List(items) => items,
+                    other => vec![other],
+                };
+                match value {
+                    NativeOption::List(items) => combined.extend(items),
+                    other => combined.push(other),
+                }
+                if let Some(list) = NativeOption::of_values(combined) {
+                    options.insert(key, list);
+                }
+            }
+        }
     }
     Ok(options)
 }
@@ -109,7 +122,7 @@ fn is_typed(value: &RowValue, operation: &Operation) -> bool {
     )
 }
 
-fn integer(value: u32) -> NativeOption {
+pub(super) fn integer(value: u32) -> NativeOption {
     NativeOption::Integer(Dimension::Literal(i64::from(value)))
 }
 
@@ -144,4 +157,40 @@ fn generated(generated: &GeneratedEntity) -> NativeOption {
             .map(integer)
             .to_vec(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::decode::feature_record::RowParameter;
+    use cadmpeg_ir::design::ids::FeatureId;
+
+    #[test]
+    fn parameter_colliding_with_parents_merges_into_a_list_without_error() {
+        let scan = crate::test_support::empty_container_scan();
+        let parent = FeatureId::mint("creo:model:feature#1").unwrap();
+        let child = FeatureId::mint("creo:model:feature#2").unwrap();
+        let order = [parent.clone(), child.clone()];
+        let names = Names::new(&scan, &order);
+        let owners = Owners::new(&scan, &[], &[]).unwrap();
+        let mut record = FeatureRecord::new(child, Operation::StoredGeometry);
+        record.dependencies.push(parent);
+        record.parameters.push(RowParameter {
+            name: "parents".to_owned(),
+            value: RowValue::Integer(7),
+        });
+        let options = options(&record, &names, &owners).expect("collision must not fail decode");
+        let parents = options
+            .get(&key("parents").unwrap())
+            .expect("parents option");
+        let NativeOption::List(items) = parents else {
+            panic!("expected combined List, got {parents:?}");
+        };
+        assert_eq!(items.len(), 2);
+        assert!(matches!(items[0], NativeOption::OrderedSelection(_)));
+        assert!(matches!(
+            items[1],
+            NativeOption::Integer(Dimension::Literal(7))
+        ));
+    }
 }

@@ -86,7 +86,7 @@ fn a_reemitted_lane_keeps_unchanged_coordinates_in_their_layout() {
     assert_eq!(&written[150 + 48..150 + 170], &payload[150 + 48..150 + 170]);
     let mut edited = lane.clone();
     edited.sketch_entities[0].coordinates_m =
-        cadmpeg_ir::units::FiniteVector::new([coordinates[0] + 0.001, coordinates[1]]);
+        cadmpeg_ir::scalar::FiniteVector::new([coordinates[0] + 0.001, coordinates[1]]);
     let error = crate::writer::resolved_feature_payload(
         &edited,
         &[],
@@ -143,7 +143,7 @@ fn a_reemitted_lane_keeps_a_detached_run_owner_beside_a_represented_sketch() {
         object_id: None,
         value: "Sketch2".into(),
     }];
-    main.sketch_entities[0].coordinates_m = cadmpeg_ir::units::FiniteVector::new([0.01, 0.02]);
+    main.sketch_entities[0].coordinates_m = cadmpeg_ir::scalar::FiniteVector::new([0.01, 0.02]);
     let mut config = lane(4364);
     config.sketch_entities[0].feature_ref = Some("detached".into());
 

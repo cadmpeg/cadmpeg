@@ -881,3 +881,141 @@ fn a_vertex_without_a_position_refuses_the_stream() {
         panic!("refused stream");
     };
 }
+
+#[test]
+fn two_boxes_sharing_one_edge_form_a_solid() {
+    let shift = |p: [f64; 3]| [p[0] + CUBE_SIZE, p[1] + CUBE_SIZE, p[2]];
+    let (ir, _losses, body) =
+        emit_edited(cube_stream(true, [false; 6], [false; 6]), None, |model| {
+            let base_faces = model.faces.len();
+            let base_loops = model.loops.len();
+            let base_edges = model.edges.len();
+            let base_pcurves = model.pcurves.len();
+            // Find the vertical edge at (CUBE_SIZE, CUBE_SIZE, *).
+            let shared = (0..base_edges)
+                .find(|&i| match &model.edges[i].geometry {
+                    CurveGeometry::Line { origin, direction } => {
+                        let a = origin;
+                        let b = [
+                            origin[0] + direction[0],
+                            origin[1] + direction[1],
+                            origin[2] + direction[2],
+                        ];
+                        (a[0] - CUBE_SIZE).abs() < 1e-9
+                            && (a[1] - CUBE_SIZE).abs() < 1e-9
+                            && (b[0] - CUBE_SIZE).abs() < 1e-9
+                            && (b[1] - CUBE_SIZE).abs() < 1e-9
+                    }
+                    _ => false,
+                })
+                .expect("shared corner edge");
+            // Second cube corner at (0, 0, z) shifted by (CUBE_SIZE, CUBE_SIZE, 0) lands on `shared`.
+            let match_shifted = (0..base_edges)
+                .find(|&i| match &model.edges[i].geometry {
+                    CurveGeometry::Line { origin, direction } => {
+                        let a = origin;
+                        let b = [
+                            origin[0] + direction[0],
+                            origin[1] + direction[1],
+                            origin[2] + direction[2],
+                        ];
+                        a[0].abs() < 1e-9
+                            && a[1].abs() < 1e-9
+                            && b[0].abs() < 1e-9
+                            && b[1].abs() < 1e-9
+                    }
+                    _ => false,
+                })
+                .expect("shifted corner edge");
+            for i in 0..base_edges {
+                let mut edge = model.edges[i].clone();
+                if let CurveGeometry::Line { origin, .. } = &mut edge.geometry {
+                    *origin = shift(*origin);
+                }
+                model.edges.push(edge);
+            }
+            for i in 0..base_pcurves {
+                model.pcurves.push(model.pcurves[i].clone());
+            }
+            for i in 0..base_loops {
+                let mut lp = model.loops[i].clone();
+                lp.face += base_faces;
+                for coedge in &mut lp.coedges {
+                    if let Some(edge) = &mut coedge.edge {
+                        *edge = if *edge == match_shifted {
+                            shared
+                        } else {
+                            *edge + base_edges
+                        };
+                    }
+                    if let Some(pcurve) = &mut coedge.pcurve {
+                        *pcurve += base_pcurves;
+                    }
+                }
+                model.loops.push(lp);
+            }
+            for i in 0..base_faces {
+                let mut face = model.faces[i].clone();
+                if let crate::brep::model::SurfaceGeometry::Plane { origin, .. } =
+                    &mut face.surface.geometry
+                {
+                    *origin = shift(*origin);
+                }
+                for lp in &mut face.loops {
+                    *lp += base_loops;
+                }
+                model.faces.push(face);
+            }
+        });
+    assert_eq!(body.len(), 1);
+    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
+}
+
+#[test]
+fn a_non_finite_edge_interval_leaves_the_edge_unbounded() {
+    let mut stream = Stream::new(true);
+    stream.plane([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    stream
+        .loop_record(-2)
+        .coedge(0, 1, 0, crate::test_support::exact::NONE)
+        .terminator();
+    let circle = stream
+        .payload()
+        .u8(1)
+        .u8(0x08)
+        .scalars(&[
+            0.0,
+            0.0,
+            0.0,
+            0.01,
+            0.0,
+            0.0,
+            0.0,
+            0.01,
+            0.0,
+            0.0,
+            f64::INFINITY,
+        ])
+        .u8(0)
+        .bytes();
+    stream.record(crate::layout::token::EXACT_EDGE_CURVE, &circle);
+    stream.line_pcurve([0.0, 0.0], [0.01, 0.0]);
+    let (ir, _, _) = emit_stream(stream);
+    assert_eq!(ir.geometry.edges.len(), 1);
+    assert!(matches!(
+        ir.geometry.edges[0].carrier,
+        cadmpeg_ir::topology::EdgeCarrier::Curve(_)
+    ));
+}
+
+#[test]
+fn sample_step_handles_empty_boundary_and_usize_max() {
+    assert_eq!(super::sample_step(0, 16), 1);
+    assert_eq!(super::sample_step(1, 16), 1);
+    assert_eq!(super::sample_step(16, 16), 1);
+    assert_eq!(super::sample_step(17, 16), 2);
+    assert_eq!(
+        super::sample_step(usize::MAX, 16),
+        (usize::MAX - 1) / 16 + 1
+    );
+}

@@ -33,7 +33,7 @@ pub fn project(
         Err(error) => return Err(failed(&error)),
     }
     let text = std::str::from_utf8(&text).map_err(|error| failed(&error))?;
-    crate::native::replay::value(text).map_err(|error| failed(&error))
+    crate::json_text::replay::value(text).map_err(|error| failed(&error))
 }
 
 fn failed(error: &dyn std::fmt::Display) -> CodecError {

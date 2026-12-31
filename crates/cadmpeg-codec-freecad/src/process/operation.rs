@@ -188,7 +188,9 @@ pub(super) fn read<'a>(
         if source::unreadable(path) {
             fields.charge("Path is unreadable");
         } else if let Some(record) = NonBlankString::new(path.id.as_str()) {
-            let touched = object.attributes.get("Touched").map(String::as_str) == Some("1");
+            let touched = fields.parameters.graph.schema
+                != crate::persistence::Vocabulary::Features
+                && object.is_touched();
             ir.process.toolpaths.push(Toolpath::new(
                 ToolpathId::mint(format!("fcstd:process:toolpath#{}", id_key(object.id())))
                     .map_err(CodecError::malformed)?,
@@ -547,7 +549,7 @@ fn thread(fields: &mut Fields<'_, '_>, technology: &mut Technology) {
             &["TPI"],
             "25.4[mm] / {0}",
             Quantity::LENGTH,
-            |values| 25.4 / values[0],
+            |values| cadmpeg_ir::design::units::UnitSymbol::In.canonical().0 / values[0],
             positive,
         )
     } else if fields.driven("TPI") {

@@ -9,6 +9,8 @@
 //! gives as lengths only are written as zero bytes, which native parts do
 //! not hold in most of them; `writer.native-skeleton-unlaid-runs` names them.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod archive;
 mod block;
 mod config;
@@ -139,10 +141,13 @@ impl Body {
                 "SLDPRT native skeleton: the body count exceeds the identifier space",
             ));
         };
+        let display_index = index
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("SLDPRT native skeleton: body index overflow"))?;
         Ok(Self {
             id,
             feature_id,
-            name: format!("Imported{}", index + 1),
+            name: format!("Imported{display_index}"),
             guid: guid(part, id),
             sheet,
         })
@@ -194,23 +199,37 @@ pub(super) const OMITTED_STREAMS: [&str; 22] = [
     "docProps/OpenTime.xml",
 ];
 
-pub(super) fn skeleton(facts: &Facts<'_>) -> Result<Vec<(String, Vec<u8>)>, CodecError> {
+pub(super) type Skeleton = (Vec<(String, Vec<u8>)>, Vec<&'static str>);
+
+pub(super) fn skeleton(facts: &Facts<'_>) -> Result<Skeleton, CodecError> {
     let (config, map, part) = config::config(facts)?;
     let resolved = tree::resolved_features(facts, map, &part)?;
-    Ok(vec![
-        ("Contents/Config-0".into(), config),
-        ("Contents/Config-0-ResolvedFeatures".into(), resolved),
-        ("Contents/CnfgObjs".into(), streams::configuration_objects()),
-        ("Contents/OleItems".into(), vec![0; 4]),
-        ("Contents/eModelLic".into(), vec![0; 4]),
-        ("Contents/MBLinkData".into(), vec![0; 6]),
-        ("Contents/User Units Table".into(), Vec::new()),
-        (
-            "Contents/View Orientation Data".into(),
-            streams::view_orientations(),
-        ),
-        (format!("_MO_VERSION_{VERSION}/AssyVisualData"), vec![0; 4]),
-        ("swXmlContents/Features".into(), streams::features(facts)),
-        ("swXmlContents/KeyWords".into(), streams::keywords(facts)),
-    ])
+    let (features, features_dropped) = streams::features(facts);
+    let (keywords, keywords_dropped) = streams::keywords(facts);
+    let mut dropped = Vec::new();
+    if features_dropped {
+        dropped.push("swXmlContents/Features");
+    }
+    if keywords_dropped {
+        dropped.push("swXmlContents/KeyWords");
+    }
+    Ok((
+        vec![
+            ("Contents/Config-0".into(), config),
+            ("Contents/Config-0-ResolvedFeatures".into(), resolved),
+            ("Contents/CnfgObjs".into(), streams::configuration_objects()),
+            ("Contents/OleItems".into(), vec![0; 4]),
+            ("Contents/eModelLic".into(), vec![0; 4]),
+            ("Contents/MBLinkData".into(), vec![0; 6]),
+            ("Contents/User Units Table".into(), Vec::new()),
+            (
+                "Contents/View Orientation Data".into(),
+                streams::view_orientations(),
+            ),
+            (format!("_MO_VERSION_{VERSION}/AssyVisualData"), vec![0; 4]),
+            ("swXmlContents/Features".into(), features),
+            ("swXmlContents/KeyWords".into(), keywords),
+        ],
+        dropped,
+    ))
 }

@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lofts and loft cuts (`moBlend_c`, `moBlendCut_c`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::sweep_options::curve_source;
 use super::{
-    bodies_with_selectors, bodyhead, feature, framed_members, isclass, objat, units, PMARK,
+    blend, bodies_with_selectors, bodyhead, feature, framed_members, isclass, objat, u32s, units,
+    PMARK,
 };
 use crate::carchive::reader::{bad, GuideContour, Ptr, Reader, Res, WalkedGuides, V};
+use crate::layout::loft_group_member_tail as tail;
 
 const LOFT_FRAME_REACH: usize = 32768;
 
@@ -39,6 +43,16 @@ pub(crate) fn note_merge(r: &mut Reader<'_>) {
     if let (Some(name), Some(word)) = (name, word) {
         r.loft_merges.push((name, word));
     }
+}
+
+/// Where the next member of a group of entities stands, after the tail of a multiple-edge member at
+/// the read position.
+pub(super) fn next_group_member(r: &Reader<'_>) -> Option<usize> {
+    let words = r.p.checked_add(tail::WORDS)?;
+    let after = words.checked_add(tail::WORDS_VALUE.len())?;
+    let next = r.p.checked_add(tail::LEN)?;
+    let zeros = r.zeros(r.p, tail::WORDS) && r.zeros(after, next.checked_sub(after)?);
+    (zeros && r.eq(words, &tail::WORDS_VALUE) && objat(r, next)).then_some(next)
 }
 
 /// The members of the group of entities (`moCompEntGroup_c`) that `curve` refers to.
@@ -81,13 +95,24 @@ pub(crate) fn loft(r: &mut Reader<'_>) -> Res<V> {
     let class = r.last_class().map_or_else(String::new, |c| c.to_string());
     let mut n = feature(r, &class)?;
     let head = bodyhead(r, &class)?;
+    if class == "moBlend_c" && head.get("g").as_int() == Some(0) {
+        let count = n.clone();
+        if let Ok(value) = r.attempt(|r| blend::read_after_head(r, count, &head))? {
+            return Ok(value);
+        }
+    }
     let (profiles, closing) = if isclass(r, r.p, PMARK)? {
         (V::None, 0)
     } else {
         let profiles = loft_ids(r)?;
         let closing = r.u32()?;
         r.expect_zeros(8, "loft zeros after the profile ids")?;
-        if r.eq(r.p, &[1, 0, 0, 0]) && isclass(r, r.p + 4, PMARK)? {
+        if r.eq(r.p, &[1, 0, 0, 0])
+            && match r.p.checked_add(4) {
+                Some(at) => isclass(r, at, PMARK)?,
+                None => false,
+            }
+        {
             // u32 `1` and the mark record, without option words.
             r.skip(4);
         } else if r.eq(r.p, &LOFT_CUT_UNITS_LEAD) {
@@ -119,7 +144,10 @@ pub(crate) fn loft(r: &mut Reader<'_>) -> Res<V> {
     let at = r.p;
     let mut parts = Vec::new();
     framed_members(r, &mut parts, LOFT_MEMBERS, LOFT_FRAME_REACH, false)?;
-    let block = r.slice(at, r.p - at).to_vec();
+    let block_len =
+        r.p.checked_sub(at)
+            .ok_or_else(|| bad("loft block length"))?;
+    let block = r.slice(at, block_len).to_vec();
     n.set("head", head);
     n.set("profiles", profiles);
     n.set("closing", V::from(closing));
@@ -147,11 +175,7 @@ fn loft_ids(r: &mut Reader<'_>) -> Res<V> {
     if n > LOFT_PROFILES {
         return Err(bad(format!("loft profile count {n}")));
     }
-    let mut ids = Vec::new();
-    for _ in 0..n {
-        ids.push(V::from(r.u32()?));
-    }
-    Ok(V::from(ids))
+    u32s(r, n).map(V::from)
 }
 
 /// The zero bytes before u32 `1` in a body head that lists bodies after that word.
@@ -160,13 +184,24 @@ const BODY_LIST_HEAD_BODIES: u16 = 64;
 
 /// Whether ten zero bytes, u32 `1`, u32 `1`, a u16 count and an object stand at `at`.
 pub(super) fn body_list_head_at(r: &Reader<'_>, at: usize) -> bool {
-    let words = at + BODY_LIST_HEAD_ZEROS;
+    let Some(words) = at.checked_add(BODY_LIST_HEAD_ZEROS) else {
+        return false;
+    };
+    let Some(count_list_word) = words.checked_add(4) else {
+        return false;
+    };
+    let Some(count_at) = words.checked_add(8) else {
+        return false;
+    };
+    let Some(obj_at) = words.checked_add(10) else {
+        return false;
+    };
     r.zeros(at, BODY_LIST_HEAD_ZEROS)
         && r.eq(words, &[1, 0, 0, 0])
-        && r.eq(words + 4, &[1, 0, 0, 0])
-        && r.pu16(words + 8)
+        && r.eq(count_list_word, &[1, 0, 0, 0])
+        && r.pu16(count_at)
             .is_ok_and(|n| (1..=BODY_LIST_HEAD_BODIES).contains(&n))
-        && objat(r, words + 10)
+        && objat(r, obj_at)
 }
 
 /// The bodies of such a head after its first u32 `1`: u32 `1`, a u16 count and that many bodies, a

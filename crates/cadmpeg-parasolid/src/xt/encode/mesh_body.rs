@@ -17,8 +17,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::sampled::PolygonalSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId, SurfaceId};
-use cadmpeg_ir::tessellation::{MeshProperty, Meshed, TessellationId};
+use cadmpeg_ir::tessellation::{MeshProperty, Meshed};
 use cadmpeg_ir::topology::{BodyKind, Face, FaceLoops, Region, Sense, Shell};
 
 const MESH_CHORDAL_DEFLECTION: f64 = 0.0;

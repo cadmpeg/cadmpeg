@@ -3,6 +3,8 @@
 //! the `MetaStream` that indexes them (f3d.md §1.4; §3.1, "Records of a
 //! Base Feature design").
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 
 use super::super::frames::DesignRecords;
@@ -55,6 +57,7 @@ pub(in crate::writer::generate) struct TypeTable {
 
 impl TypeTable {
     pub(super) fn new(records: &[(u32, TypeRow)], known: &[TypeRow]) -> Result<Self, CodecError> {
+        const DYNAMIC_CLASS_TAG_LIMIT: usize = 999 - 256;
         let mut ordered = records.to_vec();
         ordered.sort_by_key(|&(index, _)| index);
         let lookup = |guid: &str| {
@@ -67,12 +70,15 @@ impl TypeTable {
         };
         let mut rows = Vec::<(TypeRow, Vec<u32>)>::new();
         let insert = |rows: &mut Vec<(TypeRow, Vec<u32>)>, row: TypeRow| {
-            rows.iter()
+            if let Some(position) = rows
+                .iter()
                 .position(|(known, _)| known.guid.eq_ignore_ascii_case(row.guid))
-                .unwrap_or_else(|| {
-                    rows.push((row, Vec::new()));
-                    rows.len() - 1
-                })
+            {
+                return position;
+            }
+            let position = rows.len();
+            rows.push((row, Vec::new()));
+            position
         };
         for (index, row) in &ordered {
             let position = insert(&mut rows, *row);
@@ -95,7 +101,7 @@ impl TypeTable {
         for row in known {
             insert(&mut rows, *row);
         }
-        if rows.len() > 999 - 256 {
+        if rows.len() > DYNAMIC_CLASS_TAG_LIMIT {
             return Err(CodecError::NotImplemented(
                 "a Base Feature type table exceeds three-digit class tags".into(),
             ));
@@ -193,6 +199,26 @@ impl Segment<'_> {
             next_entity: self.next_entity,
         }
         .encode()
+    }
+}
+
+pub(super) struct OwnedSegment {
+    pub(super) kind: SegmentKind,
+    pub(super) table: TypeTable,
+    pub(super) records: DesignRecords,
+    pub(super) named: Vec<u32>,
+    pub(super) next_entity: u64,
+}
+
+impl OwnedSegment {
+    pub(super) fn segment(&self) -> Segment<'_> {
+        Segment {
+            kind: self.kind,
+            table: &self.table,
+            records: &self.records,
+            named: self.named.clone(),
+            next_entity: self.next_entity,
+        }
     }
 }
 

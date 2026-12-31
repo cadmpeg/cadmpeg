@@ -12,7 +12,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::{arc_distance, SweptCarrier};
 use crate::test_support::test_b5::point;
@@ -152,4 +152,83 @@ fn an_arc_measures_its_ends_outside_its_opening() {
     ] {
         assert!((arc_distance(arc, point) - distance).abs() < 1.0e-12);
     }
+}
+
+#[test]
+fn an_offset_sweep_handles_self_intersection_and_endpoints() {
+    let circle = CircleCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        2.0,
+    )
+    .expect("circle");
+    let line_motion = cadmpeg_ir::eval::swept::SweepMotion::Line(Vector3::new(0.0, 0.0, 1.0));
+    let circle_profile = SolvedCurveGeometry::Circle(circle);
+    crate::test_support::with_service_context(|ctx| {
+        // Inward offset past center of curvature (R=2, offset=-3 -> offset radius 1).
+        // At t=0, base=(2,0) is the farthest base point from (-1,0), so minimizing
+        // unsigned base distance would pick t=pi (gap=2) instead of t=0 (gap=0).
+        let offset_circle = SweptCarrier::from_profile(ctx, &circle_profile, line_motion, -3.0)
+            .expect("sample offset circle")
+            .expect("offset circle carrier");
+        let on = Point3::new(-1.0, 0.0, 5.0);
+        let off = Point3::new(-1.01, 0.0, 5.0);
+        assert!(offset_circle.holds(ctx, on, ALLOWANCE).expect("on offset"));
+        assert!(!offset_circle
+            .holds(ctx, off, ALLOWANCE)
+            .expect("off offset"));
+        assert!((offset_circle.distance(ctx, off).expect("distance") - 0.01).abs() < 1.0e-6);
+
+        let segment = NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+            None,
+            false,
+        )
+        .expect("segment");
+        let seg_profile = SolvedCurveGeometry::Nurbs(segment);
+        let offset_seg = SweptCarrier::from_profile(ctx, &seg_profile, line_motion, 2.0)
+            .expect("sample offset segment")
+            .expect("offset segment carrier");
+        assert!(offset_seg
+            .holds(ctx, Point3::new(0.5, -2.0, 4.0), ALLOWANCE)
+            .expect("on segment offset"));
+        let past_end = Point3::new(3.0, -2.0, 4.0);
+        assert!(!offset_seg
+            .holds(ctx, past_end, ALLOWANCE)
+            .expect("past endpoint"));
+        assert!((offset_seg.distance(ctx, past_end).expect("end distance") - 2.0).abs() < 1.0e-6);
+
+        // Inward offset revolution past its axis (r=2, offset=-3 -> radius 1).
+        let line = NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(2.0, 0.0, 0.0), Point3::new(2.0, 0.0, 1.0)],
+            None,
+            false,
+        )
+        .expect("line");
+        let line_profile = SolvedCurveGeometry::Nurbs(line);
+        let turn_motion = cadmpeg_ir::eval::swept::SweepMotion::Turn {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            axis: Vector3::new(0.0, 0.0, 1.0),
+        };
+        let offset_rev = SweptCarrier::from_profile(ctx, &line_profile, turn_motion, -3.0)
+            .expect("sample offset revolution")
+            .expect("offset revolution carrier");
+        let (sine, cosine) = 1.0_f64.sin_cos();
+        assert!(offset_rev
+            .holds(ctx, Point3::new(cosine, sine, 0.5), ALLOWANCE)
+            .expect("on offset revolution"));
+        assert!(
+            (offset_rev
+                .distance(ctx, Point3::new(2.0 * cosine, 2.0 * sine, 0.5))
+                .expect("rev distance")
+                - 1.0)
+                .abs()
+                < 1.0e-6
+        );
+    });
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pattern reference framing, fixed slots, and derived token positions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
 use super::reference_index::PayloadIndexToken;
@@ -20,18 +22,8 @@ pub(crate) enum PatternPayloadReferenceLayout {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PatternReferences {
-    offset: usize,
-    body: Body,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Body {
-    Graph {
-        framing: GraphFraming,
-        required: [PayloadIndexToken; 9],
-        terminal: Option<PayloadIndexToken>,
-    },
-    Instance(PayloadIndexToken),
+    layout: PatternPayloadReferenceLayout,
+    references: Vec<PayloadObjectReference<PayloadIndexToken>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,104 +63,69 @@ const INSTANCE_SUFFIX: [u8; 17] = [
 impl PatternReferences {
     pub(crate) fn read(record: OperationPayload<'_>) -> Option<Self> {
         let bytes = record.payload();
+        let origin = record.payload_offset();
+        let read_ref = |r: &mut Reader<'_>,
+                        references: &mut Vec<PayloadObjectReference<PayloadIndexToken>>|
+         -> Option<()> {
+            let at = r.at;
+            let token = r.payload()?;
+            let offset = origin.checked_add(at)?;
+            references.push(PayloadObjectReference { offset, token });
+            Some(())
+        };
         let decode = |start: usize| {
             let mut r = Reader { bytes, at: start };
-            let body = match record.name() {
+            let mut references = Vec::new();
+            let layout = match record.name() {
                 "Pattern Feature" | "Pattern Geometry" => {
                     let framing = match r.byte()? {
                         0x61 => GraphFraming::Canonical,
                         0x3b => GraphFraming::Compact,
                         _ => return None,
                     };
-                    let first = r.payload()?;
+                    read_ref(&mut r, &mut references)?;
                     r.fixed(framing.separator())?;
-                    let second = r.payload()?;
-                    let third = r.payload()?;
+                    read_ref(&mut r, &mut references)?;
+                    read_ref(&mut r, &mut references)?;
                     r.fixed(&[framing.marker()])?;
-                    let fourth = r.payload()?;
+                    read_ref(&mut r, &mut references)?;
                     r.fixed(framing.separator())?;
-                    let fifth = r.payload()?;
-                    let sixth = r.payload()?;
+                    read_ref(&mut r, &mut references)?;
+                    read_ref(&mut r, &mut references)?;
                     r.fixed(framing.middle())?;
-                    let seventh = r.payload()?;
-                    let eighth = r.payload()?;
+                    read_ref(&mut r, &mut references)?;
+                    read_ref(&mut r, &mut references)?;
                     r.fixed(&TAIL_PREFIX)?;
-                    let ninth = r.payload()?;
-                    let terminal = if r.bytes.get(r.at) == Some(&0xff) {
+                    read_ref(&mut r, &mut references)?;
+                    if r.bytes.get(r.at) == Some(&0xff) {
                         r.byte()?;
-                        None
                     } else {
-                        Some(r.payload()?)
-                    };
+                        read_ref(&mut r, &mut references)?;
+                    }
                     r.fixed(&SUFFIX)?;
-                    Body::Graph {
-                        framing,
-                        required: [
-                            first, second, third, fourth, fifth, sixth, seventh, eighth, ninth,
-                        ],
-                        terminal,
+                    match framing {
+                        GraphFraming::Canonical => PatternPayloadReferenceLayout::CanonicalGraph,
+                        GraphFraming::Compact => PatternPayloadReferenceLayout::CompactGraph,
                     }
                 }
                 "Geometry Instance" => {
                     r.fixed(&INSTANCE_PREFIX)?;
-                    let reference = r.payload()?;
+                    read_ref(&mut r, &mut references)?;
                     r.fixed(&INSTANCE_SUFFIX)?;
-                    Body::Instance(reference)
+                    PatternPayloadReferenceLayout::GeometryInstance
                 }
                 _ => return None,
             };
-            Some(Self {
-                offset: record.payload_offset() + start,
-                body,
-            })
+            Some(Self { layout, references })
         };
         super::unique_candidate((0..bytes.len()).filter_map(decode))
     }
 
     pub(crate) fn layout(&self) -> PatternPayloadReferenceLayout {
-        match &self.body {
-            Body::Graph {
-                framing: GraphFraming::Canonical,
-                ..
-            } => PatternPayloadReferenceLayout::CanonicalGraph,
-            Body::Graph {
-                framing: GraphFraming::Compact,
-                ..
-            } => PatternPayloadReferenceLayout::CompactGraph,
-            Body::Instance(_) => PatternPayloadReferenceLayout::GeometryInstance,
-        }
+        self.layout
     }
 
     pub(crate) fn into_references(self) -> Vec<PayloadObjectReference<PayloadIndexToken>> {
-        match self.body {
-            Body::Instance(token) => vec![PayloadObjectReference {
-                offset: self.offset + INSTANCE_PREFIX.len(),
-                token,
-            }],
-            Body::Graph {
-                framing,
-                required,
-                terminal,
-            } => {
-                let mut at = self.offset + 1;
-                required
-                    .into_iter()
-                    .chain(terminal)
-                    .enumerate()
-                    .map(|(ordinal, token)| {
-                        at += match ordinal {
-                            1 | 4 => framing.separator().len(),
-                            3 => 1,
-                            6 => framing.middle().len(),
-                            8 => TAIL_PREFIX.len(),
-                            _ => 0,
-                        };
-                        let offset = at;
-                        at += token.raw().len();
-                        PayloadObjectReference { offset, token }
-                    })
-                    .collect()
-            }
-        }
+        self.references
     }
 }

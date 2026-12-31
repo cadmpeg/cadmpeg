@@ -24,7 +24,7 @@ walk_fields! {
         source_settings,
     }
     struct PlaceSet { occurrences, native_options, source_settings }
-    struct RigidGroup { members: _, native_options, source_settings }
+    struct RigidGroup { members, native_options, source_settings }
     struct ComponentInstance { index: _, occurrences }
     struct MirrorResult { occurrence, orientation: _ }
 }

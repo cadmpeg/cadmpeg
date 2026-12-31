@@ -2,7 +2,8 @@
 //! The place of a point on a spline of degree one.
 
 use crate::geometry::nurbs::NurbsCurve;
-use crate::math::{interpolate, Point3};
+use crate::math::Point3;
+use crate::scalar::interpolate;
 use crate::scalar::FiniteReal;
 
 const CORNER_REACH: f64 = 2.0;

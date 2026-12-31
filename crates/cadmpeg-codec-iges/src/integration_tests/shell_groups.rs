@@ -15,7 +15,7 @@ use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::polyhedron::polyhedron;
 
 use crate::loss::IgesLossCode;
-use crate::test_support::plan_at;
+use crate::test_support::{plan_at, write_at};
 use crate::{IgesCodec, IgesVersion};
 
 fn strip() -> CadIr {
@@ -123,9 +123,7 @@ fn count(losses: &[LossNote], code: IgesLossCode) -> usize {
 #[test]
 fn a_shell_that_loses_its_joining_face_is_written_as_one_shell_per_group() {
     let ir = strip();
-    let plan = plan_at(IgesVersion::V5_3, &ir, None).expect("plan the strip");
-    let mut output = Vec::new();
-    let report = plan.write_to(&mut output).expect("write the strip");
+    let (report, output) = write_at(&ir, IgesVersion::V5_3);
     assert_eq!(
         count(&report.losses, IgesLossCode::WriterFaceOmitted),
         1,
@@ -160,9 +158,7 @@ fn a_hollow_solid_that_loses_a_face_is_written_as_one_shell_for_each_of_its_shel
     assert_eq!(count(&whole.losses, IgesLossCode::WriterShellSplit), 0);
 
     scale_surface_of(&mut ir, 1);
-    let plan = plan_at(IgesVersion::V5_3, &ir, None).expect("plan the open cube");
-    let mut output = Vec::new();
-    let report = plan.write_to(&mut output).expect("write the open cube");
+    let (report, output) = write_at(&ir, IgesVersion::V5_3);
     for (code, expected) in [
         (IgesLossCode::WriterFaceOmitted, 1),
         (IgesLossCode::WriterShellSplit, 1),
@@ -207,9 +203,7 @@ fn shells_of_one_sheet_that_share_an_edge_are_written_as_one_shell() {
     .expect("two squares");
     ir.geometry.bodies[0].kind = BodyKind::Sheet;
     split_shell(&mut ir, 1);
-    let plan = plan_at(IgesVersion::V5_3, &ir, None).expect("plan the squares");
-    let mut output = Vec::new();
-    let report = plan.write_to(&mut output).expect("write the squares");
+    let (report, output) = write_at(&ir, IgesVersion::V5_3);
     assert_eq!(
         count(&report.losses, IgesLossCode::WriterShellSplit),
         1,

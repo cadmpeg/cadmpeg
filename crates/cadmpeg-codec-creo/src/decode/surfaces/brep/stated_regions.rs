@@ -16,7 +16,7 @@ use crate::container::ContainerScan;
 use crate::curve::{ChartPaths, CurveTopologyRow};
 use crate::decode::analytic::carriers::valid_parameter_polygon;
 use crate::topology::{HalfEdgeId, HalfEdgeVertexIncidence, Loop, Side};
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 type ChartPath = Vec<[f64; 2]>;
 
@@ -155,7 +155,7 @@ fn model_point(
         cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
             cadmpeg_ir::eval::decode::surface_point(ctx, surface, u, v),
         )?)?
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        .map(cadmpeg_ir::scalar::FinitePoint3::get),
     )
 }
 
@@ -169,8 +169,7 @@ fn traversed_path(
     accuracy: f64,
     stored_reversed: Option<bool>,
 ) -> Result<Option<ChartPath>, CodecError> {
-    let mut paths = paths.into_iter();
-    let (Some(mut path), None) = (paths.next(), paths.next()) else {
+    let Some(mut path) = cadmpeg_core::decode::exactly_one(paths.into_iter()) else {
         return Ok(None);
     };
     let (Some(&first), Some(&last)) = (path.first(), path.last()) else {
@@ -199,16 +198,16 @@ fn traversed_path(
     Ok(Some(path))
 }
 
-/// The chart extent of a loop that closes without a turn round the surface.
-fn loop_extent(
+/// The oriented stored paths of every edge of `lp`, each confirmed within
+/// `accuracy` of its solved endpoints.
+fn loop_edges(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     face: &StatedFace<'_>,
-    chart: LengthChart,
     lp: &Loop,
     accuracy: f64,
-) -> Result<Option<LoopExtent>, CodecError> {
-    let mut path = ChartPath::new();
+) -> Result<Option<Vec<ChartPath>>, CodecError> {
+    let mut edges = Vec::with_capacity(lp.half_edges().len());
     for half_edge in lp.half_edges() {
         let ends = face.incidence.get(half_edge).and_then(|binding| {
             let start = face.solved_vertices.get(&binding.start_vertex_id.get())?;
@@ -230,6 +229,25 @@ fn loop_extent(
         else {
             return Ok(None);
         };
+        edges.push(edge);
+    }
+    Ok(Some(edges))
+}
+
+/// The chart extent of a loop that closes without a turn round the surface.
+fn loop_extent(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    face: &StatedFace<'_>,
+    chart: LengthChart,
+    lp: &Loop,
+    accuracy: f64,
+) -> Result<Option<LoopExtent>, CodecError> {
+    let Some(edges) = loop_edges(ctx, scan, face, lp, accuracy)? else {
+        return Ok(None);
+    };
+    let mut path = ChartPath::new();
+    for edge in edges {
         let shift = match (path.last(), edge.first()) {
             (Some([previous, _]), Some([next, _])) if chart.periodic => {
                 nearest_turn(*next, *previous, TAU) - next
@@ -250,23 +268,76 @@ fn loop_extent(
     }))
 }
 
-/// One region for each loop of a plane or cylinder face, where the stated
-/// accuracy confirms every stored loop path and keeps all loops apart.
+fn separate_nonperiodic_nurbs_regions<'a>(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    face: &StatedFace<'_>,
+    loops: &[&'a Loop],
+    accuracy: f64,
+) -> Result<Option<Vec<Vec<&'a Loop>>>, CodecError> {
+    if !matches!(
+        face.surface,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
+    ) || super::surface_periods(face.surface) != [None, None]
+    {
+        return Ok(None);
+    }
+    let mut polygons = Vec::with_capacity(loops.len());
+    for lp in loops {
+        let Some(edges) = loop_edges(ctx, scan, face, lp, accuracy)? else {
+            return Ok(None);
+        };
+        let mut polygon = ChartPath::new();
+        for edge in edges {
+            let Some((_, rest)) = edge.split_last() else {
+                return Ok(None);
+            };
+            if rest.is_empty() {
+                return Ok(None);
+            }
+            polygon.extend_from_slice(rest);
+        }
+        if !valid_parameter_polygon(&polygon) || !super::regions::simple_polygon(&polygon) {
+            return Ok(None);
+        }
+        polygons.push(polygon);
+    }
+    let Some(groups) =
+        super::regions::group_polygons(&polygons, super::regions::PolygonGroupMode::DisjointOnly)
+    else {
+        return Ok(None);
+    };
+    let mut regions: Vec<Vec<&'a Loop>> = groups
+        .into_iter()
+        .map(|group| group.into_iter().map(|index| loops[index]).collect())
+        .collect();
+    regions.sort_by_key(|region| {
+        region
+            .first()
+            .and_then(|lp| lp.half_edges().first().copied())
+    });
+    Ok(Some(regions))
+}
+
+/// One region for each loop of a plane, cylinder, or non-periodic NURBS face,
+/// where the stated accuracy confirms every stored loop path and keeps all
+/// loops apart.
 pub(super) fn separate_regions<'a>(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     face: &StatedFace<'_>,
     loops: &[&'a Loop],
 ) -> Result<Option<Vec<Vec<&'a Loop>>>, CodecError> {
-    let (Some(accuracy), Some(chart)) =
-        (scan.framing.model_accuracy, LengthChart::of(face.surface))
-    else {
+    let Some(accuracy) = scan.framing.model_accuracy else {
         return Ok(None);
     };
     if loops.len() < 2 {
         return Ok(None);
     }
     let accuracy = accuracy.get();
+    let Some(chart) = LengthChart::of(face.surface) else {
+        return separate_nonperiodic_nurbs_regions(ctx, scan, face, loops, accuracy);
+    };
     let mut extents: Vec<LoopExtent> = Vec::new();
     for lp in loops {
         let Some(extent) = loop_extent(ctx, scan, face, chart, lp, accuracy)? else {

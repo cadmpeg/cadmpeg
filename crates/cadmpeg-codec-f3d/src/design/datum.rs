@@ -3,10 +3,10 @@
 
 use cadmpeg_ir::design::construction::{FrameValue, PlaneValue};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
+use cadmpeg_ir::units::Tolerances;
 
-use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::work_geometry::{
     DesignWorkPointConstruction, DesignWorkPointInput, DesignWorkPointInputCarrier,
@@ -17,7 +17,7 @@ use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 pub(crate) mod axis;
 pub(crate) mod entity_scopes;
 
-const MM_PER_CM: f64 = 10.0;
+pub(super) use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Frame {
@@ -104,15 +104,17 @@ pub(in crate::design) fn work_point_edge_operand<'a>(
     let DesignWorkPointInputCarrier::EdgeRecipe { operand_id } = input.carrier()? else {
         return None;
     };
-    let stream = native_stream(&scope.id)?;
-    let mut matching = edge_operands.iter().filter(|operand| {
-        operand.id == *operand_id
-            && native_stream(&operand.id) == Some(stream)
-            && operand.scope_record_index == scope.record_index
-            && operand.record_index() == input.record_index()
-    });
-    let operand = matching.next()?;
-    matching.next().is_none().then_some(operand)
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
+    cadmpeg_f3d_native::ids::sole_in_stream(
+        stream,
+        edge_operands,
+        |operand| &operand.id,
+        |operand| {
+            operand.id == *operand_id
+                && operand.scope_record_index == scope.record_index
+                && operand.record_index() == input.record_index()
+        },
+    )
 }
 
 pub(crate) fn work_point_input_history_state_id(

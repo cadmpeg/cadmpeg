@@ -3,7 +3,7 @@ use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 
 use super::{
     bspline_curve_point, bspline_surface_point, curve_ends, curve_interval, curve_point, distance,
-    surface_point,
+    nearest_distance, surface_point,
 };
 use crate::brep::model::{
     BsplineCurve, BsplineSurface, Conic, CurveGeometry, SurfaceGeometry, Torus,
@@ -210,4 +210,87 @@ fn non_finite_knot_domain_has_no_point() {
         };
         assert_eq!(bspline_curve_point(&curve, 0.5), None);
     }
+}
+
+#[test]
+fn nearest_distance_skips_an_unevaluable_rational_sample() {
+    let curve = CurveGeometry::Bspline(BsplineCurve {
+        rational: true,
+        order: 3,
+        knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        weighted: vec![[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+        // Weight w(t) = (1-t)^2 - 2t(1-t) + t^2 = (1 - 2t)^2 vanishes at t = 0.5.
+        weights: vec![1.0, -1.0, 1.0],
+        range: None,
+    });
+    let target = curve_point(&curve, 0.25).unwrap();
+    let d = nearest_distance(&curve, [0.0, 1.0], target).expect("nearest distance");
+    assert!(d < 1.0e-6, "d = {d}");
+}
+
+#[test]
+fn nearest_distance_finds_a_narrow_dip_on_a_many_span_spline() {
+    let spans = 100_u32;
+    let degree = 1_usize;
+    let mut knots = vec![0.0];
+    for i in 0..=spans {
+        knots.push(f64::from(i));
+    }
+    knots.push(f64::from(spans));
+    let count = usize::try_from(spans).unwrap() + 1;
+    let mut weighted = vec![[0.0, 1.0, 0.0]; count];
+    // Span 47 (t = 47 / 100 = 0.47) sits strictly between 16-sample points 0.4375 and 0.5.
+    weighted[47] = [47.0, 0.0, 0.0];
+    let curve = CurveGeometry::Bspline(BsplineCurve {
+        rational: false,
+        order: degree + 1,
+        knots,
+        weighted,
+        weights: vec![1.0; count],
+        range: None,
+    });
+    let d = nearest_distance(&curve, [0.0, f64::from(spans)], [47.0, 0.0, 0.0])
+        .expect("nearest distance");
+    assert!(d < 1.0e-6, "d = {d}");
+}
+
+#[test]
+fn non_finite_bspline_weights_have_no_point() {
+    for weight in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let curve = BsplineCurve {
+            rational: true,
+            order: 2,
+            knots: vec![0.0, 0.0, 1.0, 1.0],
+            weighted: vec![[0.0; 3], [1.0, 0.0, 0.0]],
+            weights: vec![weight, weight],
+            range: None,
+        };
+        assert_eq!(bspline_curve_point(&curve, 0.5), None);
+
+        let mut surface = bilinear([false, false]);
+        surface.rational = true;
+        for pole in &mut surface.poles {
+            pole[3] = weight;
+        }
+        assert_eq!(bspline_surface_point(&surface, [0.5, 0.5]), None);
+    }
+}
+
+#[test]
+fn non_finite_curve_parameters_and_ends_have_no_point() {
+    let circle = CurveGeometry::Circle(Conic {
+        center: [0.0; 3],
+        x: [1.0, 0.0, 0.0],
+        y: [0.0, 1.0, 0.0],
+        range: Some([0.0, f64::INFINITY]),
+    });
+    for t in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(curve_point(&circle, t), None);
+    }
+    assert_eq!(curve_ends(&circle), None);
+    let line = CurveGeometry::Line {
+        origin: [f64::NAN, 0.0, 0.0],
+        direction: [1.0, 0.0, 0.0],
+    };
+    assert_eq!(curve_ends(&line), None);
 }

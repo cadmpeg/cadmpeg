@@ -123,3 +123,21 @@ fn a_record_that_the_removal_lists_alone_name_is_charged() {
     assert!(!charged(100));
     assert!(!charged(140));
 }
+
+#[test]
+fn an_unknown_operation_word_is_kept_as_a_native_option() {
+    let stated = filled(
+        Some(DesignBoundaryFill {
+            operation_word: 5,
+            operands: Some(operands(vec![NonZeroU32::new(140)])),
+        }),
+        tools(),
+    );
+    assert_eq!(
+        fill(&stated)
+            .source_settings
+            .get(&cadmpeg_ir::codec_name!("f3d:operation")),
+        Some(&NativeOption::Integer(Dimension::Literal(5)))
+    );
+    assert!(stated.noted(F3dLossCode::FeatureDesignOperandNative));
+}

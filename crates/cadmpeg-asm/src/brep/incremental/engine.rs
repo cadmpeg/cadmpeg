@@ -3,6 +3,8 @@
 //! (`AsmIncrementalEngine`), `O(1)` persistent `Arc`-paged snapshots/rewind
 //! checkpoints, `AsmStepOutput`, and subphase-barriered multi-step wave execution.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -15,15 +17,16 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
 use cadmpeg_ir::geometry::{pcurve::Pcurve, Curve, ProceduralCurve, ProceduralSurface, Surface};
 use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, LoopId, PointId, RegionId, SurfaceId, VertexId};
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceBoundary, Loop, Point, Region, Sense,
     Shell, ShellMember, Unstated, Vertex,
 };
-use cadmpeg_ir::unknown::UnknownRecord;
 
 use super::admission::{
     PassthroughTriggerMask, PassthroughUnknownTracker, SlotAdmissionError, SlotAdmissionTracker,
+    TrackedUnknownEntry,
 };
 use super::graph::{
     into_sorted_vec, sort_dedup, LiveSlotGraph, Subphase0Delta, R_PCURVE_ENCOUNTERED,
@@ -40,8 +43,8 @@ use super::subphases::{
     SavedEdgeUnitResult, ShellUnitOutcome, SurfaceUnitResult, VertexUnitResult,
 };
 use super::types::{
-    AdditiveTraceTotals, ArenaKind, AsmSlotChange, AsmStepPlan, DirtyEditManifest, OrderKey,
-    OrderPass, WholeDecodeReason,
+    AdditiveTraceTotals, ArenaDirtyKeys, ArenaKind, AsmSlotChange, AsmStepPlan, DirtyEditManifest,
+    OrderKey, OrderPass, WholeDecodeReason,
 };
 use crate::brep::attributes::{
     attribute_chain, attribute_owner, host_or_parent, scoped_source_attribute,
@@ -196,6 +199,52 @@ impl AsmPagedArenas {
         &self.approximated_procedural_curve_edges
     }
 
+    fn insert_carrier_geometry(
+        &mut self,
+        surfaces: &[(OrderKey, Arc<Surface>)],
+        curves: &[(OrderKey, Arc<Curve>)],
+        procedural_surfaces: &[(OrderKey, Arc<(SurfaceId, ProceduralSurface)>)],
+        procedural_curves: &[(OrderKey, Arc<(CurveId, ProceduralCurve)>)],
+        manifest: &mut DirtyEditManifest,
+    ) {
+        for (k, s) in surfaces {
+            Self::set(
+                &mut self.surfaces,
+                ArenaKind::Surfaces,
+                *k,
+                Arc::clone(s),
+                manifest,
+            );
+        }
+        for (k, c) in curves {
+            Self::set(
+                &mut self.curves,
+                ArenaKind::Curves,
+                *k,
+                Arc::clone(c),
+                manifest,
+            );
+        }
+        for (k, ps) in procedural_surfaces {
+            Self::set(
+                &mut self.procedural_surfaces,
+                ArenaKind::ProceduralSurfaces,
+                *k,
+                Arc::clone(ps),
+                manifest,
+            );
+        }
+        for (k, pc) in procedural_curves {
+            Self::set(
+                &mut self.procedural_curves,
+                ArenaKind::ProceduralCurves,
+                *k,
+                Arc::clone(pc),
+                manifest,
+            );
+        }
+    }
+
     fn set<T: PartialEq>(
         arena: &mut PagedArena<T>,
         kind: ArenaKind,
@@ -203,7 +252,11 @@ impl AsmPagedArenas {
         val: Arc<T>,
         manifest: &mut DirtyEditManifest,
     ) {
-        let changed = arena.get(key).is_none_or(|old| **old != *val);
+        let changed = match arena.get(key) {
+            Some(old) if Arc::ptr_eq(old, &val) => return,
+            Some(old) => **old != *val,
+            None => true,
+        };
         arena.insert(key, val);
         if changed {
             manifest.mark_upserted(kind, key);
@@ -218,6 +271,428 @@ impl AsmPagedArenas {
     ) {
         if arena.remove(key).is_some() {
             manifest.mark_removed(kind, key);
+        }
+    }
+}
+
+type ArenaEdit<T> = (OrderKey, Option<Arc<T>>);
+type ProcSurfaceRow = (SurfaceId, ProceduralSurface);
+type ProcCurveRow = (CurveId, ProceduralCurve);
+
+#[derive(Default)]
+struct PendingArenaEdits {
+    bodies: Vec<ArenaEdit<Body>>,
+    regions: Vec<ArenaEdit<Region>>,
+    shells: Vec<ArenaEdit<Shell>>,
+    faces: Vec<ArenaEdit<Face>>,
+    loops: Vec<ArenaEdit<Loop>>,
+    coedges: Vec<ArenaEdit<Coedge>>,
+    edges: Vec<ArenaEdit<Edge>>,
+    vertices: Vec<ArenaEdit<Vertex>>,
+    points: Vec<ArenaEdit<Point>>,
+    surfaces: Vec<ArenaEdit<Surface>>,
+    curves: Vec<ArenaEdit<Curve>>,
+    pcurves: Vec<ArenaEdit<Pcurve>>,
+    procedural_surfaces: Vec<ArenaEdit<ProcSurfaceRow>>,
+    procedural_curves: Vec<ArenaEdit<ProcCurveRow>>,
+    body_native_keys: Vec<ArenaEdit<BodyNativeKey>>,
+    attributes: Vec<ArenaEdit<SourceAttribute>>,
+    unknowns: Vec<ArenaEdit<UnknownRecord>>,
+    unbounded_faces: Vec<ArenaEdit<UnboundedFace>>,
+    undecoded_procedural_curve_edges: Vec<ArenaEdit<UndecodedProceduralCurveEdge>>,
+    approximated_procedural_curve_edges: Vec<ArenaEdit<ApproximatedProceduralCurveEdge>>,
+}
+
+impl PendingArenaEdits {
+    fn total_len(&self) -> Option<usize> {
+        [
+            self.bodies.len(),
+            self.regions.len(),
+            self.shells.len(),
+            self.faces.len(),
+            self.loops.len(),
+            self.coedges.len(),
+            self.edges.len(),
+            self.vertices.len(),
+            self.points.len(),
+            self.surfaces.len(),
+            self.curves.len(),
+            self.pcurves.len(),
+            self.procedural_surfaces.len(),
+            self.procedural_curves.len(),
+            self.body_native_keys.len(),
+            self.attributes.len(),
+            self.unknowns.len(),
+            self.unbounded_faces.len(),
+            self.undecoded_procedural_curve_edges.len(),
+            self.approximated_procedural_curve_edges.len(),
+        ]
+        .into_iter()
+        .try_fold(0_usize, usize::checked_add)
+    }
+
+    fn insert_carrier_geometry(
+        &mut self,
+        surfaces: &[(OrderKey, Arc<Surface>)],
+        curves: &[(OrderKey, Arc<Curve>)],
+        procedural_surfaces: &[(OrderKey, Arc<(SurfaceId, ProceduralSurface)>)],
+        procedural_curves: &[(OrderKey, Arc<(CurveId, ProceduralCurve)>)],
+    ) {
+        self.surfaces
+            .extend(surfaces.iter().map(|(k, v)| (*k, Some(Arc::clone(v)))));
+        self.curves
+            .extend(curves.iter().map(|(k, v)| (*k, Some(Arc::clone(v)))));
+        self.procedural_surfaces.extend(
+            procedural_surfaces
+                .iter()
+                .map(|(k, v)| (*k, Some(Arc::clone(v)))),
+        );
+        self.procedural_curves.extend(
+            procedural_curves
+                .iter()
+                .map(|(k, v)| (*k, Some(Arc::clone(v)))),
+        );
+    }
+
+    fn apply_into(
+        self,
+        arenas: &mut AsmPagedArenas,
+        manifest: &mut DirtyEditManifest,
+        workers: usize,
+    ) {
+        fn flush_one<T: PartialEq>(
+            arena: &mut PagedArena<T>,
+            kind: ArenaKind,
+            mut edits: Vec<(OrderKey, Option<Arc<T>>)>,
+        ) -> Option<(ArenaKind, ArenaDirtyKeys)> {
+            if edits.is_empty() {
+                return None;
+            }
+            edits.sort_by_key(|(k, _)| *k);
+            let mut dirty = ArenaDirtyKeys::default();
+            let mut net_edits: Vec<(OrderKey, Option<Arc<T>>)> = Vec::with_capacity(edits.len());
+            let mut rest = edits.as_slice();
+            while let Some((first, _)) = rest.first() {
+                let key = *first;
+                let run_len = rest.iter().take_while(|(k, _)| *k == key).count();
+                let (group, tail) = rest.split_at(run_len);
+                rest = tail;
+                let mut cur_val = arena.get(key);
+                let mut state: i8 = 0;
+                for (_, edit) in group {
+                    match edit {
+                        None => {
+                            if cur_val.is_some() {
+                                cur_val = None;
+                                state = -1;
+                            }
+                        }
+                        Some(val) => {
+                            let changed = match cur_val {
+                                Some(old) if Arc::ptr_eq(old, val) => false,
+                                Some(old) => **old != **val,
+                                None => true,
+                            };
+                            cur_val = Some(val);
+                            if changed {
+                                state = 1;
+                            }
+                        }
+                    }
+                }
+                match state {
+                    -1 => {
+                        net_edits.push((key, None));
+                        dirty.mark_removed(key);
+                    }
+                    1 => {
+                        if let Some(val) = cur_val {
+                            net_edits.push((key, Some(Arc::clone(val))));
+                            dirty.mark_upserted(key);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            arena.apply_deduped_sorted_edits(&net_edits, |_, _| {});
+            (!dirty.is_empty()).then_some((kind, dirty))
+        }
+
+        let parallel = workers > 1 && self.total_len().is_none_or(|len| len >= 2_048);
+        if !parallel {
+            let mut out = Vec::with_capacity(20);
+            macro_rules! run_one {
+                ($field:ident, $kind:expr) => {
+                    if let Some(entry) = flush_one(&mut arenas.$field, $kind, self.$field) {
+                        out.push(entry);
+                    }
+                };
+            }
+            run_one!(bodies, ArenaKind::Bodies);
+            run_one!(regions, ArenaKind::Regions);
+            run_one!(shells, ArenaKind::Shells);
+            run_one!(faces, ArenaKind::Faces);
+            run_one!(loops, ArenaKind::Loops);
+            run_one!(coedges, ArenaKind::Coedges);
+            run_one!(edges, ArenaKind::Edges);
+            run_one!(vertices, ArenaKind::Vertices);
+            run_one!(points, ArenaKind::Points);
+            run_one!(surfaces, ArenaKind::Surfaces);
+            run_one!(curves, ArenaKind::Curves);
+            run_one!(pcurves, ArenaKind::Pcurves);
+            run_one!(procedural_surfaces, ArenaKind::ProceduralSurfaces);
+            run_one!(procedural_curves, ArenaKind::ProceduralCurves);
+            run_one!(body_native_keys, ArenaKind::BodyNativeKeys);
+            run_one!(attributes, ArenaKind::Attributes);
+            run_one!(unknowns, ArenaKind::Unknowns);
+            run_one!(unbounded_faces, ArenaKind::UnboundedFaces);
+            run_one!(
+                undecoded_procedural_curve_edges,
+                ArenaKind::UndecodedProceduralCurveEdges
+            );
+            run_one!(
+                approximated_procedural_curve_edges,
+                ArenaKind::ApproximatedProceduralCurveEdges
+            );
+            merge_dirty_entries(manifest, out);
+            return;
+        }
+
+        let group_a = std::sync::Mutex::new(Some((
+            std::mem::take(&mut arenas.points),
+            std::mem::take(&mut arenas.vertices),
+            std::mem::take(&mut arenas.surfaces),
+            std::mem::take(&mut arenas.curves),
+            std::mem::take(&mut arenas.pcurves),
+            std::mem::take(&mut arenas.procedural_surfaces),
+            std::mem::take(&mut arenas.procedural_curves),
+            self.points,
+            self.vertices,
+            self.surfaces,
+            self.curves,
+            self.pcurves,
+            self.procedural_surfaces,
+            self.procedural_curves,
+        )));
+        let group_b = std::sync::Mutex::new(Some((
+            std::mem::take(&mut arenas.edges),
+            std::mem::take(&mut arenas.coedges),
+            std::mem::take(&mut arenas.loops),
+            std::mem::take(&mut arenas.faces),
+            std::mem::take(&mut arenas.shells),
+            std::mem::take(&mut arenas.regions),
+            std::mem::take(&mut arenas.bodies),
+            std::mem::take(&mut arenas.body_native_keys),
+            self.edges,
+            self.coedges,
+            self.loops,
+            self.faces,
+            self.shells,
+            self.regions,
+            self.bodies,
+            self.body_native_keys,
+        )));
+        let group_c = std::sync::Mutex::new(Some((
+            std::mem::take(&mut arenas.unknowns),
+            std::mem::take(&mut arenas.attributes),
+            std::mem::take(&mut arenas.unbounded_faces),
+            std::mem::take(&mut arenas.undecoded_procedural_curve_edges),
+            std::mem::take(&mut arenas.approximated_procedural_curve_edges),
+            self.unknowns,
+            self.attributes,
+            self.unbounded_faces,
+            self.undecoded_procedural_curve_edges,
+            self.approximated_procedural_curve_edges,
+        )));
+        let out_a = std::sync::Mutex::new(None);
+        let out_b = std::sync::Mutex::new(None);
+        let out_c = std::sync::Mutex::new(None);
+
+        let done = Schedule::at_once(3.min(workers)).map(3, |group| match group {
+            0 => {
+                if let Some((
+                    mut pts,
+                    mut verts,
+                    mut surfs,
+                    mut curves,
+                    mut pcurves,
+                    mut psurfs,
+                    mut pcurves_proc,
+                    e_pts,
+                    e_verts,
+                    e_surfs,
+                    e_curves,
+                    e_pcurves,
+                    e_psurfs,
+                    e_pcurves_proc,
+                )) = group_a
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                {
+                    let mut dirty = Vec::new();
+                    dirty.extend(flush_one(&mut pts, ArenaKind::Points, e_pts));
+                    dirty.extend(flush_one(&mut verts, ArenaKind::Vertices, e_verts));
+                    dirty.extend(flush_one(&mut surfs, ArenaKind::Surfaces, e_surfs));
+                    dirty.extend(flush_one(&mut curves, ArenaKind::Curves, e_curves));
+                    dirty.extend(flush_one(&mut pcurves, ArenaKind::Pcurves, e_pcurves));
+                    dirty.extend(flush_one(
+                        &mut psurfs,
+                        ArenaKind::ProceduralSurfaces,
+                        e_psurfs,
+                    ));
+                    dirty.extend(flush_one(
+                        &mut pcurves_proc,
+                        ArenaKind::ProceduralCurves,
+                        e_pcurves_proc,
+                    ));
+                    *out_a
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((
+                        pts,
+                        verts,
+                        surfs,
+                        curves,
+                        pcurves,
+                        psurfs,
+                        pcurves_proc,
+                        dirty,
+                    ));
+                }
+            }
+            1 => {
+                if let Some((
+                    mut edges,
+                    mut coedges,
+                    mut loops,
+                    mut faces,
+                    mut shells,
+                    mut regions,
+                    mut bodies,
+                    mut bkeys,
+                    e_edges,
+                    e_coedges,
+                    e_loops,
+                    e_faces,
+                    e_shells,
+                    e_regions,
+                    e_bodies,
+                    e_bkeys,
+                )) = group_b
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                {
+                    let mut dirty = Vec::new();
+                    dirty.extend(flush_one(&mut edges, ArenaKind::Edges, e_edges));
+                    dirty.extend(flush_one(&mut coedges, ArenaKind::Coedges, e_coedges));
+                    dirty.extend(flush_one(&mut loops, ArenaKind::Loops, e_loops));
+                    dirty.extend(flush_one(&mut faces, ArenaKind::Faces, e_faces));
+                    dirty.extend(flush_one(&mut shells, ArenaKind::Shells, e_shells));
+                    dirty.extend(flush_one(&mut regions, ArenaKind::Regions, e_regions));
+                    dirty.extend(flush_one(&mut bodies, ArenaKind::Bodies, e_bodies));
+                    dirty.extend(flush_one(&mut bkeys, ArenaKind::BodyNativeKeys, e_bkeys));
+                    *out_b
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((
+                        edges, coedges, loops, faces, shells, regions, bodies, bkeys, dirty,
+                    ));
+                }
+            }
+            _ => {
+                if let Some((
+                    mut unks,
+                    mut attrs,
+                    mut ufaces,
+                    mut upce,
+                    mut apce,
+                    e_unks,
+                    e_attrs,
+                    e_ufaces,
+                    e_upce,
+                    e_apce,
+                )) = group_c
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                {
+                    let mut dirty = Vec::new();
+                    dirty.extend(flush_one(&mut unks, ArenaKind::Unknowns, e_unks));
+                    dirty.extend(flush_one(&mut attrs, ArenaKind::Attributes, e_attrs));
+                    dirty.extend(flush_one(&mut ufaces, ArenaKind::UnboundedFaces, e_ufaces));
+                    dirty.extend(flush_one(
+                        &mut upce,
+                        ArenaKind::UndecodedProceduralCurveEdges,
+                        e_upce,
+                    ));
+                    dirty.extend(flush_one(
+                        &mut apce,
+                        ArenaKind::ApproximatedProceduralCurveEdges,
+                        e_apce,
+                    ));
+                    *out_c
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some((unks, attrs, ufaces, upce, apce, dirty));
+                }
+            }
+        });
+        debug_assert_eq!(done.len(), 3);
+
+        let mut all_dirty = Vec::with_capacity(20);
+        if let Some((pts, verts, surfs, curves, pcurves, psurfs, pcurves_proc, dirty)) = out_a
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
+            arenas.points = pts;
+            arenas.vertices = verts;
+            arenas.surfaces = surfs;
+            arenas.curves = curves;
+            arenas.pcurves = pcurves;
+            arenas.procedural_surfaces = psurfs;
+            arenas.procedural_curves = pcurves_proc;
+            all_dirty.extend(dirty);
+        }
+        if let Some((edges, coedges, loops, faces, shells, regions, bodies, bkeys, dirty)) = out_b
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
+            arenas.edges = edges;
+            arenas.coedges = coedges;
+            arenas.loops = loops;
+            arenas.faces = faces;
+            arenas.shells = shells;
+            arenas.regions = regions;
+            arenas.bodies = bodies;
+            arenas.body_native_keys = bkeys;
+            all_dirty.extend(dirty);
+        }
+        if let Some((unks, attrs, ufaces, upce, apce, dirty)) = out_c
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
+            arenas.unknowns = unks;
+            arenas.attributes = attrs;
+            arenas.unbounded_faces = ufaces;
+            arenas.undecoded_procedural_curve_edges = upce;
+            arenas.approximated_procedural_curve_edges = apce;
+            all_dirty.extend(dirty);
+        }
+        merge_dirty_entries(manifest, all_dirty);
+    }
+}
+
+fn merge_dirty_entries(
+    manifest: &mut DirtyEditManifest,
+    mut entries: Vec<(ArenaKind, ArenaDirtyKeys)>,
+) {
+    entries.sort_by_key(|(kind, _)| *kind);
+    for (kind, dirty) in entries {
+        for &k in dirty.removed() {
+            manifest.mark_removed(kind, k);
+        }
+        for &k in dirty.upserted() {
+            manifest.mark_upserted(kind, k);
         }
     }
 }
@@ -237,6 +712,8 @@ pub struct AsmStepOutput {
     trace_totals: AdditiveTraceTotals,
     chain_order_body_regions: SlotPagedMap<Arc<[RegionId]>>,
     chain_order_shell_faces: SlotPagedMap<Arc<[FaceId]>>,
+    retained_kinds:
+        std::collections::BTreeMap<cadmpeg_ir::ids::UnknownId, crate::brep::loss::RetainedKind>,
 }
 
 impl AsmStepOutput {
@@ -323,6 +800,7 @@ impl AsmStepOutput {
                 .arenas
                 .approximated_procedural_curve_edges
                 .to_vec(),
+            retained_kinds: self.retained_kinds.clone(),
             ..AsmBrep::default()
         }
     }
@@ -346,47 +824,70 @@ impl BodyKindAcc {
         self.face_count == 0 && self.wire_member_shells == 0 && self.active_edges == 0
     }
 
-    fn add_edge_use(&mut self, edge_slot: i64, sense: Sense) {
-        let delta: i64 = match sense {
-            Sense::Forward => 1,
-            Sense::Reversed => -1,
+    fn update_edge_use(
+        &mut self,
+        edge_slot: i64,
+        sense: Sense,
+        add: bool,
+    ) -> Result<(), CodecError> {
+        let delta: i64 = match (sense, add) {
+            (Sense::Forward, true) | (Sense::Reversed, false) => 1,
+            (Sense::Reversed, true) | (Sense::Forward, false) => -1,
         };
-        let (old_uses, old_bal) = self.edge_balance.get(&edge_slot).copied().unwrap_or((0, 0));
-        if old_uses == 0 {
-            self.active_edges += 1;
-        } else if old_bal != 0 {
-            self.unbalanced_edges -= 1;
-        }
-        let new_uses = old_uses + 1;
-        let new_bal = old_bal + delta;
-        if new_bal != 0 {
-            self.unbalanced_edges += 1;
-        }
-        self.edge_balance.insert(edge_slot, (new_uses, new_bal));
-    }
-
-    fn remove_edge_use(&mut self, edge_slot: i64, sense: Sense) {
-        let delta: i64 = match sense {
-            Sense::Forward => 1,
-            Sense::Reversed => -1,
+        let Some((old_uses, old_bal)) = self
+            .edge_balance
+            .get(&edge_slot)
+            .copied()
+            .or_else(|| add.then_some((0_u32, 0_i64)))
+        else {
+            return Ok(());
         };
-        let Some((old_uses, old_bal)) = self.edge_balance.get(&edge_slot).copied() else {
-            return;
-        };
-        if old_bal != 0 {
-            self.unbalanced_edges -= 1;
-        }
-        if old_uses <= 1 {
-            self.edge_balance.remove(&edge_slot);
-            self.active_edges -= 1;
+        let next_active_edges: u64 = if old_uses == 0 {
+            self.active_edges
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("ASM body active edge count overflow"))?
         } else {
-            let new_uses = old_uses - 1;
-            let new_bal = old_bal - delta;
-            if new_bal != 0 {
-                self.unbalanced_edges += 1;
-            }
+            self.active_edges
+        };
+        let next_unbalanced_edges: u64 = if old_uses != 0 && old_bal != 0 {
+            self.unbalanced_edges
+                .checked_sub(1)
+                .ok_or_else(|| CodecError::malformed("ASM body unbalanced edge count underflow"))?
+        } else {
+            self.unbalanced_edges
+        };
+        if !add && old_uses <= 1 {
+            let final_active = next_active_edges
+                .checked_sub(1)
+                .ok_or_else(|| CodecError::malformed("ASM body active edge count underflow"))?;
+            self.edge_balance.remove(&edge_slot);
+            self.active_edges = final_active;
+            self.unbalanced_edges = next_unbalanced_edges;
+        } else {
+            let new_uses: u32 = if add {
+                old_uses
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("ASM edge use count overflow"))?
+            } else {
+                old_uses
+                    .checked_sub(1)
+                    .ok_or_else(|| CodecError::malformed("ASM edge use count underflow"))?
+            };
+            let new_bal: i64 = old_bal
+                .checked_add(delta)
+                .ok_or_else(|| CodecError::malformed("ASM edge balance overflow"))?;
+            let final_unbalanced: u64 = if new_bal != 0 {
+                next_unbalanced_edges.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("ASM body unbalanced edge count overflow")
+                })?
+            } else {
+                next_unbalanced_edges
+            };
             self.edge_balance.insert(edge_slot, (new_uses, new_bal));
+            self.active_edges = next_active_edges;
+            self.unbalanced_edges = final_unbalanced;
         }
+        Ok(())
     }
 
     #[inline]
@@ -745,6 +1246,7 @@ impl AsmIncrementalEngine {
             trace_totals: self.state.total_trace_totals(),
             chain_order_body_regions: self.state.chain_order_body_regions.clone(),
             chain_order_shell_faces: self.state.chain_order_shell_faces.clone(),
+            retained_kinds: self.state.unknowns.retained_kinds(),
         };
         out.to_asm_brep()
     }
@@ -873,7 +1375,7 @@ impl AsmIncrementalEngine {
         // -------------------------------------------------------------------
         // Wave Subphase 0 (Sequential ONCE across `0..M` — zero duplication!)
         // -------------------------------------------------------------------
-        let mut plans = self.plan_wave_subphase0(ctx, steps)?;
+        let mut plans = self.plan_wave_subphase0(ctx, steps, workers)?;
 
         // -------------------------------------------------------------------
         // Wave Subphase 1 (Parallel across `0..M`: Point, Vertex, Surface, RawPcurve)
@@ -893,7 +1395,8 @@ impl AsmIncrementalEngine {
         let s3a_out = self.run_wave_subphase3a_and_shells(
             &plans,
             steps,
-            &mut s1_out,
+            (&s1_out.snap_surfaces, &s1_out.snap_pcurves),
+            &mut s1_out.dirty_restate,
             &s2_out,
             (workers, &checkpoint, &minter),
         )?;
@@ -920,6 +1423,22 @@ impl AsmIncrementalEngine {
         let mid_out =
             Self::run_wave_regions_restate_post_edges(&mid_inputs, workers, &checkpoint, &minter)?;
 
+        // Release immutable wave overlay borrows of `self.state` before folding.
+        let s1_batches = s1_out.batches;
+        let s2_batches = s2_out.batches;
+        let s3a_batches = s3a_out.batches;
+        let dirty_restate_all = s3a_out.dirty_restate;
+        drop(s1_out.snap_points);
+        drop(s1_out.snap_vertices);
+        drop(s1_out.snap_surfaces);
+        drop(s1_out.snap_pcurves);
+        drop(s2_out.snap_curves);
+        drop(s3a_out.snap_edges);
+        drop(s3a_out.snap_coedges);
+        drop(s3a_out.snap_loops);
+        drop(s3a_out.snap_faces);
+        drop(s3a_out.snap_shells);
+
         // -------------------------------------------------------------------
         // Wave Subphase 3b(Bodies) + 4b(Attributes) (Parallel across `0..M`)
         // -------------------------------------------------------------------
@@ -936,24 +1455,15 @@ impl AsmIncrementalEngine {
         // Strict Sequential Fold `0..M` (bit-identical to `apply_step`!)
         // -------------------------------------------------------------------
         let mut results = Vec::with_capacity(step_count);
-        let mut s1_iter = s1_out.batches.into_iter();
-        let mut s2_iter = s2_out.batches.into_iter();
-        let mut s3a_iter = s3a_out.batches.into_iter();
+        let mut s1_iter = s1_batches.into_iter();
+        let mut s2_iter = s2_batches.into_iter();
+        let mut s3a_iter = s3a_batches.into_iter();
         let mut s3b_reg_iter = mid_out.regions.into_iter();
         let mut s3b_body_iter = late_out.bodies.into_iter();
         let mut s4a_iter = mid_out.restate.into_iter();
         let mut s4b_iter = late_out.s4b_batches.into_iter();
         let mut s4c_iter = mid_out.post_edges.into_iter();
-        let mut dirty_restate_iter = s3a_out.dirty_restate.into_iter();
-        let mut snap_points = s1_out.snap_points.into_iter();
-        let mut snap_vertices = s1_out.snap_vertices.into_iter();
-        let mut snap_surfaces = s1_out.snap_surfaces.into_iter();
-        let mut snap_pcurves = s1_out.snap_pcurves.into_iter();
-        let mut snap_curves = s2_out.snap_curves.into_iter();
-        let mut snap_edges = s3a_out.snap_edges.into_iter();
-        let mut snap_coedges = s3a_out.snap_coedges.into_iter();
-        let mut snap_loops = s3a_out.snap_loops.into_iter();
-        let mut snap_faces = s3a_out.snap_faces.into_iter();
+        let mut dirty_restate_iter = dirty_restate_all.into_iter();
 
         for (idx, (step_input, plan0)) in steps.iter().zip(plans).enumerate() {
             let Ok(step_u32) = u32::try_from(idx) else {
@@ -972,19 +1482,9 @@ impl AsmIncrementalEngine {
                 s4a_restate: s4a_iter.next().unwrap_or_default(),
                 s4b: s4b_iter.next().unwrap_or_default(),
                 s4c_post_edges: s4c_iter.next().unwrap_or_default(),
-                units: WaveStepUnits {
-                    points: next_step_snapshot(&mut snap_points)?,
-                    vertices: next_step_snapshot(&mut snap_vertices)?,
-                    surfaces: next_step_snapshot(&mut snap_surfaces)?,
-                    pcurves: next_step_snapshot(&mut snap_pcurves)?,
-                    curves: next_step_snapshot(&mut snap_curves)?,
-                    edges: next_step_snapshot(&mut snap_edges)?,
-                    coedges: next_step_snapshot(&mut snap_coedges)?,
-                    loops: next_step_snapshot(&mut snap_loops)?,
-                    faces: next_step_snapshot(&mut snap_faces)?,
-                },
             };
-            let output = self.fold_precomputed_wave_step(step_input, &checkpoint, &minter, pre)?;
+            let output =
+                self.fold_precomputed_wave_step(step_input, &checkpoint, &minter, pre, workers)?;
             let checkpoint_after = self.checkpoint();
             results.push(WaveStepResult {
                 step_index: step_u32,
@@ -1000,28 +1500,50 @@ impl AsmIncrementalEngine {
         &self,
         ctx: &DecodeContext<'_>,
         steps: &[WaveStepInput<'_>],
+        workers: usize,
     ) -> Result<Vec<PlannedStep0>, AsmStepError> {
         let mut plan_graph = self.state.graph.clone();
         let mut plan_admission = self.state.admission.clone();
         let mut plans = Vec::with_capacity(steps.len());
+        let mut cached_reach: Option<(*const SubtypeTable, ReferenceReach)> = None;
+        let mut admitted_depth = plan_admission.max_subtype_depth();
+        let mut base_admitted = false;
 
         for step_input in steps {
             for &dup in &step_input.bulletin_duplicates {
                 plan_admission.mark_ambiguous(dup);
             }
-            {
-                let mut local_reach = ReferenceReach::new(step_input.token_table);
-                plan_admission.apply_record_changes_with_reach(
-                    &step_input.changes,
-                    step_input.token_table,
-                    &mut local_reach,
-                );
-            }
+            let table_ptr: *const SubtypeTable = step_input.token_table;
+            let reach = match &mut cached_reach {
+                Some((ptr, reach)) if *ptr == table_ptr => reach,
+                slot => {
+                    &mut slot
+                        .insert((table_ptr, ReferenceReach::new(step_input.token_table)))
+                        .1
+                }
+            };
+            let has_subtype_open = step_input.changes.iter().any(|ch| {
+                matches!(
+                    ch,
+                    AsmSlotChange::Upsert { record, .. }
+                        if record.as_record().tokens.has_subtype_open()
+                )
+            });
+            plan_admission.apply_record_changes_with_reach(
+                &step_input.changes,
+                step_input.token_table,
+                reach,
+            );
             plan_admission.validate()?;
-            {
-                let probe_arena = DecodeArena::new();
-                let probe_ctx = ctx.checkpoint().resume(&probe_arena);
-                plan_admission.admit_subtypes_on(&probe_ctx)?;
+            let new_depth = plan_admission.max_subtype_depth();
+            if !base_admitted || has_subtype_open || new_depth > admitted_depth {
+                if new_depth > 0 {
+                    let probe_arena = DecodeArena::new();
+                    let probe_ctx = ctx.checkpoint().resume(&probe_arena);
+                    plan_admission.admit_subtypes_on(&probe_ctx)?;
+                }
+                admitted_depth = new_depth;
+                base_admitted = true;
             }
 
             let mut seen_slots = FastSet::default();
@@ -1041,7 +1563,8 @@ impl AsmIncrementalEngine {
             let save_format_major = step_input.header.and_then(KernelHeader::save_format_major);
             let resabs = step_input.header.and_then(KernelHeader::linear_tolerance);
 
-            let mut delta = plan_graph.apply_subphase0(&step_input.changes, saved_entity_limit);
+            let mut delta =
+                plan_graph.apply_subphase0(&step_input.changes, saved_entity_limit, workers);
             let whole_reason = if let Some(forced) = step_input.force_whole_decode {
                 Some(forced)
             } else if step_input.subtype_defs_mutated {
@@ -1077,14 +1600,14 @@ impl AsmIncrementalEngine {
         Ok(plans)
     }
 
-    fn run_wave_subphase1(
-        &self,
+    fn run_wave_subphase1<'a>(
+        &'a self,
         plans: &mut [PlannedStep0],
         steps: &[WaveStepInput<'_>],
         workers: usize,
         checkpoint: &DecodeCheckpoint,
         minter: &ScopeMinter,
-    ) -> Result<WaveS1Output, CodecError> {
+    ) -> Result<WaveS1Output<'a>, CodecError> {
         enum S1Job {
             Point(usize, i64),
             Vertex(usize, i64),
@@ -1162,38 +1685,24 @@ impl AsmIncrementalEngine {
             }
         }
 
-        let mut run_points = self.state.point_units.clone();
-        let mut run_vertices = self.state.vertex_units.clone();
-        let mut run_surfaces = self.state.surface_units.clone();
-        let mut run_pcurves = self.state.raw_pcurve_units.clone();
-        let mut snap_points = Vec::with_capacity(step_count);
-        let mut snap_vertices = Vec::with_capacity(step_count);
-        let mut snap_surfaces = Vec::with_capacity(step_count);
-        let mut snap_pcurves = Vec::with_capacity(step_count);
+        let mut snap_points = WaveSlotHistory::new(&self.state.point_units);
+        let mut snap_vertices = WaveSlotHistory::new(&self.state.vertex_units);
+        let mut snap_surfaces = WaveSlotHistory::new(&self.state.surface_units);
+        let mut snap_pcurves = WaveSlotHistory::new(&self.state.raw_pcurve_units);
         let mut dirty_restate = Vec::with_capacity(step_count);
 
-        for (plan0, batch) in plans.iter_mut().zip(&batches) {
+        for (step_idx, (plan0, batch)) in plans.iter_mut().zip(&batches).enumerate() {
             for (slot, res) in &batch.points {
-                if res.emitted.is_some() {
-                    run_points.insert(*slot, Arc::clone(res));
-                } else {
-                    run_points.remove(*slot);
-                }
+                let next_val = res.emitted.is_some().then(|| Arc::clone(res));
+                snap_points.record(step_idx, *slot, next_val);
             }
             for (slot, res) in &batch.vertices {
-                if res.emitted.is_some() {
-                    run_vertices.insert(*slot, Arc::clone(res));
-                } else {
-                    run_vertices.remove(*slot);
-                }
+                let next_val = res.emitted.is_some().then(|| Arc::clone(res));
+                snap_vertices.record(step_idx, *slot, next_val);
             }
             let mut faces_added = false;
             for (slot, res_opt) in &batch.surfaces {
-                if let Some(res) = res_opt {
-                    run_surfaces.insert(*slot, Arc::clone(res));
-                } else {
-                    run_surfaces.remove(*slot);
-                }
+                snap_surfaces.record(step_idx, *slot, res_opt.as_ref().map(Arc::clone));
                 if let Some(faces) = plan0.graph.surface_faces.get(*slot) {
                     for f in faces.iter() {
                         plan0.delta.dirty_faces.push(f);
@@ -1208,13 +1717,11 @@ impl AsmIncrementalEngine {
             let mut coedges_added = false;
             let mut curves_added = false;
             for (slot, res_opt) in &batch.pcurves {
-                let old_decoded = run_pcurves.get(*slot).is_some_and(|u| u.pcurve_decoded);
+                let old_decoded = snap_pcurves
+                    .get_latest(*slot)
+                    .is_some_and(|u| u.pcurve_decoded);
                 let new_decoded = res_opt.as_ref().is_some_and(|r| r.pcurve_decoded);
-                if let Some(res) = res_opt {
-                    run_pcurves.insert(*slot, Arc::clone(res));
-                } else {
-                    run_pcurves.remove(*slot);
-                }
+                snap_pcurves.record(step_idx, *slot, res_opt.as_ref().map(Arc::clone));
                 if old_decoded != new_decoded || new_decoded {
                     if let Some(coedges) = plan0.graph.pcurve_coedges_rev.get(*slot) {
                         for ce in coedges.iter() {
@@ -1237,10 +1744,6 @@ impl AsmIncrementalEngine {
             if curves_added {
                 sort_dedup(&mut plan0.delta.dirty_curves);
             }
-            snap_points.push(run_points.clone());
-            snap_vertices.push(run_vertices.clone());
-            snap_surfaces.push(run_surfaces.clone());
-            snap_pcurves.push(run_pcurves.clone());
             dirty_restate.push(restate_set);
         }
 
@@ -1254,15 +1757,15 @@ impl AsmIncrementalEngine {
         })
     }
 
-    fn run_wave_subphase2(
-        &self,
+    fn run_wave_subphase2<'a>(
+        &'a self,
         plans: &mut [PlannedStep0],
         steps: &[WaveStepInput<'_>],
-        s1_out: &WaveS1Output,
+        s1_out: &WaveS1Output<'_>,
         workers: usize,
         checkpoint: &DecodeCheckpoint,
         minter: &ScopeMinter,
-    ) -> Result<WaveS2Output, CodecError> {
+    ) -> Result<WaveS2Output<'a>, CodecError> {
         enum S2Job {
             Curve(usize, i64),
             SavedEdge(usize, i64),
@@ -1287,22 +1790,26 @@ impl AsmIncrementalEngine {
 
         let tables: Vec<&SubtypeTable> = steps.iter().map(|s| s.token_table).collect();
         let outs = parallel_map(&jobs, workers, checkpoint, |lctx, job| match *job {
-            S2Job::Curve(k, cv) => {
-                let surface_units = &snap_surfaces[k];
-                let pcurve_units = &snap_pcurves[k];
-                Ok(S2Out::Curve(
-                    k,
+            S2Job::Curve(k, cv) => Ok(S2Out::Curve(
+                k,
+                cv,
+                Arc::new(compute_curve_unit(
+                    lctx,
+                    &plans[k].graph,
                     cv,
-                    Arc::new(compute_curve_unit(
-                        lctx,
-                        &plans[k].graph,
-                        cv,
-                        (tables[k], None, minter),
-                        |si| surface_units.get(si).and_then(|u| u.raw_geometry.as_ref()),
-                        |pi| pcurve_units.get(pi).and_then(|u| u.raw_nurbs.as_ref()),
-                    )?),
-                ))
-            }
+                    (tables[k], None, minter),
+                    |si| {
+                        snap_surfaces
+                            .get_at(k, si)
+                            .and_then(|u| u.raw_geometry.as_ref())
+                    },
+                    |pi| {
+                        snap_pcurves
+                            .get_at(k, pi)
+                            .and_then(|u| u.raw_nurbs.as_ref())
+                    },
+                )?),
+            )),
             S2Job::SavedEdge(k, e) => Ok(S2Out::SavedEdge(
                 k,
                 e,
@@ -1319,16 +1826,12 @@ impl AsmIncrementalEngine {
             }
         }
 
-        let mut run_curves = self.state.curve_units.clone();
-        let mut snap_curves = Vec::with_capacity(step_count);
-        for (plan0, batch) in plans.iter_mut().zip(&batches) {
+        let mut snap_curves = WaveSlotHistory::new(&self.state.curve_units);
+        for (step_idx, (plan0, batch)) in plans.iter_mut().zip(&batches).enumerate() {
             let mut edges_added = false;
             for (cv_slot, res) in &batch.curves {
-                if res.curve_decoded || res.sticky_undecoded {
-                    run_curves.insert(*cv_slot, Arc::clone(res));
-                } else {
-                    run_curves.remove(*cv_slot);
-                }
+                let active = res.curve_decoded || res.sticky_undecoded;
+                snap_curves.record(step_idx, *cv_slot, active.then(|| Arc::clone(res)));
                 if let Some(edges) = plan0.graph.curve_edges_rev.get(*cv_slot) {
                     for e in edges.iter() {
                         plan0.delta.dirty_edges.push(e);
@@ -1344,7 +1847,6 @@ impl AsmIncrementalEngine {
                 sort_dedup(&mut plan0.delta.dirty_edges);
                 sort_dedup(&mut plan0.delta.dirty_coedges);
             }
-            snap_curves.push(run_curves.clone());
         }
 
         Ok(WaveS2Output {
@@ -1353,14 +1855,18 @@ impl AsmIncrementalEngine {
         })
     }
 
-    fn run_wave_subphase3a_and_shells(
-        &self,
+    fn run_wave_subphase3a_and_shells<'a>(
+        &'a self,
         plans: &[PlannedStep0],
         steps: &[WaveStepInput<'_>],
-        s1_out: &mut WaveS1Output,
-        s2_out: &WaveS2Output,
+        (snap_surfaces, snap_pcurves): (
+            &WaveSlotHistory<'_, Arc<SurfaceUnitResult>>,
+            &WaveSlotHistory<'_, Arc<RawPcurveUnitResult>>,
+        ),
+        dirty_restate: &mut [FastSet<i64>],
+        s2_out: &WaveS2Output<'_>,
         exec: (usize, &DecodeCheckpoint, &ScopeMinter),
-    ) -> Result<WaveS3aOutput, CodecError> {
+    ) -> Result<WaveS3aOutput<'a>, CodecError> {
         enum S3aJob {
             Edge(usize, i64),
             Coedge(usize, i64),
@@ -1377,10 +1883,7 @@ impl AsmIncrementalEngine {
         }
 
         let (workers, checkpoint, minter) = exec;
-        let snap_surfaces = &s1_out.snap_surfaces;
-        let snap_pcurves = &s1_out.snap_pcurves;
         let snap_curves = &s2_out.snap_curves;
-        let dirty_restate = &mut s1_out.dirty_restate;
         let step_count = plans.len();
         let mut jobs = Vec::<S3aJob>::new();
         for (k, plan0) in plans.iter().enumerate() {
@@ -1407,7 +1910,7 @@ impl AsmIncrementalEngine {
                 let g = &plans[k].graph;
                 let cv_unit = g
                     .ref_at_slot(e, 8)
-                    .and_then(|cv| snap_curves[k].get(cv).map(Arc::as_ref));
+                    .and_then(|cv| snap_curves.get_at(k, cv).map(Arc::as_ref));
                 Ok(S3aOut::Edge(
                     k,
                     e,
@@ -1419,7 +1922,7 @@ impl AsmIncrementalEngine {
                 let pc_unit = g
                     .record(ce)
                     .and_then(coedge_pcurve_ref)
-                    .and_then(|pc| snap_pcurves[k].get(pc).map(Arc::as_ref));
+                    .and_then(|pc| snap_pcurves.get_at(k, pc).map(Arc::as_ref));
                 Ok(S3aOut::Coedge(
                     k,
                     ce,
@@ -1445,7 +1948,7 @@ impl AsmIncrementalEngine {
                 let g = &plans[k].graph;
                 let su = g
                     .ref_at_slot(f, 7)
-                    .and_then(|s| snap_surfaces[k].get(s).map(Arc::as_ref));
+                    .and_then(|s| snap_surfaces.get_at(k, s).map(Arc::as_ref));
                 Ok(S3aOut::Face(
                     k,
                     f,
@@ -1471,16 +1974,11 @@ impl AsmIncrementalEngine {
             }
         }
 
-        let mut run_edges = self.state.edge_units.clone();
-        let mut run_coedges = self.state.coedge_units.clone();
-        let mut run_loops = self.state.loop_units.clone();
-        let mut run_faces = self.state.face_units.clone();
-        let mut run_shells = self.state.shell_units.clone();
-        let mut snap_edges = Vec::with_capacity(step_count);
-        let mut snap_coedges = Vec::with_capacity(step_count);
-        let mut snap_loops = Vec::with_capacity(step_count);
-        let mut snap_faces = Vec::with_capacity(step_count);
-        let mut snap_shells = Vec::with_capacity(step_count);
+        let mut snap_edges = WaveSlotHistory::new(&self.state.edge_units);
+        let mut snap_coedges = WaveSlotHistory::new(&self.state.coedge_units);
+        let mut snap_loops = WaveSlotHistory::new(&self.state.loop_units);
+        let mut snap_faces = WaveSlotHistory::new(&self.state.face_units);
+        let mut snap_shells = WaveSlotHistory::new(&self.state.shell_units);
         let mut dirty_regions_all = Vec::with_capacity(step_count);
         let mut dirty_restate_all = Vec::with_capacity(step_count);
         let mut dirty_post_edges_all = Vec::with_capacity(step_count);
@@ -1488,21 +1986,18 @@ impl AsmIncrementalEngine {
         for k in 0..step_count {
             let plan0 = &plans[k];
             let batch = &batches[k];
-            let restate = std::mem::take(&mut dirty_restate[k]);
-            let mut restate = restate;
+            let mut restate = std::mem::take(&mut dirty_restate[k]);
             let mut post_edges = FastSet::default();
 
-            // Edges first (reads pre-step-k `run_coedges`, matching `execute_single_step`).
+            // Edges first (reads pre-step-k `snap_coedges`, matching `execute_single_step`).
             for (e_slot, res) in &batch.edges {
-                if res.raw_edge.is_some() || res.dangling_curve_stat || res.tedge_tol_unresolved {
-                    run_edges.insert(*e_slot, Arc::clone(res));
-                } else {
-                    run_edges.remove(*e_slot);
-                }
+                let keep =
+                    res.raw_edge.is_some() || res.dangling_curve_stat || res.tedge_tol_unresolved;
+                snap_edges.record(k, *e_slot, keep.then(|| Arc::clone(res)));
                 post_edges.insert(*e_slot);
                 if let Some(coedges) = plan0.graph.edge_coedges_rev.get(*e_slot) {
                     for ce in coedges.iter() {
-                        if let Some(cu) = run_coedges.get(ce) {
+                        if let Some(cu) = snap_coedges.get_latest(ce) {
                             if let Some(pc) = cu.pcurve_slot {
                                 restate.insert(pc);
                             }
@@ -1512,7 +2007,7 @@ impl AsmIncrementalEngine {
             }
             // Coedges second.
             for (ce_slot, res) in &batch.coedges {
-                if let Some(old) = run_coedges.remove(*ce_slot) {
+                if let Some(old) = snap_coedges.get_latest(*ce_slot) {
                     if let Some(old_pc) = old.pcurve_slot {
                         restate.insert(old_pc);
                     }
@@ -1520,20 +2015,18 @@ impl AsmIncrementalEngine {
                 if let Some(pc) = res.pcurve_slot {
                     restate.insert(pc);
                 }
-                if res.raw_coedge.is_some() {
-                    run_coedges.insert(*ce_slot, Arc::clone(res));
-                }
+                snap_coedges.record(
+                    k,
+                    *ce_slot,
+                    res.raw_coedge.is_some().then(|| Arc::clone(res)),
+                );
             }
-            // Loops third (reads post-coedge `run_coedges`).
+            // Loops third (reads post-coedge `snap_coedges`).
             for (lp_slot, res) in &batch.loops {
-                if res.emitted.is_some() {
-                    run_loops.insert(*lp_slot, Arc::clone(res));
-                } else {
-                    run_loops.remove(*lp_slot);
-                }
+                snap_loops.record(k, *lp_slot, res.emitted.is_some().then(|| Arc::clone(res)));
                 if let Some(coedges) = plan0.graph.loop_coedges_rev.get(*lp_slot) {
                     for ce in coedges.iter() {
-                        if let Some(cu) = run_coedges.get(ce) {
+                        if let Some(cu) = snap_coedges.get_latest(ce) {
                             if let Some(pc) = cu.pcurve_slot {
                                 restate.insert(pc);
                             }
@@ -1543,11 +2036,7 @@ impl AsmIncrementalEngine {
             }
             // Faces fourth.
             for (f_slot, res) in &batch.faces {
-                if res.emitted.is_some() {
-                    run_faces.insert(*f_slot, Arc::clone(res));
-                } else {
-                    run_faces.remove(*f_slot);
-                }
+                snap_faces.record(k, *f_slot, res.emitted.is_some().then(|| Arc::clone(res)));
                 if let Some(walk) = plan0.graph.face_walks.get(*f_slot) {
                     for &(pc, _) in walk.pcurve_uses.iter() {
                         restate.insert(pc);
@@ -1555,71 +2044,40 @@ impl AsmIncrementalEngine {
                 }
             }
             // Point/vertex reverse deps for Subphase 4a & 4c.
-            for &pt in &plan0.delta.dirty_points {
-                if let Some(verts) = plan0.graph.point_vertices_rev.get(pt) {
-                    for v in verts.iter() {
-                        if let Some(edges) = plan0.graph.vertex_edges_rev.get(v) {
-                            for e in edges.iter() {
-                                post_edges.insert(e);
-                                if let Some(coedges) = plan0.graph.edge_coedges_rev.get(e) {
-                                    for ce in coedges.iter() {
-                                        if let Some(cu) = run_coedges.get(ce) {
-                                            if let Some(pc) = cu.pcurve_slot {
-                                                restate.insert(pc);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            for &v in &plan0.delta.dirty_vertices {
-                if let Some(edges) = plan0.graph.vertex_edges_rev.get(v) {
-                    for e in edges.iter() {
-                        post_edges.insert(e);
-                        if let Some(coedges) = plan0.graph.edge_coedges_rev.get(e) {
-                            for ce in coedges.iter() {
-                                if let Some(cu) = run_coedges.get(ce) {
-                                    if let Some(pc) = cu.pcurve_slot {
-                                        restate.insert(pc);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            mark_vertex_restate_deps_with(
+                &plan0.graph,
+                &plan0.delta.dirty_points,
+                &plan0.delta.dirty_vertices,
+                |ce| snap_coedges.get_latest(ce).and_then(|cu| cu.pcurve_slot),
+                &mut post_edges,
+                &mut restate,
+            );
             // Shells -> dirty_regions propagation.
             let mut dirty_regions: FastSet<i64> =
                 plan0.delta.dirty_regions.iter().copied().collect();
             for (shell_slot, outcome) in &batch.shells {
-                if let Some(old) = run_shells.remove(*shell_slot) {
-                    if let ShellUnitOutcome::Emitted { region_slot, .. } = *old {
+                if let Some(old) = snap_shells.get_latest(*shell_slot) {
+                    if let ShellUnitOutcome::Emitted { region_slot, .. } = **old {
                         dirty_regions.insert(region_slot);
                     }
                 }
                 match outcome.as_ref() {
                     ShellUnitOutcome::Emitted { region_slot, .. } => {
                         dirty_regions.insert(*region_slot);
-                        run_shells.insert(*shell_slot, Arc::clone(outcome));
+                        snap_shells.record(k, *shell_slot, Some(Arc::clone(outcome)));
                     }
                     ShellUnitOutcome::RetainedUnknown => {
-                        run_shells.insert(*shell_slot, Arc::clone(outcome));
+                        snap_shells.record(k, *shell_slot, Some(Arc::clone(outcome)));
                         if let Some(reg) = plan0.graph.ref_at_slot(*shell_slot, 7) {
                             dirty_regions.insert(reg);
                         }
                     }
-                    ShellUnitOutcome::Absent => {}
+                    ShellUnitOutcome::Absent => {
+                        snap_shells.record(k, *shell_slot, None);
+                    }
                 }
             }
 
-            snap_edges.push(run_edges.clone());
-            snap_coedges.push(run_coedges.clone());
-            snap_loops.push(run_loops.clone());
-            snap_faces.push(run_faces.clone());
-            snap_shells.push(run_shells.clone());
             dirty_regions_all.push(into_sorted_vec(dirty_regions));
             dirty_restate_all.push(into_sorted_vec(restate));
             dirty_post_edges_all.push(into_sorted_vec(post_edges));
@@ -1639,7 +2097,7 @@ impl AsmIncrementalEngine {
     }
 
     fn run_wave_regions_restate_post_edges(
-        inputs: &WaveMidInputs<'_>,
+        inputs: &WaveMidInputs<'_, '_>,
         workers: usize,
         checkpoint: &DecodeCheckpoint,
         minter: &ScopeMinter,
@@ -1687,13 +2145,12 @@ impl AsmIncrementalEngine {
 
         let outs = parallel_map(&jobs, workers, checkpoint, |lctx, job| match *job {
             WaveMidJob::Region(k, r) => {
-                let shell_units = &snap_shells[k];
                 let res = compute_region_unit(
                     &plans[k].graph,
                     r,
                     |s| {
                         matches!(
-                            shell_units.get(s).map(Arc::as_ref),
+                            snap_shells.get_at(k, s).map(Arc::as_ref),
                             Some(ShellUnitOutcome::Emitted { .. })
                         )
                     },
@@ -1702,31 +2159,31 @@ impl AsmIncrementalEngine {
                 Ok(WaveMidOut::Region(k, r, Arc::new(res)))
             }
             WaveMidJob::Restate(k, pc_slot) => {
-                let Some(raw_pc_unit) = snap_pcurves[k].get(pc_slot) else {
+                let Some(raw_pc_unit) = snap_pcurves.get_at(k, pc_slot) else {
                     return Ok(WaveMidOut::Restate(k, None));
                 };
                 let Some((pc_order_key, raw_pcurve)) = &raw_pc_unit.raw_pcurve else {
                     return Ok(WaveMidOut::Restate(k, None));
                 };
                 let graph = &plans[k].graph;
-                let coedge_units = &snap_coedges[k];
                 let mut ref_coedges: Vec<(i64, &CoedgeUnitResult)> = Vec::new();
                 if let Some(ce_set) = graph.pcurve_coedges_rev.get(pc_slot) {
                     for ce_slot in ce_set.iter() {
-                        if let Some(cu) = coedge_units.get(ce_slot) {
+                        if let Some(cu) = snap_coedges.get_at(k, ce_slot) {
                             if cu.raw_coedge.is_some() {
                                 ref_coedges.push((ce_slot, cu.as_ref()));
                             }
                         }
                     }
                 }
-                let lookups = RestateUnitLookups {
-                    loops: &snap_loops[k],
-                    faces: &snap_faces[k],
-                    surfaces: &snap_surfaces[k],
-                    edges: &snap_edges[k],
-                    vertices: &snap_vertices[k],
-                    points: &snap_points[k],
+                let lookups = WaveRestateUnitLookups {
+                    step: k,
+                    loops: snap_loops,
+                    faces: snap_faces,
+                    surfaces: snap_surfaces,
+                    edges: snap_edges,
+                    vertices: snap_vertices,
+                    points: snap_points,
                 };
                 let restate = compute_pcurve_restate(
                     lctx,
@@ -1741,12 +2198,12 @@ impl AsmIncrementalEngine {
                 ))
             }
             WaveMidJob::PostEdge(k, e_slot) => {
-                let row = compute_post_edge_row(
+                let row = compute_post_edge_row_with(
                     &plans[k].graph,
-                    &snap_edges[k],
-                    &snap_vertices[k],
-                    &snap_points[k],
-                    &snap_curves[k],
+                    |s| snap_edges.get_at(k, s).map(Arc::as_ref),
+                    |s| snap_vertices.get_at(k, s).map(Arc::as_ref),
+                    |s| snap_points.get_at(k, s).map(Arc::as_ref),
+                    |s| snap_curves.get_at(k, s).map(Arc::as_ref),
                     e_slot,
                     minter,
                 )?;
@@ -1879,6 +2336,7 @@ impl AsmIncrementalEngine {
         checkpoint: &DecodeCheckpoint,
         minter: &ScopeMinter,
         pre: PrecomputedWaveStep,
+        workers: usize,
     ) -> Result<AsmStepOutput, AsmStepError> {
         let PrecomputedWaveStep {
             plan0,
@@ -1891,7 +2349,6 @@ impl AsmIncrementalEngine {
             s4a_restate,
             s4b,
             s4c_post_edges,
-            units,
         } = pre;
         let PlannedStep0 {
             graph,
@@ -1927,17 +2384,23 @@ impl AsmIncrementalEngine {
             stats_sub_kind(&mut self.state.stats.missing_face_surface_kinds, missing, 1);
         }
         for missing in &delta.face_walk_missing_surface_added {
-            stats_add_kind(&mut self.state.stats.missing_face_surface_kinds, missing, 1);
+            stats_add_kind(&mut self.state.stats.missing_face_surface_kinds, missing, 1)?;
         }
         if delta.face_walk_dangling_pcurves_delta > 0 {
-            let n = usize::try_from(delta.face_walk_dangling_pcurves_delta).unwrap_or(0);
+            let n = usize::try_from(delta.face_walk_dangling_pcurves_delta)
+                .map_err(|_| CodecError::malformed("ASM dangling pcurve delta exceeds usize"))?;
             stats_add_kind(
                 &mut self.state.stats.undecoded_pcurve_kinds,
                 "dangling-reference",
                 n,
-            );
+            )?;
         } else if delta.face_walk_dangling_pcurves_delta < 0 {
-            let n = usize::try_from(-delta.face_walk_dangling_pcurves_delta).unwrap_or(0);
+            let mag: i64 = delta
+                .face_walk_dangling_pcurves_delta
+                .checked_neg()
+                .ok_or_else(|| CodecError::malformed("ASM dangling pcurve delta overflow"))?;
+            let n = usize::try_from(mag)
+                .map_err(|_| CodecError::malformed("ASM dangling pcurve delta exceeds usize"))?;
             stats_sub_kind(
                 &mut self.state.stats.undecoded_pcurve_kinds,
                 "dangling-reference",
@@ -1970,13 +2433,13 @@ impl AsmIncrementalEngine {
                             face_stat,
                             usize::try_from(old_applied).unwrap_or(0),
                             false,
-                        );
+                        )?;
                         apply_unknown_face_stat(
                             &mut self.state.stats,
                             face_stat,
                             usize::try_from(new_fc).unwrap_or(0),
                             true,
-                        );
+                        )?;
                         if new_fc == 0 {
                             self.state.surface_unit_face_count_applied.remove(surf_slot);
                         } else {
@@ -1991,58 +2454,48 @@ impl AsmIncrementalEngine {
 
         let mut manifest = DirtyEditManifest::default();
         manifest.set_changed_slots(delta.changed_slots.clone());
+        let mut pending = PendingArenaEdits::default();
 
-        // Subphase 1 fold.
+        // Subphase 1 fold (in-place `O(Δ)` updates).
 
-        let old_points = std::mem::replace(&mut self.state.point_units, units.points);
         for (slot, res) in s1.points {
-            if let Some(old) = old_points.get(slot) {
+            let old = if res.emitted.is_some() {
+                self.state.point_units.insert(slot, Arc::clone(&res))
+            } else {
+                self.state.point_units.remove(slot)
+            };
+            if let Some(old) = old {
                 if let Some((old_key, _)) = &old.emitted {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.points,
-                        ArenaKind::Points,
-                        *old_key,
-                        &mut manifest,
-                    );
+                    pending.points.push((*old_key, None));
                 }
             }
             if let Some((key, pt)) = &res.emitted {
-                AsmPagedArenas::set(
-                    &mut self.state.arenas.points,
-                    ArenaKind::Points,
-                    *key,
-                    Arc::clone(pt),
-                    &mut manifest,
-                );
+                pending.points.push((*key, Some(Arc::clone(pt))));
             }
         }
 
-        let old_vertices = std::mem::replace(&mut self.state.vertex_units, units.vertices);
         for (slot, res) in s1.vertices {
-            if let Some(old) = old_vertices.get(slot) {
+            let old = if res.emitted.is_some() {
+                self.state.vertex_units.insert(slot, Arc::clone(&res))
+            } else {
+                self.state.vertex_units.remove(slot)
+            };
+            if let Some(old) = old {
                 if let Some((old_key, _)) = &old.emitted {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.vertices,
-                        ArenaKind::Vertices,
-                        *old_key,
-                        &mut manifest,
-                    );
+                    pending.vertices.push((*old_key, None));
                 }
             }
             if let Some((key, v)) = &res.emitted {
-                AsmPagedArenas::set(
-                    &mut self.state.arenas.vertices,
-                    ArenaKind::Vertices,
-                    *key,
-                    Arc::clone(v),
-                    &mut manifest,
-                );
+                pending.vertices.push((*key, Some(Arc::clone(v))));
             }
         }
 
-        let old_surfaces = std::mem::replace(&mut self.state.surface_units, units.surfaces);
         for (slot, res_opt) in s1.surfaces {
-            if let Some(old) = old_surfaces.get(slot) {
+            let old = match &res_opt {
+                Some(res) => self.state.surface_units.insert(slot, Arc::clone(res)),
+                None => self.state.surface_units.remove(slot),
+            };
+            if let Some(old) = old {
                 self.state.unit_trace_totals.remove_trace(&old.trace);
                 self.state.stats.remove(&old.stats);
                 if let Some(face_stat) = &old.unknown_face_stat {
@@ -2056,41 +2509,21 @@ impl AsmIncrementalEngine {
                         face_stat,
                         usize::try_from(old_applied).unwrap_or(0),
                         false,
-                    );
+                    )?;
                 } else {
                     self.state.surface_unit_face_count_applied.remove(slot);
                 }
                 for (k, _) in &old.surfaces {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.surfaces,
-                        ArenaKind::Surfaces,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.surfaces.push((*k, None));
                 }
                 for (k, _) in &old.curves {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.curves,
-                        ArenaKind::Curves,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.curves.push((*k, None));
                 }
                 for (k, _) in &old.procedural_surfaces {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.procedural_surfaces,
-                        ArenaKind::ProceduralSurfaces,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.procedural_surfaces.push((*k, None));
                 }
                 for (k, _) in &old.procedural_curves {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.procedural_curves,
-                        ArenaKind::ProceduralCurves,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.procedural_curves.push((*k, None));
                 }
             }
             if let Some(res) = res_opt {
@@ -2109,47 +2542,17 @@ impl AsmIncrementalEngine {
                         face_stat,
                         usize::try_from(fc).unwrap_or(0),
                         true,
-                    );
+                    )?;
                     if fc > 0 {
                         self.state.surface_unit_face_count_applied.insert(slot, fc);
                     }
                 }
-                for (k, s) in &res.surfaces {
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.surfaces,
-                        ArenaKind::Surfaces,
-                        *k,
-                        Arc::clone(s),
-                        &mut manifest,
-                    );
-                }
-                for (k, c) in &res.curves {
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.curves,
-                        ArenaKind::Curves,
-                        *k,
-                        Arc::clone(c),
-                        &mut manifest,
-                    );
-                }
-                for (k, ps) in &res.procedural_surfaces {
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.procedural_surfaces,
-                        ArenaKind::ProceduralSurfaces,
-                        *k,
-                        Arc::clone(ps),
-                        &mut manifest,
-                    );
-                }
-                for (k, pc) in &res.procedural_curves {
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.procedural_curves,
-                        ArenaKind::ProceduralCurves,
-                        *k,
-                        Arc::clone(pc),
-                        &mut manifest,
-                    );
-                }
+                pending.insert_carrier_geometry(
+                    &res.surfaces,
+                    &res.curves,
+                    &res.procedural_surfaces,
+                    &res.procedural_curves,
+                );
                 let mut dyn_mask = 0_u8;
                 if res.undecoded_carrier {
                     dyn_mask |= PassthroughTriggerMask::UNDECODED_CARRIER;
@@ -2165,127 +2568,61 @@ impl AsmIncrementalEngine {
             }
         }
 
-        let old_pcurves = std::mem::replace(&mut self.state.raw_pcurve_units, units.pcurves);
         for (slot, res_opt) in s1.pcurves {
-            if let Some(old) = old_pcurves.get(slot) {
+            let old = match &res_opt {
+                Some(res) => self.state.raw_pcurve_units.insert(slot, Arc::clone(res)),
+                None => self.state.raw_pcurve_units.remove(slot),
+            };
+            if let Some(old) = old {
                 self.state.unit_trace_totals.remove_trace(&old.trace);
-                if old.undecoded_uses > 0 {
-                    stats_sub_kind(
-                        &mut self.state.stats.undecoded_pcurve_kinds,
-                        &old.head_name,
-                        old.undecoded_uses,
-                    );
-                }
+                apply_raw_pcurve_stats(&mut self.state.stats, &old, false)?;
                 if let Some((k, _)) = &old.raw_pcurve {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.pcurves,
-                        ArenaKind::Pcurves,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.pcurves.push((*k, None));
                 }
             }
             if let Some(res) = res_opt {
                 self.state.unit_trace_totals.add_trace(&res.trace);
-                if res.undecoded_uses > 0 {
-                    stats_add_kind(
-                        &mut self.state.stats.undecoded_pcurve_kinds,
-                        &res.head_name,
-                        res.undecoded_uses,
-                    );
-                }
+                apply_raw_pcurve_stats(&mut self.state.stats, &res, true)?;
                 if let Some((k, pc)) = &res.raw_pcurve {
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.pcurves,
-                        ArenaKind::Pcurves,
-                        *k,
-                        Arc::clone(pc),
-                        &mut manifest,
-                    );
+                    pending.pcurves.push((*k, Some(Arc::clone(pc))));
                 }
             }
         }
 
         // Subphase 2 fold.
 
-        let old_curves = std::mem::replace(&mut self.state.curve_units, units.curves);
         for (cv_slot, res) in s2.curves {
-            if let Some(old) = old_curves.get(cv_slot) {
+            let active = res.curve_decoded || res.sticky_undecoded;
+            let old = if active {
+                self.state.curve_units.insert(cv_slot, Arc::clone(&res))
+            } else {
+                self.state.curve_units.remove(cv_slot)
+            };
+            if let Some(old) = old {
                 self.state.unit_trace_totals.remove_trace(&old.trace);
                 self.state.stats.remove(&old.stats);
                 for (k, _) in &old.curves {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.curves,
-                        ArenaKind::Curves,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.curves.push((*k, None));
                 }
                 for (k, _) in &old.surfaces {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.surfaces,
-                        ArenaKind::Surfaces,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.surfaces.push((*k, None));
                 }
                 for (k, _) in &old.procedural_surfaces {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.procedural_surfaces,
-                        ArenaKind::ProceduralSurfaces,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.procedural_surfaces.push((*k, None));
                 }
                 for (k, _) in &old.procedural_curves {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.procedural_curves,
-                        ArenaKind::ProceduralCurves,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.procedural_curves.push((*k, None));
                 }
             }
-            let active = res.curve_decoded || res.sticky_undecoded;
             if active {
                 self.state.unit_trace_totals.add_trace(&res.trace);
                 self.state.stats.merge(&res.stats);
-                for (k, c) in &res.curves {
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.curves,
-                        ArenaKind::Curves,
-                        *k,
-                        Arc::clone(c),
-                        &mut manifest,
-                    );
-                }
-                for (k, s) in &res.surfaces {
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.surfaces,
-                        ArenaKind::Surfaces,
-                        *k,
-                        Arc::clone(s),
-                        &mut manifest,
-                    );
-                }
-                for (k, ps) in &res.procedural_surfaces {
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.procedural_surfaces,
-                        ArenaKind::ProceduralSurfaces,
-                        *k,
-                        Arc::clone(ps),
-                        &mut manifest,
-                    );
-                }
-                for (k, pc) in &res.procedural_curves {
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.procedural_curves,
-                        ArenaKind::ProceduralCurves,
-                        *k,
-                        Arc::clone(pc),
-                        &mut manifest,
-                    );
-                }
+                pending.insert_carrier_geometry(
+                    &res.surfaces,
+                    &res.curves,
+                    &res.procedural_surfaces,
+                    &res.procedural_curves,
+                );
                 let dyn_mask = if res.sticky_undecoded {
                     PassthroughTriggerMask::UNDECODED_CARRIER
                 } else {
@@ -2302,57 +2639,24 @@ impl AsmIncrementalEngine {
         for (edge_slot, res) in s2.saved_edges {
             if let Some(old) = self.state.saved_edge_units.remove(edge_slot) {
                 if let Some((k, _)) = &old.body {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.bodies,
-                        ArenaKind::Bodies,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.bodies.push((*k, None));
                 }
                 if let Some((k, _)) = &old.region {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.regions,
-                        ArenaKind::Regions,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.regions.push((*k, None));
                 }
                 if let Some((k, _)) = &old.shell {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.shells,
-                        ArenaKind::Shells,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.shells.push((*k, None));
                 }
             }
             if res.body.is_some() {
                 if let Some((k, b)) = &res.body {
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.bodies,
-                        ArenaKind::Bodies,
-                        *k,
-                        Arc::clone(b),
-                        &mut manifest,
-                    );
+                    pending.bodies.push((*k, Some(Arc::clone(b))));
                 }
                 if let Some((k, r)) = &res.region {
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.regions,
-                        ArenaKind::Regions,
-                        *k,
-                        Arc::clone(r),
-                        &mut manifest,
-                    );
+                    pending.regions.push((*k, Some(Arc::clone(r))));
                 }
                 if let Some((k, s)) = &res.shell {
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.shells,
-                        ArenaKind::Shells,
-                        *k,
-                        Arc::clone(s),
-                        &mut manifest,
-                    );
+                    pending.shells.push((*k, Some(Arc::clone(s))));
                 }
                 self.state.saved_edge_units.insert(edge_slot, res);
             }
@@ -2363,9 +2667,15 @@ impl AsmIncrementalEngine {
         let mut face_name_delta_bytes: i128 = 0;
         let mut dirty_bodies_for_kind = FastSet::default();
 
-        let old_edges = std::mem::replace(&mut self.state.edge_units, units.edges);
         for (e_slot, res) in s3a.edges {
-            if let Some(old) = old_edges.get(e_slot) {
+            let keep =
+                res.raw_edge.is_some() || res.dangling_curve_stat || res.tedge_tol_unresolved;
+            let old = if keep {
+                self.state.edge_units.insert(e_slot, Arc::clone(&res))
+            } else {
+                self.state.edge_units.remove(e_slot)
+            };
+            if let Some(old) = old {
                 if old.dangling_curve_stat {
                     stats_sub_kind(
                         &mut self.state.stats.procedural_curve_kinds,
@@ -2381,28 +2691,13 @@ impl AsmIncrementalEngine {
                     );
                 }
                 if let Some((k, _)) = &old.raw_edge {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.edges,
-                        ArenaKind::Edges,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.edges.push((*k, None));
                 }
                 if let Some((k, _)) = &old.undecoded_edge {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.undecoded_procedural_curve_edges,
-                        ArenaKind::UndecodedProceduralCurveEdges,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.undecoded_procedural_curve_edges.push((*k, None));
                 }
                 if let Some((k, _)) = &old.approximated_edge {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.approximated_procedural_curve_edges,
-                        ArenaKind::ApproximatedProceduralCurveEdges,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.approximated_procedural_curve_edges.push((*k, None));
                 }
             }
             if res.dangling_curve_stat {
@@ -2410,219 +2705,151 @@ impl AsmIncrementalEngine {
                     &mut self.state.stats.procedural_curve_kinds,
                     "dangling-reference",
                     1,
-                );
+                )?;
             }
             if res.tedge_tol_unresolved {
                 stats_add_kind(
                     &mut self.state.stats.other_record_kinds,
                     crate::brep::stats::TEDGE_TOLERANCE_UNRESOLVED,
                     1,
-                );
+                )?;
             }
             if let Some((k, edge)) = &res.raw_edge {
-                AsmPagedArenas::set(
-                    &mut self.state.arenas.edges,
-                    ArenaKind::Edges,
-                    *k,
-                    Arc::clone(edge),
-                    &mut manifest,
-                );
+                pending.edges.push((*k, Some(Arc::clone(edge))));
             }
             if let Some((k, ue)) = &res.undecoded_edge {
-                AsmPagedArenas::set(
-                    &mut self.state.arenas.undecoded_procedural_curve_edges,
-                    ArenaKind::UndecodedProceduralCurveEdges,
-                    *k,
-                    Arc::clone(ue),
-                    &mut manifest,
-                );
+                pending
+                    .undecoded_procedural_curve_edges
+                    .push((*k, Some(Arc::clone(ue))));
             }
             if let Some((k, ae)) = &res.approximated_edge {
-                AsmPagedArenas::set(
-                    &mut self.state.arenas.approximated_procedural_curve_edges,
-                    ArenaKind::ApproximatedProceduralCurveEdges,
-                    *k,
-                    Arc::clone(ae),
-                    &mut manifest,
-                );
+                pending
+                    .approximated_procedural_curve_edges
+                    .push((*k, Some(Arc::clone(ae))));
             }
         }
 
-        let old_coedges = std::mem::replace(&mut self.state.coedge_units, units.coedges);
         for (ce_slot, res) in s3a.coedges {
-            if let Some(old) = old_coedges.get(ce_slot) {
+            let old = if res.raw_coedge.is_some() {
+                self.state.coedge_units.insert(ce_slot, Arc::clone(&res))
+            } else {
+                self.state.coedge_units.remove(ce_slot)
+            };
+            if let Some(old) = old {
                 self.state.stats.remove(&old.stats);
-                self.unlink_coedge_body_contrib(ce_slot, &mut dirty_bodies_for_kind);
+                self.unlink_coedge_body_contrib(ce_slot, &mut dirty_bodies_for_kind)?;
                 if let Some((k, _)) = &old.raw_coedge {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.coedges,
-                        ArenaKind::Coedges,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.coedges.push((*k, None));
                     if let Some(old_lp) = old.owner_loop_slot {
-                        Self::remove_from_set_map(
-                            &mut self.state.loop_emitted_coedges,
-                            old_lp,
-                            ce_slot,
-                        );
+                        self.state.loop_emitted_coedges.remove_rev(old_lp, &ce_slot);
                     }
                     if let Some(old_edge) = old.edge_slot {
-                        Self::remove_from_set_map(
-                            &mut self.state.edge_emitted_coedges,
-                            old_edge,
-                            ce_slot,
-                        );
+                        self.state
+                            .edge_emitted_coedges
+                            .remove_rev(old_edge, &ce_slot);
                     }
                 }
                 if let Some((k, _)) = &old.use_curve {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.curves,
-                        ArenaKind::Curves,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.curves.push((*k, None));
                 }
             }
             if let Some((k, coedge)) = &res.raw_coedge {
-                AsmPagedArenas::set(
-                    &mut self.state.arenas.coedges,
-                    ArenaKind::Coedges,
-                    *k,
-                    Arc::clone(coedge),
-                    &mut manifest,
-                );
+                pending.coedges.push((*k, Some(Arc::clone(coedge))));
                 if let Some(lp) = res.owner_loop_slot {
-                    Self::insert_into_set_map(&mut self.state.loop_emitted_coedges, lp, ce_slot);
+                    self.state.loop_emitted_coedges.insert_rev(lp, ce_slot);
                 }
                 if let Some(edge_slot) = res.edge_slot {
-                    Self::insert_into_set_map(
-                        &mut self.state.edge_emitted_coedges,
-                        edge_slot,
-                        ce_slot,
-                    );
+                    self.state
+                        .edge_emitted_coedges
+                        .insert_rev(edge_slot, ce_slot);
                 }
             }
             if let Some((k, uc)) = &res.use_curve {
-                AsmPagedArenas::set(
-                    &mut self.state.arenas.curves,
-                    ArenaKind::Curves,
-                    *k,
-                    Arc::clone(uc),
-                    &mut manifest,
-                );
+                pending.curves.push((*k, Some(Arc::clone(uc))));
             }
             if res.raw_coedge.is_some() {
                 self.state.stats.merge(&res.stats);
-                self.bind_coedge_body_contrib(ce_slot, &mut dirty_bodies_for_kind);
+                self.bind_coedge_body_contrib(ce_slot, &mut dirty_bodies_for_kind)?;
             }
         }
 
-        let old_loops = std::mem::replace(&mut self.state.loop_units, units.loops);
         for (lp_slot, res) in s3a.loops {
+            let old = if res.emitted.is_some() {
+                self.state.loop_units.insert(lp_slot, Arc::clone(&res))
+            } else {
+                self.state.loop_units.remove(lp_slot)
+            };
             let mut old_face_opt = None;
-            if let Some(old) = old_loops.get(lp_slot) {
+            if let Some(old) = old {
                 if let Some((k, _)) = &old.emitted {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.loops,
-                        ArenaKind::Loops,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.loops.push((*k, None));
                     old_face_opt = old.face_slot;
                     if let Some(old_face) = old_face_opt {
-                        Self::remove_from_set_map(
-                            &mut self.state.face_emitted_loops,
-                            old_face,
-                            lp_slot,
-                        );
+                        self.state.face_emitted_loops.remove_rev(old_face, &lp_slot);
                     }
                 }
             }
             let mut new_face_opt = None;
             if let Some((k, lp)) = &res.emitted {
-                AsmPagedArenas::set(
-                    &mut self.state.arenas.loops,
-                    ArenaKind::Loops,
-                    *k,
-                    Arc::clone(lp),
-                    &mut manifest,
-                );
+                pending.loops.push((*k, Some(Arc::clone(lp))));
                 new_face_opt = res.face_slot;
                 if let Some(face_slot) = new_face_opt {
-                    Self::insert_into_set_map(
-                        &mut self.state.face_emitted_loops,
-                        face_slot,
-                        lp_slot,
-                    );
+                    self.state.face_emitted_loops.insert_rev(face_slot, lp_slot);
                 }
             }
             if old_face_opt != new_face_opt {
-                self.rebind_loop_coedges_body(lp_slot, &mut dirty_bodies_for_kind);
+                self.rebind_loop_coedges_body(lp_slot, &mut dirty_bodies_for_kind)?;
             }
         }
 
-        let old_faces = std::mem::replace(&mut self.state.face_units, units.faces);
         for (f_slot, res) in s3a.faces {
-            let old_face_body = self.unlink_face_body_contrib(f_slot, &mut dirty_bodies_for_kind);
-            if let Some(old) = old_faces.get(f_slot) {
-                face_name_delta_bytes -= i128::from(old.name_retained_bytes);
+            let old_face_body =
+                self.unlink_face_body_contrib(f_slot, &mut dirty_bodies_for_kind)?;
+            let old = if res.emitted.is_some() {
+                self.state.face_units.insert(f_slot, Arc::clone(&res))
+            } else {
+                self.state.face_units.remove(f_slot)
+            };
+            if let Some(old) = old {
+                face_name_delta_bytes = face_name_delta_bytes
+                    .checked_sub(i128::from(old.name_retained_bytes))
+                    .ok_or_else(|| {
+                        CodecError::malformed("ASM face attribute name byte delta overflow")
+                    })?;
                 if let Some((k, _)) = &old.emitted {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.faces,
-                        ArenaKind::Faces,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.faces.push((*k, None));
                     if let Some(old_shell) = old.shell_slot {
-                        Self::remove_from_set_map(
-                            &mut self.state.shell_emitted_faces,
-                            old_shell,
-                            f_slot,
-                        );
+                        self.state
+                            .shell_emitted_faces
+                            .remove_rev(old_shell, &f_slot);
                     }
                 }
                 if let Some((k, _)) = &old.unbounded {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.unbounded_faces,
-                        ArenaKind::UnboundedFaces,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.unbounded_faces.push((*k, None));
                 }
             }
-            face_name_delta_bytes += i128::from(res.name_retained_bytes);
+            face_name_delta_bytes = face_name_delta_bytes
+                .checked_add(i128::from(res.name_retained_bytes))
+                .ok_or_else(|| {
+                    CodecError::malformed("ASM face attribute name byte delta overflow")
+                })?;
             if let Some((k, face)) = &res.emitted {
-                AsmPagedArenas::set(
-                    &mut self.state.arenas.faces,
-                    ArenaKind::Faces,
-                    *k,
-                    Arc::clone(face),
-                    &mut manifest,
-                );
+                pending.faces.push((*k, Some(Arc::clone(face))));
                 if let Some(shell_slot) = res.shell_slot {
-                    Self::insert_into_set_map(
-                        &mut self.state.shell_emitted_faces,
-                        shell_slot,
-                        f_slot,
-                    );
+                    self.state
+                        .shell_emitted_faces
+                        .insert_rev(shell_slot, f_slot);
                 }
             }
             if let Some((k, ub)) = &res.unbounded {
-                AsmPagedArenas::set(
-                    &mut self.state.arenas.unbounded_faces,
-                    ArenaKind::UnboundedFaces,
-                    *k,
-                    Arc::clone(ub),
-                    &mut manifest,
-                );
+                pending.unbounded_faces.push((*k, Some(Arc::clone(ub))));
             }
             let mut new_face_body = None;
             if res.emitted.is_some() {
-                new_face_body = self.bind_face_body_contrib(f_slot, &mut dirty_bodies_for_kind);
+                new_face_body = self.bind_face_body_contrib(f_slot, &mut dirty_bodies_for_kind)?;
             }
             if old_face_body != new_face_body {
-                self.rebind_face_coedges_body(f_slot, &mut dirty_bodies_for_kind);
+                self.rebind_face_coedges_body(f_slot, &mut dirty_bodies_for_kind)?;
             }
         }
         if face_name_delta_bytes > 0 {
@@ -2631,7 +2858,10 @@ impl AsmIncrementalEngine {
             })?;
             self.state.unit_trace_totals.add_retained_bytes(bytes);
         } else if face_name_delta_bytes < 0 {
-            let bytes = u64::try_from(-face_name_delta_bytes).map_err(|_| {
+            let neg: i128 = face_name_delta_bytes.checked_neg().ok_or_else(|| {
+                CodecError::malformed("ASM face attribute name byte delta exceeds u64")
+            })?;
+            let bytes = u64::try_from(neg).map_err(|_| {
                 CodecError::malformed("ASM face attribute name byte delta exceeds u64")
             })?;
             self.state.unit_trace_totals.remove_retained_bytes(bytes);
@@ -2641,7 +2871,7 @@ impl AsmIncrementalEngine {
 
         for (shell_slot, outcome) in s3a.shells {
             let old_shell_body =
-                self.unlink_shell_body_contrib(shell_slot, &mut dirty_bodies_for_kind);
+                self.unlink_shell_body_contrib(shell_slot, &mut dirty_bodies_for_kind)?;
             if let Some(old_outcome) = self.state.shell_units.remove(shell_slot) {
                 if let ShellUnitOutcome::Emitted {
                     order_key,
@@ -2649,18 +2879,11 @@ impl AsmIncrementalEngine {
                     ..
                 } = *old_outcome
                 {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.shells,
-                        ArenaKind::Shells,
-                        order_key,
-                        &mut manifest,
-                    );
+                    pending.shells.push((order_key, None));
                     self.state.chain_order_shell_faces.remove(shell_slot);
-                    Self::remove_from_set_map(
-                        &mut self.state.region_emitted_shells,
-                        old_reg,
-                        shell_slot,
-                    );
+                    self.state
+                        .region_emitted_shells
+                        .remove_rev(old_reg, &shell_slot);
                 }
             }
 
@@ -2682,12 +2905,7 @@ impl AsmIncrementalEngine {
                         minter,
                     )?;
                     if let Some(k) = old_k {
-                        AsmPagedArenas::remove(
-                            &mut self.state.arenas.unknowns,
-                            ArenaKind::Unknowns,
-                            k,
-                            &mut manifest,
-                        );
+                        pending.unknowns.push((k, None));
                     }
                     let mut final_shell = (**shell).clone();
                     if self
@@ -2698,24 +2916,18 @@ impl AsmIncrementalEngine {
                     {
                         final_shell.unstated = Some(Unstated::Members);
                     }
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.shells,
-                        ArenaKind::Shells,
-                        *order_key,
-                        Arc::new(final_shell),
-                        &mut manifest,
-                    );
+                    pending
+                        .shells
+                        .push((*order_key, Some(Arc::new(final_shell))));
                     self.state
                         .chain_order_shell_faces
                         .insert(shell_slot, Arc::clone(chain_order_faces));
-                    Self::insert_into_set_map(
-                        &mut self.state.region_emitted_shells,
-                        *reg,
-                        shell_slot,
-                    );
+                    self.state
+                        .region_emitted_shells
+                        .insert_rev(*reg, shell_slot);
                     self.state.shell_units.insert(shell_slot, outcome);
                     new_shell_body =
-                        self.bind_shell_body_contrib(shell_slot, &mut dirty_bodies_for_kind);
+                        self.bind_shell_body_contrib(shell_slot, &mut dirty_bodies_for_kind)?;
                 }
                 ShellUnitOutcome::RetainedUnknown => {
                     let rec = self.state.graph.record(shell_slot);
@@ -2729,20 +2941,11 @@ impl AsmIncrementalEngine {
                         minter,
                     )?;
                     if let Some(entry) = new_entry {
-                        AsmPagedArenas::set(
-                            &mut self.state.arenas.unknowns,
-                            ArenaKind::Unknowns,
-                            entry.order_key(),
-                            Arc::clone(entry.record()),
-                            &mut manifest,
-                        );
+                        pending
+                            .unknowns
+                            .push((entry.order_key(), Some(Arc::clone(entry.record()))));
                     } else if let Some(k) = old_k {
-                        AsmPagedArenas::remove(
-                            &mut self.state.arenas.unknowns,
-                            ArenaKind::Unknowns,
-                            k,
-                            &mut manifest,
-                        );
+                        pending.unknowns.push((k, None));
                     }
                     self.state.shell_units.insert(shell_slot, outcome);
                 }
@@ -2757,17 +2960,12 @@ impl AsmIncrementalEngine {
                         minter,
                     )?;
                     if let Some(k) = old_k {
-                        AsmPagedArenas::remove(
-                            &mut self.state.arenas.unknowns,
-                            ArenaKind::Unknowns,
-                            k,
-                            &mut manifest,
-                        );
+                        pending.unknowns.push((k, None));
                     }
                 }
             }
             if old_shell_body != new_shell_body {
-                self.rebind_shell_subtree_body(shell_slot, &mut dirty_bodies_for_kind);
+                self.rebind_shell_subtree_body(shell_slot, &mut dirty_bodies_for_kind)?;
             }
         }
 
@@ -2776,19 +2974,12 @@ impl AsmIncrementalEngine {
             if let Some(old) = self.state.region_units.remove(reg_slot) {
                 old_reg_body = old.owner_body;
                 if let Some((k, _)) = &old.emitted {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.regions,
-                        ArenaKind::Regions,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.regions.push((*k, None));
                 }
                 if let Some(old_body) = old.owner_body {
-                    Self::remove_from_set_map(
-                        &mut self.state.body_emitted_regions,
-                        old_body,
-                        reg_slot,
-                    );
+                    self.state
+                        .body_emitted_regions
+                        .remove_rev(old_body, &reg_slot);
                     dirty_bodies_for_kind.insert(old_body);
                 }
             }
@@ -2798,15 +2989,9 @@ impl AsmIncrementalEngine {
                 None
             };
             if let Some((k, reg)) = &res.emitted {
-                AsmPagedArenas::set(
-                    &mut self.state.arenas.regions,
-                    ArenaKind::Regions,
-                    *k,
-                    Arc::clone(reg),
-                    &mut manifest,
-                );
+                pending.regions.push((*k, Some(Arc::clone(reg))));
                 if let Some(body) = res.owner_body {
-                    Self::insert_into_set_map(&mut self.state.body_emitted_regions, body, reg_slot);
+                    self.state.body_emitted_regions.insert_rev(body, reg_slot);
                     dirty_bodies_for_kind.insert(body);
                 }
                 self.state.region_units.insert(reg_slot, res);
@@ -2814,9 +2999,9 @@ impl AsmIncrementalEngine {
             if old_reg_body != new_reg_body {
                 if let Some(shells) = self.state.region_emitted_shells.get(reg_slot).cloned() {
                     for sh in shells.iter() {
-                        self.unlink_shell_body_contrib(sh, &mut dirty_bodies_for_kind);
-                        self.bind_shell_body_contrib(sh, &mut dirty_bodies_for_kind);
-                        self.rebind_shell_subtree_body(sh, &mut dirty_bodies_for_kind);
+                        self.unlink_shell_body_contrib(sh, &mut dirty_bodies_for_kind)?;
+                        self.bind_shell_body_contrib(sh, &mut dirty_bodies_for_kind)?;
+                        self.rebind_shell_subtree_body(sh, &mut dirty_bodies_for_kind)?;
                     }
                 }
             }
@@ -2826,36 +3011,30 @@ impl AsmIncrementalEngine {
         let mut keyed_bodies_changed = false;
         for (body_slot, res) in s3b_bodies {
             if let Some(old) = self.state.body_units.remove(body_slot) {
-                body_name_delta_bytes -= i128::from(old.name_retained_bytes);
+                body_name_delta_bytes = body_name_delta_bytes
+                    .checked_sub(i128::from(old.name_retained_bytes))
+                    .ok_or_else(|| {
+                        CodecError::malformed("ASM body attribute name byte delta overflow")
+                    })?;
                 if let Some((k, _)) = &old.emitted {
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.bodies,
-                        ArenaKind::Bodies,
-                        *k,
-                        &mut manifest,
-                    );
+                    pending.bodies.push((*k, None));
                     self.state.chain_order_body_regions.remove(body_slot);
                 }
                 if old.native_key.is_some() {
                     self.state.body_native_key_slots.remove(body_slot);
-                    AsmPagedArenas::remove(
-                        &mut self.state.arenas.body_native_keys,
-                        ArenaKind::BodyNativeKeys,
-                        OrderKey::new(OrderPass::Containers, body_slot, 0),
-                        &mut manifest,
-                    );
+                    pending
+                        .body_native_keys
+                        .push((OrderKey::new(OrderPass::Containers, body_slot, 0), None));
                     keyed_bodies_changed = true;
                 }
             }
-            body_name_delta_bytes += i128::from(res.name_retained_bytes);
+            body_name_delta_bytes = body_name_delta_bytes
+                .checked_add(i128::from(res.name_retained_bytes))
+                .ok_or_else(|| {
+                    CodecError::malformed("ASM body attribute name byte delta overflow")
+                })?;
             if let Some((k, body)) = &res.emitted {
-                AsmPagedArenas::set(
-                    &mut self.state.arenas.bodies,
-                    ArenaKind::Bodies,
-                    *k,
-                    Arc::clone(body),
-                    &mut manifest,
-                );
+                pending.bodies.push((*k, Some(Arc::clone(body))));
                 if let Some(regions) = &res.chain_order_regions {
                     self.state
                         .chain_order_body_regions
@@ -2877,7 +3056,10 @@ impl AsmIncrementalEngine {
             })?;
             self.state.unit_trace_totals.add_retained_bytes(bytes);
         } else if body_name_delta_bytes < 0 {
-            let bytes = u64::try_from(-body_name_delta_bytes).map_err(|_| {
+            let neg: i128 = body_name_delta_bytes.checked_neg().ok_or_else(|| {
+                CodecError::malformed("ASM body attribute name byte delta exceeds u64")
+            })?;
+            let bytes = u64::try_from(neg).map_err(|_| {
                 CodecError::malformed("ASM body attribute name byte delta exceeds u64")
             })?;
             self.state.unit_trace_totals.remove_retained_bytes(bytes);
@@ -2892,13 +3074,9 @@ impl AsmIncrementalEngine {
                 let mut keyed = (**raw_key).clone();
                 keyed.body_ordinal = ord_u32;
                 let order_key = OrderKey::new(OrderPass::Containers, body_slot, 0);
-                AsmPagedArenas::set(
-                    &mut self.state.arenas.body_native_keys,
-                    ArenaKind::BodyNativeKeys,
-                    order_key,
-                    Arc::new(keyed),
-                    &mut manifest,
-                );
+                pending
+                    .body_native_keys
+                    .push((order_key, Some(Arc::new(keyed))));
             }
         }
 
@@ -2908,13 +3086,7 @@ impl AsmIncrementalEngine {
                 for ce_slot in prev_ce_set.iter() {
                     if let Some(cu) = self.state.coedge_units.get(ce_slot) {
                         if let Some((k, raw_ce)) = &cu.raw_coedge {
-                            AsmPagedArenas::set(
-                                &mut self.state.arenas.coedges,
-                                ArenaKind::Coedges,
-                                *k,
-                                Arc::clone(raw_ce),
-                                &mut manifest,
-                            );
+                            pending.coedges.push((*k, Some(Arc::clone(raw_ce))));
                         }
                     }
                 }
@@ -2928,23 +3100,13 @@ impl AsmIncrementalEngine {
             self.state
                 .pcurve_restate_traces
                 .insert(pc_slot, restate.trace);
-            AsmPagedArenas::set(
-                &mut self.state.arenas.pcurves,
-                ArenaKind::Pcurves,
-                pc_order_key,
-                restate.restated_pcurve,
-                &mut manifest,
-            );
+            pending
+                .pcurves
+                .push((pc_order_key, Some(restate.restated_pcurve)));
             let mut new_restated = SmallRevSet::new();
             for (ce_slot, ce_key, updated_ce) in restate.restated_coedges {
                 new_restated.insert(ce_slot);
-                AsmPagedArenas::set(
-                    &mut self.state.arenas.coedges,
-                    ArenaKind::Coedges,
-                    ce_key,
-                    updated_ce,
-                    &mut manifest,
-                );
+                pending.coedges.push((ce_key, Some(updated_ce)));
             }
             if !new_restated.is_empty() {
                 self.state
@@ -2956,7 +3118,15 @@ impl AsmIncrementalEngine {
         // Subphase 4b fold (Attributes).
         self.state.host_attr_chains = s4b.host_attr_chains;
         self.state.attr_claimants = s4b.attr_claimants;
-        self.fold_attributes(&s4b.dirty_attrs, s4b.built.into_iter(), &mut manifest);
+        for &attr_slot in &s4b.dirty_attrs {
+            if let Some((old_key, _)) = self.state.attr_emitted.remove(attr_slot) {
+                pending.attributes.push((old_key, None));
+            }
+        }
+        for (attr_slot, key, host_slot, attr) in s4b.built {
+            pending.attributes.push((key, Some(attr)));
+            self.state.attr_emitted.insert(attr_slot, (key, host_slot));
+        }
 
         // Subphase 4c fold (PostEdges, BodyKind, Unknowns, Withheld).
         for (e_slot, now_collapsed, emitted_opt) in s4c_post_edges {
@@ -2971,37 +3141,20 @@ impl AsmIncrementalEngine {
                     e_slot,
                     now_collapsed,
                     &mut dirty_bodies_for_kind,
-                );
+                )?;
             }
             if let Some(old_pe_key) = self.state.point_edge_curves.remove(e_slot) {
-                AsmPagedArenas::remove(
-                    &mut self.state.arenas.curves,
-                    ArenaKind::Curves,
-                    old_pe_key,
-                    &mut manifest,
-                );
+                pending.curves.push((old_pe_key, None));
             }
             let Some((e_key, final_edge, pe_curve)) = emitted_opt else {
                 continue;
             };
             if let Some(curve_arc) = pe_curve {
                 let pe_key = OrderKey::new(OrderPass::PointEdges, e_slot, 0);
-                AsmPagedArenas::set(
-                    &mut self.state.arenas.curves,
-                    ArenaKind::Curves,
-                    pe_key,
-                    curve_arc,
-                    &mut manifest,
-                );
+                pending.curves.push((pe_key, Some(curve_arc)));
                 self.state.point_edge_curves.insert(e_slot, pe_key);
             }
-            AsmPagedArenas::set(
-                &mut self.state.arenas.edges,
-                ArenaKind::Edges,
-                e_key,
-                final_edge,
-                &mut manifest,
-            );
+            pending.edges.push((e_key, Some(final_edge)));
         }
 
         for body_slot in into_sorted_vec(dirty_bodies_for_kind) {
@@ -3014,13 +3167,7 @@ impl AsmIncrementalEngine {
                         .map_or(BodyKind::Wire, BodyKindAcc::kind);
                     let mut updated = (**base_body).clone();
                     updated.kind = kind;
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.bodies,
-                        ArenaKind::Bodies,
-                        *b_key,
-                        Arc::new(updated),
-                        &mut manifest,
-                    );
+                    pending.bodies.push((*b_key, Some(Arc::new(updated))));
                 }
             }
         }
@@ -3037,28 +3184,29 @@ impl AsmIncrementalEngine {
                 minter,
             )?;
             if let Some(entry) = new_entry {
-                AsmPagedArenas::set(
-                    &mut self.state.arenas.unknowns,
-                    ArenaKind::Unknowns,
-                    entry.order_key(),
-                    Arc::clone(entry.record()),
-                    &mut manifest,
-                );
+                pending
+                    .unknowns
+                    .push((entry.order_key(), Some(Arc::clone(entry.record()))));
             } else if let Some(k) = old_k {
-                AsmPagedArenas::remove(
-                    &mut self.state.arenas.unknowns,
-                    ArenaKind::Unknowns,
-                    k,
-                    &mut manifest,
-                );
+                pending.unknowns.push((k, None));
             }
         }
 
-        self.validate_withheld_and_shell_unstated(&delta, input.bytes, minter, &mut manifest)?;
+        self.validate_withheld_and_shell_unstated_into(
+            &delta,
+            input.bytes,
+            minter,
+            &mut pending.shells,
+        )?;
+        pending.apply_into(&mut self.state.arenas, &mut manifest, workers);
 
         let total_trace = self.state.total_trace_totals();
         self.state.initialized = true;
-        self.state.step_sequence += 1;
+        self.state.step_sequence = self
+            .state
+            .step_sequence
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("ASM incremental step sequence overflow"))?;
 
         Ok(AsmStepOutput {
             arenas: self.state.arenas.clone(),
@@ -3069,6 +3217,7 @@ impl AsmIncrementalEngine {
             trace_totals: total_trace,
             chain_order_body_regions: self.state.chain_order_body_regions.clone(),
             chain_order_shell_faces: self.state.chain_order_shell_faces.clone(),
+            retained_kinds: self.state.unknowns.retained_kinds(),
         })
     }
 
@@ -3138,10 +3287,10 @@ impl AsmIncrementalEngine {
         let resabs = input.header.and_then(KernelHeader::linear_tolerance);
 
         // Subphase 0 (Sequential O(Δ)): Update LiveSlotGraph & reachability!
-        let mut delta = self
-            .state
-            .graph
-            .apply_subphase0(&input.changes, saved_entity_limit);
+        let mut delta =
+            self.state
+                .graph
+                .apply_subphase0(&input.changes, saved_entity_limit, workers);
 
         // Apply Subphase 0 incremental `Stats` deltas (`missing_face_surface_kinds`,
         // `dangling-reference` pcurves, and face-count changes on untouched unknown surfaces).
@@ -3149,17 +3298,23 @@ impl AsmIncrementalEngine {
             stats_sub_kind(&mut self.state.stats.missing_face_surface_kinds, missing, 1);
         }
         for missing in &delta.face_walk_missing_surface_added {
-            stats_add_kind(&mut self.state.stats.missing_face_surface_kinds, missing, 1);
+            stats_add_kind(&mut self.state.stats.missing_face_surface_kinds, missing, 1)?;
         }
         if delta.face_walk_dangling_pcurves_delta > 0 {
-            let n = usize::try_from(delta.face_walk_dangling_pcurves_delta).unwrap_or(0);
+            let n = usize::try_from(delta.face_walk_dangling_pcurves_delta)
+                .map_err(|_| CodecError::malformed("ASM dangling pcurve delta exceeds usize"))?;
             stats_add_kind(
                 &mut self.state.stats.undecoded_pcurve_kinds,
                 "dangling-reference",
                 n,
-            );
+            )?;
         } else if delta.face_walk_dangling_pcurves_delta < 0 {
-            let n = usize::try_from(-delta.face_walk_dangling_pcurves_delta).unwrap_or(0);
+            let mag: i64 = delta
+                .face_walk_dangling_pcurves_delta
+                .checked_neg()
+                .ok_or_else(|| CodecError::malformed("ASM dangling pcurve delta overflow"))?;
+            let n = usize::try_from(mag)
+                .map_err(|_| CodecError::malformed("ASM dangling pcurve delta exceeds usize"))?;
             stats_sub_kind(
                 &mut self.state.stats.undecoded_pcurve_kinds,
                 "dangling-reference",
@@ -3224,13 +3379,13 @@ impl AsmIncrementalEngine {
                             face_stat,
                             usize::try_from(old_applied).unwrap_or(0),
                             false,
-                        );
+                        )?;
                         apply_unknown_face_stat(
                             &mut self.state.stats,
                             face_stat,
                             usize::try_from(new_fc).unwrap_or(0),
                             true,
-                        );
+                        )?;
                         if new_fc == 0 {
                             self.state.surface_unit_face_count_applied.remove(surf_slot);
                         } else {
@@ -3439,7 +3594,7 @@ impl AsmIncrementalEngine {
                         face_stat,
                         usize::try_from(old_applied).unwrap_or(0),
                         false,
-                    );
+                    )?;
                 } else {
                     self.state.surface_unit_face_count_applied.remove(slot);
                 }
@@ -3492,47 +3647,18 @@ impl AsmIncrementalEngine {
                         face_stat,
                         usize::try_from(fc).unwrap_or(0),
                         true,
-                    );
+                    )?;
                     if fc > 0 {
                         self.state.surface_unit_face_count_applied.insert(slot, fc);
                     }
                 }
-                for (k, s) in &res.surfaces {
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.surfaces,
-                        ArenaKind::Surfaces,
-                        *k,
-                        Arc::clone(s),
-                        &mut manifest,
-                    );
-                }
-                for (k, c) in &res.curves {
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.curves,
-                        ArenaKind::Curves,
-                        *k,
-                        Arc::clone(c),
-                        &mut manifest,
-                    );
-                }
-                for (k, ps) in &res.procedural_surfaces {
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.procedural_surfaces,
-                        ArenaKind::ProceduralSurfaces,
-                        *k,
-                        Arc::clone(ps),
-                        &mut manifest,
-                    );
-                }
-                for (k, pc) in &res.procedural_curves {
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.procedural_curves,
-                        ArenaKind::ProceduralCurves,
-                        *k,
-                        Arc::clone(pc),
-                        &mut manifest,
-                    );
-                }
+                self.state.arenas.insert_carrier_geometry(
+                    &res.surfaces,
+                    &res.curves,
+                    &res.procedural_surfaces,
+                    &res.procedural_curves,
+                    &mut manifest,
+                );
                 let mut dyn_mask = 0_u8;
                 if res.undecoded_carrier {
                     dyn_mask |= PassthroughTriggerMask::UNDECODED_CARRIER;
@@ -3567,13 +3693,7 @@ impl AsmIncrementalEngine {
                 .is_some_and(|u| u.pcurve_decoded);
             if let Some(old) = self.state.raw_pcurve_units.remove(slot) {
                 self.state.unit_trace_totals.remove_trace(&old.trace);
-                if old.undecoded_uses > 0 {
-                    stats_sub_kind(
-                        &mut self.state.stats.undecoded_pcurve_kinds,
-                        &old.head_name,
-                        old.undecoded_uses,
-                    );
-                }
+                apply_raw_pcurve_stats(&mut self.state.stats, &old, false)?;
                 if let Some((k, _)) = &old.raw_pcurve {
                     AsmPagedArenas::remove(
                         &mut self.state.arenas.pcurves,
@@ -3586,13 +3706,7 @@ impl AsmIncrementalEngine {
             let new_decoded = res_opt.as_ref().is_some_and(|r| r.pcurve_decoded);
             if let Some(res) = res_opt {
                 self.state.unit_trace_totals.add_trace(&res.trace);
-                if res.undecoded_uses > 0 {
-                    stats_add_kind(
-                        &mut self.state.stats.undecoded_pcurve_kinds,
-                        &res.head_name,
-                        res.undecoded_uses,
-                    );
-                }
+                apply_raw_pcurve_stats(&mut self.state.stats, &res, true)?;
                 if let Some((k, pc)) = &res.raw_pcurve {
                     AsmPagedArenas::set(
                         &mut self.state.arenas.pcurves,
@@ -3735,42 +3849,13 @@ impl AsmIncrementalEngine {
             if active {
                 self.state.unit_trace_totals.add_trace(&res.trace);
                 self.state.stats.merge(&res.stats);
-                for (k, c) in &res.curves {
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.curves,
-                        ArenaKind::Curves,
-                        *k,
-                        Arc::clone(c),
-                        &mut manifest,
-                    );
-                }
-                for (k, s) in &res.surfaces {
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.surfaces,
-                        ArenaKind::Surfaces,
-                        *k,
-                        Arc::clone(s),
-                        &mut manifest,
-                    );
-                }
-                for (k, ps) in &res.procedural_surfaces {
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.procedural_surfaces,
-                        ArenaKind::ProceduralSurfaces,
-                        *k,
-                        Arc::clone(ps),
-                        &mut manifest,
-                    );
-                }
-                for (k, pc) in &res.procedural_curves {
-                    AsmPagedArenas::set(
-                        &mut self.state.arenas.procedural_curves,
-                        ArenaKind::ProceduralCurves,
-                        *k,
-                        Arc::clone(pc),
-                        &mut manifest,
-                    );
-                }
+                self.state.arenas.insert_carrier_geometry(
+                    &res.surfaces,
+                    &res.curves,
+                    &res.procedural_surfaces,
+                    &res.procedural_curves,
+                    &mut manifest,
+                );
                 let dyn_mask = if res.sticky_undecoded {
                     PassthroughTriggerMask::UNDECODED_CARRIER
                 } else {
@@ -3963,14 +4048,14 @@ impl AsmIncrementalEngine {
                     &mut self.state.stats.procedural_curve_kinds,
                     "dangling-reference",
                     1,
-                );
+                )?;
             }
             if res.tedge_tol_unresolved {
                 stats_add_kind(
                     &mut self.state.stats.other_record_kinds,
                     crate::brep::stats::TEDGE_TOLERANCE_UNRESOLVED,
                     1,
-                );
+                )?;
             }
             if let Some((k, edge)) = &res.raw_edge {
                 AsmPagedArenas::set(
@@ -4023,7 +4108,7 @@ impl AsmIncrementalEngine {
                 if let Some(old_pc) = old.pcurve_slot {
                     dirty_restate_pcurves.insert(old_pc);
                 }
-                self.unlink_coedge_body_contrib(ce_slot, &mut dirty_bodies_for_kind);
+                self.unlink_coedge_body_contrib(ce_slot, &mut dirty_bodies_for_kind)?;
                 if let Some((k, _)) = &old.raw_coedge {
                     AsmPagedArenas::remove(
                         &mut self.state.arenas.coedges,
@@ -4032,18 +4117,12 @@ impl AsmIncrementalEngine {
                         &mut manifest,
                     );
                     if let Some(old_lp) = old.owner_loop_slot {
-                        Self::remove_from_set_map(
-                            &mut self.state.loop_emitted_coedges,
-                            old_lp,
-                            ce_slot,
-                        );
+                        self.state.loop_emitted_coedges.remove_rev(old_lp, &ce_slot);
                     }
                     if let Some(old_edge) = old.edge_slot {
-                        Self::remove_from_set_map(
-                            &mut self.state.edge_emitted_coedges,
-                            old_edge,
-                            ce_slot,
-                        );
+                        self.state
+                            .edge_emitted_coedges
+                            .remove_rev(old_edge, &ce_slot);
                     }
                 }
                 if let Some((k, _)) = &old.use_curve {
@@ -4067,14 +4146,12 @@ impl AsmIncrementalEngine {
                     &mut manifest,
                 );
                 if let Some(lp) = res.owner_loop_slot {
-                    Self::insert_into_set_map(&mut self.state.loop_emitted_coedges, lp, ce_slot);
+                    self.state.loop_emitted_coedges.insert_rev(lp, ce_slot);
                 }
                 if let Some(edge_slot) = res.edge_slot {
-                    Self::insert_into_set_map(
-                        &mut self.state.edge_emitted_coedges,
-                        edge_slot,
-                        ce_slot,
-                    );
+                    self.state
+                        .edge_emitted_coedges
+                        .insert_rev(edge_slot, ce_slot);
                 }
             }
             if let Some((k, uc)) = &res.use_curve {
@@ -4089,7 +4166,7 @@ impl AsmIncrementalEngine {
             if res.raw_coedge.is_some() {
                 self.state.stats.merge(&res.stats);
                 self.state.coedge_units.insert(ce_slot, Arc::new(res));
-                self.bind_coedge_body_contrib(ce_slot, &mut dirty_bodies_for_kind);
+                self.bind_coedge_body_contrib(ce_slot, &mut dirty_bodies_for_kind)?;
             }
         }
 
@@ -4106,11 +4183,7 @@ impl AsmIncrementalEngine {
                     );
                     old_face_opt = old.face_slot;
                     if let Some(old_face) = old_face_opt {
-                        Self::remove_from_set_map(
-                            &mut self.state.face_emitted_loops,
-                            old_face,
-                            lp_slot,
-                        );
+                        self.state.face_emitted_loops.remove_rev(old_face, &lp_slot);
                     }
                 }
             }
@@ -4125,16 +4198,12 @@ impl AsmIncrementalEngine {
                 );
                 new_face_opt = res.face_slot;
                 if let Some(face_slot) = new_face_opt {
-                    Self::insert_into_set_map(
-                        &mut self.state.face_emitted_loops,
-                        face_slot,
-                        lp_slot,
-                    );
+                    self.state.face_emitted_loops.insert_rev(face_slot, lp_slot);
                 }
                 self.state.loop_units.insert(lp_slot, Arc::new(res));
             }
             if old_face_opt != new_face_opt {
-                self.rebind_loop_coedges_body(lp_slot, &mut dirty_bodies_for_kind);
+                self.rebind_loop_coedges_body(lp_slot, &mut dirty_bodies_for_kind)?;
             }
             // Invalidate pcurves on coedges of this loop for Subphase 4a!
             if let Some(coedges) = self.state.graph.loop_coedges_rev.get(lp_slot) {
@@ -4150,9 +4219,14 @@ impl AsmIncrementalEngine {
 
         // Fold Faces.
         for (f_slot, res) in face_results {
-            let old_face_body = self.unlink_face_body_contrib(f_slot, &mut dirty_bodies_for_kind);
+            let old_face_body =
+                self.unlink_face_body_contrib(f_slot, &mut dirty_bodies_for_kind)?;
             if let Some(old) = self.state.face_units.remove(f_slot) {
-                face_name_delta_bytes -= i128::from(old.name_retained_bytes);
+                face_name_delta_bytes = face_name_delta_bytes
+                    .checked_sub(i128::from(old.name_retained_bytes))
+                    .ok_or_else(|| {
+                        CodecError::malformed("ASM face attribute name byte delta overflow")
+                    })?;
                 if let Some((k, _)) = &old.emitted {
                     AsmPagedArenas::remove(
                         &mut self.state.arenas.faces,
@@ -4161,11 +4235,9 @@ impl AsmIncrementalEngine {
                         &mut manifest,
                     );
                     if let Some(old_shell) = old.shell_slot {
-                        Self::remove_from_set_map(
-                            &mut self.state.shell_emitted_faces,
-                            old_shell,
-                            f_slot,
-                        );
+                        self.state
+                            .shell_emitted_faces
+                            .remove_rev(old_shell, &f_slot);
                     }
                 }
                 if let Some((k, _)) = &old.unbounded {
@@ -4177,7 +4249,11 @@ impl AsmIncrementalEngine {
                     );
                 }
             }
-            face_name_delta_bytes += i128::from(res.name_retained_bytes);
+            face_name_delta_bytes = face_name_delta_bytes
+                .checked_add(i128::from(res.name_retained_bytes))
+                .ok_or_else(|| {
+                    CodecError::malformed("ASM face attribute name byte delta overflow")
+                })?;
             if let Some((k, face)) = &res.emitted {
                 AsmPagedArenas::set(
                     &mut self.state.arenas.faces,
@@ -4187,11 +4263,9 @@ impl AsmIncrementalEngine {
                     &mut manifest,
                 );
                 if let Some(shell_slot) = res.shell_slot {
-                    Self::insert_into_set_map(
-                        &mut self.state.shell_emitted_faces,
-                        shell_slot,
-                        f_slot,
-                    );
+                    self.state
+                        .shell_emitted_faces
+                        .insert_rev(shell_slot, f_slot);
                 }
             }
             if let Some((k, ub)) = &res.unbounded {
@@ -4206,10 +4280,10 @@ impl AsmIncrementalEngine {
             let mut new_face_body = None;
             if res.emitted.is_some() {
                 self.state.face_units.insert(f_slot, Arc::new(res));
-                new_face_body = self.bind_face_body_contrib(f_slot, &mut dirty_bodies_for_kind);
+                new_face_body = self.bind_face_body_contrib(f_slot, &mut dirty_bodies_for_kind)?;
             }
             if old_face_body != new_face_body {
-                self.rebind_face_coedges_body(f_slot, &mut dirty_bodies_for_kind);
+                self.rebind_face_coedges_body(f_slot, &mut dirty_bodies_for_kind)?;
             }
             // Invalidate pcurves on this face for Subphase 4a (`Loop -> Face -> Surface` dep!).
             if let Some(walk) = self.state.graph.face_walks.get(f_slot) {
@@ -4224,7 +4298,10 @@ impl AsmIncrementalEngine {
             })?;
             self.state.unit_trace_totals.add_retained_bytes(bytes);
         } else if face_name_delta_bytes < 0 {
-            let bytes = u64::try_from(-face_name_delta_bytes).map_err(|_| {
+            let neg: i128 = face_name_delta_bytes.checked_neg().ok_or_else(|| {
+                CodecError::malformed("ASM face attribute name byte delta exceeds u64")
+            })?;
+            let bytes = u64::try_from(neg).map_err(|_| {
                 CodecError::malformed("ASM face attribute name byte delta exceeds u64")
             })?;
             self.state.unit_trace_totals.remove_retained_bytes(bytes);
@@ -4247,7 +4324,7 @@ impl AsmIncrementalEngine {
 
         for (shell_slot, outcome) in shell_outcomes {
             let old_shell_body =
-                self.unlink_shell_body_contrib(shell_slot, &mut dirty_bodies_for_kind);
+                self.unlink_shell_body_contrib(shell_slot, &mut dirty_bodies_for_kind)?;
             let old = self.state.shell_units.remove(shell_slot);
             if let Some(old_outcome) = old {
                 if let ShellUnitOutcome::Emitted {
@@ -4263,11 +4340,9 @@ impl AsmIncrementalEngine {
                         &mut manifest,
                     );
                     self.state.chain_order_shell_faces.remove(shell_slot);
-                    Self::remove_from_set_map(
-                        &mut self.state.region_emitted_shells,
-                        old_reg,
-                        shell_slot,
-                    );
+                    self.state
+                        .region_emitted_shells
+                        .remove_rev(old_reg, &shell_slot);
                     dirty_regions.insert(old_reg);
                 }
             }
@@ -4290,14 +4365,7 @@ impl AsmIncrementalEngine {
                         input.bytes,
                         &minter,
                     )?;
-                    if let Some(k) = old_k {
-                        AsmPagedArenas::remove(
-                            &mut self.state.arenas.unknowns,
-                            ArenaKind::Unknowns,
-                            k,
-                            &mut manifest,
-                        );
-                    }
+                    self.apply_unknown_sync(old_k, None, &mut manifest);
                     let mut final_shell = (**shell).clone();
                     if self
                         .state
@@ -4317,15 +4385,13 @@ impl AsmIncrementalEngine {
                     self.state
                         .chain_order_shell_faces
                         .insert(shell_slot, Arc::clone(chain_order_faces));
-                    Self::insert_into_set_map(
-                        &mut self.state.region_emitted_shells,
-                        *reg,
-                        shell_slot,
-                    );
+                    self.state
+                        .region_emitted_shells
+                        .insert_rev(*reg, shell_slot);
                     dirty_regions.insert(*reg);
                     self.state.shell_units.insert(shell_slot, Arc::new(outcome));
                     new_shell_body =
-                        self.bind_shell_body_contrib(shell_slot, &mut dirty_bodies_for_kind);
+                        self.bind_shell_body_contrib(shell_slot, &mut dirty_bodies_for_kind)?;
                 }
                 ShellUnitOutcome::RetainedUnknown => {
                     // Emitted-shell -> `Pass::Shells` retained-unknown transition!
@@ -4339,22 +4405,7 @@ impl AsmIncrementalEngine {
                         input.bytes,
                         &minter,
                     )?;
-                    if let Some(entry) = new_entry {
-                        AsmPagedArenas::set(
-                            &mut self.state.arenas.unknowns,
-                            ArenaKind::Unknowns,
-                            entry.order_key(),
-                            Arc::clone(entry.record()),
-                            &mut manifest,
-                        );
-                    } else if let Some(k) = old_k {
-                        AsmPagedArenas::remove(
-                            &mut self.state.arenas.unknowns,
-                            ArenaKind::Unknowns,
-                            k,
-                            &mut manifest,
-                        );
-                    }
+                    self.apply_unknown_sync(old_k, new_entry, &mut manifest);
                     self.state.shell_units.insert(shell_slot, Arc::new(outcome));
                     if let Some(reg) = self.state.graph.ref_at_slot(shell_slot, 7) {
                         dirty_regions.insert(reg);
@@ -4370,18 +4421,11 @@ impl AsmIncrementalEngine {
                         input.bytes,
                         &minter,
                     )?;
-                    if let Some(k) = old_k {
-                        AsmPagedArenas::remove(
-                            &mut self.state.arenas.unknowns,
-                            ArenaKind::Unknowns,
-                            k,
-                            &mut manifest,
-                        );
-                    }
+                    self.apply_unknown_sync(old_k, None, &mut manifest);
                 }
             }
             if old_shell_body != new_shell_body {
-                self.rebind_shell_subtree_body(shell_slot, &mut dirty_bodies_for_kind);
+                self.rebind_shell_subtree_body(shell_slot, &mut dirty_bodies_for_kind)?;
             }
         }
 
@@ -4424,11 +4468,9 @@ impl AsmIncrementalEngine {
                     );
                 }
                 if let Some(old_body) = old.owner_body {
-                    Self::remove_from_set_map(
-                        &mut self.state.body_emitted_regions,
-                        old_body,
-                        reg_slot,
-                    );
+                    self.state
+                        .body_emitted_regions
+                        .remove_rev(old_body, &reg_slot);
                     dirty_bodies_for_kind.insert(old_body);
                 }
             }
@@ -4446,7 +4488,7 @@ impl AsmIncrementalEngine {
                     &mut manifest,
                 );
                 if let Some(body) = res.owner_body {
-                    Self::insert_into_set_map(&mut self.state.body_emitted_regions, body, reg_slot);
+                    self.state.body_emitted_regions.insert_rev(body, reg_slot);
                     dirty_bodies.insert(body);
                     dirty_bodies_for_kind.insert(body);
                 }
@@ -4455,9 +4497,9 @@ impl AsmIncrementalEngine {
             if old_reg_body != new_reg_body {
                 if let Some(shells) = self.state.region_emitted_shells.get(reg_slot).cloned() {
                     for sh in shells.iter() {
-                        self.unlink_shell_body_contrib(sh, &mut dirty_bodies_for_kind);
-                        self.bind_shell_body_contrib(sh, &mut dirty_bodies_for_kind);
-                        self.rebind_shell_subtree_body(sh, &mut dirty_bodies_for_kind);
+                        self.unlink_shell_body_contrib(sh, &mut dirty_bodies_for_kind)?;
+                        self.bind_shell_body_contrib(sh, &mut dirty_bodies_for_kind)?;
+                        self.rebind_shell_subtree_body(sh, &mut dirty_bodies_for_kind)?;
                     }
                 }
             }
@@ -4480,7 +4522,11 @@ impl AsmIncrementalEngine {
         let mut keyed_bodies_changed = false;
         for (body_slot, res) in body_results {
             if let Some(old) = self.state.body_units.remove(body_slot) {
-                body_name_delta_bytes -= i128::from(old.name_retained_bytes);
+                body_name_delta_bytes = body_name_delta_bytes
+                    .checked_sub(i128::from(old.name_retained_bytes))
+                    .ok_or_else(|| {
+                        CodecError::malformed("ASM body attribute name byte delta overflow")
+                    })?;
                 if let Some((k, _)) = &old.emitted {
                     AsmPagedArenas::remove(
                         &mut self.state.arenas.bodies,
@@ -4501,7 +4547,11 @@ impl AsmIncrementalEngine {
                     keyed_bodies_changed = true;
                 }
             }
-            body_name_delta_bytes += i128::from(res.name_retained_bytes);
+            body_name_delta_bytes = body_name_delta_bytes
+                .checked_add(i128::from(res.name_retained_bytes))
+                .ok_or_else(|| {
+                    CodecError::malformed("ASM body attribute name byte delta overflow")
+                })?;
             if let Some((k, body)) = &res.emitted {
                 AsmPagedArenas::set(
                     &mut self.state.arenas.bodies,
@@ -4531,7 +4581,10 @@ impl AsmIncrementalEngine {
             })?;
             self.state.unit_trace_totals.add_retained_bytes(bytes);
         } else if body_name_delta_bytes < 0 {
-            let bytes = u64::try_from(-body_name_delta_bytes).map_err(|_| {
+            let neg: i128 = body_name_delta_bytes.checked_neg().ok_or_else(|| {
+                CodecError::malformed("ASM body attribute name byte delta exceeds u64")
+            })?;
+            let bytes = u64::try_from(neg).map_err(|_| {
                 CodecError::malformed("ASM body attribute name byte delta exceeds u64")
             })?;
             self.state.unit_trace_totals.remove_retained_bytes(bytes);
@@ -4564,42 +4617,14 @@ impl AsmIncrementalEngine {
         // Subphase 4a (Parallel): PcurveRestate with COMPLETE reverse deps
         // -------------------------------------------------------------------
         // Ensure point/vertex/edge edits reach their coedges' pcurves!
-        for &pt in &delta.dirty_points {
-            if let Some(verts) = self.state.graph.point_vertices_rev.get(pt) {
-                for v in verts.iter() {
-                    if let Some(edges) = self.state.graph.vertex_edges_rev.get(v) {
-                        for e in edges.iter() {
-                            dirty_post_edges.insert(e);
-                            if let Some(coedges) = self.state.graph.edge_coedges_rev.get(e) {
-                                for ce in coedges.iter() {
-                                    if let Some(cu) = self.state.coedge_units.get(ce) {
-                                        if let Some(pc) = cu.pcurve_slot {
-                                            dirty_restate_pcurves.insert(pc);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        for &v in &delta.dirty_vertices {
-            if let Some(edges) = self.state.graph.vertex_edges_rev.get(v) {
-                for e in edges.iter() {
-                    dirty_post_edges.insert(e);
-                    if let Some(coedges) = self.state.graph.edge_coedges_rev.get(e) {
-                        for ce in coedges.iter() {
-                            if let Some(cu) = self.state.coedge_units.get(ce) {
-                                if let Some(pc) = cu.pcurve_slot {
-                                    dirty_restate_pcurves.insert(pc);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        mark_vertex_restate_deps(
+            &self.state.graph,
+            &delta.dirty_points,
+            &delta.dirty_vertices,
+            &self.state.coedge_units,
+            &mut dirty_post_edges,
+            &mut dirty_restate_pcurves,
+        );
 
         let dirty_restate_vec = into_sorted_vec(dirty_restate_pcurves);
 
@@ -4752,7 +4777,7 @@ impl AsmIncrementalEngine {
                     e_slot,
                     now_collapsed,
                     &mut dirty_bodies_for_kind,
-                );
+                )?;
             }
 
             if let Some(old_pe_key) = self.state.point_edge_curves.remove(e_slot) {
@@ -4821,22 +4846,7 @@ impl AsmIncrementalEngine {
                 input.bytes,
                 &minter,
             )?;
-            if let Some(entry) = new_entry {
-                AsmPagedArenas::set(
-                    &mut self.state.arenas.unknowns,
-                    ArenaKind::Unknowns,
-                    entry.order_key(),
-                    Arc::clone(entry.record()),
-                    &mut manifest,
-                );
-            } else if let Some(k) = old_k {
-                AsmPagedArenas::remove(
-                    &mut self.state.arenas.unknowns,
-                    ArenaKind::Unknowns,
-                    k,
-                    &mut manifest,
-                );
-            }
+            self.apply_unknown_sync(old_k, new_entry, &mut manifest);
         }
 
         // 4. Withheld `bytes_in` validation (even when `keep == false`) & `shell.unstated` (`O(Δ + log N)`).
@@ -4847,7 +4857,11 @@ impl AsmIncrementalEngine {
         let total_trace = self.state.total_trace_totals();
 
         self.state.initialized = true;
-        self.state.step_sequence += 1;
+        self.state.step_sequence = self
+            .state
+            .step_sequence
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("ASM incremental step sequence overflow"))?;
 
         Ok(AsmStepOutput {
             arenas: self.state.arenas.clone(),
@@ -4858,6 +4872,7 @@ impl AsmIncrementalEngine {
             trace_totals: total_trace,
             chain_order_body_regions: self.state.chain_order_body_regions.clone(),
             chain_order_shell_faces: self.state.chain_order_shell_faces.clone(),
+            retained_kinds: self.state.unknowns.retained_kinds(),
         })
     }
 
@@ -4946,13 +4961,17 @@ impl AsmIncrementalEngine {
         self.body_of_face_emitted(face_slot)
     }
 
-    fn update_body_acc(&mut self, body_slot: i64, f: impl FnOnce(&mut BodyKindAcc)) {
+    fn update_body_acc(
+        &mut self,
+        body_slot: i64,
+        f: impl FnOnce(&mut BodyKindAcc) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
         if let Some(acc) = self.state.body_kind_acc.get_mut_dense(body_slot) {
-            f(acc);
+            f(acc)?;
             if acc.is_empty() {
                 self.state.body_kind_acc.remove(body_slot);
             }
-            return;
+            return Ok(());
         }
         let mut acc = self
             .state
@@ -4960,41 +4979,45 @@ impl AsmIncrementalEngine {
             .get(body_slot)
             .cloned()
             .unwrap_or_default();
-        f(&mut acc);
+        f(&mut acc)?;
         if acc.is_empty() {
             self.state.body_kind_acc.remove(body_slot);
         } else {
             self.state.body_kind_acc.insert(body_slot, acc);
         }
+        Ok(())
     }
 
     fn unlink_shell_body_contrib(
         &mut self,
         shell_slot: i64,
         dirty_bodies: &mut FastSet<i64>,
-    ) -> Option<i64> {
-        let (old_body, had_wires) = self.state.shell_body_contrib.remove(shell_slot)?;
+    ) -> Result<Option<i64>, CodecError> {
+        let Some((old_body, had_wires)) = self.state.shell_body_contrib.remove(shell_slot) else {
+            return Ok(None);
+        };
         if had_wires {
             self.update_body_acc(old_body, |acc| {
                 if let Some(next) = acc.wire_member_shells.checked_sub(1) {
                     acc.wire_member_shells = next;
                 }
-            });
+                Ok(())
+            })?;
         }
         dirty_bodies.insert(old_body);
-        Some(old_body)
+        Ok(Some(old_body))
     }
 
     fn bind_shell_body_contrib(
         &mut self,
         shell_slot: i64,
         dirty_bodies: &mut FastSet<i64>,
-    ) -> Option<i64> {
-        let ShellUnitOutcome::Emitted {
+    ) -> Result<Option<i64>, CodecError> {
+        let Some(ShellUnitOutcome::Emitted {
             shell, region_slot, ..
-        } = self.state.shell_units.get(shell_slot).map(Arc::as_ref)?
+        }) = self.state.shell_units.get(shell_slot).map(Arc::as_ref)
         else {
-            return None;
+            return Ok(None);
         };
         let has_wires = shell.members.iter().any(|m| {
             matches!(
@@ -5002,25 +5025,33 @@ impl AsmIncrementalEngine {
                 ShellMember::WireEdge { .. } | ShellMember::FreeVertex { .. }
             )
         });
-        let body_slot = self.body_of_region_emitted(*region_slot)?;
+        let Some(body_slot) = self.body_of_region_emitted(*region_slot) else {
+            return Ok(None);
+        };
         self.state
             .shell_body_contrib
             .insert(shell_slot, (body_slot, has_wires));
         if has_wires {
             self.update_body_acc(body_slot, |acc| {
-                acc.wire_member_shells += 1;
-            });
+                acc.wire_member_shells = acc
+                    .wire_member_shells
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("ASM body wire shell count overflow"))?;
+                Ok(())
+            })?;
         }
         dirty_bodies.insert(body_slot);
-        Some(body_slot)
+        Ok(Some(body_slot))
     }
 
     fn unlink_face_body_contrib(
         &mut self,
         face_slot: i64,
         dirty_bodies: &mut FastSet<i64>,
-    ) -> Option<i64> {
-        let (old_body, was_open) = self.state.face_body_contrib.remove(face_slot)?;
+    ) -> Result<Option<i64>, CodecError> {
+        let Some((old_body, was_open)) = self.state.face_body_contrib.remove(face_slot) else {
+            return Ok(None);
+        };
         self.update_body_acc(old_body, |acc| {
             if let Some(next) = acc.face_count.checked_sub(1) {
                 acc.face_count = next;
@@ -5030,62 +5061,87 @@ impl AsmIncrementalEngine {
                     acc.open_face_count = next;
                 }
             }
-        });
+            Ok(())
+        })?;
         dirty_bodies.insert(old_body);
-        Some(old_body)
+        Ok(Some(old_body))
     }
 
     fn bind_face_body_contrib(
         &mut self,
         face_slot: i64,
         dirty_bodies: &mut FastSet<i64>,
-    ) -> Option<i64> {
-        let face_unit = self.state.face_units.get(face_slot)?;
-        let (_, face) = face_unit.emitted.as_ref()?;
+    ) -> Result<Option<i64>, CodecError> {
+        let Some(face_unit) = self.state.face_units.get(face_slot) else {
+            return Ok(None);
+        };
+        let Some((_, face)) = face_unit.emitted.as_ref() else {
+            return Ok(None);
+        };
         let is_open = !face.loops.boundary().is_some_and(FaceBoundary::is_empty);
-        let shell_slot = face_unit.shell_slot?;
-        let body_slot = self.body_of_shell_emitted(shell_slot)?;
+        let Some(shell_slot) = face_unit.shell_slot else {
+            return Ok(None);
+        };
+        let Some(body_slot) = self.body_of_shell_emitted(shell_slot) else {
+            return Ok(None);
+        };
         self.state
             .face_body_contrib
             .insert(face_slot, (body_slot, is_open));
         self.update_body_acc(body_slot, |acc| {
-            acc.face_count += 1;
+            acc.face_count = acc
+                .face_count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("ASM body face count overflow"))?;
             if is_open {
-                acc.open_face_count += 1;
+                acc.open_face_count = acc
+                    .open_face_count
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("ASM body open face count overflow"))?;
             }
-        });
+            Ok(())
+        })?;
         dirty_bodies.insert(body_slot);
-        Some(body_slot)
+        Ok(Some(body_slot))
     }
 
-    fn unlink_coedge_body_contrib(&mut self, ce_slot: i64, dirty_bodies: &mut FastSet<i64>) {
+    fn unlink_coedge_body_contrib(
+        &mut self,
+        ce_slot: i64,
+        dirty_bodies: &mut FastSet<i64>,
+    ) -> Result<(), CodecError> {
         let Some(old) = self.state.coedge_body_contrib.remove(ce_slot) else {
-            return;
+            return Ok(());
         };
         if old.active_in_balance {
             self.update_body_acc(old.body_slot, |acc| {
-                acc.remove_edge_use(old.edge_slot, old.sense);
-            });
+                acc.update_edge_use(old.edge_slot, old.sense, false)
+            })?;
         }
         dirty_bodies.insert(old.body_slot);
+        Ok(())
     }
 
-    fn bind_coedge_body_contrib(&mut self, ce_slot: i64, dirty_bodies: &mut FastSet<i64>) {
+    fn bind_coedge_body_contrib(
+        &mut self,
+        ce_slot: i64,
+        dirty_bodies: &mut FastSet<i64>,
+    ) -> Result<(), CodecError> {
         let Some(coedge_unit) = self.state.coedge_units.get(ce_slot) else {
-            return;
+            return Ok(());
         };
         let Some((_, coedge)) = coedge_unit.raw_coedge.as_ref() else {
-            return;
+            return Ok(());
         };
         let Some(lp_slot) = coedge_unit.owner_loop_slot else {
-            return;
+            return Ok(());
         };
         let Some(edge_slot) = coedge_unit.edge_slot else {
-            return;
+            return Ok(());
         };
         let sense = coedge.sense;
         let Some(body_slot) = self.body_of_loop_emitted(lp_slot) else {
-            return;
+            return Ok(());
         };
         let active_in_balance = !self.state.collapsed_edges.contains(edge_slot);
         self.state.coedge_body_contrib.insert(
@@ -5098,40 +5154,79 @@ impl AsmIncrementalEngine {
             },
         );
         if active_in_balance {
-            self.update_body_acc(body_slot, |acc| {
-                acc.add_edge_use(edge_slot, sense);
-            });
+            self.update_body_acc(body_slot, |acc| acc.update_edge_use(edge_slot, sense, true))?;
         }
         dirty_bodies.insert(body_slot);
+        Ok(())
     }
 
-    fn rebind_loop_coedges_body(&mut self, lp_slot: i64, dirty_bodies: &mut FastSet<i64>) {
+    fn rebind_loop_coedges_body(
+        &mut self,
+        lp_slot: i64,
+        dirty_bodies: &mut FastSet<i64>,
+    ) -> Result<(), CodecError> {
         let Some(coedges) = self.state.loop_emitted_coedges.get(lp_slot).cloned() else {
-            return;
+            return Ok(());
         };
         for ce_slot in coedges.iter() {
-            self.unlink_coedge_body_contrib(ce_slot, dirty_bodies);
-            self.bind_coedge_body_contrib(ce_slot, dirty_bodies);
+            self.unlink_coedge_body_contrib(ce_slot, dirty_bodies)?;
+            self.bind_coedge_body_contrib(ce_slot, dirty_bodies)?;
         }
+        Ok(())
     }
 
-    fn rebind_face_coedges_body(&mut self, face_slot: i64, dirty_bodies: &mut FastSet<i64>) {
+    fn rebind_face_coedges_body(
+        &mut self,
+        face_slot: i64,
+        dirty_bodies: &mut FastSet<i64>,
+    ) -> Result<(), CodecError> {
         let Some(loops) = self.state.face_emitted_loops.get(face_slot).cloned() else {
-            return;
+            return Ok(());
         };
         for lp_slot in loops.iter() {
-            self.rebind_loop_coedges_body(lp_slot, dirty_bodies);
+            self.rebind_loop_coedges_body(lp_slot, dirty_bodies)?;
         }
+        Ok(())
     }
 
-    fn rebind_shell_subtree_body(&mut self, shell_slot: i64, dirty_bodies: &mut FastSet<i64>) {
+    fn rebind_shell_subtree_body(
+        &mut self,
+        shell_slot: i64,
+        dirty_bodies: &mut FastSet<i64>,
+    ) -> Result<(), CodecError> {
         let Some(faces) = self.state.shell_emitted_faces.get(shell_slot).cloned() else {
-            return;
+            return Ok(());
         };
         for face_slot in faces.iter() {
-            self.unlink_face_body_contrib(face_slot, dirty_bodies);
-            self.bind_face_body_contrib(face_slot, dirty_bodies);
-            self.rebind_face_coedges_body(face_slot, dirty_bodies);
+            self.unlink_face_body_contrib(face_slot, dirty_bodies)?;
+            self.bind_face_body_contrib(face_slot, dirty_bodies)?;
+            self.rebind_face_coedges_body(face_slot, dirty_bodies)?;
+        }
+        Ok(())
+    }
+
+    /// Apply the result of syncing a shell or passthrough unknown entry into the `Unknowns` arena.
+    fn apply_unknown_sync(
+        &mut self,
+        old_k: Option<OrderKey>,
+        new_entry: Option<Arc<TrackedUnknownEntry>>,
+        manifest: &mut DirtyEditManifest,
+    ) {
+        if let Some(entry) = new_entry {
+            AsmPagedArenas::set(
+                &mut self.state.arenas.unknowns,
+                ArenaKind::Unknowns,
+                entry.order_key(),
+                Arc::clone(entry.record()),
+                manifest,
+            );
+        } else if let Some(k) = old_k {
+            AsmPagedArenas::remove(
+                &mut self.state.arenas.unknowns,
+                ArenaKind::Unknowns,
+                k,
+                manifest,
+            );
         }
     }
 
@@ -5140,9 +5235,9 @@ impl AsmIncrementalEngine {
         edge_slot: i64,
         now_collapsed: bool,
         dirty_bodies: &mut FastSet<i64>,
-    ) {
+    ) -> Result<(), CodecError> {
         let Some(coedges) = self.state.edge_emitted_coedges.get(edge_slot).cloned() else {
-            return;
+            return Ok(());
         };
         for ce_slot in coedges.iter() {
             let Some(mut contrib) = self.state.coedge_body_contrib.get(ce_slot).copied() else {
@@ -5152,19 +5247,14 @@ impl AsmIncrementalEngine {
             if contrib.active_in_balance == new_active {
                 continue;
             }
-            if new_active {
-                self.update_body_acc(contrib.body_slot, |acc| {
-                    acc.add_edge_use(contrib.edge_slot, contrib.sense);
-                });
-            } else {
-                self.update_body_acc(contrib.body_slot, |acc| {
-                    acc.remove_edge_use(contrib.edge_slot, contrib.sense);
-                });
-            }
+            self.update_body_acc(contrib.body_slot, |acc| {
+                acc.update_edge_use(contrib.edge_slot, contrib.sense, new_active)
+            })?;
             contrib.active_in_balance = new_active;
             self.state.coedge_body_contrib.insert(ce_slot, contrib);
             dirty_bodies.insert(contrib.body_slot);
         }
+        Ok(())
     }
 
     /// Exact `list_withheld_dense` parity when `keep == false` in `O(Δ + log N)`:
@@ -5180,6 +5270,29 @@ impl AsmIncrementalEngine {
         bytes: &[u8],
         minter: &ScopeMinter,
         manifest: &mut DirtyEditManifest,
+    ) -> Result<(), CodecError> {
+        let mut shell_edits = Vec::new();
+        self.validate_withheld_and_shell_unstated_into(delta, bytes, minter, &mut shell_edits)?;
+        for (key, val) in shell_edits {
+            if let Some(shell) = val {
+                AsmPagedArenas::set(
+                    &mut self.state.arenas.shells,
+                    ArenaKind::Shells,
+                    key,
+                    shell,
+                    manifest,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_withheld_and_shell_unstated_into(
+        &mut self,
+        delta: &Subphase0Delta,
+        bytes: &[u8],
+        minter: &ScopeMinter,
+        shell_edits: &mut Vec<(OrderKey, Option<Arc<Shell>>)>,
     ) -> Result<(), CodecError> {
         let mut candidate_slots = FastSet::default();
         for &s in &delta.changed_slots {
@@ -5211,7 +5324,7 @@ impl AsmIncrementalEngine {
         for slot in into_sorted_vec(candidate_slots) {
             // `O(1)` unlink prior withheld face ownership via `withheld_face_shell`.
             if let Some(old_sh) = self.state.withheld_face_shell.remove(slot) {
-                Self::remove_from_set_map(&mut self.state.shell_withheld_faces, old_sh, slot);
+                self.state.shell_withheld_faces.remove_rev(old_sh, &slot);
                 shells_to_refresh.insert(old_sh);
             }
             if let Some(old_end) = self.state.withheld_end_offsets.remove(slot) {
@@ -5249,11 +5362,7 @@ impl AsmIncrementalEngine {
                         .get(owner)
                         .copied()
                         .unwrap_or(owner);
-                    Self::insert_into_set_map(
-                        &mut self.state.shell_withheld_faces,
-                        shell_slot,
-                        slot,
-                    );
+                    self.state.shell_withheld_faces.insert_rev(shell_slot, slot);
                     self.state.withheld_face_shell.insert(slot, shell_slot);
                     shells_to_refresh.insert(shell_slot);
                 }
@@ -5293,13 +5402,7 @@ impl AsmIncrementalEngine {
                 } else {
                     updated.unstated = None;
                 }
-                AsmPagedArenas::set(
-                    &mut self.state.arenas.shells,
-                    ArenaKind::Shells,
-                    *order_key,
-                    Arc::new(updated),
-                    manifest,
-                );
+                shell_edits.push((*order_key, Some(Arc::new(updated))));
             }
         }
         Ok(())
@@ -5354,16 +5457,6 @@ impl AsmIncrementalEngine {
             _ => false,
         }
     }
-
-    #[inline]
-    fn insert_into_set_map(map: &mut SlotPagedMap<SmallRevSet<i64>>, key: i64, val: i64) {
-        map.insert_rev(key, val);
-    }
-
-    #[inline]
-    fn remove_from_set_map(map: &mut SlotPagedMap<SmallRevSet<i64>>, key: i64, val: i64) {
-        map.remove_rev(key, &val);
-    }
 }
 
 struct RestateUnitLookups<'a> {
@@ -5413,6 +5506,138 @@ impl PcurveRestateLookup for RestateUnitLookups<'_> {
     }
 }
 
+struct WaveRestateUnitLookups<'a, 'b> {
+    step: usize,
+    loops: &'a WaveSlotHistory<'b, Arc<LoopUnitResult>>,
+    faces: &'a WaveSlotHistory<'b, Arc<FaceUnitResult>>,
+    surfaces: &'a WaveSlotHistory<'b, Arc<SurfaceUnitResult>>,
+    edges: &'a WaveSlotHistory<'b, Arc<EdgeUnitResult>>,
+    vertices: &'a WaveSlotHistory<'b, Arc<VertexUnitResult>>,
+    points: &'a WaveSlotHistory<'b, Arc<PointUnitResult>>,
+}
+
+impl PcurveRestateLookup for WaveRestateUnitLookups<'_, '_> {
+    fn loop_by_id(&self, id: &LoopId) -> Option<&Loop> {
+        parse_entity_slot(id.as_str())
+            .and_then(|s| self.loops.get_at(self.step, s))
+            .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
+    }
+
+    fn face_by_id(&self, id: &FaceId) -> Option<&Face> {
+        parse_entity_slot(id.as_str())
+            .and_then(|s| self.faces.get_at(self.step, s))
+            .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
+    }
+
+    fn surface_by_id(&self, id: &SurfaceId) -> Option<&Surface> {
+        parse_entity_slot(id.as_str())
+            .and_then(|s| self.surfaces.get_at(self.step, s))
+            .and_then(|u| u.primary_surface.as_deref())
+    }
+
+    fn edge_by_id(&self, id: &EdgeId) -> Option<&Edge> {
+        parse_entity_slot(id.as_str())
+            .and_then(|s| self.edges.get_at(self.step, s))
+            .and_then(|u| u.raw_edge.as_ref().map(|(_, v)| v.as_ref()))
+    }
+
+    fn vertex_by_id(&self, id: &VertexId) -> Option<&Vertex> {
+        parse_entity_slot(id.as_str())
+            .and_then(|s| self.vertices.get_at(self.step, s))
+            .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
+    }
+
+    fn point_by_id(&self, id: &PointId) -> Option<&Point> {
+        parse_entity_slot(id.as_str())
+            .and_then(|s| self.points.get_at(self.step, s))
+            .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
+    }
+}
+
+enum StepSlotHistory<V> {
+    One(usize, Option<V>),
+    Many(Vec<(usize, Option<V>)>),
+}
+
+/// Per-wave `O(Δ)` versioned overlay over an immutable base [`SlotPagedMap`],
+/// avoiding per-step `SlotPagedMap` clones and `SuperChunk`/`Leaf` `CoW` copies
+/// across wave subphases.
+struct WaveSlotHistory<'a, V> {
+    base: &'a SlotPagedMap<V>,
+    overlay: FastMap<i64, StepSlotHistory<V>>,
+}
+
+impl<'a, V: Clone> WaveSlotHistory<'a, V> {
+    fn new(base: &'a SlotPagedMap<V>) -> Self {
+        Self {
+            base,
+            overlay: FastMap::default(),
+        }
+    }
+
+    #[inline]
+    fn record(&mut self, step: usize, slot: i64, value: Option<V>) {
+        if let Some(history) = self.overlay.get_mut(&slot) {
+            match history {
+                StepSlotHistory::One(last_step, last_val) => {
+                    if *last_step == step {
+                        *last_val = value;
+                    } else {
+                        let prev = (*last_step, last_val.take());
+                        *history = StepSlotHistory::Many(vec![prev, (step, value)]);
+                    }
+                }
+                StepSlotHistory::Many(entries) => {
+                    if let Some((last_step, last_val)) = entries.last_mut() {
+                        if *last_step == step {
+                            *last_val = value;
+                            return;
+                        }
+                    }
+                    entries.push((step, value));
+                }
+            }
+        } else {
+            self.overlay.insert(slot, StepSlotHistory::One(step, value));
+        }
+    }
+
+    #[inline]
+    fn get_at(&self, step: usize, slot: i64) -> Option<&V> {
+        if let Some(history) = self.overlay.get(&slot) {
+            return match history {
+                StepSlotHistory::One(entry_step, val) => {
+                    if *entry_step <= step {
+                        val.as_ref()
+                    } else {
+                        self.base.get(slot)
+                    }
+                }
+                StepSlotHistory::Many(entries) => {
+                    for &(entry_step, ref val) in entries.iter().rev() {
+                        if entry_step <= step {
+                            return val.as_ref();
+                        }
+                    }
+                    self.base.get(slot)
+                }
+            };
+        }
+        self.base.get(slot)
+    }
+
+    #[inline]
+    fn get_latest(&self, slot: i64) -> Option<&V> {
+        if let Some(history) = self.overlay.get(&slot) {
+            return match history {
+                StepSlotHistory::One(_, val) => val.as_ref(),
+                StepSlotHistory::Many(entries) => entries.last().and_then(|(_, val)| val.as_ref()),
+            };
+        }
+        self.base.get(slot)
+    }
+}
+
 /// Per-step Subphase 0 planning snapshot captured once across `0..M`.
 struct PlannedStep0 {
     graph: LiveSlotGraph,
@@ -5457,47 +5682,47 @@ struct WaveS4bBatch {
 
 type PostEdgeRow = (i64, bool, Option<(OrderKey, Arc<Edge>, Option<Arc<Curve>>)>);
 
-struct WaveS1Output {
+struct WaveS1Output<'a> {
     batches: Vec<WaveS1Batch>,
-    snap_points: Vec<SlotPagedMap<Arc<PointUnitResult>>>,
-    snap_vertices: Vec<SlotPagedMap<Arc<VertexUnitResult>>>,
-    snap_surfaces: Vec<SlotPagedMap<Arc<SurfaceUnitResult>>>,
-    snap_pcurves: Vec<SlotPagedMap<Arc<RawPcurveUnitResult>>>,
+    snap_points: WaveSlotHistory<'a, Arc<PointUnitResult>>,
+    snap_vertices: WaveSlotHistory<'a, Arc<VertexUnitResult>>,
+    snap_surfaces: WaveSlotHistory<'a, Arc<SurfaceUnitResult>>,
+    snap_pcurves: WaveSlotHistory<'a, Arc<RawPcurveUnitResult>>,
     dirty_restate: Vec<FastSet<i64>>,
 }
 
-struct WaveS2Output {
+struct WaveS2Output<'a> {
     batches: Vec<WaveS2Batch>,
-    snap_curves: Vec<SlotPagedMap<Arc<CurveUnitResult>>>,
+    snap_curves: WaveSlotHistory<'a, Arc<CurveUnitResult>>,
 }
 
-struct WaveS3aOutput {
+struct WaveS3aOutput<'a> {
     batches: Vec<WaveS3aBatch>,
-    snap_edges: Vec<SlotPagedMap<Arc<EdgeUnitResult>>>,
-    snap_coedges: Vec<SlotPagedMap<Arc<CoedgeUnitResult>>>,
-    snap_loops: Vec<SlotPagedMap<Arc<LoopUnitResult>>>,
-    snap_faces: Vec<SlotPagedMap<Arc<FaceUnitResult>>>,
-    snap_shells: Vec<SlotPagedMap<Arc<ShellUnitOutcome>>>,
+    snap_edges: WaveSlotHistory<'a, Arc<EdgeUnitResult>>,
+    snap_coedges: WaveSlotHistory<'a, Arc<CoedgeUnitResult>>,
+    snap_loops: WaveSlotHistory<'a, Arc<LoopUnitResult>>,
+    snap_faces: WaveSlotHistory<'a, Arc<FaceUnitResult>>,
+    snap_shells: WaveSlotHistory<'a, Arc<ShellUnitOutcome>>,
     dirty_regions: Vec<Vec<i64>>,
     dirty_restate: Vec<Vec<i64>>,
     dirty_post_edges: Vec<Vec<i64>>,
 }
 
-struct WaveMidInputs<'a> {
+struct WaveMidInputs<'a, 'b> {
     plans: &'a [PlannedStep0],
     dirty_regions: &'a [Vec<i64>],
     dirty_restate: &'a [Vec<i64>],
     dirty_post_edges: &'a [Vec<i64>],
-    snap_points: &'a [SlotPagedMap<Arc<PointUnitResult>>],
-    snap_vertices: &'a [SlotPagedMap<Arc<VertexUnitResult>>],
-    snap_surfaces: &'a [SlotPagedMap<Arc<SurfaceUnitResult>>],
-    snap_pcurves: &'a [SlotPagedMap<Arc<RawPcurveUnitResult>>],
-    snap_curves: &'a [SlotPagedMap<Arc<CurveUnitResult>>],
-    snap_edges: &'a [SlotPagedMap<Arc<EdgeUnitResult>>],
-    snap_coedges: &'a [SlotPagedMap<Arc<CoedgeUnitResult>>],
-    snap_loops: &'a [SlotPagedMap<Arc<LoopUnitResult>>],
-    snap_faces: &'a [SlotPagedMap<Arc<FaceUnitResult>>],
-    snap_shells: &'a [SlotPagedMap<Arc<ShellUnitOutcome>>],
+    snap_points: &'a WaveSlotHistory<'b, Arc<PointUnitResult>>,
+    snap_vertices: &'a WaveSlotHistory<'b, Arc<VertexUnitResult>>,
+    snap_surfaces: &'a WaveSlotHistory<'b, Arc<SurfaceUnitResult>>,
+    snap_pcurves: &'a WaveSlotHistory<'b, Arc<RawPcurveUnitResult>>,
+    snap_curves: &'a WaveSlotHistory<'b, Arc<CurveUnitResult>>,
+    snap_edges: &'a WaveSlotHistory<'b, Arc<EdgeUnitResult>>,
+    snap_coedges: &'a WaveSlotHistory<'b, Arc<CoedgeUnitResult>>,
+    snap_loops: &'a WaveSlotHistory<'b, Arc<LoopUnitResult>>,
+    snap_faces: &'a WaveSlotHistory<'b, Arc<FaceUnitResult>>,
+    snap_shells: &'a WaveSlotHistory<'b, Arc<ShellUnitOutcome>>,
 }
 
 struct WaveMidOutput {
@@ -5523,31 +5748,6 @@ struct PrecomputedWaveStep {
     s4a_restate: Vec<(i64, OrderKey, PcurveRestateOutput)>,
     s4b: WaveS4bBatch,
     s4c_post_edges: Vec<PostEdgeRow>,
-    units: WaveStepUnits,
-}
-
-/// The unit maps of the engine state after one wave step, as the wave
-/// subphases built them while they ran the steps in order.
-struct WaveStepUnits {
-    points: SlotPagedMap<Arc<PointUnitResult>>,
-    vertices: SlotPagedMap<Arc<VertexUnitResult>>,
-    surfaces: SlotPagedMap<Arc<SurfaceUnitResult>>,
-    pcurves: SlotPagedMap<Arc<RawPcurveUnitResult>>,
-    curves: SlotPagedMap<Arc<CurveUnitResult>>,
-    edges: SlotPagedMap<Arc<EdgeUnitResult>>,
-    coedges: SlotPagedMap<Arc<CoedgeUnitResult>>,
-    loops: SlotPagedMap<Arc<LoopUnitResult>>,
-    faces: SlotPagedMap<Arc<FaceUnitResult>>,
-}
-
-fn next_step_snapshot<V>(
-    snapshots: &mut std::vec::IntoIter<SlotPagedMap<V>>,
-) -> Result<SlotPagedMap<V>, AsmStepError> {
-    snapshots.next().ok_or_else(|| {
-        AsmStepError::Codec(CodecError::malformed(
-            "ASM wave holds no unit snapshot for a step",
-        ))
-    })
 }
 
 /// One attribute to build: its slot, its place in the arena, the slot of the
@@ -5730,8 +5930,28 @@ fn compute_post_edge_row(
     e_slot: i64,
     minter: &ScopeMinter,
 ) -> Result<PostEdgeRow, CodecError> {
+    compute_post_edge_row_with(
+        graph,
+        |s| edge_units.get(s).map(Arc::as_ref),
+        |s| vertex_units.get(s).map(Arc::as_ref),
+        |s| point_units.get(s).map(Arc::as_ref),
+        |s| curve_units.get(s).map(Arc::as_ref),
+        e_slot,
+        minter,
+    )
+}
+
+fn compute_post_edge_row_with<'a>(
+    graph: &LiveSlotGraph,
+    edge_unit_at: impl Fn(i64) -> Option<&'a EdgeUnitResult>,
+    vertex_unit_at: impl Fn(i64) -> Option<&'a VertexUnitResult>,
+    point_unit_at: impl Fn(i64) -> Option<&'a PointUnitResult>,
+    curve_unit_at: impl Fn(i64) -> Option<&'a CurveUnitResult>,
+    e_slot: i64,
+    minter: &ScopeMinter,
+) -> Result<PostEdgeRow, CodecError> {
     let now_collapsed = is_edge_collapsed(graph, e_slot);
-    let Some(edge_unit) = edge_units.get(e_slot) else {
+    let Some(edge_unit) = edge_unit_at(e_slot) else {
         return Ok((e_slot, now_collapsed, None));
     };
     let Some((e_key, raw_edge)) = &edge_unit.raw_edge else {
@@ -5739,9 +5959,9 @@ fn compute_post_edge_row(
     };
     let mut final_edge = (**raw_edge).clone();
     let position_of = |v_id: &VertexId| {
-        let v_unit = vertex_units.get(parse_entity_slot(v_id.as_str())?)?;
+        let v_unit = vertex_unit_at(parse_entity_slot(v_id.as_str())?)?;
         let (_, vertex) = v_unit.emitted.as_ref()?;
-        let p_unit = point_units.get(parse_entity_slot(vertex.point.as_str())?)?;
+        let p_unit = point_unit_at(parse_entity_slot(vertex.point.as_str())?)?;
         let (_, pt) = p_unit.emitted.as_ref()?;
         Some(pt.position())
     };
@@ -5758,7 +5978,14 @@ fn compute_post_edge_row(
     }
     let domain = final_edge
         .curve()
-        .and_then(|curve| find_emitted_curve_in(curve_units, curve))
+        .and_then(|curve| {
+            let slot = parse_entity_slot(curve.as_str())?;
+            let cu = curve_unit_at(slot)?;
+            cu.curves
+                .iter()
+                .find(|(_, c)| &c.id == curve)
+                .map(|(_, c)| Arc::clone(c))
+        })
         .and_then(|curve| entity::nurbs_domain(&curve));
     if let Some(domain) = domain {
         if let Some(carrier) = entity::clamped_edge_carrier(&final_edge, domain)? {
@@ -5802,7 +6029,13 @@ where
     if thread_count <= 1 || items.len() < 4 {
         return run_chunk(items);
     }
-    let chunks: Vec<&[T]> = items.chunks(items.len().div_ceil(thread_count)).collect();
+    let chunk_size = items
+        .len()
+        .checked_sub(1)
+        .and_then(|n| n.checked_div(thread_count))
+        .and_then(|n| n.checked_add(1))
+        .ok_or_else(|| CodecError::malformed("ASM parallel chunk size overflow"))?;
+    let chunks: Vec<&[T]> = items.chunks(chunk_size).collect();
     let parts = Schedule::at_once(chunks.len()).map(chunks.len(), |at| run_chunk(chunks[at]));
     let mut out = Vec::with_capacity(items.len());
     for part in parts {
@@ -5858,11 +6091,11 @@ fn commit_traces_on_ctx(
 }
 
 fn probe_recursion_depth(ctx: &DecodeContext<'_>, depth: u64) -> Result<(), CodecError> {
-    if depth == 0 {
+    let Some(next) = depth.checked_sub(1) else {
         return Ok(());
-    }
+    };
     let _guard = ctx.enter_nested("resolve ASM subtype reference")?;
-    probe_recursion_depth(ctx, depth - 1)
+    probe_recursion_depth(ctx, next)
 }
 
 fn expand_delta_to_whole_on_graph(
@@ -5926,29 +6159,73 @@ fn expand_delta_to_whole_on_graph(
     delta.sort_dedup_all();
 }
 
-fn find_emitted_curve_in(
-    curve_units: &SlotPagedMap<Arc<CurveUnitResult>>,
-    curve_id: &CurveId,
-) -> Option<Arc<Curve>> {
-    let slot = parse_entity_slot(curve_id.as_str())?;
-    let cu = curve_units.get(slot)?;
-    for (_, c) in &cu.curves {
-        if &c.id == curve_id {
-            return Some(Arc::clone(c));
+fn apply_raw_pcurve_stats(
+    stats: &mut Stats,
+    unit: &RawPcurveUnitResult,
+    add: bool,
+) -> Result<(), CodecError> {
+    if unit.undecoded_uses > 0 {
+        if add {
+            stats_add_kind(
+                &mut stats.undecoded_pcurve_kinds,
+                &unit.head_name,
+                unit.undecoded_uses,
+            )?;
+        } else {
+            stats_sub_kind(
+                &mut stats.undecoded_pcurve_kinds,
+                &unit.head_name,
+                unit.undecoded_uses,
+            );
         }
     }
-    None
+    if add {
+        stats.pcurve_interval_fallbacks = stats
+            .pcurve_interval_fallbacks
+            .checked_add(unit.interval_fallbacks)
+            .ok_or_else(|| CodecError::malformed("ASM pcurve interval fallback count overflow"))?;
+        stats.pcurve_tail_flags_dropped = stats
+            .pcurve_tail_flags_dropped
+            .checked_add(unit.tail_flags_dropped)
+            .ok_or_else(|| CodecError::malformed("ASM pcurve tail flag drop count overflow"))?;
+    } else {
+        sub_or_zero(
+            &mut stats.pcurve_interval_fallbacks,
+            unit.interval_fallbacks,
+        );
+        sub_or_zero(
+            &mut stats.pcurve_tail_flags_dropped,
+            unit.tail_flags_dropped,
+        );
+    }
+    Ok(())
 }
 
-fn stats_add_kind(map: &mut BTreeMap<String, usize>, key: &str, count: usize) {
+fn sub_or_zero(total: &mut usize, count: usize) {
+    let current: usize = *total;
+    *total = if current >= count {
+        current.abs_diff(count)
+    } else {
+        0
+    };
+}
+
+fn stats_add_kind(
+    map: &mut BTreeMap<String, usize>,
+    key: &str,
+    count: usize,
+) -> Result<(), CodecError> {
     if count == 0 {
-        return;
+        return Ok(());
     }
     if let Some(existing) = map.get_mut(key) {
-        *existing += count;
+        *existing = existing
+            .checked_add(count)
+            .ok_or_else(|| CodecError::malformed("ASM stat count overflow"))?;
     } else {
         map.insert(key.to_owned(), count);
     }
+    Ok(())
 }
 
 fn stats_sub_kind(map: &mut BTreeMap<String, usize>, key: &str, count: usize) {
@@ -5956,10 +6233,11 @@ fn stats_sub_kind(map: &mut BTreeMap<String, usize>, key: &str, count: usize) {
         return;
     }
     let remove = if let Some(existing) = map.get_mut(key) {
-        if *existing <= count {
+        let current: usize = *existing;
+        if current <= count {
             true
         } else {
-            *existing -= count;
+            *existing = current.abs_diff(count);
             false
         }
     } else {
@@ -5975,50 +6253,43 @@ fn apply_unknown_face_stat(
     face_stat: &UnknownSurfaceFaceStat,
     count: usize,
     add: bool,
-) {
+) -> Result<(), CodecError> {
     if count == 0 {
-        return;
+        return Ok(());
     }
     match face_stat {
         UnknownSurfaceFaceStat::MeshSentinel => {
             if add {
-                stats.mesh_surface_faces += count;
-            } else if let Some(next) = stats.mesh_surface_faces.checked_sub(count) {
-                stats.mesh_surface_faces = next;
+                stats.mesh_surface_faces = stats
+                    .mesh_surface_faces
+                    .checked_add(count)
+                    .ok_or_else(|| CodecError::malformed("ASM mesh surface face count overflow"))?;
             } else {
-                stats.mesh_surface_faces = 0;
+                let current: usize = stats.mesh_surface_faces;
+                stats.mesh_surface_faces = if current >= count {
+                    current.abs_diff(count)
+                } else {
+                    0
+                };
             }
         }
         UnknownSurfaceFaceStat::Kind(kind) => {
             if add {
-                stats_add_kind(&mut stats.unknown_surface_kinds, kind, count);
+                stats_add_kind(&mut stats.unknown_surface_kinds, kind, count)?;
             } else {
                 stats_sub_kind(&mut stats.unknown_surface_kinds, kind, count);
             }
         }
     }
+    Ok(())
 }
 
 /// Parse the trailing numeric entity slot from `<prefix>:entity#<slot>` (or `...#<slot>:reversed`).
 #[inline]
 fn parse_entity_slot(id: &str) -> Option<i64> {
-    let bytes = id.as_bytes();
-    let mut i = bytes.len();
-    let tail = loop {
-        if i == 0 {
-            return None;
-        }
-        i -= 1;
-        if bytes[i] == b'#' {
-            break &bytes[i + 1..];
-        }
-    };
-    let mut end = 0;
-    while end < tail.len() && tail[end] != b':' {
-        end += 1;
-    }
-    let digits = &tail[..end];
-    let (neg, digits) = match digits {
+    let (_, tail) = id.rsplit_once('#')?;
+    let digits = tail.split_once(':').map_or(tail, |(head, _)| head);
+    let (neg, digits) = match digits.as_bytes() {
         [b'-', rest @ ..] => (true, rest),
         [b'+', rest @ ..] => (false, rest),
         rest => (false, rest),
@@ -6032,14 +6303,16 @@ fn parse_entity_slot(id: &str) -> Option<i64> {
             if !b.is_ascii_digit() {
                 return None;
             }
-            acc = acc.checked_mul(10)?.checked_sub(i64::from(b - b'0'))?;
+            let digit = i64::from(b.checked_sub(b'0')?);
+            acc = acc.checked_mul(10)?.checked_sub(digit)?;
         }
     } else {
         for &b in digits {
             if !b.is_ascii_digit() {
                 return None;
             }
-            acc = acc.checked_mul(10)?.checked_add(i64::from(b - b'0'))?;
+            let digit = i64::from(b.checked_sub(b'0')?);
+            acc = acc.checked_mul(10)?.checked_add(digit)?;
         }
     }
     Some(acc)
@@ -6086,48 +6359,76 @@ pub fn decode_whole_unit_scoped(
     Ok(ScopedAsmBrep::minted_in(scope, brep))
 }
 
-/// Whole-graph `Purpose::Unit` decode with unqualified local IDs
-/// (`double_sided = false` constantly).
-pub fn decode_whole_unit_local(
-    ctx: &DecodeContext<'_>,
-    records: &[impl AsRef<Record>],
-    bytes: &[u8],
-    tables: (Option<&KernelHeader>, &SubtypeTable),
-    shared: Option<&StreamCarriers<'_>>,
-    stream: &str,
-    format: IdFormat,
-) -> Result<LocalAsmBrep, CodecError> {
-    let brep = decode_graph_with_workers(
-        ctx,
-        records,
-        tables,
-        stream,
-        format,
-        Purpose::Unit(bytes),
-        (shared, 1),
-    )?;
-    Ok(LocalAsmBrep::from_unqualified(brep))
+fn mark_vertex_restate_deps(
+    graph: &LiveSlotGraph,
+    dirty_points: &[i64],
+    dirty_vertices: &[i64],
+    coedge_units: &SlotPagedMap<Arc<CoedgeUnitResult>>,
+    dirty_post_edges: &mut FastSet<i64>,
+    dirty_restate_pcurves: &mut FastSet<i64>,
+) {
+    mark_vertex_restate_deps_with(
+        graph,
+        dirty_points,
+        dirty_vertices,
+        |ce| coedge_units.get(ce).and_then(|cu| cu.pcurve_slot),
+        dirty_post_edges,
+        dirty_restate_pcurves,
+    );
 }
 
-/// Whole-graph `Purpose::State` fallback decode with unqualified local IDs
-/// (retains `face_sidedness` so double-sided containment applies in `BodyKind`).
-pub fn decode_whole_state_local(
+fn mark_vertex_restate_deps_with(
+    graph: &LiveSlotGraph,
+    dirty_points: &[i64],
+    dirty_vertices: &[i64],
+    coedge_pcurve_slot: impl Fn(i64) -> Option<i64>,
+    dirty_post_edges: &mut FastSet<i64>,
+    dirty_restate_pcurves: &mut FastSet<i64>,
+) {
+    let from_points = dirty_points
+        .iter()
+        .filter_map(|&pt| graph.point_vertices_rev.get(pt))
+        .flat_map(SmallRevSet::iter);
+    for v in dirty_vertices.iter().copied().chain(from_points) {
+        if let Some(edges) = graph.vertex_edges_rev.get(v) {
+            for e in edges.iter() {
+                dirty_post_edges.insert(e);
+                if let Some(coedges) = graph.edge_coedges_rev.get(e) {
+                    for ce in coedges.iter() {
+                        if let Some(pc) = coedge_pcurve_slot(ce) {
+                            dirty_restate_pcurves.insert(pc);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Target mode for [`decode_whole_local`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WholeDecodeMode<'a> {
+    /// Whole-graph `Purpose::Unit` decode (`double_sided = false` constantly).
+    Unit(&'a [u8]),
+    /// Whole-graph `Purpose::State` decode (retains `face_sidedness`).
+    State(&'a [u8]),
+}
+
+/// Whole-graph local decode with unqualified local IDs.
+pub fn decode_whole_local(
     ctx: &DecodeContext<'_>,
     records: &[impl AsRef<Record>],
-    bytes: &[u8],
     tables: (Option<&KernelHeader>, &SubtypeTable),
     shared: Option<&StreamCarriers<'_>>,
     stream: &str,
     format: IdFormat,
+    mode: WholeDecodeMode<'_>,
 ) -> Result<LocalAsmBrep, CodecError> {
-    let brep = decode_graph_with_workers(
-        ctx,
-        records,
-        tables,
-        stream,
-        format,
-        Purpose::State(bytes),
-        (shared, 1),
-    )?;
+    let purpose = match mode {
+        WholeDecodeMode::Unit(bytes) => Purpose::Unit(bytes),
+        WholeDecodeMode::State(bytes) => Purpose::State(bytes),
+    };
+    let brep =
+        decode_graph_with_workers(ctx, records, tables, stream, format, purpose, (shared, 1))?;
     Ok(LocalAsmBrep::from_unqualified(brep))
 }

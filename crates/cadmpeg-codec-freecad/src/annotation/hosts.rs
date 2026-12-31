@@ -6,9 +6,9 @@ use std::ops::ControlFlow;
 
 use cadmpeg_core::graph::follow;
 
-use cadmpeg_ir::drawings::DrawingId;
+use cadmpeg_ir::ids::DrawingId;
 
-use crate::drawing_roles::{role_of, LinkTargets, Role};
+use crate::drawing_roles::{LinkTargets, Role};
 use crate::native::{AnnotationRuntimeType, DrawingRecord, SemanticAnnotationRecord};
 
 #[derive(Debug, Clone)]
@@ -134,27 +134,10 @@ impl Hosts {
 }
 
 fn listers(drawings: &[DrawingRecord], targets: &LinkTargets) -> HashMap<String, On> {
-    let mut listers = HashMap::new();
-    for wanted in [Role::Clip, Role::Sheet] {
-        for record in drawings {
-            if role_of(record.kind.as_str()) != Some(wanted) {
-                continue;
-            }
-            let Some(id) = targets.id(&record.object) else {
-                continue;
-            };
-            let links = record.relationships.get("Views").into_iter().flatten();
-            for object in links.flatten().filter_map(|link| link.object()) {
-                listers
-                    .entry(object.to_owned())
-                    .or_insert_with(|| On::Drawing {
-                        id: id.clone(),
-                        role: wanted,
-                    });
-            }
-        }
-    }
-    listers
+    crate::drawing_roles::listers(drawings, targets, |role, _| role != Role::Group)
+        .into_iter()
+        .map(|(object, (id, role))| (object, On::Drawing { id, role }))
+        .collect()
 }
 
 fn parent_property(kind: AnnotationRuntimeType) -> &'static str {

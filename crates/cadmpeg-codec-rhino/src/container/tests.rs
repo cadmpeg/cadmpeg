@@ -44,7 +44,17 @@ fn document_table_record_budget_rejects_compact_record_amplification() {
     );
     let error = crate::container::scan_with_test_record_limit(bytes, 1)
         .expect_err("record budget must fail before descriptor amplification");
-    assert!(error.to_string().contains("table record budget"));
+    assert!(
+        matches!(
+            error,
+            CodecError::ResourceLimit(limit)
+                if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities
+                    && limit.limit == 1
+                    && limit.used == 1
+                    && limit.operation == "document table record budget"
+        ),
+        "expected ResourceLimit, got {error:?}"
+    );
 }
 
 #[test]
@@ -827,4 +837,59 @@ fn a_record_of_another_stream_does_not_cover_a_given_up_record() {
             .data(),
         Some(data.as_slice())
     );
+}
+
+#[test]
+fn truncated_late_user_table_preserves_earlier_objects_table() {
+    let archive = ArchiveVersion::V5;
+    let object =
+        object_record_with_payload(archive, 8, POINT_CLASS, &point_payload([1.0, 2.0, 3.0]));
+    let mut base = header("50");
+    base.extend(table(archive, 0x1000_0014, &[]));
+    base.extend(table(archive, 0x1000_0015, &[]));
+    base.extend(table(archive, 0x1000_0013, &[object]));
+
+    let check = |bytes: Vec<u8>, tables: usize, opaque: usize, tail_nonempty: bool, case: &str| {
+        let len = bytes.len();
+        let scan =
+            crate::container::scan_owned(bytes).unwrap_or_else(|error| panic!("{case}: {error}"));
+        assert_eq!(scan.objects.len(), 1, "{case}");
+        assert_eq!(scan.tables.len(), tables, "{case}");
+        assert_eq!(scan.opaque_records.len(), opaque, "{case}");
+        assert!(
+            scan.warnings
+                .iter()
+                .any(|w| w.code == Some(crate::loss::RhinoLossCode::ContainerScanDiagnostic)),
+            "{case}: {:?}",
+            scan.warnings
+        );
+        assert_eq!(scan.given_up.len(), 1, "{case}");
+        let retained = scan.given_up[0].retained();
+        assert_eq!(
+            retained.end_offset(),
+            cadmpeg_core::decode::u64_from_index(len),
+            "{case}"
+        );
+        assert_eq!(retained.byte_len() > 0, tail_nonempty, "{case}");
+    };
+
+    // 1. A record cut in a late table (after a valid record in that same table):
+    // declare the outer table body to stop at the truncated file end so child
+    // framing fails instead of outer table framing.
+    let good_child = long_chunk(archive, 0x7000_0001, &[1_u8; 8]);
+    let cut_child = long_chunk(archive, 0x7000_0002, &[0_u8; 64]);
+    let mut user_body = good_child.clone();
+    user_body.extend(&cut_child[..cut_child.len() - 40]);
+    let mut with_cut_child = base.clone();
+    with_cut_child.extend(long_chunk(archive, 0x1000_0017, &user_body));
+    check(with_cut_child, 4, 1, true, "cut child in late user table");
+
+    // 2. A cut outer table header.
+    let mut with_cut_header = base.clone();
+    let full_user = table(archive, 0x1000_0017, &[good_child]);
+    with_cut_header.extend(&full_user[..full_user.len() - 10]);
+    check(with_cut_header, 3, 0, true, "cut late table header");
+
+    // 3. No end-of-file chunk.
+    check(base, 3, 0, false, "missing EOF chunk");
 }

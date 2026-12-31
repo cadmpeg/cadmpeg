@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use cadmpeg_asm::brep::annotations::annotate;
 use cadmpeg_asm::brep::identity_rewrite::Qualifier;
-use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss, RetainedKind};
+use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss};
 use cadmpeg_asm::brep::transfer::transfer_into_ir;
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_asm::dialect::{unverified_message, KernelHeaderRef, DECLARED_CARRIER};
@@ -18,18 +18,18 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{
     AttributeId, BodyId, IdentityKey, OccurrenceId, ProductDefinitionId, UnknownId,
 };
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::physics::KG_PER_M3_TO_KG_PER_MM3;
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, SourceFidelity, UnknownRecord};
 
 use crate::animation::ANIMATION;
@@ -41,9 +41,11 @@ use crate::container::{
 use crate::document_properties::{DOCUMENT_SUMMARY_INFORMATION, SUMMARY_INFORMATION};
 use crate::feature_objects::{FeatureObject, ObjectItems, RecordKey};
 use crate::history::{FeatureKernel, FeatureRecord, Held, PartShapes};
+use crate::hsf::HSF;
 use crate::image_data::IMAGE_DATA;
 use crate::legacy::{AccessNode, LegacyAccessTree, LegacyShapeContents, LegacyVersion};
 use crate::loss::IronCadLossCode;
+use crate::meta_info::META_INFO;
 use crate::parasolid::TransmitGeometry;
 use crate::placement::{PropertyValue, SceneRecord};
 use crate::pmi_draft::PMI_DRAFT_DB;
@@ -51,10 +53,11 @@ use crate::preview::PREVIEW;
 use crate::shape_contents::{self, SceneObject};
 use crate::shared_objects::SHARED_OBJECTS;
 use crate::tree::{Kernel, KernelRecord};
+use crate::view::VIEW;
 use crate::{
     acis, animation, appearance, container, dialect, document_properties, feature_objects, frame,
-    history, image_data, kernel, legacy, parasolid, placement, pmi_draft, preview, shared_objects,
-    tree, units, vba,
+    history, hsf, image_data, kernel, legacy, meta_info, parasolid, placement, pmi_draft, preview,
+    shared_objects, tree, units, vba, view,
 };
 use cadmpeg_ir::design::units::UnitSystem;
 use cadmpeg_ir::ids::MassPropertiesId;
@@ -83,6 +86,8 @@ struct LegacyPlacement {
     node: AccessNode,
     name: String,
     transform: Option<Transform>,
+    smartpaint: Option<appearance::SmartPaint>,
+    facet_mesh: Option<appearance::FacetMesh>,
 }
 
 pub(crate) fn decode(
@@ -90,7 +95,10 @@ pub(crate) fn decode(
     token: NativeToken,
     root: View<'_>,
 ) -> Result<Decoded, CodecError> {
-    let snapshot = container::open(ctx, root)?;
+    let (snapshot, kind) = container::open_classified(ctx, root)?;
+    if kind == container::DocumentKind::Drawing {
+        return crate::drawing::decode(ctx, root, &snapshot);
+    }
     let mut layers = dialect::layers();
     let mut streams = StreamLedger::default();
     let mut losses = Vec::new();
@@ -271,30 +279,50 @@ pub(crate) fn decode(
             source_fidelity,
         });
     }
-    let result_bodies: Vec<Vec<BodyId>> = if scene.legacy_placements.is_none() {
-        bodies.results.iter().map(|(_, ids)| ids.clone()).collect()
-    } else {
-        Vec::new()
-    };
+    let result_bodies: Vec<Vec<BodyId>> =
+        bodies.results.iter().map(|(_, ids)| ids.clone()).collect();
+    let legacy_visuals = scene.legacy_placements.as_ref().map(|placements| {
+        let mut paints = Vec::with_capacity(bodies.results.len());
+        let mut facets = Vec::with_capacity(bodies.results.len());
+        for (ordinal, _) in &bodies.results {
+            let placement = placements.get(*ordinal);
+            paints.push(placement.and_then(|p| p.smartpaint.clone()));
+            facets.push(placement.and_then(|p| p.facet_mesh.clone()));
+        }
+        LegacyVisuals { paints, facets }
+    });
     let mut decoded = transfer(ctx, token, ir, bodies, scene, losses, digest)?;
-    optional_last(ctx, &snapshot, &result_bodies, &mut decoded)?;
+    optional_last(ctx, &snapshot, &result_bodies, legacy_visuals, &mut decoded)?;
     Ok(decoded)
+}
+
+struct LegacyVisuals {
+    paints: Vec<Option<appearance::SmartPaint>>,
+    facets: Vec<Option<appearance::FacetMesh>>,
 }
 
 fn optional_last(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
     result_bodies: &[Vec<BodyId>],
+    legacy_visuals: Option<LegacyVisuals>,
     decoded: &mut Decoded,
 ) -> Result<(), CodecError> {
     let ir = &mut decoded.ir;
     let mut spare = Spare::default();
-    appearance::project(ctx, snapshot, result_bodies, ir, &mut spare)?;
+    if let Some(visuals) = legacy_visuals {
+        appearance::project_legacy(ctx, &visuals.paints, visuals.facets, result_bodies, ir);
+    } else {
+        appearance::project(ctx, snapshot, result_bodies, ir, &mut spare)?;
+    }
     shared_objects::project(ctx, snapshot, ir, &mut spare)?;
     animation::project(ctx, snapshot, &mut spare)?;
     pmi_draft::project(ctx, snapshot, &mut spare)?;
     preview::project(ctx, snapshot, ir, &mut spare)?;
     image_data::project(ctx, snapshot, ir, &mut spare)?;
+    view::project(ctx, snapshot, ir, &mut spare)?;
+    meta_info::project(ctx, snapshot, ir, &mut spare)?;
+    hsf::project(ctx, snapshot, ir, &mut spare)?;
     document_properties::project(ctx, snapshot, ir, &mut spare)?;
     vba::project(ctx, snapshot, ir, &mut spare)?;
     let losses = &mut decoded.body.losses;
@@ -377,9 +405,11 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             IronCadLossCode::BodyExtensionsRetained
         }
-        AsmLoss::RecordRetained(_) | AsmLoss::RecordsUnread(_) => {
-            IronCadLossCode::BodyRecordsRetained
-        }
+        AsmLoss::RecordRetained(_)
+        | AsmLoss::RecordsUnread(_)
+        | AsmLoss::DuplicateRecordIndices { .. } => IronCadLossCode::BodyRecordsRetained,
+        AsmLoss::PcurveTailFlagsDropped { .. } => IronCadLossCode::BodyExtensionsRetained,
+        AsmLoss::PcurveIntervalFallback { .. } => IronCadLossCode::PcurveUndecoded,
         AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
             IronCadLossCode::GeometrySupportChartUnresolved
         }
@@ -422,8 +452,11 @@ fn transfer(
     if let Some(largest) = stated.reduce(Tolerances::larger) {
         ir.tolerances = largest;
     }
+    let had_kernel_body =
+        brep.is_some() || parasolid.iter().any(|decoded| decoded.framed_with_nodes);
     let mut annotations = AnnotationBuilder::new();
     let mut unknowns = Vec::new();
+    let mut retained_kinds = std::collections::BTreeMap::new();
     if let Some(brep) = brep {
         let (_, remainder) = transfer_into_ir(ctx, &mut ir, token, brep)?;
         losses.extend(settle_losses(
@@ -434,7 +467,7 @@ fn transfer(
         let untyped = remainder
             .unknowns
             .iter()
-            .filter(|record| RetainedKind::of(record).is_none())
+            .filter(|record| !remainder.retained_kinds.contains_key(record.id()))
             .count();
         if untyped > 0 {
             losses.push(IronCadLossCode::BodyRecordsRetained.note(format!(
@@ -445,35 +478,21 @@ fn transfer(
             cadmpeg_ir::stream_name!("ironcad:").with_suffix(stream)
         })?;
         unknowns = remainder.unknowns;
+        retained_kinds = remainder.retained_kinds;
     }
     for decoded in parasolid {
-        let geometry = decoded.geometry;
-        ir.geometry.bodies.extend(geometry.bodies);
-        ir.geometry.regions.extend(geometry.regions);
-        ir.geometry.shells.extend(geometry.shells);
-        ir.geometry.faces.extend(geometry.faces);
-        ir.geometry.loops.extend(geometry.loops);
-        ir.geometry.coedges.extend(geometry.coedges);
-        ir.geometry.edges.extend(geometry.edges);
-        ir.geometry.vertices.extend(geometry.vertices);
-        ir.geometry.points.extend(geometry.points);
-        ir.geometry.surfaces.extend(geometry.surfaces);
-        ir.geometry
-            .procedural_surfaces
-            .extend(geometry.procedural_surfaces);
-        ir.geometry.curves.extend(geometry.curves);
-        ir.geometry
-            .procedural_curves
-            .extend(geometry.procedural_curves);
-        ir.geometry.pcurves.extend(geometry.pcurves);
-        ir.geometry.subds.extend(geometry.subds);
+        ir.geometry.append(decoded.geometry);
         ir.model.attributes.extend(decoded.attributes);
         unknowns.extend(decoded.unknowns);
     }
     unknowns.extend(retained);
-    let geometry_transferred = !(ir.geometry.surfaces.is_empty()
-        && ir.geometry.points.is_empty()
-        && ir.geometry.faces.is_empty());
+    let geometry_transferred = ir.has_transferred_geometry();
+    if !geometry_transferred && had_kernel_body {
+        losses.push(
+            IronCadLossCode::GeometryFramedWithoutCarriers
+                .note("the kernel body framed but its records decoded no geometry carriers"),
+        );
+    }
     let mut source_fidelity = SourceFidelity::with_annotations(annotations.build(), digest);
     GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
     let spans: Option<Vec<ResultSpan>> = results
@@ -539,6 +558,7 @@ fn transfer(
         &mut source_fidelity,
         dialect::registry_ids::FORMAT,
         unknowns,
+        &retained_kinds,
     )?;
     if let Some(root) = ir.state_root_definition(
         ctx,
@@ -738,13 +758,20 @@ fn acis_body<'a>(
     let mut cause = Cause::Undecoded;
     let decoded = ctx.run_part(|| {
         acis::decode(ctx, record.bytes, header, &stream)
-            .map(|decoded| (decoded.brep, decoded.extensions, decoded.unread))
+            .map(|decoded| {
+                (
+                    decoded.brep,
+                    decoded.extensions,
+                    decoded.unread,
+                    decoded.unread_tail,
+                )
+            })
             .map_err(|failure| {
                 cause = failure.cause;
                 failure.error
             })
     })?;
-    let (brep, extensions, unread) = match decoded {
+    let (brep, extensions, unread, unread_tail) = match decoded {
         Ok(decoded) => decoded,
         Err(error) => {
             bodies.no_body(record, ordinal);
@@ -768,7 +795,12 @@ fn acis_body<'a>(
             "{carrier}: ACIS header {field} is unreadable; independent records retained"
         )));
     }
-    if let Some(offset) = unread {
+    if let Some(text) = unread_tail {
+        losses.push(
+            IronCadLossCode::BodyPartitionUnread
+                .note(format!("{carrier}: {text}; the kernel record is retained")),
+        );
+    } else if let Some(offset) = unread {
         losses.push(IronCadLossCode::BodyPartitionUnread.note(format!(
             "{carrier}: the ACIS stream holds bytes after its solved records from offset \
              {offset} of the kernel bytes; the kernel record is retained"
@@ -978,6 +1010,8 @@ fn decode_legacy<'a>(
                     node: part.node.clone(),
                     name: part.name.clone(),
                     transform: part.transform,
+                    smartpaint: part.smartpaint.clone(),
+                    facet_mesh: part.facet_mesh.clone(),
                 })
                 .collect();
             let sats: Vec<Vec<View<'a>>> = resolved.into_iter().map(|part| part.sats).collect();
@@ -1052,14 +1086,45 @@ fn decode_legacy<'a>(
                     IronCadLossCode::DialectLayerCollision.note(duplicate.omission("the scene")),
                 );
             }
+            if let Some(text) = decoded.extensions {
+                losses.push(
+                    IronCadLossCode::BodyExtensionsRetained
+                        .note(format!("{carrier}: {text}; the kernel record is retained")),
+                );
+                if !retained_any {
+                    let record = retained_record(ctx, sat_view, ordinal, ArenaClass::Model)?;
+                    bodies.retained.push(record);
+                    retained_any = true;
+                }
+            }
             if let Some(offset) = decoded.unread {
                 losses.push(IronCadLossCode::BodyPartitionUnread.note(format!(
                     "{carrier}: the ACIS stream holds bytes after its solved records from offset \
                      {offset} of the kernel bytes; the kernel record is retained"
                 )));
-                let record = retained_record(ctx, sat_view, ordinal, ArenaClass::Model)?;
-                bodies.retained.push(record);
-                retained_any = true;
+                if !retained_any {
+                    let record = retained_record(ctx, sat_view, ordinal, ArenaClass::Model)?;
+                    bodies.retained.push(record);
+                    retained_any = true;
+                }
+            }
+            for diagnostic in decoded.framing {
+                use cadmpeg_asm::sat::StreamDiagnosticKind;
+                let code = match diagnostic.kind {
+                    StreamDiagnosticKind::SharedPcurveUnit => {
+                        IronCadLossCode::GeometrySharedPcurveUnitConflict
+                    }
+                    StreamDiagnosticKind::Metadata | StreamDiagnosticKind::Terminator => {
+                        IronCadLossCode::HeaderMetadataUnresolved
+                    }
+                    StreamDiagnosticKind::Tolerance => IronCadLossCode::HeaderToleranceUnresolved,
+                    StreamDiagnosticKind::Units => IronCadLossCode::UnitsUnrecognized,
+                    StreamDiagnosticKind::Unread => IronCadLossCode::BodyPartitionUnread,
+                };
+                losses.push(code.note(format!(
+                    "{carrier}: byte {}: {}",
+                    diagnostic.error.offset, diagnostic.error.reason
+                )));
             }
             let brep = if multi_sat {
                 let scope = format!("sat-{sat_idx}");
@@ -1491,8 +1556,6 @@ fn part_definition(
     Ok(definition_id)
 }
 
-const KG_PER_M3_TO_KG_PER_MM3: f64 = 1.0e-9;
-
 fn part_properties(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1574,7 +1637,13 @@ fn mass_properties(
     })
 }
 
-fn unit_losses(scene: units::SceneUnits, losses: &mut Vec<LossNote>) -> Option<UnitSystem> {
+fn unit_losses(scene: Option<units::SceneUnits>, losses: &mut Vec<LossNote>) -> Option<UnitSystem> {
+    let Some(scene) = scene else {
+        losses.push(IronCadLossCode::UnitsUnrecognized.note(format!(
+            "`{DOCUMENT_DATA}`: the stream holds no unit entry; the units are not stated"
+        )));
+        return None;
+    };
     for note in scene.unrecognized {
         losses.push(IronCadLossCode::UnitsUnrecognized.note(format!("`{DOCUMENT_DATA}`: {note}")));
     }
@@ -1618,6 +1687,9 @@ fn scene_streams(snapshot: &CompoundSnapshot<'_>, losses: &mut Vec<LossNote>) {
             PREVIEW,
             IMAGE_DATA,
             PMI_DRAFT_DB,
+            VIEW,
+            META_INFO,
+            HSF,
             SUMMARY_INFORMATION,
             DOCUMENT_SUMMARY_INFORMATION,
         ]

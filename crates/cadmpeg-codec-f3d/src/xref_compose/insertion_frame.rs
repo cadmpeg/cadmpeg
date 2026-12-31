@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The external occurrences that keep the insertion frame of a compact legacy placement.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
@@ -107,10 +109,10 @@ impl InsertionFrames {
         before: &FrameTransforms,
         posed: &BTreeSet<OccurrenceId>,
         losses: &mut Vec<LossNote>,
-    ) {
+    ) -> Result<(), CodecError> {
         let by_reference = self.by_reference();
         if by_reference.is_empty() {
-            return;
+            return Ok(());
         }
         let mut counts = self
             .0
@@ -125,12 +127,16 @@ impl InsertionFrames {
             else {
                 continue;
             };
-            *placed += 1;
+            *placed = placed
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("F3D insertion-frame count overflow"))?;
             let unmoved = before
                 .get(&occurrence.id)
                 .is_none_or(|transform| *transform == occurrence.transform);
             if unmoved && !posed.contains(&occurrence.id) {
-                *kept += 1;
+                *kept = kept
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("F3D insertion-frame count overflow"))?;
             }
         }
         for (frame, (kept, placed)) in self.0.iter().zip(counts) {
@@ -143,6 +149,7 @@ impl InsertionFrames {
                 losses.push(unplaced(&frame.subject));
             }
         }
+        Ok(())
     }
 
     #[cfg(test)]

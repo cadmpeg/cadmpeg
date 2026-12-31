@@ -99,7 +99,7 @@ fn a_full_turn_edge_range_starts_at_its_vertex() {
     let point_at = |position: Point3| {
         [Point::new(
             point_id.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(position).expect("finite point"),
+            cadmpeg_ir::scalar::FinitePoint3::new(position).expect("finite point"),
             None,
         )]
     };

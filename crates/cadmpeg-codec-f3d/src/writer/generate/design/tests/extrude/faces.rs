@@ -9,7 +9,7 @@ use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::portable::Portable;
 
-use super::super::{loss, write};
+use super::super::write;
 use super::arcs::{extruded, Side, Stroke};
 use super::{kinds, TOLERANCE};
 
@@ -146,7 +146,7 @@ fn two_arcs_on_one_circle_are_written_as_an_extrude() {
 }
 
 #[test]
-fn a_circle_of_two_arcs_stays_in_the_base_feature() {
+fn a_circle_of_two_arcs_is_written_as_an_extrude() {
     let strokes = [
         Stroke::Arc([0.0, 0.0], 5.0, [0.0, PI]),
         Stroke::Arc([0.0, 0.0], 5.0, [PI, 0.0]),
@@ -157,10 +157,10 @@ fn a_circle_of_two_arcs_stays_in_the_base_feature() {
     };
     let ir = extruded(&strokes, &[vec![([5.0, 0.0], arc), ([-5.0, 0.0], arc)]]);
     let (report, decoded) = write(&ir);
-    assert_eq!(kinds(&decoded), ["sketch", "base"], "{:#?}", report.losses);
-    let missing = loss(&report, "export/evaluation.missing").join("\n");
-    assert!(
-        missing.contains("its faces do not match its profile"),
-        "{missing}"
+    assert_eq!(
+        kinds(&decoded),
+        ["sketch", "extrude"],
+        "{:#?}",
+        report.losses
     );
 }

@@ -1,0 +1,11 @@
+SD-Package 3.0
+product: Creo Elements/Direct Modeling 20.5
+release: 20.5.0.0
+units: mm
+model_name: SeedPart
+BEGIN contents
+member body.sdpc type=part size=8
+END contents
+part P1 name="SeedPart"
+BREP solid_01
+FEATURE blend_01

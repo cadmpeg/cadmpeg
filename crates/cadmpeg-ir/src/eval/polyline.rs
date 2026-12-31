@@ -6,8 +6,8 @@ use super::rational::finite_lanes;
 use super::{difference_quotient, EvaluationFailure};
 use crate::geometry::sampled::PolylineCurve;
 use crate::math::Point3;
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::scalar::{FiniteReal, SegmentPosition};
-use crate::units::{FinitePoint3, FiniteVector3};
 
 pub(super) struct PolylineEvaluationSamples {
     pub(super) points: Vec<FinitePoint3>,
@@ -53,7 +53,8 @@ pub(super) fn polyline_point(
     let (segment, fraction) = selected.ok_or(EvaluationFailure::NoValue)?;
     let start = point(segment).ok_or(EvaluationFailure::NoValue)?.get();
     let end = point(segment + 1).ok_or(EvaluationFailure::NoValue)?.get();
-    let lerp = |start, end| crate::math::sum::finite_dot([1.0 - fraction, fraction], [start, end]);
+    let lerp =
+        |start, end| crate::scalar::sum::finite_dot([1.0 - fraction, fraction], [start, end]);
     let [x, y, z] = finite_lanes([
         lerp(start.x, end.x),
         lerp(start.y, end.y),

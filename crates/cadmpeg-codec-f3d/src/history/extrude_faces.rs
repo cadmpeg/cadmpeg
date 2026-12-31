@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The faces that limit extrusions, where a current plane shows them.
 
-use std::collections::HashMap;
+use crate::design::scope_histories::ScopeHistories;
 
 use crate::design::face_resolve::FaceSelection;
 use cadmpeg_core::CodecError;
@@ -24,7 +24,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) resolution: ExtrudeFaceResolution<'a>,
     pub(crate) targets: &'a Targets,
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
 }
 
 pub(crate) fn bind(
@@ -101,8 +101,13 @@ fn unselected(
     {
         return Ok(target.face.is_none());
     }
-    let mut selection = selected_limit(scope, group, inputs.resolution.operands)?;
-    if let Some(state) = extrude_selection_state(scope, inputs.scope_histories, inputs.histories) {
+    let operands = inputs.resolution.places.list(inputs.resolution.operands);
+    let mut selection = selected_limit(scope, group, &operands)?;
+    if let Some(state) = extrude_selection_state(
+        scope,
+        inputs.scope_histories.of(&scope.id),
+        inputs.histories,
+    ) {
         let history = &inputs.histories[state.history];
         let transition = history.states()[state.state].transition.as_ref();
         if let Some(transition) = transition.filter(|_| {
@@ -114,7 +119,7 @@ fn unselected(
                 &mut selection,
                 scope,
                 inputs.resolution.groups,
-                inputs.resolution.operands,
+                &operands,
                 &transition.topology.faces.updated,
             );
         }

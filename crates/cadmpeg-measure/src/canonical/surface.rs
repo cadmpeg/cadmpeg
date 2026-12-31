@@ -8,14 +8,14 @@
 //! `S_u × S_v`. NURBS and procedural charts evaluate their carriers in local
 //! coordinates and map points and partials by the composed placement.
 
-use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
-use cadmpeg_ir::eval::nurbs_domain_knots;
+use cadmpeg_ir::eval::foot::{surface_foot, FastNormFootJet, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 use cadmpeg_ir::geometry::nurbs::sides::{side_extent, side_gap};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use super::column::{span_basis_table, SpanBasis};
 use crate::cached_values::Placement;
@@ -100,6 +100,10 @@ pub(crate) struct TorusChart {
 }
 
 impl TorusChart {
+    pub(crate) fn is_horn_within(&self, tolerance: f64) -> bool {
+        self.sheet_domain().is_none() && (self.major - self.minor.abs()).abs() <= tolerance
+    }
+
     pub(crate) fn standard(&self, u: f64, v: f64) -> (f64, f64) {
         if self.reversed {
             (u + std::f64::consts::PI, std::f64::consts::PI - v)
@@ -387,6 +391,7 @@ impl<'ir> NurbsChart<'ir> {
         })
     }
 
+    #[inline]
     fn eval_in_domain<T>(
         &self,
         eval: &Eval<'_, '_>,
@@ -416,7 +421,9 @@ impl<'ir> NurbsChart<'ir> {
             u,
             v,
             |uv| {
-                super::column::nurbs_surface_partials_fast_in_domain_with_hint(
+                super::column::nurbs_surface_fast_in_domain_with_hint::<
+                    super::column::PartialsContraction,
+                >(
                     eval,
                     self.surface,
                     uv,
@@ -436,7 +443,7 @@ impl<'ir> NurbsChart<'ir> {
         u: f64,
         v: f64,
         span_hint: &mut Option<(usize, usize)>,
-        patch: &mut Option<super::column::LocalSurfacePatch<'ir>>,
+        patch: &mut Option<Box<super::column::LocalSurfacePatch<'ir>>>,
     ) -> Measure<Partials> {
         self.eval_in_domain(
             eval,
@@ -457,12 +464,17 @@ impl<'ir> NurbsChart<'ir> {
         )
     }
 
-    fn evaluated_partials(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
+    pub(super) fn evaluated_partials(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+    ) -> Measure<Partials> {
         eval_placed_partials(eval, &self.placement, |admission| match self.evaluation {
             Some(surface) => {
                 cadmpeg_ir::eval::model_surface_partials_by_id(admission, eval.index, surface, u, v)
             }
-            None => cadmpeg_ir::eval::nurbs_surface_partials(admission, self.surface, u, v),
+            None => cadmpeg_ir::eval::nurbs_surface_partials(admission, self.surface, u, v, None),
         })
     }
 
@@ -478,7 +490,9 @@ impl<'ir> NurbsChart<'ir> {
             u,
             v,
             |uv| {
-                super::column::nurbs_surface_point_fast_in_domain_with_hint(
+                super::column::nurbs_surface_fast_in_domain_with_hint::<
+                    super::column::PointContraction,
+                >(
                     eval,
                     self.surface,
                     uv,
@@ -497,6 +511,21 @@ impl<'ir> NurbsChart<'ir> {
         u: f64,
         v: f64,
     ) -> Measure<Option<SecondPartials>> {
+        let mut span_hint = None;
+        let mut patch = None;
+        let mut ir_patch = None;
+        self.second_partials_with_patch(eval, u, v, &mut span_hint, &mut patch, &mut ir_patch)
+    }
+
+    fn second_partials_with_patch(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+        span_hint: &mut Option<(usize, usize)>,
+        patch: &mut Option<Box<super::column::LocalSurfacePatch<'ir>>>,
+        ir_patch: &mut Option<Box<cadmpeg_ir::eval::NurbsSurfaceSpanPatch<'ir>>>,
+    ) -> Measure<Option<SecondPartials>> {
         if self.evaluation.is_some() {
             return Ok(None);
         }
@@ -510,8 +539,28 @@ impl<'ir> NurbsChart<'ir> {
         )? {
             return Ok(Some(fast));
         }
+        if let Some(fast) = super::column::nurbs_surface_second_partials_from_patch(
+            eval,
+            self.surface,
+            u,
+            v,
+            &self.placement,
+            span_hint,
+            patch,
+        )? {
+            return Ok(Some(fast));
+        }
+        let patch = match ir_patch {
+            Some(existing) if existing.matches_surface(self.surface) => existing.as_mut(),
+            slot => slot
+                .insert(Box::new(cadmpeg_ir::eval::NurbsSurfaceSpanPatch::new(
+                    self.surface,
+                )))
+                .as_mut(),
+        };
+        let mut no_hint = None;
         let local = eval.work.evaluate(eval.ctx, |admission| {
-            cadmpeg_ir::eval::nurbs_surface_second_partials(admission, self.surface, u, v)
+            patch.second_partials(admission, u, v, &mut no_hint)
         })?;
         let placement = &self.placement;
         Ok(Some(SecondPartials {
@@ -548,7 +597,7 @@ impl<'ir> NurbsChart<'ir> {
                 && self.surface.v_count() == 2
                 && self.surface.u_count()
                     == usize::try_from(self.surface.u_degree()).unwrap_or(0) + 1));
-        let mut patch: Option<super::column::LocalSurfacePatch<'ir>> = None;
+        let mut patch: Option<Box<super::column::LocalSurfacePatch<'ir>>> = None;
         let foot = surface_foot(&search, point, [u, v], |[u, v], _| {
             let partials = if direct_poly_linear {
                 self.partials_with_hint(eval, u.get(), v.get(), span_hint)?
@@ -556,12 +605,12 @@ impl<'ir> NurbsChart<'ir> {
                 self.partials_with_patch(eval, u.get(), v.get(), span_hint, &mut patch)?
             };
             Ok::<_, MeasureFailure>(FinitePoint3::new(partials.point).map(|point| {
-                FootJet {
+                FastNormFootJet(FootJet {
                     partials: FiniteVector3::new(partials.du)
                         .zip(FiniteVector3::new(partials.dv))
                         .map(|(du, dv)| [du, dv]),
                     ..FootJet::new(point)
-                }
+                })
             }))
         })?;
         Ok(foot.and_then(|foot| {
@@ -594,13 +643,13 @@ impl<'ir> NurbsChart<'ir> {
         let Some(local) = self.placement.inverse_point(point) else {
             return Ok(None);
         };
-        let found = cadmpeg_ir::eval::nurbs_surface_parameter_within_tolerance_with_budget(
+        let found = cadmpeg_ir::eval::nurbs_surface_parameter_within_tolerance(
             eval.ctx,
             self.surface,
             local,
             seed.map(|[u, v]| Point2::new(u, v)),
             (tolerance + self.offset_reach) / self.placement.scale,
-            eval.work.slice(),
+            Some(eval.work.slice()),
         )?;
         let Some(found) = found else {
             if eval.work.exhausted() {
@@ -814,6 +863,24 @@ impl<'ir> Chart<'ir> {
         }
         let partials = self.partials_with_hint(eval, u, v, span_hint)?;
         Ok((!rejected(partials.point)).then_some(partials))
+    }
+
+    pub(crate) fn second_partials_with_patch(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+        span_hint: &mut Option<(usize, usize)>,
+        patch: &mut Option<Box<super::column::LocalSurfacePatch<'ir>>>,
+        ir_patch: &mut Option<Box<cadmpeg_ir::eval::NurbsSurfaceSpanPatch<'ir>>>,
+    ) -> Measure<Option<SecondPartials>> {
+        match self {
+            Self::Nurbs(nurbs) => {
+                nurbs.second_partials_with_patch(eval, u, v, span_hint, patch, ir_patch)
+            }
+            Self::Procedural(_) => Ok(None),
+            analytic => Ok(analytic.closed_second_partials(u, v)),
+        }
     }
 
     pub(crate) fn second_partials(
@@ -1416,8 +1483,7 @@ impl Chart<'_> {
     pub(crate) fn collapsing_within(self, tolerance: f64) -> Self {
         match self {
             Self::Torus(torus) => Self::Torus(TorusChart {
-                horn: torus.sheet_domain().is_none()
-                    && (torus.major - torus.minor.abs()).abs() <= tolerance,
+                horn: torus.is_horn_within(tolerance),
                 ..torus
             }),
             Self::Nurbs(nurbs) => Self::Nurbs(NurbsChart {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Global field 23 declarations and their relationship to parser grammars.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::IgesVersion;
 
@@ -49,7 +50,7 @@ pub(crate) enum VersionFlag {
 }
 
 const _: () = {
-    let mut index = 0;
+    let mut index = 0_usize;
     let mut expected = VersionFlag::MIN;
     let mut flag = VersionFlag::ALL[0];
     loop {
@@ -57,14 +58,20 @@ const _: () = {
         assert!(VersionFlag::ALL[index].value() == flag.value());
         match flag.next() {
             Some(following) => {
-                index += 1;
-                expected += 1;
+                index = match index.checked_add(1) {
+                    Some(next) => next,
+                    None => break,
+                };
+                expected = match expected.checked_add(1) {
+                    Some(next) => next,
+                    None => break,
+                };
                 flag = following;
             }
             None => break,
         }
     }
-    assert!(index + 1 == VersionFlag::ALL.len());
+    assert!(matches!(index.checked_add(1), Some(len) if len == VersionFlag::ALL.len()));
 };
 
 impl VersionFlag {
@@ -100,13 +107,16 @@ impl VersionFlag {
     }
 
     pub(crate) const fn exact(value: i64) -> Option<Self> {
-        let mut index = 0;
+        let mut index = 0_usize;
         while index < Self::ALL.len() {
             let flag = Self::ALL[index];
             if flag.value() == value {
                 return Some(flag);
             }
-            index += 1;
+            index = match index.checked_add(1) {
+                Some(next) => next,
+                None => break,
+            };
         }
         None
     }
@@ -120,36 +130,28 @@ impl VersionFlag {
         }
     }
 
-    pub(crate) const fn value(self) -> i64 {
+    const fn metadata(self) -> (i64, &'static str) {
         match self {
-            Self::V1_0 => 1,
-            Self::AnsiY1426M1981 => 2,
-            Self::V2_0 => 3,
-            Self::V3_0 => 4,
-            Self::AsmeAnsiY1426M1987 => 5,
-            Self::V4_0 => 6,
-            Self::AsmeY1426M1989 => 7,
-            Self::V5_0 => 8,
-            Self::V5_1 => 9,
-            Self::V5_2 => 10,
-            Self::V5_3 => 11,
+            Self::V1_0 => (1, "1.0"),
+            Self::AnsiY1426M1981 => (2, "ANSI-Y14.26M-1981"),
+            Self::V2_0 => (3, "2.0"),
+            Self::V3_0 => (4, "3.0"),
+            Self::AsmeAnsiY1426M1987 => (5, "ASME-ANSI-Y14.26M-1987"),
+            Self::V4_0 => (6, "4.0"),
+            Self::AsmeY1426M1989 => (7, "ASME-Y14.26M-1989"),
+            Self::V5_0 => (8, "5.0"),
+            Self::V5_1 => (9, "5.1"),
+            Self::V5_2 => (10, "5.2"),
+            Self::V5_3 => (11, "5.3"),
         }
     }
 
+    pub(crate) const fn value(self) -> i64 {
+        self.metadata().0
+    }
+
     pub(crate) const fn name(self) -> &'static str {
-        match self {
-            Self::V1_0 => "1.0",
-            Self::AnsiY1426M1981 => "ANSI-Y14.26M-1981",
-            Self::V2_0 => "2.0",
-            Self::V3_0 => "3.0",
-            Self::AsmeAnsiY1426M1987 => "ASME-ANSI-Y14.26M-1987",
-            Self::V4_0 => "4.0",
-            Self::AsmeY1426M1989 => "ASME-Y14.26M-1989",
-            Self::V5_0 => "5.0",
-            Self::V5_1 => "5.1",
-            Self::V5_2 => "5.2",
-            Self::V5_3 => "5.3",
-        }
+        self.metadata().1
     }
 
     pub(crate) const fn verified_version(self) -> Option<IgesVersion> {

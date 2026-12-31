@@ -5,7 +5,7 @@
 //! [`WireCodec`] detects `Alias PowerAnimator` and `Alias Studio` headers at
 //! offset `0x0C`, inspects the leading prefix, product banner, version slice,
 //! and trailing body region, records parsed header metadata in
-//! [`cadmpeg_ir::document::SourceMeta`], and reports unverified prefix,
+//! [`cadmpeg_ir::SourceMeta`], and reports unverified prefix,
 //! metadata/preview, and body geometry decoding as explicit losses.
 //!
 //! <!-- generated: capability wire -->
@@ -19,7 +19,8 @@ mod loss;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 

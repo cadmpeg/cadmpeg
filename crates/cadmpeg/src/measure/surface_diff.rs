@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sampled distances between trimmed body surfaces.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::ids::FaceId;
@@ -48,7 +50,21 @@ pub(super) struct SurfaceDiagnostic {
     pub(super) reason: String,
 }
 
-pub(super) fn exhaustion_reason(mesh: &FaceMesh, options: &Options) -> String {
+pub(super) fn classify_mesh(
+    result: &Result<FaceMesh, Refusal>,
+    options: &Options,
+) -> (MeshStatus, Option<String>) {
+    match result {
+        Ok(mesh) if mesh.refinement_exhausted => (
+            MeshStatus::Exhausted,
+            Some(exhaustion_reason(mesh, options)),
+        ),
+        Ok(_) => (MeshStatus::Meshed, None),
+        Err(refusal) => (MeshStatus::Refused, Some(refusal.reason().to_owned())),
+    }
+}
+
+fn exhaustion_reason(mesh: &FaceMesh, options: &Options) -> String {
     let limits = format!(
         "the chord {} and angle {} rad limits",
         crate::digits::number(options.chord),
@@ -162,18 +178,18 @@ fn mesh(
     let mut tessellator = Tessellator::new(ir, options);
     let results = tessellator.faces(faces);
     for (&face_id, result) in faces.iter().zip(results) {
-        match result {
-            Err(ref refusal) => faults.push(refused(face_id, refusal)),
-            Ok(face) if face.refinement_exhausted => faults.push(FaceFault {
-                face: face_id.as_str().to_owned(),
-                status: MeshStatus::Exhausted.as_str(),
-                reason: exhaustion_reason(&face, &options),
-            }),
-            Ok(face) => {
+        let (status, reason) = classify_mesh(&result, &options);
+        match (status, result) {
+            (MeshStatus::Meshed, Ok(face)) => {
                 if let Err(fault) = absorb_face(&mut output, body, scale, face_id, face) {
                     faults.push(fault);
                 }
             }
+            _ => faults.push(FaceFault {
+                face: face_id.as_str().to_owned(),
+                status: status.as_str(),
+                reason: reason.unwrap_or_default(),
+            }),
         }
     }
     if faults.is_empty() {
@@ -183,21 +199,13 @@ fn mesh(
     }
 }
 
-fn refused(face: &FaceId, refusal: &Refusal) -> FaceFault {
-    FaceFault {
-        face: face.as_str().to_owned(),
-        status: MeshStatus::Refused.as_str(),
-        reason: refusal.reason().to_owned(),
-    }
-}
-
 fn placed_points(body: &Body, positions: Vec<Point3>) -> Option<Vec<Point3>> {
     positions
         .into_iter()
         .map(|point| match body.transform {
             Some(transform) => transform
                 .apply_point(point)
-                .map(cadmpeg_ir::units::FinitePoint3::get),
+                .map(cadmpeg_ir::scalar::FinitePoint3::get),
             None => Some(point),
         })
         .collect()
@@ -246,17 +254,6 @@ fn absorb_face(
     Ok(())
 }
 
-fn segment_distance(p: Point3, a: Point3, b: Point3) -> f64 {
-    let ab = b.vector_from(a);
-    let denominator = ab.dot(ab);
-    let t = if denominator > 0.0 {
-        p.vector_from(a).dot(ab) / denominator
-    } else {
-        0.0
-    };
-    p.distance(a.translated(ab, t.clamp(0.0, 1.0)))
-}
-
 fn triangle_distance(p: Point3, [a, b, c]: [Point3; 3]) -> f64 {
     let ab = b.vector_from(a);
     let ac = c.vector_from(a);
@@ -270,9 +267,9 @@ fn triangle_distance(p: Point3, [a, b, c]: [Point3; 3]) -> f64 {
             return p.distance(a.translated(ab, along_ab).translated(ac, along_ac));
         }
     }
-    segment_distance(p, a, b)
-        .min(segment_distance(p, b, c))
-        .min(segment_distance(p, c, a))
+    p.segment_distance(a, b)
+        .min(p.segment_distance(b, c))
+        .min(p.segment_distance(c, a))
 }
 
 fn directed(a: &Mesh, b: &Mesh) -> f64 {
@@ -301,11 +298,9 @@ fn directed(a: &Mesh, b: &Mesh) -> f64 {
         let mut left = boxes.partition_point(|(bounds, _)| bounds[0].0 < point.x);
         let mut right = left;
         loop {
-            let west = if left > 0 {
-                point.x - prefix[left - 1]
-            } else {
-                f64::INFINITY
-            };
+            let west = left
+                .checked_sub(1_usize)
+                .map_or(f64::INFINITY, |prev| point.x - prefix[prev]);
             let east = boxes
                 .get(right)
                 .map_or(f64::INFINITY, |(bounds, _)| bounds[0].0 - point.x);
@@ -313,11 +308,18 @@ fn directed(a: &Mesh, b: &Mesh) -> f64 {
                 break;
             }
             let index = if west < east {
-                left -= 1;
+                let Some(next_left) = left.checked_sub(1_usize) else {
+                    break;
+                };
+                left = next_left;
                 left
             } else {
-                right += 1;
-                right - 1
+                let index = right;
+                let Some(next_right) = right.checked_add(1_usize) else {
+                    break;
+                };
+                right = next_right;
+                index
             };
             let (bounds, &triangle) = boxes[index];
             let delta = |i: usize, x: f64| (bounds[i].0 - x).max(0.0).max(x - bounds[i].1);

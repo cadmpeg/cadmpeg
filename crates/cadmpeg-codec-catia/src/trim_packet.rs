@@ -3,7 +3,7 @@
 use std::sync::{Arc, OnceLock};
 
 use cadmpeg_core::decode::{View, WorkBudget};
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 use crate::wire::bytes::parse_count;
 

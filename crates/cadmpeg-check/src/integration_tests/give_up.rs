@@ -4,9 +4,9 @@
 
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::arenas::{Arena, Seed};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::give_up::{Arena, Seed};
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::test_support::give_up::{
     after_extrude, delta, feature, gone, holds, lose, native_name, run, seed, stored_state,
@@ -305,6 +305,7 @@ fn a_feature_whose_operation_names_a_lost_record_states_its_operation_unresolved
     let unread = FeatureOperation::Native {
         kind: cadmpeg_ir::codec_name!("cadir:unread"),
         marker: None,
+        geometry: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     };

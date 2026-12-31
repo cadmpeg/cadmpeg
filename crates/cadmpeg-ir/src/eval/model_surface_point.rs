@@ -5,28 +5,30 @@
 use super::admission::{EvaluationAdmission, EvaluationRefusal};
 use super::spine_rolling_ball::{spine_rolling_ball_first_order, spine_rolling_ball_point};
 use super::{
-    admit_lanes, admit_point, cacheless_constant_rolling_ball_first_order,
+    admit_derivative, admit_lanes, admit_point, cacheless_circular_variable_blend_first_order,
+    cacheless_circular_variable_blend_point, cacheless_constant_rolling_ball_first_order,
     cacheless_constant_rolling_ball_point, cacheless_law_sweep_first_order,
-    cacheless_law_sweep_point, cacheless_variable_blend_first_order,
-    cacheless_variable_blend_point, helix_surface, model_axis_revolution_jet,
-    model_axis_revolution_point, model_linear_sweep_jet, model_linear_sweep_point,
-    model_native_extrusion_jet, model_native_extrusion_point, model_native_revolution_jet,
-    model_native_revolution_point, model_ruled_surface_jet, model_sum_surface_jet, offset,
-    placed_jet, placed_reach, refusal_of, revision_surface_tail_has_current_cache,
-    rolling_ball_jet_point, surface_first_order, surface_jet, sweep_has_current_cache,
-    unit_cross_direction, variable_blend_has_current_cache, vector_sum, EvaluationFailure,
+    cacheless_law_sweep_point, cacheless_ruled_variable_blend_first_order,
+    cacheless_ruled_variable_blend_point, either_cross_section, helix_surface,
+    model_axis_revolution_jet, model_axis_revolution_point, model_linear_sweep_jet,
+    model_linear_sweep_point, model_native_extrusion_jet, model_native_extrusion_point,
+    model_native_revolution_jet, model_native_revolution_point, model_ruled_surface_jet,
+    model_sum_surface_jet, offset, placed_jet, placed_reach, refusal_of,
+    revision_surface_tail_has_current_cache, rolling_ball_jet_point, surface_first_order_solved,
+    surface_jet_solved, sweep_has_current_cache, unit_cross_direction, unit_vector_derivative_with,
+    variable_blend_has_current_cache, vector_sum, vertex_blend, EvaluationFailure,
     ModelEvaluationDepthGuard, ModelEvaluationIdentity, SurfaceFirstOrder, SurfaceJet,
     UNREACHED_POINT,
 };
-use crate::geometry::procedural_curves::DirectedParameterRange;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::surface_payloads::SubsetSurfaceConstruction;
-use crate::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use crate::geometry::{ProceduralSurface, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::ids::SurfaceId;
 use crate::index::{ModelIndex, SurfaceLookup};
 use crate::math::{Point3, Vector3};
+use crate::scalar::DirectedParameterRange;
 use crate::scalar::FiniteReal;
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 
 type JetResult = Result<SurfaceJet, EvaluationFailure<Point3>>;
 
@@ -66,7 +68,7 @@ impl SupportOrder {
 }
 
 impl SurfaceJet {
-    fn at(point: FinitePoint3) -> Self {
+    pub(super) fn at(point: FinitePoint3) -> Self {
         Self {
             point,
             first: Err(EvaluationFailure::NoValue),
@@ -220,46 +222,28 @@ fn surface_mapping<'ir>(
     let depth_guard =
         ModelEvaluationDepthGuard::enter(admission).map_err(EvaluationFailure::ResourceLimit)?;
     admission.model_step()?;
-    let carrier = selected_surface(admission, index, surface, selected)
-        .map_err(EvaluationFailure::from)?
-        .ok_or(EvaluationFailure::NoValue)?;
+    let carrier = match selected {
+        Some(selected) => selected.surface(&admission).map(Some),
+        None => index.surfaces(surface.as_str(), admission),
+    }
+    .map_err(EvaluationFailure::from)?
+    .ok_or(EvaluationFailure::NoValue)?;
     if !depth_guard.bind(
         ModelEvaluationIdentity::Surface(std::ptr::from_ref(carrier)),
         admission,
     ) {
         return Err(EvaluationFailure::NoValue);
     }
-    match selected_procedural_surface(admission, index, surface, selected)
-        .map_err(EvaluationFailure::from)?
+    match match selected {
+        Some(selected) => selected.procedural(&admission),
+        None => index.procedural_surface_for_surface(surface.as_str(), admission),
+    }
+    .map_err(EvaluationFailure::from)?
     {
         Some(procedural) => {
             construction_mapping(admission, index, procedural, &carrier.geometry, uv, order)
         }
         None => solved_mapping(admission, &carrier.geometry, uv, order.order),
-    }
-}
-
-fn selected_surface<'ir>(
-    admission: EvaluationAdmission<'_, '_>,
-    index: &ModelIndex<'ir>,
-    id: &SurfaceId,
-    selected: Option<&SurfaceLookup<'ir>>,
-) -> Result<Option<&'ir Surface>, EvaluationRefusal> {
-    match selected {
-        Some(selected) => selected.surface(&admission).map(Some),
-        None => index.surfaces(id.as_str(), admission),
-    }
-}
-
-fn selected_procedural_surface<'ir>(
-    admission: EvaluationAdmission<'_, '_>,
-    index: &ModelIndex<'ir>,
-    id: &SurfaceId,
-    selected: Option<&SurfaceLookup<'ir>>,
-) -> Result<Option<&'ir ProceduralSurface>, EvaluationRefusal> {
-    match selected {
-        Some(selected) => selected.procedural(&admission),
-        None => index.procedural_surface_for_surface(id.as_str(), admission),
     }
 }
 
@@ -289,10 +273,17 @@ fn solved_jet(
         SurfaceOrder::Point => {
             super::decode::surface_point(admission, geometry, u, v).map(SurfaceJet::at)
         }
-        SurfaceOrder::First => {
-            surface_first_order(admission, geometry, u, v).map(SurfaceFirstOrder::without_second)
-        }
-        SurfaceOrder::Second => surface_jet(admission, geometry, u, v),
+        SurfaceOrder::First => super::decode::Scratch::evaluate_solved(
+            admission,
+            geometry.solved(),
+            |scratch, geometry| surface_first_order_solved(scratch, geometry, u, v),
+        )
+        .map(SurfaceFirstOrder::without_second),
+        SurfaceOrder::Second => super::decode::Scratch::evaluate_solved(
+            admission,
+            geometry.solved(),
+            |scratch, geometry| surface_jet_solved(scratch, geometry, u, v),
+        ),
     }
 }
 
@@ -406,12 +397,23 @@ fn construction_mapping(
         }
         ProceduralSurfaceDefinition::VariableBlend(payload) => {
             let construction = if point_alone {
-                cacheless_variable_blend_point(admission, index, payload, u, v)
-                    .and_then(admit_point)
-                    .map(SurfaceJet::at)
+                either_cross_section(
+                    cacheless_ruled_variable_blend_point(admission, index, payload, u, v),
+                    || cacheless_circular_variable_blend_point(admission, index, payload, u, v),
+                )
+                .map_err(|failure| failure.map(|()| UNREACHED_POINT))
+                .and_then(admit_point)
+                .map(SurfaceJet::at)
             } else {
-                cacheless_variable_blend_first_order(admission, index, payload, u, v)
-                    .map(SurfaceFirstOrder::without_second)
+                either_cross_section(
+                    cacheless_ruled_variable_blend_first_order(admission, index, payload, u, v),
+                    || {
+                        cacheless_circular_variable_blend_first_order(
+                            admission, index, payload, u, v,
+                        )
+                    },
+                )
+                .map(SurfaceFirstOrder::without_second)
             };
             construction_or_cache(
                 construction,
@@ -445,6 +447,20 @@ fn construction_mapping(
                 revision_surface_tail_has_current_cache(&native.cache),
             )
         }
+        ProceduralSurfaceDefinition::VertexBlend(payload)
+            if matches!(
+                geometry.solved(),
+                None | Some(SolvedSurfaceGeometry::Unknown { .. })
+            ) =>
+        {
+            let jet = if point_alone {
+                vertex_blend::surface_point(admission, index, payload, u, v).map(SurfaceJet::at)
+            } else {
+                vertex_blend::surface_first_order(admission, index, payload, u, v)
+                    .map(SurfaceFirstOrder::without_second)
+            };
+            jet.map(SurfaceMapping::direct)
+        }
         definition @ ProceduralSurfaceDefinition::RollingBallJet(_) if point_alone => {
             at(rolling_ball_jet_point(definition, u, v))
         }
@@ -472,7 +488,7 @@ fn construction_mapping(
         ProceduralSurfaceDefinition::Subset(payload) => {
             let [u_range, v_range] = payload
                 .parameter_ranges()
-                .map(crate::geometry::procedural_curves::DirectedParameterRange::finite_endpoints);
+                .map(crate::scalar::DirectedParameterRange::finite_endpoints);
             let (support_u, u_reversed) = subset_parameter(u_range, u, *payload.u_sense())
                 .ok_or(EvaluationFailure::NoValue)?;
             let (support_v, v_reversed) = subset_parameter(v_range, v, *payload.v_sense())
@@ -549,34 +565,29 @@ pub(super) fn offset_surface_jet(base: SurfaceJet, distance: f64) -> JetResult {
     let cross = du.cross(dv);
     let magnitude = cross.norm();
     let formed = magnitude.is_finite() && magnitude > 0.0;
-    let normal = if formed {
-        Vector3::new(
-            cross.x / magnitude,
-            cross.y / magnitude,
-            cross.z / magnitude,
-        )
-    } else {
-        unit_cross_direction(finite_du, finite_dv).map_err(unreached)?
+    let unit_frame = formed
+        .then(|| FiniteVector3::new(cross))
+        .flatten()
+        .and_then(|finite_cross| {
+            let (normal, cubed_length) = finite_cross.unit_with_cubed_length()?;
+            Some((finite_cross, normal, cubed_length))
+        });
+    let normal = match unit_frame {
+        Some((_, normal, _)) => normal,
+        None => unit_cross_direction(finite_du, finite_dv).map_err(unreached)?,
     };
     let point = admit_point(offset(base.point.get(), &[(distance, normal)]))?;
-    let unit_normal_derivative = |derivative: Vector3| {
-        let normal_component =
-            normal.x * derivative.x + normal.y * derivative.y + normal.z * derivative.z;
-        Vector3::new(
-            (derivative.x - normal_component * normal.x) / magnitude,
-            (derivative.y - normal_component * normal.y) / magnitude,
-            (derivative.z - normal_component * normal.z) / magnitude,
-        )
-    };
     let first = base.second.and_then(|second| {
-        if !formed {
-            return Err(EvaluationFailure::NonFinite(()));
-        }
+        let (finite_cross, _, cubed_length) = unit_frame.ok_or(EvaluationFailure::NonFinite(()))?;
         let [duu, duv, dvv] = FiniteVector3::raw_array(second);
+        let unit_normal_derivative = |derivative: Vector3| {
+            unit_vector_derivative_with(finite_cross, cubed_length, admit_derivative(derivative))
+                .ok_or(EvaluationFailure::NonFinite(()))?
+        };
         let normal_u =
-            unit_normal_derivative(vector_sum(&[(1.0, duu.cross(dv)), (1.0, du.cross(duv))]));
+            unit_normal_derivative(vector_sum(&[(1.0, duu.cross(dv)), (1.0, du.cross(duv))]))?;
         let normal_v =
-            unit_normal_derivative(vector_sum(&[(1.0, duv.cross(dv)), (1.0, du.cross(dvv))]));
+            unit_normal_derivative(vector_sum(&[(1.0, duv.cross(dv)), (1.0, du.cross(dvv))]))?;
         admit_lanes([
             Vector3::new(
                 du.x + distance * normal_u.x,

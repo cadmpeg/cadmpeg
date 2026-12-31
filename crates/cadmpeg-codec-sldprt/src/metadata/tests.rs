@@ -50,6 +50,29 @@ fn transformed_reference_enclosure_requires_complete_direct_declaration() {
 }
 
 #[test]
+fn summary_information_stream_is_decoded_or_reported() {
+    let source = crate::test_support::container::scrub_property_fixture(1252, b"PartTitle\0");
+    let decoded = SldprtCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .unwrap();
+    let has_title = decoded
+        .ir()
+        .model
+        .attributes
+        .iter()
+        .any(|attr| attr.name.eq_ignore_ascii_case("title"));
+    let has_loss = decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("SummaryInformation"));
+    assert!(
+        has_title || has_loss,
+        "SummaryInformation title must be decoded as an attribute or reported as a loss"
+    );
+}
+
+#[test]
 fn semantic_writer_preserves_transformed_reference_enclosure_prefix() {
     use cadmpeg_ir::attributes::AttributeValue;
 
@@ -114,7 +137,7 @@ fn semantic_writer_preserves_transformed_reference_enclosure_prefix() {
         .iter()
         .find(|attribute| attribute.name == "transformed_reference_enclosure")
         .unwrap();
-    assert!(transformed.id.as_str().ends_with(":153"));
+    assert!(transformed.id.as_str().ends_with(":165"));
 }
 
 #[test]
@@ -128,7 +151,7 @@ fn semantic_writer_preserves_document_metadata() {
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     let moved = decoded.ir_mut().geometry.points[0].position().get();
     decoded.ir_mut().geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x,
             moved.y,
             moved.z + 1.0,
@@ -210,7 +233,7 @@ fn decode_extracts_document_envelope() {
         .iter()
         .find(|attribute| attribute.name == "transformed_reference_enclosure")
         .expect("transformed reference plane");
-    assert!(transformed.id.as_str().ends_with(":153"));
+    assert!(transformed.id.as_str().ends_with(":165"));
     assert_eq!(
         transformed.values,
         vec![
@@ -345,7 +368,7 @@ fn scanned_metadata(payload: &[u8]) -> Vec<cadmpeg_ir::attributes::SourceAttribu
 
 #[test]
 fn a_bounding_envelope_that_overflows_in_millimetres_is_not_admitted() {
-    let mut payload = b"moBBoxCenterData_c".to_vec();
+    let mut payload = crate::test_support::container::declared_class("moBBoxCenterData_c");
     payload.extend_from_slice(&1u32.to_le_bytes());
     for value in [1.0e306f64, 0.02, -0.03, 0.04] {
         payload.extend_from_slice(&value.to_le_bytes());
@@ -362,7 +385,7 @@ fn a_bounding_envelope_that_overflows_in_millimetres_is_not_admitted() {
 
 #[test]
 fn a_reference_plane_origin_that_overflows_in_millimetres_is_not_admitted() {
-    let mut payload = b"moDefaultRefPlnData_c".to_vec();
+    let mut payload = crate::test_support::container::declared_class("moDefaultRefPlnData_c");
     for value in [0.001f64, -1.0e306, 0.003, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0] {
         payload.extend_from_slice(&value.to_le_bytes());
     }
@@ -769,4 +792,64 @@ fn a_malformed_default_property_carrier_is_given_up_as_a_part() {
     let source = r#"<p:Properties xmlns:p="http://schemas.openxmlformats.org/officeDocument/2006/SolidworksInformation-properties" xmlns:v="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><propertySection fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}"/><propertySection fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}"/></p:Properties>"#;
     let decoded = decoded_member("docProps/ISolidWorksInformation.xml", source.as_bytes());
     assert_carrier_given_up(&decoded, "metadata.default-carrier-unsupported");
+}
+
+#[test]
+fn a_class_name_that_declares_no_record_gives_no_vectors() {
+    for token in [&b"moBBoxCenterData_c"[..], b"moDefaultRefPlnData_c"] {
+        let mut payload = b"<prop>".to_vec();
+        payload.extend_from_slice(token);
+        payload.extend_from_slice(&[0; 96]);
+        let attributes = scanned_metadata(&payload);
+        assert!(
+            !attributes.iter().any(|attribute| {
+                attribute.name == "bounding_envelope" || attribute.name == "default_reference_plane"
+            }),
+            "{attributes:?}"
+        );
+    }
+}
+
+#[test]
+fn a_metadata_section_of_undeclared_vector_records_is_read() {
+    let mut payload = b"moBBoxCenterData_c".to_vec();
+    payload.extend_from_slice(&1u32.to_le_bytes());
+    for value in [0.01f64, 0.02, -0.03, 0.04] {
+        payload.extend_from_slice(&value.to_le_bytes());
+    }
+    payload.extend_from_slice(b"moDefaultRefPlnData_c");
+    for value in [0.001f64, 0.002, 0.003, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0] {
+        payload.extend_from_slice(&value.to_le_bytes());
+    }
+    let names = |section: &str, payload: &[u8]| {
+        parsed_attributes(section, payload)
+            .0
+            .into_iter()
+            .map(|attribute| attribute.name)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        names("SWObjects/DocumentMetadata", &payload),
+        ["bounding_envelope", "default_reference_plane"]
+    );
+    assert!(names("SWObjects", &payload).is_empty());
+    payload.push(0);
+    assert!(names("SWObjects/DocumentMetadata", &payload).is_empty());
+}
+
+#[test]
+fn a_configuration_manager_name_that_declares_no_class_gives_no_scalars() {
+    let mut scalars = [0u8; 125];
+    scalars[117..].copy_from_slice(&132_537_600_000_000_000u64.to_le_bytes());
+    let mut payload = b"<prop>moConfigurationMgr_c".to_vec();
+    payload.extend_from_slice(&scalars);
+
+    let attributes = scanned_metadata(&payload);
+    assert!(
+        !attributes
+            .iter()
+            .any(|attribute| attribute.name == "configuration_manager"),
+        "{attributes:?}"
+    );
 }

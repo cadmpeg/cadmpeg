@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 
-use super::super::fixture::{apart, design_findings};
+use super::super::fixture::apart;
 use cadmpeg_ir::design::construction::{kinds, Construction};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -37,14 +37,14 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, SphereSurface};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    CurveGeometry, PlacedCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 
 fn pick(key: u32, entity: EntityRef) -> Picked {
     Picked {
@@ -81,14 +81,7 @@ fn body(ir: &CadIr) -> EntityRef {
 }
 
 fn point(x: f64, y: f64, z: f64) -> Construction<kinds::Point> {
-    Construction {
-        inputs: Vec::new(),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: FinitePoint3::new(Point3::new(x, y, z)),
-        resolved_in: BTreeMap::new(),
-    }
+    Construction::new(Vec::new(), FinitePoint3::new(Point3::new(x, y, z)))
 }
 
 fn positive(value: f64) -> Dimension<PositiveLength> {
@@ -212,9 +205,8 @@ fn set_kind(ir: &mut CadIr, kind: BodyKind) {
 }
 
 fn ruled(ir: &CadIr, rule: &str) -> Vec<String> {
-    design_findings(ir)
+    super::super::fixture::design_rule_findings(ir, rule, None)
         .into_iter()
-        .filter(|finding| finding.rule.as_str() == rule)
         .map(|finding| finding.message)
         .collect()
 }
@@ -539,6 +531,36 @@ fn round_edge(ir: &mut CadIr, index: usize) {
     record.unwrap().geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle));
 }
 
+fn place_round_edge(ir: &mut CadIr, index: usize) {
+    round_edge(ir, index);
+    let (EdgeCarrier::Curve(curve) | EdgeCarrier::Bounded(curve, _)) =
+        ir.geometry.edges[index].carrier.clone()
+    else {
+        panic!("the fixture's edges lie on curves");
+    };
+    let record = ir
+        .geometry
+        .curves
+        .iter_mut()
+        .find(|record| record.id == curve)
+        .unwrap();
+    let CurveGeometry::Solved(basis) = record.geometry.clone() else {
+        panic!("a solved carrier");
+    };
+    record.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
+        PlacedCurve::try_new(
+            Box::new(basis),
+            Transform::affine([
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+            ])
+            .unwrap(),
+        )
+        .unwrap(),
+    ));
+}
+
 fn free_edge(ir: &mut CadIr, index: usize) {
     let edge = &ir.geometry.edges[index];
     let ends: Vec<Point3> = edge.vertices().map(|end| place(ir, end)).collect();
@@ -840,6 +862,89 @@ fn a_thin_wall_side_and_corners_fit_whether_its_profile_closes() {
     let found = ruled(&ir, lines);
     assert_eq!(found.len(), 1);
     assert!(found[0].contains("picks edge "), "{found:?}");
+}
+
+#[test]
+fn a_round_corner_refuses_a_placed_conic() {
+    let lines = "design.round-corner-profile-not-lines";
+    let mut ir = cadmpeg_ir::test_support::design::document();
+    let three = &bottom_edges(&ir)[..3];
+    let round = Some(CornerRound::Round(positive(1.0)));
+    with(&mut ir, |ir| {
+        let wall = ThinWall {
+            corner_round: round,
+            ..ThinWall::new(Thickness::OneSide {
+                value: Some(positive(1.0)),
+                side: Some(WallSide::Left),
+            })
+        };
+        FeatureOperation::Revolve(Box::new(Revolve::new(
+            current(edges(ir, three)),
+            SolidOutput {
+                body: Some(BodyForm::Thin(wall)),
+                ..SolidOutput::new()
+            },
+        )))
+    });
+    assert!(ruled(&ir, lines).is_empty());
+    place_round_edge(&mut ir, three[0]);
+    let found = ruled(&ir, lines);
+    assert_eq!(found.len(), 1, "{found:?}");
+}
+
+#[test]
+fn a_round_corner_refuses_a_curved_nurbs_edge() {
+    let lines = "design.round-corner-profile-not-lines";
+    let mut ir = cadmpeg_ir::test_support::design::document();
+    let three = &bottom_edges(&ir)[..3];
+    let edge_id = &ir.geometry.edges[three[0]];
+    let (EdgeCarrier::Curve(curve_id) | EdgeCarrier::Bounded(curve_id, _)) = &edge_id.carrier
+    else {
+        panic!("expected curve carrier");
+    };
+    let curve_id = curve_id.clone();
+    let nurbs = NurbsCurve::from_lanes(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(5.0, 5.0, 0.0),
+            Point3::new(10.0, 0.0, 0.0),
+        ],
+        None,
+        false,
+    )
+    .unwrap();
+    let curve = ir
+        .geometry
+        .curves
+        .iter_mut()
+        .find(|c| c.id == curve_id)
+        .unwrap();
+    curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
+    let round = Some(CornerRound::Round(positive(1.0)));
+    with(&mut ir, |ir| {
+        let wall = ThinWall {
+            corner_round: round,
+            ..ThinWall::new(Thickness::OneSide {
+                value: Some(positive(1.0)),
+                side: Some(WallSide::Left),
+            })
+        };
+        FeatureOperation::Revolve(Box::new(Revolve::new(
+            current(edges(ir, three)),
+            SolidOutput {
+                body: Some(BodyForm::Thin(wall)),
+                ..SolidOutput::new()
+            },
+        )))
+    });
+    let found = ruled(&ir, lines);
+    assert_eq!(
+        found.len(),
+        1,
+        "expected curved NURBS edge to be refused: {found:?}"
+    );
 }
 
 fn spine_sweep(ir: &CadIr, path: &[usize], start: EntityRef) -> FeatureOperation {

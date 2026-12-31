@@ -32,14 +32,21 @@ fn measure_id_walk_visits_shared_records_once() {
     );
     crate::test_support::with_service_context(b"", |_, ctx| {
         let mut measure_ids = BTreeSet::new();
-        super::super::collect_measure_ids(
-            &Value::Reference(100),
-            &exchange,
-            &mut BTreeSet::new(),
-            &mut measure_ids,
+        let mut visited = BTreeSet::new();
+        let mut modifiers = BTreeSet::new();
+        let mut typed = std::collections::HashSet::new();
+        let mut losses = Vec::new();
+        let mut walk = super::super::CharacteristicWalk {
+            exchange: &exchange,
+            visited: &mut visited,
+            measure_ids: &mut measure_ids,
+            modifiers: &mut modifiers,
+            typed: &mut typed,
+            losses: &mut losses,
             ctx,
-        )
-        .expect("the walk fits");
+        };
+        super::super::collect_measure_ids(&Value::Reference(100), &mut walk)
+            .expect("the walk fits");
         assert_eq!(measure_ids, BTreeSet::from([1]));
     });
 }

@@ -3,35 +3,26 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::coverage::arena_kind;
 use super::{record_invalid, rule_invalid, ArenaCoverage, CadirEncoder, EncoderBackend};
-use crate::codec::FormatId;
+use crate::document::native_view::NativeView;
 use crate::document::CadIr;
 use crate::identity_hash::FastBuildHasher;
-use crate::native::view::NativeView;
+use crate::ids::FormatId;
 use crate::report::check::{Finding, ValidationReport};
 use crate::report::loss::LossNote;
 use crate::report::Severity;
 use crate::schema::{ArenaRecord, EntityKind};
 
-pub(super) fn invalid_records(
-    ir: &CadIr,
-    report: &ValidationReport,
-    coverage: &ArenaCoverage,
-    format: FormatId,
-) -> Vec<LossNote> {
-    carried(ir, report, coverage, format)
-        .into_iter()
-        .map(|(finding, kind)| {
-            let message = match finding.entity.as_deref() {
-                Some(entity) => format!("{entity}: {} ({})", finding.message, finding.rule),
-                None => format!("{}: {}", finding.rule, finding.message),
-            };
-            match kind {
-                Some(kind) => record_invalid(kind, message),
-                None => rule_invalid(message),
-            }
-        })
-        .collect()
+pub(super) fn invalid_record(finding: &Finding, kind: Option<EntityKind>) -> LossNote {
+    let message = match finding.entity.as_deref() {
+        Some(entity) => format!("{entity}: {} ({})", finding.message, finding.rule),
+        None => format!("{}: {}", finding.rule, finding.message),
+    };
+    match kind {
+        Some(kind) => record_invalid(kind, message),
+        None => rule_invalid(message),
+    }
 }
 
 pub(super) fn carried<'r>(
@@ -145,10 +136,6 @@ impl<'ir, 'r> FindingLocator<'ir, 'r> {
         }
         Some(locations)
     }
-}
-
-fn arena_kind<T: ArenaRecord>(_: &[T]) -> EntityKind {
-    T::KIND
 }
 
 #[cfg(test)]

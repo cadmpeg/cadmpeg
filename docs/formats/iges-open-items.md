@@ -105,7 +105,7 @@ from a conformant file.
 
 **Question.** What join tolerance and transformed-child projection rule apply when a Type 102 composite curve has child endpoints separated past the Global minimum resolution, or carries a Directory transformation when child concatenation fails?
 
-**Known.** `crates/cadmpeg-codec-iges/src/entities/composite.rs:1685-1795` concatenates children only within the Global minimum resolution. Without a Directory transformation, children that join within it once some of them are reversed state an ordered native composite carrier with those children reversed and charge `iges/curve.composite-child-sense-assumed`; any other failed join retains the children as stated in that carrier and charges `iges/curve.composite-carrier-degraded`. With a Directory transformation present, any child refusal, concatenation failure, or endpoint gap drops the entity with `record.undecoded` and `iges/geometry.not-projected`.
+**Known.** `crates/cadmpeg-codec-iges/src/entities/composite.rs` concatenates children only within the Global minimum resolution. Children that join within it once some of them are reversed (in model coordinates, or for parameter-space Type 102 composites on every referencing support surface) state an ordered native composite carrier with those children reversed and charge `iges/curve.composite-child-sense-assumed`; any other failed join retains the children as stated in that carrier and charges `iges/curve.composite-carrier-degraded`. When a Directory transformation is present on the retained ordered native composite, the decoder wraps it in `SolvedCurveGeometry::Transformed(PlacedCurve)` and drops the entity with `record.undecoded` and `iges/geometry.not-projected` only when the placement is invalid or produces non-finite endpoints (or when no ordered native composite carrier can be constructed).
 
 **Need.** Exports of Type 102 composite curves with gaps above Global minimum resolution and with Directory transformations, checked in receiving systems for join tolerance and child-placement behavior.
 
@@ -171,9 +171,9 @@ from a conformant file.
 
 ### BNA-01. Conflicting body and face names
 
-**Question.** Which name applies when one body owner or one Type 510 face has conflicting valid Type 406 Form 15 names?
+**Question.** Which name applies when one body owner, one Type 510 face, or one Type 408 instance has conflicting valid Type 406 Form 15 names?
 
-**Known.** The decoder charges `iges/presentation.body-name-ambiguous` and leaves the body unnamed, and charges `iges/presentation.face-name-ambiguous` and leaves the face unnamed. One function (`entities/properties.rs`, `attached_property`) reads the names of both and of drawings and notes. `iges.md` states that Form 15 attaches one name.
+**Known.** The decoder charges `iges/presentation.body-name-ambiguous` and leaves the body unnamed, charges `iges/presentation.face-name-ambiguous` and leaves the face unnamed, and charges `iges/occurrence.name-ambiguous` and leaves the occurrence unnamed. One function (`entities/properties.rs`, `attached_property`) reads the names of all three and of drawings and notes. `iges.md` states that Form 15 attaches one name.
 
 **Need.** A file with conflicting valid names must establish the correct selection rule.
 

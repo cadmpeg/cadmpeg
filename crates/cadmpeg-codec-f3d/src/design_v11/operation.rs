@@ -48,7 +48,7 @@ pub(super) fn family(kind: &Kind) -> Family {
     let family = match kind {
         Kind::Sketch => OperationFamily::Sketch,
         Kind::Assemble | Kind::AsBuilt | Kind::GeometricRelationship => OperationFamily::Joint,
-        Kind::ComponentInsert | Kind::DerivedInstance => OperationFamily::Place,
+        Kind::ComponentInsert | Kind::DerivedInstance | Kind::CopyPaste => OperationFamily::Place,
         Kind::Extrude => OperationFamily::Extrude,
         Kind::Revolve => OperationFamily::Revolve,
         Kind::Sweep | Kind::Pipe => OperationFamily::Sweep,
@@ -125,7 +125,6 @@ pub(super) fn family(kind: &Kind) -> Family {
         | Kind::Modify
         | Kind::OffsetFaces
         | Kind::MotionLink
-        | Kind::CopyPaste
         | Kind::CopyPasteBodies
         | Kind::BaseFeature
         | Kind::BaseMeshFeature
@@ -133,4 +132,29 @@ pub(super) fn family(kind: &Kind) -> Family {
         | Kind::Native(_) => return Family::Native(kind.as_str().to_owned(), None),
     };
     Family::Typed(family)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_component_paste_is_a_placement_and_a_body_paste_is_not() {
+        assert_eq!(
+            family(&Kind::CopyPaste),
+            Family::Typed(OperationFamily::Place)
+        );
+        assert_eq!(
+            family(&Kind::CopyPasteBodies),
+            Family::Native("CopyPasteBodies".to_owned(), None)
+        );
+    }
+
+    #[test]
+    fn a_grounding_item_is_native_with_the_grounding_marker() {
+        assert_eq!(
+            type_family("21E03EC1-0E53-406D-A852-6D088D4D1E95"),
+            Family::Native("Ground".to_owned(), Some(TimelineMarker::Grounding))
+        );
+    }
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Support curve ordering, composite polyline emission, and conic fitting.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::TAU;
 
@@ -17,9 +19,9 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3};
+use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3};
 use cadmpeg_ir::{SourceGeometryRole, SourceObjectAssociation};
 
 use super::face::{PreparedEdge, MIN_NORM};
@@ -162,7 +164,10 @@ pub(super) fn order_curve_edges(
             let mut next_opt = None;
             while *cursor < list.len() {
                 let l = list[*cursor];
-                *cursor += 1;
+                let Some(next_cursor) = cursor.checked_add(1) else {
+                    break;
+                };
+                *cursor = next_cursor;
                 if !visited[l] {
                     next_opt = Some(l);
                     break;
@@ -211,7 +216,7 @@ fn emit_composite_polyline(
             continue;
         };
         total_len += pe.len_mm;
-        let is_last = idx + 1 == ordered.len();
+        let is_last = idx.checked_add(1) == Some(ordered.len());
         let transition = if cont_next || is_last {
             CompositeCurveTransition::Continuous
         } else {
@@ -313,8 +318,10 @@ fn build_arc_curve(
         let Some(Some(pe)) = edges.get(e_idx.index()) else {
             continue;
         };
-        *deg.entry(pe.start_v).or_insert(0) += 1;
-        *deg.entry(pe.end_v).or_insert(0) += 1;
+        let start_deg = deg.entry(pe.start_v).or_insert(0);
+        *start_deg = start_deg.checked_add(1)?;
+        let end_deg = deg.entry(pe.end_v).or_insert(0);
+        *end_deg = end_deg.checked_add(1)?;
         for vid in [pe.start_v, pe.end_v] {
             if v_seen.insert(vid) {
                 let p_mm = vertex_pts.get(vid.index()).and_then(|p| *p)?;
@@ -384,8 +391,10 @@ fn build_arc_curve(
         let w = (-xy * px + xx * py) / det;
         let rad = u.hypot(w);
         let err = if rad > MIN_NORM {
-            let proj = x_in.scale(u / rad) + y_in.scale(w / rad);
-            (rel - proj).norm()
+            let sx = x_in.scale(u / rad);
+            let sy = y_in.scale(w / rad);
+            let proj = Vector3::new(sx.x + sy.x, sx.y + sy.y, sx.z + sy.z);
+            Vector3::new(rel.x - proj.x, rel.y - proj.y, rel.z - proj.z).norm()
         } else {
             max_axis_in
         };
@@ -436,7 +445,7 @@ fn normalize_increasing_arc(start: f64, end: f64) -> Option<(f64, f64)> {
     if !span.is_finite() || span <= 0.0 || span > TAU + FULL_TURN_ANGLE_TOL {
         return None;
     }
-    let raw_base = start.rem_euclid(TAU);
+    let raw_base = f64::rem_euclid(start, TAU);
     let base = if raw_base >= TAU { 0.0 } else { raw_base };
     Some((base, base + span))
 }

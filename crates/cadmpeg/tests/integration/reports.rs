@@ -8,6 +8,8 @@ use cadmpeg_ir::examples::unit_cube;
 use predicates::prelude::predicate;
 use tempfile::tempdir;
 
+#[cfg(feature = "f3d")]
+use crate::binary_support::export_note_contains;
 use crate::binary_support::{cadmpeg, read_json};
 #[cfg(feature = "creo")]
 use crate::support::geometryless_creo;
@@ -47,6 +49,67 @@ fn artifact_reports_cover_step_success() {
     );
     assert!(value["export"]["losses"].is_array());
     assert!(value["export"]["notes"].is_array());
+}
+
+#[cfg(feature = "step")]
+#[test]
+fn step_to_step_convert_report_keeps_the_entity_anchor_loss() {
+    use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+
+    let codec = cadmpeg_codec_step::StepCodec::default();
+    let ir = unit_cube().unwrap();
+    let mut bytes = Vec::new();
+    codec
+        .plan(EncodeInput::new(&ir, None))
+        .unwrap()
+        .write_to(&mut bytes)
+        .unwrap();
+    let source = String::from_utf8(bytes).unwrap();
+    let face = source
+        .lines()
+        .find(|line| line.contains("ADVANCED_FACE("))
+        .unwrap()
+        .split_once('=')
+        .unwrap()
+        .0
+        .trim();
+    let source = source.replace("'2;1'", "'4;2'").replacen(
+        "DATA;",
+        &format!("ANCHOR;\n<4f0f2f0e-8a8a-5d1e-9f61-3b8f3c0a0001>={face};\nENDSEC;\nDATA;"),
+        1,
+    );
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("anchored.step");
+    let output = dir.path().join("converted.step");
+    let report = dir.path().join("convert-report.json");
+    fs::write(&input, source).unwrap();
+    cadmpeg()
+        .args([
+            "convert",
+            input.to_str().unwrap(),
+            "--to",
+            "step",
+            "-o",
+            output.to_str().unwrap(),
+            "--report",
+            report.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    let report: serde_json::Value = read_json(report);
+    let losses = report["decode_report"]["losses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|loss| {
+            loss["code"]["value"]["namespace"] == "step"
+                && loss["code"]["value"]["code"] == "metadata.anchor-name-not-transferred"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0]["count"], 1);
+    assert_eq!(losses[0]["provenance"]["tag"], "ADVANCED_FACE");
+    assert!(fs::read(output).unwrap().starts_with(b"ISO-10303-21"));
 }
 
 #[cfg(feature = "step")]
@@ -129,13 +192,7 @@ fn f3d_export_report_identifies_regenerated_output() {
         value["export"]["identity"]["target"],
         "f3d:manifest-3-2-0-0"
     );
-    assert!(value["export"]["notes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|note| note
-            .as_str()
-            .is_some_and(|note| note.contains("regenerated"))));
+    assert!(export_note_contains(&value, "regenerated"));
 }
 
 #[cfg(feature = "creo")]
@@ -227,6 +284,8 @@ fn inspect_classifies_and_reports_an_unsupported_dialect() {
         let value: serde_json::Value = json::from_slice(bytes).unwrap();
         assert_eq!(value["command"], "inspect");
         assert_eq!(value["status"], "refused");
+        assert_eq!(value["selection"]["kind"], "forced");
+        assert!(value["summary"].is_null(), "{value}");
         assert_eq!(value["refusal"]["code"], "unsupported_dialect");
         assert_eq!(
             value["refusal"]["dialects"]["primary"]["dialect"],
@@ -360,7 +419,7 @@ fn a_decode_sidecar_passed_as_the_model_is_named() {
 fn cube_with_stale_sidecar(dir: &std::path::Path) -> std::path::PathBuf {
     let mut document = unit_cube().expect("unit cube fixture is admitted");
     document.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(50.0, 0.0, 0.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(50.0, 0.0, 0.0))
             .expect("a finite position is a point"),
     );
     let cadir = fixture(dir, "cube.cadir.json", &document);

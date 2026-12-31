@@ -15,8 +15,8 @@ use cadmpeg_ir::pmi::{
     MeasuredAlong, MeasuredIn, Placement, PmiDimensionKind, PmiQuantity, PresentationForm,
 };
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 
 use crate::chunks::ArchiveVersion;
 use crate::test_support::test_archive as support;
@@ -241,7 +241,7 @@ fn writer_pipeline_round_trips_supported_versions_and_connected_source_less_topo
         .points
         .push(cadmpeg_ir::topology::Point::new(
             cadmpeg_ir::ids::PointId::mint("rhino:integration:point#0").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.25, -2.5, 3.75))
+            cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.25, -2.5, 3.75))
                 .expect("a finite position is a point"),
             None,
         ));
@@ -338,7 +338,7 @@ fn registered_future_object_major_is_retained_without_known_prefix() {
         .expect("future-major object record is retained");
     assert_eq!(retained.data(), Some(future_record.as_slice()));
     assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains("simple geometry retained")
+        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
             && loss.message.contains("unsupported version")
     }));
     assert!(result.report().losses.iter().any(|loss| {
@@ -612,6 +612,50 @@ fn mesh_subd_proxy_future_payload_retains_parent_mesh_record() {
 }
 
 #[test]
+fn repeated_subd_proxy_userdata_charges_duplicate_record_resolved() {
+    let archive = ArchiveVersion::V5;
+    let proxy_payload = anonymous_chunk(
+        archive,
+        0x4000_8000,
+        &[
+            2_i32.to_le_bytes().as_slice(),
+            0_i32.to_le_bytes().as_slice(),
+        ]
+        .concat(),
+    );
+    let item = class_userdata_v2_with_direct_payload(
+        archive,
+        crate::subd::SUBD_MESH_PROXY_USERDATA.to_wire(),
+        crate::wire::Uuid::from_canonical([
+            0x7b, 0x0b, 0x58, 0x5d, 0x7a, 0x31, 0x45, 0xd0, 0x92, 0x5e, 0xbd, 0xd7, 0xdd, 0xf3,
+            0xe4, 0xe3,
+        ])
+        .to_wire(),
+        50,
+        0,
+        &proxy_payload,
+    );
+    let mesh_record = object_record_with_class_userdata(
+        archive,
+        0x20,
+        MESH_CLASS,
+        &support::mesh_payload(3, 5, false, true),
+        &[item.clone(), item].concat(),
+    );
+    let result = decode(support::archive_writer("50", 202_608_010, &[mesh_record]));
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::RhinoLossCode::DuplicateRecordResolved.kind()),
+        "expected DuplicateRecordResolved for repeated SUBD_MESH_PROXY_USERDATA: {:?}",
+        result.report().losses
+    );
+    assert_valid(&result);
+}
+
+#[test]
 fn the_stored_states_of_a_mesh_are_no_content() {
     let archive = ArchiveVersion::V5;
     let decode_with = |states: [u8; 3]| {
@@ -634,6 +678,42 @@ fn the_stored_states_of_a_mesh_are_no_content() {
     for states in [[1, 1, 1], [2, 2, 2], [1, 2, 3], [0xff, 4, 9]] {
         assert_eq!(decode_with(states), unset, "{states:?}");
     }
+}
+
+#[test]
+fn record_warnings_group_by_the_class_of_the_record() {
+    let archive = ArchiveVersion::V5;
+    let turn = [0.0, std::f64::consts::TAU];
+    let mut arc = support::arc_payload(turn, turn);
+    let dimension = arc.len() - 4;
+    arc[dimension..].copy_from_slice(&7_i32.to_le_bytes());
+    let mesh = |unread: usize| {
+        let mut payload = support::mesh_payload(3, 5, false, true);
+        payload.resize(payload.len() + unread, 0);
+        object_record_with_payload(archive, 0x20, MESH_CLASS, &payload)
+    };
+    let result = decode(support::archive_writer(
+        "50",
+        202_608_010,
+        &[
+            object_record_with_payload(archive, 4, support::ARC_CLASS, &arc),
+            mesh(3),
+            mesh(5),
+        ],
+    ));
+    assert_valid(&result);
+    assert_eq!(
+        cadmpeg_test_support::losses::charged_kind(
+            &result.report().losses,
+            &crate::loss::RhinoLossCode::ObjectDecodeDiagnostic.kind()
+        ),
+        [
+            "4ed7d4e4-e947-11d3-bfe5-0010830122f0: 2 decode warnings; first: \
+             rhino:object:record#000001: ON_Mesh skipped 3 trailing bytes",
+            "cf33be2a-09b4-11d4-bffb-0010830122f0: rhino:object:record#000000: \
+             arc dimension 7 normalized to native 3D",
+        ]
+    );
 }
 
 #[test]
@@ -1195,7 +1275,7 @@ fn opennurbs_object_walk_and_transfer_floor() {
             .push(cadmpeg_ir::topology::Point::new(
                 cadmpeg_ir::ids::PointId::mint("integration:writer:point#0")
                     .expect("identity grammar"),
-                cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                     1.25, -2.5, 3.75,
                 ))
                 .expect("a finite position is a point"),

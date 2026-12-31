@@ -12,9 +12,9 @@ use cadmpeg_ir::design::ops::body::{BodyMate, TransformMode, TransformStep, Tran
 use cadmpeg_ir::design::ops::shared::{Alignment, JointConnector, JointKind};
 use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, PrincipalEntity, SetSelection};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::picks;
 use super::sizes::LENGTH;
@@ -120,7 +120,7 @@ fn mates(
     let read = &reader.context.read;
     let active = |mate: &&WalkedMate| {
         let record = mate.number.and_then(|number| read.record_of_source(number));
-        !record.is_some_and(|record| record.suppressed)
+        record.is_none_or(|record| !record.suppressed)
     };
     let active = motion.mates.iter().filter(active).collect::<Vec<_>>();
     if active.is_empty() {
@@ -329,12 +329,12 @@ fn agree(one: &Rows, other: &Rows) -> bool {
 
 /// The rotation, by rows, of a right-handed turn by `angle` about `axis`.
 fn about(axis: Vector3, angle: f64) -> Rows {
-    let (sine, cosine) = angle.sin_cos();
+    let Some(unit) = UnitVector3::normalized(axis) else {
+        return IDENTITY;
+    };
+    let turn = cadmpeg_ir::transform::Turn::new(unit, angle);
     IDENTITY.map(|row| {
-        let row = Vector3::from(row);
-        let turned = row.scale(cosine)
-            + axis.cross(row).scale(sine)
-            + axis.scale(axis.dot(row) * (1.0 - cosine));
+        let turned = turn.vector(Vector3::from(row));
         [turned.x, turned.y, turned.z]
     })
 }
@@ -361,10 +361,16 @@ fn spin(rows: &Rows) -> Vector3 {
 /// A point of the axis of the stored rotation about which the shift holds.
 fn fixed_point(motion: &BodyMotion) -> Option<[f64; 3]> {
     let rows = &motion.rotation;
-    let target = Vector3::from(motion.shift_m) - Vector3::from(motion.delta_m);
+    let target = Vector3::new(
+        motion.shift_m[0] - motion.delta_m[0],
+        motion.shift_m[1] - motion.delta_m[1],
+        motion.shift_m[2] - motion.delta_m[2],
+    );
     let versine = 3.0 - (rows[0][0] + rows[1][1] + rows[2][2]);
     // Half the target, and the cotangent of half the angle across it.
-    let point = target.scale(0.5) + spin(rows).cross(target).scale(0.5 / versine);
+    let half = target.scale(0.5);
+    let perp = spin(rows).cross(target).scale(0.5 / versine);
+    let point = Vector3::new(half.x + perp.x, half.y + perp.y, half.z + perp.z);
     let point = [point.x, point.y, point.z];
     (point.iter().all(|value| value.is_finite()) && holds(motion, point)).then_some(point)
 }

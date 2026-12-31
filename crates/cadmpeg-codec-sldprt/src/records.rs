@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `SolidWorks` parametric construction-history records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 #![deny(clippy::disallowed_methods)]
 
 use crate::classification::classify_type_token;
@@ -79,8 +80,25 @@ impl PmiDimension {
     }
 }
 
+/// Writes the stated ones of two optional fields as a map.
+fn serialize_optional_fields<S: serde::Serializer, A: serde::Serialize, B: serde::Serialize>(
+    serializer: S,
+    first: Option<(&'static str, A)>,
+    second: Option<(&'static str, B)>,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeMap;
+    let mut map = serializer.serialize_map(None)?;
+    if let Some((key, value)) = first {
+        map.serialize_entry(key, &value)?;
+    }
+    if let Some((key, value)) = second {
+        map.serialize_entry(key, &value)?;
+    }
+    map.end()
+}
+
 mod pmi_display_text_wire {
-    use serde::{ser::SerializeMap, Deserialize, Deserializer, Serializer};
+    use serde::{Deserialize, Deserializer, Serializer};
     use std::borrow::Borrow;
 
     #[derive(Deserialize)]
@@ -96,12 +114,13 @@ mod pmi_display_text_wire {
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         let display: &Option<(String, u64)> = display.borrow();
-        let mut map = serializer.serialize_map(None)?;
-        if let Some((text, offset)) = display {
-            map.serialize_entry("display_text", text)?;
-            map.serialize_entry("display_text_offset", offset)?;
-        }
-        map.end()
+        super::serialize_optional_fields(
+            serializer,
+            display.as_ref().map(|(text, _)| ("display_text", text)),
+            display
+                .as_ref()
+                .map(|(_, offset)| ("display_text_offset", offset)),
+        )
     }
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
@@ -277,7 +296,7 @@ impl TreeParent {
 
 mod tree_parent_wire {
     use super::TreeParent;
-    use serde::{ser::SerializeMap, Deserialize, Deserializer, Serializer};
+    use serde::{Deserialize, Deserializer, Serializer};
     use std::borrow::Borrow;
 
     #[derive(Deserialize)]
@@ -293,16 +312,16 @@ mod tree_parent_wire {
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         let parent: &Option<TreeParent> = parent.borrow();
-        let mut map = serializer.serialize_map(None)?;
-        if let Some(parent) = parent {
-            if let Some(record) = parent.record_id() {
-                map.serialize_entry("tree_parent", record)?;
-            }
-            if let Some(source) = parent.source_id() {
-                map.serialize_entry("parent_source_id", &source)?;
-            }
-        }
-        map.end()
+        let parent = parent.as_ref();
+        super::serialize_optional_fields(
+            serializer,
+            parent
+                .and_then(TreeParent::record_id)
+                .map(|record| ("tree_parent", record)),
+            parent
+                .and_then(TreeParent::source_id)
+                .map(|source| ("parent_source_id", source)),
+        )
     }
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
@@ -365,6 +384,14 @@ impl Feature {
 
     pub(crate) fn source_value(&self) -> Option<u32> {
         self.object_identity().and_then(FeatureSource::value)
+    }
+
+    /// The entries of the `DissectableChildren` list. `None` where the
+    /// feature states no list.
+    pub(crate) fn dissectable_children(&self) -> Option<impl Iterator<Item = &str>> {
+        self.properties
+            .get("DissectableChildren")
+            .map(|list| source_list(list))
     }
 
     pub(crate) fn states_any(&self, keys: &[&str]) -> bool {
@@ -1044,6 +1071,19 @@ pub(crate) struct FeatureInputName {
     pub(crate) value: String,
 }
 
+impl FeatureInputName {
+    /// Where the name ends in its stream: behind the class token, the string marker, the count
+    /// and the UTF-16 code units.
+    pub(crate) fn end(&self) -> Option<usize> {
+        let units = self.value.encode_utf16().count();
+        usize::try_from(self.offset)
+            .ok()?
+            .checked_add(std::mem::size_of::<u16>())?
+            .checked_add(cadmpeg_core::mfc_string::head_len(units))?
+            .checked_add(units.checked_mul(2)?)
+    }
+}
+
 /// The native object identifier trailing a serialized object name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "u32", into = "u32")]
@@ -1401,7 +1441,7 @@ pub(crate) struct SketchInputEntity {
     pub(crate) state_value: Option<cadmpeg_ir::scalar::FiniteReal>,
     /// Two little-endian coordinate fields stored by geometry-handle marker families, in metres.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) coordinates_m: Option<cadmpeg_ir::units::FiniteVector<2>>,
+    pub(crate) coordinates_m: Option<cadmpeg_ir::scalar::FiniteVector<2>>,
     /// The side words of a 92-byte profile line record (`docs/formats/sldprt.md` §5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) line_sides: Option<LineSides>,
@@ -1485,7 +1525,7 @@ pub(crate) struct SketchInputEntityWire {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_coordinates_m"
     )]
-    pub(crate) coordinates_m: Option<cadmpeg_ir::units::FiniteVector<2>>,
+    pub(crate) coordinates_m: Option<cadmpeg_ir::scalar::FiniteVector<2>>,
     /// The side words of a 92-byte profile line record.
     #[serde(default, deserialize_with = "deserialize_line_sides")]
     pub(crate) line_sides: Option<LineSides>,
@@ -1523,7 +1563,7 @@ impl SketchInputLinks {
 
 mod sketch_input_links_wire {
     use super::{SketchInputLink, SketchInputLinks};
-    use serde::{ser::SerializeMap, Deserialize, Deserializer, Serializer};
+    use serde::{Deserialize, Deserializer, Serializer};
     use std::borrow::Borrow;
 
     #[derive(Deserialize)]
@@ -1539,12 +1579,12 @@ mod sketch_input_links_wire {
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         let links: &Option<SketchInputLinks> = links.borrow();
-        let mut map = serializer.serialize_map(Some(if links.is_some() { 2 } else { 0 }))?;
-        if let Some(links) = links {
-            map.serialize_entry("links", links.entries())?;
-            map.serialize_entry("link_selector", &links.selector())?;
-        }
-        map.end()
+        let links = links.as_ref();
+        super::serialize_optional_fields(
+            serializer,
+            links.map(|links| ("links", links.entries())),
+            links.map(|links| ("link_selector", links.selector())),
+        )
     }
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
@@ -1788,8 +1828,14 @@ impl SketchInputKind {
 }
 
 /// Relation kind carried by a non-coordinate sketch marker.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(rename_all = "snake_case")]
+#[wire(
+    repr = u32,
+    start = 1,
+    method = native_code,
+    error = "invalid sketch relation code"
+)]
 pub(crate) enum SketchRelationKind {
     /// Linear distance.
     Distance,
@@ -1965,184 +2011,7 @@ pub(crate) enum SketchRelationKind {
 
 impl SketchRelationKind {
     fn from_native_code(code: u32) -> Option<Self> {
-        Some(match code {
-            1 => Self::Distance,
-            2 => Self::Angle,
-            3 => Self::Radius,
-            4 => Self::Horizontal,
-            5 => Self::Vertical,
-            6 => Self::Tangent,
-            7 => Self::Parallel,
-            8 => Self::Perpendicular,
-            9 => Self::Coincident,
-            10 => Self::Concentric,
-            11 => Self::Symmetric,
-            12 => Self::Midpoint,
-            13 => Self::AtIntersection,
-            14 => Self::Equal,
-            15 => Self::Diameter,
-            16 => Self::OffsetEdge,
-            17 => Self::Fixed,
-            18 => Self::ArcAngle90,
-            19 => Self::ArcAngle180,
-            20 => Self::ArcAngle270,
-            21 => Self::ArcAngleTop,
-            22 => Self::ArcAngleBottom,
-            23 => Self::ArcAngleLeft,
-            24 => Self::ArcAngleRight,
-            25 => Self::HorizontalPoints,
-            26 => Self::VerticalPoints,
-            27 => Self::Collinear,
-            28 => Self::Coradial,
-            29 => Self::SnapGrid,
-            30 => Self::SnapLength,
-            31 => Self::SnapAngle,
-            32 => Self::UseEdge,
-            33 => Self::EllipseAngle90,
-            34 => Self::EllipseAngle180,
-            35 => Self::EllipseAngle270,
-            36 => Self::EllipseAngleTop,
-            37 => Self::EllipseAngleBottom,
-            38 => Self::EllipseAngleLeft,
-            39 => Self::EllipseAngleRight,
-            40 => Self::AtPierce,
-            41 => Self::DoubleDistance,
-            42 => Self::MergePoints,
-            43 => Self::AngleThreePoint,
-            44 => Self::ArcLength,
-            45 => Self::Normal,
-            46 => Self::NormalPoints,
-            47 => Self::SketchOffset,
-            48 => Self::AlongX,
-            49 => Self::AlongY,
-            50 => Self::AlongZ,
-            51 => Self::AlongXPoints,
-            52 => Self::AlongYPoints,
-            53 => Self::AlongZPoints,
-            54 => Self::ParallelYz,
-            55 => Self::ParallelZx,
-            56 => Self::Intersection,
-            57 => Self::Patterned,
-            58 => Self::IsoByPoint,
-            59 => Self::SameIsoparametric,
-            60 => Self::FitSpline,
-            61 => Self::EqualCurvature,
-            62 => Self::EqualTangent,
-            63 => Self::TangentFace,
-            64 => Self::AlongX3d,
-            65 => Self::AlongY3d,
-            66 => Self::AlongXPoints3d,
-            67 => Self::AlongYPoints3d,
-            68 => Self::Traction,
-            69 => Self::BeltTraction,
-            70 => Self::BlockFixedLock,
-            71 => Self::BlockNormalLock,
-            72 => Self::BlockRotateLock,
-            73 => Self::FakeSlotConstraint,
-            74 => Self::FixedSlot,
-            75 => Self::SameSlots,
-            76 => Self::LinearPatternCount,
-            77 => Self::CircularPatternCount,
-            78 => Self::RadialOffset,
-            79 => Self::PlanarOffset,
-            80 => Self::EqualCurvature3dAligned,
-            81 => Self::FlangeFaceDistance,
-            82 => Self::ConicRho,
-            83 => Self::C3Touch,
-            84 => Self::DoubleAngle,
-            85 => Self::SameCurveLength,
-            _ => return None,
-        })
-    }
-
-    pub(crate) fn native_code(self) -> u32 {
-        match self {
-            Self::Distance => 1,
-            Self::Angle => 2,
-            Self::Radius => 3,
-            Self::Horizontal => 4,
-            Self::Vertical => 5,
-            Self::Tangent => 6,
-            Self::Parallel => 7,
-            Self::Perpendicular => 8,
-            Self::Coincident => 9,
-            Self::Concentric => 10,
-            Self::Symmetric => 11,
-            Self::Midpoint => 12,
-            Self::AtIntersection => 13,
-            Self::Equal => 14,
-            Self::Diameter => 15,
-            Self::OffsetEdge => 16,
-            Self::Fixed => 17,
-            Self::ArcAngle90 => 18,
-            Self::ArcAngle180 => 19,
-            Self::ArcAngle270 => 20,
-            Self::ArcAngleTop => 21,
-            Self::ArcAngleBottom => 22,
-            Self::ArcAngleLeft => 23,
-            Self::ArcAngleRight => 24,
-            Self::HorizontalPoints => 25,
-            Self::VerticalPoints => 26,
-            Self::Collinear => 27,
-            Self::Coradial => 28,
-            Self::SnapGrid => 29,
-            Self::SnapLength => 30,
-            Self::SnapAngle => 31,
-            Self::UseEdge => 32,
-            Self::EllipseAngle90 => 33,
-            Self::EllipseAngle180 => 34,
-            Self::EllipseAngle270 => 35,
-            Self::EllipseAngleTop => 36,
-            Self::EllipseAngleBottom => 37,
-            Self::EllipseAngleLeft => 38,
-            Self::EllipseAngleRight => 39,
-            Self::AtPierce => 40,
-            Self::DoubleDistance => 41,
-            Self::MergePoints => 42,
-            Self::AngleThreePoint => 43,
-            Self::ArcLength => 44,
-            Self::Normal => 45,
-            Self::NormalPoints => 46,
-            Self::SketchOffset => 47,
-            Self::AlongX => 48,
-            Self::AlongY => 49,
-            Self::AlongZ => 50,
-            Self::AlongXPoints => 51,
-            Self::AlongYPoints => 52,
-            Self::AlongZPoints => 53,
-            Self::ParallelYz => 54,
-            Self::ParallelZx => 55,
-            Self::Intersection => 56,
-            Self::Patterned => 57,
-            Self::IsoByPoint => 58,
-            Self::SameIsoparametric => 59,
-            Self::FitSpline => 60,
-            Self::EqualCurvature => 61,
-            Self::EqualTangent => 62,
-            Self::TangentFace => 63,
-            Self::AlongX3d => 64,
-            Self::AlongY3d => 65,
-            Self::AlongXPoints3d => 66,
-            Self::AlongYPoints3d => 67,
-            Self::Traction => 68,
-            Self::BeltTraction => 69,
-            Self::BlockFixedLock => 70,
-            Self::BlockNormalLock => 71,
-            Self::BlockRotateLock => 72,
-            Self::FakeSlotConstraint => 73,
-            Self::FixedSlot => 74,
-            Self::SameSlots => 75,
-            Self::LinearPatternCount => 76,
-            Self::CircularPatternCount => 77,
-            Self::RadialOffset => 78,
-            Self::PlanarOffset => 79,
-            Self::EqualCurvature3dAligned => 80,
-            Self::FlangeFaceDistance => 81,
-            Self::ConicRho => 82,
-            Self::C3Touch => 83,
-            Self::DoubleAngle => 84,
-            Self::SameCurveLength => 85,
-        }
+        Self::try_from(code).ok()
     }
 }
 
@@ -2173,6 +2042,12 @@ pub(crate) fn variable_fillet_dimension_index_for_feature(
     suffix.parse().ok()
 }
 
+/// The entries of a list of sources that a feature property states.
+pub(crate) fn source_list(list: &str) -> impl Iterator<Item = &str> {
+    list.split(|character: char| character == ',' || character == ';' || character.is_whitespace())
+        .filter(|entry| !entry.is_empty())
+}
+
 pub(crate) fn classify(feature: &Feature) -> Option<FeatureClass> {
     let evidence = [
         classify_input_class(feature.input_class.as_deref()),
@@ -2189,12 +2064,7 @@ pub(crate) fn principal_plane(feature: &Feature) -> Option<PrincipalPlane> {
     {
         return None;
     }
-    match feature.source_value()? {
-        2 => Some(PrincipalPlane::Front),
-        3 => Some(PrincipalPlane::Top),
-        4 => Some(PrincipalPlane::Right),
-        _ => None,
-    }
+    PrincipalPlane::from_ordinal(feature.source_value()?)
 }
 
 pub(crate) fn principal_plane_with_siblings(
@@ -2206,29 +2076,26 @@ pub(crate) fn principal_plane_with_siblings(
             && candidate.parameters.is_empty()
             && candidate.properties.is_empty()
     };
-    let complete_triplet = |start: u32| {
-        (start..start + 3).all(|source| {
+    let complete_triplet = |ordinals: [u32; 3]| {
+        ordinals.iter().all(|&source| {
             siblings.iter().any(|candidate| {
                 candidate.source_value() == Some(source) && is_builtin_plane(candidate)
             })
         })
     };
-    let start = if complete_triplet(2) {
-        2
-    } else if complete_triplet(3) {
-        return None;
-    } else {
-        return principal_plane(feature);
-    };
+    if !complete_triplet(PrincipalPlane::ORDINALS) {
+        const SHIFTED: [u32; 3] = {
+            let [front, top, right] = PrincipalPlane::ORDINALS;
+            [front + 1, top + 1, right + 1]
+        };
+        return (!complete_triplet(SHIFTED))
+            .then(|| principal_plane(feature))
+            .flatten();
+    }
     if !is_builtin_plane(feature) {
         return None;
     }
-    match feature.source_value()?.checked_sub(start)? {
-        0 => Some(PrincipalPlane::Front),
-        1 => Some(PrincipalPlane::Top),
-        2 => Some(PrincipalPlane::Right),
-        _ => None,
-    }
+    PrincipalPlane::from_ordinal(feature.source_value()?)
 }
 
 pub(crate) fn makes_curve(record: &Feature) -> bool {
@@ -2689,6 +2556,41 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(
     deserialize_coordinates_m,
-    cadmpeg_ir::units::FiniteVector<2>,
+    cadmpeg_ir::scalar::FiniteVector<2>,
     "coordinates_m"
 );
+
+#[cfg(test)]
+mod source_list_tests {
+    #[test]
+    fn a_child_list_splits_as_every_source_list_does() {
+        let feature: super::Feature = serde_json::from_str(
+            r#"{"id": "feature", "parent": "history", "xml_tag": "Feature", "ordinal": 0,
+                "name": "Feature", "kind": "Feature", "suppressed": false,
+                "parameters": {}, "properties": {"DissectableChildren": "1;2 3, 4,"}}"#,
+        )
+        .unwrap();
+        let entries = feature.dissectable_children().unwrap().collect::<Vec<_>>();
+        assert_eq!(entries, ["1", "2", "3", "4"]);
+    }
+}
+
+#[cfg(test)]
+mod name_end_tests {
+    use super::FeatureInputName;
+
+    #[test]
+    fn a_name_longer_than_a_count_byte_ends_behind_its_wide_count() {
+        let name = |units| FeatureInputName {
+            id: "name".into(),
+            parent: "lane".into(),
+            ordinal: 0,
+            offset: 10,
+            object_id: None,
+            value: "a".repeat(units),
+        };
+        // Class token 2, marker 3, count 1 or 3, two bytes for each unit.
+        assert_eq!(name(254).end(), Some(10 + 6 + 508));
+        assert_eq!(name(300).end(), Some(10 + 8 + 600));
+    }
+}

@@ -5,8 +5,12 @@
 //! angles from degrees to radians. At design depth each joint is a design
 //! `Joint` feature on the joint's local frames (`crate::joint`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+pub(super) mod chain;
 mod primitive;
 
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeDepth;
@@ -17,21 +21,26 @@ use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 
-use cadmpeg_ir::design::ops::shared::{DriveAxis, DriveMode, JointDrive};
+use cadmpeg_ir::design::ops::shared::{Coupling, DriveAxis, DriveMode, JointDrive, JointKind};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::physics::{
     Articulation, Collider, ColliderShape, MassProperties, PhysicalMaterial, PhysicsTarget,
     PrincipalInertia, RigidBody,
 };
 use cadmpeg_ir::products::{sole, JointId, Occurrence, Placements};
+use cadmpeg_ir::queries::followers::Couplings;
+use cadmpeg_ir::queries::joint_sides::JointSides;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
+use cadmpeg_ir::transform::ProperRigidTransform;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, ProperRigidTransform};
+use cadmpeg_ir::CadIr;
 
 use cadmpeg_ir::physics::solver::SolverTarget;
 
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpRecord};
 
+use crate::joint::Beside;
 use crate::schema::physics::{Drive, JointData, JointType};
 use crate::schema::physx::Holder;
 use crate::stage::{Prim, Stage};
@@ -43,8 +52,44 @@ pub(super) enum PhysicsOwner {
     Occurrence,
 }
 
+/// The indices of the racks whose pinion moves against the axis of the slide.
+fn racks_against(ir: &CadIr) -> Vec<usize> {
+    let couplings = Couplings::new(ir);
+    let sides = LazyCell::new(|| JointSides::new(ir));
+    let features = ir.design.features.iter().enumerate();
+    let racks = features.filter(|(_, feature)| is_rack(feature));
+    let against = racks.filter_map(|(index, feature)| {
+        let lines = couplings.of(feature)?.ends;
+        let [hinge, slide] = lines.map(|end| sides.axis(end.feature, end.joint, end.freedom));
+        Beside::of(hinge?, slide?).turns_back().then_some(index)
+    });
+    against.collect()
+}
+
+fn is_rack(feature: &Feature) -> bool {
+    matches!(
+        &feature.definition.operation,
+        FeatureOperation::Joint(joint) if matches!(
+            joint.kind,
+            JointKind::Coupling { coupling: Coupling::RackPinion { .. }, .. }
+        )
+    )
+}
+
+fn rack_ratio(kind: &mut JointKind) -> Option<&mut Dimension<FiniteReal>> {
+    match kind {
+        JointKind::Coupling {
+            coupling: Coupling::RackPinion { ratio, .. },
+            ..
+        } => ratio.as_mut(),
+        _ => None,
+    }
+}
+
 pub(super) struct PendingJoint {
     pub(super) path: String,
+    /// Whether a chain of joints states the joint.
+    pub(super) chained: bool,
     pub(super) data: JointData,
 }
 
@@ -89,12 +134,17 @@ impl JointRejection {
     }
 }
 
+fn report_physics_drops(out: &mut Vec<String>, path: &str, items: &[(&str, bool, bool)]) {
+    for &(name, authored, kept) in items {
+        if authored && !kept {
+            out.push(format!("{path}.{name}"));
+        }
+    }
+}
+
 impl super::Builder<'_, '_, '_, '_> {
     fn joint_frame(&self, data: &JointData, side: usize) -> Option<Transform> {
-        let rotation = ProperRigidTransform::from_quaternion(data.rotations[side])?;
-        let [x, y, z] = data.positions[side];
-        let position = FiniteVector3::new(Vector3::new(x, y, z))?;
-        self.transform(rotation.with_translation(position).into())
+        self.transform(joint_frame(data, side)?.into())
     }
 
     /// which has no occurrences.
@@ -113,6 +163,7 @@ impl super::Builder<'_, '_, '_, '_> {
             let data = crate::schema::physics::joint(prim, kind, &mut self.issues);
             self.pending_joints.push(PendingJoint {
                 path: prim.path.clone(),
+                chained: false,
                 data,
             });
             return Ok(());
@@ -140,13 +191,31 @@ impl super::Builder<'_, '_, '_, '_> {
         }
         if schemas.contains("PhysicsRigidBodyAPI") {
             let data = crate::schema::physics::rigid_body(prim, &mut self.issues);
+            let linear_velocity = data.velocity.and_then(|[x, y, z]| {
+                FiniteVector3::new(Vector3::new(x * self.scale, y * self.scale, z * self.scale))
+            });
+            let angular_velocity = data.angular_velocity.and_then(|[x, y, z]| {
+                FiniteVector3::new(Vector3::new(x.to_radians(), y.to_radians(), z.to_radians()))
+            });
+            report_physics_drops(
+                &mut self.tallies.physics_properties,
+                &prim.path,
+                &[
+                    (
+                        "physics:velocity",
+                        data.velocity.is_some(),
+                        linear_velocity.is_some(),
+                    ),
+                    (
+                        "physics:angularVelocity",
+                        data.angular_velocity.is_some(),
+                        angular_velocity.is_some(),
+                    ),
+                ],
+            );
             self.ir.model.rigid_bodies.push(RigidBody {
-                linear_velocity: data.velocity.and_then(|[x, y, z]| {
-                    FiniteVector3::new(Vector3::new(x * self.scale, y * self.scale, z * self.scale))
-                }),
-                angular_velocity: data.angular_velocity.and_then(|[x, y, z]| {
-                    FiniteVector3::new(Vector3::new(x.to_radians(), y.to_radians(), z.to_radians()))
-                }),
+                linear_velocity,
+                angular_velocity,
                 ..RigidBody::new(
                     crate::ids::rigid_body(&prim.path),
                     occurrence.clone().into(),
@@ -161,41 +230,78 @@ impl super::Builder<'_, '_, '_, '_> {
             self.ir.model.articulations.push(Articulation {
                 id: crate::ids::articulation(&prim.path),
                 root: occurrence.clone().into(),
+                joint: None,
             });
             self.admit("usd_articulation")?;
         }
         if schemas.contains("PhysicsMassAPI") {
             let data = crate::schema::physics::mass(prim, &mut self.issues);
             let kilograms = self.kilograms_per_unit;
-            let density = |value: f64| value * kilograms / self.scale.powi(3);
+            let density = |value: f64| value * (kilograms / self.scale.powi(3));
+            let mut principal_axes_dropped = false;
             let inertia = data.diagonal_inertia.and_then(|moments| {
                 let factor = kilograms * self.scale * self.scale;
                 let moments = [0, 1, 2]
                     .map(|axis| NonNegativeReal::new(moments[axis] * factor))
                     .into_iter()
                     .collect::<Option<Vec<_>>>()?;
-                let axes = data
+                let axes = match data
                     .principal_axes
                     .filter(|axes| *axes != [1.0, 0.0, 0.0, 0.0])
-                    .and_then(ProperRigidTransform::from_quaternion)
-                    .map(Transform::from);
+                {
+                    Some(axes) => match ProperRigidTransform::from_quaternion(axes) {
+                        Some(rotation) => Some(Transform::from(rotation)),
+                        None => {
+                            principal_axes_dropped = true;
+                            None
+                        }
+                    },
+                    None => None,
+                };
                 Some(PrincipalInertia {
                     axes,
                     ..PrincipalInertia::new([moments[0], moments[1], moments[2]])
                 })
             });
+            principal_axes_dropped |= data.principal_axes.is_some() && inertia.is_none();
+            let mass = data
+                .mass
+                .and_then(|value| PositiveReal::new(value * kilograms));
+            let scaled_density = data
+                .density
+                .and_then(|value| PositiveReal::new(density(value)));
+            let center_of_mass = data.center_of_mass.and_then(|[x, y, z]| {
+                FinitePoint3::new(Point3::new(x * self.scale, y * self.scale, z * self.scale))
+            });
+            report_physics_drops(
+                &mut self.tallies.physics_properties,
+                &prim.path,
+                &[
+                    ("physics:mass", data.mass.is_some(), mass.is_some()),
+                    (
+                        "physics:density",
+                        data.density.is_some(),
+                        scaled_density.is_some(),
+                    ),
+                    (
+                        "physics:centerOfMass",
+                        data.center_of_mass.is_some(),
+                        center_of_mass.is_some(),
+                    ),
+                    (
+                        "physics:diagonalInertia",
+                        data.diagonal_inertia.is_some(),
+                        inertia.is_some(),
+                    ),
+                    ("physics:principalAxes", principal_axes_dropped, false),
+                ],
+            );
             self.ir.model.mass_properties.push(MassProperties {
                 id: crate::ids::mass_properties(&prim.path),
                 target: occurrence.clone().into(),
-                mass: data
-                    .mass
-                    .and_then(|value| PositiveReal::new(value * kilograms)),
-                density: data
-                    .density
-                    .and_then(|value| PositiveReal::new(density(value))),
-                center_of_mass: data.center_of_mass.and_then(|[x, y, z]| {
-                    FinitePoint3::new(Point3::new(x * self.scale, y * self.scale, z * self.scale))
-                }),
+                mass,
+                density: scaled_density,
+                center_of_mass,
                 inertia,
                 material: None,
             });
@@ -309,28 +415,78 @@ impl super::Builder<'_, '_, '_, '_> {
         &mut self,
         prim: &Prim<'_>,
     ) -> Result<Option<cadmpeg_ir::ids::PhysicalMaterialId>, cadmpeg_core::CodecError> {
-        let bound = if prim.relationship_targets(PHYSICS_BINDING).is_empty() {
-            let targets = prim.relationship_targets("material:binding");
-            let first = targets.first();
-            first.and_then(|path| physical_material(self.stage, path))
+        let (physics_targets, unmapped) = prim.relationship_targets_checked(PHYSICS_BINDING);
+        let bound = if physics_targets.is_empty() && !unmapped {
+            match prim.relationship_targets_checked("material:binding") {
+                (targets, false) => targets
+                    .first()
+                    .and_then(|path| physical_material(self.stage, path)),
+                (_, true) => None,
+            }
         } else {
             physics_binding(self.stage, prim)
         };
         let Some(material) = bound else {
             return Ok(None);
         };
+        self.read_material(material).map(Some)
+    }
+
+    /// Reads the materials that hold engineering data and that no collider
+    /// binds.
+    pub(super) fn materials_with_data(&mut self) -> Result<(), cadmpeg_core::CodecError> {
+        let stage = self.stage;
+        for prim in &stage.prims {
+            if prim.in_instance.is_none()
+                && prim
+                    .api_schemas()
+                    .contains(crate::design::MATERIAL_DATA_API)
+            {
+                self.read_material(prim)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn read_material(
+        &mut self,
+        material: &Prim<'_>,
+    ) -> Result<cadmpeg_ir::ids::PhysicalMaterialId, cadmpeg_core::CodecError> {
         let id = crate::ids::physical_material(&material.path);
         if self.physical_materials.insert(material.path.clone()) {
             let data = crate::schema::physics::material(material, &mut self.issues);
-            let density = data
-                .density
-                .map(|value| value * self.kilograms_per_unit / self.scale.powi(3));
+            let engineering = match super::design::material_data(material, &mut self.issues) {
+                Ok(Some((data, unread))) => {
+                    for name in unread {
+                        let entry = self.tallies.unread_properties.entry(name).or_default();
+                        *entry = entry.checked_add(1).ok_or_else(|| {
+                            cadmpeg_core::CodecError::malformed("unread property count overflows")
+                        })?;
+                    }
+                    Some(data)
+                }
+                Ok(None) => None,
+                Err(reason) => {
+                    let schema = crate::design::MATERIAL_DATA_API;
+                    self.issues.malformed(material, schema, reason);
+                    None
+                }
+            };
+            let density = data.density.and_then(|value| {
+                PositiveReal::new(value * (self.kilograms_per_unit / self.scale.powi(3)))
+            });
+            report_physics_drops(
+                &mut self.tallies.physics_properties,
+                &material.path,
+                &[("physics:density", data.density.is_some(), density.is_some())],
+            );
             self.ir.model.physical_materials.push(PhysicalMaterial {
                 name: Some(material.display_name().to_owned()),
-                density: density.and_then(PositiveReal::new),
+                density,
                 static_friction: data.static_friction.and_then(NonNegativeReal::new),
                 dynamic_friction: data.dynamic_friction.and_then(NonNegativeReal::new),
                 restitution: data.restitution.and_then(NonNegativeReal::new),
+                data: engineering.map(Box::new),
                 ..PhysicalMaterial::new(id.clone())
             });
             self.admit("usd_physical_material")?;
@@ -343,7 +499,7 @@ impl super::Builder<'_, '_, '_, '_> {
                 None,
             );
         }
-        Ok(Some(id))
+        Ok(id)
     }
 
     fn drive(&self, data: &JointData, drive: &Drive) -> Option<JointDrive> {
@@ -359,33 +515,24 @@ impl super::Builder<'_, '_, '_, '_> {
                 .find(|freedom| crate::joint::instance(*freedom) == instance)?,
             _ => return None,
         };
-        let millimetres = self.scale;
-        let kilograms = self.kilograms_per_unit;
-        let degrees = 180.0 / std::f64::consts::PI;
-        let (position, response, limit) = match axis {
-            DriveAxis::Rotation { .. } => (
-                1.0 / degrees,
-                kilograms * millimetres * millimetres * degrees,
-                kilograms * millimetres * millimetres,
-            ),
-            DriveAxis::Translation { .. } => (self.scale, kilograms, kilograms * millimetres),
-        };
+        let factors =
+            crate::joint::DriveFactors::for_axis(axis, self.scale, self.kilograms_per_unit);
         Some(JointDrive {
             target_position: drive
                 .target_position
-                .and_then(|value| FiniteReal::new(value * position)),
+                .and_then(|value| FiniteReal::new(value * factors.position)),
             target_velocity: drive
                 .target_velocity
-                .and_then(|value| FiniteReal::new(value * position)),
+                .and_then(|value| FiniteReal::new(value * factors.position)),
             stiffness: drive
                 .stiffness
-                .and_then(|value| NonNegativeReal::new(value * response)),
+                .and_then(|value| NonNegativeReal::new(value * factors.response)),
             damping: drive
                 .damping
-                .and_then(|value| NonNegativeReal::new(value * response)),
+                .and_then(|value| NonNegativeReal::new(value * factors.response)),
             max_force: drive
                 .max_force
-                .and_then(|value| NonNegativeReal::new(value * limit)),
+                .and_then(|value| NonNegativeReal::new(value * factors.limit)),
             ..JointDrive::new(
                 axis,
                 if drive.acceleration {
@@ -408,7 +555,15 @@ impl super::Builder<'_, '_, '_, '_> {
             .iter()
             .map(|occurrence| occurrence.id.to_string())
             .collect();
-        let mut pending = pending;
+        let (mut pending, pairs) = self.chains.joined(pending);
+        let unread = chain::unread_filters(self.stage, &pairs);
+        if !unread.is_empty() {
+            let schema = crate::schema::physics::FILTERED_PAIRS_API.to_owned();
+            self.tallies.api_schemas.insert(schema, unread.len());
+            let property = crate::schema::physics::FILTERED_PAIRS;
+            let unread = unread.into_iter().map(|path| format!("{path}.{property}"));
+            self.tallies.physics_properties.extend(unread);
+        }
         pending.sort_by_key(|joint| {
             matches!(joint.data.kind, JointType::Gear | JointType::RackPinion)
         });
@@ -420,7 +575,12 @@ impl super::Builder<'_, '_, '_, '_> {
         };
         let mut rejected = BTreeSet::new();
         let mut admitted = BTreeSet::new();
-        for (PendingJoint { path, data }, component) in pending.into_iter().zip(components) {
+        for (joint, component) in pending.into_iter().zip(components) {
+            let PendingJoint {
+                path,
+                chained,
+                data,
+            } = joint;
             let id = crate::ids::joint(&path);
             let Some(bodies) = &data.bodies else {
                 self.reject_joint(id, JointRejection::BodyAmbiguous, &mut rejected);
@@ -471,11 +631,12 @@ impl super::Builder<'_, '_, '_, '_> {
                         .as_ref()
                         .is_some_and(|target| admitted.contains(&crate::ids::joint(target)))
                 }) {
-                    let rejection = if data
-                        .coupled
-                        .iter()
-                        .flatten()
-                        .any(|target| self.stage.holds_no_prim(target))
+                    let rejection = if data.coupled_ambiguous
+                        || data
+                            .coupled
+                            .iter()
+                            .flatten()
+                            .any(|target| self.stage.holds_no_prim(target))
                     {
                         JointRejection::CoupledPrimAbsent
                     } else {
@@ -530,27 +691,76 @@ impl super::Builder<'_, '_, '_, '_> {
                 }
             }
             let mut dropped = data.dropped.clone();
-            if matches!(data.kind, JointType::Revolute | JointType::Prismatic) && data.limit.locks()
-            {
-                dropped.push("physics:lowerLimit and physics:upperLimit (reversed)".to_owned());
-            }
-            if data.kind == JointType::Distance {
-                if data.distance.locks() {
+            let mut report_limit =
+                |names: [&str; 2], limit: &crate::schema::physics::Limit, factor: f64| {
+                    for (name, value) in names.into_iter().zip(limit.range()) {
+                        if value.is_some_and(|v| !(v * factor).is_finite()) {
+                            self.tallies
+                                .joint_properties
+                                .push(format!("{path}: {name}"));
+                        }
+                    }
+                };
+            let deg = cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0;
+            match data.kind {
+                JointType::Revolute | JointType::Prismatic if data.limit.locks() => {
+                    dropped.push("physics:lowerLimit and physics:upperLimit (reversed)".to_owned());
+                }
+                JointType::Revolute | JointType::Prismatic => {
+                    let factor = if data.kind == JointType::Revolute {
+                        deg
+                    } else {
+                        self.scale
+                    };
+                    report_limit(
+                        ["physics:lowerLimit", "physics:upperLimit"],
+                        &data.limit,
+                        factor,
+                    );
+                }
+                JointType::Distance if data.distance.locks() => {
                     dropped
                         .push("physics:minDistance and physics:maxDistance (reversed)".to_owned());
-                } else {
-                    for (name, value) in ["physics:minDistance", "physics:maxDistance"]
-                        .into_iter()
-                        .zip(data.distance.range())
-                    {
-                        if value.is_some_and(|value| !(value * self.scale).is_finite()) {
-                            dropped.push(name.to_owned());
+                }
+                JointType::Distance => {
+                    report_limit(
+                        ["physics:minDistance", "physics:maxDistance"],
+                        &data.distance,
+                        self.scale,
+                    );
+                }
+                JointType::Generic => {
+                    for freedom in DriveAxis::ALL {
+                        let dof = crate::joint::instance(freedom);
+                        if let Some(limit) = data.limits.get(dof).filter(|limit| !limit.locks()) {
+                            let factor = match freedom {
+                                DriveAxis::Rotation { .. } => deg,
+                                DriveAxis::Translation { .. } => self.scale,
+                            };
+                            let [low, high] =
+                                ["low", "high"].map(|end| format!("limit:{dof}:physics:{end}"));
+                            report_limit([&low, &high], limit, factor);
                         }
                     }
                 }
+                JointType::Gear | JointType::RackPinion => {
+                    if let Some(ratio) = data.ratio {
+                        let (name, scaled) = if data.kind == JointType::Gear {
+                            ("physics:gearRatio", -ratio)
+                        } else {
+                            ("physics:ratio", ratio.to_radians() / self.scale)
+                        };
+                        if !scaled.is_finite() {
+                            self.tallies
+                                .joint_properties
+                                .push(format!("{path}: {name}"));
+                        }
+                    }
+                }
+                _ => {}
             }
             let feature = if design {
-                let feature = self.joint_feature(&path, &data, drives, component);
+                let feature = self.joint_feature(&path, &data, chained, drives, component);
                 if feature.is_none() {
                     self.tallies
                         .joint_properties
@@ -558,21 +768,22 @@ impl super::Builder<'_, '_, '_, '_> {
                 }
                 feature
             } else {
-                self.joints_beyond_depth = true;
+                self.design_beyond_depth = true;
                 None
             };
             if feature.is_some() {
                 dropped.retain(|name| {
                     !(data.real_options.iter().any(|(option, value)| {
-                        let factor = if option.contains("coneAngle") {
-                            std::f64::consts::PI / 180.0
-                        } else if option == "physics:breakForce" {
-                            self.kilograms_per_unit * self.scale
-                        } else {
-                            self.kilograms_per_unit * self.scale * self.scale
-                        };
-                        option == name && (value * factor).is_finite()
-                    }) || data.bool_options.iter().any(|(option, _)| option == name)
+                        option == name
+                            && crate::joint::real_option_factor(
+                                option,
+                                self.scale,
+                                self.kilograms_per_unit,
+                            )
+                            .is_some_and(|factor| (value * factor).is_finite())
+                    }) || (data.collision.is_some() && name == "physics:collisionEnabled")
+                        || (data.outside_articulation.is_some()
+                            && name == "physics:excludeFromArticulation")
                         || (data.cone_axis.is_some() && name == "physics:axis"))
                 });
             }
@@ -597,14 +808,19 @@ impl super::Builder<'_, '_, '_, '_> {
             let joint_id = id;
             admitted.insert(joint_id.clone());
             self.admit("usd_joint")?;
+            if let Some(prim) = self.stage.find(&path) {
+                self.articulation_joint(prim, bodies, feature.as_ref())?;
+            }
             let target = feature.map(|feature| {
+                self.joint_paths.insert(path.clone(), feature.clone());
                 self.joint_features.insert(joint_id, feature.clone());
                 SolverTarget::Joint { joint: feature }
             });
             if target.is_some() {
                 self.admit("usd_joint_feature")?;
             }
-            if let Some(prim) = self.stage.find(&path).filter(|_| design) {
+            // The start of a chain is where its bodies stand.
+            if let Some(prim) = self.stage.find(&path).filter(|_| design && !chained) {
                 self.physx(
                     prim,
                     &[Holder::Joint],
@@ -613,13 +829,65 @@ impl super::Builder<'_, '_, '_, '_> {
                 );
             }
         }
-        self.joint_scope()
+        self.turn_racks();
+        Ok(())
+    }
+
+    /// Turns the ratio of each rack around whose pinion moves against its slide,
+    /// as `PhysX` does.
+    fn turn_racks(&mut self) {
+        for index in racks_against(self.ir) {
+            let operation = &mut self.ir.design.features[index].definition.operation;
+            let FeatureOperation::Joint(joint) = operation else {
+                continue;
+            };
+            if let Some(Dimension::Literal(ratio)) = rack_ratio(&mut joint.kind) {
+                *ratio = ratio.negated();
+            }
+        }
+    }
+
+    /// Reads an articulation whose root API is on the joint that holds its root
+    /// body to the world.
+    fn articulation_joint(
+        &mut self,
+        prim: &Prim<'_>,
+        bodies: &[Option<String>; 2],
+        feature: Option<&FeatureId>,
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        if !crate::schema::physx::applied(prim).contains("PhysicsArticulationRootAPI") {
+            return Ok(());
+        }
+        let ([Some(body), None] | [None, Some(body)], Some(feature)) = (bodies, feature) else {
+            self.tallies
+                .joint_properties
+                .push(format!("{}: PhysicsArticulationRootAPI", prim.path));
+            return Ok(());
+        };
+        let id = crate::ids::articulation(&prim.path);
+        self.ir.model.articulations.push(Articulation {
+            id: id.clone(),
+            root: PhysicsTarget::Occurrence {
+                occurrence: crate::ids::occurrence(body),
+            }
+            .into(),
+            joint: Some(feature.clone()),
+        });
+        self.admit("usd_articulation")?;
+        self.physx(
+            prim,
+            &[Holder::Articulation],
+            Some(&SolverTarget::Articulation { articulation: id }),
+            None,
+        );
+        Ok(())
     }
 
     fn joint_feature(
         &mut self,
         path: &str,
         data: &JointData,
+        chained: bool,
         drives: Vec<JointDrive>,
         component: Option<JointComponent>,
     ) -> Option<FeatureId> {
@@ -634,7 +902,7 @@ impl super::Builder<'_, '_, '_, '_> {
         let mut design = crate::joint::from_source(data, self.scale, sides, drives, &|id| {
             features.get(id).cloned()
         })?;
-        if data.kind == JointType::Generic {
+        if data.kind == JointType::Generic && !chained {
             design.native_options.insert(
                 cadmpeg_ir::codec_name!("usd:jointType"),
                 cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(
@@ -644,15 +912,15 @@ impl super::Builder<'_, '_, '_, '_> {
         }
         for (name, value) in &data.real_options {
             use cadmpeg_ir::design::options::NativeOption;
+            let Some(factor) =
+                crate::joint::real_option_factor(name, self.scale, self.kilograms_per_unit)
+            else {
+                continue;
+            };
             let option = if name.contains("coneAngle") {
-                cadmpeg_ir::scalar::Angle::new(value.to_radians())
+                cadmpeg_ir::scalar::Angle::new(value * factor)
                     .map(|value| NativeOption::Angle(Dimension::Literal(value)))
             } else {
-                let factor = if name == "physics:breakForce" {
-                    self.kilograms_per_unit * self.scale
-                } else {
-                    self.kilograms_per_unit * self.scale * self.scale
-                };
                 FiniteReal::new(value * factor)
                     .map(|value| NativeOption::Real(Dimension::Literal(value)))
             };
@@ -671,16 +939,13 @@ impl super::Builder<'_, '_, '_, '_> {
                 )),
             );
         }
-        for (name, value) in &data.bool_options {
-            if let Some(key) =
-                cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("usd"), name)
-            {
-                design.native_options.insert(
-                    key,
-                    cadmpeg_ir::design::options::NativeOption::Bool(Dimension::Literal(*value)),
-                );
-            }
+        if let Some(collision) = data.collision {
+            design.native_options.insert(
+                cadmpeg_ir::codec_name!("usd:physics:collisionEnabled"),
+                cadmpeg_ir::design::options::NativeOption::Bool(Dimension::Literal(collision)),
+            );
         }
+        design.outside_articulation = data.outside_articulation;
         let id = crate::ids::joint_feature(path);
         let name = self
             .stage
@@ -697,16 +962,14 @@ impl super::Builder<'_, '_, '_, '_> {
         });
         Some(id)
     }
+}
 
-    fn joint_scope(&mut self) -> Result<(), cadmpeg_core::CodecError> {
-        if self.joint_features.is_empty() {
-            return Ok(());
-        }
-        let joints = std::mem::take(&mut self.ir.design.features);
-        self.ir
-            .add_scope_group(&crate::ids::stage(), crate::ids::joint_group(), joints);
-        self.admit("usd_joint_scope")
-    }
+/// The frame of a side of a joint in its body, in scene units.
+fn joint_frame(data: &JointData, side: usize) -> Option<ProperRigidTransform> {
+    let rotation = ProperRigidTransform::from_quaternion(data.rotations[side])?;
+    let [x, y, z] = data.positions[side];
+    let position = FiniteVector3::new(Vector3::new(x, y, z))?;
+    Some(rotation.with_translation(position))
 }
 
 fn physical_material<'s, 'l>(stage: &'s Stage<'l>, path: &str) -> Option<&'s Prim<'l>> {
@@ -720,7 +983,11 @@ const PHYSICS_BINDING: &str = "material:binding:physics";
 /// The material that `material:binding:physics` of `prim` binds. A binding
 /// binds only where it has one target.
 fn physics_binding<'s, 'l>(stage: &'s Stage<'l>, prim: &Prim<'_>) -> Option<&'s Prim<'l>> {
-    match prim.relationship_targets(PHYSICS_BINDING).as_slice() {
+    let (targets, unmapped) = prim.relationship_targets_checked(PHYSICS_BINDING);
+    if unmapped {
+        return None;
+    }
+    match targets.as_slice() {
         [target] => physical_material(stage, target),
         _ => None,
     }

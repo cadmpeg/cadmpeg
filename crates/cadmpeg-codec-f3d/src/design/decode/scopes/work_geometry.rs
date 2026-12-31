@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact work-plane, work-axis and joint-origin frames.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::u64_from_index;
 
 use super::shared_frames::{marked_record_reference, rigid_transform_at};
@@ -39,193 +41,189 @@ pub(super) fn exact_work_plane_frame(
     let mut candidate = None;
     for record_index in scope.reference_members().values() {
         for (start, paired) in records.frames(*record_index) {
+            let slice = |base: usize, from: usize, to: usize| {
+                bytes.get(base.checked_add(from)?..base.checked_add(to)?)
+            };
+            let at = |offset: usize| start.checked_add(offset);
             let frame_length = paired.checked_sub(start)?;
             let (matrix_at, reference, inferred_axes) = match frame_length {
                 work_plane_legacy::LEN
-                    if bytes.get(start + 4..start + 7) == Some(b"400")
-                        && bytes.get(paired + 4..paired + 7) == Some(b"262")
-                        && bytes.get(start + 11..start + work_plane_legacy::MATRIX)
+                    if slice(start, 4, 7) == Some(b"400")
+                        && slice(paired, 4, 7) == Some(b"262")
+                        && slice(start, 11, work_plane_legacy::MATRIX)
                             == Some(&[0u8; work_plane_legacy::MATRIX - 11][..]) =>
                 {
-                    (start + work_plane_legacy::MATRIX, None, [0, 0])
+                    (at(work_plane_legacy::MATRIX)?, None, [0, 0])
                 }
                 work_plane_class_290::LEN
-                    if bytes.get(start + 4..start + 7) == Some(b"290")
-                        && bytes.get(paired + 4..paired + 7) == Some(b"262")
-                        && bytes.get(start + 11..start + work_plane_class_290::PREFIX_MARKER)
+                    if slice(start, 4, 7) == Some(b"290")
+                        && slice(paired, 4, 7) == Some(b"262")
+                        && slice(start, 11, work_plane_class_290::PREFIX_MARKER)
                             == Some(&[0u8; work_plane_class_290::PREFIX_MARKER - 11][..])
-                        && bytes.get(
-                            start + work_plane_class_290::PREFIX_MARKER
-                                ..start + work_plane_class_290::MATRIX,
+                        && slice(
+                            start,
+                            work_plane_class_290::PREFIX_MARKER,
+                            work_plane_class_290::MATRIX,
                         ) == Some(&[1, 1, 0, 0][..]) =>
                 {
-                    (start + work_plane_class_290::MATRIX, None, [1, 1])
+                    (at(work_plane_class_290::MATRIX)?, None, [1, 1])
                 }
                 work_plane_325::LEN
                     if matches!(
-                        (
-                            bytes.get(start + 4..start + 7),
-                            bytes.get(paired + 4..paired + 7),
-                        ),
+                        (slice(start, 4, 7), slice(paired, 4, 7)),
                         (Some(b"320"), Some(b"258"))
                             | (Some(b"380"), Some(b"262"))
                             | (Some(b"308" | b"431"), Some(b"257"))
                             | (Some(b"364"), Some(b"263"))
-                    ) && bytes.get(start + 11..start + work_plane_325::MATRIX)
+                    ) && slice(start, 11, work_plane_325::MATRIX)
                         == Some(&[0u8; work_plane_325::MATRIX - 11][..]) =>
                 {
-                    (start + work_plane_325::MATRIX, None, [0, 0])
+                    (at(work_plane_325::MATRIX)?, None, [0, 0])
                 }
                 work_plane_class_256::LEN
-                    if bytes.get(start + 4..start + 7) == Some(b"256")
-                        && bytes.get(paired + 4..paired + 7) == Some(b"262")
-                        && bytes.get(start + 11..start + work_plane_class_256::OPAQUE_U16)
+                    if slice(start, 4, 7) == Some(b"256")
+                        && slice(paired, 4, 7) == Some(b"262")
+                        && slice(start, 11, work_plane_class_256::OPAQUE_U16)
                             == Some(&[0u8; work_plane_class_256::OPAQUE_U16 - 11][..])
-                        && bytes.get(
-                            start + work_plane_class_256::ZERO_PAIR
-                                ..start + work_plane_class_256::MATRIX,
+                        && slice(
+                            start,
+                            work_plane_class_256::ZERO_PAIR,
+                            work_plane_class_256::MATRIX,
                         ) == Some(
                             &[0u8; work_plane_class_256::MATRIX - work_plane_class_256::ZERO_PAIR]
                                 [..],
                         ) =>
                 {
                     (
-                        start + work_plane_class_256::MATRIX,
+                        at(work_plane_class_256::MATRIX)?,
                         None,
-                        View::u16_le_at(bytes, start + work_plane_class_256::OPAQUE_U16)?
+                        View::u16_le_at(bytes, at(work_plane_class_256::OPAQUE_U16)?)?
                             .to_le_bytes(),
                     )
                 }
                 work_plane_class_337_325::LEN
-                    if bytes.get(start + 4..start + 7) == Some(b"337")
-                        && bytes.get(paired + 4..paired + 7) == Some(b"266")
-                        && bytes.get(start + 11..start + work_plane_class_337_325::OPAQUE_U16)
+                    if slice(start, 4, 7) == Some(b"337")
+                        && slice(paired, 4, 7) == Some(b"266")
+                        && slice(start, 11, work_plane_class_337_325::OPAQUE_U16)
                             == Some(&[0u8; work_plane_class_337_325::OPAQUE_U16 - 11][..])
-                        && bytes.get(
-                            start + work_plane_class_337_325::ZERO_PAIR
-                                ..start + work_plane_class_337_325::MATRIX,
+                        && slice(
+                            start,
+                            work_plane_class_337_325::ZERO_PAIR,
+                            work_plane_class_337_325::MATRIX,
                         ) == Some(
                             &[0u8; work_plane_class_337_325::MATRIX
                                 - work_plane_class_337_325::ZERO_PAIR][..],
                         ) =>
                 {
                     (
-                        start + work_plane_class_337_325::MATRIX,
+                        at(work_plane_class_337_325::MATRIX)?,
                         None,
-                        View::u16_le_at(bytes, start + work_plane_class_337_325::OPAQUE_U16)?
+                        View::u16_le_at(bytes, at(work_plane_class_337_325::OPAQUE_U16)?)?
                             .to_le_bytes(),
                     )
                 }
                 work_plane_class_322_332::LEN
-                    if bytes.get(start + 4..start + 7) == Some(b"322")
-                        && bytes.get(paired + 4..paired + 7) == Some(b"261")
-                        && bytes.get(start + 11..start + work_plane_class_322_332::MATRIX)
+                    if slice(start, 4, 7) == Some(b"322")
+                        && slice(paired, 4, 7) == Some(b"261")
+                        && slice(start, 11, work_plane_class_322_332::MATRIX)
                             == Some(&[0u8; work_plane_class_322_332::MATRIX - 11][..]) =>
                 {
-                    (start + work_plane_class_322_332::MATRIX, None, [0, 0])
+                    (at(work_plane_class_322_332::MATRIX)?, None, [0, 0])
                 }
-                321 if bytes.get(start + 11..start + 49) == Some(&[0u8; 38][..]) => {
-                    (start + 49, None, [0, 0])
+                321 if slice(start, 11, 49) == Some(&[0u8; 38][..]) => {
+                    (at(49_usize)?, None, [0, 0])
                 }
                 work_plane_321_opaque::LEN
                     if matches!(
-                        (
-                            bytes.get(start + 4..start + 7),
-                            bytes.get(paired + 4..paired + 7),
-                        ),
+                        (slice(start, 4, 7), slice(paired, 4, 7)),
                         (Some(b"341"), Some(b"261")) | (Some(b"346"), Some(b"262"))
-                    ) && bytes.get(start + 11..start + work_plane_321_opaque::OPAQUE_U16)
+                    ) && slice(start, 11, work_plane_321_opaque::OPAQUE_U16)
                         == Some(&[0u8; work_plane_321_opaque::OPAQUE_U16 - 11][..])
-                        && bytes.get(
-                            start + work_plane_321_opaque::ZERO_PAIR
-                                ..start + work_plane_321_opaque::MATRIX,
+                        && slice(
+                            start,
+                            work_plane_321_opaque::ZERO_PAIR,
+                            work_plane_321_opaque::MATRIX,
                         ) == Some(
                             &[0u8; work_plane_321_opaque::MATRIX
                                 - work_plane_321_opaque::ZERO_PAIR][..],
                         ) =>
                 {
                     (
-                        start + work_plane_321_opaque::MATRIX,
+                        at(work_plane_321_opaque::MATRIX)?,
                         None,
-                        View::u16_le_at(bytes, start + work_plane_321_opaque::OPAQUE_U16)?
+                        View::u16_le_at(bytes, at(work_plane_321_opaque::OPAQUE_U16)?)?
                             .to_le_bytes(),
                     )
                 }
-                321 if bytes.get(start + 4..start + 7) == Some(b"364")
-                    && bytes.get(paired + 4..paired + 7) == Some(b"264")
-                    && bytes.get(start + 11..start + 46) == Some(&[0u8; 35][..])
-                    && bytes.get(start + 46..start + 49) == Some(&[1, 0, 0][..]) =>
+                321 if slice(start, 4, 7) == Some(b"364")
+                    && slice(paired, 4, 7) == Some(b"264")
+                    && slice(start, 11, 46) == Some(&[0u8; 35][..])
+                    && slice(start, 46, 49) == Some(&[1, 0, 0][..]) =>
                 {
-                    (start + 49, None, [0, 1])
+                    (at(49_usize)?, None, [0, 1])
                 }
-                321 if bytes.get(start + 4..start + 7) == Some(b"364")
-                    && bytes.get(paired + 4..paired + 7) == Some(b"264")
-                    && bytes.get(start + 11..start + 45) == Some(&[0u8; 34][..])
-                    && bytes.get(start + 45..start + 49) == Some(&[0xcc, 0xcd, 0, 0][..]) =>
+                321 if slice(start, 4, 7) == Some(b"364")
+                    && slice(paired, 4, 7) == Some(b"264")
+                    && slice(start, 11, 45) == Some(&[0u8; 34][..])
+                    && slice(start, 45, 49) == Some(&[0xcc, 0xcd, 0, 0][..]) =>
                 {
-                    (start + 49, None, [0xcc, 0xcd])
+                    (at(49_usize)?, None, [0xcc, 0xcd])
                 }
                 326 if matches!(
-                    (
-                        bytes.get(start + 4..start + 7),
-                        bytes.get(paired + 4..paired + 7),
-                    ),
+                    (slice(start, 4, 7), slice(paired, 4, 7)),
                     (Some(b"279"), Some(b"266"))
                         | (Some(b"409"), Some(b"258"))
                         | (Some(b"450"), Some(b"259"))
-                ) && bytes.get(start + 11..start + 50) == Some(&[0u8; 39][..]) =>
+                ) && slice(start, 11, 50) == Some(&[0u8; 39][..]) =>
                 {
-                    (start + 50, None, [0, 0])
+                    (at(50_usize)?, None, [0, 0])
                 }
                 work_plane_337::LEN
                     if matches!(
-                        (
-                            bytes.get(start + 4..start + 7),
-                            bytes.get(paired + 4..paired + 7),
-                        ),
+                        (slice(start, 4, 7), slice(paired, 4, 7)),
                         (Some(b"350" | b"409"), Some(b"258"))
-                    ) && bytes.get(start + 11..start + work_plane_337::MATRIX)
+                    ) && slice(start, 11, work_plane_337::MATRIX)
                         == Some(&[0u8; work_plane_337::MATRIX - 11][..]) =>
                 {
-                    (start + work_plane_337::MATRIX, None, [0, 0])
+                    (at(work_plane_337::MATRIX)?, None, [0, 0])
                 }
                 work_plane_direct_352::LEN
                 | work_plane_direct_363::LEN
                 | work_plane_direct_374::LEN
-                    if bytes.get(start + work_plane_direct_352::MARKER)
+                    if bytes.get(start.checked_add(work_plane_direct_352::MARKER)?)
                         == Some(&work_plane_direct_352::MARKER_VALUE)
-                        && bytes.get(
-                            start + work_plane_direct_352::ZERO_RUN
-                                ..start + work_plane_direct_352::OPAQUE_U16,
+                        && slice(
+                            start,
+                            work_plane_direct_352::ZERO_RUN,
+                            work_plane_direct_352::OPAQUE_U16,
                         ) == Some(
                             &[0u8; work_plane_direct_352::OPAQUE_U16
                                 - work_plane_direct_352::ZERO_RUN][..],
                         )
-                        && bytes.get(
-                            start + work_plane_direct_352::ZERO_PAIR
-                                ..start + work_plane_direct_352::MATRIX,
+                        && slice(
+                            start,
+                            work_plane_direct_352::ZERO_PAIR,
+                            work_plane_direct_352::MATRIX,
                         ) == Some(
                             &[0u8; work_plane_direct_352::MATRIX
                                 - work_plane_direct_352::ZERO_PAIR][..],
                         ) =>
                 {
                     (
-                        start + work_plane_direct_352::MATRIX,
+                        at(work_plane_direct_352::MATRIX)?,
                         None,
-                        View::u16_le_at(bytes, start + work_plane_direct_352::OPAQUE_U16)?
+                        View::u16_le_at(bytes, at(work_plane_direct_352::OPAQUE_U16)?)?
                             .to_le_bytes(),
                     )
                 }
                 362 | 373
-                    if bytes.get(start + 55..start + 58) == Some(&[1, 0, 1][..])
-                        && bytes.get(start + 62..start + 76) == Some(&[0u8; 14][..]) =>
+                    if slice(start, 55, 58) == Some(&[1, 0, 1][..])
+                        && slice(start, 62, 76) == Some(&[0u8; 14][..]) =>
                 {
+                    let ref_at = at(58_usize)?;
                     (
-                        start + 76,
-                        Some((
-                            View::u32_le_at(bytes, start + 58)?,
-                            u64_from_index(start + 58),
-                        )),
+                        at(76_usize)?,
+                        Some((View::u32_le_at(bytes, ref_at)?, u64_from_index(ref_at))),
                         [0, 0],
                     )
                 }
@@ -287,10 +285,14 @@ pub(super) fn direct_joint_origin_frame(
             } else {
                 rigid_transform_at(frame, carrier.matrix)?
             },
-            transform_offset: u64_from_index(start + carrier.matrix),
+            transform_offset: u64_from_index(start.checked_add(carrier.matrix)?),
             reference: Some((
                 reference,
-                u64_from_index(start + carrier.construction_reference + 1),
+                u64_from_index(
+                    start
+                        .checked_add(carrier.construction_reference)?
+                        .checked_add(1_usize)?,
+                ),
             )),
         },
         DesignJointOriginCarrierEvidence {
@@ -314,25 +316,26 @@ pub(super) fn exact_joint_origin_frame(
     let mut candidate = None;
     for record_index in scope.reference_members().values() {
         for (start, paired) in records.frames(*record_index) {
+            let slice = |base: usize, from: usize, to: usize| {
+                bytes.get(base.checked_add(from)?..base.checked_add(to)?)
+            };
             if paired.checked_sub(start)? == joint_origin_class_337_266::LEN
-                && bytes.get(start + 4..start + 7) == Some(b"337")
-                && bytes.get(paired + 4..paired + 7) == Some(b"266")
-                && bytes.get(start + 11..start + joint_origin_class_337_266::MATRIX_PREFIX)
+                && slice(start, 4, 7) == Some(b"337")
+                && slice(paired, 4, 7) == Some(b"266")
+                && slice(start, 11, joint_origin_class_337_266::MATRIX_PREFIX)
                     == Some(&[0; joint_origin_class_337_266::MATRIX_PREFIX - 11][..])
-                && bytes.get(
-                    start + joint_origin_class_337_266::MATRIX_PREFIX
-                        ..start + joint_origin_class_337_266::MATRIX,
+                && slice(
+                    start,
+                    joint_origin_class_337_266::MATRIX_PREFIX,
+                    joint_origin_class_337_266::MATRIX,
                 ) == Some(&joint_origin_class_337_266::MATRIX_PREFIX_VALUE)
             {
-                if let Some(transform) =
-                    rigid_transform_at(bytes, start + joint_origin_class_337_266::MATRIX)
-                {
+                let matrix_at = start.checked_add(joint_origin_class_337_266::MATRIX)?;
+                if let Some(transform) = rigid_transform_at(bytes, matrix_at) {
                     if candidate
                         .replace(ScopePlacementFrame {
                             transform,
-                            transform_offset: u64_from_index(
-                                start + joint_origin_class_337_266::MATRIX,
-                            ),
+                            transform_offset: u64_from_index(matrix_at),
                             reference: None,
                         })
                         .is_some()
@@ -343,16 +346,17 @@ pub(super) fn exact_joint_origin_frame(
                 continue;
             }
             if paired.checked_sub(start)? == 385
-                && bytes.get(start + 4..start + 7) == Some(b"364")
-                && bytes.get(paired + 4..paired + 7) == Some(b"264")
-                && bytes.get(start + 11..start + 45) == Some(&[0; 34])
-                && bytes.get(start + 45..start + 49) == Some(&[1, 1, 0, 0])
+                && slice(start, 4, 7) == Some(b"364")
+                && slice(paired, 4, 7) == Some(b"264")
+                && slice(start, 11, 45) == Some(&[0; 34])
+                && slice(start, 45, 49) == Some(&[1, 1, 0, 0])
             {
-                if let Some(transform) = rigid_transform_at(bytes, start + 49) {
+                let matrix_at = start.checked_add(49_usize)?;
+                if let Some(transform) = rigid_transform_at(bytes, matrix_at) {
                     if candidate
                         .replace(ScopePlacementFrame {
                             transform,
-                            transform_offset: u64_from_index(start + 49),
+                            transform_offset: u64_from_index(matrix_at),
                             reference: None,
                         })
                         .is_some()
@@ -363,20 +367,21 @@ pub(super) fn exact_joint_origin_frame(
                 continue;
             }
             if !matches!(paired.checked_sub(start)?, 336 | 347)
-                || bytes.get(start + 11..start + 45)? != [0; 34]
-                || bytes.get(start + 50..start + 60)? != [0; 10]
+                || slice(start, 11, 45)? != [0; 34]
+                || slice(start, 50, 60)? != [0; 10]
             {
                 continue;
             }
-            let reference = marked_record_reference(bytes, start + 45)?;
-            let Some(transform) = rigid_transform_at(bytes, start + 60) else {
+            let reference = marked_record_reference(bytes, start.checked_add(45_usize)?)?;
+            let matrix_at = start.checked_add(60_usize)?;
+            let Some(transform) = rigid_transform_at(bytes, matrix_at) else {
                 continue;
             };
             if candidate
                 .replace(ScopePlacementFrame {
                     transform,
-                    transform_offset: u64_from_index(start + 60),
-                    reference: Some((reference, u64_from_index(start + 46))),
+                    transform_offset: u64_from_index(matrix_at),
+                    reference: Some((reference, u64_from_index(start.checked_add(46_usize)?))),
                 })
                 .is_some()
             {

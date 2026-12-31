@@ -295,3 +295,64 @@ fn construction_axis_two_planes_decodes_and_resolves_axis_snap_joints() {
         1
     );
 }
+
+#[test]
+fn malformed_non_array_joint_limits_charge_limits_unread() {
+    let result = pinned_leaves(&json!({"min": 0.0, "max": 1.0}));
+    assert_eq!(
+        charges(&result, SolidcraftLossCode::AssemblyJointLimitsUnread),
+        1,
+        "{:?}",
+        result.report().losses
+    );
+    assert!(result
+        .source_fidelity()
+        .unrepresented()
+        .contains(&cadmpeg_core::decode::ArenaClass::Design));
+}
+
+#[test]
+fn inverted_and_extra_joint_limits_charge_losses() {
+    let inverted = pinned_leaves(&json!([[1.0, -0.5]]));
+    assert_eq!(
+        charges(&inverted, SolidcraftLossCode::AssemblyJointLimitsReordered),
+        1,
+        "{:?}",
+        inverted.report().losses
+    );
+    let JointKind::Motion { limits, .. } = &first_joint(inverted.ir()).kind else {
+        panic!("a motion")
+    };
+    assert_eq!(limits.len(), 1);
+
+    let extra = pinned_leaves(&json!([null, [0.0, 1.0]]));
+    assert_eq!(
+        charges(&extra, SolidcraftLossCode::AssemblyJointLimitsUnread),
+        1,
+        "{:?}",
+        extra.report().losses
+    );
+
+    let snap = json!({"type": "point", "point": [0.0, 0.0, 0.0]});
+    let rigid_doc = json!({
+        "format": "solidcraft/57", "name": "Rigid", "units": "mm", "params": [], "features": [],
+        "components": [{"id": 1, "name": "Part", "parent": 0}],
+        "occurrences": [{"id": 1, "component": 1, "parent": 0}, {"id": 2, "component": 1, "parent": 0}],
+        "assembly": {"joints": [
+            {"id": 1, "name": "Lock", "kind": "rigid", "limits": [[0.0, 1.0]],
+             "a": {"occurrence": 1, "snap": snap}, "b": {"occurrence": 2, "snap": snap}}
+        ]}
+    });
+    let rigid = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(serde_json::to_vec(&rigid_doc).unwrap()),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        charges(&rigid, SolidcraftLossCode::AssemblyJointLimitsUnread),
+        1,
+        "{:?}",
+        rigid.report().losses
+    );
+}

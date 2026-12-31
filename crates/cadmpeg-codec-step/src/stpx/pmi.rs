@@ -6,7 +6,9 @@
 //! precedence order), resolving cross-file shape/anchor/entity targets into
 //! linked Part 21 members opened from the same package archive.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -52,6 +54,7 @@ pub(super) const SUPPORTED_PMI_ROOTS: &[&str] = &[
     "ExternalElementReference",
     "ExternalReference",
     "GdtElements",
+    "GeometricDimension",
     "GeometricTolerance",
     "GeometricTolerances",
     "PositionTolerance",
@@ -307,21 +310,87 @@ impl Part21TargetRegistry {
     }
 }
 
+/// UID-keyed XML node table that fails closed on duplicate UIDs within the
+/// same XML document scope rather than overwriting earlier definitions.
+#[derive(Default)]
+struct UidNodes<'a, 'input> {
+    entries: HashMap<&'a str, Node<'a, 'input>>,
+    duplicates: BTreeMap<&'a str, Vec<Node<'a, 'input>>>,
+}
+
+impl<'a, 'input> UidNodes<'a, 'input> {
+    fn insert(&mut self, uid: &'a str, node: Node<'a, 'input>) {
+        if let Some(nodes) = self.duplicates.get_mut(uid) {
+            if !nodes.iter().any(|existing| existing.id() == node.id()) {
+                nodes.push(node);
+            }
+            return;
+        }
+        if let Some(existing) = self.entries.get(uid).copied() {
+            if existing.id() != node.id() {
+                self.entries.remove(uid);
+                self.duplicates.insert(uid, vec![existing, node]);
+            }
+            return;
+        }
+        self.entries.insert(uid, node);
+    }
+
+    fn get(&self, uid: &str) -> Option<&Node<'a, 'input>> {
+        self.entries.get(uid)
+    }
+
+    fn is_duplicate(&self, uid: &str) -> bool {
+        self.duplicates.contains_key(uid)
+    }
+}
+
+fn describe_uid_node(node: Node<'_, '_>) -> String {
+    let tag = node.tag_name().name();
+    let nested = xml::child(node, "ExternalElementReference")
+        .or_else(|| xml::child(node, "ExternalReference"));
+    let ref_node = nested.unwrap_or(node);
+    let mut parts = Vec::new();
+    if let Some(nested_uid) = nested.and_then(xml::uid) {
+        parts.push(nested_uid.to_owned());
+    }
+    if let Some(tok) = read_object_token(ref_node) {
+        parts.push(tok);
+    }
+    if parts.is_empty() {
+        if let Some(label) = read_datum_label(node) {
+            parts.push(label);
+        }
+    }
+    if parts.is_empty() {
+        tag.to_owned()
+    } else {
+        format!("{tag}({})", parts.join(": "))
+    }
+}
+
 /// Collected semantic PMI XML elements from an `AP242DataContainer`.
 #[derive(Default)]
 pub(super) struct PmiCollector<'a, 'input> {
-    shape_elements: HashMap<&'a str, Node<'a, 'input>>,
-    external_refs: HashMap<&'a str, Node<'a, 'input>>,
-    tolerance_zones: HashMap<&'a str, Node<'a, 'input>>,
+    root_ns: Option<&'a str>,
+    all_uids: UidNodes<'a, 'input>,
+    shape_elements: UidNodes<'a, 'input>,
+    external_refs: UidNodes<'a, 'input>,
+    tolerance_zones: UidNodes<'a, 'input>,
     datums: Vec<Node<'a, 'input>>,
     datum_features: Vec<Node<'a, 'input>>,
     datum_systems: Vec<Node<'a, 'input>>,
     diameter_sizes: Vec<Node<'a, 'input>>,
     position_tolerances: Vec<Node<'a, 'input>>,
     unsupported: BTreeMap<String, usize>,
+    foreign_types: Vec<String>,
 }
 
 impl<'a, 'input> PmiCollector<'a, 'input> {
+    pub(super) fn set_root_namespace(&mut self, root_ns: Option<&'a str>) {
+        self.root_ns = root_ns;
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.datums.is_empty()
             && self.datum_features.is_empty()
@@ -329,6 +398,8 @@ impl<'a, 'input> PmiCollector<'a, 'input> {
             && self.diameter_sizes.is_empty()
             && self.position_tolerances.is_empty()
             && self.unsupported.is_empty()
+            && self.foreign_types.is_empty()
+            && self.all_uids.duplicates.is_empty()
     }
 
     pub(super) fn visit_container_child(&mut self, el: Node<'a, 'input>) {
@@ -337,16 +408,27 @@ impl<'a, 'input> PmiCollector<'a, 'input> {
 
     fn visit_node(&mut self, el: Node<'a, 'input>) {
         let name = el.tag_name().name();
-        let xtype = xml::xsi_type_local(el);
-        let effective = match name {
-            "Dimension" | "DimensionalSize" | "GeometricTolerance" | "ShapeElement" => {
-                xtype.unwrap_or(name)
+        let xtype = match xml::resolve_ap242_xsi_type(el, self.root_ns) {
+            Ok(t) => t,
+            Err(foreign) => {
+                self.foreign_types.push(format!(
+                    "AP242 XML element <{name}> '{}' has foreign or unbound xsi:type '{}' (namespace {:?}); refusing to decode as AP242 PMI",
+                    xml::uid(el).unwrap_or("<unnamed>"),
+                    foreign.raw,
+                    foreign.namespace
+                ));
+                return;
             }
+        };
+        let effective = match name {
+            "Dimension" | "DimensionalSize" | "GeometricDimension" | "GeometricTolerance"
+            | "ShapeElement" => xtype.unwrap_or(name),
             _ => name,
         };
 
         // Register uid-addressable helpers before dispatching.
         if let Some(u) = xml::uid(el) {
+            self.all_uids.insert(u, el);
             match name {
                 "ShapeElement" | "DatumFeature" => {
                     self.shape_elements.insert(u, el);
@@ -393,6 +475,7 @@ impl<'a, 'input> PmiCollector<'a, 'input> {
                             | "PositionTolerance"
                             | "Dimension"
                             | "DimensionalSize"
+                            | "GeometricDimension"
                             | "GeometricTolerance"
                     ) {
                         self.visit_node(child);
@@ -404,8 +487,15 @@ impl<'a, 'input> PmiCollector<'a, 'input> {
             | "ExternalElementReference"
             | "ExternalReference"
             | "DatumReference" => {}
-            _ if matches!(name, "Dimension" | "DimensionalSize" | "GeometricTolerance") => {
-                *self.unsupported.entry(effective.to_owned()).or_default() += 1;
+            _ if matches!(
+                name,
+                "Dimension" | "DimensionalSize" | "GeometricDimension" | "GeometricTolerance"
+            ) =>
+            {
+                let entry = self.unsupported.entry(effective.to_owned()).or_default();
+                if let Some(next) = (*entry).checked_add(1_usize) {
+                    *entry = next;
+                }
             }
             _ => {}
         }
@@ -462,8 +552,36 @@ pub(super) struct PmiDecodeContext<'b, 'a, 'input> {
     pub(super) package: &'b Package<'a>,
     pub(super) targets: &'b Part21TargetRegistry,
     pub(super) view_def_by_uid: &'b HashMap<&'a str, ProductDefinitionId>,
+    pub(super) external_duplicate_uids: &'b BTreeSet<&'a str>,
     pub(super) default_scale_to_mm: f64,
     pub(super) default_unit_stated: bool,
+}
+
+fn is_duplicate_uid(pctx: &PmiDecodeContext<'_, '_, '_>, uid: &str) -> bool {
+    pctx.collector.all_uids.is_duplicate(uid)
+        || pctx.collector.shape_elements.is_duplicate(uid)
+        || pctx.collector.external_refs.is_duplicate(uid)
+        || pctx.collector.tolerance_zones.is_duplicate(uid)
+        || pctx.external_duplicate_uids.contains(uid)
+        || matches!(
+            (
+                pctx.collector.all_uids.entries.get(uid),
+                pctx.index.seen_uids.get(uid),
+            ),
+            (Some(pmi_node), Some(&idx_node_id)) if pmi_node.id() != idx_node_id
+        )
+}
+
+fn duplicate_uid_description(pctx: &PmiDecodeContext<'_, '_, '_>, uid: &str) -> String {
+    if let Some(nodes) = pctx.collector.all_uids.duplicates.get(uid) {
+        let details: Vec<String> = nodes.iter().map(|&n| describe_uid_node(n)).collect();
+        return format!(
+            "duplicate uid '{uid}' is defined {} times in this XML document scope ({})",
+            nodes.len(),
+            details.join(", ")
+        );
+    }
+    format!("duplicate uid '{uid}' is defined multiple times in this XML document scope")
 }
 
 /// Decodes all collected AP242 Domain Model XML semantic PMI elements into
@@ -478,12 +596,26 @@ pub(super) fn decode_pmi(
         return;
     }
 
+    for msg in &pctx.collector.foreign_types {
+        losses.push(StepLossCode::OpaqueRecordPreserved.note(msg.clone()));
+    }
+
+    for (&dup_uid, nodes) in &pctx.collector.all_uids.duplicates {
+        let details: Vec<String> = nodes.iter().map(|&n| describe_uid_node(n)).collect();
+        losses.push(StepLossCode::ContainerReferenceUnresolved.note(format!(
+            "AP242 XML PMI duplicate uid '{dup_uid}' is defined {} times in this XML document scope ({}); refusing to select any candidate",
+            nodes.len(),
+            details.join(", ")
+        )));
+    }
+
     let mut used_keys: HashSet<String> = HashSet::new();
-    let mut counter = 0usize;
+    let mut counter = 0_usize;
     let mut next_pmi_id = |uid: Option<&str>, prefix: &'static str| -> PmiId {
         let candidate = uid
             .and_then(|u| {
-                let mut key = String::with_capacity(prefix.len() + 1 + u.len());
+                let cap = prefix.len().checked_add(1_usize)?.checked_add(u.len())?;
+                let mut key = String::with_capacity(cap);
                 key.push_str(prefix);
                 key.push('-');
                 key.push_str(u);
@@ -493,7 +625,9 @@ pub(super) fn decode_pmi(
         let key = match candidate {
             Some(key) => key,
             None => {
-                counter += 1;
+                if let Some(next) = counter.checked_add(1_usize) {
+                    counter = next;
+                }
                 key_word!("stpx-pmi").dash(counter)
             }
         };
@@ -505,11 +639,28 @@ pub(super) fn decode_pmi(
     let mut features_for_datum: HashMap<&str, Vec<Node<'_, '_>>> = HashMap::new();
     let mut standalone_datum_features: Vec<Node<'_, '_>> = Vec::new();
     for &df in &pctx.collector.datum_features {
+        if let Some(df_uid) = xml::uid(df) {
+            if is_duplicate_uid(pctx, df_uid) {
+                losses.push(StepLossCode::ContainerReferenceUnresolved.note(format!(
+                    "AP242 XML DatumFeature '{df_uid}' skipped: {}",
+                    duplicate_uid_description(pctx, df_uid)
+                )));
+                continue;
+            }
+        }
         if let Some(datum_ref) = xml::child(df, "OfDatum")
             .or_else(|| xml::child(df, "Datum"))
             .or_else(|| xml::child(df, "DefinesDatum"))
             .and_then(xml::uid_ref)
         {
+            if is_duplicate_uid(pctx, datum_ref) {
+                losses.push(StepLossCode::ContainerReferenceUnresolved.note(format!(
+                    "AP242 XML DatumFeature '{}' references ambiguous datum '{datum_ref}': {}",
+                    xml::uid(df).unwrap_or("<unnamed>"),
+                    duplicate_uid_description(pctx, datum_ref)
+                )));
+                continue;
+            }
             features_for_datum.entry(datum_ref).or_default().push(df);
         } else {
             standalone_datum_features.push(df);
@@ -520,22 +671,29 @@ pub(super) fn decode_pmi(
     let mut datum_id_by_uid: HashMap<&str, PmiId> = HashMap::new();
     for &datum_el in &pctx.collector.datums {
         let d_uid = xml::uid(datum_el);
+        let d_label = d_uid.unwrap_or("<unnamed>");
         let id = next_pmi_id(d_uid, "stpx-dat");
         let label = read_datum_label(datum_el);
         let name = xml::child(datum_el, "Name")
             .and_then(xml::read_text_select)
             .or_else(|| label.clone());
-        let mut resolved_targets = resolve_element_targets(pctx, datum_el, losses);
+        let mut resolved_targets = resolve_element_targets(pctx, datum_el, d_label, losses);
         if let Some(u) = d_uid {
-            if let Some(linked_dfs) = features_for_datum.get(u) {
-                for &df in linked_dfs {
-                    resolved_targets.extend(resolve_element_targets(pctx, df, losses));
-                    if let Some(df_uid) = xml::uid(df) {
-                        datum_id_by_uid.insert(df_uid, id.clone());
+            if !is_duplicate_uid(pctx, u) {
+                if let Some(linked_dfs) = features_for_datum.get(u) {
+                    for &df in linked_dfs {
+                        let df_label = xml::uid(df).unwrap_or(d_label);
+                        resolved_targets
+                            .extend(resolve_element_targets(pctx, df, df_label, losses));
+                        if let Some(df_uid) = xml::uid(df) {
+                            if !is_duplicate_uid(pctx, df_uid) {
+                                datum_id_by_uid.insert(df_uid, id.clone());
+                            }
+                        }
                     }
                 }
+                datum_id_by_uid.insert(u, id.clone());
             }
-            datum_id_by_uid.insert(u, id.clone());
         }
         let mut annotation = PmiAnnotation::new(
             id,
@@ -550,6 +708,7 @@ pub(super) fn decode_pmi(
 
     for df in standalone_datum_features {
         let df_uid = xml::uid(df);
+        let df_label = df_uid.unwrap_or("<unnamed>");
         let label = read_datum_label(df);
         if label.is_none() {
             continue;
@@ -558,9 +717,11 @@ pub(super) fn decode_pmi(
         let name = xml::child(df, "Name")
             .and_then(xml::read_text_select)
             .or_else(|| label.clone());
-        let resolved_targets = resolve_element_targets(pctx, df, losses);
+        let resolved_targets = resolve_element_targets(pctx, df, df_label, losses);
         if let Some(u) = df_uid {
-            datum_id_by_uid.insert(u, id.clone());
+            if !is_duplicate_uid(pctx, u) {
+                datum_id_by_uid.insert(u, id.clone());
+            }
         }
         let mut annotation = PmiAnnotation::new(
             id,
@@ -578,6 +739,7 @@ pub(super) fn decode_pmi(
     for &ds_el in &pctx.collector.datum_systems {
         let ds_uid = xml::uid(ds_el);
         if let Some(id) = decode_datum_system(
+            pctx,
             ds_el,
             ds_uid,
             &datum_id_by_uid,
@@ -586,7 +748,9 @@ pub(super) fn decode_pmi(
             losses,
         ) {
             if let Some(u) = ds_uid {
-                datum_system_id_by_uid.insert(u, id);
+                if !is_duplicate_uid(pctx, u) {
+                    datum_system_id_by_uid.insert(u, id);
+                }
             }
         }
     }
@@ -630,6 +794,7 @@ pub(super) fn decode_pmi(
 }
 
 fn decode_datum_system(
+    pctx: &PmiDecodeContext<'_, '_, '_>,
     ds_el: Node<'_, '_>,
     ds_uid: Option<&str>,
     datum_id_by_uid: &HashMap<&str, PmiId>,
@@ -685,10 +850,18 @@ fn decode_datum_system(
 
         let Some(datum_id) = datum_id_by_uid.get(datum_uid).cloned() else {
             any_unresolved = true;
-            losses.push(StepLossCode::PmiDatumSystemUnresolved.note(format!(
-                "AP242 XML DatumSystem '{}' references unknown datum '{datum_uid}'",
-                ds_uid.unwrap_or("<unnamed>")
-            )));
+            if is_duplicate_uid(pctx, datum_uid) {
+                losses.push(StepLossCode::PmiDatumSystemUnresolved.note(format!(
+                    "AP242 XML DatumSystem '{}' references ambiguous datum '{datum_uid}': {}",
+                    ds_uid.unwrap_or("<unnamed>"),
+                    duplicate_uid_description(pctx, datum_uid)
+                )));
+            } else {
+                losses.push(StepLossCode::PmiDatumSystemUnresolved.note(format!(
+                    "AP242 XML DatumSystem '{}' references unknown datum '{datum_uid}'",
+                    ds_uid.unwrap_or("<unnamed>")
+                )));
+            }
             continue;
         };
 
@@ -845,7 +1018,7 @@ fn decode_diameter_size<'a, 'input>(
     dim.tolerance = tolerance;
     dim.modifiers = read_dimension_modifiers(size_el, losses);
 
-    let resolved_targets = resolve_element_targets(pctx, size_el, losses);
+    let resolved_targets = resolve_element_targets(pctx, size_el, label, losses);
     let id = next_pmi_id(s_uid, "stpx-dim");
     let mut annotation = PmiAnnotation::new(
         id,
@@ -925,6 +1098,13 @@ fn decode_position_tolerance<'a, 'input>(
         if let Some(ds_ref) = xml::uid_ref(ds_node) {
             match datum_maps.systems.get(ds_ref).cloned() {
                 Some(id) => Some(id),
+                None if is_duplicate_uid(pctx, ds_ref) => {
+                    losses.push(StepLossCode::PmiDatumSystemUnresolved.note(format!(
+                        "AP242 XML PositionTolerance '{label}' references ambiguous DatumSystem '{ds_ref}': {}",
+                        duplicate_uid_description(pctx, ds_ref)
+                    )));
+                    None
+                }
                 None => {
                     losses.push(StepLossCode::PmiDatumSystemUnresolved.note(format!(
                         "AP242 XML PositionTolerance '{label}' references unresolved DatumSystem '{ds_ref}'"
@@ -934,6 +1114,7 @@ fn decode_position_tolerance<'a, 'input>(
             }
         } else {
             decode_datum_system(
+                pctx,
                 ds_node,
                 xml::uid(ds_node),
                 datum_maps.datums,
@@ -945,13 +1126,21 @@ fn decode_position_tolerance<'a, 'input>(
     } else if xml::child(tol_el, "DatumReferences").is_some()
         || xml::child(tol_el, "Constituents").is_some()
     {
-        decode_datum_system(tol_el, None, datum_maps.datums, next_pmi_id, ir, losses)
+        decode_datum_system(
+            pctx,
+            tol_el,
+            None,
+            datum_maps.datums,
+            next_pmi_id,
+            ir,
+            losses,
+        )
     } else {
         None
     };
 
     let modifiers = read_tolerance_modifiers(tol_el, losses);
-    let resolved_targets = resolve_element_targets(pctx, tol_el, losses);
+    let resolved_targets = resolve_element_targets(pctx, tol_el, label, losses);
 
     let id = next_pmi_id(t_uid, "stpx-gt");
     let mut annotation = PmiAnnotation::new(
@@ -1005,9 +1194,22 @@ fn read_tolerance_zones(
     for child in tol_el.children().filter(Node::is_element) {
         match child.tag_name().name() {
             "ToleranceZone" | "Zone" | "ToleranceZoneDefinition" => {
-                let resolved_node = xml::uid_ref(child)
-                    .and_then(|u| pctx.collector.tolerance_zones.get(u).copied())
-                    .unwrap_or(child);
+                let resolved_node = if let Some(u) = xml::uid_ref(child) {
+                    if is_duplicate_uid(pctx, u) {
+                        losses.push(StepLossCode::PmiZoneUnresolved.note(format!(
+                            "AP242 XML PositionTolerance '{label}' references ambiguous tolerance zone '{u}': {}",
+                            duplicate_uid_description(pctx, u)
+                        )));
+                        continue;
+                    }
+                    pctx.collector
+                        .tolerance_zones
+                        .get(u)
+                        .copied()
+                        .unwrap_or(child)
+                } else {
+                    child
+                };
                 if let Some(raw_form) = xml::child(resolved_node, "Form")
                     .or_else(|| xml::child(resolved_node, "ZoneForm"))
                     .or_else(|| xml::child(resolved_node, "Shape"))
@@ -1135,10 +1337,22 @@ fn read_size_tolerance_mm(
         (LengthRead::Resolved(lo), LengthRead::Resolved(hi)) => {
             return (make_deviation_tolerance(lo, hi, label, losses), None);
         }
+        (LengthRead::Resolved(lo), LengthRead::Absent) => {
+            losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
+                "AP242 XML DiameterSize '{label}' supplies lower deviation ({lo} mm) but is missing its upper deviation bound; partial deviation pair is not represented"
+            )));
+            return (None, None);
+        }
+        (LengthRead::Absent, LengthRead::Resolved(hi)) => {
+            losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
+                "AP242 XML DiameterSize '{label}' supplies upper deviation ({hi} mm) but is missing its lower deviation bound; partial deviation pair is not represented"
+            )));
+            return (None, None);
+        }
         (LengthRead::Unresolved, _) | (_, LengthRead::Unresolved) => {
             return (None, None);
         }
-        _ => {}
+        (LengthRead::Absent, LengthRead::Absent) => {}
     }
 
     // 2. Symmetric ± value.
@@ -1217,8 +1431,20 @@ fn read_size_tolerance_mm(
             };
             return (tol, nominal_mm.is_none().then_some(mid));
         }
+        (LengthRead::Resolved(lo_lim), LengthRead::Absent) => {
+            losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
+                "AP242 XML DiameterSize '{label}' supplies lower limit ({lo_lim} mm) but is missing its upper limit bound; partial range is not represented"
+            )));
+            return (None, None);
+        }
+        (LengthRead::Absent, LengthRead::Resolved(hi_lim)) => {
+            losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
+                "AP242 XML DiameterSize '{label}' supplies upper limit ({hi_lim} mm) but is missing its lower limit bound; partial range is not represented"
+            )));
+            return (None, None);
+        }
         (LengthRead::Unresolved, _) | (_, LengthRead::Unresolved) => return (None, None),
-        _ => {}
+        (LengthRead::Absent, LengthRead::Absent) => {}
     }
 
     (None, None)
@@ -1593,6 +1819,7 @@ fn read_tolerance_modifiers(
 fn resolve_element_targets<'a, 'input>(
     pctx: &PmiDecodeContext<'_, 'a, 'input>,
     el: Node<'a, 'input>,
+    owner_label: &str,
     losses: &mut Vec<LossNote>,
 ) -> Vec<InstanceTarget<PmiTarget>> {
     let mut out = Vec::new();
@@ -1611,7 +1838,7 @@ fn resolve_element_targets<'a, 'input>(
             | "Feature"
             | "ExternalElementReference"
             | "ExternalReference" => {
-                resolve_target_node(pctx, child, &mut visited, &mut out, losses);
+                resolve_target_node(pctx, child, owner_label, &mut visited, &mut out, losses);
             }
             _ => {}
         }
@@ -1622,6 +1849,7 @@ fn resolve_element_targets<'a, 'input>(
 fn resolve_target_node<'a, 'input>(
     pctx: &PmiDecodeContext<'_, 'a, 'input>,
     node: Node<'a, 'input>,
+    owner_label: &str,
     visited: &mut HashSet<&'a str>,
     out: &mut Vec<InstanceTarget<PmiTarget>>,
     losses: &mut Vec<LossNote>,
@@ -1631,11 +1859,17 @@ fn resolve_target_node<'a, 'input>(
         if !visited.insert(u_ref) {
             return;
         }
+        if is_duplicate_uid(pctx, u_ref) {
+            let reason = duplicate_uid_description(pctx, u_ref);
+            out.push(unresolved_target_for(owner_label, u_ref, &reason, losses));
+            return;
+        }
         if let Some(&shape_el) = pctx.collector.shape_elements.get(u_ref) {
             let before = out.len();
-            resolve_shape_element(pctx, shape_el, visited, out, losses);
+            resolve_shape_element(pctx, shape_el, owner_label, visited, out, losses);
             if out.len() == before {
-                out.push(unresolved_target(
+                out.push(unresolved_target_for(
+                    owner_label,
                     u_ref,
                     "shape element has no resolvable target",
                     losses,
@@ -1676,7 +1910,8 @@ fn resolve_target_node<'a, 'input>(
                 return;
             }
         }
-        out.push(unresolved_target(
+        out.push(unresolved_target_for(
+            owner_label,
             u_ref,
             "target uidRef does not match any known shape element, external reference, or part",
             losses,
@@ -1710,7 +1945,7 @@ fn resolve_target_node<'a, 'input>(
                 | "Item"
         ) {
             saw_child = true;
-            resolve_target_node(pctx, child, visited, out, losses);
+            resolve_target_node(pctx, child, owner_label, visited, out, losses);
         }
     }
     if !saw_child && has_inline_external_ref_fields(node) {
@@ -1721,6 +1956,7 @@ fn resolve_target_node<'a, 'input>(
 fn resolve_shape_element<'a, 'input>(
     pctx: &PmiDecodeContext<'_, 'a, 'input>,
     shape_el: Node<'a, 'input>,
+    owner_label: &str,
     visited: &mut HashSet<&'a str>,
     out: &mut Vec<InstanceTarget<PmiTarget>>,
     losses: &mut Vec<LossNote>,
@@ -1742,7 +1978,7 @@ fn resolve_shape_element<'a, 'input>(
             | "PartView"
             | "AppliedTo" => {
                 saw_child = true;
-                resolve_target_node(pctx, child, visited, out, losses);
+                resolve_target_node(pctx, child, owner_label, visited, out, losses);
             }
             _ => {}
         }
@@ -2051,6 +2287,20 @@ fn make_external_or_unresolved(raw_path: &str, object_token: Option<&str>) -> Pm
     let name = NonBlankString::new(fallback)
         .unwrap_or_else(|| cadmpeg_core::nonblank_literal!("unresolved"));
     PmiTarget::unresolved(cadmpeg_ir::codec_id!("step"), name)
+}
+
+fn unresolved_target_for(
+    owner_label: &str,
+    token: &str,
+    reason: &str,
+    losses: &mut Vec<LossNote>,
+) -> InstanceTarget<PmiTarget> {
+    losses.push(StepLossCode::ContainerReferenceUnresolved.note(format!(
+        "AP242 XML PMI '{owner_label}' target '{token}' is unresolved: {reason}"
+    )));
+    let name =
+        NonBlankString::new(token).unwrap_or_else(|| cadmpeg_core::nonblank_literal!("unresolved"));
+    InstanceTarget::new(PmiTarget::unresolved(cadmpeg_ir::codec_id!("step"), name))
 }
 
 fn unresolved_target(

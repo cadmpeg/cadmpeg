@@ -1832,5 +1832,177 @@ class RecordLiteralTest(unittest.TestCase):
         self.assertEqual(len(self.scan(source.replace("self.point", "other.point"))), 1)
 
 
+class ArithmeticBoundariesTests(TempSourceCase):
+    def write_workspace(self, crates: tuple[str, ...] = ("cadmpeg-core", "cadmpeg-test-support")) -> None:
+        members = ", ".join(f'"crates/{crate}"' for crate in crates)
+        self.write("Cargo.toml", f'[workspace]\nmembers = [{members}]\n')
+        for crate in crates:
+            self.write(f"crates/{crate}/Cargo.toml", f'[package]\nname = "{crate}"\n')
+
+    def test_valid_manifest_and_attribute_forms_pass(self) -> None:
+        self.write_workspace(("cadmpeg-a", "cadmpeg-b", "cadmpeg-test-support"))
+        self.write("crates/cadmpeg-a/src/deny.rs", "#![deny(clippy::arithmetic_side_effects)]\n")
+        self.write("crates/cadmpeg-a/src/warn.rs", "#![warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)]\n")
+        self.write("crates/cadmpeg-a/src/cfg.rs",
+                   "// doc\n#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]\n")
+        self.write("crates/cadmpeg-b/src/lib.rs", "pub fn ok() {}\n")
+        self.write(
+            "docs/arithmetic-boundaries.toml",
+            'require_all_crates = true\n\n'
+            '[cadmpeg-a]\nmodules = ["src/cfg.rs", "src/deny.rs", "src/warn.rs"]\n\n'
+            '[cadmpeg-b]\nexempt = "no untrusted integer math"\n',
+        )
+        self.assertEqual(self.findings("arithmetic_boundaries"), [])
+        self.assertEqual(self.findings("lint_suppression"), [])
+
+    def test_rejects_bad_schema_stale_unsorted_duplicate_and_unknown_entries(self) -> None:
+        self.write_workspace(("cadmpeg-a", "cadmpeg-b", "cadmpeg-test-support"))
+        self.write("crates/cadmpeg-a/src/one.rs", "#![deny(clippy::arithmetic_side_effects)]\n")
+        self.write("crates/cadmpeg-a/src/two.rs", "#![deny(clippy::arithmetic_side_effects)]\n")
+        self.write(
+            "docs/arithmetic-boundaries.toml",
+            'require_all_crates = "yes"\n\n'
+            '[cadmpeg-a]\n'
+            'modules = ["src/two.rs", "src/one.rs", "src/one.rs", "src/missing.rs", "../escape.rs"]\n\n'
+            '[cadmpeg-missing]\nexempt = "unknown"\n',
+        )
+        messages = [item.message for item in self.findings("arithmetic_boundaries")]
+        self.assertTrue(any("boolean" in msg for msg in messages), messages)
+        self.assertTrue(any("must be sorted" in msg for msg in messages), messages)
+        self.assertTrue(any("duplicate" in msg for msg in messages), messages)
+        self.assertTrue(any("Stale entry" in msg for msg in messages), messages)
+        self.assertTrue(any("normalized crate-relative" in msg for msg in messages), messages)
+        self.assertTrue(any("not a workspace member" in msg for msg in messages), messages)
+
+    def test_rejects_both_empty_and_unsorted_crate_tables(self) -> None:
+        self.write_workspace(("cadmpeg-a", "cadmpeg-b", "cadmpeg-c"))
+        self.write("crates/cadmpeg-a/src/lib.rs", "#![deny(clippy::arithmetic_side_effects)]\n")
+        self.write(
+            "docs/arithmetic-boundaries.toml",
+            'require_all_crates = false\n\n'
+            '[cadmpeg-b]\nmodules = ["src/lib.rs"]\nexempt = "both"\n\n'
+            '[cadmpeg-a]\nmodules = []\n\n'
+            '[cadmpeg-c]\nexempt = "   "\n',
+        )
+        messages = [item.message for item in self.findings("arithmetic_boundaries")]
+        self.assertTrue(any("must be sorted" in msg for msg in messages), messages)
+        self.assertTrue(any("exactly one of" in msg for msg in messages), messages)
+        self.assertTrue(any("non-empty list" in msg for msg in messages), messages)
+        self.assertTrue(any("non-empty string reason" in msg for msg in messages), messages)
+
+    def test_require_all_crates_enforces_production_members_only(self) -> None:
+        self.write_workspace(("cadmpeg-a", "cadmpeg-b", "cadmpeg-test-support"))
+        self.write("crates/cadmpeg-a/src/lib.rs", "#![deny(clippy::arithmetic_side_effects)]\n")
+        self.write(
+            "docs/arithmetic-boundaries.toml",
+            'require_all_crates = true\n\n[cadmpeg-a]\nmodules = ["src/lib.rs"]\n',
+        )
+        findings = self.findings("arithmetic_boundaries")
+        self.assertEqual(len(findings), 1)
+        self.assertIn("cadmpeg-b", findings[0].message)
+
+    def test_module_must_enable_lint_in_production_at_top_level(self) -> None:
+        self.write_workspace(("cadmpeg-a",))
+        cases = {
+            "src/missing.rs": "pub fn f() {}\n",
+            "src/outer.rs": "#[deny(clippy::arithmetic_side_effects)]\npub fn f() {}\n",
+            "src/gated_only.rs": "#![cfg_attr(test, deny(clippy::arithmetic_side_effects))]\n",
+            "src/nested.rs": "mod inner { #![deny(clippy::arithmetic_side_effects)] }\n",
+            "src/inner_cfg_mod.rs": "#[cfg(test)] mod tests { #![deny(clippy::arithmetic_side_effects)] }\n",
+            "src/after_item.rs": "pub fn f() {}\n#![deny(clippy::arithmetic_side_effects)]\n",
+        }
+        for rel, body in cases.items():
+            self.write(f"crates/cadmpeg-a/{rel}", body)
+        self.write("crates/cadmpeg-a/src/test_helper.rs", "#![deny(clippy::arithmetic_side_effects)]\n")
+        listed = ", ".join(f'"{rel}"' for rel in sorted([*cases, "src/test_helper.rs"]))
+        self.write(
+            "docs/arithmetic-boundaries.toml",
+            f'require_all_crates = false\n\n[cadmpeg-a]\nmodules = [{listed}]\n',
+        )
+        findings = self.findings("arithmetic_boundaries")
+        self.assertEqual(
+            {item.path for item in findings},
+            {*(f"crates/cadmpeg-a/{rel}" for rel in cases), "docs/arithmetic-boundaries.toml"},
+        )
+
+
+class UncheckedIntegerMethodTests(TempSourceCase):
+    def configure(self, code: str, *, listed: bool = True) -> None:
+        self.write("Cargo.toml", '[workspace]\nmembers = ["crates/cadmpeg-a"]\n')
+        self.write("crates/cadmpeg-a/Cargo.toml", '[package]\nname = "cadmpeg-a"\n')
+        self.write(
+            "crates/cadmpeg-a/src/lib.rs",
+            "#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]\n" + code,
+        )
+        modules = '["src/lib.rs"]' if listed else None
+        if modules is not None:
+            self.write(
+                "docs/arithmetic-boundaries.toml",
+                f'require_all_crates = false\n\n[cadmpeg-a]\nmodules = {modules}\n',
+            )
+
+    def test_rejects_panicking_calls_in_enforced_module(self) -> None:
+        self.configure("""fn f(x: u64, y: i64, d: u64) {
+    let _ = x.pow(3);
+    let _ = x.next_power_of_two();
+    let _ = x.next_multiple_of(d);
+    let _ = x.next_multiple_of(0);
+    let _ = x.next_multiple_of(8);
+    let _ = x.next_multiple_of(PAGE_SIZE);
+    let _ = y.div_euclid(0);
+    let _ = y.div_euclid(-1);
+    let _ = y.div_euclid((-1));
+    let _ = x.div_euclid(d);
+    let _ = (a_flag(0.0_f64), x.div_euclid(d));
+    let _ = y.rem_euclid(0);
+    let _ = y.rem_euclid(-1);
+    let _ = x.rem_euclid(d);
+    let _ = x.div_ceil(0);
+    let _ = x.div_ceil(d);
+    let _ = x.div_ceil(STRIDE);
+}
+""")
+        self.assertEqual([f.line for f in self.findings("unchecked_integer_method")], list(range(3, 20)))
+
+    def test_allows_safe_literals_float_div_euclid_and_masked_regions(self) -> None:
+        self.configure("""fn f(x: u64, y: i64, a: f64, b: f64) {
+    let _ = x.checked_pow(3);
+    let _ = x.checked_next_power_of_two();
+    let _ = x.checked_next_multiple_of(8);
+    let _ = x.div_ceil(32);
+    let _ = x.div_ceil(146_097);
+    let _ = x.div_ceil(0x10_usize);
+    let _ = y.div_euclid(2);
+    let _ = y.div_euclid(4);
+    let _ = y.div_euclid(146_097);
+    let _ = a.div_euclid(2.0);
+    let _ = a.div_euclid(TAU);
+    let _ = a.div_euclid(PI);
+    let _ = a.div_euclid(std::f64::consts::TAU);
+    let _ = (a as f64).div_euclid(b);
+    let _ = y.rem_euclid(4);
+    let _ = a.rem_euclid(TAU);
+    let _ = (a as f64).rem_euclid(b);
+    let _ = 2.0_f64.rem_euclid(b);
+    let _ = a.powf(2.0);
+    let _ = a.powi(2);
+    // x.pow(3)
+    let _ = "x.next_power_of_two()";
+}
+#[cfg(test)]
+mod tests {
+    fn t(x: u64, d: u64) {
+        let _ = x.pow(3);
+        let _ = x.div_ceil(d);
+    }
+}
+""")
+        self.assertEqual(self.findings("unchecked_integer_method"), [])
+
+    def test_ignores_unlisted_modules(self) -> None:
+        self.configure("fn f(x: u64) { let _ = x.pow(3); }\n", listed=False)
+        self.assertEqual(self.findings("unchecked_integer_method"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Full exact B-rep decode for standalone Open CASCADE `BRep` files.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_brep::{
@@ -12,10 +14,10 @@ use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::products::ExternalDocument;
 use cadmpeg_ir::report::decode::DecodeTransfer;
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, SourceFidelity, SourceObjectAssociation};
 use sha2::{Digest, Sha256};
 
@@ -145,11 +147,11 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     transfer_surfaces(ctx, payload_ref, SOURCE_OBJECT_ID, &profile, &mut curves)?;
                 ir.geometry.curves = curves.curves;
                 ir.geometry
-                    .add_procedural_curves(curves.procedural)?
+                    .add_procedural_batch(curves.procedural)?
                     .map_err(CodecError::malformed)?;
                 ir.geometry.surfaces = surfaces.surfaces;
                 ir.geometry
-                    .add_procedural_surfaces(surfaces.procedural)?
+                    .add_procedural_batch(surfaces.procedural)?
                     .map_err(CodecError::malformed)?;
                 // discarded-value: standalone BRep has no property occurrence bindings to retain
                 let _ = topology_transfer::transfer(
@@ -179,9 +181,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         attributes,
     ));
     let source_fidelity = SourceFidelity::for_root(root);
-    let geometry_transferred = !ir.geometry.bodies.is_empty()
-        || !ir.geometry.faces.is_empty()
-        || !ir.model.tessellations.is_empty();
+    let geometry_transferred = ir.has_transferred_geometry() || !ir.geometry.bodies.is_empty();
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));
     body.losses = losses;
     Ok(Decoded {

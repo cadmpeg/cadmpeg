@@ -1,5 +1,8 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::bytes::reference_fields::ReadField;
+use cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::work_axes::{
     AxisEndpointReading, AxisReference, AxisReferenceRun, DesignWorkAxisCandidate,
@@ -18,9 +21,9 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 use std::collections::HashMap;
 
 use super::MM_PER_CM;
@@ -52,8 +55,30 @@ fn endpoint(readings: &[AxisEndpointReading]) -> Option<[f64; 3]> {
     let mut eligible = readings
         .iter()
         .filter(|reading| reading.complete || readings.len() == 1);
-    let first = values(&eligible.next()?.position)?;
-    eligible.next().is_none().then_some(first)
+    let first = eligible.next()?;
+    let position = own_point(&first.frame, &first.position)?;
+    eligible.next().is_none().then_some(position)
+}
+
+fn finite(fields: &[ReadField<FiniteReal>; 3]) -> Option<[FiniteReal; 3]> {
+    let [x, y, z] = fields.each_ref().map(|field| field.value().copied());
+    Some([x?, y?, z?])
+}
+
+/// The stored point `fields` in the frame of the component that owns the axis.
+fn own_point(
+    frame: &DesignDirectionFrame,
+    fields: &[ReadField<FiniteReal>; 3],
+) -> Option<[f64; 3]> {
+    Some(frame.point(finite(fields)?)?.map(FiniteReal::get))
+}
+
+/// The stored vector `fields` in the frame of the component that owns the axis.
+fn own_vector(
+    frame: &DesignDirectionFrame,
+    fields: &[ReadField<FiniteReal>; 3],
+) -> Option<[f64; 3]> {
+    Some(frame.vector(finite(fields)?)?.map(FiniteReal::get))
 }
 
 fn native_name(reference: &AxisReference) -> Option<NativeNameValue> {
@@ -119,14 +144,11 @@ fn inputs(
     let mut positions = HashMap::new();
     for evidence in candidate.endpoints.iter().filter(|v| v.unique_frame) {
         let position = endpoint(&evidence.readings);
-        positions
-            .entry(evidence.record_index)
-            .and_modify(|known| {
-                if *known != position {
-                    *known = None;
-                }
-            })
-            .or_insert(position);
+        cadmpeg_core::collections::insert_consistent_option(
+            &mut positions,
+            evidence.record_index,
+            position,
+        );
     }
     let mut points = Vec::new();
     let inputs = run
@@ -191,26 +213,35 @@ fn normal_at_point_inputs(
         }
 }
 
-fn scalar_option(
-    options: &mut NativeOptions,
-    key: cadmpeg_ir::design::names::CodecName,
-    value: ReadField<FiniteReal>,
-) {
-    if let ReadField::Value(value) = value {
-        options.insert(key, NativeOption::Real(Dimension::Literal(value)));
+trait IntoAxisOption {
+    fn into_axis_option(self) -> NativeOption;
+}
+
+impl IntoAxisOption for FiniteReal {
+    fn into_axis_option(self) -> NativeOption {
+        NativeOption::Real(Dimension::Literal(self))
     }
 }
 
-fn integer_option(
+impl IntoAxisOption for u32 {
+    fn into_axis_option(self) -> NativeOption {
+        NativeOption::Integer(Dimension::Literal(i64::from(self)))
+    }
+}
+
+impl IntoAxisOption for u8 {
+    fn into_axis_option(self) -> NativeOption {
+        NativeOption::Integer(Dimension::Literal(i64::from(self)))
+    }
+}
+
+fn insert_option<T: IntoAxisOption>(
     options: &mut NativeOptions,
     key: cadmpeg_ir::design::names::CodecName,
-    value: ReadField<u32>,
+    value: ReadField<T>,
 ) {
     if let ReadField::Value(value) = value {
-        options.insert(
-            key,
-            NativeOption::Integer(Dimension::Literal(i64::from(value))),
-        );
+        options.insert(key, value.into_axis_option());
     }
 }
 
@@ -221,11 +252,31 @@ pub(crate) struct Axis {
     pub(crate) native_options: NativeOptions,
 }
 
+/// The frames of the stored line of the axis of `scope` and of the points that
+/// its inputs store, where it stores one reading.
+pub(crate) fn frames(scope: &DesignParameterScope) -> Vec<&DesignDirectionFrame> {
+    let candidates = scope
+        .work_axis_construction()
+        .map_or(&[][..], |axis| axis.candidates.as_slice());
+    let [candidate] = candidates else {
+        return Vec::new();
+    };
+    let points = candidate
+        .endpoints
+        .iter()
+        .filter(|point| point.unique_frame && endpoint(&point.readings).is_some())
+        .flat_map(|point| &point.readings)
+        .map(|reading| &reading.frame);
+    std::iter::once(&candidate.frame).chain(points).collect()
+}
+
+/// The direction of the axis that `scope` stores in its one reading, in the
+/// frame of the component that owns the axis.
 pub(crate) fn direction(scope: &DesignParameterScope) -> Option<UnitVector3> {
     let [candidate] = scope.work_axis_construction()?.candidates.as_slice() else {
         return None;
     };
-    let [x, y, z] = values(&candidate.displacement)?;
+    let [x, y, z] = own_vector(&candidate.frame, &candidate.displacement)?;
     UnitVector3::normalized(Vector3::new(x, y, z))
 }
 
@@ -269,8 +320,8 @@ pub(crate) fn solved_line(scope: &DesignParameterScope) -> Option<AxisValue> {
     if !holds_line(candidate.source.as_ref()) {
         return None;
     }
-    let origin = values(&candidate.origin).and_then(point)?;
-    let direction = values(&candidate.displacement).and_then(unit)?;
+    let origin = own_point(&candidate.frame, &candidate.origin).and_then(point)?;
+    let direction = own_vector(&candidate.frame, &candidate.displacement).and_then(unit)?;
     Some(AxisValue { origin, direction })
 }
 
@@ -295,10 +346,14 @@ pub(crate) fn read(
         ) => Some(inputs),
         _ => None,
     };
-    let count = run.map_or(0, |v| v.references.len()) + 1;
+    let count = run
+        .map_or(0_usize, |v| v.references.len())
+        .checked_add(1_usize)
+        .ok_or_else(|| cadmpeg_core::CodecError::malformed("WorkAxis input count overflow"))?;
     let width = std::mem::size_of::<ConstructionInput>()
-        + std::mem::size_of::<Option<[f64; 3]>>()
-        + std::mem::size_of::<Picked>();
+        .checked_add(std::mem::size_of::<Option<[f64; 3]>>())
+        .and_then(|sum| sum.checked_add(std::mem::size_of::<Picked>()))
+        .ok_or_else(|| cadmpeg_core::CodecError::malformed("WorkAxis input width overflow"))?;
     let bytes = count
         .checked_mul(width)
         .ok_or_else(|| cadmpeg_core::CodecError::malformed("WorkAxis input allocation overflow"))?;
@@ -316,8 +371,8 @@ pub(crate) fn read(
         .version
         .value()
         .is_some_and(|version| PointDirectionVersion::new(*version).is_none());
-    let origin = values(&candidate.origin);
-    let displacement = values(&candidate.displacement);
+    let origin = own_point(&candidate.frame, &candidate.origin);
+    let displacement = own_vector(&candidate.frame, &candidate.displacement);
     let geometry = holds_line(candidate.source.as_ref());
     let mut two_point = None;
     let mut parameters_zero = true;
@@ -343,12 +398,12 @@ pub(crate) fn read(
             tangent,
             inputs: run,
         }) => {
-            integer_option(
+            insert_option(
                 &mut axis.native_options,
                 cadmpeg_ir::codec_name!("f3d:bounding_box_index"),
                 *bounding_box_index,
             );
-            integer_option(
+            insert_option(
                 &mut axis.native_options,
                 cadmpeg_ir::codec_name!("f3d:reference_type"),
                 *reference_type,
@@ -360,15 +415,13 @@ pub(crate) fn read(
             .into_iter()
             .zip(point_parameters)
             {
-                scalar_option(&mut axis.native_options, key, *value);
+                insert_option(&mut axis.native_options, key, *value);
             }
-            if let ReadField::Value(prefix) = tangent_prefix {
-                integer_option(
-                    &mut axis.native_options,
-                    cadmpeg_ir::codec_name!("f3d:tangent_prefix"),
-                    ReadField::Value(u32::from(*prefix)),
-                );
-            }
+            insert_option(
+                &mut axis.native_options,
+                cadmpeg_ir::codec_name!("f3d:tangent_prefix"),
+                *tangent_prefix,
+            );
             for ((index, value), key) in tangent.iter().enumerate().zip([
                 cadmpeg_ir::codec_name!("f3d:tangent_0"),
                 cadmpeg_ir::codec_name!("f3d:tangent_1"),

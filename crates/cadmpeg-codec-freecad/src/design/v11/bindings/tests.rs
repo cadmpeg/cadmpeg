@@ -324,3 +324,20 @@ fn only_a_helical_sweep_takes_a_hand() {
     assert_eq!(hands(&ir), 1);
     assert!(losses.is_empty(), "{losses:?}");
 }
+
+#[test]
+fn feature_label_containing_flag_parameter_id_does_not_suppress_loss() {
+    let flag_id = "fcstd:design:parameter#Target:Midplane";
+    let properties = pad()
+        + &bound("Midplane", true)
+        + &format!(
+            r#"<Property name="Label" type="App::PropertyString"><String value="{flag_id}"/></Property>"#
+        );
+    let (_, losses) = decode(true, "PartDesign::Pad", &properties);
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.contains("Midplane = Sheet.A1")),
+        "label containing parameter id must not suppress unread-flag loss: {losses:?}"
+    );
+}

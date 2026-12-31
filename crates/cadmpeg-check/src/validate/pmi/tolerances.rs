@@ -1,64 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A PMI dimension's tolerance (part 10, §5.12, §8): a `Deviations` has its
-//! `lower` below its `upper`, in `Tolerance::Deviations` and in a fit's
-//! `deviations`, a fit's `mate` has the other `zone` than its `fit`, and
-//! what the dimension states goes with its quantity and nominal.
+//! A PMI dimension's tolerance (part 10, §5.12, §8): shared scalar tolerance
+//! and `decimals` checks live in [`crate::validate::tolerances`]; this module
+//! also resolves the annotation's context definition and warns on restated
+//! bound-parameter tolerances or decimals (D60, D61).
 
 use super::context::{Agreement, Context};
 use super::error;
-use super::nominals::{nominal_quantity, BoundParameters};
+use super::nominals::BoundParameters;
+use crate::validate::tolerances::{check_tolerance, ToleranceIssue, ToleranceSubject};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::parameter::{
-    Deviations, FitDeviations, LimitSide, ParameterValue, Tolerance,
-};
-use cadmpeg_ir::pmi::{LimitsAndFits, PmiAnnotation, PmiDimension, PmiQuantity};
-use cadmpeg_ir::report::check::Finding;
-use cadmpeg_ir::report::check::Ruled;
+use cadmpeg_ir::design::parameter::{Deviations, FitDeviations, LimitSide, Tolerance};
+use cadmpeg_ir::pmi::{PmiAnnotation, PmiDimension, PmiQuantity};
+use cadmpeg_ir::report::check::{Check, Finding, Ruled};
+use cadmpeg_ir::rule_name;
 use cadmpeg_ir::scalar::FiniteReal;
 
-pub(super) fn check_dimension_tolerance(
-    annotation: &str,
-    dimension: &PmiDimension,
-    findings: &mut Vec<Finding>,
-) {
-    let Some(tolerance) = &dimension.tolerance else {
-        return;
-    };
-    if let Tolerance::Fit { fit, mate, .. } = tolerance {
-        if mate.as_ref().is_some_and(|mate| mate.zone == fit.zone) {
-            error(
-                findings,
-                annotation,
-                cadmpeg_ir::rule!(
-                    "pmi.dimension-fit-mate-state-same-zone",
-                    "dimension's fit and its mate state the same zone"
-                ),
-            );
-        }
-    }
-    if let Some(deviations) = tolerance.deviations() {
-        if !deviations.is_ordered() {
-            error(
-                findings,
-                annotation,
-                cadmpeg_ir::rule!(
-                    "pmi.dimension-lower-deviation-not-below-upper",
-                    "dimension's lower deviation {} is not below its upper deviation {}",
-                    deviations.lower.get(),
-                    deviations.upper.get()
-                ),
-            );
-        }
-    }
-}
-
-/// What a PMI dimension states beside its nominal (part 10, §8): a fit's
-/// designations are capital letters and a grade; a tolerance goes with a
-/// length or angle, and a fit with a length; `SingleLimit` goes with a
-/// stated nominal, and `decimals` with a length or angle; `General` takes
-/// the annotation's one context definition and an entry of its rule; and a
-/// tolerance, compared in the dimension's sign, or `decimals` equal to the
-/// bound parameter's is a second spelling of it (D60, D61).
 pub(super) fn check_dimension_statements(
     context: Option<&Context<'_>>,
     parameters: &BoundParameters<'_>,
@@ -68,63 +24,30 @@ pub(super) fn check_dimension_statements(
 ) {
     let record = annotation;
     let annotation = record.id.as_str();
-    let nominal = nominal_quantity(parameters, dimension);
-    let quantity = dimension.dimension.quantity().or(nominal);
-    if let Some(tolerance) = &dimension.tolerance {
-        if quantity.is_some_and(|quantity| quantity == PmiQuantity::Ratio) {
-            error(
-                findings,
-                annotation,
-                cadmpeg_ir::rule!(
-                    "pmi.dimension-states-tolerance-quantity-no-length",
-                    "dimension states a tolerance, but its quantity is no length or angle"
-                ),
-            );
-        }
-        match tolerance {
-            Tolerance::Fit { fit, mate, .. } => {
-                if quantity.is_some_and(|quantity| quantity != PmiQuantity::Length) {
-                    error(
-                        findings,
-                        annotation,
-                        cadmpeg_ir::rule!(
-                            "pmi.dimension-states-fit-quantity-no-length",
-                            "dimension states a fit, but its quantity is no length"
-                        ),
-                    );
-                }
-                for (what, designation) in
-                    std::iter::once(("fit", fit)).chain(mate.iter().map(|mate| ("mate", mate)))
-                {
-                    check_designation(annotation, what, designation, findings);
-                }
-            }
-            Tolerance::SingleLimit(_) if dimension.nominal.is_none() => error(
-                findings,
-                annotation,
-                cadmpeg_ir::rule!(
-                    "pmi.single-limit-tolerance-without-nominal",
-                    "dimension states a single-limit tolerance and no nominal"
-                ),
-            ),
-            Tolerance::General => {
-                check_general(context, parameters, record, dimension, quantity, findings);
-            }
-            Tolerance::Deviations(_) | Tolerance::Basic | Tolerance::SingleLimit(_) => {}
-        }
-    }
-    if dimension.decimals.is_some()
-        && !matches!(quantity, Some(PmiQuantity::Length | PmiQuantity::Angle))
-    {
-        error(
-            findings,
-            annotation,
-            cadmpeg_ir::rule!(
-                "pmi.dimension-states-decimals-no-nominal-length",
-                "dimension states `decimals` for a quantity that is no length or angle"
-            ),
-        );
-    }
+    let nominal = parameters.nominal(dimension);
+    let quantity = dimension.dimension.quantity().or(nominal.quantity);
+    let general = if matches!(dimension.tolerance, Some(Tolerance::General)) {
+        general_lookup(context, record, dimension, nominal.number, findings)
+    } else {
+        None
+    };
+    check_tolerance(
+        ToleranceSubject {
+            entity: annotation,
+            quantity,
+            tolerance_allowed: quantity != Some(PmiQuantity::Ratio),
+            fit_allowed: quantity.is_none_or(|quantity| quantity == PmiQuantity::Length),
+            has_value: dimension.nominal.is_some(),
+            tolerance: dimension.tolerance.as_ref(),
+            decimals: dimension.decimals,
+            general,
+        },
+        "dimension",
+        "its quantity is a ratio",
+        "nominal",
+        dimension_rule,
+        findings,
+    );
     let bound = match &dimension.nominal {
         Some(Dimension::Parameter(id)) => parameters.design(id.as_str()).map(|p| (p, false)),
         Some(Dimension::Negated(id)) => parameters.design(id.as_str()).map(|p| (p, true)),
@@ -161,18 +84,61 @@ pub(super) fn check_dimension_statements(
     }
 }
 
-fn check_general(
-    context: Option<&Context<'_>>,
-    parameters: &BoundParameters<'_>,
+fn dimension_rule(issue: ToleranceIssue) -> (Check, cadmpeg_ir::report::check::RuleName) {
+    use ToleranceIssue::{Caps, Dec, Fit, Limit, Mate, NoEntry, NoRule, Order, Qty};
+    match issue {
+        Qty => (
+            Check::Pmi,
+            rule_name!("pmi.dimension-states-tolerance-quantity-no-length"),
+        ),
+        Fit => (
+            Check::Pmi,
+            rule_name!("pmi.dimension-states-fit-quantity-no-length"),
+        ),
+        Mate => (
+            Check::Pmi,
+            rule_name!("pmi.dimension-fit-mate-state-same-zone"),
+        ),
+        Caps => (
+            Check::Pmi,
+            rule_name!("pmi.dimension-designation-not-capital-letters-only"),
+        ),
+        Order => (
+            Check::Pmi,
+            rule_name!("pmi.dimension-lower-deviation-not-below-upper"),
+        ),
+        Limit => (
+            Check::Pmi,
+            rule_name!("pmi.single-limit-tolerance-without-nominal"),
+        ),
+        Dec => (
+            Check::Pmi,
+            rule_name!("pmi.dimension-states-decimals-no-nominal-length"),
+        ),
+        NoEntry => (
+            Check::Pmi,
+            rule_name!("pmi.dimension-tolerance-general-general-tolerance-states"),
+        ),
+        NoRule => (
+            Check::Pmi,
+            rule_name!("pmi.dimension-tolerance-general-states-no-general"),
+        ),
+    }
+}
+
+fn general_lookup<'a>(
+    context: Option<&'a Context<'_>>,
     record: &PmiAnnotation,
     dimension: &PmiDimension,
-    quantity: Option<PmiQuantity>,
+    nominal_number: Option<f64>,
     findings: &mut Vec<Finding>,
-) {
+) -> Option<(
+    &'a str,
+    Option<&'a cadmpeg_ir::products::GeneralTolerance>,
+    Option<f64>,
+)> {
     let annotation = record.id.as_str();
-    let Some(context) = context else {
-        return;
-    };
+    let context = context?;
     let definition = match context.of_dimension(record, dimension) {
         Agreement::One(definition) => definition,
         Agreement::None => {
@@ -184,7 +150,7 @@ fn check_general(
                     "dimension's tolerance is `general`, but its targets name no context definition"
                 ),
             );
-            return;
+            return None;
         }
         Agreement::Several => {
             error(
@@ -195,48 +161,13 @@ fn check_general(
                     "dimension's tolerance is `general`, but its targets name more than one context definition"
                 ),
             );
-            return;
+            return None;
         }
     };
     let general = context
         .definition(definition)
         .and_then(|definition| definition.general_tolerance.as_ref());
-    let entry = quantity.zip(general).and_then(|(quantity, general)| {
-        let size = nominal_number(parameters, dimension);
-        general.has_entry(quantity, dimension.decimals, size)
-    });
-    match entry {
-        Some(true) => {}
-        Some(false) => error(
-            findings,
-            annotation,
-            cadmpeg_ir::rule!(
-                "pmi.dimension-tolerance-general-general-tolerance-states",
-                "dimension's tolerance is `general`, but the general tolerance of {definition} states no entry for it"
-            ),
-        ),
-        None => error(
-            findings,
-            annotation,
-            cadmpeg_ir::rule!(
-                "pmi.dimension-tolerance-general-states-no-general",
-                "dimension's tolerance is `general`, but {definition} states no general tolerance rule for its quantity"
-            ),
-        ),
-    }
-}
-
-fn nominal_number(parameters: &BoundParameters<'_>, dimension: &PmiDimension) -> Option<f64> {
-    match dimension.nominal.as_ref()? {
-        Dimension::Literal(value) => Some(value.value.get()),
-        Dimension::Parameter(id) | Dimension::Negated(id) => match parameters
-            .design(id.as_str())
-            .and_then(|parameter| parameter.value.as_ref())
-        {
-            Some(ParameterValue::Number(size)) => Some(size.get()),
-            _ => None,
-        },
-    }
+    Some((definition, general, nominal_number))
 }
 
 fn mirrored(tolerance: &Tolerance) -> Option<Tolerance> {
@@ -270,31 +201,11 @@ fn mirrored(tolerance: &Tolerance) -> Option<Tolerance> {
     })
 }
 
-fn check_designation(
-    annotation: &str,
-    what: &str,
-    designation: &LimitsAndFits,
-    findings: &mut Vec<Finding>,
-) {
-    if !designation.is_in_capitals() {
-        let letters = &designation.form_variance;
-        error(
-            findings,
-            annotation,
-            cadmpeg_ir::rule!(
-                "pmi.dimension-designation-not-capital-letters-only",
-                "dimension's {what} designation {letters:?} is not capital letters only"
-            ),
-        );
-    }
-}
-
 fn warning(findings: &mut Vec<Finding>, annotation: &str, message: Ruled<'_>) {
-    crate::validate::record_finding(
+    crate::validate::record_warning(
         findings,
         cadmpeg_ir::report::check::Check::Pmi,
-        cadmpeg_ir::report::Severity::Warning,
-        Some(annotation),
+        annotation,
         message,
     );
 }

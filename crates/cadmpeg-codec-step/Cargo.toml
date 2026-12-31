@@ -28,6 +28,7 @@ hashbrown = { version = "0.17.1", default-features = false }
 roxmltree.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 cadmpeg-test-features.workspace = true
@@ -36,7 +37,6 @@ cadmpeg-tessellate.workspace = true
 cadmpeg-test-support = { workspace = true }
 serde_json.workspace = true
 hdf5-reader.workspace = true
-zip.workspace = true
 
 [lints]
 workspace = true

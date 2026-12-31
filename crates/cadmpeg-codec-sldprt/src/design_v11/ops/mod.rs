@@ -1,23 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operation of a feature, stated from its record.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+pub(super) mod agreement;
 mod body;
 mod body_move;
 mod chamfer_witness;
 pub(super) mod datum;
+pub(super) mod dimensions;
 mod draft_witness;
 mod dressup;
 mod extrude;
 mod flex;
 mod hole;
+mod mold;
 mod offset_witness;
 pub(super) mod outside;
 mod pattern;
 mod picks;
+pub(super) mod relation_groups;
 pub(super) mod revolve;
 mod sizes;
 mod sketch_chain;
 pub(super) mod source;
+pub(super) mod spatial_rows;
 mod surface;
 mod sweep_witness;
 mod swept;
@@ -29,6 +36,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
+use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ProductDefinition;
@@ -37,8 +45,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::break_corner;
 use super::profile_check::Difference;
 use super::swept::{changes_body, Context};
+use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
 use crate::records;
+use crate::resolved_features::profiles::ExactProfiles;
+use crate::sheet_classes::EDGE_FLANGE_CLASS;
 pub(super) use swept::{BOOLEAN_FIELD, UNREAD_BOOLEAN};
 
 #[derive(Default)]
@@ -52,6 +63,13 @@ pub(super) struct Foreign {
 pub(super) struct Out {
     /// The deforms and the freeforms.
     deformations: Vec<FeatureId>,
+    /// The sketches of the circular patterns whose center handle names no point at the center.
+    pattern_centers: Vec<FeatureId>,
+    /// The structural members.
+    members: Vec<FeatureId>,
+    weld_beads: Vec<FeatureId>,
+    molds: Vec<FeatureId>,
+    gussets: Vec<FeatureId>,
     datums: datum::Losses,
     extrudes: extrude::Losses,
     revolves: revolve::Losses,
@@ -61,6 +79,7 @@ pub(super) struct Out {
     raised_wraps: Vec<FeatureId>,
     sweep_options: Vec<FeatureId>,
     split_pieces: Vec<FeatureId>,
+    split_line_lengths: Vec<FeatureId>,
     /// The body moves whose stored rotation is not that of their angles.
     body_move_angles: Vec<FeatureId>,
     /// The body moves whose mates do not tell the connector on a moved body.
@@ -70,8 +89,16 @@ pub(super) struct Out {
     split_line_ways: Vec<FeatureId>,
     body_deletions: Vec<FeatureId>,
     sweep_paths: Vec<FeatureId>,
+    /// The sweeps that keep records of their path native, each with a clause that names them.
+    retained_paths: Vec<(FeatureId, String)>,
     sweep_laws: Vec<FeatureId>,
     sweep_walls: Vec<FeatureId>,
+    /// The surface features whose closing words or boxes are read.
+    surface_words: Vec<FeatureId>,
+    /// The offsets of faces whose side rests on their reversal flag.
+    offset_sides: Vec<FeatureId>,
+    /// The shells taken to have their walls inside.
+    shell_sides: Vec<FeatureId>,
     draft_roles: Vec<FeatureId>,
     /// The drafts whose object names parting edges and no face.
     draft_edges: Vec<FeatureId>,
@@ -115,6 +142,10 @@ pub(super) struct Out {
     origin_centers: Vec<FeatureId>,
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
     planar_boundaries: Vec<FeatureId>,
+    /// The sweeps whose path is one of two chains of a sketch.
+    piece_paths: Vec<FeatureId>,
+    /// The composite curves whose second list holds more references than the first.
+    composite_lists: Vec<FeatureId>,
     extension_methods: Vec<FeatureId>,
     /// The fillets of two distances, whose sides the order gives.
     fillet_distances: Vec<FeatureId>,
@@ -122,6 +153,12 @@ pub(super) struct Out {
     helix_frames: Vec<FeatureId>,
     /// The flexes with a trim plane outside their bodies.
     flex_trims: Vec<FeatureId>,
+    /// The thickens whose side and merge follow from their words.
+    thicken_words: Vec<FeatureId>,
+    /// The domes with no option byte set.
+    plain_domes: Vec<FeatureId>,
+    /// The ribs whose flags are read.
+    rib_words: Vec<FeatureId>,
 }
 
 /// The operands whose missing reading has a loss code of its own.
@@ -141,6 +178,18 @@ impl Out {
             .chain(self.revolves.profiles.picked.iter())
             .cloned()
             .collect()
+    }
+
+    pub(super) fn passed_over_contours(&self) -> Vec<(FeatureId, Option<String>)> {
+        let extrudes = self.extrudes.profiles.passed_over.iter();
+        let revolves = self.revolves.profiles.passed_over.iter();
+        extrudes.chain(revolves).cloned().collect()
+    }
+
+    pub(super) fn unmatched_contours(&self) -> Vec<(FeatureId, Option<String>)> {
+        let extrudes = self.extrudes.profiles.unmatched.iter();
+        let revolves = self.revolves.profiles.unmatched.iter();
+        extrudes.chain(revolves).cloned().collect()
     }
 
     pub(super) fn extrude_profiles_differ(
@@ -311,6 +360,16 @@ impl Out {
                 NamedCount::of(features),
             )));
         }
+        if !self.thicken_words.is_empty() {
+            let features = self.thicken_words.iter();
+            notes.push(SldprtLossCode::DesignThickenWordsAssumed.note(format!(
+                "the word after the thickness of a thicken is read as its side, `1` against the \
+                 normal of the surface, as the plates of a stored solid lie, and `0` along it, and \
+                 the next word as the merge of the result; {} thickens rest on it: {}",
+                self.thicken_words.len(),
+                NamedCount::of(features),
+            )));
+        }
         if !self.extension_methods.is_empty() {
             notes.push(SldprtLossCode::DesignExtensionMethodAssumed.note(format!(
                 "{} surface extensions store no method that the decoder reads: {}. Assumed: one \
@@ -331,6 +390,14 @@ impl Out {
                 )),
             );
         }
+        if !self.plain_domes.is_empty() {
+            notes.push(SldprtLossCode::DesignDomeFormAssumed.note(format!(
+                "{} domes set none of the option bytes that close their object: {}. Assumed: a \
+                 convex cap of the default form.",
+                self.plain_domes.len(),
+                NamedCount::of(&self.plain_domes),
+            )));
+        }
         for feature in &self.planar_boundaries {
             notes.push(
                 SldprtLossCode::DesignPlanarBoundaryDefiningPaths.note(format!(
@@ -338,6 +405,15 @@ impl Out {
                      component paths supply the boundary of the planar surface; no stored result \
                      tests that pair"
                 )),
+            );
+        }
+        for feature in &self.composite_lists {
+            notes.push(
+                SldprtLossCode::DesignCompositeCurveListAssumed.note(format!(
+                "{feature}: the composite curve stores two lists of references that differ, and \
+                 the decoder takes its members from the first; the reading of the second as \
+                 references to earlier curves is assumed (DI-6306)"
+            )),
             );
         }
         if !self.centroid_centers.is_empty() {
@@ -396,6 +472,15 @@ impl Out {
                 NamedCount::of(features)
             )));
         }
+        if !self.split_line_lengths.is_empty() {
+            let features = self.split_line_lengths.iter();
+            notes.push(SldprtLossCode::DesignSplitLineLengthRetained.note(format!(
+                "{} split lines have a dimension of their own, which is read as the length of the \
+                 projection and kept as the native option `sldprt:projection_length` (DI-5040): {}",
+                self.split_line_lengths.len(),
+                NamedCount::of(features)
+            )));
+        }
         if !self.split_pieces.is_empty() {
             let features = self.split_pieces.iter();
             notes.push(SldprtLossCode::DesignSplitPiecesAssumed.note(format!(
@@ -417,6 +502,25 @@ impl Out {
             )),
             );
         }
+        for (place, (feature, clause)) in self.retained_paths.iter().enumerate() {
+            let earlier = self.retained_paths.iter().take(place);
+            if !earlier
+                .clone()
+                .any(|(other, held)| other == feature && held == clause)
+            {
+                let text = format!("{feature} retains {clause}.");
+                notes.push(SldprtLossCode::FeatureSweepPathRetained.note(text));
+            }
+        }
+        if !self.piece_paths.is_empty() {
+            notes.push(SldprtLossCode::FeatureSweepPathPieceAssumed.note(format!(
+                "{} sweeps name a path sketch that holds a chain of curves and a chain of pieces of \
+                 their carriers, and no record names one chain; the path is taken as the chain that \
+                 ends on the plane of the section: {}",
+                self.piece_paths.len(),
+                NamedCount::of(&self.piece_paths)
+            )));
+        }
         if !self.sweep_paths.is_empty() {
             let features = self.sweep_paths.iter();
             notes.push(
@@ -427,6 +531,49 @@ impl Out {
                 NamedCount::of(features)
             )),
             );
+        }
+        if !self.shell_sides.is_empty() {
+            let features = self.shell_sides.iter();
+            notes.push(SldprtLossCode::DesignShellSideAssumed.note(format!(
+                "{} shells have zero bytes after their thickness and are taken to have their \
+                 walls inside the body, as the stored solids of such shells show; no field that \
+                 states the side is known: {}",
+                self.shell_sides.len(),
+                NamedCount::of(features)
+            )));
+        }
+        if !self.offset_sides.is_empty() {
+            let features = self.offset_sides.iter();
+            notes.push(SldprtLossCode::DesignOffsetSideAssumed.note(format!(
+                "{} offsets of faces are taken along the normals of their faces, or against them \
+                 where the object states a reversal; the normal that this flag refers to is \
+                 not established (DI-126): {}",
+                self.offset_sides.len(),
+                NamedCount::of(features)
+            )));
+        }
+        if !self.surface_words.is_empty() {
+            let features = self.surface_words.iter();
+            notes.push(SldprtLossCode::DesignSurfaceWordsAssumed.note(format!(
+                "the closing words of a surface feature are read as its solid, its merge, its \
+                 closed gap or the kind of its ruled lines, the flag of a cut by a surface as \
+                 the side that it keeps, and the boxes of a trim as the pieces that it \
+                 keeps, because the features that follow agree with this reading; {} features \
+                 rest on it: {}",
+                self.surface_words.len(),
+                NamedCount::of(features)
+            )));
+        }
+        if !self.rib_words.is_empty() {
+            let features = self.rib_words.iter();
+            notes.push(SldprtLossCode::DesignRibWordsAssumed.note(format!(
+                "the flags 0x1, 0x2 and 0x10 of a rib are read as growth along the sketch normal, \
+                 thickness on both sides and growth to the other side of the curves, as the walls \
+                 of ribs in a stored solid lie; the end at which a draft states the thickness is \
+                 not read; {} ribs rest on it: {}",
+                self.rib_words.len(),
+                NamedCount::of(features)
+            )));
         }
         if !self.sweep_options.is_empty() {
             notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
@@ -582,7 +729,7 @@ impl Out {
                 NamedCount::of(profiles)
             )));
         }
-        for (operand, features) in &by_operand(&self.unread) {
+        for (operand, features) in &by_group(self.unread.iter().map(|(f, o)| (*o, f))) {
             let code = match *operand {
                 PATTERN_SEEDS => SldprtLossCode::DesignPatternSeedsUnread,
                 PATTERN_AXIS => SldprtLossCode::DesignPatternAxisUnread,
@@ -602,6 +749,18 @@ impl Out {
                 NamedCount::of(features),
             )));
         }
+        if !self.pattern_centers.is_empty() {
+            let features = self.pattern_centers.iter();
+            notes.push(
+                SldprtLossCode::DesignSketchPatternCenterAssumed.note(format!(
+                "{} circular patterns of sketches name no center point that stands where their \
+                 copies turn about; each is assumed to turn about the point of its sketch, or its \
+                 origin, that stands there: {}",
+                self.pattern_centers.len(),
+                NamedCount::of(features),
+            )),
+            );
+        }
         if !self.deformations.is_empty() {
             let features = self.deformations.iter();
             notes.push(SldprtLossCode::DesignDeformationNative.note(format!(
@@ -611,8 +770,48 @@ impl Out {
                 NamedCount::of(features),
             )));
         }
+        if !self.gussets.is_empty() {
+            let features = self.gussets.iter();
+            notes.push(SldprtLossCode::DesignGussetShapeNative.note(format!(
+                "{} gussets keep the dimensions of their shape as native options: {}",
+                self.gussets.len(),
+                NamedCount::of(features),
+            )));
+        }
+        if !self.molds.is_empty() {
+            let features = self.molds.iter();
+            notes.push(SldprtLossCode::DesignMoldOperandNative.note(format!(
+                "{} mold features keep the operands that CADIR has no form for as native options; \
+                 the loops of a shut-off surface stand in one boundary: {}",
+                self.molds.len(),
+                NamedCount::of(features),
+            )));
+        }
+        if !self.weld_beads.is_empty() {
+            let features = self.weld_beads.iter();
+            notes.push(SldprtLossCode::DesignWeldBeadNative.note(format!(
+                "{} weld beads keep their face sets, sizes and side words as native options: {}",
+                self.weld_beads.len(),
+                NamedCount::of(features),
+            )));
+        }
+        if !self.members.is_empty() {
+            let features = self.members.iter();
+            notes.push(SldprtLossCode::DesignMemberLayoutNative.note(format!(
+                "{} structural members keep the placement of the profile, the words of the segments \
+                 and the trims as native options: {}",
+                self.members.len(),
+                NamedCount::of(features),
+            )));
+        }
         notes.extend(operand_note(&merge_unread(&self.unread, configured_unread)));
         notes
+    }
+
+    /// Adds the sweep paths that the projection `other` of a configuration retains.
+    pub(super) fn retain_paths_of(&mut self, other: &Self) {
+        let paths = other.retained_paths.iter();
+        self.retained_paths.extend(paths.cloned());
     }
 
     pub(super) fn unread_operands(&self) -> Vec<(FeatureId, &'static str)> {
@@ -637,28 +836,54 @@ pub(super) fn merge_unread(
     merged
 }
 
-pub(super) fn adds_material(record: &records::Feature) -> bool {
-    matches!(
-        record.input_class.as_deref(),
-        Some("moRevolution_c" | "moRevolutionThin_c" | "moSweep_c" | "moBlend_c" | "moNetBlend_c")
-    )
+/// Whether a boundary feature makes a surface. The history writes a solid boundary as a `Boundary`
+/// element and a boundary surface as a `Feature` element.
+fn boundary_surface(record: &records::Feature) -> bool {
+    record.input_class.as_deref() == Some("moNetBlend_c") && record.xml_tag == "Feature"
 }
 
-fn by_operand<'u>(
-    unread: &'u [(FeatureId, &'static str)],
-) -> Vec<(&'static str, Vec<&'u FeatureId>)> {
-    let mut operands = Vec::<(&str, Vec<&FeatureId>)>::new();
-    for (feature, operand) in unread {
-        match operands.iter_mut().find(|(known, _)| known == operand) {
-            Some((_, features)) => features.push(feature),
-            None => operands.push((operand, vec![feature])),
+pub(super) fn adds_material(record: &records::Feature) -> bool {
+    !boundary_surface(record)
+        && matches!(
+            record.input_class.as_deref(),
+            Some(
+                "moRevolution_c"
+                    | "moRevolutionThin_c"
+                    | "moSweep_c"
+                    | "moBlend_c"
+                    | "moNetBlend_c"
+            )
+        )
+}
+
+fn is_sheet_record(record: &records::Feature) -> bool {
+    let class = record.input_class.as_deref().unwrap_or_default();
+    matches!(
+        crate::classification::native_object_class(class),
+        crate::classification::NativeClassKind::SurfaceExtrusion
+            | crate::classification::NativeClassKind::SurfaceRevolution
+            | crate::classification::NativeClassKind::SweepReferenceSurface
+            | crate::classification::NativeClassKind::SurfaceLoft
+    ) || boundary_surface(record)
+        || matches_alnum_ascii(&record.kind, b"surfacesweep")
+        || matches_alnum_ascii(&record.kind, b"surfaceloft")
+}
+
+pub(super) fn by_group<K: PartialEq, V>(
+    items: impl IntoIterator<Item = (K, V)>,
+) -> Vec<(K, Vec<V>)> {
+    let mut groups = Vec::<(K, Vec<V>)>::new();
+    for (key, value) in items {
+        match groups.iter_mut().find(|(known, _)| known == &key) {
+            Some((_, values)) => values.push(value),
+            None => groups.push((key, vec![value])),
         }
     }
-    operands
+    groups
 }
 
 pub(super) fn operand_note(unread: &[(FeatureId, &'static str)]) -> Option<LossNote> {
-    let operands = by_operand(unread)
+    let operands = by_group(unread.iter().map(|(feature, operand)| (*operand, feature)))
         .iter()
         .map(|(operand, features)| {
             let features = features.iter().map(|feature| feature.as_str().to_owned());
@@ -745,66 +970,118 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
         .map(|(hole, profile)| (hole.id.clone(), profile))
         .collect();
     let mut body = false;
-    for feature in features {
+    for feature in features.iter_mut() {
         let before = body;
-        body |= changes_body(feature, context.read);
+        let record = context.read.record(feature);
         if matches!(
             &feature.definition.operation,
             FeatureOperation::Native { .. }
         ) {
-            if let Some(record) = context.read.record(feature) {
+            if let Some(record) = record {
                 native_parents(context, feature, record);
             }
         }
-        let FeatureOperation::Unresolved { family, .. } = feature.definition.operation else {
-            continue;
-        };
-        let Some(record) = context.read.record(feature) else {
-            continue;
-        };
-        let unread = out.unread.len();
-        let bound = out.bound.len();
-        let operation = read(
-            family,
-            Reader {
-                feature,
-                record,
-                context,
-                geometry_hole_profiles: &geometry_hole_profiles,
-                body: before,
-                out: &mut out,
-            },
-        );
-        if let Some(operation) = operation {
-            feature.definition.operation = operation;
-            let offset = context.read.datums.offsets.contains_key(&record.id);
-            let shown = !record.parameters.is_empty()
-                && context.read.children(record).iter().any(|sketch| {
-                    let mut own = record.parameters.iter();
-                    own.all(|(name, text)| sketch.parameters.get(name) == Some(text))
-                });
-            let mut names = record.parameters.keys().map(NonBlankString::as_str);
-            let free = !shown
-                && names.any(|name| {
-                    let parameter = context.entries.owned(&feature.id, name);
-                    let parameter = parameter.filter(|own| !context.entries.repeats(own));
-                    parameter.is_some_and(|parameter| {
-                        let mut held = out.bound[bound..].iter().map(|(held, _)| held);
-                        !((offset && name == "D1") || held.any(|held| held == parameter))
-                    })
-                });
-            if free {
-                let operand = "a dimension that no operand holds";
-                out.unread.push((feature.id.clone(), operand));
+        if let FeatureOperation::Unresolved { family, .. } = feature.definition.operation {
+            if let Some(record) = record {
+                let unread = out.unread.len();
+                let bound = out.bound.len();
+                let operation = read(
+                    family,
+                    Reader {
+                        feature,
+                        record,
+                        context,
+                        geometry_hole_profiles: &geometry_hole_profiles,
+                        body: before,
+                        out: &mut out,
+                    },
+                );
+                if let Some(operation) = operation {
+                    feature.definition.operation = operation;
+                    let offset = context.read.datums.offsets.contains_key(&record.id);
+                    let mut names = record.parameters.keys().map(NonBlankString::as_str);
+                    let free = names.any(|name| {
+                        let parameter = context.entries.owned(&feature.id, name);
+                        let parameter = parameter.filter(|own| !context.entries.repeats(own));
+                        parameter.is_some_and(|parameter| {
+                            let mut held = out.bound[bound..].iter().map(|(held, _)| held);
+                            !((offset && name == "D1")
+                                || held.any(|held| held == parameter)
+                                || context.read.shows_sketch_dimension(record, name))
+                        })
+                    });
+                    if free {
+                        let operand = "a dimension that no operand holds";
+                        out.unread.push((feature.id.clone(), operand));
+                    }
+                    if out.unread.len() > unread {
+                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                    }
+                } else {
+                    native_parents(context, feature, record);
+                }
             }
-            if out.unread.len() > unread {
-                feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+        }
+        let modeled_thread = record
+            .and_then(|record| record.input_class.as_deref())
+            .is_some_and(|class| class == super::swept::MODELED_THREAD_CLASS);
+        body |= changes_body(feature, context.read)
+            && (modeled_thread
+                || (record.is_none_or(|record| !is_sheet_record(record))
+                    && makes_solid(&feature.definition.operation)));
+    }
+    join_no_solid(features, context, &mut out);
+    out
+}
+
+/// The merge word of a thicken can stay set where no solid stands before the thicken, which then
+/// makes a new body.
+fn join_no_solid(features: &mut [Feature], context: &Context<'_>, out: &mut Out) {
+    let place = |feature: &Feature| context.order.get(&feature.id).copied();
+    let solids = features
+        .iter()
+        .filter(|feature| !feature.is_suppressed() && makes_solid(&feature.definition.operation));
+    let Some(first) = solids.filter_map(place).min() else {
+        return;
+    };
+    for feature in features.iter_mut() {
+        let earlier = place(feature).is_some_and(|place| place <= first);
+        if earlier && matches!(&feature.definition.operation, FeatureOperation::Thicken(_)) {
+            if let Some(path) = feature.definition.operation.promote_leading_new_body() {
+                out.inferred.push((feature.id.clone(), path));
             }
-        } else {
-            native_parents(context, feature, record);
         }
     }
-    out
+}
+
+const BASE_FLANGE_KIND: &str = "sldprt:base_flange";
+
+/// Whether `operation` makes a solid where none stands before it. An operation whose result the
+/// decoder does not know counts as one that does, and so does a knit that can close into a solid.
+fn makes_solid(operation: &FeatureOperation) -> bool {
+    use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+    use cadmpeg_ir::design::options::Solidify;
+
+    if let Some(output) = operation.solid_output() {
+        return output.body != Some(cadmpeg_ir::design::options::BodyForm::Sheet);
+    }
+    match operation {
+        // The other kinds change a wall.
+        FeatureOperation::SheetMetal(sheet) => match &sheet.kind {
+            SheetMetalKind::Wall { .. } => true,
+            SheetMetalKind::Native(kind) => kind.as_str() == BASE_FLANGE_KIND,
+            _ => false,
+        },
+        FeatureOperation::Knit(knit) => knit.output.solid != Some(Solidify::Sheet),
+        FeatureOperation::Thicken(_)
+        | FeatureOperation::Primitive(_)
+        | FeatureOperation::BoundaryFill(_)
+        | FeatureOperation::Form(_)
+        | FeatureOperation::Stored { .. }
+        | FeatureOperation::Unresolved { .. }
+        | FeatureOperation::Native { marker: None, .. } => true,
+        _ => false,
+    }
 }
 
 pub(super) fn break_corners(
@@ -840,6 +1117,42 @@ pub(super) fn break_corners(
         }
     }
     stated
+}
+
+/// The edges that the edge records of each edge flange name, for the flanges whose edges all have
+/// names in the design.
+pub(super) fn flange_edges(
+    features: &[Feature],
+    context: &Context<'_>,
+    out: &mut Out,
+) -> BTreeMap<FeatureId, Vec<Picked>> {
+    let geometry_hole_profiles = std::collections::HashMap::new();
+    let mut edges = BTreeMap::new();
+    for feature in features {
+        let Some(record) = context
+            .read
+            .record(feature)
+            .filter(|record| record.input_class.as_deref() == Some(EDGE_FLANGE_CLASS))
+        else {
+            continue;
+        };
+        let Some(stored) = context.read.named(record, ExactProfiles::flange_edges) else {
+            continue;
+        };
+        let reader = Reader {
+            feature,
+            record,
+            context,
+            geometry_hole_profiles: &geometry_hole_profiles,
+            body: true,
+            out: &mut *out,
+        };
+        let picks = stored.into_iter().map(|edge| reader.entity(edge));
+        if let Some(picks) = picks.collect::<Option<Vec<_>>>() {
+            edges.insert(feature.id.clone(), picks);
+        }
+    }
+    edges
 }
 
 fn native_parents(context: &Context<'_>, feature: &Feature, record: &records::Feature) {
@@ -878,7 +1191,7 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::Shell => Some(dressup::shell(reader)),
         OperationFamily::Hole => Some(hole::hole(reader)),
         OperationFamily::Thread
-            if reader.record.input_class.as_deref() == Some("moSweepThread_c") =>
+            if reader.record.input_class.as_deref() == Some(super::swept::MODELED_THREAD_CLASS) =>
         {
             Some(thread::modeled_thread(reader))
         }

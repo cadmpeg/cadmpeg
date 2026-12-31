@@ -1,5 +1,7 @@
 //! The bytes that can end a thread feature (`moSweepThread_c`) after its last object.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::f64s;
 use crate::carchive::reader::{Reader, Res, V};
 
@@ -10,13 +12,11 @@ pub(super) const END_POINT_ASSUMED: &str = "a thread feature that ends its strea
 /// Where the point starts that a thread can write after its last object: [`END_POINT_LEAD`] zero
 /// bytes, three f64 that are not all zero and zero bytes up to the end of the stream.
 pub(super) fn end_point_at(r: &Reader<'_>) -> Option<usize> {
-    let at = r.p + END_POINT_LEAD;
-    let end = at + 3 * 8;
-    (end <= r.len()
-        && r.zeros(r.p, END_POINT_LEAD)
-        && !r.zeros(at, end - at)
-        && r.zeros(end, r.len() - end))
-    .then_some(at)
+    const POINT_BYTES: usize = 3 * 8;
+    let at = r.p.checked_add(END_POINT_LEAD)?;
+    let end = at.checked_add(POINT_BYTES)?;
+    let tail = r.len().checked_sub(end)?;
+    (r.zeros(r.p, END_POINT_LEAD) && !r.zeros(at, POINT_BYTES) && r.zeros(end, tail)).then_some(at)
 }
 
 pub(super) fn end_point(r: &mut Reader<'_>) -> Res<V> {
@@ -35,16 +35,17 @@ const THREAD_VALUES: usize = 33;
 /// The threads on one millimetre of the cosmetic thread whose first string stands at `strings`, after
 /// u32 `1`.
 pub(super) fn per_mm(r: &Reader<'_>, strings: usize) -> Option<f64> {
+    let min_at = r.p.checked_add(4)?;
     let at = strings
         .checked_sub(THREAD_VALUES)
-        .filter(|at| *at >= r.p + 4)?;
+        .filter(|at| *at >= min_at)?;
     let positive = |at: usize| {
         r.pf64(at)
             .ok()
             .filter(|value| value.is_finite() && *value > 0.0)
     };
-    positive(at + 16)?;
-    (r.pu32(at - 4).ok()? == 1 && r.zeros(at + 24, 1))
+    positive(at.checked_add(16)?)?;
+    (r.pu32(at.checked_sub(4)?).ok()? == 1 && r.zeros(at.checked_add(24)?, 1))
         .then(|| positive(at))
         .flatten()
 }

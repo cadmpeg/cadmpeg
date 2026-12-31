@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Dress-up and holes (§6.4).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::options::{self, BooleanAt};
 use super::{error, picks, warning, Site};
 use cadmpeg_core::matching;
@@ -20,7 +22,7 @@ use cadmpeg_ir::design::ops::dressup::{
     TransitionKind,
 };
 use cadmpeg_ir::design::ops::shared::Limit;
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane, SpatialCurve};
+use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchPlane, SpatialCurve};
 use cadmpeg_ir::design::selection::{
     DatumPart, OrderedSelection, PickTarget, Picked, PrincipalEntity, SetSelection,
 };
@@ -119,7 +121,11 @@ fn check_fillet_set(site: Site<'_, '_>, set: &FilletSet, findings: &mut Vec<Find
                     ),
                 );
             }
-            let holds = usize::from(first.hold.is_some()) + usize::from(second.hold.is_some());
+            let holds = match (first.hold.is_some(), second.hold.is_some()) {
+                (true, true) => 2,
+                (true, false) | (false, true) => 1,
+                (false, false) => 0,
+            };
             (Some(section), holds)
         }
         FilletSet::FullRound {
@@ -734,14 +740,7 @@ fn resolve_pick_points(
     match &pick.target {
         PickTarget::SketchEntity(entity_id) => {
             let entity = index.sketch_entities.get(entity_id.as_str())?;
-            let curve = match &entity.definition {
-                EntityDefinition::Free(curve) => curve,
-                EntityDefinition::Defined {
-                    solved: Some(curve),
-                    ..
-                } => curve,
-                EntityDefinition::Defined { solved: None, .. } => return None,
-            };
+            let curve = entity.definition.solved_curve()?;
             let sketch = index.sketches.get(entity.sketch.as_str())?;
             let owner_frame = frames::values_frame(index, sketch.owner.as_str(), None)?;
             match curve {
@@ -761,14 +760,7 @@ fn resolve_pick_points(
         }
         PickTarget::SpatialSketchEntity(entity_id) => {
             let entity = index.spatial_sketch_entities.get(entity_id.as_str())?;
-            let curve = match &entity.definition {
-                EntityDefinition::Free(curve) => curve,
-                EntityDefinition::Defined {
-                    solved: Some(curve),
-                    ..
-                } => curve,
-                EntityDefinition::Defined { solved: None, .. } => return None,
-            };
+            let curve = entity.definition.solved_curve()?;
             let SpatialCurve::Point(pt3) = curve else {
                 return None;
             };
@@ -789,14 +781,10 @@ fn resolve_pick_points(
             let want_arcs = centers.is_some_and(|c| c.contains(&CenterSource::Arcs));
             let mut out = Vec::new();
             for entity in index.sketch_entities_of(sketch_id.as_str()) {
-                let curve = match &entity.definition {
-                    EntityDefinition::Free(curve) => curve,
-                    EntityDefinition::Defined {
-                        solved: Some(curve),
-                        ..
-                    } => curve,
-                    EntityDefinition::Defined { solved: None, .. } => return None,
-                };
+                if entity.construction == Some(true) {
+                    continue;
+                }
+                let curve = entity.definition.solved_curve()?;
                 match curve {
                     PlanarCurve::Point(pt) if want_points => {
                         out.push(frames::point(owner_frame, frame.model_point(pt.get()))?);
@@ -1010,9 +998,14 @@ fn check_bore(site: Site<'_, '_>, bore: &Bore, findings: &mut Vec<Finding>) {
         _ => None,
     };
     for cone in cones.into_iter().flatten().chain(head_cone) {
-        let stated = usize::from(cone.diameter.is_some())
-            + usize::from(cone.depth.is_some())
-            + usize::from(cone.angle.is_some());
+        let stated = [
+            cone.diameter.is_some(),
+            cone.depth.is_some(),
+            cone.angle.is_some(),
+        ]
+        .into_iter()
+        .filter(|present| *present)
+        .count();
         if stated > 2 {
             error(
                 findings,

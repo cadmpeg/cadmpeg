@@ -270,18 +270,23 @@ impl GeometryDiff {
 
     fn tsv(&self, out: &mut impl Write) -> io::Result<()> {
         let comparison = &self.comparison;
-        writeln!(out, "{}", HEADER.join("\t"))?;
+        crate::query::write_tsv_row(out, HEADER)?;
         for pair in comparison.pairs() {
             for row in pair.quantities() {
-                writeln!(out, "{}", row_cells(pair.a(), pair.b(), row).join("\t"))?;
+                crate::query::write_tsv_row(out, row_cells(pair.a(), pair.b(), row))?;
             }
         }
         for row in comparison.document() {
-            writeln!(out, "{}", row_cells("document", "document", row).join("\t"))?;
+            crate::query::write_tsv_row(out, row_cells("document", "document", row))?;
         }
-        let padding = "\t".repeat(HEADER.len() - 3);
-        let mut marker =
-            |a: &str, b: &str, quantity: &str| writeln!(out, "{a}\t{b}\t{quantity}{padding}");
+        let mut marker = |a: &str, b: &str, quantity: &str| {
+            crate::query::write_tsv_row(
+                out,
+                [a, b, quantity]
+                    .into_iter()
+                    .chain(std::iter::repeat_n("", HEADER.len() - 3)),
+            )
+        };
         for pair in comparison.pairs() {
             if pair.pairing() == Pairing::Signature {
                 marker(pair.a(), pair.b(), "signature_pair")?;

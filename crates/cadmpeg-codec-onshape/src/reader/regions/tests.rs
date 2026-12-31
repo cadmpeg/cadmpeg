@@ -292,7 +292,7 @@ fn long_escaped_ids_exhaust_bytes_before_boundary_expansion() {
         &json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
     );
     let mut recovery = Recovery::default();
-    recovery.budget.bytes = 1024;
+    recovery.budget.bytes = cadmpeg_core::decode::WorkBudget::new(1024);
     assert_eq!(
         exterior_region(
             "synthetic:model:sketch#frame",
@@ -303,12 +303,12 @@ fn long_escaped_ids_exhaust_bytes_before_boundary_expansion() {
         .unwrap_err(),
         BUDGET_LOSS
     );
-    assert_eq!(recovery.budget.bytes, 0);
-    assert!(recovery.budget.output > 0);
+    assert_eq!(recovery.budget.bytes.remaining(), 0);
+    assert!(recovery.budget.output.remaining() > 0);
     assert_eq!(recovery.check().unwrap_err(), BUDGET_LOSS);
-    let work = recovery.budget.work;
+    let work = recovery.budget.work.remaining();
     assert_eq!(recovery.budget.work(1).unwrap_err(), BUDGET_LOSS);
-    assert_eq!(recovery.budget.work, work);
+    assert_eq!(recovery.budget.work.remaining(), work);
 }
 
 #[test]
@@ -321,9 +321,9 @@ fn cached_topology_still_charges_cumulative_output_and_work() {
         );
         let mut recovery = Recovery::default();
         if output_limited {
-            recovery.budget.output = 10;
+            recovery.budget.output = cadmpeg_core::decode::WorkBudget::new(10);
         } else {
-            recovery.budget.work = 200;
+            recovery.budget.work = cadmpeg_core::decode::WorkBudget::new(200);
         }
         exterior_region(
             "synthetic:model:sketch#frame",
@@ -332,7 +332,7 @@ fn cached_topology_still_charges_cumulative_output_and_work() {
             &mut recovery,
         )
         .unwrap();
-        let after_first = recovery.budget.work;
+        let after_first = recovery.budget.work.remaining();
         exterior_region(
             "synthetic:model:sketch#frame",
             std::slice::from_ref(&witness),
@@ -345,11 +345,11 @@ fn cached_topology_still_charges_cumulative_output_and_work() {
             eprintln!(
                 "Cached recovery: first {} work units, next {} work units",
                 200 - after_first,
-                after_first - recovery.budget.work
+                after_first - recovery.budget.work.remaining()
             );
         }
         if !output_limited {
-            assert!(after_first - recovery.budget.work < 200 - after_first);
+            assert!(after_first - recovery.budget.work.remaining() < 200 - after_first);
         }
         let mut refused = false;
         for _ in 0..20 {
@@ -793,12 +793,7 @@ fn walk_case(sketch: &[(&str, Value)]) -> (Mapping<bool>, Vec<Edge>) {
         .find(|entity| entity.id.as_str() == id("entity", &format!("{NATIVE}/T")))
         .unwrap();
     let mut edges = vec![Edge::from_solved(source, None).unwrap()];
-    let result = walk_boundary(
-        &mut edges,
-        &solved,
-        &BTreeMap::new(),
-        &mut Recovery::default().budget,
-    );
+    let result = walk_boundary(&mut edges, &solved, &BTreeMap::new());
     (result, edges)
 }
 
@@ -1002,14 +997,20 @@ fn many_interior_segments_stay_inside_the_work_limit() {
     let curves: Vec<_> = (0..count)
         .map(|index| {
             let x = f64::from(u32::try_from(index).unwrap());
-            edge(&format!("s{index}"), &line([x, 0.0], [x + 0.5, 0.5]))
+            (format!("s{index}"), line([x, 0.0], [x + 0.5, 0.5]))
         })
         .collect();
-    let mut budget = Budget {
-        work: WORK_LIMIT,
-        output: 0,
-        bytes: 0,
-        exhausted: false,
-    };
-    assert!(interior_line_trees(&curves, |_| false, |_| true, 1e-9, &mut budget).unwrap());
+    let solved = trim_sketch(
+        &curves
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.clone()))
+            .collect::<Vec<_>>(),
+    );
+    let entities: Vec<_> = solved
+        .entities
+        .iter()
+        .map(|e| e.planar(&solved.id).unwrap())
+        .collect();
+    let arrangement = Arrangement::with_cuts(&entities, &solved.id, 1e-9, &[]).unwrap();
+    assert!(arrangement.faces().is_ok());
 }

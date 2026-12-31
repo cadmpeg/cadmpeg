@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bulkstream and sketch/design record encoders for source-less generation.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::push_lp_text;
@@ -116,7 +118,7 @@ pub(super) fn native_tolerant_coedge_extension(
                 curve,
                 use_curve.parameter_range,
             ) {
-                (*parameter_range).map(cadmpeg_ir::units::FiniteVector::get)
+                (*parameter_range).map(cadmpeg_ir::scalar::FiniteVector::get)
             } else {
                 Some(use_curve.parameter_range.endpoints())
             };
@@ -148,7 +150,7 @@ pub(super) fn native_tolerant_coedge_extension(
 }
 
 pub(super) fn member_run_loss(native: &F3dNative) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    cadmpeg_ir::codec::write::value_unwritable(
+    cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these sketch headers without their member run: the written header form stores the reference list and the base-record slot",
         native
@@ -196,7 +198,7 @@ pub(super) fn encode_design_bulkstream(
         .map(u64::from)
         .collect::<BTreeSet<_>>();
     let mut out = DesignRecords::default();
-    for reference in standalone_references(native) {
+    for reference in standalone_references(native)? {
         out.raw(persistent_reference_name(reference.kind))
             .u32(2)
             .u32(14)
@@ -292,7 +294,15 @@ pub(super) fn encode_design_bulkstream(
             records
                 .primaries
                 .iter()
-                .map(|&(record_index, offset)| (record_index, base + offset)),
+                .map(|&(record_index, offset)| {
+                    let offset = base.checked_add(offset).ok_or_else(|| {
+                        CodecError::NotImplemented(
+                            "Design bulk record offset overflows usize".into(),
+                        )
+                    })?;
+                    Ok((record_index, offset))
+                })
+                .collect::<Result<Vec<_>, CodecError>>()?,
         );
         without_primary.extend(
             records
@@ -694,7 +704,10 @@ fn encode_sketch_relation(
         results: &results,
         last: last.unwrap_or(0),
     })?;
-    let written = out.bytes.len() - start;
+    let written =
+        out.bytes.len().checked_sub(start).ok_or_else(|| {
+            CodecError::malformed("sketch relation record shrunk during encoding")
+        })?;
     if let Some(missing) = SKETCH_RELATION_RECORD_FILLED_LEN.checked_sub(written) {
         out.zeros(missing);
     }
@@ -716,7 +729,13 @@ pub(super) fn encode_configuration_root(
     out.record(class_tag, record_index)
         .u32(root::ZERO_U32_VALUE)
         .lp_ascii(crate::design::decode::configuration_root::ROOT_KEY)?
-        .zeros(root::CONSTANT_ONE - root::ZERO_RUN_11)
+        .zeros(
+            root::CONSTANT_ONE
+                .checked_sub(root::ZERO_RUN_11)
+                .ok_or_else(|| {
+                    CodecError::malformed("configuration root prefix layout underflows")
+                })?,
+        )
         .raw(&root::CONSTANT_ONE_VALUE.to_le_bytes())
         .lp_utf16(table_id)?
         .lp_utf16(row_id)?
@@ -737,38 +756,41 @@ fn construction_recipe_name(kind: ConstructionRecipeKind) -> &'static str {
     }
 }
 
-fn standalone_references(native: &F3dNative) -> Vec<&PersistentReference> {
+fn standalone_references(native: &F3dNative) -> Result<Vec<&PersistentReference>, CodecError> {
     let mut restated = BTreeMap::<(u8, u64), usize>::new();
-    let mut restate = |kind: PersistentReferenceKind, value: u64| {
-        *restated
+    let mut restate = |kind: PersistentReferenceKind, value: u64| -> Result<(), CodecError> {
+        let count = restated
             .entry((reference_kind_key(kind), value))
-            .or_default() += 1;
+            .or_default();
+        *count = count.checked_add(1_usize).ok_or_else(|| {
+            CodecError::NotImplemented("persistent reference count overflows usize".into())
+        })?;
+        Ok(())
     };
     for point in &native.sketch_points {
         if let Some(persistent_id) = point.persistent_id() {
-            restate(PersistentReferenceKind::Point, persistent_id);
+            restate(PersistentReferenceKind::Point, persistent_id)?;
         }
     }
     for curve in &native.sketch_curve_identities {
         restate(
             PersistentReferenceKind::CurvePrimary,
             curve.primary_id.get(),
-        );
-        restate(PersistentReferenceKind::CurveSecondary, curve.secondary_id);
+        )?;
+        restate(PersistentReferenceKind::CurveSecondary, curve.secondary_id)?;
     }
-    native
-        .persistent_references
-        .iter()
-        .filter(|reference| {
-            match restated.get_mut(&(reference_kind_key(reference.kind), reference.value)) {
-                Some(count) if *count > 0 => {
-                    *count -= 1;
-                    false
-                }
-                _ => true,
+    let mut standalone = Vec::new();
+    for reference in &native.persistent_references {
+        match restated.get_mut(&(reference_kind_key(reference.kind), reference.value)) {
+            Some(count) if *count > 0 => {
+                *count = count.checked_sub(1_usize).ok_or_else(|| {
+                    CodecError::malformed("persistent reference restatement count underflowed")
+                })?;
             }
-        })
-        .collect()
+            _ => standalone.push(reference),
+        }
+    }
+    Ok(standalone)
 }
 
 fn reference_kind_key(kind: PersistentReferenceKind) -> u8 {

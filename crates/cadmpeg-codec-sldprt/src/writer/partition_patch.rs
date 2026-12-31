@@ -7,8 +7,9 @@ use std::mem::discriminant;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::display::DisplayIndex;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
@@ -388,7 +389,12 @@ fn patch_surface(
         (
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(old)),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(new)),
-        ) => crate::brep::patch::patch_nurbs_surface(payload, offset, old, new),
+        ) => {
+            use cadmpeg_parasolid::xt::emitted::spline::surface_patch_plan;
+            crate::brep::patch::patch_nurbs(payload, offset, |b, o| {
+                surface_patch_plan(b, o, old, new, IR_TO_NATIVE)
+            })
+        }
         (_, geometry @ SurfaceGeometry::Solved(solved)) => {
             let values = cadmpeg_parasolid::xt::encode::surface_values(
                 geometry,
@@ -413,7 +419,10 @@ fn patch_curve(
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(new)),
     ) = (old, new)
     {
-        return crate::brep::patch::patch_nurbs_curve(payload, offset, old, new);
+        use cadmpeg_parasolid::xt::emitted::spline::curve_patch_plan;
+        return crate::brep::patch::patch_nurbs(payload, offset, |b, o| {
+            curve_patch_plan(b, o, old, new, IR_TO_NATIVE)
+        });
     }
     let values = cadmpeg_parasolid::xt::encode::curve_values(new, IR_TO_NATIVE, XT_PRODUCT_LABEL)?;
     Ok(patch_record_values(payload, record_ends, offset, &values))

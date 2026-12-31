@@ -10,11 +10,12 @@ use cadmpeg_ir::codec::write::{
     target::{target_loss_kind, TargetRequest, SOURCE_DIALECT_DISPLACED},
     EncodeError, EncodeInput, Encoder, ExportPlan,
 };
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::examples::unit_cube;
+use cadmpeg_ir::SourceMeta;
 
 use crate::codec::StepCodec;
-use crate::dialect::StepSchema;
+use crate::dialect::{StepSchema, StepWriteTarget};
 use crate::options::StepWriteOptions;
 use crate::test_support::exchange::decode_source;
 
@@ -269,20 +270,21 @@ fn a_dialect_changing_explicit_write_charges_displacement_by_name() {
     assert!(loss.message.contains("step:ap214"));
 }
 
-/// The catalog is exactly the six schemas the writer emits, in both directions,
-/// and each is reachable by its alias as well as its id. The read-side identity
-/// rows — `step:ap242`, `step:unknown`, and the four alternate encodings — are
-/// deliberately absent: no request makes this writer produce them.
+/// The catalog is the six Part 21 schemas plus the two AP242 XML package
+/// targets that the writer emits, in both directions, and each is reachable by
+/// its alias as well as its id. The remaining read-side identity rows —
+/// `step:ap242`, `step:unknown`, `step:part28-xml`, and `step:part26-hdf5` —
+/// are deliberately absent: no request makes this writer produce them.
 #[test]
 fn the_catalog_is_the_schemas_the_writer_emits() {
     let encoder = StepCodec::default();
     let targets = Encoder::targets(&encoder);
-    assert_eq!(targets.len(), StepSchema::ALL.len());
-    for schema in StepSchema::ALL {
+    assert_eq!(targets.len(), StepWriteTarget::ALL.len());
+    for entry in StepWriteTarget::ALL {
         let (_, target) = targets
-            .find(schema.descriptor().id.as_str())
-            .unwrap_or_else(|| panic!("{schema:?} has no catalog row"));
-        assert!(!target.aliases.is_empty(), "{schema:?}");
+            .find(entry.descriptor().id.as_str())
+            .unwrap_or_else(|| panic!("{entry:?} has no catalog row"));
+        assert!(!target.aliases.is_empty(), "{entry:?}");
         for alias in target.aliases {
             assert_eq!(
                 targets.find(alias).map(|(_, row)| &row.id),
@@ -292,10 +294,10 @@ fn the_catalog_is_the_schemas_the_writer_emits() {
     }
     for target in targets {
         assert!(
-            StepSchema::ALL
+            StepWriteTarget::ALL
                 .into_iter()
-                .any(|schema| schema.descriptor().id.as_str() == target.id.as_str()),
-            "catalog row {} names no schema",
+                .any(|entry| entry.descriptor().id.as_str() == target.id.as_str()),
+            "catalog row {} names no write target",
             target.id
         );
     }
@@ -303,8 +305,6 @@ fn the_catalog_is_the_schemas_the_writer_emits() {
         "step:ap242",
         "step:unknown",
         "step:part28-xml",
-        "step:ap242-bo-model-xml",
-        "step:ap242-domain-model-xml",
         "step:part26-hdf5",
     ] {
         assert!(targets.find(id).is_none(), "{id}");

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::math::Point3;
+use crate::scalar::FinitePoint3;
 use crate::subd::{SubdVertex, SubdVertexTag};
-use crate::units::FinitePoint3;
 use cadmpeg_core::serde_erase::json;
 
 #[test]

@@ -63,3 +63,26 @@ fn a_direction_of_other_than_unit_length_states_no_axis() {
         assert_eq!(found.axis, None);
     }
 }
+
+#[test]
+fn non_positive_or_nan_axis_length_states_no_axis() {
+    for length in [-0.0, -1.0, f64::NAN] {
+        let mut invalid = pattern("CirPattern1", TAU);
+        invalid.axis = Some(([length, 0.0, 0.0005, 0.0, 0.0, 1.0, 0.0], 1));
+        let found = walked_circular(&walked(vec![invalid]), "lane", "CirPattern1", listed).unwrap();
+        assert_eq!(found.axis, None, "length {length}");
+    }
+    let mut infinite = pattern("CirPattern1", TAU);
+    infinite.axis = Some(([0.0, 0.0, 0.0005, 0.0, 0.0, 1.0, 0.0], 1));
+    let found = walked_circular(&walked(vec![infinite]), "lane", "CirPattern1", listed).unwrap();
+    assert!(found.axis.is_some());
+    assert_eq!(found.segment, None);
+
+    let mut zero_segment = pattern("CirPattern1", TAU);
+    zero_segment.axis = Some(([0.0, 0.0, 0.0005, 0.0, 0.0, 1.0, 0.0], 1));
+    zero_segment.axis_line = true;
+    let found =
+        walked_circular(&walked(vec![zero_segment]), "lane", "CirPattern1", listed).unwrap();
+    assert_eq!(found.axis, None);
+    assert_eq!(found.segment, None);
+}

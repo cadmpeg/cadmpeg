@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Body, BodyKind, LoopBoundary, Shell};
@@ -545,11 +545,7 @@ fn assert_body_topology(
 }
 
 fn shell_for_id<'a>(geometry: &'a Topology, shell_id: &str) -> &'a Shell {
-    geometry
-        .shells
-        .iter()
-        .find(|shell| shell.id.as_str() == shell_id)
-        .unwrap_or_else(|| panic!("missing shell {shell_id}"))
+    cadmpeg_test_support::ids::find_by_id(&geometry.shells, shell_id, |s| s.id.as_str())
 }
 
 fn assert_closed_shell(geometry: &Topology, shell: &Shell, expected_faces: usize) {
@@ -677,7 +673,7 @@ fn assert_surface_interpolation_points(surface: &cadmpeg_ir::geometry::nurbs::Nu
     }
 }
 
-fn points_match(points: &[cadmpeg_ir::units::FinitePoint3], expected: &[[f64; 3]]) -> bool {
+fn points_match(points: &[cadmpeg_ir::scalar::FinitePoint3], expected: &[[f64; 3]]) -> bool {
     points.len() == expected.len()
         && points.iter().zip(expected).all(|(actual, expected)| {
             let actual = actual.get();

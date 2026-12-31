@@ -6,25 +6,27 @@
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::construction::{Relation, ScalarDimension, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
-use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::eval::decode::curve_point_solved;
-use cadmpeg_ir::eval::{curve_tangent_solved, finite_or_refusal};
+use cadmpeg_ir::eval::decode::curve_point;
+use cadmpeg_ir::eval::{curve_derivative, finite_or_refusal};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{interpolate, Point3, Vector3};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::interpolate;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, Tolerances};
+use cadmpeg_ir::units::Tolerances;
 
 use super::sketches::{support_links, Attached, Scope, Targets};
 use super::Source;
-use crate::attachment::map_mode_name;
+use crate::attachment::effective_map_mode_name;
 use crate::design::resolve::index_occurrences;
 use crate::design::stored::StoredValue;
 use crate::native::PropertyRecord;
@@ -115,7 +117,9 @@ impl<'a> AttachedGeometry<'a> {
             evaluated: HashMap::new(),
         };
         for property in properties.iter().filter(|property| {
-            property.name == "MapMode" && map_mode_name(property) == Some(NORMAL_TO_EDGE)
+            property.name == "MapMode"
+                && effective_map_mode_name(|name| source.property(property.owner.as_str(), name))
+                    == Some(NORMAL_TO_EDGE)
         }) {
             let object = property.owner.as_str();
             let Some(fraction) = source
@@ -169,8 +173,13 @@ impl<'a> AttachedGeometry<'a> {
         ) {
             return Ok(());
         }
-        let point = finite_or_refusal(curve_point_solved(ctx, curve, parameter.get()))?;
-        let tangent = finite_or_refusal(curve_tangent_solved(ctx, curve, parameter.get()))?;
+        let point = finite_or_refusal(curve_point(ctx, curve, parameter.get()))?;
+        let tangent = finite_or_refusal(curve_derivative(
+            ctx,
+            curve,
+            parameter.get(),
+            cadmpeg_ir::eval::CurveDerivative::First,
+        ))?;
         if let (Some(point), Some(tangent)) = (point, tangent.and_then(|along| along.get().unit()))
         {
             self.evaluated.insert(
@@ -262,9 +271,8 @@ impl<'a> AttachedGeometry<'a> {
 
     fn vertex(&self, shape: &StoredShape<'_>, name: &str) -> Result<Point3, &'static str> {
         self.id(&shape.property.id, "Vertex", name)
-            .and_then(|id| self.records.vertices(id))
-            .and_then(|vertex| self.records.points(vertex.point.as_str()))
-            .and_then(|point| shape.point(point.position().get()))
+            .and_then(|id| crate::design::stored_shape::vertex_position(&self.records, id))
+            .and_then(|point| shape.point(point))
             .ok_or("the decoder reads no placed vertex of that name")
     }
 
@@ -519,10 +527,9 @@ impl<'a> AttachedGeometry<'a> {
         };
         let at = self
             .id(&vertex_shape.property.id, "Vertex", vertex)
-            .and_then(|id| self.records.vertices(id))
-            .and_then(|vertex| self.records.points(vertex.point.as_str()))
+            .and_then(|id| crate::design::stored_shape::vertex_position(&self.records, id))
             .ok_or("the decoder reads no stored vertex of that name")?;
-        let at = vertex_shape.point(at.position().get()).ok_or(OVERFLOW)?;
+        let at = vertex_shape.point(at).ok_or(OVERFLOW)?;
         let origin = face_shape.point(cylinder.origin().get()).ok_or(OVERFLOW)?;
         let axis = face_shape
             .vector(*cylinder.frame().axis().as_raw())
@@ -558,11 +565,7 @@ fn stored_shape<'a>(scope: &Scope<'a>, object: &str) -> Result<StoredShape<'a>, 
 }
 
 fn stored_transform(scope: &Scope<'_>, object: &str, name: &str) -> Option<Transform> {
-    match scope.source.property(object, name) {
-        Some(property) => crate::placement::placement_matrix_unreported(property)
-            .map(crate::native::frame::FiniteFrame::transform),
-        None => Some(Transform::identity()),
-    }
+    crate::placement::placement_transform_or_identity(scope.source.property(object, name))
 }
 
 fn stored_float(property: &PropertyRecord) -> Option<FiniteReal> {

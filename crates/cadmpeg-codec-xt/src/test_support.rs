@@ -97,7 +97,7 @@ pub(crate) fn place(
             None => {
                 definitions.push(cadmpeg_ir::products::ProductDefinition::root(
                     cadmpeg_ir::ids::ProductDefinitionId::mint("test:model:product#file").unwrap(),
-                    cadmpeg_ir::products::ExternalDocument::default(),
+                    cadmpeg_ir::ExternalDocument::default(),
                 ));
                 definitions.len() - 1
             }

@@ -301,6 +301,20 @@ fn normals_decode_raw_f32_and_quantized_polar() {
 }
 
 #[test]
+fn quantized_helpers_reject_out_of_range_bit_widths_and_span_words() {
+    use super::{dequantize_code, read_quantized_code};
+
+    assert_eq!(read_quantized_code(&[0xff; 8], 0, 0, 2), None);
+    assert_eq!(read_quantized_code(&[0xff; 8], 0, 1, 2), None);
+    assert_eq!(read_quantized_code(&[0xff; 8], 0, 32, 2), None);
+    assert_eq!(dequantize_code(0, 0, 0.0, 1.0), None);
+    assert_eq!(dequantize_code(1, 0, 0.0, 1.0), None);
+    assert_eq!(dequantize_code(4, 2, 0.0, 1.0), None);
+    assert_eq!(dequantize_code(1, 32, 0.0, 1.0), None);
+    assert_eq!(read_quantized_code(&[0xff; 8], 1, 31, 2), Some(0x7fff_ffff));
+}
+
+#[test]
 fn append_shell_data_transforms_normals_and_clears_when_missing() {
     let raw_pts = f32_bytes(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
     let raw_norms = f32_bytes(&[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
@@ -324,7 +338,7 @@ fn append_shell_data_transforms_normals_and_clears_when_missing() {
     append_shell_data(
         &with_normals,
         Some(&scale_x),
-        Some(&mirrored_z),
+        crate::hsf::structure::column_transform(&mirrored_z, 1.0),
         crate::hsf::shape::MILLIMETRES_PER_METRE,
         (100, 100),
         &mut mesh,

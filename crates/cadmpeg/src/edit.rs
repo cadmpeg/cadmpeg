@@ -3,15 +3,17 @@
 //! configuration edit of a loaded document, and the report of its impact.
 //! `commands::convert` loads, checks, and writes the edited document.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::anyhow;
 use cadmpeg_core::text::number_length;
 use cadmpeg_ir::changes::Literal;
-use cadmpeg_ir::design::configuration::ParameterOverride;
-use cadmpeg_ir::design::dimension::{Dimension, RefTarget};
+use cadmpeg_ir::design::configuration::{DesignConfiguration, ParameterOverride};
+use cadmpeg_ir::design::dimension::RefTarget;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
-use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::expr::format_unit;
 use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::refs::Position;
@@ -137,10 +139,10 @@ struct ReportValue {
 impl ReportValue {
     fn text(&self) -> String {
         let value = match &self.value {
-            serde_json::Value::Number(number) => number.as_f64().map_or_else(
-                || number.to_string(),
-                |value| ((value * 1e9).round() / 1e9).to_string(),
-            ),
+            serde_json::Value::Number(number) => number
+                .as_f64()
+                .map_or_else(|| number.to_string(), crate::digits::number),
+            serde_json::Value::String(text) => text.clone(),
             value => value.to_string(),
         };
         match &self.unit {
@@ -148,6 +150,27 @@ impl ReportValue {
             None => value,
         }
     }
+}
+
+fn parameter_value_text(
+    index: &DesignIndex<'_>,
+    id: &ParameterId,
+    value: Option<&Option<ParameterValue>>,
+) -> String {
+    let Some(value) = value.and_then(Option::as_ref) else {
+        return "unset".to_owned();
+    };
+    if let Some(unit) = index
+        .parameter(id)
+        .and_then(|parameter| parameter.unit.as_ref())
+        .filter(|unit| unit.canonical().is_some())
+    {
+        let text = design_projection::value_text(value, Some(unit));
+        let unit = format_unit(unit);
+        return format!("{text} {unit}");
+    }
+    report_value(index, id, Some(&Some(value.clone())))
+        .map_or_else(|| "unset".to_owned(), |value| value.text())
 }
 
 pub(crate) fn apply(
@@ -192,69 +215,71 @@ fn edit_parameters(
     }
     let before = parameter_caches(original, false, true).map_err(|error| rejected(&error))?;
     let index = DesignIndex::new(original);
-    let mut document = set_parameters(original, edits.iter())?;
+    let document = set_parameters(original, edits.iter())?;
     let trial = parameter_caches(&document, false, false).map_err(|error| rejected(&error))?;
     let changed: BTreeSet<&ParameterId> = edits
         .iter()
         .filter(|edit| !same_value(before.get(&edit.id), trial.get(&edit.id)))
         .map(|edit| &edit.id)
         .collect();
-    if changed.is_empty() {
-        let applied = edits
-            .iter()
-            .map(|edit| applied_parameter(&index, edit, &before, &before, false))
-            .collect::<Vec<_>>();
-        let summary = edits
-            .iter()
-            .map(|edit| {
-                let value = report_value(&index, &edit.id, before.get(&edit.id))
-                    .map_or_else(|| "unset".to_owned(), |value| value.text());
-                format!("edit: {} is already {value}; nothing changed", edit.name)
-            })
-            .collect();
-        return Ok((None, outcome(&empty_report(applied), summary, Vec::new())?));
-    }
-    if changed.len() < edits.len() {
-        document = set_parameters(
+    let (document, after) = if changed.is_empty() {
+        (None, None)
+    } else if changed.len() < edits.len() {
+        let document = set_parameters(
             original,
             edits.iter().filter(|edit| changed.contains(&edit.id)),
         )?;
-    }
-    let after = parameter_caches(&document, false, false).map_err(|error| rejected(&error))?;
-    let applied = edits
-        .iter()
-        .map(|edit| applied_parameter(&index, edit, &before, &after, changed.contains(&edit.id)))
-        .collect::<Vec<_>>();
-    let edited = DesignIndex::new(&document);
-    let mut summary = Vec::new();
-    for edit in edits {
-        let old = report_value(&index, &edit.id, before.get(&edit.id));
-        let new = report_value(&edited, &edit.id, after.get(&edit.id));
-        let text = |value: Option<ReportValue>| {
-            value.map_or_else(|| "unset".to_owned(), |value| value.text())
-        };
-        if changed.contains(&edit.id) {
-            summary.push(format!(
-                "edit: {} {} -> {}",
-                edit.name,
-                text(old),
-                text(new)
+        let after = parameter_caches(&document, false, false).map_err(|error| rejected(&error))?;
+        (Some(document), Some(after))
+    } else {
+        (Some(document), Some(trial))
+    };
+    let after_ref = after.as_ref().unwrap_or(&before);
+    let mut applied = Vec::with_capacity(edits.len());
+    let mut summary = Vec::with_capacity(edits.len());
+    {
+        let edited = document.as_ref().map(DesignIndex::new);
+        for edit in edits {
+            let did_change = changed.contains(&edit.id);
+            applied.push(applied_parameter(
+                &index, edit, &before, after_ref, did_change,
             ));
-        } else {
-            summary.push(format!(
-                "edit: {} is already {}; nothing changed",
-                edit.name,
-                text(old)
-            ));
+            let old = parameter_value_text(&index, &edit.id, before.get(&edit.id));
+            if did_change {
+                let new = match edited.as_ref() {
+                    Some(edited) => parameter_value_text(edited, &edit.id, after_ref.get(&edit.id)),
+                    None => old.clone(),
+                };
+                summary.push(format!("edit: {} {old} -> {new}", edit.name));
+            } else {
+                summary.push(format!(
+                    "edit: {} is already {old}; nothing changed",
+                    edit.name
+                ));
+            }
         }
     }
+    let Some(document) = document else {
+        return Ok((None, outcome(&empty_report(applied), summary, Vec::new())?));
+    };
     let seeds = changed
         .iter()
         .map(|id| DependencyNode::Parameter((*id).clone()))
         .collect::<Vec<_>>();
     let edited_ids: BTreeSet<&ParameterId> = edits.iter().map(|edit| &edit.id).collect();
-    let impact = Impact::of(&index, &edited, &before, &after, &edited_ids, seeds, None)?;
-    let (report, summary, affected) = impact.report(applied, summary);
+    let (report, summary, affected) = {
+        let edited = DesignIndex::new(&document);
+        Impact::of(
+            &index,
+            &edited,
+            &before,
+            after_ref,
+            &edited_ids,
+            seeds,
+            None,
+        )?
+        .report(applied, summary)
+    };
     Ok((Some(document), outcome(&report, summary, affected)?))
 }
 
@@ -537,13 +562,18 @@ fn switched_features(
     let after_states = after
         .configured_feature_states(switched.scope, switched.new)
         .map_err(|error| rejected(&error))?;
+    let before_base = || match before.configured_feature_states(switched.scope, None) {
+        Ok(states) => Ok(Some(states)),
+        Err(EditError::Unstated { .. }) => Ok(None),
+        Err(error) => Err(rejected(&error)),
+    };
     let before_states = match switched.old {
         Some(old) => match before.configured_feature_states(switched.scope, old) {
             Ok(states) => Some(states),
             Err(EditError::Unstated { .. }) => None,
             Err(error) => return Err(rejected(&error)),
         },
-        None => None,
+        None => before_base()?,
     };
     let mut features = BTreeSet::new();
     if let Some(before_states) = before_states {
@@ -553,22 +583,8 @@ fn switched_features(
             }
         }
     } else {
-        let base_features: BTreeMap<&FeatureId, &Feature> = before
-            .design
-            .features
-            .iter()
-            .map(|feature| (&feature.id, feature))
-            .collect();
         for (id, after_state) in &after_states {
-            let before_suppressed = match base_features.get(id) {
-                Some(feature) => {
-                    base_feature_suppressed(before, feature).map_err(|error| rejected(&error))?
-                }
-                None => false,
-            };
-            if before_suppressed != after_state.suppressed.unwrap_or(false)
-                || after_state.definition.is_some()
-            {
+            if after_state.suppressed.is_some() || after_state.definition.is_some() {
                 features.insert(id.clone());
             }
         }
@@ -590,11 +606,7 @@ fn active_override(document: &CadIr, parameter: &ParameterId) -> Option<String> 
         .find(|candidate| &candidate.definition == scope)?
         .active_configuration
         .as_ref()?;
-    let configuration = document
-        .design
-        .configurations
-        .iter()
-        .find(|candidate| &candidate.id == active)?;
+    let configuration = find_configuration(document, active)?;
     configuration
         .overrides
         .parameters
@@ -708,21 +720,6 @@ fn invalidated_states(
     Ok(states)
 }
 
-fn base_feature_suppressed(document: &CadIr, feature: &Feature) -> Result<bool, EditError> {
-    match &feature.suppressed {
-        None => Ok(false),
-        Some(Dimension::Literal(value)) => Ok(*value),
-        Some(Dimension::Parameter(parameter) | Dimension::Negated(parameter)) => {
-            let negated = matches!(feature.suppressed, Some(Dimension::Negated(_)));
-            let cache = document.parameter_cache(parameter, None)?;
-            Ok(matches!(
-                cache,
-                Some(ParameterValue::Boolean(value)) if *value != negated
-            ))
-        }
-    }
-}
-
 type Caches = BTreeMap<ParameterId, Option<ParameterValue>>;
 
 fn parameter_caches(
@@ -807,13 +804,21 @@ fn parameter_name(index: &DesignIndex<'_>, id: &ParameterId) -> String {
         .map_or_else(|| id.as_str().to_owned(), |name| name.as_str().to_owned())
 }
 
-fn configuration_name(document: &CadIr, id: &ConfigurationId) -> Option<String> {
+fn find_configuration<'a>(
+    document: &'a CadIr,
+    id: &ConfigurationId,
+) -> Option<&'a DesignConfiguration> {
     document
         .design
         .configurations
         .iter()
         .find(|configuration| &configuration.id == id)
-        .and_then(|configuration| configuration.name.as_ref())
+}
+
+fn configuration_name(document: &CadIr, id: &ConfigurationId) -> Option<String> {
+    find_configuration(document, id)?
+        .name
+        .as_ref()
         .map(|name| name.as_str().to_owned())
 }
 
@@ -1066,7 +1071,9 @@ fn parse_number(name: &str, text: &str) -> Result<Literal, ApplicationError> {
     let syntax = || value_syntax(name, text, None);
     let bytes = text.as_bytes();
     let sign = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
-    let index = sign + number_length(&bytes[sign..]).ok_or_else(syntax)?;
+    let index = sign
+        .checked_add(number_length(&bytes[sign..]).ok_or_else(syntax)?)
+        .ok_or_else(syntax)?;
     let number = &text[..index];
     let rest = text[index..].trim();
     let parsed: f64 = number.parse().map_err(|_| syntax())?;
@@ -1119,4 +1126,193 @@ fn rejected(error: &EditError) -> ApplicationError {
 
 fn operational(message: impl Into<String>) -> ApplicationError {
     anyhow::Error::msg(message.into()).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{switched_features, SwitchedConfiguration};
+    use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides, ParameterOverride};
+    use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
+    use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
+    use cadmpeg_ir::design::expr::{parse, Expression, Neutral};
+    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId, ParameterId};
+    use cadmpeg_ir::design::options::NativeOptions;
+    use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
+    use cadmpeg_ir::design::refs::Member;
+    use cadmpeg_ir::design::scope::DesignScope;
+    use cadmpeg_ir::design::units::ValueKind;
+    use cadmpeg_ir::ids::ProductDefinitionId;
+    use cadmpeg_ir::{CadIr, ProductDefinition, Storage};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    fn id<T: TryFrom<String>>(kind: &str, name: &str) -> T
+    where
+        T::Error: std::fmt::Debug,
+    {
+        T::try_from(format!("test:edit:{kind}#{name}")).unwrap()
+    }
+
+    #[test]
+    fn switched_features_distinguishes_active_from_unknown_suppression() {
+        let mut ir = CadIr::empty();
+        let scope: ProductDefinitionId = id("product-definition", "part");
+        let container: ContainerId = id("container", "timeline");
+        let feature: FeatureId = id("feature", "f1");
+        let flag: ParameterId = id("parameter", "flag");
+        let unset: ParameterId = id("parameter", "unset");
+        let cfg: ConfigurationId = id("configuration", "cfg_unknown");
+        ir.model
+            .product_definitions
+            .push(ProductDefinition::new(scope.clone(), Storage::Embedded));
+        ir.design.containers.push(Container::Ordered {
+            id: container.clone(),
+            name: None,
+            kind: OrderedKind::Timeline,
+            members: vec![Member::Feature(feature.clone())],
+            folders: Vec::new(),
+            rollback: Some(Rollback::End),
+            placement: None,
+        });
+        let mut f = Feature::new(
+            feature.clone(),
+            FeatureDefinition::new(FeatureOperation::Native {
+                kind: cadmpeg_ir::codec_name!("test:op"),
+                marker: None,
+                geometry: None,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            }),
+        );
+        f.suppressed = Some(Dimension::Parameter(flag.clone()));
+        ir.design.features.push(f);
+        ir.design.parameters.push(DesignParameter {
+            kind: Some(ValueKind::Boolean),
+            value: Some(ParameterValue::Boolean(false)),
+            ..DesignParameter::new(
+                flag.clone(),
+                scope.clone(),
+                ParameterDefinition::Expression(Expression::Neutral(Neutral(
+                    parse("false", &[], &[]).unwrap(),
+                ))),
+            )
+        });
+        ir.design.parameters.push(DesignParameter {
+            kind: Some(ValueKind::Boolean),
+            ..DesignParameter::new(unset.clone(), scope.clone(), ParameterDefinition::Unset)
+        });
+        let mut overrides = Overrides::default();
+        overrides.parameters.insert(
+            flag,
+            ParameterOverride {
+                expression: Some(Expression::Neutral(Neutral(
+                    parse("$0", &[ParameterRef::new(RefTarget::Parameter(unset))], &[]).unwrap(),
+                ))),
+                ..ParameterOverride::new()
+            },
+        );
+        ir.design.configurations.push(DesignConfiguration::new(
+            cfg.clone(),
+            scope.clone(),
+            overrides,
+        ));
+        ir.design.scopes.push(DesignScope {
+            definition: scope.clone(),
+            roots: vec![container],
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        });
+        ir.finalize();
+
+        let switched = SwitchedConfiguration {
+            scope: &scope,
+            old: None,
+            new: &cfg,
+        };
+        let affected = switched_features(&ir, &ir, &switched).unwrap();
+        assert!(
+            affected.contains(&feature),
+            "switching from Some(false) to None suppression must report feature as affected: {affected:?}"
+        );
+    }
+
+    #[test]
+    fn switched_features_from_unstated_old_config_marks_stated_base_feature_affected() {
+        use cadmpeg_ir::design::configuration::FeatureStateOverride;
+        use cadmpeg_ir::topology::Unstated;
+
+        let mut ir = CadIr::empty();
+        let scope: ProductDefinitionId = id("product-definition", "part");
+        let container: ContainerId = id("container", "timeline");
+        let feature: FeatureId = id("feature", "f1");
+        let old_cfg: ConfigurationId = id("configuration", "old_unstated");
+        let new_cfg: ConfigurationId = id("configuration", "new_stated");
+        ir.model
+            .product_definitions
+            .push(ProductDefinition::new(scope.clone(), Storage::Embedded));
+        ir.design.containers.push(Container::Ordered {
+            id: container.clone(),
+            name: None,
+            kind: OrderedKind::Timeline,
+            members: vec![Member::Feature(feature.clone())],
+            folders: Vec::new(),
+            rollback: Some(Rollback::End),
+            placement: None,
+        });
+        let mut f = Feature::new(
+            feature.clone(),
+            FeatureDefinition::new(FeatureOperation::Native {
+                kind: cadmpeg_ir::codec_name!("test:op"),
+                marker: None,
+                geometry: None,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            }),
+        );
+        f.suppressed = Some(Dimension::Literal(false));
+        ir.design.features.push(f);
+        ir.design.configurations.push(DesignConfiguration {
+            unstated: Some(Unstated::Members),
+            ..DesignConfiguration::new(old_cfg.clone(), scope.clone(), Overrides::default())
+        });
+        let mut new_overrides = Overrides::default();
+        new_overrides.features.insert(
+            feature.clone(),
+            FeatureStateOverride {
+                suppressed: Some(false),
+                ..FeatureStateOverride::new()
+            },
+        );
+        ir.design.configurations.push(DesignConfiguration::new(
+            new_cfg.clone(),
+            scope.clone(),
+            new_overrides,
+        ));
+        ir.design.scopes.push(DesignScope {
+            definition: scope.clone(),
+            roots: vec![container],
+            active_configuration: Some(old_cfg.clone()),
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        });
+        ir.finalize();
+
+        let switched = SwitchedConfiguration {
+            scope: &scope,
+            old: Some(&old_cfg),
+            new: &new_cfg,
+        };
+        let affected = switched_features(&ir, &ir, &switched).unwrap();
+        assert!(
+            affected.contains(&feature),
+            "switching from an unstated old configuration must mark overridden features affected even when base matches new: {affected:?}"
+        );
+    }
 }

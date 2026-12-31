@@ -418,8 +418,8 @@ fn a_ring_around_a_part_of_a_crossing_loop_is_not_the_loop() {
     };
     let half_ellipse =
         SketchGeometry::Curve(cadmpeg_ir::design::ops::sketch::PlanarCurve::Ellipse {
-            center: cadmpeg_ir::units::FinitePoint2::new(Point2::new(2.0, 2.0)).unwrap(),
-            major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+            center: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(2.0, 2.0)).unwrap(),
+            major: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
             radii: [8.0_f64.sqrt(); 2]
                 .map(|radius| cadmpeg_ir::scalar::PositiveLength::new(radius).unwrap()),
             range: Some([-0.75, 0.25].map(|half_turns| {

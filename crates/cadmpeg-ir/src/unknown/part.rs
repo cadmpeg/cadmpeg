@@ -13,22 +13,23 @@
 pub mod at_offset;
 pub mod outcome;
 
+use crate::report::loss::{ChargeHead, GiveUpIds, Tail};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::text::CodecId;
 use cadmpeg_core::CodecError;
 
-use crate::codec::member::Moved;
 use crate::document::CadIr;
 use crate::hash::digest::Sha256Digest;
 use crate::ids::{Identity, UnknownId};
+use crate::native::unknown::NativeUnknownRecord;
 use crate::native::NativeRecord;
 use crate::provenance::{SourceOwner, SourceProvenance, StreamName};
 use crate::report::loss::{LossKind, LossNote, LossTaxonomy, NamespacedLossKind};
 use crate::report::Severity;
+use crate::source_fidelity::Moved;
 use crate::source_fidelity::{RetainedBytes, RetainedSourceRecord, SourceFidelity};
-use crate::unknown::NativeUnknownRecord;
 
 /// The `record.unreadable` loss: one per given-up part whose bytes break
 /// its format's rules.
@@ -186,12 +187,7 @@ impl GivenUpRecord {
         I: IntoIterator,
         I::Item: Into<Identity>,
     {
-        join_sorted(
-            &mut self.dropped,
-            records
-                .into_iter()
-                .map(|record| record.into().as_str().to_owned()),
-        );
+        join_identities(&mut self.dropped, records);
         self
     }
 
@@ -210,37 +206,33 @@ impl GivenUpRecord {
         I: IntoIterator,
         I::Item: Into<Identity>,
     {
-        join_sorted(
-            self.marked.get_or_insert_with(Vec::new),
-            records
-                .into_iter()
-                .map(|record| record.into().as_str().to_owned()),
-        );
+        join_identities(self.marked.get_or_insert_with(Vec::new), records);
         self
     }
 
     /// The one loss of the give-up.
     #[must_use]
     pub fn loss(self) -> LossNote {
-        let span = self
-            .provenance
-            .as_ref()
-            .map(|provenance| {
-                let stream = provenance.source_stream().map_or("", StreamName::as_str);
-                let length = self
-                    .length
-                    .map(|length| format!(" length={length}"))
-                    .unwrap_or_default();
-                format!(" stream={stream:?} offset={}{length}", provenance.offset)
-            })
-            .unwrap_or_default();
-        let head = format!("record {}{span} given up: {}", self.record, self.error);
+        let head = ChargeHead::Record {
+            stream: self.provenance.as_ref().map(|provenance| {
+                provenance
+                    .source_stream()
+                    .map_or("", StreamName::as_str)
+                    .to_owned()
+            }),
+            offset: self
+                .provenance
+                .as_ref()
+                .map_or(0, |provenance| provenance.offset),
+            length: self.length,
+            error: self.error,
+        };
         let tail = Tail {
             dropped: self.dropped,
             marked: self.marked.filter(|marked| !marked.is_empty()),
             ..Tail::default()
         };
-        let loss = charge(self.cause, &head, self.record, tail);
+        let loss = charge(self.cause, head, self.record, tail);
         match self.provenance {
             Some(provenance) => loss.with_provenance(provenance),
             None => loss,
@@ -248,19 +240,24 @@ impl GivenUpRecord {
     }
 }
 
-fn charge(cause: Cause, head: &str, named: Identity, tail: Tail) -> LossNote {
-    let mut loss = cause.note(message(head, Some(&tail)));
-    loss.give_up = Some(Box::new(GiveUpIds::Charge { named, tail }));
-    loss
+fn join_identities<I>(ids: &mut Vec<String>, records: I)
+where
+    I: IntoIterator,
+    I::Item: Into<Identity>,
+{
+    join_sorted(
+        ids,
+        records
+            .into_iter()
+            .map(|record| record.into().as_str().to_owned()),
+    );
 }
 
-/// The ids of a give-up that its loss carries, from which the decode
-/// wrapper names the records dropped with each give-up (§3.3). The report's
-/// wire form leaves them out: its text states them.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum GiveUpIds {
-    Charge { named: Identity, tail: Tail },
-    Needs { record: Identity, needs: Identity },
+fn charge(cause: Cause, head: ChargeHead, named: Identity, tail: Tail) -> LossNote {
+    let text = message(&head.render(&named), Some(&tail));
+    let mut loss = cause.note(text);
+    loss.give_up = Some(Box::new(GiveUpIds::Charge { named, head, tail }));
+    loss
 }
 
 /// The one loss of a record a decoder drops whole for `cause` as the codec
@@ -278,7 +275,7 @@ pub fn record_given_up(record: impl Into<Identity>, cause: Cause, why: &LossNote
 #[must_use]
 pub fn dropped_with(record: impl Into<Identity>, needs: impl Into<Identity>) -> LossNote {
     let (record, needs) = (record.into(), needs.into());
-    let mut note = crate::codec::loss::DecodeLossCode::RecordDroppedWith
+    let mut note = crate::report::loss::decode::DecodeLossCode::RecordDroppedWith
         .note(format!("record {record} needs {needs}"));
     note.give_up = Some(Box::new(GiveUpIds::Needs { record, needs }));
     note
@@ -302,14 +299,25 @@ pub fn rescope_give_up(
     };
     map_give_up(loss, map)?;
     if let Some((head, tail)) = loss.give_up.as_deref().map(give_up_text) {
-        loss.message = loss
-            .message
-            .strip_suffix(&old_tail)
-            .unwrap_or(&loss.message)
-            .replacen(&old_head, &head, 1)
-            + &tail;
+        rewrite_give_up_message(&mut loss.message, &old_head, &old_tail, &head, &tail);
     }
     Ok(())
+}
+
+fn rewrite_give_up_message(
+    message: &mut String,
+    old_head: &str,
+    old_tail: &str,
+    new_head: &str,
+    new_tail: &str,
+) {
+    let Some(prefix) = message
+        .strip_suffix(old_tail)
+        .and_then(|without_tail| without_tail.strip_suffix(old_head))
+    else {
+        return;
+    };
+    *message = format!("{prefix}{new_head}{new_tail}");
 }
 
 /// Maps each id the give-up `loss` carries through `map`, and leaves its
@@ -333,7 +341,7 @@ pub fn map_give_up(
             *record = id(record.as_str())?;
             *needs = id(needs.as_str())?;
         }
-        Some(GiveUpIds::Charge { named, tail }) => {
+        Some(GiveUpIds::Charge { named, tail, .. }) => {
             *named = id(named.as_str())?;
             for list in [&mut tail.dropped].into_iter().chain(tail.marked.as_mut()) {
                 let mapped = list
@@ -365,19 +373,21 @@ pub fn rescope_stream(loss: &mut LossNote, stream: Moved<'_>) -> Result<(), Code
         return Ok(());
     };
     let new = StreamName::try_from(new).map_err(CodecError::malformed)?;
-    if loss.give_up.is_some() {
-        restate_stream(&mut loss.message, old, &new);
+    if let Some(GiveUpIds::Charge { named, head, tail }) = loss.give_up.as_deref_mut() {
+        let old_head = head.render(named);
+        let old_tail = tail_text(tail);
+        head.set_stream(new.as_str().to_owned(), provenance.offset);
+        let new_head = head.render(named);
+        rewrite_give_up_message(
+            &mut loss.message,
+            &old_head,
+            &old_tail,
+            &new_head,
+            &old_tail,
+        );
     }
     provenance.set_stream(new);
     Ok(())
-}
-
-fn restate_stream(text: &mut String, old: &str, new: &StreamName) {
-    let field = |stream: &str| format!(" stream={stream:?} offset=");
-    let old = field(old);
-    if let Some(at) = text.find(&old) {
-        text.replace_range(at..at + old.len(), &field(new.as_str()));
-    }
 }
 
 fn give_up_text(ids: &GiveUpIds) -> (String, String) {
@@ -385,13 +395,13 @@ fn give_up_text(ids: &GiveUpIds) -> (String, String) {
         GiveUpIds::Needs { record, needs } => {
             (format!("record {record} needs {needs}"), String::new())
         }
-        GiveUpIds::Charge { named, tail } => (named.as_str().to_owned(), tail_text(tail)),
+        GiveUpIds::Charge { named, head, tail } => (head.render(named), tail_text(tail)),
     }
 }
 
 pub(crate) fn charged(loss: &LossNote) -> Option<(&Identity, &[String])> {
     match loss.give_up.as_deref() {
-        Some(GiveUpIds::Charge { named, tail }) => Some((named, &tail.dropped)),
+        Some(GiveUpIds::Charge { named, tail, .. }) => Some((named, &tail.dropped)),
         _ => None,
     }
 }
@@ -663,14 +673,6 @@ pub struct GivenUpPart {
     tail: Option<Tail>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Tail {
-    dropped: Vec<String>,
-    marked: Option<Vec<String>>,
-    stated: Vec<String>,
-    lost: Vec<String>,
-}
-
 fn message(head: &str, tail: Option<&Tail>) -> String {
     let mut message = head.to_owned();
     if let Some(tail) = tail {
@@ -839,18 +841,33 @@ impl GivenUpPart {
         address.extend_from_slice(container.as_str().as_bytes());
         address.extend_from_slice(&part_address(kind, stream.as_ref(), offset));
         let id = part_id(codec, &address)?;
-        if gives_up(&loss.code) {
-            restate_record(&mut head, stub.id.as_str(), id.as_str());
+        let named = Identity::from(id.clone());
+        if let Some(GiveUpIds::Charge {
+            named: charge_named,
+            head: charge_head,
+            ..
+        }) = loss.give_up.as_deref_mut()
+        {
+            *charge_named = named;
+            if let ChargeHead::Custom { nested: slot, .. } = charge_head {
+                *slot = Some((kind, nested.as_str().to_owned()));
+            } else {
+                charge_head.set_stream(nested.as_str().to_owned(), offset);
+            }
+            head = charge_head.render(charge_named);
+        } else if gives_up(&loss.code) {
+            let charge_head = ChargeHead::Custom {
+                nested: Some((kind, nested.as_str().to_owned())),
+                text: head,
+            };
+            head = charge_head.render(&named);
+            loss.give_up = Some(Box::new(GiveUpIds::Charge {
+                named,
+                head: charge_head,
+                tail: tail.clone().unwrap_or_default(),
+            }));
         }
-        restate_stream(
-            &mut head,
-            stream.as_ref().map_or("", StreamName::as_str),
-            &nested,
-        );
         loss.message = message(&head, tail.as_ref());
-        if let Some(GiveUpIds::Charge { named, .. }) = loss.give_up.as_deref_mut() {
-            *named = Identity::from(id.clone());
-        }
         ctx.retain_bytes(
             u64_from_index(loss.message.len()),
             "nested given-up part loss",
@@ -901,10 +918,24 @@ impl GivenUpPart {
         let restated = message(&self.head, Some(tail));
         ctx.retain_bytes(u64_from_index(restated.len()), "given-up part loss")?;
         self.loss.message = restated;
-        self.loss.give_up = Some(Box::new(GiveUpIds::Charge {
-            named: Identity::from(self.stub.id.clone()),
-            tail: tail.clone(),
-        }));
+        if let Some(GiveUpIds::Charge {
+            named,
+            tail: charge_tail,
+            ..
+        }) = self.loss.give_up.as_deref_mut()
+        {
+            *named = Identity::from(self.stub.id.clone());
+            *charge_tail = tail.clone();
+        } else {
+            self.loss.give_up = Some(Box::new(GiveUpIds::Charge {
+                named: Identity::from(self.stub.id.clone()),
+                head: ChargeHead::Custom {
+                    nested: None,
+                    text: self.head.clone(),
+                },
+                tail: tail.clone(),
+            }));
+        }
         Ok(())
     }
 
@@ -937,11 +968,14 @@ impl GivenUpPart {
         let restated = message(&self.head, Some(tail));
         ctx.retain_bytes(u64_from_index(restated.len()), "given-up part loss")?;
         self.loss.message = restated;
-        if self.loss.give_up.is_some() {
-            self.loss.give_up = Some(Box::new(GiveUpIds::Charge {
-                named: Identity::from(self.stub.id.clone()),
-                tail: tail.clone(),
-            }));
+        if let Some(GiveUpIds::Charge {
+            named,
+            tail: charge_tail,
+            ..
+        }) = self.loss.give_up.as_deref_mut()
+        {
+            *named = Identity::from(self.stub.id.clone());
+            *charge_tail = tail.clone();
         }
         Ok(())
     }
@@ -1002,8 +1036,18 @@ impl GivenUpPart {
         ctx: &DecodeContext<'_>,
         consequence: &str,
     ) -> Result<(), CodecError> {
-        self.head.push_str("; ");
-        self.head.push_str(consequence);
+        if let Some(GiveUpIds::Charge { head, named, .. }) = self.loss.give_up.as_deref_mut() {
+            let error = match head {
+                ChargeHead::Record { error, .. } | ChargeHead::Part { error, .. } => error,
+                ChargeHead::Custom { text, .. } => text,
+            };
+            error.push_str("; ");
+            error.push_str(consequence);
+            self.head = head.render(named);
+        } else {
+            self.head.push_str("; ");
+            self.head.push_str(consequence);
+        }
         let restated = message(&self.head, self.tail.as_ref());
         ctx.retain_bytes(u64_from_index(restated.len()), "given-up part loss")?;
         self.loss.message = restated;
@@ -1016,6 +1060,36 @@ impl GivenUpPart {
     pub fn contained_in(mut self, record: Identity) -> Self {
         self.stub.links = vec![record];
         self
+    }
+
+    /// Gives the stub a fresh id when `ir` or `fidelity` already holds one
+    /// at the same `(kind, stream, offset)`, as happens when a rewritten
+    /// CADIR document is damaged again at the same byte offset.
+    pub(crate) fn with_unique_id(
+        mut self,
+        ir: &CadIr,
+        fidelity: &SourceFidelity,
+    ) -> Result<Self, CodecError> {
+        let taken = |id: &UnknownId| {
+            unknowns_contain(ir, id.as_str()) || fidelity.retained_record(id.as_str()).is_some()
+        };
+        if !taken(&self.stub.id) {
+            return Ok(self);
+        }
+        let base = part_address(self.kind, self.stream.as_ref(), self.offset);
+        let mut attempt = 1_u64;
+        loop {
+            let mut address = base.clone();
+            address.extend_from_slice(&attempt.to_be_bytes());
+            let candidate = part_id(self.codec, &address)?;
+            if !taken(&candidate) {
+                self.stub.id = candidate;
+                return Ok(self);
+            }
+            attempt = attempt
+                .checked_add(1)
+                .ok_or_else(|| already_present(&self.stub.id))?;
+        }
     }
 
     /// Adds the stub to the codec's native `unknowns` arena of `ir` and the
@@ -1263,15 +1337,6 @@ pub(crate) fn restate_loss(loss: &mut LossNote, from: &str, to: &str) -> bool {
         && rescope_give_up(loss, |id| Ok(if id == from { to } else { id }.to_owned())).is_ok()
 }
 
-fn restate_record(text: &mut String, from: &str, to: &str) -> bool {
-    let field = format!(" record={from}: ");
-    let Some(at) = text.find(&field) else {
-        return false;
-    };
-    text.replace_range(at..at + field.len(), &format!(" record={to}: "));
-    true
-}
-
 /// Links the committed stub `id` in `codec`'s `unknowns` arena to the
 /// innermost record that contains its part, replacing any link it had, for a
 /// decoder that defines that record after the commit, as when a decoder
@@ -1411,21 +1476,21 @@ impl DecodeParts for DecodeContext<'_> {
         dropped.sort_unstable();
         dropped.dedup();
         let stream = part.stream.as_ref().map_or("", StreamName::as_str);
-        let name = part
-            .name
-            .as_ref()
-            .map(|name| format!(" {name:?}"))
-            .unwrap_or_default();
         let consequence = part
             .consequence
             .as_ref()
             .map(|consequence| format!("; {consequence}"))
             .unwrap_or_default();
-        let head = format!(
-            "part {}{name} stream={stream:?} offset={} length={length} record={id}: {error}{consequence}",
-            part.kind,
+        let charge_head = ChargeHead::Part {
+            kind: part.kind,
+            name: part.name.clone(),
+            stream: stream.to_owned(),
             offset,
-        );
+            length,
+            error: format!("{error}{consequence}"),
+        };
+        let named = Identity::from(id.clone());
+        let head = charge_head.render(&named);
         let mut marked: Vec<String> = part
             .marked
             .iter()
@@ -1442,7 +1507,7 @@ impl DecodeParts for DecodeContext<'_> {
         let mut links = part.containing;
         links.sort();
         links.dedup();
-        let loss = charge(cause, &head, Identity::from(id.clone()), tail.clone());
+        let loss = charge(cause, charge_head, named, tail.clone());
         self.retain_bytes(u64_from_index(loss.message.len()), "given-up part loss")?;
         let provenance = match part.stream.clone() {
             Some(stream) => SourceProvenance::in_stream(part.codec, stream, offset),

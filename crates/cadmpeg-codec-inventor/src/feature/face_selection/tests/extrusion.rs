@@ -35,7 +35,7 @@ fn extrusion_face_items_join_only_admitted_sampled_naming_faces() {
             feature.operation = Operation::Extrude {
                 profile_normal: None,
                 profile: ProfileRead::Native("profile".into()),
-                direction: cadmpeg_ir::units::UnitVector3::Z_AXIS,
+                direction: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
                 origin: ExtrudeOrigin::ProfilePlane,
                 extent: Box::new(extent),
                 op: BodyBoolean::Cut,

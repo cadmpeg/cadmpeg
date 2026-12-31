@@ -4,15 +4,15 @@
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 
 use super::admission::EvaluationAdmission;
-use super::decode::curve_point_solved;
-use super::{curve_tangent_solved, finite_or_refusal, projected_curve, EvaluationFailure};
+use super::decode::curve_point;
+use super::{curve_derivative, finite_or_refusal, projected_curve, EvaluationFailure};
 use crate::eval::approximation::{distinct_knots, follow_spans, TOLERANCE_FRACTION};
 use crate::geometry::curve_offsets::PlaneOffset;
 use crate::geometry::legacy_cache::FitTolerance;
 use crate::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use crate::geometry::SolvedCurveGeometry;
+use crate::scalar::FinitePoint3;
 use crate::scalar::PositiveLength;
-use crate::units::FinitePoint3;
 
 /// A B-spline that replaces an offset curve.
 #[derive(Debug, Clone, PartialEq)]
@@ -55,9 +55,14 @@ pub fn offset_nurbs(
             return None;
         }
         let point = EvaluationAdmission::Decode(ctx).within_work_slice(work, |admission| {
-            let point = curve_point_solved(admission, source, parameter)?.get();
-            let tangent = curve_tangent_solved(admission, source, parameter)
-                .map_err(|failure| failure.map(|()| point))?;
+            let point = curve_point(admission, source, parameter)?.get();
+            let tangent = curve_derivative(
+                admission,
+                source,
+                parameter,
+                crate::eval::CurveDerivative::First,
+            )
+            .map_err(|failure| failure.map(|()| point))?;
             projected_curve::offset(point, tangent.get(), offset.normal, offset.distance)
                 .ok_or(EvaluationFailure::NoValue)
         });

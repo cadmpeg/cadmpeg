@@ -38,12 +38,7 @@ pub(crate) fn inspect<'a>(
                 .insert(ATTRIBUTE_WRAPPER_ERROR.to_owned(), error.to_string());
         }
     }
-    let losses = package
-        .recovery_loss()
-        .into_iter()
-        .chain(package.duplicate_loss())
-        .chain(classification.loss)
-        .collect();
+    let losses = package.losses(classification.loss);
     let mut notes = vec![format!("{} members", package.member_count())];
     if package.prefix_bytes() > 0 {
         notes.push(format!("{} byte archive prefix", package.prefix_bytes()));
@@ -51,7 +46,7 @@ pub(crate) fn inspect<'a>(
     if let Ok(wrapper) = &wrapper {
         notes.push(describe(wrapper));
     }
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         DialectLayers::of(classification.matched),
         package.container_kind(),
         entries,

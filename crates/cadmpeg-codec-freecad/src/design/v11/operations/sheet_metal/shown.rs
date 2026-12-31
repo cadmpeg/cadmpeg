@@ -6,17 +6,17 @@ use std::collections::HashSet;
 
 use cadmpeg_ir::design::ops::sheet_metal::{BendLineFace, BendZone, LineSide, RadiusSide};
 use cadmpeg_ir::design::regions::linear_form::Side;
-use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-const POSITION_TOLERANCE: f64 = 1.0e-5;
-const DIRECTION_TOLERANCE: f64 = 1.0e-6;
+use crate::native::{DIRECTION_TOLERANCE, POSITION_TOLERANCE_MM as POSITION_TOLERANCE};
 
 #[derive(Debug, Default)]
 pub(super) struct Sheet {
@@ -85,9 +85,7 @@ fn near(a: f64, b: f64) -> bool {
 }
 
 fn only<T: PartialEq>(values: impl IntoIterator<Item = T>) -> Option<T> {
-    let mut values = values.into_iter();
-    let first = values.next()?;
-    values.all(|value| value == first).then_some(first)
+    cadmpeg_core::agreement::unanimous(values)
 }
 
 impl Sheet {
@@ -116,31 +114,27 @@ impl Sheet {
                 })
                 .collect::<Option<Vec<_>>>()?;
             let surface = records.surfaces(face.surface.as_str())?;
-            match surface
+            let Some(shown) = surface
                 .geometry
                 .solved()
                 .and_then(SolvedSurfaceGeometry::flattened)
-                .as_deref()
+            else {
+                continue;
+            };
+            if let Some((origin, normal)) =
+                crate::design::stored_shape::outward_plane(face, shown.as_ref())
             {
-                Some(SolvedSurfaceGeometry::Plane(plane)) => {
-                    let normal = direction(*plane.frame().axis())?;
-                    sheet.flats.push(Flat {
-                        origin: point(plane.origin().get())?,
-                        normal: match face.sense {
-                            Sense::Forward => normal,
-                            Sense::Reversed => normal.negated(),
-                        },
-                        vertices,
-                    });
-                }
-                Some(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
-                    sheet.cylinders.push(Cylinder {
-                        origin: point(cylinder.origin().get())?,
-                        axis: direction(*cylinder.frame().axis())?,
-                        radius: cylinder.radius().get(),
-                    });
-                }
-                _ => {}
+                sheet.flats.push(Flat {
+                    origin: point(origin)?,
+                    normal: direction(normal)?,
+                    vertices,
+                });
+            } else if let SolvedSurfaceGeometry::Cylinder(cylinder) = shown.as_ref() {
+                sheet.cylinders.push(Cylinder {
+                    origin: point(cylinder.origin().get())?,
+                    axis: direction(*cylinder.frame().axis())?,
+                    radius: cylinder.radius().get(),
+                });
             }
         }
         Some(sheet)

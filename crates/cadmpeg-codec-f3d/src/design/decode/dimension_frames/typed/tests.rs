@@ -164,6 +164,14 @@ fn a_typed_frame_that_the_reader_admits_passes_native_validation() {
             flag: 1,
             ..Frame::default()
         },
+        Frame {
+            holding_companion: None,
+            ..Frame::default()
+        },
+        Frame {
+            payload_shortfall: 1,
+            ..Frame::default()
+        },
     ] {
         let native = frame.native();
         assert_eq!(native.design_dimension_annotation_frames.len(), 1);
@@ -173,4 +181,194 @@ fn a_typed_frame_that_the_reader_admits_passes_native_validation() {
     let mut native = Frame::default().native();
     native.design_dimension_annotation_frames[0].owner_reference = UNDECODED_POINT;
     assert_eq!(frame_findings(native).len(), 1);
+}
+
+#[test]
+fn a_frame_states_the_dimension_companion_whose_payload_holds_it() {
+    let another = Some(COMPANION + 1);
+    for (holding_companion, payload_shortfall, stated) in [
+        (Some(COMPANION), 0, Some(COMPANION)),
+        (another, 0, None),
+        (None, 0, None),
+        (Some(COMPANION), 1, None),
+    ] {
+        let frames = Frame {
+            holding_companion,
+            payload_shortfall,
+            ..Frame::default()
+        }
+        .decode();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].governing_companion_record_index, COMPANION);
+        assert_eq!(frames[0].companion_record_index, stated);
+    }
+}
+
+#[test]
+fn a_paired_part_ends_at_or_before_the_parameter_owner() {
+    for (length, read) in [(0, 0), (11, 0), (138, 0), (139, 1)] {
+        let frame = Frame {
+            end_after_paired: Some(length),
+            ..Frame::default()
+        };
+        assert_eq!(frame.decode().len(), read, "{length}");
+    }
+}
+
+#[test]
+fn a_typed_frame_after_its_parameter_owner_fails_native_validation() {
+    let frame = Frame {
+        holding_companion: None,
+        ..Frame::default()
+    };
+    let (_, owner_offset, paired_offset) = frame.stream();
+    for (length, findings) in [(0, 1), (138, 1), (139, 0)] {
+        let mut native = frame.native();
+        native.design_parameter_owners = vec![owner(
+            OWNER,
+            paired_offset + length,
+            parameter(owner_offset, Kind::Linear).record_index,
+            COMPANION,
+        )];
+        assert_eq!(frame_findings(native).len(), findings, "{length}");
+    }
+}
+
+#[test]
+fn a_frame_outside_each_payload_needs_a_record_index_row() {
+    for (indexed, holding_companion, read) in [
+        (false, Some(COMPANION), 1),
+        (false, None, 0),
+        (true, None, 1),
+    ] {
+        let frame = Frame {
+            holding_companion,
+            indexed,
+            ..Frame::default()
+        };
+        assert_eq!(frame.decode().len(), read);
+    }
+}
+
+#[test]
+fn only_a_frame_outside_each_payload_must_precede_its_parameter_owner() {
+    for (holding_companion, read) in [(Some(COMPANION), 1), (None, 0)] {
+        let frame = Frame {
+            holding_companion,
+            owner_at: Some(0),
+            ..Frame::default()
+        };
+        assert_eq!(frame.decode().len(), read);
+    }
+}
+
+#[test]
+fn a_frame_outside_each_payload_is_the_only_record_of_its_dimension() {
+    let held = &[Some(COMPANION)][..];
+    for (holding_companion, copy, stated, holders) in [
+        (Some(COMPANION), Some(FRAME + 1), false, held),
+        (Some(COMPANION), None, true, held),
+        (None, None, false, &[None]),
+        (None, Some(FRAME + 1), false, &[]),
+        (None, None, true, &[]),
+    ] {
+        let frame = Frame {
+            holding_companion,
+            copy,
+            stated,
+            payload_shortfall: copy.map_or(0, |_| Frame::default().length()),
+            ..Frame::default()
+        };
+        let found = frame
+            .decode()
+            .iter()
+            .map(|frame| frame.companion_record_index)
+            .collect::<Vec<_>>();
+        assert_eq!(found, holders);
+    }
+}
+
+#[test]
+fn a_paired_part_of_another_record_is_not_the_part_of_a_frame() {
+    let frame = Frame {
+        holding_companion: None,
+        paired_record: Some(FRAME + 1),
+        ..Frame::default()
+    };
+    assert_eq!(frame.decode(), Vec::new());
+}
+
+#[test]
+fn only_a_frame_in_the_payload_of_a_dimension_companion_follows_a_position() {
+    for (holding_companion, count) in [(Some(COMPANION), 1), (None, 0)] {
+        let frames = Frame {
+            holding_companion,
+            ..Frame::default()
+        }
+        .decode();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(super::payload_followers(&frames).count(), count);
+    }
+}
+
+#[test]
+fn dimension_class_tag_and_frame_parsers_require_three_digits_without_leading_zero() {
+    let tag_bytes = |tag: &[u8]| {
+        let mut out = Vec::new();
+        out.extend_from_slice(&u32::try_from(tag.len()).unwrap().to_le_bytes());
+        out.extend_from_slice(tag);
+        out
+    };
+    assert_eq!(
+        super::dimension_class_tag(&tag_bytes(b"256"), 0),
+        Some(("256", 7))
+    );
+    for rejected in [&b"abc"[..], &b"12"[..], &b"1234"[..], &b"012"[..]] {
+        assert!(
+            super::dimension_class_tag(&tag_bytes(rejected), 0).is_none(),
+            "dimension_class_tag should reject {rejected:?}"
+        );
+        let mut plain = tag_bytes(rejected);
+        plain.extend_from_slice(&[0; 64]);
+        let empty = std::collections::HashSet::new();
+        let refs = super::super::FrameReferences {
+            geometry_indices: &empty,
+            sketch_entities: &empty,
+            null_locus: super::super::NullLocus(
+                super::super::AssetSettingsRegistration::Unregistered,
+            ),
+        };
+        assert!(
+            super::super::parse_dimension_annotation_frame(
+                &plain,
+                0,
+                plain.len(),
+                None,
+                &std::collections::HashMap::new(),
+                refs,
+            )
+            .is_none(),
+            "plain frame parser should reject tag {rejected:?}"
+        );
+    }
+    assert_eq!(
+        Frame {
+            primary_class: LINEAR_CLASS,
+            ..Frame::default()
+        }
+        .decode()
+        .len(),
+        1
+    );
+    for rejected in [*b"abc", *b"012"] {
+        assert!(
+            Frame {
+                primary_class: rejected,
+                ..Frame::default()
+            }
+            .decode()
+            .is_empty(),
+            "typed frame parser should reject tag {rejected:?}"
+        );
+    }
 }

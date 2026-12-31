@@ -5,9 +5,9 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, CornerSeamForm};
 use cadmpeg_ir::ids::HistoricalFaceId;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{InteriorAngle, NonNegativeLength, PositiveLength};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 use crate::feature::edge_selection::geometry::EdgeGeometry;
 use crate::feature::edge_selection::historical::EdgeKey;
@@ -160,7 +160,7 @@ pub(crate) struct UnattachedPlate {
 pub(crate) struct Bend {
     pub(crate) plate: FeatureId,
     pub(crate) attachment: EdgeRead,
-    pub(crate) inside_radius: PositiveLength,
+    pub(crate) inside_radius: NonNegativeLength,
     pub(crate) relief: BendRelief,
     pub(crate) transition: NonNegativeLength,
 }
@@ -192,7 +192,7 @@ pub(crate) enum HoleEnd {
     ThroughNext,
     ThroughAll,
     ToPlane {
-        plane: super::PlaneFrame,
+        plane: crate::sketch::read::PlaneFrame,
         native: NonBlankString,
     },
     ToFace {

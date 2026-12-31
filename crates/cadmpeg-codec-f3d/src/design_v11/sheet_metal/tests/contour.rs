@@ -189,7 +189,7 @@ fn typed_document(mut stored: DesignContourFlangeOperation) -> Document {
     use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchEntity};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::scalar::FinitePoint2;
 
     stored.settings = Some(Located {
         value: SETTINGS,

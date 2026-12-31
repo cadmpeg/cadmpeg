@@ -492,3 +492,96 @@ fn a_coil_that_makes_a_new_body_names_the_target_bodies_that_it_holds() {
         .stated()
         .complete());
 }
+
+#[test]
+fn coil_support_resolves_component_origin_in_multi_component_stream() {
+    use crate::test_support::origin_types::{component_row, origin_design_types};
+    use cadmpeg_f3d_native::records::feature::coil::{DesignCoilPlacement, DesignCoilSelection};
+    use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
+    use cadmpeg_f3d_native::records::topology::entity_selection::SelectionSerializationForm;
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
+
+    const ROOT_UUID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-000000000001";
+    const PART_UUID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-000000000002";
+    const STREAM: &str = "f3d:Design/BulkStream.dat";
+    const META: &str = "f3d:Design/MetaStream.dat";
+
+    let mut stored = stored();
+    stored.transform.as_mut().unwrap().transform = [
+        [1.0, 0.0, 0.0, 1.0],
+        [0.0, 1.0, 0.0, 2.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+    .try_into()
+    .unwrap();
+    stored.placement = Some(DesignCoilPlacement {
+        selection_record_index: 100,
+        selection_record_byte_offset: 0,
+        selection_class_tag: "300".to_owned().try_into().unwrap(),
+        selection: DesignCoilSelection::Persistent {
+            asset_id: "00112233-4455-4677-8899-aabbccddeeff"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            context_id: "11223344-5566-4788-99aa-bbccddeeff00"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            serialization_form: SelectionSerializationForm::Zero,
+            identity_record_index: 103,
+            primary_identity: 63,
+            secondary: None,
+        },
+        transform_record_index: 104,
+        transform_record_byte_offset: 0,
+        transform_class_tag: "301".to_owned().try_into().unwrap(),
+        explicit_transform: stored.transform.as_ref().map(|frame| {
+            cadmpeg_f3d_native::records::identity::Located {
+                value: frame.transform,
+                offset: frame.transform_offset,
+            }
+        }),
+    });
+    let mut document = document(stored, None);
+    let part_id =
+        cadmpeg_ir::ids::ProductDefinitionId::mint(format!("f3d:model:component#{PART_UUID}"))
+            .unwrap();
+    document.records.design_parameter_scopes[0].product_owner =
+        Some(cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner::Component(part_id));
+    let mut types = origin_design_types(META, 10);
+    types.extend(origin_design_types(META, 60));
+    types.push(component_row(META, [1, 50]));
+    document.records.design_types = types;
+    document.records.design_component_naming_spaces = [(1, ROOT_UUID), (50, PART_UUID)]
+        .map(|(record, uuid)| DesignComponentNamingSpace {
+            id: format!("{STREAM}:design-component-naming-space#{record}"),
+            byte_offset: 0,
+            component_record_index: record,
+            context_uuid: uuid.to_owned().try_into().unwrap(),
+            context_uuid_offset: 0,
+            name: None,
+            name_offset: None,
+            body_context: None,
+        })
+        .into();
+    let stated = document.stated();
+    let [input] = swept(&stated).helix.placement.inputs.as_slice() else {
+        panic!("expected one placement input");
+    };
+    let Some(InputReference::Picks(selection)) = &input.reference else {
+        panic!("expected pick reference");
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("expected named picks");
+    };
+    assert_eq!(
+        picks.as_slice()[0].target,
+        PickTarget::Principal {
+            entity: PrincipalEntity::XyPlane,
+            container: None,
+        },
+        "coil_support should resolve component XY origin plane in multi-component stream"
+    );
+}

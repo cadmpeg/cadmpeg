@@ -149,6 +149,31 @@ fn a_nearly_full_turn_reads_as_a_full_turn() {
 }
 
 #[test]
+fn a_partial_revolve_spanning_the_axis_reports_the_side_assumption() {
+    let expected = SolidcraftLossCode::HistoryRevolveSideAssumed
+        .kind()
+        .to_string();
+    let run = |y_min: f64, angle: &str| {
+        let mut doc = design(&[json!({"id": 3, "name": "Revolve", "suppressed": false,
+            "type": "revolve", "sketch": 1, "profiles": {"type": "all"},
+            "axis": {"type": "sketch_axis", "axis": "x"}, "angle": angle,
+            "operation": "new_body"})]);
+        doc["features"][0]["sketch"]["points"][0]["pos"] = json!([0.0, y_min]);
+        doc["features"][0]["sketch"]["points"][1]["pos"] = json!([20.0, y_min]);
+        loss_codes(&serde_json::to_vec(&doc).unwrap())
+    };
+    let partial_spanning = run(-2.0, "90 deg");
+    assert!(partial_spanning.contains(&expected), "{partial_spanning:?}");
+    let full_spanning = run(-2.0, "360 deg");
+    assert!(!full_spanning.contains(&expected), "{full_spanning:?}");
+    let partial_one_side = run(0.0, "90 deg");
+    assert!(
+        !partial_one_side.contains(&expected),
+        "{partial_one_side:?}"
+    );
+}
+
+#[test]
 fn an_extrude_reads_each_field_of_its_extent_or_stays_native() {
     let extent = |field: &str, value: Value| {
         let mut extent = json!({"type": "distance", "distance": "5 mm", "direction": "positive"});
@@ -278,4 +303,99 @@ fn an_unknown_field_with_a_long_list_is_reported_as_omitted() {
         &SolidcraftLossCode::NativeValueOmitted.kind(),
     );
     assert_eq!(omitted.len(), 1, "{omitted:?}");
+}
+
+#[test]
+fn untyped_constraint_value_is_not_typed_as_length() {
+    let mut document = design(&[]);
+    document["features"][0]["sketch"]["constraints"] =
+        json!([{"id": "c1", "type": "custom_count", "value": 6}]);
+    let ir = design_ir(&document);
+    valid(&ir);
+    let minted: Vec<_> = ir
+        .design
+        .parameters
+        .iter()
+        .filter(|param| {
+            param
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+                == Some("c1")
+        })
+        .collect();
+    assert!(minted.is_empty(), "{minted:?}");
+    let constraint = &ir.design.sketch_constraints[0];
+    let serialized = tree(&constraint.relation);
+    assert_eq!(serialized["value"]["values"], json!([]), "{serialized}");
+    assert_eq!(
+        constraint
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("solidcraft:value")),
+        Some(&cadmpeg_ir::design::options::NativeOption::Integer(
+            cadmpeg_ir::design::dimension::Dimension::Literal(6)
+        ))
+    );
+}
+
+#[test]
+fn dimension_naming_unitless_param_charges_a_loss() {
+    let mut document = design(&[]);
+    document["params"] = json!([{"name": "w", "expr": "20", "unit": "", "model": false}]);
+    document["features"][0]["sketch"]["constraints"] =
+        json!([{"id": "k1", "type": "distance", "p": 0, "q": 1, "value": 20.0, "param": "w"}]);
+    let result = cadmpeg_ir::codec::Codec::decode(
+        &crate::SolidcraftCodec,
+        &mut std::io::Cursor::new(serde_json::to_vec(&document).unwrap()),
+        &cadmpeg_ir::codec::DecodeOptions::default(),
+    )
+    .unwrap();
+    let losses = charged_kind(
+        &result.report().losses,
+        &SolidcraftLossCode::ParametersUndecoded.kind(),
+    );
+    assert!(!losses.is_empty(), "{:?}", result.report().losses);
+
+    document["features"][0]["sketch"]["constraints"] =
+        json!([{"id": "k2", "type": "distance", "p": 0, "q": 1, "value": "bad", "param": "w"}]);
+    let non_numeric = cadmpeg_ir::codec::Codec::decode(
+        &crate::SolidcraftCodec,
+        &mut std::io::Cursor::new(serde_json::to_vec(&document).unwrap()),
+        &cadmpeg_ir::codec::DecodeOptions::default(),
+    )
+    .unwrap();
+    let non_numeric_losses = charged_kind(
+        &non_numeric.report().losses,
+        &SolidcraftLossCode::ParametersUndecoded.kind(),
+    );
+    assert!(
+        !non_numeric_losses.is_empty(),
+        "{:?}",
+        non_numeric.report().losses
+    );
+}
+
+#[test]
+fn sketch_offsets_and_patterns_are_not_silently_dropped() {
+    let mut document = design(&[]);
+    let sketch = &mut document["features"][0]["sketch"];
+    sketch["offsets"] = json!([
+        {"sources": [["c1", true]], "outputs": ["c2"], "distance": 2.0, "closed": false},
+        42
+    ]);
+    sketch["patterns"] = json!([
+        {"entities": ["c1"], "kind": {"type": "rectangular", "count": 2}, "instances": []}
+    ]);
+    let result = cadmpeg_ir::codec::Codec::decode(
+        &crate::SolidcraftCodec,
+        &mut std::io::Cursor::new(serde_json::to_vec(&document).unwrap()),
+        &cadmpeg_ir::codec::DecodeOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(result.ir().design.sketch_constraints.len(), 2);
+    let native = charged_kind(
+        &result.report().losses,
+        &SolidcraftLossCode::SketchConstraintNative.kind(),
+    );
+    assert!(!native.is_empty(), "{:?}", result.report().losses);
 }

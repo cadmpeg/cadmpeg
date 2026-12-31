@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::attributes::AttributeTarget;
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 
 use super::{PersistentDesignLink, PersistentSubentityTag};
 

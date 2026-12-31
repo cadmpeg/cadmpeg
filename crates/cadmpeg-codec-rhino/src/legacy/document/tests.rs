@@ -281,6 +281,95 @@ fn an_object_is_on_the_layer_its_attributes_name() {
 }
 
 #[test]
+fn a_two_segment_legacy_curve_produces_one_wire_body() {
+    let mut curve = vec![3, 0];
+    curve.extend(2_u16.to_le_bytes());
+    curve.extend([0_u8; 48]);
+    let seg = |from: [f64; 3], to: [f64; 3]| {
+        let mut spline = vec![3_u8, 0, 2];
+        spline.extend(2_u16.to_le_bytes());
+        spline.extend([0, 0]);
+        for value in from.iter().chain(&to) {
+            spline.extend(value.to_le_bytes());
+        }
+        spline.extend(0.0_f64.to_le_bytes());
+        spline.extend(1.0_f64.to_le_bytes());
+        for point in [from, to] {
+            for value in point {
+                spline.extend(value.to_le_bytes());
+            }
+        }
+        legacy_chunk(
+            super::super::TCODE_LEGACY_SPL,
+            &legacy_chunk(super::super::TCODE_LEGACY_SPLSTUFF, &spline),
+        )
+    };
+    curve.extend(seg([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
+    curve.extend(seg([1.0, 0.0, 0.0], [1.0, 1.0, 0.0]));
+    let record = legacy_chunk(
+        super::super::TCODE_LEGACY_CRV,
+        &legacy_chunk(super::super::TCODE_LEGACY_CRVSTUFF, &curve),
+    );
+    let result = decoded(&[record]);
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+}
+
+#[test]
+fn a_gapped_legacy_curve_stays_composite_without_moving_endpoints() {
+    let mut curve = vec![3, 0];
+    curve.extend(2_u16.to_le_bytes());
+    curve.extend([0_u8; 48]);
+    let seg = |from: [f64; 3], to: [f64; 3]| {
+        let mut spline = vec![3_u8, 0, 2];
+        spline.extend(2_u16.to_le_bytes());
+        spline.extend([0, 0]);
+        for value in from.iter().chain(&to) {
+            spline.extend(value.to_le_bytes());
+        }
+        spline.extend(0.0_f64.to_le_bytes());
+        spline.extend(1.0_f64.to_le_bytes());
+        for point in [from, to] {
+            for value in point {
+                spline.extend(value.to_le_bytes());
+            }
+        }
+        legacy_chunk(
+            super::super::TCODE_LEGACY_SPL,
+            &legacy_chunk(super::super::TCODE_LEGACY_SPLSTUFF, &spline),
+        )
+    };
+    curve.extend(seg([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
+    curve.extend(seg([5.0, 0.0, 0.0], [6.0, 0.0, 0.0]));
+    let record = legacy_chunk(
+        super::super::TCODE_LEGACY_CRV,
+        &legacy_chunk(super::super::TCODE_LEGACY_CRVSTUFF, &curve),
+    );
+    let result = decoded(&[record]);
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    let composite = result
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find_map(|curve| match &curve.geometry {
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Composite { segments, .. },
+            ) => Some(segments),
+            _ => None,
+        })
+        .expect("gapped V1 curve stays composite");
+    assert_eq!(composite.len(), 2);
+    assert!(composite.iter().all(|segment| {
+        segment.transition == cadmpeg_ir::geometry::CompositeCurveTransition::Discontinuous
+    }));
+    assert_eq!(
+        result.report().losses,
+        [],
+        "no midpoint-join warning should be emitted for a stored gap"
+    );
+}
+
+#[test]
 fn an_object_with_unreadable_attributes_is_transferred_with_a_note() {
     let mut point = f64s(&[1.0, 2.0, 3.0]);
     point.extend([0xde, 0xad]);
@@ -375,9 +464,16 @@ fn a_view_states_each_child() {
 }
 
 #[test]
-fn a_view_without_an_end_marker_or_with_a_non_finite_value_is_given_up() {
+fn a_view_without_an_end_marker_is_given_up_and_bad_snap_size_is_dropped() {
     assert_given_up(chunk(VIEWPORT, &short(SHOW_GRID, 1)));
-    assert_given_up(parent(VIEWPORT, &[chunk(SNAP_SIZE, &f64s(&[f64::NAN]))]));
+    let result = decoded(&[parent(VIEWPORT, &[chunk(SNAP_SIZE, &f64s(&[f64::NAN]))])]);
+    let [rec] = payloads(&result).try_into().expect("one view record");
+    assert!(rec["fields"]["snap_size"].is_null());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::RhinoLossCode::PresentationRecordDropped.kind()));
 }
 
 #[test]
@@ -399,4 +495,114 @@ fn a_spotlight_reads_with_and_without_attributes() {
     assert_eq!(attributed["fields"]["name"]["text"], "key");
     assert_eq!(attributed["fields"]["layer_index"], 2);
     assert_eq!(attributed["fields"]["color"], "010203");
+}
+
+#[test]
+fn v1_view_reports_repeated_name_and_keeps_last() {
+    let view_record = parent(
+        NAMED_VIEW,
+        &[
+            chunk(NAME, &v1_string("first")),
+            chunk(NAME, &v1_string("second")),
+        ],
+    );
+    let result = decoded(&[view_record]);
+    let [rec] = payloads(&result).try_into().expect("one view record");
+    assert_eq!(rec["fields"]["name"]["text"], "second");
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == crate::loss::RhinoLossCode::DuplicateRecordResolved.kind()
+        }),
+        "{:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn v1_view_drops_only_bad_target_child_and_keeps_name_and_plane() {
+    let mut bad_view = i32s(&[0, 1]);
+    bad_view.extend(f64s(&[f64::NAN, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0]));
+    let mut cplane = v1_plane();
+    cplane.extend(f64s(&[1.0]));
+    cplane.extend(i32s(&[10, 5]));
+    let view_record = parent(
+        NAMED_VIEW,
+        &[
+            chunk(NAME, &v1_string("kept")),
+            chunk(CPLANE, &cplane),
+            chunk(VIEW, &bad_view),
+        ],
+    );
+    let result = decoded(&[view_record]);
+    let recs = payloads(&result);
+    assert_eq!(recs.len(), 1, "view must survive bad VIEW child: {recs:?}");
+    assert_eq!(recs[0]["fields"]["name"]["text"], "kept");
+    assert!(recs[0]["fields"]["construction_plane"].is_object());
+    assert!(recs[0]["fields"]["view"].is_null());
+    assert!(
+        !result.report().losses.is_empty(),
+        "bad VIEW child must be reported"
+    );
+}
+
+#[test]
+fn v1_layer_and_spotlight_drop_only_bad_child_and_keep_siblings() {
+    let bad_layer = parent(
+        LAYER,
+        &[
+            chunk(LAYER_NAME, &v1_string("kept-layer")),
+            chunk(LAYER_NAME, &[0xff, 0xff, 0xff, 0xff]),
+        ],
+    );
+    let mut spot_body = v1_plane();
+    spot_body.extend(f64s(&[1.0, 2.0, 0.5]));
+    let bad_spotlight = parent(
+        SPOTLIGHT,
+        &[
+            spot_body,
+            chunk(NAME, &v1_string("kept-spot")),
+            chunk(NAME, &[0xff, 0xff, 0xff, 0xff]),
+        ],
+    );
+    let result = decoded(&[bad_layer, bad_spotlight]);
+    let recs = payloads(&result);
+    assert_eq!(recs.len(), 2, "layer and spotlight must survive: {recs:?}");
+    assert_eq!(recs[0]["fields"]["name"]["text"], "kept-layer");
+    assert_eq!(recs[1]["fields"]["name"]["text"], "kept-spot");
+    assert!(
+        result.report().losses.len() >= 2,
+        "expected dropped-child losses for layer and spotlight: {:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn v1_layer_reference_uses_last_child_and_reports_duplicate_resolved() {
+    let object = parent(
+        super::super::TCODE_RH_POINT,
+        &[
+            vec![0_u8; 24],
+            short(LAYER_REFERENCE, 1),
+            short(LAYER_REFERENCE, 2),
+        ],
+    );
+    let parsed = crate::chunks::chunk_at(
+        &object,
+        0,
+        object.len(),
+        crate::chunks::ArchiveVersion::V1,
+        false,
+    )
+    .expect("object chunk");
+    let mut losses = Vec::new();
+    let layer = super::layer_reference(&object, &parsed, &mut losses)
+        .expect("layer reference")
+        .expect("present layer reference");
+    assert_eq!(layer, 2, "last layer reference child must win");
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::RhinoLossCode::DuplicateRecordResolved.kind()),
+        "expected DuplicateRecordResolved for duplicate layer reference: {losses:?}"
+    );
 }

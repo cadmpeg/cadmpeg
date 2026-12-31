@@ -12,7 +12,7 @@
 
 **Question.** Which record of an edge treatment names the edges that it changes, and which value selects a blend of one radius, a blend of two radii, or a chamfer?
 
-**Known.** Item 13 of an edge treatment stores table 17. Slot `1` holds `3` for a blend and `4` for a chamfer, or no value. Where slot `1` has no value, slot `5` can hold `2`. Slots `3` and `4` hold two lengths (`ironcad.md` §6.2). An edge treatment has no kernel record. The decoder states the sizes and no edge.
+**Known.** Item 13 of an edge treatment stores table 17. Slot `1` holds `3` for a blend and `4` for a chamfer, or no value. Where slot `1` has no value, slot `5` can hold `2`. Slots `3` and `4` hold two lengths (`ironcad.md` §6.2). Slots `6` and `7` can hold length arrays whose stored `count` is smaller than the declared `elements` capacity. An edge treatment has no kernel record. The decoder states the sizes and no edge.
 
 **Need.** Save a block with a blend on one edge, then on two edges, then with two radii, then with a chamfer in its place. Compare table 17 and the items of the edge treatment with the edges of the part result.
 
@@ -108,3 +108,27 @@
 Each stream that is not empty and not read is reported as `ironcad/scene.decode-pending`.
 
 **Need.** Save a legacy scene with display facets only, and compare the payloads of `Facet Data` and `Contents`. Save one legacy scene without a macro, with one macro module, with a signed project, and with a control on the scene, and compare the host streams of `apc/The VBA Project`. Save the same scene twice in one session and once in a new session, and compare record `0x01CC` and the prefixes in `Host Project Items`.
+
+### DR-5860. IronCAD 2D drawing (`.icd`) binary stream layouts and root CLSIDs
+
+**Question.** Which exact root storage CLSIDs, stream names, and binary record formats do IronCAD `.icd` 2D drawing files use across releases for sheets, paper sizes, projected views, dimensions, tolerances, annotations, and title-block tables?
+
+**Known.** `ironcad.md` §8 "An IronCAD `.icd` 2D drawing uses Microsoft Compound File Binary" documents the container-level `.icd` classification (`ironcad:icd`), OLE2 summary/document property extraction, preview bitmap and presentation-layer reuse, sheet/view/referenced-scene metadata inspection, and explicit typed losses (`ironcad/drawing.sheets-not-transferred`, `ironcad/drawing.views-not-transferred`, `ironcad/drawing.dimensions-not-transferred`, `ironcad/drawing.annotations-not-transferred`, `ironcad/drawing.referenced-scenes-external`, `ironcad/drawing.decode-pending`). No committed real `.icd` corpus fixtures exist yet, so `ironcad:icd` remains at `detected` and 2D drawing geometry, view projections, dimensions, and annotations are not decoded.
+
+**Need.** Save minimal clean-room `.icd` drawings referencing a simple `.ics` block across IronCAD releases: one single-sheet drawing with a single front view, one multi-sheet drawing with orthographic and isometric views, and one drawing with linear/radial dimensions, text notes, and a title block. Inspect the root CLSID, directory tree, framed stream payloads, and view/dimension records against exported DXF/PDF twins.
+
+### DR-5920. Semantics of `View` stream header words, display-flag bits, and parameters
+
+**Question.** What do `header_word_0`, `header_word_1`, the individual bits of `display_flags`, the five `f64` view parameters, and the `trailer` word in `View` (`ironcad.md` §1.10) encode?
+
+**Known.** The decoder validates the 82-byte legacy (`0x0501`, `0x0601`) and 98-byte modern (`0x0b01`) layouts and states `view_version`, `view_header_words`, `view_display_flags`, `view_parameters`, and `view_trailer` as source attributes without interpreting individual bits or camera parameters.
+
+**Need.** Save one scene with default view settings, then toggle one display option at a time (grid, wireframe/shading, shadows, perspective, field of view, clip planes) and compare the `View` stream bytes after each save.
+
+### DR-5921. Semantics of `MetaInfo` header words
+
+**Question.** What do `word_1`, `flag`, and `word_4` in the 20-byte `MetaInfo` stream `(46, word_1, 2, flag, word_4)` (`ironcad.md` §1.11) represent?
+
+**Known.** The decoder validates the 20-byte length, version `46`, format `2`, and `flag` in `0..=1`, and states all five words as source attributes (`metainfo_version`, `metainfo_word_1`, `metainfo_format`, `metainfo_flag`, `metainfo_word_4`).
+
+**Need.** Save a minimal scene, add one feature or part at a time, and rotate/translate one part, comparing `MetaInfo` after each save to determine whether these words count scene objects, edits, revisions, or flags.

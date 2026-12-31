@@ -5,6 +5,7 @@
 //! candidate. It emits a [`Loop`] only when traversal closes on its starting
 //! half-edge.
 #![deny(clippy::disallowed_methods)]
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::id_from_index;
 use cadmpeg_core::CodecError;
@@ -73,10 +74,10 @@ pub(crate) struct Loop {
 }
 
 impl Loop {
-    pub(crate) fn new(
+    #[cfg(test)]
+    pub(crate) fn from_test_ring(
         face_id: Option<NonZeroU32>,
         half_edges: Vec<HalfEdgeId>,
-        graph: &[HalfEdge],
     ) -> Option<Self> {
         if half_edges.is_empty() {
             return None;
@@ -85,19 +86,6 @@ impl Loop {
         sorted.sort_unstable();
         if sorted.windows(2).any(|pair| pair[0] == pair[1]) {
             return None;
-        }
-        for (id, next) in half_edges.iter().zip(half_edges.iter().cycle().skip(1)) {
-            let index = graph.binary_search_by_key(id, |edge| edge.id).ok()?;
-            let repeated = index
-                .checked_sub(1)
-                .and_then(|before| graph.get(before))
-                .into_iter()
-                .chain(graph.get(index + 1))
-                .any(|neighbour| neighbour.id == *id);
-            let edge = &graph[index];
-            if repeated || edge.face_id != face_id || edge.next != Some(*next) {
-                return None;
-            }
         }
         Some(Self {
             face_id,
@@ -262,6 +250,32 @@ pub(crate) fn vertex_incident_faces(
     by_vertex
 }
 
+/// The start vertices of the two sides of each curve, and the faces that meet
+/// at each vertex.
+pub(crate) struct CurveEndFaces {
+    starts: BTreeMap<u32, [NonZeroU32; 2]>,
+    incident: BTreeMap<NonZeroU32, BTreeSet<u32>>,
+}
+
+impl CurveEndFaces {
+    pub(crate) fn new(
+        vertices: &[TopologicalVertex],
+        edges: &[HalfEdge],
+        incidence: &[HalfEdgeVertexIncidence],
+    ) -> Self {
+        Self {
+            starts: edge_start_vertex_pairs(incidence),
+            incident: vertex_incident_faces(vertices, edges),
+        }
+    }
+
+    /// The faces that meet at the start vertex of each side of `curve_id`.
+    pub(crate) fn of(&self, curve_id: u32) -> Option<[impl Iterator<Item = u32> + '_; 2]> {
+        let starts = self.starts.get(&curve_id)?;
+        Some(starts.map(|vertex| self.incident.get(&vertex).into_iter().flatten().copied()))
+    }
+}
+
 pub(crate) fn edge_vertex_pairs(
     incidence: &[HalfEdgeVertexIncidence],
 ) -> BTreeMap<u32, [NonZeroU32; 2]> {
@@ -325,7 +339,9 @@ pub(crate) fn vertex_orbits(edges: &[HalfEdge]) -> Result<VertexOrbits, CodecErr
                 std::mem::swap(&mut left, &mut right);
             }
             parents[right] = left;
-            sizes[left] += sizes[right];
+            if let Some(next_size) = sizes[left].checked_add(sizes[right]) {
+                sizes[left] = next_size;
+            }
         }
     }
     let mut group_by_root: Vec<Option<usize>> = edges.iter().map(|_| None).collect();
@@ -453,6 +469,20 @@ pub(crate) fn scoped_nonvisible_successors(
             }
         }
     }
+    let mut rows_on_face = BTreeMap::<u32, Vec<(&CurveTopologyRow, bool)>>::new();
+    for (row, nonvisible) in visible_by_id
+        .values()
+        .map(|row| (*row, false))
+        .chain(nonvisible_by_id.values().map(|row| (*row, true)))
+    {
+        let faces: BTreeSet<_> = row.faces.into_iter().flatten().collect();
+        for face in faces {
+            rows_on_face
+                .entry(face.get())
+                .or_default()
+                .push((row, nonvisible));
+        }
+    }
     let side_on_face = |row: &CurveTopologyRow, face: u32| -> Option<usize> {
         match (
             row.faces[0].map(NonZeroU32::get) == Some(face),
@@ -495,13 +525,10 @@ pub(crate) fn scoped_nonvisible_successors(
         .chain(nonvisible_by_id.values().map(|row| (*row).clone()))
         .collect();
     let faces_with_stored_loop: BTreeSet<u32> = build(&stored_rows)
-        .map(|(_, loops)| {
-            loops
-                .iter()
-                .filter_map(|lp| lp.face_id().map(NonZeroU32::get))
-                .collect()
-        })
-        .unwrap_or_default();
+        .1
+        .iter()
+        .filter_map(|lp| lp.face_id().map(NonZeroU32::get))
+        .collect();
     let mut selected = BTreeSet::new();
     let mut overrides = BTreeMap::<(u32, usize), u32>::new();
     for start in visible_by_id.values() {
@@ -576,11 +603,7 @@ pub(crate) fn scoped_nonvisible_successors(
                 let mut returns_to_path = Vec::<(u32, usize, bool)>::new();
                 let mut open_ended = Vec::<(u32, usize, bool)>::new();
                 let mut leading = Vec::<(u32, usize, bool)>::new();
-                for (candidate, nonvisible) in visible_by_id
-                    .values()
-                    .map(|row| (*row, false))
-                    .chain(nonvisible_by_id.values().map(|row| (*row, true)))
-                {
+                for &(candidate, nonvisible) in rows_on_face.get(&face).into_iter().flatten() {
                     if candidate.id == current.0 {
                         continue;
                     }
@@ -619,19 +642,10 @@ pub(crate) fn scoped_nonvisible_successors(
                         leading.push(entry);
                     }
                 }
-                let chosen = if closing_start.len() == 1 {
-                    Some(closing_start[0])
-                } else if returns_to_path.len() == 1 {
-                    Some(returns_to_path[0])
-                } else if open_ended.len() == 1 {
-                    Some(open_ended[0])
-                } else if leading.len() == 1
-                    && (closing_start.len() + returns_to_path.len() + open_ended.len()) == 0
-                {
-                    Some(leading[0])
-                } else {
-                    None
-                };
+                let chosen = [closing_start, returns_to_path, open_ended, leading]
+                    .into_iter()
+                    .find(|class| !class.is_empty())
+                    .and_then(|class| (class.len() == 1).then_some(class[0]));
                 let Some((next_id, next_side, next_nonvisible)) = chosen else {
                     path_overrides.push(None);
                     break;
@@ -664,20 +678,25 @@ fn parameter_face_endpoints(
     if tokens.len() < 8 || !tokens.len().is_multiple_of(4) {
         return None;
     }
-    let last = (tokens.len() / 4 - 1) * 4;
+    let last = (tokens.len() / 4).checked_sub(1)?.checked_mul(4)?;
+    let pair_off = side.checked_mul(2)?;
+    let pair_hi = pair_off.checked_add(1)?;
+    let last_lo = last.checked_add(pair_off)?;
+    let last_hi = last.checked_add(pair_hi)?;
     Some([
-        [tokens[2 * side].value, tokens[2 * side + 1].value],
-        [
-            tokens[last + 2 * side].value,
-            tokens[last + 2 * side + 1].value,
-        ],
+        [tokens.get(pair_off)?.value, tokens.get(pair_hi)?.value],
+        [tokens.get(last_lo)?.value, tokens.get(last_hi)?.value],
     ])
 }
 
 fn points_match(left: [f64; 2], right: [f64; 2]) -> bool {
-    const ENDPOINT_TOLERANCE: f64 = 1.0e-5;
-    (left[0] - right[0]).abs() <= ENDPOINT_TOLERANCE
-        && (left[1] - right[1]).abs() <= ENDPOINT_TOLERANCE
+    const ENDPOINT_ABS_TOLERANCE: f64 = 1.0e-5;
+    const ENDPOINT_REL_TOLERANCE: f64 = 1.0e-8;
+    (0..2).all(|axis| {
+        let scale = left[axis].abs().max(right[axis].abs());
+        let tolerance = ENDPOINT_ABS_TOLERANCE.max(ENDPOINT_REL_TOLERANCE * scale);
+        (left[axis] - right[axis]).abs() <= tolerance
+    })
 }
 
 pub(crate) fn extend_component_curves(
@@ -702,7 +721,7 @@ pub(crate) fn extend_component_curves(
     }
 }
 
-pub(crate) fn build(rows: &[CurveTopologyRow]) -> Result<(Vec<HalfEdge>, Vec<Loop>), CodecError> {
+pub(crate) fn build(rows: &[CurveTopologyRow]) -> (Vec<HalfEdge>, Vec<Loop>) {
     let mut rows = crate::identity::uniquely_identified_rows(rows, |row| row.id);
     rows.sort_unstable_by_key(|row| row.id);
     let half_edge_id = |index: usize| HalfEdgeId {
@@ -727,8 +746,12 @@ pub(crate) fn build(rows: &[CurveTopologyRow]) -> Result<(Vec<HalfEdge>, Vec<Loo
                     target.faces[Side::Zero.index()] == face_id,
                     target.faces[Side::One.index()] == face_id,
                 ) {
-                    (true, false) => Some(next_row * 2 + Side::Zero.index()),
-                    (false, true) => Some(next_row * 2 + Side::One.index()),
+                    (true, false) => next_row
+                        .checked_mul(2)
+                        .and_then(|base| base.checked_add(Side::Zero.index())),
+                    (false, true) => next_row
+                        .checked_mul(2)
+                        .and_then(|base| base.checked_add(Side::One.index())),
                     _ => None,
                 }
             });
@@ -774,9 +797,10 @@ pub(crate) fn build(rows: &[CurveTopologyRow]) -> Result<(Vec<HalfEdge>, Vec<Loo
                         consumed[index] = true;
                     }
                     let half_edges = ring.drain(..).map(half_edge_id).collect();
-                    let closed = Loop::new(edge.face_id, half_edges, &edges)
-                        .ok_or_else(|| CodecError::malformed("invalid derived Creo closed ring"))?;
-                    loops.push(closed);
+                    loops.push(Loop {
+                        face_id: edge.face_id,
+                        half_edges,
+                    });
                 } else if let Some(entry) = ring.iter().position(|index| *index == current) {
                     for &index in &ring[..entry] {
                         tail[index] = true;
@@ -805,7 +829,7 @@ pub(crate) fn build(rows: &[CurveTopologyRow]) -> Result<(Vec<HalfEdge>, Vec<Loo
             }
         }
     }
-    Ok((edges, loops))
+    (edges, loops)
 }
 
 #[cfg(test)]

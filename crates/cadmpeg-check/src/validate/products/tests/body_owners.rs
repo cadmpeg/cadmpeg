@@ -6,10 +6,11 @@
 use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::products::{ExternalDocument, InstanceBodies, ProductDefinition, Storage};
+use cadmpeg_ir::products::{InstanceBodies, ProductDefinition, Storage};
 use cadmpeg_ir::report::check::Finding;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::test_support::root_file_source;
+use cadmpeg_ir::ExternalDocument;
 
 fn cube() -> (CadIr, BodyId) {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();

@@ -22,7 +22,7 @@ fn a_path_work_plane_without_extra_offset_resolves_sketch_curve_selections() {
     use cadmpeg_ir::design::units::{Quantity, ValueKind};
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
     use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
     const OWNER: u32 = 471;
     const CURVE1: u32 = 476;
@@ -178,7 +178,7 @@ fn a_path_work_plane_without_extra_offset_resolves_sketch_curve_selections() {
                         SketchEntityId::mint(format!("f3d:model:sketch-entity#{pid}")).unwrap(),
                         sketch_id.clone(),
                         EntityDefinition::Free(PlanarCurve::Point(
-                            cadmpeg_ir::units::FinitePoint2::new(Point2::new(px, 0.0)).unwrap(),
+                            cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(px, 0.0)).unwrap(),
                         )),
                     )
                 });

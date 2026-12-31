@@ -13,6 +13,8 @@ use predicates::prelude::predicate;
 use predicates::prelude::PredicateBooleanExt;
 use tempfile::tempdir;
 
+#[cfg(all(feature = "creo", feature = "step"))]
+use crate::binary_support::export_note_contains;
 use crate::binary_support::{assert_refused, cadmpeg, read_json};
 #[cfg(any(all(feature = "iges", feature = "step"), feature = "rhino"))]
 use crate::support::cube_fixture;
@@ -124,13 +126,7 @@ fn convert_writes_a_container_only_document_to_step() {
         .unwrap()
         .iter()
         .any(|loss| loss["code"]["value"]["code"] == "output.empty"));
-    assert!(value["export"]["notes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|note| note
-            .as_str()
-            .is_some_and(|note| note.contains("container depth"))));
+    assert!(export_note_contains(&value, "container depth"));
 }
 
 #[cfg(all(feature = "creo", feature = "iges"))]

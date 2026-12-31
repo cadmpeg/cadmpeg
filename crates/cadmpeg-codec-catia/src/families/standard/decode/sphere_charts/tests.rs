@@ -43,7 +43,7 @@ fn section(axis: Vector3, offset: f64) -> CircleCurve {
     CircleCurve::try_new(
         CENTER.translated(axis, offset),
         axis,
-        cadmpeg_ir::geometry::derive_reference_direction(axis),
+        cadmpeg_ir::scalar::reference::derive_reference_direction(axis),
         (RADIUS * RADIUS - offset * offset).sqrt(),
     )
     .expect("valid section")
@@ -175,9 +175,11 @@ fn rotated_corner_takes_the_axis_that_makes_every_edge_straight() {
     let circles = [first, second, first.cross(second)]
         .map(|axis| (section(axis, 0.0), Some([0.0, FRAC_PI_4])));
     let sphere = sphere();
-    assert!(ChartCost::of(&sphere, sphere.frame(), &circles) > ChartCost::STRAIGHT);
+    assert!(
+        ChartCost::of(&sphere, sphere.frame(), &circles).expect("chart cost") > ChartCost::STRAIGHT
+    );
     let frame = better_frame(&sphere, &circles).expect("a better frame");
-    assert!(ChartCost::of(&sphere, &frame, &circles) == ChartCost::STRAIGHT);
+    assert!(ChartCost::of(&sphere, &frame, &circles).expect("chart cost") == ChartCost::STRAIGHT);
 }
 
 #[test]
@@ -208,10 +210,20 @@ fn a_small_circle_through_the_pole_has_no_image_and_moves_the_chart() {
 
     let circles = [(parallel, Some([0.0, 1.0])), (through_pole, Some(arc))];
     let sphere = sphere();
-    assert_eq!(ChartCost::of(&sphere, sphere.frame(), &circles).absent, 1);
+    assert_eq!(
+        ChartCost::of(&sphere, sphere.frame(), &circles)
+            .expect("chart cost")
+            .absent,
+        1
+    );
     let frame = better_frame(&sphere, &circles).expect("the axis of the second circle");
     assert!(frame.axis().as_raw().cross(axis).norm() < EXACT_MM);
 
     let clear = [(through_pole, Some([at_pole + 1.0, at_pole + 2.0]))];
-    assert_eq!(ChartCost::of(&sphere, sphere.frame(), &clear).absent, 0);
+    assert_eq!(
+        ChartCost::of(&sphere, sphere.frame(), &clear)
+            .expect("chart cost")
+            .absent,
+        0
+    );
 }

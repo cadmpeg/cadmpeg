@@ -6,6 +6,7 @@
 //!
 //! A profile that does not read is a loss and the rest of the document still
 //! projects. Stored lengths are metres; the design states millimetres.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
@@ -19,8 +20,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sketch::{
-    EllipseAxes, EntityDefinition, Planar, PlanarCurve, Sketch, SketchEntity, SketchPlane,
-    SketchSolve,
+    EllipseAxes, EntityDefinition, EntityForm, Planar, PlanarCurve, Sketch, SketchEntity,
+    SketchPlane, SketchSolve,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
@@ -29,13 +30,13 @@ use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2};
 
 use crate::feature_list::{
-    construction_function, feature_id, function_span, Kind, Listed, EXTRUDE_FUNCTION,
+    construction_function, feature_id, function_span, sketch_id, Kind, Listed, EXTRUDE_FUNCTION,
 };
 use crate::layout::{
-    arc_2d, bsp_curve_2d, circle_2d, construction_extrude_slots, elliptical_arc_2d, extent_slots,
+    bsp_curve_2d, circle_2d, construction_extrude_slots, elliptical_arc_2d, extent_slots,
     helix_options, hole_2d, hole_slots, line_2d, loft_slots, point_2d, profile, profile_2d,
     profile_extended, sweep_list_entry, sweep_list_header, sweep_profile_lists,
 };
@@ -45,11 +46,14 @@ use crate::psm::{Cluster, Object, TypeTable};
 use crate::slots::unit_axes;
 use crate::units::MM_PER_M;
 
+pub(crate) mod arc_record;
+use arc_record::ArcLayout;
 pub(crate) mod current_members;
 pub(crate) mod loft_guides;
 pub(crate) mod member_chain;
 mod pattern_profile;
 mod profile_sets;
+pub(crate) use profile_sets::parse as profile_set_members;
 mod relations;
 pub(crate) use relations::constraint_id;
 
@@ -68,9 +72,9 @@ const POINT_2D_CLASS: &str = "CLSID_JPoint2d";
 const CURVE_FLAG_CONSTRUCTION: u32 = 0x8000_0016;
 const CURVE_FLAG_CENTERLINE: u32 = 0x8000_0018;
 /// Direction of an arc that runs clockwise from its start angle.
-const CLOCKWISE: u8 = 0;
+pub(super) const CLOCKWISE: u8 = 0;
 /// Direction of an arc that runs counterclockwise from its start angle.
-const COUNTERCLOCKWISE: u8 = 1;
+pub(super) const COUNTERCLOCKWISE: u8 = 1;
 const SPLINE_CLASS: &str = "CLSID_JBspCurve2d";
 const KEYPOINT_CLASS: &str = "CLSID_JKeyPoint2d";
 /// The class of a hole position of a profile (§7.2), stated as a sketch point.
@@ -120,6 +124,7 @@ pub(crate) const SWEEP_FUNCTION: &str = "JMMultiSweepProtrusionFunction";
 /// The function of a swept cutout, whose profiles follow the same layout (§5.3).
 pub(crate) const SWEEP_CUTOUT_FUNCTION: &str = "JMMultiSweepCutoutFunction";
 
+pub(crate) const LOFTED_FLANGE_FUNCTION: &str = "JMLoftedFlangeAssocFunc";
 pub(crate) const LOFT_FUNCTION: &str = "JMLoftedProtrusionFunction";
 pub(crate) const LOFT_CUTOUT_FUNCTION: &str = "JMLoftedCutoutFunction";
 pub(crate) const HELIX_FUNCTION: &str = "JMHelixProtrusionFunction";
@@ -141,12 +146,16 @@ const LOFT_GUIDE_FIRST: usize = sweep_list_header::LEN - sweep_list_header::COUN
 const EPS_AXIS_UNIT: f64 = 1e-6;
 const EPS_AXIS_ORTHO: f64 = 1e-6;
 const REAL: usize = 8;
+const POLE_LEN: usize = 2 * REAL;
 /// A member identifier that names no object (§5.1).
 const NO_MEMBER: u32 = 0xFFFF_FFFF;
 /// A member identifier that marks construction geometry in the first member
 /// table (§5.1).
 const CONSTRUCTION_SENTINEL: u32 = 0xFFFF_FFFD;
 const WORD: usize = 4;
+const KNOT_ENTRY_LEN: usize = WORD + REAL;
+const NORMAL_OFFSET: usize = profile::NORMAL - profile::ORIGIN;
+const X_AXIS_OFFSET: usize = profile::X_AXIS - profile::ORIGIN;
 /// Bytes from the last pole of a spline to its knot count (§5.2).
 const SPLINE_KNOT_COUNT: usize = 1;
 
@@ -158,6 +167,7 @@ fn profile_offsets(function: &str) -> &'static [usize] {
         "JMHoleFunction"
         | "JMFlangeFunction"
         | "JMBaseContourFlangeFunction"
+        | "JMContourFlangeFunction"
         | "JMFastPatternFunction" => &[PROFILE_AFTER_NAME_SHORT],
         _ => &[],
     }
@@ -286,13 +296,6 @@ pub(crate) fn extrusion_profiles(
     Ok(profiles)
 }
 
-pub(crate) fn sketch_id(profile: u32) -> SketchId {
-    SketchId::compose(
-        &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch"),
-        profile,
-    )
-}
-
 pub(crate) fn sketch_profile_id(id: &SketchId) -> Option<u32> {
     let profile = id.as_str().rsplit_once('#')?.1.parse::<u32>().ok()?;
     (sketch_id(profile) == *id).then_some(profile)
@@ -383,6 +386,40 @@ fn profile_entity_ids(
         .map(|entity| entity.id.clone())
         .collect::<Vec<_>>();
     found
+}
+
+pub(crate) fn profile_point_ids(
+    ir: &CadIr,
+    sketch: &SketchId,
+    profile: u32,
+    members: &[u32],
+) -> Option<Vec<SketchEntityId>> {
+    let points = ir
+        .design
+        .sketch_entities
+        .iter()
+        .filter(|entity| &entity.sketch == sketch)
+        .filter(|entity| {
+            matches!(
+                entity.definition.solved_curve(),
+                Some(PlanarCurve::Point(_))
+            )
+        })
+        .map(|entity| &entity.id)
+        .collect::<BTreeSet<_>>();
+    members
+        .iter()
+        .map(|&member| {
+            let mut found = [false, true]
+                .map(|per_profile| entity_id(profile, member, per_profile))
+                .into_iter()
+                .filter(|id| points.contains(id));
+            match (found.next(), found.next()) {
+                (Some(id), None) => Some(id),
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 pub(crate) fn profiles_selection(
@@ -542,8 +579,8 @@ fn frame(bytes: &[u8]) -> Option<FrameValue> {
 
 fn frame_at(bytes: &[u8], at: usize) -> Option<FrameValue> {
     let origin = vector(bytes, at)?;
-    let normal = vector(bytes, at.checked_add(profile::NORMAL - profile::ORIGIN)?)?;
-    let x_axis = vector(bytes, at.checked_add(profile::X_AXIS - profile::ORIGIN)?)?;
+    let normal = vector(bytes, at.checked_add(NORMAL_OFFSET)?)?;
+    let x_axis = vector(bytes, at.checked_add(X_AXIS_OFFSET)?)?;
     let [normal, x_axis] = unit_axes([normal, x_axis], EPS_AXIS_UNIT, EPS_AXIS_ORTHO)?;
     FrameValue::from_axes(
         FinitePoint3::new(Point3::new(
@@ -591,7 +628,7 @@ fn point_2d(bytes: &[u8]) -> Option<PlanarCurve> {
 /// The two angles of a counterclockwise range, with the start below the end. A
 /// range through angle zero keeps its sweep also for a reader that subtracts the
 /// start from the end.
-fn increasing([start, end]: [Angle; 2]) -> Option<[Angle; 2]> {
+pub(super) fn increasing([start, end]: [Angle; 2]) -> Option<[Angle; 2]> {
     if end.get() >= start.get() {
         return Some([start, end]);
     }
@@ -602,23 +639,19 @@ fn increasing([start, end]: [Angle; 2]) -> Option<[Angle; 2]> {
 /// An arc (§5.2). The model arc runs counterclockwise, so a clockwise arc
 /// states its two ends in exchanged order.
 fn arc(bytes: &[u8]) -> Option<PlanarCurve> {
-    let first = Angle::new(View::f64_le_at(bytes, arc_2d::START_ANGLE)?)?;
-    let last = Angle::new(View::f64_le_at(bytes, arc_2d::END_ANGLE)?)?;
-    let [start, end] = increasing(match arc_direction(bytes)? {
+    let layout = ArcLayout::of(bytes)?;
+    let first = Angle::new(View::f64_le_at(bytes, layout.start_angle)?)?;
+    let last = Angle::new(View::f64_le_at(bytes, layout.end_angle)?)?;
+    let [start, end] = increasing(match layout.direction(bytes)? {
         CLOCKWISE => [last, first],
         _ => [first, last],
     })?;
     Some(PlanarCurve::Arc {
-        center: point(bytes, arc_2d::CENTER_X)?,
-        radius: PositiveLength::new(View::f64_le_at(bytes, arc_2d::RADIUS)? * MM_PER_M)?,
+        center: point(bytes, layout.center_x)?,
+        radius: PositiveLength::new(View::f64_le_at(bytes, layout.radius)? * MM_PER_M)?,
         start,
         end,
     })
-}
-
-/// The direction byte of an arc (§5.2).
-fn arc_direction(bytes: &[u8]) -> Option<u8> {
-    bytes.get(arc_2d::DIRECTION).copied()
 }
 
 /// An elliptical arc (§5.2). The ratio is the second radius over the first.
@@ -653,7 +686,7 @@ fn elliptical_arc(bytes: &[u8]) -> Option<PlanarCurve> {
 fn curve_direction(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<u8> {
     let object = cluster.object(id)?;
     match types.class_name(object.form, object.flags)? {
-        ARC_CLASS => arc_direction(object.bytes),
+        ARC_CLASS => ArcLayout::of(object.bytes)?.direction(object.bytes),
         ELLIPTICAL_ARC_CLASS | ELLIP_ARC_CLASS => {
             object.bytes.get(elliptical_arc_2d::DIRECTION).copied()
         }
@@ -667,12 +700,22 @@ fn curve_flags(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<u32>
     let (expected_len, offset) = match types.class_name(object.form, object.flags)? {
         LINE_CLASS => (line_2d::LEN, line_2d::FLAGS),
         CIRCLE_CLASS => (circle_2d::LEN, circle_2d::FLAGS),
-        ARC_CLASS => (arc_2d::LEN, arc_2d::FLAGS),
+        ARC_CLASS => return View::u32_le_at(object.bytes, ArcLayout::of(object.bytes)?.flags),
         _ => return None,
     };
     (object.bytes.len() == expected_len)
         .then(|| View::u32_le_at(object.bytes, offset))
         .flatten()
+}
+
+/// Whether an arc stores a value in the field of unknown meaning (§5.2).
+fn arc_field_assumed(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> bool {
+    cluster
+        .object_of_class(types, id, ARC_CLASS)
+        .is_some_and(|object| {
+            ArcLayout::of(object.bytes)
+                .is_some_and(|layout| layout.unidentified_value(object.bytes))
+        })
 }
 
 fn direction_assumed(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> bool {
@@ -687,26 +730,33 @@ fn spline(bytes: &[u8]) -> Option<PlanarCurve> {
         bytes,
         bsp_curve_2d::POLE_COUNT,
         bsp_curve_2d::FIRST_POLE_X,
-        2 * REAL,
+        POLE_LEN,
     )?;
-    let pole_count = pole_rows.len() / (2 * REAL);
+    let pole_count = pole_rows.chunks_exact(POLE_LEN).len();
     let mut poles = Vec::new();
-    for index in 0..pole_count {
-        poles.push(point(bytes, bsp_curve_2d::FIRST_POLE_X + 2 * REAL * index)?);
+    for index in 0_usize..pole_count {
+        let offset = index
+            .checked_mul(POLE_LEN)
+            .and_then(|step| bsp_curve_2d::FIRST_POLE_X.checked_add(step))?;
+        poles.push(point(bytes, offset)?);
     }
-    let knot_count_at = poles_end + SPLINE_KNOT_COUNT;
-    let multiplicities_at = knot_count_at + WORD;
-    let (knot_rows, _) = crate::counted_span(bytes, knot_count_at, WORD + REAL)?;
-    let knot_count = knot_rows.len() / (WORD + REAL);
-    let values_at = multiplicities_at + WORD * knot_count;
+    let knot_count_at = poles_end.checked_add(SPLINE_KNOT_COUNT)?;
+    let multiplicities_at = knot_count_at.checked_add(WORD)?;
+    let (knot_rows, _) = crate::counted_span(bytes, knot_count_at, KNOT_ENTRY_LEN)?;
+    let knot_count = knot_rows.chunks_exact(KNOT_ENTRY_LEN).len();
+    let values_at = knot_count
+        .checked_mul(WORD)
+        .and_then(|len| multiplicities_at.checked_add(len))?;
     let mut knots = Vec::new();
-    let mut order = 0;
-    let mut max_knots = 0;
+    let mut order = 0_usize;
+    let mut max_knots = 0_usize;
     let mut total_knots = 0_usize;
     let mut previous = None;
-    for index in 0..knot_count {
-        let multiplicity =
-            usize::try_from(View::u32_le_at(bytes, multiplicities_at + WORD * index)?).ok()?;
+    for index in 0_usize..knot_count {
+        let mult_at = index
+            .checked_mul(WORD)
+            .and_then(|step| multiplicities_at.checked_add(step))?;
+        let multiplicity = usize::try_from(View::u32_le_at(bytes, mult_at)?).ok()?;
         if multiplicity == 0 || multiplicity > pole_count {
             return None;
         }
@@ -718,7 +768,10 @@ fn spline(bytes: &[u8]) -> Option<PlanarCurve> {
         if total_knots > max_knots {
             return None;
         }
-        let value = View::f64_le_at(bytes, values_at + REAL * index)?;
+        let value_at = index
+            .checked_mul(REAL)
+            .and_then(|step| values_at.checked_add(step))?;
+        let value = View::f64_le_at(bytes, value_at)?;
         if previous.is_some_and(|previous| value <= previous) {
             return None;
         }
@@ -780,6 +833,7 @@ struct Profile {
     polynomial_assumed: usize,
     elliptical_assumed: usize,
     direction_assumed: usize,
+    arc_field_assumed: usize,
     extended_members: bool,
     plane_reference: Option<u32>,
     pattern_sources: Option<Vec<u32>>,
@@ -802,16 +856,18 @@ fn profile_list<'a>(
         const LEGACY_PROFILE_2D: [u8; 18] = [
             b'P', 0, b'r', 0, b'o', 0, b'f', 0, b'i', 0, b'l', 0, b'e', 0, b'2', 0, b'd', 0,
         ];
+        const LEGACY_PROFILE_2D_END: usize =
+            profile_extended::LEGACY_NAME + LEGACY_PROFILE_2D.len();
         let has_plane_markers = View::u32_le_at(object.bytes, profile_extended::PLANE_MARKER_A)
             == Some(profile_extended::PLANE_MARKER_A_VALUE)
             && View::u32_le_at(object.bytes, profile_extended::PLANE_MARKER_B)
                 == Some(profile_extended::PLANE_MARKER_B_VALUE);
         let is_legacy_named = View::u32_le_at(object.bytes, profile_extended::LEGACY_NAME_BYTES)
             == Some(profile_extended::LEGACY_NAME_BYTES_VALUE)
-            && object.bytes.get(
-                profile_extended::LEGACY_NAME
-                    ..profile_extended::LEGACY_NAME + LEGACY_PROFILE_2D.len(),
-            ) == Some(&LEGACY_PROFILE_2D[..]);
+            && object
+                .bytes
+                .get(profile_extended::LEGACY_NAME..LEGACY_PROFILE_2D_END)
+                == Some(&LEGACY_PROFILE_2D[..]);
         if has_plane_markers || is_legacy_named {
             if let Some(list) =
                 View::u32_le_at(object.bytes, profile_extended::PROFILE_2D).and_then(find)
@@ -824,6 +880,13 @@ fn profile_list<'a>(
         }
     }
     Err("its member list is not a profile-2d object".to_owned())
+}
+
+fn inc(counter: &mut usize, what: &str) -> Result<(), String> {
+    *counter = counter
+        .checked_add(1)
+        .ok_or_else(|| format!("the profile {what} count overflows"))?;
+    Ok(())
 }
 
 fn read_profile(
@@ -881,6 +944,7 @@ fn read_profile(
         polynomial_assumed: 0,
         elliptical_assumed: 0,
         direction_assumed: 0,
+        arc_field_assumed: 0,
         extended_members,
         plane_reference,
         pattern_sources,
@@ -894,23 +958,26 @@ fn read_profile(
             continue;
         }
         if !seen.insert(member_id) {
-            profile.unread += 1;
+            inc(&mut profile.unread, "unread")?;
             continue;
         }
         if cluster.is_freed(member_id) {
-            profile.deleted += 1;
+            inc(&mut profile.deleted, "deleted")?;
             continue;
         }
         match member(cluster, types, member_id) {
             Member::Curve(curve) => {
                 if matches!(&curve, PlanarCurve::Nurbs(_)) {
-                    profile.polynomial_assumed += 1;
+                    inc(&mut profile.polynomial_assumed, "polynomial")?;
                 }
                 if matches!(&curve, PlanarCurve::Ellipse { .. }) {
-                    profile.elliptical_assumed += 1;
+                    inc(&mut profile.elliptical_assumed, "elliptical")?;
                 }
                 if direction_assumed(cluster, types, member_id) {
-                    profile.direction_assumed += 1;
+                    inc(&mut profile.direction_assumed, "arc direction")?;
+                }
+                if arc_field_assumed(cluster, types, member_id) {
+                    inc(&mut profile.arc_field_assumed, "arc field")?;
                 }
                 if let Some(source) = first_entry.filter(|&source| {
                     source != member_id
@@ -955,7 +1022,7 @@ fn read_profile(
                 profile.curves.push((member_id, curve));
             }
             Member::Keypoint | Member::Other => profile.relations.push(member_id),
-            Member::Unread => profile.unread += 1,
+            Member::Unread => inc(&mut profile.unread, "unread")?,
         }
     }
     if !sentinel_lines.is_empty() {
@@ -978,7 +1045,7 @@ fn read_profile(
             continue;
         }
         if cluster.is_freed(member_id) {
-            profile.deleted += 1;
+            inc(&mut profile.deleted, "deleted")?;
             continue;
         }
         match member(cluster, types, member_id) {
@@ -999,6 +1066,17 @@ pub(crate) struct ProfileSideCurves {
     pub(crate) clockwise: BTreeSet<u32>,
 }
 
+/// Exchange the start and the end angle of a circular or an elliptical arc.
+pub(crate) fn exchange_ends(curve: &mut PlanarCurve) {
+    match curve {
+        PlanarCurve::Arc { start, end, .. } => std::mem::swap(start, end),
+        PlanarCurve::Ellipse {
+            range: Some(range), ..
+        } => range.reverse(),
+        _ => {}
+    }
+}
+
 pub(crate) fn profile_side_curves(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1017,13 +1095,7 @@ pub(crate) fn profile_side_curves(
             continue;
         }
         clockwise.insert(*key);
-        match curve {
-            PlanarCurve::Arc { start, end, .. } => std::mem::swap(start, end),
-            PlanarCurve::Ellipse {
-                range: Some(range), ..
-            } => range.reverse(),
-            _ => {}
-        }
+        exchange_ends(curve);
     }
     Ok(ProfileSideCurves {
         curves: profile.curves,
@@ -1129,6 +1201,27 @@ fn profile_unread(profile: u32, owner: u32, reason: &str) -> LossNote {
     ))
 }
 
+fn loft_words(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+) -> Vec<Result<u32, ()>> {
+    let raw_sections = loft_section_words(cluster, types, object, end);
+    let section_count = raw_sections.iter().filter(|word| word.is_ok()).count();
+    let mut words: Vec<Result<u32, ()>> = raw_sections
+        .into_iter()
+        .filter(|word| match word {
+            Ok(id) => cluster.object_of_class(types, *id, PROXY_CLASS).is_none(),
+            Err(()) => true,
+        })
+        .collect();
+    if section_count >= 2 {
+        words.extend(loft_guides::loft_guides(cluster, types, object, end, section_count).words);
+    }
+    words
+}
+
 fn profile_words(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1166,21 +1259,11 @@ fn profile_words(
             None => vec![Err(())],
         };
     }
+    if function == LOFTED_FLANGE_FUNCTION {
+        return loft_section_words(cluster, types, object, end);
+    }
     if matches!(function.as_str(), LOFT_FUNCTION | LOFT_CUTOUT_FUNCTION) {
-        let raw_sections = loft_section_words(cluster, types, object, end);
-        let section_count = raw_sections.iter().filter(|word| word.is_ok()).count();
-        let mut words: Vec<Result<u32, ()>> = raw_sections
-            .into_iter()
-            .filter(|word| match word {
-                Ok(id) => cluster.object_of_class(types, *id, PROXY_CLASS).is_none(),
-                Err(()) => true,
-            })
-            .collect();
-        if section_count >= 2 {
-            words
-                .extend(loft_guides::loft_guides(cluster, types, object, end, section_count).words);
-        }
-        return words;
+        return loft_words(cluster, types, object, end);
     }
     if matches!(function.as_str(), BASE_TAB_FUNCTION | TAB_FUNCTION) {
         return match tab_profiles(object, end, types.has_legacy_feature_storage()) {
@@ -1364,7 +1447,7 @@ fn emit_sketch_group(
     let mut seen_relations = BTreeSet::new();
     let mut seen_extra = BTreeSet::new();
 
-    for (index, (profile_id, profile)) in group_profiles.into_iter().enumerate() {
+    for (rank, (profile_id, profile)) in (1_usize..).zip(group_profiles) {
         let claim = claims.get(&profile_id);
         let feature_obj = claim.map_or(owner_object, |c| c.feature_object);
         let direct = claim.is_some_and(|c| c.direct);
@@ -1484,10 +1567,19 @@ fn emit_sketch_group(
                     profile.direction_assumed
                 )));
         }
-        let suffix = if index == 0 {
+        if profile.arc_field_assumed > 0 {
+            state
+                .losses
+                .push(SolidEdgeLossCode::SketchArcFieldAssumed.note(format!(
+                    "profile object {profile_id:#x} has {} arc(s) with a value other than zero \
+                 between the radius and the direction; the value is assumed not to change the arc",
+                    profile.arc_field_assumed
+                )));
+        }
+        let suffix = if rank == 1 {
             String::new()
         } else {
-            format!("-{}", index + 1)
+            format!("-{rank}")
         };
         if let Some(plane) = profile.plane_reference {
             if let Some(key) = CodecName::new(&codec, &format!("profile-plane-object{suffix}")) {
@@ -1658,7 +1750,6 @@ pub(crate) fn project(
     let mut claimed = BTreeMap::<u32, u32>::new();
     let mut groups = Vec::<ProfileGroup>::new();
     let mut group_of_set = BTreeMap::<u32, usize>::new();
-    let mut claim_order = 0_usize;
     let mut state = EmitState {
         feature_indices: &feature_indices,
         ir,
@@ -1691,7 +1782,7 @@ pub(crate) fn project(
         let direct = matches!(&entry.kind, Kind::Other(class) if class == PROFILE_CLASS);
         let surface = matches!(
             &entry.kind,
-            Kind::Construction(Some(name)) if name == EXTRUDE_FUNCTION
+            Kind::Construction(Some(name)) if matches!(name.as_str(), EXTRUDE_FUNCTION | crate::feature_list::LOFT_SURFACE_FUNCTION)
         );
         if !direct && !surface && !matches!(&entry.kind, Kind::Function(Some(_))) {
             continue;
@@ -1705,10 +1796,17 @@ pub(crate) fn project(
         let words = if direct {
             vec![Ok(entry.object)]
         } else if surface {
-            vec![construction_function(object.bytes)
-                .and_then(|(_, end)| end.checked_add(construction_extrude_slots::PROFILE))
-                .and_then(|at| View::u32_le_at(object.bytes, at))
-                .ok_or(())]
+            match construction_function(object.bytes) {
+                Some((function, end)) if function == crate::feature_list::LOFT_SURFACE_FUNCTION => {
+                    loft_words(cluster, types, &object, end)
+                }
+                Some((_, end)) => vec![end
+                    .checked_add(construction_extrude_slots::PROFILE)
+                    .and_then(|at| View::u32_le_at(object.bytes, at))
+                    .filter(|id| *id != 0)
+                    .ok_or(())],
+                None => vec![Err(())],
+            }
         } else {
             profile_words(cluster, types, &object)
         };
@@ -1740,13 +1838,13 @@ pub(crate) fn project(
                 }
                 continue;
             }
+            let order = claimed.len();
             claimed.insert(profile_id, entry.object);
             let claim = Claim {
                 feature_object: entry.object,
                 direct,
-                order: claim_order,
+                order,
             };
-            claim_order += 1;
             if let Some(set) = profile_sets.get(profile_id) {
                 if let Some(&index) = group_of_set.get(&set.id) {
                     groups[index].claims.insert(profile_id, claim);
@@ -1882,6 +1980,11 @@ pub(crate) fn project(
             )),
         );
     }
+    let construction_ids: BTreeSet<_> = entities
+        .iter()
+        .filter(|entity| entity.construction == Some(true))
+        .map(|entity| entity.id.clone())
+        .collect();
     let entity_lookup: BTreeMap<SketchEntityId, PlanarCurve> = entities
         .iter()
         .filter_map(|entity| Some((entity.id.clone(), entity.definition.solved_curve()?.clone())))
@@ -1889,7 +1992,7 @@ pub(crate) fn project(
     let relation_contexts: Vec<relations::SketchContext> = contexts
         .into_iter()
         .map(|pending| {
-            let curves = pending
+            let curves: BTreeMap<_, _> = pending
                 .curve_members
                 .into_iter()
                 .filter_map(|(source_profile, member_id)| {
@@ -1902,7 +2005,13 @@ pub(crate) fn project(
                     Some((member_id, (id, curve)))
                 })
                 .collect();
+            let construction = curves
+                .iter()
+                .filter(|(_, (id, _))| construction_ids.contains(id))
+                .map(|(member, _)| *member)
+                .collect();
             relations::SketchContext {
+                construction,
                 profile: pending.primary_profile,
                 user_object: pending.user_object,
                 sketch: pending.sketch,
@@ -1915,7 +2024,52 @@ pub(crate) fn project(
         })
         .collect();
     let listed_index = crate::feature_list::ListedIndex::from_listed(listed);
-    let projected = relations::project(ctx, cluster, types, &listed_index, &relation_contexts)?;
+    let mut projected = relations::project(ctx, cluster, types, &listed_index, &relation_contexts)?;
+    for entity in &mut entities {
+        if let Some(derivation) = projected.derived.remove(&entity.id) {
+            if let EntityDefinition::Free(curve) = std::mem::replace(
+                &mut entity.definition,
+                EntityDefinition::Defined {
+                    form: Box::new(EntityForm::Derived(Box::new(derivation))),
+                    solved: None,
+                },
+            ) {
+                if let EntityDefinition::Defined { solved, .. } = &mut entity.definition {
+                    *solved = Some(curve);
+                }
+            }
+        }
+    }
+    if projected.assumed_states > 0 {
+        losses.push(
+            SolidEdgeLossCode::SketchDimensionDrivingAssumed.note(format!(
+                "{} sketch dimensions use an assumed driving state",
+                projected.assumed_states
+            )),
+        );
+    }
+    if projected.assumed_fixed_points > 0 {
+        losses.push(SolidEdgeLossCode::SketchFixedPointAssumed.note(format!(
+            "{} fix relation(s) name the fixed point by an assumed point number",
+            projected.assumed_fixed_points
+        )));
+    }
+    if projected.assumed_points > 0 {
+        losses.push(
+            SolidEdgeLossCode::SketchDimensionPointsAssumed.note(format!(
+                "{} sketch dimensions use the points of their point indices, but their keypoint \
+             selectors give the same value at other points",
+                projected.assumed_points
+            )),
+        );
+    }
+    if !projected.projections_with_other_ends.is_empty() {
+        losses.push(SolidEdgeLossCode::SketchProjectionEndsDiffer.note(format!(
+            "{} sketch curve(s) lie on a projected curve with other ends; each states the shared \
+             line or circle and no derivation",
+            projected.projections_with_other_ends.len()
+        )));
+    }
     for ((class, reason), count) in projected.unread {
         losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
             "{count} profile member(s) of class {class} are not read: {reason}"

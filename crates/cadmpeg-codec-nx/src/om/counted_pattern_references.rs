@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Byte-counted pattern references with derived contiguous token positions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::branch_items::BranchItems;
 use super::operation_record::OperationPayload;
 use super::reference_index::{checked_token_frame_end, token_offsets, PayloadIndexToken};
@@ -13,6 +15,7 @@ const TRAILER: [u8; 19] = [
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CountedPatternReferences<B> {
     offset: u64,
+    entries_offset: u64,
     entries: BranchItems<(PayloadIndexToken, B)>,
 }
 
@@ -21,13 +24,22 @@ impl<B> CountedPatternReferences<B> {
         offset: u64,
         entries: BranchItems<(PayloadIndexToken, B)>,
     ) -> Result<Self, &'static str> {
+        let fixed_bytes = crate::om::checked_relocate(2_u64, TRAILER.len())
+            .ok_or("source_offset: counted reference frame overflows")?;
         checked_token_frame_end(
             offset,
-            2 + cadmpeg_core::decode::u64_from_index(TRAILER.len()),
+            fixed_bytes,
             entries.as_slice().iter().map(|(token, _)| Some(token)),
             "source_offset: counted reference frame overflows",
         )?;
-        Ok(Self { offset, entries })
+        let entries_offset = offset
+            .checked_add(2_u64)
+            .ok_or("source_offset: counted reference frame overflows")?;
+        Ok(Self {
+            offset,
+            entries_offset,
+            entries,
+        })
     }
 
     pub(crate) fn offset(&self) -> u64 {
@@ -38,12 +50,14 @@ impl<B> CountedPatternReferences<B> {
         self.entries.declared_count()
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (u64, PayloadIndexToken, &B)> + Clone {
-        token_offsets(self.entries.as_slice(), self.offset + 2, |(token, _)| {
-            token.raw().len()
-        })
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u64, &PayloadIndexToken, &B)> + Clone {
+        token_offsets(
+            self.entries.as_slice(),
+            self.entries_offset,
+            |(token, _)| token.raw().len(),
+        )
         .zip(self.entries.as_slice())
-        .map(|(offset, (token, target))| (offset, *token, target))
+        .map(|(offset, (token, target))| (offset, token, target))
     }
 }
 
@@ -54,52 +68,35 @@ impl CountedPatternReferences<()> {
         }
         let bytes = record.payload();
         let shape = |start: usize| {
-            if bytes.get(start) != Some(&1) {
-                return None;
-            }
-            let count = bytes.get(start + 1)?.checked_sub(1)?;
-            if count == 0 {
-                return None;
-            }
-            let at = start.checked_add(2)?;
-            cadmpeg_core::decode::bounded_len(u64::from(count), 2, bytes.len().checked_sub(at)?)?;
-            let mut scan_at = at;
-            for _ in 0..count {
-                let token = PayloadIndexToken::read(bytes.get(scan_at..)?)?;
-                scan_at += token.raw().len();
-            }
-            let end = scan_at.checked_add(TRAILER.len())?;
-            if bytes.get(scan_at..end) != Some(&TRAILER) {
+            let (items, end_items) = BranchItems::read(bytes, start)?;
+            let end = end_items.checked_add(TRAILER.len())?;
+            if bytes.get(end_items..end) != Some(&TRAILER) {
                 return None;
             }
             record.payload_offset().checked_add(end)?;
-            Some((start, count))
+            Some((start, items))
         };
-        let (start, count) = super::unique_candidate((0..bytes.len()).filter_map(shape))?;
-        let count = usize::from(count);
-
-        let mut entries = Vec::new();
-        let mut at = start.checked_add(2)?;
-        for _ in 0..count {
-            let token = bytes.get(at..).and_then(PayloadIndexToken::read)?;
-            at += token.raw().len();
-            entries.push((token, ()));
-        }
+        let (start, items) = super::unique_candidate((0..bytes.len()).filter_map(shape))?;
         let offset = record.payload_offset().checked_add(start)?;
-        BranchItems::new(entries)
-            .ok()
-            .and_then(|entries| Self::new(u64_from_index(offset), entries).ok())
+        let entries = items.map_indexed(|_, token| (token, ()));
+        Self::new(u64_from_index(offset), entries).ok()
     }
 
     pub(crate) fn resolve<B>(
         self,
         file_base: u64,
-        mut target: impl FnMut(PayloadIndexToken) -> B,
+        target: impl FnMut(PayloadIndexToken) -> B,
     ) -> Option<CountedPatternReferences<B>> {
-        let offset = self.offset.checked_add(file_base)?;
-        let entries = self
-            .entries
-            .map_indexed(|_, (token, ())| (token, target(token)));
-        CountedPatternReferences::new(offset, entries).ok()
+        let fixed_bytes = crate::om::checked_relocate(2_u64, TRAILER.len())?;
+        let offset = super::reference_index::relocate_token_field(
+            self.offset,
+            file_base,
+            fixed_bytes,
+            self.entries
+                .as_slice()
+                .iter()
+                .map(|(token, ())| Some(token)),
+        )?;
+        CountedPatternReferences::new(offset, self.entries.resolve_tokens(target)).ok()
     }
 }

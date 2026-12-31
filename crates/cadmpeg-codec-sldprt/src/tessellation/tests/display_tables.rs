@@ -138,7 +138,7 @@ fn next_face_class_ends_face_table_sequence() {
         assert_eq!(
             mesh.vertices()
                 .into_iter()
-                .map(cadmpeg_ir::units::FinitePoint3::get)
+                .map(cadmpeg_ir::scalar::FinitePoint3::get)
                 .collect::<Vec<_>>(),
             [
                 Point3::new(0.0, 0.0, 0.0),
@@ -411,10 +411,7 @@ fn single_reused_tag_before_a_known_table_admits() {
         &reused_tag_block(0x8001, 1, 1),
         &cstring("moPlaneSurfIdRep_c,7,3,"),
     );
-    assert_eq!(
-        reuse_of_second_face(&payload),
-        ReusedTagVerdict::Admit(0x8001)
-    );
+    assert_eq!(reuse_of_second_face(&payload), ReusedTagVerdict::Admit);
     assert_eq!(
         join_of_second_face(&payload),
         PersistentJoinVerdict::Admit(persistent_identity(7, 3, &[]))

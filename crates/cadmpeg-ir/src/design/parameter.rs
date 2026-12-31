@@ -5,6 +5,7 @@
 //! other parameters, and measurements of the geometry. Its value is the cache
 //! of that definition, in canonical units.
 
+use crate::design::names::NativeName;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
@@ -17,7 +18,6 @@ use super::options::NativeOptions;
 use super::units::{Quantity, Unit, ValueKind};
 use crate::design::ids::{FeatureId, ParameterId};
 use crate::ids::{AttributeId, Identity, ProductDefinitionId};
-use crate::pmi::LimitsAndFits;
 use crate::scalar::FiniteReal;
 
 /// A named value of a scope.
@@ -162,6 +162,33 @@ impl DesignParameter {
             source_settings: NativeOptions::new(),
             native_ref: None,
         }
+    }
+}
+
+/// Outcome of binding a sketch dimension to a parameter of a required quantity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DimensionBinding {
+    /// An existing parameter already has the required quantity.
+    Parameter,
+    /// No parameter exists and a reference dimension should mint a driven one.
+    Mint,
+    /// No parameter matches, or a non-reference dimension names an absent one.
+    Unbound,
+}
+
+/// Decides whether a sketch dimension binds to `held`, mints a driven
+/// parameter for a reference dimension, or remains unbound.
+#[must_use]
+pub fn dimension_binding(
+    held: Option<&ValueKind>,
+    quantity: Quantity,
+    reference: bool,
+) -> DimensionBinding {
+    match held {
+        Some(ValueKind::Quantity(found)) if *found == quantity => DimensionBinding::Parameter,
+        Some(_) => DimensionBinding::Unbound,
+        None if reference => DimensionBinding::Mint,
+        None => DimensionBinding::Unbound,
     }
 }
 
@@ -355,10 +382,9 @@ impl Deviations {
     pub fn of_limit(nominal: FiniteReal, limit: FiniteReal) -> Option<FiniteReal> {
         let (nominal, limit) = (nominal.get(), limit.get());
         let difference = limit - nominal;
-        let shortest = (0..17)
-            .filter_map(|digits| format!("{difference:.digits$e}").parse::<f64>().ok())
-            .find(|deviation| (nominal + deviation).to_bits() == limit.to_bits());
-        FiniteReal::new(shortest.unwrap_or(difference))
+        FiniteReal::new(crate::math::shortest_decimal(difference, |deviation| {
+            (nominal + deviation).to_bits() == limit.to_bits()
+        }))
     }
 }
 
@@ -445,6 +471,69 @@ cadmpeg_core::named_optional_field!(deserialize_position<T>, T, "position");
 cadmpeg_core::named_optional_field!(deserialize_tolerance<T>, T, "tolerance");
 cadmpeg_core::named_optional_field!(deserialize_unit<T>, T, "unit");
 cadmpeg_core::named_optional_field!(deserialize_value<T>, T, "value");
+
+/// A limits-and-fits designation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+pub struct LimitsAndFits {
+    /// The fundamental deviation's letter, stored in capitals.
+    pub form_variance: cadmpeg_core::text::NonBlankString,
+    /// The feature the designation applies to.
+    pub zone: FitZone,
+    /// The tolerance grade.
+    pub grade: cadmpeg_core::text::NonBlankString,
+    /// The standard whose table defines the designation, where the source
+    /// names one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_fit_source"
+    )]
+    pub source: Option<FitStandard>,
+}
+
+impl LimitsAndFits {
+    /// Whether the fundamental deviation holds capital letters only.
+    #[must_use]
+    pub fn is_in_capitals(&self) -> bool {
+        self.form_variance
+            .as_str()
+            .bytes()
+            .all(|letter| letter.is_ascii_uppercase())
+    }
+}
+
+/// The feature a limits-and-fits designation applies to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+pub enum FitZone {
+    /// A hole.
+    Hole,
+    /// A shaft.
+    Shaft,
+}
+
+/// The standard whose table defines a limits-and-fits designation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+pub enum FitStandard {
+    /// ISO 286.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    Iso286,
+    /// ANSI B4.1.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    AnsiB41,
+    /// The source's own name of another standard.
+    Native(Box<NativeName>),
+}
+
+cadmpeg_core::named_optional_field!(deserialize_fit_source, FitStandard, "source");
 
 #[cfg(test)]
 mod tests;

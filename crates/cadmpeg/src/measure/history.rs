@@ -5,18 +5,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::anyhow;
 use cadmpeg_core::decode::ResourceLimits;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId};
 use cadmpeg_ir::design::names::NameTable;
+use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
-use cadmpeg_ir::design::timeline::Timelines;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
-use cadmpeg_ir::products::{relist, NestedOverride};
+use cadmpeg_ir::products::relist;
 use cadmpeg_ir::queries::state_view::{ResolvedState, StateResolutionError};
+use cadmpeg_ir::queries::timeline::Timelines;
 use cadmpeg_ir::queries::EditError;
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::transform::Transform;
@@ -232,14 +233,12 @@ fn configuration_state(
     let view = scope_view(&loaded.ir, &scope, &config)?;
     let mut no_match_at_current = false;
     if !view.already_active {
-        let exchanged = content_positions(&loaded.ir, &scope, &config, &view.positions);
-        let status_only = take_status_only(&mut loaded.ir, &scope, &config, &view.positions);
-        no_match_at_current = exchanged.is_empty() && status_only.is_empty();
+        no_match_at_current =
+            !has_evaluation_at_current(&loaded.ir, &scope, &config, &view.positions);
         Editor::new(&mut loaded.ir, &Strictness::default())
             .map_err(edit_error)?
             .set_active_configuration(&scope, &config)
             .map_err(edit_error)?;
-        write_status_only(&mut loaded.ir, &scope, &status_only, &exchanged)?;
     }
     let fallback = if view.current_empty {
         install_stored_fallback(loaded, &scope, &config, limits)?
@@ -308,81 +307,26 @@ fn scope_record<'a>(
         .ok_or_else(|| anyhow!("scope {scope} is absent").into())
 }
 
-fn content_positions(
+fn has_evaluation_at_current(
     ir: &CadIr,
     scope: &ProductDefinitionId,
     config: &ConfigurationId,
     positions: &BTreeSet<Position>,
-) -> BTreeSet<Position> {
-    ir.design
-        .evaluations
-        .iter()
-        .filter_map(|evaluation| {
-            let Evaluated::State(at) = &evaluation.of else {
-                return None;
-            };
-            let stored = &evaluation.scope == scope
-                && evaluation.configuration.as_ref() == Some(config)
-                && evaluation.content.is_some()
-                && positions.contains(at);
-            stored.then(|| at.clone())
-        })
-        .collect()
-}
-
-fn take_status_only(
-    ir: &mut CadIr,
-    scope: &ProductDefinitionId,
-    config: &ConfigurationId,
-    positions: &BTreeSet<Position>,
-) -> Vec<(Position, EvaluationStatus)> {
-    let mut found = Vec::new();
-    ir.design.evaluations.retain(|evaluation| {
+) -> bool {
+    ir.design.evaluations.iter().any(|evaluation| {
         let Evaluated::State(at) = &evaluation.of else {
-            return true;
+            return false;
         };
-        let status_only = &evaluation.scope == scope
-            && evaluation.configuration.as_ref() == Some(config)
-            && evaluation.content.is_none()
-            && matches!(
+        let recorded = evaluation.content.is_some()
+            || matches!(
                 evaluation.status,
                 EvaluationStatus::Stale | EvaluationStatus::Failed
-            )
-            && positions.contains(at);
-        if status_only {
-            found.push((at.clone(), evaluation.status));
-        }
-        !status_only
-    });
-    found
-}
-
-fn write_status_only(
-    ir: &mut CadIr,
-    scope: &ProductDefinitionId,
-    recorded: &[(Position, EvaluationStatus)],
-    exchanged: &BTreeSet<Position>,
-) -> Result<(), ApplicationError> {
-    let record = ir
-        .design
-        .scopes
-        .iter_mut()
-        .find(|candidate| &candidate.definition == scope)
-        .ok_or_else(|| anyhow!("scope {scope} is absent"))?;
-    for current in &mut record.current {
-        if exchanged.contains(&current.at) {
-            continue;
-        }
-        let Some(status) = recorded
-            .iter()
-            .rev()
-            .find_map(|(at, status)| (at == &current.at).then_some(*status))
-        else {
-            continue;
-        };
-        current.status = status;
-    }
-    Ok(())
+            );
+        &evaluation.scope == scope
+            && evaluation.configuration.as_ref() == Some(config)
+            && recorded
+            && positions.contains(at)
+    })
 }
 
 fn install_terminal_fallback(
@@ -398,17 +342,12 @@ fn install_terminal_fallback(
     if current_positions.contains(&terminal) {
         return Ok(None);
     }
+    let of = Evaluated::State(terminal.clone());
     let matching = loaded
         .ir
         .design
-        .evaluations
-        .iter()
-        .find(|evaluation| {
-            evaluation.scope == *scope
-                && evaluation.configuration.as_ref() == Some(config)
-                && evaluation.of == Evaluated::State(terminal.clone())
-                && evaluation.content.is_some()
-        })
+        .evaluation_of(Some(scope), Some(config), &of)
+        .filter(|evaluation| evaluation.content.is_some())
         .map(|evaluation| (evaluation.id.clone(), evaluation.status));
     let Some((id, status)) = matching else {
         return Ok(None);

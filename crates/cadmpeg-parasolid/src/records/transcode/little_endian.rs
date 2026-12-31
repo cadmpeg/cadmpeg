@@ -5,9 +5,12 @@
 //! the neutral-binary form. The native binary form (§9) stores each logical
 //! index as a u32 and the description length as a u16.
 
-use cadmpeg_core::decode::View;
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::{write_index, Encoding, StringKind, TransmitStopReason as Stop};
+use cadmpeg_core::decode::View;
+use cadmpeg_core::CodecError;
+
+use super::{transcode, write_index, Encoding, StringKind, Transcoded, TransmitStopReason as Stop};
 use crate::records::DataType;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +42,26 @@ impl<'a> LittleEndian<'a> {
             form,
         }
     }
+}
+
+/// Read `stream` into the neutral-binary encoding.
+///
+/// When the walk reaches the terminator, the unread tail is appended. A stop
+/// leaves that tail out; the caller decides whether a stop is an error.
+pub(crate) fn transcode_to_vec(
+    stream: &[u8],
+    form: LittleEndianForm,
+) -> Result<(Vec<u8>, Transcoded), CodecError> {
+    let mut source = LittleEndian::new(stream, form);
+    let mut out = Vec::with_capacity(stream.len());
+    let transcoded = transcode(&mut source, |bytes| {
+        out.extend_from_slice(bytes);
+        Ok(())
+    })?;
+    if transcoded.stop.is_none() {
+        out.extend_from_slice(source.view.unread());
+    }
+    Ok((out, transcoded))
 }
 
 impl Encoding for LittleEndian<'_> {
@@ -77,6 +100,10 @@ impl Encoding for LittleEndian<'_> {
         self.view.u8().ok_or(Stop::Truncated)
     }
 
+    fn transmit_flag(&mut self) -> Result<u8, Stop> {
+        self.byte()
+    }
+
     fn short(&mut self) -> Result<u16, Stop> {
         self.view.u16_le().ok_or(Stop::Truncated)
     }
@@ -112,7 +139,7 @@ impl Encoding for LittleEndian<'_> {
         count: usize,
         out: &mut Vec<u8>,
     ) -> Result<(), Stop> {
-        let (width, words) = match data_type {
+        let (width, words): (usize, usize) = match data_type {
             DataType::Pointer => {
                 for _ in 0..count {
                     let index = self.index()?;
@@ -131,13 +158,18 @@ impl Encoding for LittleEndian<'_> {
             DataType::Box => (8, 6),
             DataType::Unestablished(_) => return Err(Stop::UnsupportedField),
         };
-        let bytes = count
-            .checked_mul(words * width)
+        let bytes = words
+            .checked_mul(width)
+            .and_then(|element_width| count.checked_mul(element_width))
             .and_then(|length| self.view.take(length))
             .ok_or(Stop::Truncated)?;
         for value in bytes.chunks_exact(width) {
             out.extend(value.iter().rev());
         }
         Ok(())
+    }
+
+    fn allows_user_fields(&self) -> bool {
+        true
     }
 }

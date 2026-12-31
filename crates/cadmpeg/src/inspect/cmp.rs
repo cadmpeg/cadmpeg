@@ -7,6 +7,8 @@
 //! Container bytes that do not change the payload — compression method, entry
 //! order, timestamps, header offsets, and CFB sector layout — are ignored.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -135,18 +137,19 @@ fn push_runs(out: &mut String, indent: &str, summary: &DiffSummary) -> std::fmt:
         )?;
     }
     let shown = summary.runs().len();
-    if shown < summary.run_count {
-        writeln!(
-            out,
-            "{indent}… {} more runs (raise --max-runs)",
-            summary.run_count - shown
-        )?;
+    if let Some(omitted) = summary.run_count.checked_sub(shown).filter(|&n| n > 0) {
+        writeln!(out, "{indent}… {omitted} more runs (raise --max-runs)")?;
     }
     Ok(())
 }
 
 fn push_context(out: &mut String, a: &[u8], b: &[u8], first: u64, context: u64) -> Result<()> {
-    let start = first - (context / 2).min(first);
+    let half = context / 2;
+    let start = if first >= half {
+        first.abs_diff(half)
+    } else {
+        0_u64
+    };
     writeln!(out, "a @ 0x{start:x}:")?;
     out.push_str(&super::window(a, start, context)?);
     writeln!(out, "b @ 0x{start:x}:")?;
@@ -163,7 +166,8 @@ fn runs_json(summary: &DiffSummary) -> Vec<serde_json::Value> {
 }
 
 fn report(payload: &serde_json::Value) -> Result<String> {
-    let mut rendered = crate::reporting::command_report_json("inspect", payload)?;
+    let mut rendered =
+        crate::reporting::command_report_json(crate::reporting::ReportCommand::Inspect, payload)?;
     rendered.push('\n');
     Ok(rendered)
 }
@@ -297,7 +301,7 @@ pub(super) fn compare(
     let arena_b = DecodeArena::new();
     let left = load_members(a, kind, &arena_a, limits)?;
     let right = load_members(b, kind, &arena_b, limits)?;
-    Ok(partition(kind, a, b, &left, &right, options))
+    partition(kind, a, b, &left, &right, options)
 }
 
 fn side_line(member: &Side) -> String {
@@ -455,7 +459,7 @@ fn partition(
     left: &BTreeMap<String, Member<'_>>,
     right: &BTreeMap<String, Member<'_>>,
     options: RunOptions,
-) -> Comparison {
+) -> Result<Comparison> {
     let mut unchanged_count = 0usize;
     let mut removed = Vec::new();
     let mut changed = Vec::new();
@@ -469,7 +473,9 @@ fn partition(
                 );
                 let summary = diff::compare(left_bytes, right_bytes, options.gap, options.max_runs);
                 if summary.identical() && member.kind == other.kind {
-                    unchanged_count += 1;
+                    unchanged_count = unchanged_count
+                        .checked_add(1_usize)
+                        .ok_or_else(|| anyhow::anyhow!("unchanged member count overflow"))?;
                 } else {
                     let context =
                         summary
@@ -507,7 +513,7 @@ fn partition(
         .filter(|(path, _)| !left.contains_key(*path))
         .map(|(path, member)| side(path, member))
         .collect::<Vec<_>>();
-    Comparison {
+    Ok(Comparison {
         container_kind: kind.label(),
         a: a.path.display().to_string(),
         b: b.path.display().to_string(),
@@ -517,7 +523,7 @@ fn partition(
         added,
         removed,
         changed,
-    }
+    })
 }
 
 fn side(path: &str, member: &Member<'_>) -> Side {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Design dimension recipe records: loci, annotation frames and presentation frames.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -15,10 +16,11 @@ use super::recipes::ConstructionRecipeKind;
 use super::references::DesignClassTag;
 use super::serde_column::SliceColumn;
 use super::sketch_relations::{
-    constraint_kinds_from_state, constraint_kinds_iter, SketchConstraintKind,
+    constraint_kinds_from_state, constraint_kinds_iter, unknown_constraint_bits,
+    SketchConstraintKind,
 };
 use cadmpeg_ir::ids::{EdgeId, FaceId};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
 cadmpeg_core::named_optional_field!(
@@ -119,7 +121,8 @@ pub struct DesignRecipeReference {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alternate_selector_edges: Vec<EdgeId>,
     /// Byte offset of the counted operand this name belongs to, when a
-    /// standard recipe prefix counts the persistent names of each operand.
+    /// standard or grouped recipe prefix counts the persistent names of each
+    /// operand.
     /// The names of one operand share its operand ordinal.
     #[serde(
         default,
@@ -137,10 +140,14 @@ pub fn reference_lanes(references: &[DesignRecipeReference]) -> Vec<&[DesignReci
     let mut lanes = Vec::new();
     let mut start = 0;
     for index in 1..=references.len() {
-        let joins = references.get(index).is_some_and(|reference| {
-            reference.operand_offset.is_some()
-                && reference.operand_offset == references[index - 1].operand_offset
-        });
+        let joins = index
+            .checked_sub(1)
+            .and_then(|prev| references.get(prev))
+            .zip(references.get(index))
+            .is_some_and(|(prev, reference)| {
+                reference.operand_offset.is_some()
+                    && reference.operand_offset == prev.operand_offset
+            });
         if !joins {
             lanes.push(&references[start..index]);
             start = index;
@@ -246,11 +253,11 @@ impl DesignDimensionLocusPair {
         let second_geometry_record_index = draft.loci[1]
             .geometry_record_index
             .ok_or("second_geometry_record_index must name an indexed sketch-geometry record")?;
-        let prefix = match first {
-            DimensionFirstLocus::Null => 25,
-            DimensionFirstLocus::Geometry { .. } => 40,
+        let (prefix, min_frame): (u64, u64) = match first {
+            DimensionFirstLocus::Null => (25, 54),
+            DimensionFirstLocus::Geometry { .. } => (40, 69),
         };
-        if draft.frame_length <= prefix + 29 {
+        if draft.frame_length <= min_frame {
             return Err("frame_length does not contain the complete locus frame".into());
         }
         let paired_byte_offset = draft
@@ -263,19 +270,26 @@ impl DesignDimensionLocusPair {
         if draft
             .opaque_index
             .as_ref()
-            .is_some_and(|opaque| opaque.offset != draft.byte_offset + 35)
+            .is_some_and(|opaque| draft.byte_offset.checked_add(35) != Some(opaque.offset))
         {
             return Err("opaque_index_offset disagrees with byte_offset".into());
         }
         for (ordinal, locus) in draft.loci.iter().enumerate() {
-            let offset = draft.byte_offset + prefix + u64_from_index(ordinal) * 15;
+            let offset = u64_from_index(ordinal)
+                .checked_mul(15)
+                .and_then(|step| prefix.checked_add(step))
+                .and_then(|delta| draft.byte_offset.checked_add(delta))
+                .ok_or("locus geometry_reference_offset overflows")?;
+            let role_offset = offset
+                .checked_add(10)
+                .ok_or("locus role_offset overflows")?;
             let field = if ordinal == 0 { "first" } else { "second" };
             if locus.geometry_reference_offset != offset {
                 return Err(format!(
                     "{field}_geometry_reference_offset disagrees with byte_offset"
                 ));
             }
-            if locus.role_offset != offset + 10 {
+            if locus.role_offset != role_offset {
                 return Err(format!("{field}_role_offset disagrees with byte_offset"));
             }
         }
@@ -304,7 +318,9 @@ impl DesignDimensionLocusPair {
     }
 
     pub fn paired_byte_offset(&self) -> u64 {
-        self.byte_offset + self.frame_length
+        self.byte_offset
+            .checked_add(self.frame_length)
+            .unwrap_or(self.byte_offset)
     }
 
     pub fn kind_mask(&self) -> Option<u64> {
@@ -316,28 +332,34 @@ impl DesignDimensionLocusPair {
             DimensionFirstLocus::Null => None,
             DimensionFirstLocus::Geometry { opaque_index, .. } => Some(Located {
                 value: opaque_index,
-                offset: self.byte_offset + 35,
+                offset: self.byte_offset.checked_add(35).unwrap_or(self.byte_offset),
             }),
         }
     }
 
     pub fn loci(&self) -> [DesignDimensionAnnotationOperand; 2] {
-        let (first, prefix) = match self.first {
+        let (first, prefix): (Option<NonZeroU32>, u64) = match self.first {
             DimensionFirstLocus::Null => (None, 25),
             DimensionFirstLocus::Geometry { record_index, .. } => (Some(record_index), 40),
+        };
+        let add = |delta: u64| {
+            prefix
+                .checked_add(delta)
+                .and_then(|offset| self.byte_offset.checked_add(offset))
+                .unwrap_or(self.byte_offset)
         };
         [
             DesignDimensionAnnotationOperand {
                 geometry_record_index: first,
-                geometry_reference_offset: self.byte_offset + prefix,
+                geometry_reference_offset: add(0),
                 role: self.roles[0],
-                role_offset: self.byte_offset + prefix + 10,
+                role_offset: add(10),
             },
             DesignDimensionAnnotationOperand {
                 geometry_record_index: Some(self.second_geometry_record_index),
-                geometry_reference_offset: self.byte_offset + prefix + 15,
+                geometry_reference_offset: add(15),
                 role: self.roles[1],
-                role_offset: self.byte_offset + prefix + 25,
+                role_offset: add(25),
             },
         ]
     }
@@ -363,76 +385,43 @@ impl DesignDimensionLocusPair {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct DesignDimensionLocusPairWire {
-    pub(super) id: String,
-    pub(super) companion_record_index: u32,
-    pub(super) governing_companion_record_index: u32,
-    pub(super) byte_offset: u64,
-    pub(super) class_tag: String,
-    pub(super) record_index: u32,
-    pub(super) frame_length: u64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_opaque_index"
-    )]
-    pub(super) opaque_index: Option<u32>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_opaque_index_offset"
-    )]
-    pub(super) opaque_index_offset: Option<u64>,
-    pub(super) first_geometry_record_index: u32,
-    pub(super) first_geometry_reference_offset: u64,
-    pub(super) first_role: u32,
-    pub(super) first_role_offset: u64,
-    pub(super) second_geometry_record_index: u32,
-    pub(super) second_geometry_reference_offset: u64,
-    pub(super) second_role: u32,
-    pub(super) second_role_offset: u64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_kind_mask"
-    )]
-    pub(super) kind_mask: Option<u64>,
-    pub(super) paired_class_tag: String,
-    pub(super) paired_byte_offset: u64,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+    pub(super) struct DesignDimensionLocusPairWire;
+    #[derive(Serialize)]
+    struct DesignDimensionLocusPairWireRef<'a>;
+    {
+        pub(super) id: String => &'a str,
+        pub(super) companion_record_index: u32,
+        pub(super) governing_companion_record_index: u32,
+        pub(super) byte_offset: u64,
+        pub(super) class_tag: String => &'a str,
+        pub(super) record_index: u32,
+        pub(super) frame_length: u64,
+        #[serde(default, deserialize_with = "deserialize_opaque_index", skip_serializing_if = "Option::is_none")]
+        pub(super) opaque_index: Option<u32>,
+        #[serde(default, deserialize_with = "deserialize_opaque_index_offset", skip_serializing_if = "Option::is_none")]
+        pub(super) opaque_index_offset: Option<u64>,
+        pub(super) first_geometry_record_index: u32,
+        pub(super) first_geometry_reference_offset: u64,
+        pub(super) first_role: u32,
+        pub(super) first_role_offset: u64,
+        pub(super) second_geometry_record_index: u32,
+        pub(super) second_geometry_reference_offset: u64,
+        pub(super) second_role: u32,
+        pub(super) second_role_offset: u64,
+        #[serde(default, deserialize_with = "deserialize_kind_mask", skip_serializing_if = "Option::is_none")]
+        pub(super) kind_mask: Option<u64>,
+        pub(super) paired_class_tag: String => &'a str,
+        pub(super) paired_byte_offset: u64,
+    }
 }
 
 impl Serialize for DesignDimensionLocusPair {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            id: &'a str,
-            companion_record_index: u32,
-            governing_companion_record_index: u32,
-            byte_offset: u64,
-            class_tag: &'a str,
-            record_index: u32,
-            frame_length: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            opaque_index: Option<u32>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            opaque_index_offset: Option<u64>,
-            first_geometry_record_index: u32,
-            first_geometry_reference_offset: u64,
-            first_role: u32,
-            first_role_offset: u64,
-            second_geometry_record_index: u32,
-            second_geometry_reference_offset: u64,
-            second_role: u32,
-            second_role_offset: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            kind_mask: Option<u64>,
-            paired_class_tag: &'a str,
-            paired_byte_offset: u64,
-        }
         let opaque = self.opaque_index();
         let [first, second] = self.loci();
-        WireRef {
+        DesignDimensionLocusPairWireRef {
             id: &self.id,
             companion_record_index: self.companion_record_index,
             governing_companion_record_index: self.governing_companion_record_index,
@@ -499,41 +488,11 @@ impl TryFrom<DesignDimensionLocusPairWire> for DesignDimensionLocusPair {
     }
 }
 
-#[cfg(test)]
-impl From<DesignDimensionLocusPair> for DesignDimensionLocusPairWire {
-    fn from(pair: DesignDimensionLocusPair) -> Self {
-        let pair = pair.into_draft();
-        let [first, second] = pair.loci;
-        Self {
-            id: pair.id,
-            companion_record_index: pair.companion_record_index,
-            governing_companion_record_index: pair.governing_companion_record_index,
-            byte_offset: pair.byte_offset,
-            class_tag: pair.class_tag.into(),
-            record_index: pair.record_index,
-            frame_length: pair.frame_length,
-            opaque_index: pair.opaque_index.as_ref().map(|located| located.value),
-            opaque_index_offset: pair.opaque_index.as_ref().map(|located| located.offset),
-            first_geometry_record_index: first.geometry_record_index.map_or(0, NonZeroU32::get),
-            first_geometry_reference_offset: first.geometry_reference_offset,
-            first_role: first.role,
-            first_role_offset: first.role_offset,
-            second_geometry_record_index: second.geometry_record_index.map_or(0, NonZeroU32::get),
-            second_geometry_reference_offset: second.geometry_reference_offset,
-            second_role: second.role,
-            second_role_offset: second.role_offset,
-            kind_mask: pair.kind_mask,
-            paired_class_tag: pair.paired_class_tag.into(),
-            paired_byte_offset: pair.paired_byte_offset,
-        }
-    }
-}
-
 /// One nullable typed operand in an annotated dimension frame.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesignDimensionAnnotationOperand {
     /// Indexed sketch geometry record, absent for the null locus.
-    #[serde(deserialize_with = "annotation_geometry_index::deserialize")]
+    #[serde(with = "annotation_geometry_index")]
     pub geometry_record_index: Option<NonZeroU32>,
     /// Byte offset of `geometry_record_index`.
     pub geometry_reference_offset: u64,
@@ -549,21 +508,20 @@ impl DesignDimensionAnnotationOperand {
     }
 }
 
-impl Serialize for DesignDimensionAnnotationOperand {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-        let mut row = serializer.serialize_struct("DesignDimensionAnnotationOperand", 4)?;
-        row.serialize_field("geometry_record_index", &self.geometry_index())?;
-        row.serialize_field("geometry_reference_offset", &self.geometry_reference_offset)?;
-        row.serialize_field("role", &self.role)?;
-        row.serialize_field("role_offset", &self.role_offset)?;
-        row.end()
-    }
-}
-
 mod annotation_geometry_index {
-    use serde::{Deserialize, Deserializer};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use std::num::NonZeroU32;
+
+    pub(super) fn serialize<V, S>(index: &V, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        V: Copy + Into<Option<NonZeroU32>>,
+        S: Serializer,
+    {
+        (*index)
+            .into()
+            .map_or(0, NonZeroU32::get)
+            .serialize(serializer)
+    }
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
@@ -586,12 +544,12 @@ pub struct DesignDimensionPresentationOperand {
     pub role_offset: u64,
 }
 
-fn deserialize_presentation_geometry_index<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<NonZeroU32, D::Error> {
-    NonZeroU32::new(u32::deserialize(deserializer)?)
-        .ok_or_else(|| serde::de::Error::custom("geometry_record_index must be nonzero"))
-}
+cadmpeg_core::validated_field!(
+    deserialize_presentation_geometry_index,
+    u32 => NonZeroU32,
+    NonZeroU32::new,
+    "geometry_record_index must be nonzero"
+);
 
 /// Paired `EntityGenesis` dimension frame carrying annotation geometry.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -599,7 +557,7 @@ fn deserialize_presentation_geometry_index<'de, D: Deserializer<'de>>(
 pub struct DesignDimensionAnnotationFrame {
     /// Globally unique deterministic identifier for this native record.
     pub id: String,
-    /// Companion record containing this frame, absent before the first companion in a scope.
+    /// Companion in whose payload the decoder read this frame, absent where it read it elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub companion_record_index: Option<u32>,
     /// Companion record of the dimension parameter governed by this frame.
@@ -696,7 +654,9 @@ impl DesignDimensionAnnotationFrame {
             return Err("typed_paired_flag must be 0 or 1".into());
         }
         let reference = annotation_reference_length(typed_paired_flag);
-        let operand_stride = reference + 4;
+        let operand_stride = reference
+            .checked_add(4)
+            .ok_or("annotation operand stride overflows")?;
         if draft.metadata_absent && draft.entity_genesis.is_some() {
             return Err("an absent metadata block carries no EntityGenesis entry".into());
         }
@@ -748,9 +708,19 @@ impl DesignDimensionAnnotationFrame {
             return Err("owner_reference_offset disagrees with frame layout".into());
         }
         for (ordinal, operand) in draft.operands.iter().enumerate() {
-            let start = draft.byte_offset + 24 + u64_from_index(ordinal) * operand_stride;
-            if operand.geometry_reference_offset != start + 1
-                || operand.role_offset != start + reference
+            let start = u64_from_index(ordinal)
+                .checked_mul(operand_stride)
+                .and_then(|step| step.checked_add(24))
+                .and_then(|delta| draft.byte_offset.checked_add(delta))
+                .ok_or("operand offset overflows frame layout")?;
+            let geometry_reference_offset = start
+                .checked_add(1)
+                .ok_or("operand geometry_reference_offset overflows frame layout")?;
+            let role_offset = start
+                .checked_add(reference)
+                .ok_or("operand role_offset overflows frame layout")?;
+            if operand.geometry_reference_offset != geometry_reference_offset
+                || operand.role_offset != role_offset
             {
                 return Err(
                     "operands geometry_reference_offset or role_offset disagrees with frame layout"
@@ -763,7 +733,7 @@ impl DesignDimensionAnnotationFrame {
                 .ok()
                 .and_then(|ordinal| ordinal.checked_mul(reference))
                 .and_then(|delta| governing_owner_reference_offset.checked_add(delta))
-                .and_then(|offset| offset.checked_add(reference + 4))
+                .and_then(|offset| offset.checked_add(operand_stride))
                 .ok_or("return_member_offsets overflow")?;
             if member.offset != expected {
                 return Err("return_member_offsets disagree with frame layout".into());
@@ -779,19 +749,23 @@ impl DesignDimensionAnnotationFrame {
             .iter()
             .map(|member| member.value)
             .collect::<Vec<_>>();
-        let mut unmatched = std::collections::BTreeMap::new();
+        let mut unmatched: std::collections::BTreeMap<NonZeroU32, usize> =
+            std::collections::BTreeMap::new();
         for index in &operand_members {
-            let count = unmatched.get(index).copied().unwrap_or(0usize);
-            unmatched.insert(*index, count + 1);
+            let count = unmatched.get(index).copied().unwrap_or(0_usize);
+            let next = count
+                .checked_add(1)
+                .ok_or("operand member count overflows")?;
+            unmatched.insert(*index, next);
         }
         let mut members_agree = return_members.len() == operand_members.len();
         for member in &return_members {
-            let count = unmatched.get(member).copied().unwrap_or(0usize);
-            if count == 0 {
+            let count = unmatched.get(member).copied().unwrap_or(0_usize);
+            let Some(next) = count.checked_sub(1) else {
                 members_agree = false;
                 break;
-            }
-            unmatched.insert(*member, count - 1);
+            };
+            unmatched.insert(*member, next);
         }
         if !members_agree {
             return Err("return_members disagree with operands geometry indices".into());
@@ -863,33 +837,52 @@ impl DesignDimensionAnnotationFrame {
     }
 
     fn operand_offset(&self, ordinal: usize) -> u64 {
-        self.byte_offset + 24 + u64_from_index(ordinal) * (self.reference_length() + 4)
+        self.reference_length()
+            .checked_add(4)
+            .and_then(|stride| u64_from_index(ordinal).checked_mul(stride))
+            .and_then(|step| step.checked_add(24))
+            .and_then(|delta| self.byte_offset.checked_add(delta))
+            .unwrap_or(self.byte_offset)
     }
 
     fn return_member_offset(&self, ordinal: usize) -> u64 {
         let reference = self.reference_length();
-        self.governing_owner_reference_offset()
-            + reference
-            + 4
-            + u64_from_index(ordinal) * reference
+        let base = self.governing_owner_reference_offset();
+        u64_from_index(ordinal)
+            .checked_mul(reference)
+            .and_then(|step| step.checked_add(4))
+            .and_then(|step| reference.checked_add(step))
+            .and_then(|delta| base.checked_add(delta))
+            .unwrap_or(base)
     }
 
     pub fn annotation_byte_offset(&self) -> u64 {
-        self.operand_offset(self.operands.len())
-            + annotation_metadata_length(self.entity_genesis, self.metadata_absent)
-            + self.other_properties_length
+        let base = self.operand_offset(self.operands.len());
+        base.checked_add(annotation_metadata_length(
+            self.entity_genesis,
+            self.metadata_absent,
+        ))
+        .and_then(|offset| offset.checked_add(self.other_properties_length))
+        .unwrap_or(base)
     }
 
     fn governing_owner_reference_offset(&self) -> u64 {
-        self.annotation_byte_offset() + u64_from_index(self.annotation_bytes.len()) + 1
+        let base = self.annotation_byte_offset();
+        u64_from_index(self.annotation_bytes.len())
+            .checked_add(1)
+            .and_then(|delta| base.checked_add(delta))
+            .unwrap_or(base)
     }
 
     pub fn paired_byte_offset(&self) -> u64 {
-        self.byte_offset + self.frame_length
+        self.byte_offset
+            .checked_add(self.frame_length)
+            .unwrap_or(self.byte_offset)
     }
 
     fn owner_reference_offset(&self) -> u64 {
-        self.paired_byte_offset() + 20
+        let base = self.paired_byte_offset();
+        base.checked_add(20).unwrap_or(base)
     }
 
     pub fn into_draft(self) -> DesignDimensionAnnotationFrameDraft {
@@ -919,8 +912,12 @@ impl DesignDimensionAnnotationFrame {
                 .map(|(ordinal, operand)| DesignDimensionAnnotationOperand {
                     geometry_record_index: operand.geometry_record_index,
                     role: operand.role,
-                    geometry_reference_offset: operand_offsets[ordinal] + 1,
-                    role_offset: operand_offsets[ordinal] + reference,
+                    geometry_reference_offset: operand_offsets[ordinal]
+                        .checked_add(1)
+                        .unwrap_or(operand_offsets[ordinal]),
+                    role_offset: operand_offsets[ordinal]
+                        .checked_add(reference)
+                        .unwrap_or(operand_offsets[ordinal]),
                 })
                 .collect(),
             entity_genesis: self.entity_genesis,
@@ -946,68 +943,61 @@ impl DesignDimensionAnnotationFrame {
     }
 }
 
-/// Paired `EntityGenesis` dimension frame carrying annotation geometry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct DesignDimensionAnnotationFrameWire {
-    /// Globally unique deterministic identifier for this native record.
-    id: String,
-    /// Companion record containing this frame, absent before the first companion in a scope.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_companion_record_index"
-    )]
-    companion_record_index: Option<u32>,
-    /// Companion record of the dimension parameter governed by this frame.
-    governing_companion_record_index: u32,
-    /// Byte offset of the primary indexed record header.
-    byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII class tag.
-    class_tag: String,
-    /// Source indexed-record identity.
-    record_index: u32,
-    /// Byte length from the primary through the paired header boundary.
-    frame_length: u64,
-    /// Ordered nullable locus operands.
-    operands: Vec<DesignDimensionAnnotationOperand>,
-    /// `EntityGenesis` origin bitfield.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_entity_genesis"
-    )]
-    entity_genesis: Option<u64>,
-    /// Whether the frame stores `u8 0` alone instead of a metadata block.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    metadata_absent: bool,
-    /// Opaque annotation bytes between the metadata block and governing owner.
-    annotation_bytes: NativeBytes<Vec<u8>>,
-    /// Byte offset of `annotation_bytes`.
-    annotation_byte_offset: u64,
-    /// Indexed parameter-owner record selecting the governed dimension.
-    governing_owner_record_index: u32,
-    /// Byte offset of `governing_owner_record_index`.
-    governing_owner_reference_offset: u64,
-    /// Ordered non-null return geometry records.
-    return_members: Vec<u32>,
-    /// Byte offsets parallel to `return_members`.
-    return_member_offsets: Vec<u64>,
-    /// Dynamic class tag of the paired indexed record.
-    paired_class_tag: String,
-    /// Byte offset of the paired indexed record header.
-    paired_byte_offset: u64,
-    /// Numeric design-entity suffix of the owning sketch.
-    owner_reference: u32,
-    /// Byte offset of `owner_reference`.
-    owner_reference_offset: u64,
-    /// The byte after the paired `f32 1.0` of a frame whose references are
-    /// typed local references; absent for eleven-byte references.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_typed_paired_flag"
-    )]
-    typed_paired_flag: Option<u8>,
+crate::wire_forms::wire_forms! {
+    /// Paired `EntityGenesis` dimension frame carrying annotation geometry.
+    #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+    struct DesignDimensionAnnotationFrameWire;
+    #[derive(Serialize)]
+    struct DesignDimensionAnnotationFrameWireRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native record.
+        id: String => &'a str,
+        /// Companion in whose payload the decoder read this frame, absent where it read it elsewhere.
+        #[serde(default, deserialize_with = "deserialize_companion_record_index", skip_serializing_if = "Option::is_none")]
+        companion_record_index: Option<u32>,
+        /// Companion record of the dimension parameter governed by this frame.
+        governing_companion_record_index: u32,
+        /// Byte offset of the primary indexed record header.
+        byte_offset: u64,
+        /// Source per-file dynamic three-digit ASCII class tag.
+        class_tag: String => &'a str,
+        /// Source indexed-record identity.
+        record_index: u32,
+        /// Byte length from the primary through the paired header boundary.
+        frame_length: u64,
+        /// Ordered nullable locus operands.
+        operands: Vec<DesignDimensionAnnotationOperand> => AnnotationOperands<'a>,
+        /// `EntityGenesis` origin bitfield.
+        #[serde(default, deserialize_with = "deserialize_entity_genesis", skip_serializing_if = "Option::is_none")]
+        entity_genesis: Option<u64>,
+        /// Whether the frame stores `u8 0` alone instead of a metadata block.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        metadata_absent: bool,
+        /// Opaque annotation bytes between the metadata block and governing owner.
+        annotation_bytes: NativeBytes<Vec<u8>> => NativeBytes<&'a [u8]>,
+        /// Byte offset of `annotation_bytes`.
+        annotation_byte_offset: u64,
+        /// Indexed parameter-owner record selecting the governed dimension.
+        governing_owner_record_index: u32,
+        /// Byte offset of `governing_owner_record_index`.
+        governing_owner_reference_offset: u64,
+        /// Ordered non-null return geometry records.
+        return_members: Vec<u32> => SliceColumn<'a, NonZeroU32, u32>,
+        /// Byte offsets parallel to `return_members`.
+        return_member_offsets: Vec<u64> => AnnotationReturnOffsets<'a>,
+        /// Dynamic class tag of the paired indexed record.
+        paired_class_tag: String => &'a str,
+        /// Byte offset of the paired indexed record header.
+        paired_byte_offset: u64,
+        /// Numeric design-entity suffix of the owning sketch.
+        owner_reference: u32,
+        /// Byte offset of `owner_reference`.
+        owner_reference_offset: u64,
+        /// The byte after the paired `f32 1.0` of a frame whose references are
+        /// typed local references; absent for eleven-byte references.
+        #[serde(default, deserialize_with = "deserialize_typed_paired_flag", skip_serializing_if = "Option::is_none")]
+        typed_paired_flag: Option<u8>,
+    }
 }
 
 struct AnnotationOperands<'a>(&'a DesignDimensionAnnotationFrame);
@@ -1019,11 +1009,14 @@ impl Serialize for AnnotationOperands<'_> {
                 .operands
                 .iter()
                 .enumerate()
-                .map(|(ordinal, operand)| DesignDimensionAnnotationOperand {
-                    geometry_record_index: operand.geometry_record_index,
-                    geometry_reference_offset: self.0.operand_offset(ordinal) + 1,
-                    role: operand.role,
-                    role_offset: self.0.operand_offset(ordinal) + self.0.reference_length(),
+                .map(|(ordinal, operand)| {
+                    let base = self.0.operand_offset(ordinal);
+                    DesignDimensionAnnotationOperand {
+                        geometry_record_index: operand.geometry_record_index,
+                        geometry_reference_offset: base.checked_add(1).unwrap_or(base),
+                        role: operand.role,
+                        role_offset: base.checked_add(self.0.reference_length()).unwrap_or(base),
+                    }
                 }),
         )
     }
@@ -1037,35 +1030,6 @@ impl Serialize for AnnotationReturnOffsets<'_> {
             (0..self.0.return_members.len()).map(|ordinal| self.0.return_member_offset(ordinal)),
         )
     }
-}
-
-#[derive(Serialize)]
-struct DesignDimensionAnnotationFrameWireRef<'a> {
-    id: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    companion_record_index: Option<u32>,
-    governing_companion_record_index: u32,
-    byte_offset: u64,
-    class_tag: &'a str,
-    record_index: u32,
-    frame_length: u64,
-    operands: AnnotationOperands<'a>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    entity_genesis: Option<u64>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    metadata_absent: bool,
-    annotation_bytes: NativeBytes<&'a [u8]>,
-    annotation_byte_offset: u64,
-    governing_owner_record_index: u32,
-    governing_owner_reference_offset: u64,
-    return_members: SliceColumn<'a, NonZeroU32, u32>,
-    return_member_offsets: AnnotationReturnOffsets<'a>,
-    paired_class_tag: &'a str,
-    paired_byte_offset: u64,
-    owner_reference: u32,
-    owner_reference_offset: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    typed_paired_flag: Option<u8>,
 }
 
 impl Serialize for DesignDimensionAnnotationFrame {
@@ -1144,42 +1108,6 @@ impl TryFrom<DesignDimensionAnnotationFrameWire> for DesignDimensionAnnotationFr
             },
             typed_paired_flag,
         )
-    }
-}
-
-#[cfg(test)]
-impl From<DesignDimensionAnnotationFrame> for DesignDimensionAnnotationFrameWire {
-    fn from(value: DesignDimensionAnnotationFrame) -> Self {
-        let typed_paired_flag = value.typed_paired_flag;
-        let value = value.into_draft();
-        let (return_members, return_member_offsets) = value
-            .return_members
-            .into_iter()
-            .map(|member| (member.value.get(), member.offset))
-            .unzip();
-        Self {
-            return_members,
-            return_member_offsets,
-            id: value.id,
-            companion_record_index: value.companion_record_index,
-            governing_companion_record_index: value.governing_companion_record_index,
-            byte_offset: value.byte_offset,
-            class_tag: value.class_tag.into(),
-            record_index: value.record_index,
-            frame_length: value.frame_length,
-            operands: value.operands,
-            entity_genesis: value.entity_genesis,
-            metadata_absent: value.metadata_absent,
-            annotation_bytes: (value.annotation_bytes).into(),
-            annotation_byte_offset: value.annotation_byte_offset,
-            governing_owner_record_index: value.governing_owner_record_index,
-            governing_owner_reference_offset: value.governing_owner_reference_offset,
-            paired_class_tag: value.paired_class_tag.into(),
-            paired_byte_offset: value.paired_byte_offset,
-            owner_reference: value.owner_reference,
-            owner_reference_offset: value.owner_reference_offset,
-            typed_paired_flag,
-        }
     }
 }
 
@@ -1280,62 +1208,60 @@ struct DesignDimensionLocusWire {
     role_offset: u64,
 }
 
-/// Counted-locus frame nested under a dimensional parameter companion.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignDimensionLocusGroupWire {
-    /// Globally unique deterministic identifier for this native record.
-    id: String,
-    /// Companion record containing this frame.
-    companion_record_index: u32,
-    /// Byte offset of the indexed record header.
-    byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII class tag.
-    class_tag: String,
-    /// Source indexed-record identity.
-    record_index: u32,
-    /// Byte length through the zero byte preceding the next indexed header.
-    frame_length: u64,
-    /// Ordered typed geometry loci.
-    loci: Vec<DesignDimensionLocusWire>,
-    /// Numeric design-entity suffix of the owning sketch.
-    owner_reference: u32,
-    /// Byte offset of `owner_reference`.
-    owner_reference_offset: u64,
-    /// Source role code following the owner reference.
-    owner_role: u32,
-    /// Byte offset of `owner_role`.
-    owner_role_offset: u64,
-    /// Source constraint-state mask.
-    state: u32,
-    /// Byte offset of `state`.
-    state_offset: u64,
-    /// Constraint kinds selected by `state`.
-    constraint_kinds: Vec<SketchConstraintKind>,
-    /// Bits in `state` outside the defined constraint mask.
-    unknown_constraint_bits: u32,
-    /// Ordered return geometry records.
-    return_members: Vec<u32>,
-    /// Byte offsets parallel to `return_members`.
-    return_member_offsets: Vec<u64>,
-    /// Dynamic class tag of the immediately following indexed record.
-    next_class_tag: String,
-    /// Identity of the immediately following indexed record.
-    next_record_index: u32,
-    /// Byte offset of the immediately following indexed record.
-    next_byte_offset: u64,
+crate::wire_forms::wire_forms! {
+    /// Counted-locus frame nested under a dimensional parameter companion.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignDimensionLocusGroupWire;
+    #[derive(Serialize)]
+    struct DesignDimensionLocusGroupWireRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native record.
+        id: String => &'a str,
+        /// Companion record containing this frame.
+        companion_record_index: u32,
+        /// Byte offset of the indexed record header.
+        byte_offset: u64,
+        /// Source per-file dynamic three-digit ASCII class tag.
+        class_tag: String => &'a str,
+        /// Source indexed-record identity.
+        record_index: u32,
+        /// Byte length through the zero byte preceding the next indexed header.
+        frame_length: u64,
+        /// Ordered typed geometry loci.
+        loci: Vec<DesignDimensionLocusWire> => SliceColumn<'a, DesignDimensionLocus, DesignDimensionLocusWire>,
+        /// Numeric design-entity suffix of the owning sketch.
+        owner_reference: u32,
+        /// Byte offset of `owner_reference`.
+        owner_reference_offset: u64,
+        /// Source role code following the owner reference.
+        owner_role: u32,
+        /// Byte offset of `owner_role`.
+        owner_role_offset: u64,
+        /// Source constraint-state mask.
+        state: u32,
+        /// Byte offset of `state`.
+        state_offset: u64,
+        /// Constraint kinds selected by `state`.
+        constraint_kinds: Vec<SketchConstraintKind> => ConstraintKinds,
+        /// Bits in `state` outside the defined constraint mask.
+        unknown_constraint_bits: u64,
+        /// Ordered return geometry records.
+        return_members: Vec<u32> => SliceColumn<'a, DesignDimensionLocus, u32>,
+        /// Byte offsets parallel to `return_members`.
+        return_member_offsets: Vec<u64> => SliceColumn<'a, DesignDimensionLocus, u64>,
+        /// Dynamic class tag of the immediately following indexed record.
+        next_class_tag: String => &'a str,
+        /// Identity of the immediately following indexed record.
+        next_record_index: u32,
+        /// Byte offset of the immediately following indexed record.
+        next_byte_offset: u64,
+    }
 }
-
-const SKETCH_CONSTRAINT_MASK_U32: u32 = 0xb000_3fff;
 
 impl DesignDimensionLocusGroup {
     #[must_use]
     pub fn owner_kinds(&self) -> Vec<SketchConstraintKind> {
         constraint_kinds_from_state(u64::from(self.owner_role)).0
-    }
-
-    #[must_use]
-    fn unknown_constraint_bits(&self) -> u32 {
-        self.state & !(SKETCH_CONSTRAINT_MASK_U32)
     }
 }
 
@@ -1349,30 +1275,7 @@ impl Serialize for ConstraintKinds {
 
 impl Serialize for DesignDimensionLocusGroup {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            id: &'a str,
-            companion_record_index: u32,
-            byte_offset: u64,
-            class_tag: &'a str,
-            record_index: u32,
-            frame_length: u64,
-            loci: SliceColumn<'a, DesignDimensionLocus, DesignDimensionLocusWire>,
-            owner_reference: u32,
-            owner_reference_offset: u64,
-            owner_role: u32,
-            owner_role_offset: u64,
-            state: u32,
-            state_offset: u64,
-            constraint_kinds: ConstraintKinds,
-            unknown_constraint_bits: u32,
-            return_members: SliceColumn<'a, DesignDimensionLocus, u32>,
-            return_member_offsets: SliceColumn<'a, DesignDimensionLocus, u64>,
-            next_class_tag: &'a str,
-            next_record_index: u32,
-            next_byte_offset: u64,
-        }
-        WireRef {
+        DesignDimensionLocusGroupWireRef {
             id: &self.id,
             companion_record_index: self.companion_record_index,
             byte_offset: self.byte_offset,
@@ -1392,7 +1295,7 @@ impl Serialize for DesignDimensionLocusGroup {
             state: self.state,
             state_offset: self.state_offset,
             constraint_kinds: ConstraintKinds(self.state),
-            unknown_constraint_bits: self.unknown_constraint_bits(),
+            unknown_constraint_bits: unknown_constraint_bits(u64::from(self.state)),
             return_members: SliceColumn::new(&self.loci, |locus| locus.returned.value),
             return_member_offsets: SliceColumn::new(&self.loci, |locus| locus.returned.offset),
             next_class_tag: self.next_class_tag.as_str(),
@@ -1416,7 +1319,7 @@ impl TryFrom<DesignDimensionLocusGroupWire> for DesignDimensionLocusGroup {
         if wire.constraint_kinds != kinds {
             return Err("constraint_kinds must match state".into());
         }
-        if u64::from(wire.unknown_constraint_bits) != unknown {
+        if wire.unknown_constraint_bits != unknown {
             return Err("unknown_constraint_bits must match state".into());
         }
         let mut loci = {
@@ -1462,45 +1365,44 @@ impl TryFrom<DesignDimensionLocusGroupWire> for DesignDimensionLocusGroup {
 }
 
 #[cfg(test)]
-impl From<DesignDimensionLocusGroup> for DesignDimensionLocusGroupWire {
-    #[allow(clippy::disallowed_methods)]
-    fn from(value: DesignDimensionLocusGroup) -> Self {
-        let constraint_kinds = constraint_kinds_from_state(u64::from(value.state)).0;
-        let unknown_constraint_bits = value.unknown_constraint_bits();
-        let mut loci = Vec::with_capacity(value.loci.len());
-        let mut return_members = Vec::with_capacity(value.loci.len());
-        let mut return_member_offsets = Vec::with_capacity(value.loci.len());
-        for locus in value.loci {
-            return_members.push(locus.returned.value);
-            return_member_offsets.push(locus.returned.offset);
-            loci.push(DesignDimensionLocusWire {
-                geometry_record_index: locus.geometry_record_index,
-                geometry_reference_offset: locus.geometry_reference_offset,
-                role: locus.role,
-                role_offset: locus.role_offset,
-            });
-        }
-        Self {
-            loci,
-            return_members,
-            return_member_offsets,
-            constraint_kinds,
-            unknown_constraint_bits,
-            id: value.id,
-            companion_record_index: value.companion_record_index,
-            byte_offset: value.byte_offset,
-            class_tag: value.class_tag.into(),
-            record_index: value.record_index,
-            frame_length: value.frame_length,
-            owner_reference: value.owner_reference,
-            owner_reference_offset: value.owner_reference_offset,
-            owner_role: value.owner_role,
-            owner_role_offset: value.owner_role_offset,
-            state: value.state,
-            state_offset: value.state_offset,
-            next_class_tag: value.next_class_tag.into(),
-            next_record_index: value.next_record_index,
-            next_byte_offset: value.next_byte_offset,
-        }
+mod tests {
+    use super::{
+        DesignDimensionAnnotationOperand, DesignDimensionLocusPair, DesignDimensionLocusPairDraft,
+    };
+    use crate::records::references::DesignClassTag;
+    use std::num::NonZeroU32;
+
+    #[test]
+    fn locus_pair_rejects_overflowing_offsets() {
+        let tag = DesignClassTag::try_from("256".to_owned()).unwrap();
+        let error = DesignDimensionLocusPair::try_new(DesignDimensionLocusPairDraft {
+            id: "test:dim".to_owned(),
+            companion_record_index: 1,
+            governing_companion_record_index: 1,
+            byte_offset: u64::MAX - 54,
+            class_tag: tag.clone(),
+            record_index: 1,
+            frame_length: 55,
+            opaque_index: None,
+            loci: [
+                DesignDimensionAnnotationOperand {
+                    geometry_record_index: None,
+                    geometry_reference_offset: 0,
+                    role: 0,
+                    role_offset: 0,
+                },
+                DesignDimensionAnnotationOperand {
+                    geometry_record_index: NonZeroU32::new(2),
+                    geometry_reference_offset: 0,
+                    role: 0,
+                    role_offset: 0,
+                },
+            ],
+            kind_mask: None,
+            paired_class_tag: tag,
+            paired_byte_offset: u64::MAX,
+        })
+        .unwrap_err();
+        assert!(error.contains("overflow"), "unexpected error: {error}");
     }
 }

@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Embedded Parasolid transmit-stream decoding for Plasticity items.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::GivenUpPart;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{AnnotationBuilder, SourceFidelity, StreamName};
 use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::stream;
 use cadmpeg_parasolid::stream::{description_kind, holds_no_node, DescriptionKind, TransmitForm};
 use cadmpeg_parasolid::xt::attribute::{attribute_facts_with_primary, AttributeUnresolved};
 use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
-use cadmpeg_parasolid::xt::emitted::project::site::BoundaryCompletion;
-use cadmpeg_parasolid::xt::emitted::project::EdgeAdmission;
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
 use cadmpeg_parasolid::xt::identity::{
     ParasolidAnnotationProfile, XtIdScope, XtIdentityKind, XtIdentityProfile, XtProfiles,
@@ -26,13 +26,10 @@ use cadmpeg_parasolid::xt::identity::{
 };
 use cadmpeg_parasolid::xt::issue::{completion_losses, XtCompletionLoss};
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
-use cadmpeg_parasolid::xt::policy::{
-    EmittedProjectionHost, IdentityCandidate, ParasolidProjectionPolicy, XtExactness, XtKeySources,
-    XtProjectionSite,
-};
 use cadmpeg_parasolid::xt::transfer::attribute::{
     attach_attributes, stream_attributes, StreamAttributes,
 };
+use cadmpeg_parasolid::xt::XtDecode;
 use cadmpeg_parasolid::xt::{XtKind, XtOrigin, XtStream};
 use cadmpeg_parasolid::{find_schema_token, Carrier, OwnedSchemaToken};
 
@@ -74,46 +71,6 @@ impl XtIdentityProfile for PlasticityIdentity {
             self.scope
         ))
         .map_err(CodecError::malformed)
-    }
-}
-
-struct CompletionPolicy<'p>(ParasolidProjectionPolicy<'p>);
-
-impl EmittedProjectionHost for CompletionPolicy<'_> {
-    fn profiles(&self) -> XtProfiles<'_> {
-        self.0.profiles()
-    }
-
-    fn identity_key(
-        &self,
-        site: XtProjectionSite,
-        candidate: &IdentityCandidate<'_>,
-    ) -> XtKeySources {
-        if candidate.composite.is_some() {
-            return XtKeySources::Composite;
-        }
-        self.0.identity_key(site, candidate)
-    }
-
-    fn annotation_label(&self, site: XtProjectionSite) -> Option<&'static str> {
-        self.0.annotation_label(site)
-    }
-
-    fn annotation_exactness(&self, site: XtProjectionSite) -> Option<XtExactness> {
-        self.0.annotation_exactness(site)
-    }
-
-    fn annotation_fields(&self, site: XtProjectionSite) -> &'static [(&'static str, XtExactness)] {
-        self.0.annotation_fields(site)
-    }
-}
-
-struct Admission<'a, 'ctx>(&'a DecodeContext<'ctx>);
-
-impl EdgeAdmission for Admission<'_, '_> {
-    fn admit_entity(&mut self) -> Result<(), CodecError> {
-        self.0.charge_entities(1, "admit Plasticity B-rep entity")?;
-        Ok(())
     }
 }
 
@@ -195,21 +152,25 @@ impl XtHostHooks for ItemHost {
         stream: &XtStream<'_>,
         unknown: &mut UnknownRecord,
     ) -> Result<(), CodecError> {
-        if unknown.data().is_some() || self.retained {
-            return Ok(());
-        }
-        ctx.retain_bytes(
-            u64_from_index(stream.bytes.len()),
+        XtDecode::retain_stream_once(
+            ctx,
+            &mut self.retained,
+            stream.bytes,
             "retain Plasticity Parasolid transmit bytes",
-        )?;
-        unknown.retain_data(stream.bytes.to_vec());
-        self.retained = true;
-        Ok(())
+            unknown,
+        )
     }
 
     fn stream_name(&self, _stream_index: usize, _stream: &XtStream<'_>) -> Option<StreamName> {
         Some(self.name.clone())
     }
+}
+
+fn inc_item_count(count: &mut usize) -> Result<(), CodecError> {
+    *count = count
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("Plasticity item count overflow"))?;
+    Ok(())
 }
 
 pub(crate) fn decode_items(
@@ -250,7 +211,7 @@ pub(crate) fn decode_items(
             losses.push(PlasticityLossCode::BodyUnreadable.note(format!(
                 "item {item_idx} references out-of-range bufferView {bv_idx}"
             )));
-            outcome.failed_items += 1;
+            inc_item_count(&mut outcome.failed_items)?;
             continue;
         };
         if bv.buffer != 0 {
@@ -258,14 +219,14 @@ pub(crate) fn decode_items(
                 "item {item_idx} bufferView {bv_idx} references unsupported buffer {}",
                 bv.buffer
             )));
-            outcome.failed_items += 1;
+            inc_item_count(&mut outcome.failed_items)?;
             continue;
         }
         let Some(end) = bv.byte_offset.checked_add(bv.byte_length) else {
             losses.push(PlasticityLossCode::BodyUnreadable.note(format!(
                 "item {item_idx} bufferView {bv_idx} overflows usize"
             )));
-            outcome.failed_items += 1;
+            inc_item_count(&mut outcome.failed_items)?;
             continue;
         };
         let Some(payload) = bin_bytes.get(bv.byte_offset..end) else {
@@ -274,7 +235,7 @@ pub(crate) fn decode_items(
                 bv.byte_offset,
                 bin_bytes.len()
             )));
-            outcome.failed_items += 1;
+            inc_item_count(&mut outcome.failed_items)?;
             continue;
         };
         let scope = match item.stable_id {
@@ -305,18 +266,18 @@ pub(crate) fn decode_items(
         };
         match decode_one_item(&env, &mut sink) {
             Ok(Some(body_ids)) => {
-                outcome.decoded_items += 1;
+                inc_item_count(&mut outcome.decoded_items)?;
                 outcome.bodies_by_item.insert(item_idx, body_ids);
             }
             Ok(None) => {
-                outcome.failed_items += 1;
+                inc_item_count(&mut outcome.failed_items)?;
             }
             Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
                 losses.push(
                     PlasticityLossCode::BodyScanCapped
                         .note(format!("item {item_idx} stopped at decode limit: {error}")),
                 );
-                outcome.failed_items += 1;
+                inc_item_count(&mut outcome.failed_items)?;
                 break;
             }
             Err(error) => {
@@ -324,7 +285,7 @@ pub(crate) fn decode_items(
                     PlasticityLossCode::BodyUnreadable
                         .note(format!("item {item_idx} failed Parasolid decode: {error}")),
                 );
-                outcome.failed_items += 1;
+                inc_item_count(&mut outcome.failed_items)?;
             }
         }
     }
@@ -341,10 +302,7 @@ pub(crate) fn decode_items(
         GivenUpPart::commit_all(given_up, ctx, ir, source_fidelity, losses)?;
     }
 
-    outcome.transferred = !ir.geometry.bodies.is_empty()
-        || !ir.geometry.faces.is_empty()
-        || !ir.geometry.surfaces.is_empty()
-        || !ir.geometry.points.is_empty();
+    outcome.transferred = ir.has_transferred_geometry() || !ir.geometry.bodies.is_empty();
     Ok(outcome)
 }
 
@@ -406,14 +364,24 @@ fn decode_one_item(
     if let Some(ref s) = stripped {
         if s.any_nonzero {
             losses.push(PlasticityLossCode::BodyPartial.note(format!(
-                "item {item_idx}: Parasolid user-field trailer ({} word(s) per node) contains nonzero bytes not transferred",
-                s.user_field_words
+                "item {item_idx}: {}",
+                cadmpeg_parasolid::records::PrimaryReadLosses::user_field_clause(
+                    s.user_field_words
+                )
             )));
         }
     }
     let payload = stripped.as_ref().map_or(payload, |s| s.bytes.as_slice());
+    let mut reported_stop = false;
     match PrimaryRecords::read(payload) {
         Ok(Some(records)) if records.is_terminated() => {}
+        Ok(Some(records)) if !records.records().is_empty() => {
+            reported_stop = true;
+            losses.push(PlasticityLossCode::BodyPartial.note(format!(
+                "item {item_idx}: {}",
+                records.unread_losses().stop_clause()
+            )));
+        }
         Ok(Some(_) | None) => {
             losses.push(PlasticityLossCode::BodyUnreadable.note(format!(
                 "item {item_idx}: Parasolid node sequence does not frame to its terminator"
@@ -490,25 +458,15 @@ fn decode_one_item(
         }
     };
 
-    let completion = cadmpeg_parasolid::xt::emitted::project::site::complete_boundaries(
+    let (carrier_losses, completion_messages) = decoded.complete_embedded_boundaries(
         ctx,
-        None,
-        &mut decoded,
-        &CompletionPolicy(ParasolidProjectionPolicy::new(profiles)),
+        profiles,
         &name,
-        &mut Admission(ctx),
+        "admit Plasticity B-rep entity",
+        &cadmpeg_ir::identity_namespace!("plasticity", "brep", "torus-sheet"),
+        |loss| PlasticityLossCode::BodyPartial.note(format!("item {item_idx}: {loss}")),
     )?;
-    let orders = cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
-        ctx,
-        &mut decoded.ir,
-        &decoded.completed_rail_orders,
-    )?;
-    decoded.stats.unconfirmed_pcurves = orders.unconfirmed_pcurves;
-    cadmpeg_parasolid::xt::project::retain_live_annotations(
-        &decoded.ir,
-        &decoded.unknowns,
-        &mut decoded.annotations,
-    );
+    losses.extend(carrier_losses);
 
     let mut local_given_up = std::mem::take(&mut decoded.given_up);
     losses.extend(decoded.give_up_parts(
@@ -523,6 +481,7 @@ fn decode_one_item(
     for fact in facts
         .primary
         .iter()
+        .filter(|fact| !fact.is_reported_by_host(false, reported_stop))
         .chain(&facts.native)
         .chain(&facts.transfer)
     {
@@ -532,14 +491,10 @@ fn decode_one_item(
         losses.push(PlasticityLossCode::BodyPartial.note(format!("item {item_idx}: {issue}")));
     }
     for loss in completion_losses(&decoded.ir, &decoded.stats) {
-        let text = match loss {
-            XtCompletionLoss::PhasesBounded(t)
-            | XtCompletionLoss::LanesUnresolved(t)
-            | XtCompletionLoss::IntersectionsRejected(t) => t,
-        };
+        let text = XtCompletionLoss::into_message(loss);
         losses.push(PlasticityLossCode::BodyPartial.note(format!("item {item_idx}: {text}")));
     }
-    for text in completion_messages(completion) {
+    for text in completion_messages {
         losses.push(PlasticityLossCode::BodyPartial.note(format!("item {item_idx}: {text}")));
     }
     for fact in &host.unresolved_attributes {
@@ -548,61 +503,16 @@ fn decode_one_item(
         );
     }
 
-    let geometry = &mut decoded.ir.geometry;
-    let body_ids = geometry.bodies.iter().map(|b| b.id.clone()).collect();
-    ir.geometry.bodies.append(&mut geometry.bodies);
-    ir.geometry.regions.append(&mut geometry.regions);
-    ir.geometry.shells.append(&mut geometry.shells);
-    ir.geometry.faces.append(&mut geometry.faces);
-    ir.geometry.loops.append(&mut geometry.loops);
-    ir.geometry.coedges.append(&mut geometry.coedges);
-    ir.geometry.edges.append(&mut geometry.edges);
-    ir.geometry.vertices.append(&mut geometry.vertices);
-    ir.geometry.points.append(&mut geometry.points);
-    ir.geometry.surfaces.append(&mut geometry.surfaces);
-    ir.geometry
-        .procedural_surfaces
-        .append(&mut geometry.procedural_surfaces);
-    ir.geometry.curves.append(&mut geometry.curves);
-    ir.geometry
-        .procedural_curves
-        .append(&mut geometry.procedural_curves);
-    ir.geometry.pcurves.append(&mut geometry.pcurves);
-    ir.geometry.subds.append(&mut geometry.subds);
+    let body_ids = decoded
+        .ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|b| b.id.clone())
+        .collect();
+    ir.geometry.append(decoded.ir.geometry);
     ir.model.attributes.append(&mut decoded.ir.model.attributes);
     unknowns.extend(decoded.unknowns);
     source_fidelity.annotations.append(decoded.annotations)?;
     Ok(Some(body_ids))
-}
-
-fn completion_messages(completion: BoundaryCompletion) -> Vec<String> {
-    let mut messages = Vec::new();
-    if completion.refined > 0 {
-        messages.push(format!(
-            "{} surface-intersection chart(s) carry a cubic cache refined onto the intersection of their supports",
-            completion.refined
-        ));
-    }
-    messages.extend(completion.blends.issues.iter().map(ToString::to_string));
-    if completion.blends.dropped.support > 0 {
-        messages.push(format!(
-            "{} intersection support pcurve(s) on a newly cached blend do not move to the cache parameters and are removed",
-            completion.blends.dropped.support
-        ));
-    }
-    if completion.blends.dropped.coedges > 0 {
-        messages.push(format!(
-            "{} coedge(s) of a face on a newly cached blend give up a pcurve that does not move to the cache parameters by inversion of the edge curve",
-            completion.blends.dropped.coedges
-        ));
-    }
-    if completion.fitted > 0 {
-        messages.push(format!(
-            "{} surface-parameter curve(s) carry a fitted cubic cache within {} mm",
-            completion.fitted,
-            cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM
-        ));
-    }
-    messages.extend(completion.derived.refusals);
-    messages
 }

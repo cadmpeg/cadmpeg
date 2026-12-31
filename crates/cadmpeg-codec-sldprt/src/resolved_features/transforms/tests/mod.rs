@@ -36,6 +36,16 @@ fn sketch_node(
     }
 }
 
+#[test]
+fn an_identity_transform_places_a_metre_point_on_the_millimetre_grid() {
+    use crate::resolved_features::transforms::MarkerTransform;
+    use cadmpeg_ir::math::Point2;
+    assert_eq!(
+        MarkerTransform::identity().place_native([0.00125, -0.0025]),
+        Some(Point2::new(1.25, -2.5))
+    );
+}
+
 fn distance_parameter(millimetres: f64) -> Parameter {
     Parameter {
         id: mint::<ParameterId>("synthetic:test:id#distance"),

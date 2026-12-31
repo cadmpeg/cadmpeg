@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::json;
 use cadmpeg_ir::annotations::{AnnotationKey, AnnotationTarget, Annotations, StreamHandle};
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
@@ -14,12 +15,11 @@ use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position, StateRef};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{PointId, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::native::unknown::UnknownRecord;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::Point;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 

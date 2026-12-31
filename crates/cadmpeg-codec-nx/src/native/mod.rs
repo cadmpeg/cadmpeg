@@ -4,9 +4,9 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
 
 use crate::scan::Scan;
@@ -56,15 +56,41 @@ pub(crate) fn attach_annotations(
     attach::attach(ctx, token, ir, (model, scan), annotations, unknowns, losses)
 }
 
-pub(crate) fn attach_container_layer(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    scan: &Scan,
-    annotations: &mut AnnotationBuilder,
-    unknowns: &mut Vec<UnknownRecord>,
-    typed_native: TypedNative,
-) -> Result<(), CodecError> {
-    attach::attach_container_layer(ctx, ir, scan, annotations, unknowns, typed_native)
+pub(crate) use attach::attach_container_layer;
+
+pub(super) struct Utf16CodeUnits<'a>(pub(super) &'a str);
+
+impl serde::Serialize for Utf16CodeUnits<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut sequence = serializer.serialize_seq(Some(self.0.encode_utf16().count()))?;
+        for unit in self.0.encode_utf16() {
+            sequence.serialize_element(&unit)?;
+        }
+        sequence.end()
+    }
+}
+
+/// Zero-sized marker asserting a constant `u8` field on wire round-trips.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ConstU8<const V: u8>;
+
+impl<const V: u8> serde::Serialize for ConstU8<V> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u8(V)
+    }
+}
+
+impl<'de, const V: u8> serde::Deserialize<'de> for ConstU8<V> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = u8::deserialize(deserializer)?;
+        if value != V {
+            return Err(serde::de::Error::custom(format_args!(
+                "expected constant marker {V}, got {value}"
+            )));
+        }
+        Ok(Self)
+    }
 }
 
 pub(crate) fn admit_construction_records(
@@ -79,13 +105,17 @@ pub(crate) fn admit_construction_records(
     {
         record?;
     }
-    for record in namespace
+    let named_targets = namespace
         .arena_iter_as_for_decode::<features::named_target::FeatureConstructionNamedTarget>(
             ctx,
             "feature_construction_named_targets",
         )
-    {
-        record?.validate_links(namespace)?;
+        .collect::<Result<Vec<_>, _>>()?;
+    if !named_targets.is_empty() {
+        let index = features::named_target::NamedTargetIndex::new(namespace)?;
+        for record in named_targets {
+            record.validate_links(&index)?;
+        }
     }
     for record in namespace
         .arena_iter_as_for_decode::<features::swp104_branch::FeatureSwp104LeadingBranch>(
