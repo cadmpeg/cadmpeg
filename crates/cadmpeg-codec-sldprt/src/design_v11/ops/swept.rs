@@ -255,9 +255,9 @@ impl Reader<'_> {
             .push((feature.clone(), name.clone(), sketch.clone()));
         match profile.contours {
             Contours::Matched => {}
-            Contours::PassedOver => found.passed_over.push((feature.clone(), name.clone())),
+            Contours::PassedOver => found.passed_over.push(feature.clone()),
             Contours::Unmatched => {
-                found.unmatched.push((feature, name));
+                found.unmatched.push(feature);
                 return Some(profile.picks);
             }
         }
@@ -280,9 +280,9 @@ pub(super) struct Profiles {
     pub(super) differs: Vec<(FeatureId, Option<String>, Vec<Difference>)>,
     pub(super) unchecked: Vec<(FeatureId, Option<String>, Unchecked)>,
     /// The features that take contours that the decoder matches to no region of the sketch.
-    pub(super) unmatched: Vec<(FeatureId, Option<String>)>,
+    pub(super) unmatched: Vec<FeatureId>,
     /// The features that take some of their contours, where the others name absent curves.
-    pub(super) passed_over: Vec<(FeatureId, Option<String>)>,
+    pub(super) passed_over: Vec<FeatureId>,
     pub(super) picked: Vec<(FeatureId, Option<String>, SketchId)>,
 }
 
@@ -352,9 +352,10 @@ impl Reader<'_> {
             .iter()
             .filter(|entity| entity.sketch == sketch && entity.construction != Some(true))
             .filter_map(|entity| {
-                let curve = sketch_chain::curve(&entity.definition);
+                let curve = entity.definition.solved_curve();
                 let point = curve.is_some_and(|curve| matches!(curve, PlanarCurve::Point(_)));
-                (!point).then_some((entity, curve))
+                let ends = self.context.evaluated_ends.get(&entity.id).copied();
+                (!point).then_some((entity, curve.map(|curve| (curve, ends))))
             })
             .unzip();
         let curves = curves.into_iter().collect::<Option<Vec<_>>>()?;
@@ -881,27 +882,30 @@ pub(super) struct LoftLosses {
 impl LoftLosses {
     pub(super) fn notes(&self) -> Vec<LossNote> {
         let sections = self.sections.iter().map(|(feature, clause)| {
-            SldprtLossCode::FeatureLoftSectionsUnresolved.note(format!("{feature} {clause}."))
+            SldprtLossCode::FeatureLoftSectionsUnresolved.note_about(feature, clause)
         });
         let order = self.order.iter().map(|(feature, count)| {
-            SldprtLossCode::FeatureLoftSectionOrderAssumed.note(format!(
-                "{feature} takes its {count} sections in stored order."
-            ))
+            SldprtLossCode::FeatureLoftSectionOrderAssumed.note_about(
+                feature,
+                format_args!("the loft takes its {count} sections in stored order"),
+            )
         });
         let guides = self.guides.iter().map(|(feature, reason)| {
-            SldprtLossCode::FeatureLoftGuidesUnresolved
-                .note(format!("{feature} keeps no guide curves: {reason}."))
+            SldprtLossCode::FeatureLoftGuidesUnresolved.note_about(
+                feature,
+                format_args!("the loft keeps no guide curves: {reason}"),
+            )
         });
-        let short_forms = self.short_forms.iter().map(|feature| {
-            SldprtLossCode::FeatureComponentSourceFormAssumed.note(format!(
-                "{feature} reads a section or a guide through a component source record at child prefix +41, a section tail or a guide tail of eight zero bytes, the component-reference tail, or the header-word source placement."
-            ))
-        });
-        let guide_profiles = self.guide_profiles.iter().map(|feature| {
-            SldprtLossCode::FeatureLoftGuideProfileAssumed.note(format!(
-                "{feature} names a loft guide from a component profile source."
-            ))
-        });
+        let short_forms = SldprtLossCode::FeatureComponentSourceFormAssumed.notes_about(
+            &self.short_forms,
+            "the loft reads a section or a guide through a component source record at child prefix \
+             +41, a section tail or a guide tail of eight zero bytes, the component-reference \
+             tail, or the header-word source placement",
+        );
+        let guide_profiles = SldprtLossCode::FeatureLoftGuideProfileAssumed.notes_about(
+            &self.guide_profiles,
+            "the loft names a guide from a component profile source",
+        );
         sections
             .chain(order)
             .chain(guides)
@@ -953,7 +957,7 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
     }
     if !unread.is_empty() {
         let clause = format!(
-            "keeps {} of its {} sections unread: {}",
+            "the loft keeps {} of its {} sections unread: {}",
             unread.len(),
             records.len(),
             unread.join("; ")

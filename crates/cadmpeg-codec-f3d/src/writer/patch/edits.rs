@@ -245,12 +245,7 @@ pub(super) fn validate_edge_ownership_edits(
     native: PatchNatives<'_>,
     target: &CadIr,
 ) -> Result<BTreeMap<usize, i64>, CodecError> {
-    let coedges_by_id = target
-        .geometry
-        .coedges
-        .iter()
-        .map(|coedge| (coedge.id.as_str(), coedge))
-        .collect::<std::collections::HashMap<_, _>>();
+    let coedges_by_id = cadmpeg_ir::index::records::TopologyRecords::new(&target.geometry);
     record_edits(
         native.rows(|native| &native.edge_ownerships),
         "edge-ownership",
@@ -260,7 +255,7 @@ pub(super) fn validate_edge_ownership_edits(
             let Some(owner) = &after.owner_coedge else {
                 return Ok((after.record_index, -1));
             };
-            let coedge = coedges_by_id.get(owner.as_str()).copied().ok_or_else(|| {
+            let coedge = coedges_by_id.coedges(owner.as_str()).ok_or_else(|| {
                 CodecError::malformed(format_args!(
                     "F3D edge ownership {id} references missing coedge {owner}"
                 ))

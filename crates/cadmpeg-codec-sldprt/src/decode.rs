@@ -1503,7 +1503,7 @@ fn local_bodies_entries(payload: &[u8]) -> Option<BTreeMap<usize, LocalBodyEntry
     let mut pos = 4usize;
     for _ in 0..entry_count {
         let feature = crate::framed_string::text_at(payload, pos).map(|(name, _)| name);
-        pos = crate::framed_string::text_range(payload, pos)?.end;
+        pos = cadmpeg_core::mfc_string::text_range(payload, pos)?.end;
         let body = |(stream, flag)| {
             let feature = feature.clone();
             (stream, LocalBodyEntry { feature, flag })
@@ -3362,7 +3362,15 @@ fn build_ir(
             &lanes,
         )?;
         crate::configuration::convert_refined_configuration_values(&mut read, &refined_lengths);
-        crate::configuration::align_configuration_parameter_kinds(&mut read);
+        let unaligned = crate::configuration::align_configuration_parameter_kinds(&mut read);
+        if !unaligned.is_empty() {
+            pmi_losses.push(
+                crate::loss::SldprtLossCode::DesignConfigurationParameterUnread.note(format!(
+                    "{} configuration values do not have the value kind of their parameter: {unaligned}",
+                    unaligned.count(),
+                )),
+            );
+        }
         complete_resolved_configuration_parameter_snapshots(&mut read);
     }
     let mut plane_bindings =
@@ -3488,14 +3496,17 @@ fn build_ir(
             )?,
         );
         crate::resolved_features::profiles::project_sketch_block_profiles(
+            ctx,
             &mut read.nodes,
             &mut read.sketches,
             &mut read.sketch_entities,
-            &held_handles.outside_profile,
-            &histories,
-            sketch_lanes,
+            &crate::resolved_features::profiles::SketchBlockSources {
+                outside_profile: &held_handles.outside_profile,
+                histories: &histories,
+                lanes: sketch_lanes,
+            },
             &mut pmi_losses,
-        );
+        )?;
         crate::history::bind::bind_unique_sketch_feature(
             &mut read.nodes,
             &read.sketches,
@@ -3770,7 +3781,7 @@ fn build_ir(
         "admit SLDPRT entities",
     )?;
     if wants_native {
-        native.store(ctx, ir.native.own_mut(token))?;
+        native.store(ctx, ir.native.own_mut(token), ir.tolerances.linear)?;
     }
     let mut appearance_ids: HashSet<AppearanceId, FastBuildHasher> = ir
         .model

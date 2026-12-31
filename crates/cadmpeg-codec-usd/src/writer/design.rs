@@ -629,7 +629,7 @@ fn parameter_value(record: &Value, millimetres: f64) -> Option<f64> {
         .then(|| value / factor(exponents(record), millimetres))
 }
 
-impl Writer<'_, '_> {
+impl Writer<'_> {
     /// Builds the design prims. `root` is the root prim and its definition,
     /// where the layer has one root prim. `unmoved` tells whether the parent
     /// of the prims has the coordinates of the document.

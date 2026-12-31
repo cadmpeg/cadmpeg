@@ -804,3 +804,14 @@ fn the_first_of_two_evaluations_of_one_id_states_what_it_reads() {
         BTreeSet::from([id("evaluation", 1)])
     );
 }
+
+#[test]
+fn a_removal_refuses_two_current_states_at_one_position() {
+    let mut document = grouped();
+    let scope = &mut document.design.scopes[0];
+    scope.current.push(scope.current[2].clone());
+    assert!(matches!(
+        document.remove_member(&member(3)),
+        Err(EditError::Malformed(_))
+    ));
+}

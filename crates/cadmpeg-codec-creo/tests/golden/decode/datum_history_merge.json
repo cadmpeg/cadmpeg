@@ -160,7 +160,7 @@
       "surfaces": [],
       "vertices": []
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -750,6 +750,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#4",
         "message": "creo:model:feature#4: FeatDefsDtm has no unique read plane definition",
         "severity": "warning"
       },

@@ -10,25 +10,21 @@ use std::collections::BTreeSet;
 
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::attributes::AttributeTarget;
-use cadmpeg_ir::document::design_records::DesignRecords;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::schema::ArenaRecord;
 
-pub(super) fn check_appearance_attributes_with<'ir>(
-    ir: &'ir CadIr,
+pub(super) fn check_appearance_attributes_with(
+    ir: &CadIr,
     ids: &ModelIndex<'_>,
-    doc_records: &std::sync::OnceLock<DesignRecords<'ir>>,
     findings: &mut Vec<Finding>,
 ) {
     check_native_refs(ir, ids, findings);
     if ir.model.appearance_bindings.is_empty() && ir.model.attributes.is_empty() {
         return;
     }
-    let records = doc_records.get_or_init(|| DesignRecords::of(ir));
-    let model = ModelRecords::of(ir);
     let assemblies: BTreeSet<&str> = ir
         .model
         .product_definitions
@@ -43,23 +39,15 @@ pub(super) fn check_appearance_attributes_with<'ir>(
     for binding in &ir.model.appearance_bindings {
         let owner = binding.id.as_str();
         match &binding.target.entity {
-            AppearanceTarget::Occurrence(id) if !model.occurrences.contains(id.as_str()) => {
-                missing(findings, owner, "occurrence", id.as_str());
-            }
-            AppearanceTarget::Definition(id) => {
-                if !model.product_definitions.contains(id.as_str()) {
-                    missing(findings, owner, "product definition", id.as_str());
-                }
-                if binding.target.path.is_some() {
-                    error(
-                        findings,
-                        owner,
-                        cadmpeg_ir::rule!(
-                            "appearance_attributes.definition-target-states-path",
-                            "a definition target states a path"
-                        ),
-                    );
-                }
+            AppearanceTarget::Definition(_) if binding.target.path.is_some() => {
+                error(
+                    findings,
+                    owner,
+                    cadmpeg_ir::rule!(
+                        "appearance_attributes.definition-target-states-path",
+                        "a definition target states a path"
+                    ),
+                );
             }
             AppearanceTarget::Record { arena, id } => {
                 if ARM_ARENAS.contains(&arena.as_str()) {
@@ -159,10 +147,6 @@ pub(super) fn check_appearance_attributes_with<'ir>(
         let owner = attribute.id.as_str();
         if let AttributeTarget::Record { arena, id } = &attribute.target.entity {
             record(ir, &mut arenas, findings, owner, arena, id.as_str());
-        } else if let Some((kind, id)) =
-            unresolved_target(&attribute.target.entity, ids, records, &model)
-        {
-            missing(findings, owner, kind, id);
         }
     }
 }
@@ -179,103 +163,6 @@ const ARM_ARENAS: [&str; 10] = [
     "points",
     "tessellations",
 ];
-
-struct ModelRecords<'a> {
-    product_definitions: BTreeSet<&'a str>,
-    occurrences: BTreeSet<&'a str>,
-    pmi: BTreeSet<&'a str>,
-    drawings: BTreeSet<&'a str>,
-}
-
-impl<'a> ModelRecords<'a> {
-    fn of(ir: &'a CadIr) -> Self {
-        fn ids<T: ArenaRecord>(records: &[T]) -> BTreeSet<&str> {
-            records.iter().map(ArenaRecord::record_identity).collect()
-        }
-        let model = &ir.model;
-        Self {
-            product_definitions: ids(&model.product_definitions),
-            occurrences: ids(&model.occurrences),
-            pmi: ids(&model.pmi),
-            drawings: ids(&model.drawings),
-        }
-    }
-}
-
-fn unresolved_target<'t>(
-    target: &'t AttributeTarget,
-    ids: &ModelIndex<'_>,
-    records: &DesignRecords<'_>,
-    model: &ModelRecords<'_>,
-) -> Option<(&'static str, &'t str)> {
-    let (kind, id, found) = match target {
-        AttributeTarget::Shell(id) => (
-            "shell",
-            id.as_str(),
-            ids.shells(id.as_str(), StandardIndex).is_some(),
-        ),
-        AttributeTarget::Loop(id) => (
-            "loop",
-            id.as_str(),
-            ids.loops(id.as_str(), StandardIndex).is_some(),
-        ),
-        AttributeTarget::Region(id) => (
-            "region",
-            id.as_str(),
-            ids.regions(id.as_str(), StandardIndex).is_some(),
-        ),
-        AttributeTarget::Surface(id) => (
-            "surface",
-            id.as_str(),
-            ids.surfaces(id.as_str(), StandardIndex).is_some(),
-        ),
-        AttributeTarget::Curve(id) => (
-            "curve",
-            id.as_str(),
-            ids.curves(id.as_str(), StandardIndex).is_some(),
-        ),
-        AttributeTarget::Point(id) => (
-            "point",
-            id.as_str(),
-            ids.points(id.as_str(), StandardIndex).is_some(),
-        ),
-        AttributeTarget::Tessellation(id) => (
-            "tessellation",
-            id.as_str(),
-            ids.tessellations(id.as_str(), StandardIndex).is_some(),
-        ),
-        AttributeTarget::Feature(id) => ("feature", id.as_str(), records.holds_feature(id)),
-        AttributeTarget::Sketch(id) => ("sketch", id.as_str(), records.holds_sketch(id)),
-        AttributeTarget::Parameter(id) => ("parameter", id.as_str(), records.holds_parameter(id)),
-        AttributeTarget::ProductDefinition(id) => (
-            "product definition",
-            id.as_str(),
-            model.product_definitions.contains(id.as_str()),
-        ),
-        AttributeTarget::Occurrence(id) => (
-            "occurrence",
-            id.as_str(),
-            model.occurrences.contains(id.as_str()),
-        ),
-        AttributeTarget::Pmi(id) => (
-            "PMI annotation",
-            id.as_str(),
-            model.pmi.contains(id.as_str()),
-        ),
-        AttributeTarget::Drawing(id) => {
-            ("drawing", id.as_str(), model.drawings.contains(id.as_str()))
-        }
-        AttributeTarget::Document
-        | AttributeTarget::Body(_)
-        | AttributeTarget::Face(_)
-        | AttributeTarget::Coedge(_)
-        | AttributeTarget::Edge(_)
-        | AttributeTarget::Vertex(_)
-        | AttributeTarget::Configuration(_)
-        | AttributeTarget::Record { .. } => return None,
-    };
-    (!found).then_some((kind, id))
-}
 
 type ArenaIds<'a> = std::collections::HashMap<
     &'static str,
@@ -340,17 +227,6 @@ fn check_native_refs(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Findin
             );
         }
     }
-}
-
-fn missing(findings: &mut Vec<Finding>, owner: &str, kind: &str, id: &str) {
-    error(
-        findings,
-        owner,
-        cadmpeg_ir::rule!(
-            "appearance_attributes.references-missing",
-            "references missing {kind} `{id}`"
-        ),
-    );
 }
 
 #[cfg(test)]

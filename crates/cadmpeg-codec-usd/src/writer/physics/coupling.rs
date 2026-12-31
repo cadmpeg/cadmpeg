@@ -426,7 +426,7 @@ fn mimic(follower: &Follower<'_>) -> Option<SolverSettings> {
     })
 }
 
-impl Writer<'_, '_> {
+impl Writer<'_> {
     pub(super) fn coupling_lines(&mut self, prim: &CouplingPrim) {
         let names = if prim.kind == GEAR {
             ["physics:gearRatio", "physics:hinge0", "physics:hinge1"]

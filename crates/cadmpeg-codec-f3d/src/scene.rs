@@ -437,24 +437,20 @@ pub(crate) fn bind(
             }
         };
     }
-    if !unbound.is_empty() {
-        losses.push(F3dLossCode::SceneOverrideUnbound.note_records(
+    losses.extend(F3dLossCode::SceneOverrideUnbound.note_records_if_any(
             &unbound,
             "display override row(s) have no neutral occurrence at their alternating record-index path.",
         ));
-    }
-    if !unread.is_empty() {
-        losses.push(F3dLossCode::SceneOverrideDocumentUnread.note_records(
+    losses.extend(
+        F3dLossCode::SceneOverrideDocumentUnread.note_records_if_any(
             &unread,
             "display override row(s) belong to an external document that was not read.",
-        ));
-    }
-    if !ambiguous.is_empty() {
-        losses.push(F3dLossCode::SceneOverrideAmbiguous.note_records(
+        ),
+    );
+    losses.extend(F3dLossCode::SceneOverrideAmbiguous.note_records_if_any(
             &ambiguous,
             "display override row(s) share their alternating record-index path with multiple neutral occurrences.",
         ));
-    }
     ir.native
         .own_mut(token)
         .set_arena(ctx, "display_poses", &rows)?;

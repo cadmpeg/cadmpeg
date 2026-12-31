@@ -1,6 +1,6 @@
-# CADIR v12
+# CADIR v11
 
-This document defines CADIR wire version 12. The file names keep `v11` so that references to their sections stay valid; §3.6 lists the difference from version 11. The definition has eleven parts and two schema annexes:
+This document defines CADIR wire version 11 across eleven parts and two schema annexes:
 
 - **Parts 1–3**: purpose, document structure (§2.7 defines shared types), and the decode/write contract.
 - **Part 4**: Rule D (one fact, one place) and document edit semantics.
@@ -8,7 +8,7 @@ This document defines CADIR wire version 12. The file names keep `v11` so that r
 - **Part 7**: the process (manufacturing) layer.
 - **Part 8**: the geometry and product layers.
 - **Parts 9–10**: writer conformance and validation.
-- **Part 11**: unestablished facts that the design rests on—List A items (which add or change a type or typed arm meaning, and become wire amendments if open when `"12"` is released) and List B items (which affect only what a codec reads or writes).
+- **Part 11**: unestablished facts that the design rests on—List A items (which add or change a type or typed arm meaning, and become wire amendments if open when `"11"` is released) and List B items (which affect only what a codec reads or writes).
 
 [Annex A](cadir-v11-annex-a.md) defines record types by JSON Schema, and [Annex B](cadir-v11-annex-b.md) defines sidecar types.
 
@@ -35,7 +35,7 @@ CADIR is the single source of truth. Decoders report; callers decide; writers em
 
 ```text
 CadIr
-├── ir_version          "12"
+├── ir_version          "11"
 ├── fragment            closed-fragment flag (§2.6)
 ├── scope               { model, design, process }
 ├── source?             the root file's format, attributes, dialect layers
@@ -99,7 +99,7 @@ pub struct Model {
 }
 ```
 
-- The root serializes its fields in the order shown above. `ir_version` is `IrVersion` (§2.7), which writes `"12"` and accepts no other value (§3.6). `fragment` is always written and is `false` for a complete document (§2.6).
+- The root serializes its fields in the order shown above. `ir_version` is `IrVersion` (§2.7), which writes `"11"` and accepts no other value (§3.6). `fragment` is always written and is `false` for a complete document (§2.6).
 - `units` is the fixed canonical-units record (§2.3): `{"length": "millimeter", "angle": "radian", "mass": "kilogram", "time": "second"}`. Every document uses this exact record; a reader rejects any document containing a different `units` value (§3.6).
 - `Model` contains the model-class arenas other than `geometry` (§8 and [Annex A](cadir-v11-annex-a.md)), each strictly sorted by `id` (§2.2). `Design` is defined in Part 5 and `Process` in Part 7. `ContentScope`, `Omissions`, `SourceMeta`, `Tolerances`, and `Native` are defined in §2.7; `Topology` is defined in §5.6.
 
@@ -275,7 +275,7 @@ pub struct Native(BTreeMap<CodecId, BTreeMap<NonBlankString, Vec<NativeRecord>>>
 - **Tuples.** A `UnitVector2` is a JSON array `[x, y]`. A `Transform` is three rows of four finite numbers, row-major: the linear part in the first three columns and the translation in the fourth. The fourth row, `[0, 0, 0, 1]`, is not written. A `Transform2` is two rows of three finite numbers, the same layout as `Transform`. `FinitePoint2`, `FinitePoint3`, `FiniteVector3`, and `UnitVector3` hold finite coordinates in the order of their frame's axes, and their JSON form is stated in [Annex A](cadir-v11-annex-a.md). A `UnitVector2` or `UnitVector3` has length 1 within 10⁻⁹.
 - **Strings.** A `NonBlankString` holds at least one character that is not white space. White space here and in §2.2 is the Unicode `White_Space` property. A `Sha256Digest` is 64 lower-case hexadecimal digits. `NativeSelections` is checked: at least one name, each holding a character that is not white space, no two equal, in source order. `Base64Bytes` is a byte string written in RFC 4648 base64. A `CodecName` is a codec id (§2.2), `:`, and a name holding at least one character that is not white space, as in `fcstd:Transition` and `sldprt:auto_select`; the name may hold further colons. It is checked. The texts this document writes `codec:name` are of this type: a native option or source setting key, a `Native` operation's kind, a `Native` selection rule, propagation, or relation, and an `Other` generation role. Any other `Native` arm holds the source's kind identifier as a `NonBlankString` (§6), which may carry a codec prefix and need not.
 - **The id types** are newtypes over a string of §2.2's form, one per arena: the arena ids `BodyId`, `RegionId`, `ShellId`, `FaceId`, `LoopId`, `CoedgeId`, `EdgeId`, `VertexId`, the carrier ids, `ProductDefinitionId`, `OccurrenceId`, `FeatureId`, `ParameterId`, and every `…Id` this document declares with its arena; and `ContainerId`, `EvaluationId`, `ArrangementId`, `SheetMetalRuleId`, `SpatialSketchConstraintId`, and `PointCloudId`. An `Identity` is a string of §2.2's form that names a record: the `id` of a `Record` target (§8), whose arena a field beside it names; and a member of the `assets` of a drawing or of a presentation.
-- **`IrVersion`** writes the string `"12"` and reads no other value (§3.6).
+- **`IrVersion`** writes the string `"11"` and reads no other value (§3.6).
 - **`SourceMeta`** is a file's source. `identity` is either the dialect layers its codec classified (`primary` first, then `extra` in the order the codec found them), or, where none was classified, the bare codec id (`{"kind": "unclassified", "format": "step"}`). A `DialectMatch` names a registry dialect id (`rhino:archive-80`). A `DialectId` is `<format>:<name>`: the format is lower-case ASCII letters and digits; the name is lower-case ASCII letters, digits, `.`, and `-`, and neither starts nor ends with `-`. A `Grammar` is a name of that second form. `DialectLayers` is checked: no two of its layers have the same format and `instance`. `declared` holds the version fields the source declares, verbatim, under keys its codec's format specification lists. `instance` names which occurrence of a layer inside the containing file it is, where there is more than one. `admission` states how the decoder read the layer: `Admitted`, with the grammar of the identified dialect; `Unverified`, with another grammar of the same format, named by `using`, its format-local name; `Residual`, with no declared grammar; `Refused`, identified, with its content not decoded. The decoder charges its dialect-unverified loss for `Unverified` and `Residual`. `attributes` holds the properties the source file states about itself, under keys its codec's format specification lists. It holds nothing a decoder computes (§3.1, Rule B).
 - **`Native`** maps a codec id (§2.2) to that codec's arenas, and each arena name to its records, sorted by id. A record is an object whose first field is `id`; its other fields are its codec's (§2.5).
 
@@ -461,7 +461,7 @@ A decoder gives up only the part it cannot read, decodes the rest, and reports w
 | Variant | Applies when |
 |---|---|
 | `Malformed(String)` | the input holds no JSON object |
-| `Version(String)` | `ir_version` is not `"12"` (§3.6) |
+| `Version(String)` | `ir_version` is not `"11"` (§3.6) |
 | `Units(String)` | `units` is not the canonical record (§2) |
 | `ResourceLimit(ResourceLimit)` | a session ceiling of `options.limits` runs out |
 | `Io(std::io::Error)` | the input cannot be read |
@@ -593,19 +593,7 @@ A `Strictness { pinned: bool, floor: Option<Severity>, codes: BTreeSet<NonBlankS
 
 ### 3.6 Version policy
 
-Readers accept exactly `ir_version: "12"`. The wires 8 to 11 are refused with a message naming what each later wire changed; all knowledge of earlier wires lives in `crates/cadmpeg-ir/src/document/legacy.rs`. There is no migration. Maintainers select the version for a release. Inside version 12 a release may add an optional member, an arm after every existing arm, an arena, or a word or function of the expression grammar. It changes and removes nothing. A rule of part 10 is not relaxed for a form that exists: a form that needs another rule is a new member or a new arm. Also, the root's own types (`scope`, `source`, `units`, `tolerances`, `up_axis`) and the sidecar gain nothing except as §3.1 says. A release may add a name to the vocabulary of `omitted` (§2.1); a reader of this version keeps a name it does not know. Any other change requires a new version. These rules cover a native record's fields as well as the neutral model.
-
-Version 12 adds seven arenas to version 11. The canonical form writes each one, also when it is empty, and the JSON Schema requires it.
-
-| Arena | Records |
-|---|---|
-| `design.welds` | `Weld` |
-| `design.cable_routes` | `CableRoute` |
-| `design.motion_studies` | `MotionStudy` |
-| `design.motion_traces` | `MotionTrace` |
-| `design.contact_sets` | `ContactSet` |
-| `design.configuration_rules` | `ConfigurationRules` |
-| `model.saved_views` | `SavedView` |
+Readers accept exactly `ir_version: "11"`. Every earlier wire is refused with a message naming its difference from v11; all knowledge of earlier wires lives in `crates/cadmpeg-ir/src/document/legacy.rs`. There is no migration. Maintainers select the version for a release. Inside version 11 a release may add an optional member, an arm after every existing arm, an arena, or a word or function of the expression grammar. It changes and removes nothing. A rule of part 10 is not relaxed for a form that exists: a form that needs another rule is a new member or a new arm. Also, the root's own types (`scope`, `source`, `units`, `tolerances`, `up_axis`) and the sidecar gain nothing except as §3.1 says. A release may add a name to the vocabulary of `omitted` (§2.1); a reader of this version keeps a name it does not know. Any other change requires a new version. These rules cover a native record's fields as well as the neutral model.
 
 An older reader gives up every record that holds an addition (§3.3, Reading CADIR). It keeps the record's id, owner, and children, so no addition changes what those say.
 
@@ -614,9 +602,9 @@ An older reader gives up every record that holds an addition (§3.3, Reading CAD
 
 A member is omitted where the source does not state it or states what its absence always meant. A new record type that others name has a stand-in (§3.3), and one that lists others has `unstated` (§5.6).
 
-The wire version and the version of the Rust crates move independently. A crate release that adds to the wire inside version 12 raises the minor version of the crates, because the wire types are exhaustive in Rust. Report types and arena-listing types, including `EntityKind`, `ArenaName::ALL`, `ArenaDispositions`, `DesignArenaDispositions`, and `ProcessArenaDispositions`, follow the same rule as the wire types.
+The wire version and the version of the Rust crates move independently. A crate release that adds to the wire inside version 11 raises the minor version of the crates, because the wire types are exhaustive in Rust. Report types and arena-listing types, including `EntityKind`, `ArenaName::ALL`, `ArenaDispositions`, `DesignArenaDispositions`, and `ProcessArenaDispositions`, follow the same rule as the wire types.
 
-The sidecar's root members and its `report` follow §3.1. A release may add a member or variant to `fidelity` inside version 12. An older reader gives up that fidelity (§3.1), which can prevent replay and patch.
+The sidecar's root members and its `report` follow §3.1. A release may add a member or variant to `fidelity` inside version 11. An older reader gives up that fidelity (§3.1), which can prevent replay and patch.
 
 ## 4. Rule D: one fact, one place
 
@@ -928,7 +916,7 @@ pub struct CurrentState {
 
 `CadIr.geometry` is a model-class arena because a geometry-only document, and a geometry-only writer, need a model that stands without the design class (§2.1). The current state of every scope is held outside evaluations: its geometry in `CadIr.geometry`, its body owners and occurrence membership in the product definitions' `bodies` and `occurrences`, and its instance bodies in `ProductDefinition.instance_bodies` (all model class), its names in `Design.names`, and its poses in `CurrentState.poses`. Every other state is an evaluation that states its difference from another state (§5.4).
 
-- Each scope lists its current states. A `CurrentState` names a position and the bodies of `CadIr.geometry` that belong to the state there. Every listed body is a body of `CadIr.geometry` owned by a definition the scope spans (§5.1), and every body listed in `bodies` or in an `instance_bodies` entry of a definition a scope spans belongs to exactly one of that scope's current states or to its `unproduced` (below). A current state inside an ordered container `c` is at `c`'s rollback position, spelled through its member where the rollback is stated and as `After(Container(c))` where it is not (§5.3); a selection outside the container names the same state as `After(Container(c))`. Two FreeCAD Bodies with different `Tip`s are two current states; a CATIA part has one per body and per ordered geometrical set, at its rollback position, and one per geometrical-set result. The own result (§5.3) of a member of an unordered container, in the active configuration, is a current state at `After(m)` whatever its visibility: hiding is presentation (D20), so the `Base` and `Tool` that a FreeCAD Part Cut hides are current states beside the Cut's.
+- Each scope lists its current states. A `CurrentState` names a position and the bodies of `CadIr.geometry` that belong to the state there. At most one current state of a scope stands at a position. Every listed body is a body of `CadIr.geometry` owned by a definition the scope spans (§5.1), and every body listed in `bodies` or in an `instance_bodies` entry of a definition a scope spans belongs to exactly one of that scope's current states or to its `unproduced` (below). A current state inside an ordered container `c` is at `c`'s rollback position, spelled through its member where the rollback is stated and as `After(Container(c))` where it is not (§5.3); a selection outside the container names the same state as `After(Container(c))`. Two FreeCAD Bodies with different `Tip`s are two current states; a CATIA part has one per body and per ordered geometrical set, at its rollback position, and one per geometrical-set result. The own result (§5.3) of a member of an unordered container, in the active configuration, is a current state at `After(m)` whatever its visibility: hiding is presentation (D20), so the `Base` and `Tool` that a FreeCAD Part Cut hides are current states beside the Cut's.
 - **Unproduced geometry.** `unproduced` lists bodies in `CadIr.geometry` owned by definitions the scope spans (§5.1) that no scope member produces—such as Rhino objects with zero or multiple producing history records (§5.2), Fusion bodies whose design stream has no timeline items, USD/STEP bodies alongside joints without history (§6.7), or bodies whose producing features are absent from the document.
   - **Lifecycle and resolution**: unproduced bodies have no position (no current state or evaluation), and their extent comprises the body, reached records (§5.6), name entries, owner, and matching `instance_bodies` entries. Picks anchored `Current` resolve across them (§5.8). Because no feature produces them, their names hold no structured `TopoName` (§5.7), feature overrides never move them, `set_active_configuration` leaves them in place (§4), and material overrides may target them (§5.11).
   - **Decoder behavior**: decoders never synthesize features to wrap unproduced geometry (`Stored` features in §5.10 represent explicit source stored-geometry features). `Definition` meshes not named by a feature's `tessellations` live on their definition rather than in `unproduced` (§8). Partially read histories produce bodies for the read features; completely unread histories leave bodies unproduced with a loss naming the unread history.
@@ -6689,7 +6677,7 @@ Each entry names a fact that remains open under Rule N case (a) (§3.1). It expl
 Entries are grouped into two lists by the scope of change when settled:
 - **List A:** Settling the fact adds a variant, field, or record without altering the meaning of any existing typed variant (§3.6). It splits into facts still resolvable from stored records or references, and facts requiring new stored files or public documentation. An open-enumeration catch-all covers unrecognized values encountered by any decoder.
 - **List B:** Settling the fact changes only how a decoder populates, or a writer emits, existing IR types—separating typed facts whose storage carrier is unread from open decoder/writer conventions.
-- Optional members, trailing enum variants, arenas, and expression words or functions can be added within version 12; removing or renaming members, changing semantics/units/parameterization, or relaxing Part 10 validation requires a new IR version (§3.6). Readers reject records containing unrecognized additions (§3.3).
+- Optional members, trailing enum variants, arenas, and expression words or functions can be added within version 11; removing or renaming members, changing semantics/units/parameterization, or relaxing Part 10 validation requires a new IR version (§3.6). Readers reject records containing unrecognized additions (§3.3).
 
 Two forms of evidence establish a typed fact (Rule N, §3.1): stored files, and public vendor documentation that specifies behaviour precisely enough to construct the result without running the application. Facts typed solely from documentation are noted inline with a citation and listed in List B under *Typed, carrier unread*. Where stored files and documentation conflict, stored files govern and the conflict is noted. Documentation that merely names an option without defining its output leaves the fact in List A.
 

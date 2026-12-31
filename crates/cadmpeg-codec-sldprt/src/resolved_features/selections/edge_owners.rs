@@ -8,7 +8,9 @@ use cadmpeg_ir::ids::Identity;
 use super::super::component_paths::{component_feature_precedes, path_terminal};
 use super::super::feature_sources::{FeatureIndex, Lookup};
 use super::{CompactEdgePath, ComponentPathReference};
-use crate::records::{FeatureHistory, FeatureInputComponentPathEntry, FeatureInputLane};
+use crate::records::{
+    FeatureHistory, FeatureInputComponentPathEntry, FeatureInputEdgeSelection, FeatureInputLane,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OwnerRefusal {
@@ -128,8 +130,31 @@ fn stated_lane<'l>(
     of_active.or_else(|| lanes.iter().find(holds))
 }
 
+/// The paths that the bytes of a selection of `lane` can hold, each with the identities of its nodes
+/// and the owner that it names. The first bytes of a type signature hold the class tag of the node,
+/// which each lane numbers for itself.
+fn paths(
+    lane: &FeatureInputLane,
+    selection: &FeatureInputEdgeSelection,
+) -> Vec<(Vec<NodeIdentity>, Option<u32>)> {
+    let marker = usize::try_from(selection.offset);
+    let readings = marker.map(|marker| CompactEdgePath::readings(&lane.native_payload, marker));
+    let readings = readings.unwrap_or_default().into_iter();
+    readings
+        .map(|ComponentPathReference(nodes, owner)| {
+            let nodes = nodes.into_iter().map(|node| {
+                let [_, _, _, _, identity @ ..] = node.type_signature.into_inner();
+                (identity, node.local_id)
+            });
+            (nodes.collect(), owner)
+        })
+        .collect()
+}
+
+type NodeIdentity = ([u8; 8], Option<u32>);
+
 /// How many edge selections of `lanes` have a refused owner, without those of the records `named`
-/// in the lane whose edges the design states.
+/// that the lane whose edges the design states holds too.
 pub(crate) fn refused_selection_count(
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -139,12 +164,21 @@ pub(crate) fn refused_selection_count(
     let refused = |lane: &FeatureInputLane| {
         let features =
             FeatureIndex::for_lane(histories.iter().flat_map(|history| &history.features), lane);
-        let stated = |record: &str| {
+        let stated = |selection: &FeatureInputEdgeSelection| {
+            let record = selection.feature_ref.as_str();
+            let own = paths(lane, selection);
             named.contains(record)
-                && stated_lane(lanes, active, record).is_some_and(|stated| stated.id == lane.id)
+                && stated_lane(lanes, active, record).is_some_and(|stated| {
+                    let mut others = stated.edge_selections.iter();
+                    stated.id == lane.id
+                        || !own.is_empty()
+                            && others.any(|other| {
+                                other.feature_ref == record && paths(stated, other) == own
+                            })
+                })
         };
         let unnamed = lane.edge_selections.iter();
-        let unnamed = unnamed.filter(|selection| !stated(&selection.feature_ref));
+        let unnamed = unnamed.filter(|selection| !stated(selection));
         let refused = unnamed.filter(|selection| {
             usize::try_from(selection.offset).is_ok_and(|marker| {
                 let path = CompactEdgePath::at(&lane.native_payload, marker);

@@ -339,13 +339,17 @@ fn decode_container<'a>(
     let protein_members_unread = !protein_parts.is_empty();
     let protein_instances = protein.members;
     let protein_definitions = protein.definitions;
-    let (mut material_catalog, physical_materials, conflicting_physical_materials) =
-        crate::materials::project_catalog(
-            ctx,
-            &protein_instances,
-            &protein_definitions,
-            &mut admitted_entities,
-        )?;
+    let crate::materials::ProjectedCatalog {
+        catalog: mut material_catalog,
+        physical: physical_materials,
+        conflicts: conflicting_physical_materials,
+        density_issues: material_density_issues,
+    } = crate::materials::project_catalog(
+        ctx,
+        &protein_instances,
+        &protein_definitions,
+        &mut admitted_entities,
+    )?;
     let ProteinNativeRecords {
         assets: protein_assets,
         rejections: protein_rejections,
@@ -1372,12 +1376,11 @@ fn decode_container<'a>(
         DocumentKind::Drawing | DocumentKind::Presentation
     ) {
         referenced_companion_models = collect_companion_referenced_models(
-            ctx,
-            container,
+            &container.reference_models,
             external_references,
             &database_references,
             &drawing_inventory.records,
-        )?;
+        );
         let drawing_segments = container
             .rse
             .segments
@@ -2040,6 +2043,12 @@ fn decode_container<'a>(
                         conflicting_physical_materials.len(),
                         conflicting_physical_materials.join(", ")
                     )));
+                }
+                for issue in material_density_issues {
+                    losses.push(InventorLossCode::MaterialDensityUnitUnrecognized.note(issue));
+                }
+                for conflict in &protein_definitions.conflicts {
+                    losses.push(InventorLossCode::MaterialCatalogConflict.note(conflict.clone()));
                 }
                 losses.extend(
                     material_catalog
@@ -4193,12 +4202,11 @@ impl MetadataProjection {
 }
 
 fn collect_companion_referenced_models(
-    ctx: &DecodeContext<'_>,
-    container: &InventorContainer<'_>,
+    reference_models: &[String],
     external_references: &[ExternalReferenceRecord],
     database_references: &[DatabaseReferenceRecord],
     drawing_records: &[crate::drawing::Record],
-) -> Result<Vec<String>, CodecError> {
+) -> Vec<String> {
     let mut seen = std::collections::BTreeSet::new();
     let mut models = Vec::new();
     let mut push = |candidate: &str| {
@@ -4226,10 +4234,10 @@ fn collect_companion_referenced_models(
             push(path);
         }
     }
-    for path in container.referenced_stream_models(ctx)? {
-        push(&path);
+    for path in reference_models {
+        push(path);
     }
-    Ok(models)
+    models
 }
 
 fn path_basename(path: &str) -> &str {

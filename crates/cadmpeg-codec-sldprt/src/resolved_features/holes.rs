@@ -216,9 +216,8 @@ fn claimed_once<H>(
 fn claimed_hole_profiles(features: &[crate::records::Feature]) -> HashSet<String> {
     features
         .iter()
-        .filter_map(|feature| feature.properties.get("DissectableChildren"))
-        .flat_map(|children| children.split(','))
-        .map(str::trim)
+        .filter_map(crate::records::Feature::dissectable_children)
+        .flatten()
         .filter(|child| !child.is_empty())
         .map(str::to_owned)
         .collect()
@@ -488,7 +487,8 @@ pub(crate) fn enrich_history_cosmetic_thread_diameters(
             continue;
         };
         let value = format!(
-            "<MOD-DIAM>{}",
+            "{}{}",
+            crate::equation::Mark::Diameter.tokens()[0],
             crate::history::literals::LengthLiteral(diameter)
         );
         feature
@@ -663,12 +663,10 @@ fn drawn_profile_of_hole<'a>(
     features_by_source: &HashMap<u32, Option<&'a crate::records::Feature>>,
     history_features: &'a [crate::records::Feature],
 ) -> Option<(&'a crate::records::Feature, DrawnHole<'a>)> {
-    let children = hole.properties.get("DissectableChildren");
-    let drawn = children
+    let drawn = hole
+        .dissectable_children()
         .into_iter()
-        .flat_map(|children| children.split(','))
-        .map(str::trim)
-        .filter(|child| !child.is_empty())
+        .flatten()
         .filter_map(|child| {
             let record = FeatureSource::try_from(child)
                 .ok()
@@ -1537,7 +1535,11 @@ fn scoped_reference_support_frame(
     });
     let component = plane_index.profile_component_frame(context_start, start, end);
     let explicit = || -> Option<(Point3, Vector3, Vector3)> {
-        let (origin, normal, u_axis) = if let Some(cached) = cached_lane {
+        let stored =
+            super::reference_geometry::profile_absolute_plane_frame(payload, [start, end], classes);
+        let (origin, normal, u_axis) = if let Some(frame) = stored {
+            frame
+        } else if let Some(cached) = cached_lane {
             cached.explicit_frame(start, end)?
         } else {
             let object = payload.get(start..end)?;

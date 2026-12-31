@@ -18,7 +18,9 @@ const LEGACY: &str = "Contents/Config-0";
 const RESOLVED: &str = "Contents/Config-0-ResolvedFeatures";
 
 fn with_bounding_envelope(mut payload: Vec<u8>) -> Vec<u8> {
-    payload.extend(b"moBBoxCenterData_c");
+    payload.extend(crate::test_support::container::declared_class(
+        "moBBoxCenterData_c",
+    ));
     payload.extend(1u32.to_le_bytes());
     for value in [0.01f64, 0.02, -0.03, 0.04] {
         payload.extend(value.to_le_bytes());

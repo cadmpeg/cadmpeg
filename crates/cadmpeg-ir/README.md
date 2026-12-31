@@ -2,7 +2,7 @@
 
 `cadmpeg-ir` defines the format-neutral CAD document model (`CadIr`), codec traits, structural diffing, canonical JSON serialization, and source-fidelity and loss reporting for cadmpeg.
 
-Wire schema details live in [CADIR version 12][ir-spec].
+Wire schema details live in [CADIR version 11][ir-spec].
 
 ## Install
 
@@ -28,7 +28,7 @@ assert!(report.is_ok());
 assert_eq!(ir.ir_version(), cadmpeg_ir::IR_VERSION);
 ```
 
-- **JSON I/O:** `CadIr::to_canonical_json` writes deterministic versioned JSON; `CadIr::read` parses `ir_version: "12"` documents, applies defined repairs, and returns a loss report.
+- **JSON I/O:** `CadIr::to_canonical_json` writes deterministic versioned JSON; `CadIr::read` parses `ir_version: "11"` documents, applies defined repairs, and returns a loss report.
 - **Structural diff:** `diff` compares units, tolerances, up axis, scope, source metadata, and arena records matched by ID.
 
 ## Codec interface and fidelity
@@ -62,8 +62,8 @@ fn accepts(codec: &dyn Codec, ctx: &DecodeContext<'_>, prefix: View<'_>) -> Resu
 ## Documentation
 
 - [API documentation][docs]
-- [CADIR version 12 overview][ir-spec]
-- [CADIR v12 specification][v11-spec]
+- [CADIR version 11 overview][ir-spec]
+- [CADIR v11 specification][v11-spec]
 - [Architecture][architecture]
 - [Clean-room and legal policy][legal]
 - [Repository][repo]

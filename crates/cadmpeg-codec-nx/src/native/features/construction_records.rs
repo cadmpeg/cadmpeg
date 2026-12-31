@@ -13,8 +13,8 @@ use super::reference::ConstructionReference;
 use super::surface_allocation::FeatureSurfaceConstructionPayload;
 use super::swp104_branch::FeatureSwp104LeadingBranch;
 use super::{
-    build_construction_payloads, build_point_groups, collect_operation_records,
-    collect_resolved_feature_references, construction_payload_names,
+    build_construction_payloads, build_point_groups, collect_operation_lanes,
+    collect_operation_records, collect_resolved_feature_references, construction_payload_names,
     construction_payload_scalar_lanes, construction_payload_scalar_pairs,
     construction_payload_strings, construction_printable_strings, format_feature_history_id,
     offset_data_block_bytes, resolve_payload_points, try_visit_feature_history_operation_records,
@@ -28,7 +28,7 @@ use super::{
     FeatureOperationLabel, FeatureParameterBinding, FeaturePayloadScalar, FeaturePayloadScalarPair,
     FeaturePointConstructionHeader, FeatureProjectedCurveConstructionString,
     FeatureProjectedCurveKind, FeatureProjectedCurveReference, FeatureScalarPairPayload,
-    FeatureScalarPayload, FeatureSurfaceConstructionReference, FeatureSurfaceConstructionString,
+    FeatureSurfaceConstructionReference, FeatureSurfaceConstructionString,
     FeatureThruCurveConstructionEnvelope, OperationStores, PayloadNameOwner,
 };
 use crate::container::Container;
@@ -36,74 +36,8 @@ use crate::native::om::{ExpressionDeclaration, ParameterFormula};
 use crate::native::segments::SegmentBodyBinding;
 use crate::om::compact::LocatedCompactIndex;
 use crate::om::delete_references::DeleteReferences;
-use crate::om::reference_index::{PayloadIndexToken, ReferenceIndexToken};
 use cadmpeg_core::CodecError;
-use std::collections::{BTreeMap, BTreeSet};
-
-pub(super) trait ReferenceEntry: Copy {
-    fn block_index(self) -> u32;
-}
-
-impl ReferenceEntry for PayloadIndexToken {
-    fn block_index(self) -> u32 {
-        self.value()
-    }
-}
-
-impl<T: Copy> ReferenceEntry for (PayloadIndexToken, T) {
-    fn block_index(self) -> u32 {
-        self.0.value()
-    }
-}
-
-impl<T: Copy> ReferenceEntry for (ReferenceIndexToken, T) {
-    fn block_index(self) -> u32 {
-        self.0.value()
-    }
-}
-
-pub(super) struct ResolvedFeaturePayloadReference<E = PayloadIndexToken> {
-    pub(super) section_key: String,
-    pub(super) operation_ordinal: usize,
-    pub(super) ordinal: usize,
-    pub(super) token: E,
-    pub(super) data_block: Option<String>,
-    pub(super) source_offset: u64,
-}
-
-pub(super) fn resolved_feature_payload_references<E: ReferenceEntry>(
-    container: &Container,
-    decode: impl Fn(
-        crate::om::operation_record::OperationPayload<'_>,
-        u64,
-    ) -> Result<Option<Vec<(E, u64)>>, CodecError>,
-) -> Result<Vec<ResolvedFeaturePayloadReference<E>>, cadmpeg_core::CodecError> {
-    let indexed = container.indexed_om_sections();
-    let mut references = Vec::new();
-    try_visit_feature_history_operation_records(
-        container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
-            let Some(decoded) = decode(record.payload_view(), entry_offset)? else {
-                return Ok(());
-            };
-            for (ordinal, (token, source_offset)) in decoded.into_iter().enumerate() {
-                let data_block = unique_offset_data_block_id(&indexed, token.block_index());
-                let section_key = section_key.to_owned();
-
-                references.push(ResolvedFeaturePayloadReference {
-                    section_key,
-                    operation_ordinal,
-                    ordinal,
-                    token,
-                    data_block,
-                    source_offset,
-                });
-            }
-            Ok(())
-        },
-    )?;
-    Ok(references)
-}
+use std::collections::BTreeSet;
 
 pub(in crate::native) fn feature_projected_curve_references(
     container: &Container,
@@ -122,9 +56,7 @@ pub(in crate::native) fn feature_projected_curve_references(
                             .map(|reference| {
                                 Some((
                                     reference.token,
-                                    base.checked_add(cadmpeg_core::decode::u64_from_index(
-                                        reference.offset,
-                                    ))?,
+                                    crate::om::checked_relocate(base, reference.offset)?,
                                 ))
                             })
                             .collect()
@@ -132,6 +64,7 @@ pub(in crate::native) fn feature_projected_curve_references(
                 ),
             )
         },
+        |token| token.value(),
         |id, operation_label, ordinal, token, data_block, source_offset| {
             FeatureProjectedCurveReference {
                 id,
@@ -151,28 +84,27 @@ pub(in crate::native) fn feature_projected_curve_construction_payloads(
     references: &[FeatureProjectedCurveReference],
 ) -> Result<Vec<FeatureConstructionPayload>, cadmpeg_core::CodecError> {
     let blocks = offset_data_block_bytes(container)?;
-    let mut kinds = BTreeMap::new();
-
-    for label in labels {
-        kinds.insert(label.id.as_str(), label.value.as_str());
-    }
+    let kinds = crate::native::attach::index_last_by_id(labels, |label| label.id.as_str());
     let grouped = super::surface_allocation::group_by_operation(references, |reference| {
         reference.operation_label.as_str()
     });
     let mut payloads = Vec::new();
-    for (operation_label, mut field) in grouped {
+    for (operation_label, field) in grouped {
         let Some(kind) = kinds.get(operation_label) else {
             continue;
         };
-        let operation_kind = match *kind {
+        let operation_kind = match kind.value.as_str() {
             "CPROJ" => FeatureProjectedCurveKind::Projected,
             "CPROJ_CMB" => FeatureProjectedCurveKind::Combined,
             _ => continue,
         };
-        field.sort_by_key(|reference| reference.ordinal);
-        if !super::has_dense_ordinals(&field, |reference| reference.ordinal) {
+        let Some(field) = super::dense_resolved_group(
+            field,
+            |reference| reference.ordinal,
+            |reference| reference.data_block.as_deref(),
+        ) else {
             continue;
-        }
+        };
         let complete_count = match operation_kind {
             FeatureProjectedCurveKind::Projected => {
                 field.len() >= 3 && !field.len().is_multiple_of(2)
@@ -183,29 +115,17 @@ pub(in crate::native) fn feature_projected_curve_construction_payloads(
             continue;
         }
         let mut data_blocks = Vec::new();
-        let mut complete = true;
         for reference in &field {
-            let Some(block) = reference.data_block.as_deref() else {
-                complete = false;
-                break;
-            };
-
+            let block = reference.data_block.as_deref();
             if operation_kind == FeatureProjectedCurveKind::Combined
                 && data_blocks.iter().any(|existing| existing == &block)
             {
                 continue;
             }
-
             data_blocks.push(block);
         }
-        if !complete {
-            continue;
-        }
-        let Some((operation_key, content)) = super::single_store_payload_content(
-            operation_label,
-            data_blocks.into_iter().map(Some),
-            &blocks,
-        )?
+        let Some((operation_key, content)) =
+            super::single_store_payload_content(operation_label, data_blocks, &blocks)?
         else {
             continue;
         };
@@ -257,12 +177,11 @@ fn collect_operation_payload_headers<P, R>(
     collect_operation_records(
         container,
         id_kind,
-        |_section, record, entry_offset, id, operation_label| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let Some((header, offset, block_index)) = read(record.payload_view()) else {
                 return Ok(None);
             };
-            let source_offset = entry_offset
-                .checked_add(cadmpeg_core::decode::u64_from_index(offset))
+            let source_offset = crate::om::checked_relocate(entry_offset, offset)
                 .ok_or_else(|| CodecError::malformed(offset_err))?;
             let data_block = block_index.and_then(|index| {
                 let indexed = indexed.get_or_insert_with(|| container.indexed_om_sections());
@@ -348,18 +267,12 @@ pub(in crate::native) fn feature_point_construction_scalar_lanes(
             continue;
         };
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let Some(first_source_offset) = entry_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(preceding.offset))
-            .and_then(|base| {
-                base.checked_add(cadmpeg_core::decode::u64_from_index(
-                    lane.value_offsets()[0],
-                ))
-            })
+        let Some(first_source_offset) = crate::om::checked_relocate(entry_offset, preceding.offset)
+            .and_then(|base| crate::om::checked_relocate(base, lane.value_offsets()[0]))
         else {
             continue;
         };
-        let Some(target_source_offset) =
-            entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(target.offset))
+        let Some(target_source_offset) = crate::om::checked_relocate(entry_offset, target.offset)
         else {
             continue;
         };
@@ -395,109 +308,90 @@ pub(in crate::native) fn feature_point_construction_scalar_lanes(
 pub(in crate::native) fn feature_surface_construction_references(
     container: &Container,
 ) -> Result<Vec<FeatureSurfaceConstructionReference>, CodecError> {
-    let references = resolved_feature_payload_references(container, |record, base| {
-        Ok(
-            crate::om::surface_envelope::surface_feature_payload_references(record)
-                .and_then(|field| field.relocate(base))
-                .map(|field| field.references().into_iter().collect())
-                .or_else(|| {
-                    crate::om::surface_envelope::thru_curve_payload_references(record)
-                        .and_then(|field| field.relocate(base))
-                        .map(|field| field.references().into_iter().collect())
-                }),
-        )
-    })?;
-    surface_reference_records(references, "surface-construction-reference")
+    collect_resolved_feature_references(
+        container,
+        "surface-construction-reference",
+        "NX surface construction reference ordinal exceeds its local bound",
+        |record, base| {
+            Ok(
+                crate::om::surface_envelope::surface_feature_payload_references(record)
+                    .and_then(|field| field.relocate(base))
+                    .map(|field| field.references().into_iter().collect())
+                    .or_else(|| {
+                        crate::om::surface_envelope::thru_curve_payload_references(record)
+                            .and_then(|field| field.relocate(base))
+                            .map(|field| field.references().into_iter().collect())
+                    }),
+            )
+        },
+        |token| token.value(),
+        |id, operation_label, ordinal, token, data_block, source_offset| {
+            FeatureSurfaceConstructionReference {
+                id,
+                operation_label,
+                ordinal,
+                token,
+                data_block,
+                source_offset,
+            }
+        },
+    )
 }
 
 pub(in crate::native) fn feature_studio_post_branch_references(
     ctx: &DecodeContext<'_>,
     container: &Container,
 ) -> Result<Vec<FeatureSurfaceConstructionReference>, CodecError> {
-    let references = resolved_feature_payload_references(container, |record, base| {
-        Ok(
-            crate::om::studio_references::studio_post_branch_references(ctx, record).and_then(
-                |field| {
-                    field
-                        .into_iter()
-                        .map(|(token, offset)| Some((token, base.checked_add(offset)?)))
-                        .collect()
-                },
-            ),
-        )
-    })?;
-    surface_reference_records(references, "studio-post-branch-reference")
-}
-
-fn surface_reference_records(
-    references: Vec<ResolvedFeaturePayloadReference>,
-    identity: &'static str,
-) -> Result<Vec<FeatureSurfaceConstructionReference>, CodecError> {
-    let mut output = Vec::new();
-    for reference in references {
-        let operation_label = format_feature_history_id(
-            "operation-label",
-            &reference.section_key,
-            reference.operation_ordinal,
-            None,
-        );
-        let id = format_feature_history_id(
-            identity,
-            &reference.section_key,
-            reference.operation_ordinal,
-            Some(reference.ordinal),
-        );
-        output.push(FeatureSurfaceConstructionReference {
-            id,
-            operation_label,
-            ordinal: u32::try_from(reference.ordinal).map_err(|_| {
-                CodecError::malformed(format_args!(
-                    "{} exceeds its local bound",
-                    "NX surface construction reference ordinal"
-                ))
-            })?,
-            token: reference.token,
-            data_block: reference.data_block,
-            source_offset: reference.source_offset,
-        });
-    }
-    Ok(output)
+    collect_resolved_feature_references(
+        container,
+        "studio-post-branch-reference",
+        "NX surface construction reference ordinal exceeds its local bound",
+        |record, base| {
+            Ok(
+                crate::om::studio_references::studio_post_branch_references(ctx, record).and_then(
+                    |field| {
+                        field
+                            .into_iter()
+                            .map(|(token, offset)| Some((token, base.checked_add(offset)?)))
+                            .collect()
+                    },
+                ),
+            )
+        },
+        |token| token.value(),
+        |id, operation_label, ordinal, token, data_block, source_offset| {
+            FeatureSurfaceConstructionReference {
+                id,
+                operation_label,
+                ordinal,
+                token,
+                data_block,
+                source_offset,
+            }
+        },
+    )
 }
 
 pub(in crate::native) fn feature_thru_curve_construction_envelopes(
     container: &Container,
 ) -> Result<Vec<FeatureThruCurveConstructionEnvelope>, cadmpeg_core::CodecError> {
-    let mut envelopes = Vec::new();
-    visit_feature_history_operation_records(
+    collect_operation_lanes(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
-            let Some(field) =
-                crate::om::surface_envelope::thru_curve_payload_references(record.payload_view())
-                    .and_then(|field| field.relocate(entry_offset))
-            else {
-                return;
-            };
-            let id = format_feature_history_id(
-                "thru-curve-construction-envelope",
-                section_key,
-                operation_ordinal,
-                None,
-            );
-            let operation_label =
-                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
-
-            envelopes.push(FeatureThruCurveConstructionEnvelope {
-                id,
-                operation_label,
-                discriminator: field.discriminator,
-                controls: field.controls,
-                trailing_control: field.trailing_control,
-                trailing_value: field.trailing_value.into(),
-                source_offset: field.origin(),
-            });
+        "thru-curve-construction-envelope",
+        |payload, entry_offset| {
+            crate::om::surface_envelope::thru_curve_payload_references(payload)
+                .and_then(|field| field.relocate(entry_offset))
         },
-    )?;
-    Ok(envelopes)
+        |id, operation_label, _entry_offset, field| FeatureThruCurveConstructionEnvelope {
+            id,
+            operation_label,
+            discriminator: field.discriminator,
+            controls: field.controls,
+            trailing_control: field.trailing_control,
+            trailing_value: field.trailing_value.into(),
+            source_offset: field.origin(),
+        },
+    )
 }
 
 pub(super) fn class_declared_once<'a>(
@@ -621,14 +515,14 @@ pub(in crate::native) fn feature_swp104_leading_branches(
     collect_operation_records(
         container,
         "swp104-leading-branch",
-        |_section, record, entry_offset, id, operation_label| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let Some(branch) = crate::om::swp104_payload_leading_branch(record.payload_view())
             else {
                 return Ok(None);
             };
-            let Some(source_offset) = entry_offset.checked_add(
-                cadmpeg_core::decode::u64_from_index(record.payload_offset()),
-            ) else {
+            let Some(source_offset) =
+                crate::om::checked_relocate(entry_offset, record.payload_offset())
+            else {
                 return Ok(None);
             };
             Ok(FeatureSwp104LeadingBranch::from_source(
@@ -689,83 +583,44 @@ pub(in crate::native) fn feature_surface_construction_strings(
     )
 }
 
-fn collect_operation_indexed_references<Item, R>(
-    container: &Container,
-    id_kind: &'static str,
-    mut extract: impl FnMut(
-        crate::om::operation_record::OperationPayload<'_>,
-        u64,
-        &mut dyn FnMut(usize, Item) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError>,
-    token_of: impl Fn(&Item) -> u32,
-    mut build: impl FnMut(String, String, usize, Item, Option<String>) -> Result<R, CodecError>,
-) -> Result<Vec<R>, CodecError> {
-    let indexed = container.indexed_om_sections();
-    let mut references = Vec::new();
-    try_visit_feature_history_operation_records(
-        container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
-            let mut push = |ordinal, item| {
-                let id = format_feature_history_id(
-                    id_kind,
-                    section_key,
-                    operation_ordinal,
-                    Some(ordinal),
-                );
-                let operation_label = format_feature_history_id(
-                    "operation-label",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                );
-                let data_block = unique_offset_data_block_id(&indexed, token_of(&item));
-                references.push(build(id, operation_label, ordinal, item, data_block)?);
-                Ok(())
-            };
-            extract(record.payload_view(), entry_offset, &mut push)
-        },
-    )?;
-    Ok(references)
-}
-
 pub(in crate::native) fn feature_extrude_profile_references(
     container: &Container,
 ) -> Result<Vec<FeatureExtrudeProfileReference>, cadmpeg_core::CodecError> {
-    collect_operation_indexed_references(
+    collect_resolved_feature_references(
         container,
         "extrude-profile-reference",
-        |payload, entry_offset, push| {
+        "NX extrude profile reference ordinal exceeds u32",
+        |payload, entry_offset| {
             let Some(decoded) = crate::om::extrude_profile::extrude_profile_references(payload)
                 .and_then(|field| field.relocate(entry_offset))
             else {
-                return Ok(());
+                return Ok(None);
             };
             let tag = decoded.field_tag();
-            for (ordinal, (token, source_offset, witness_source_offset)) in
-                decoded.references().enumerate()
-            {
-                push(ordinal, (tag, token, source_offset, witness_source_offset))?;
-            }
-            Ok(())
+            Ok(Some(
+                decoded
+                    .references()
+                    .map(|(token, source_offset, witness_source_offset)| {
+                        ((tag, token, witness_source_offset), source_offset)
+                    })
+                    .collect(),
+            ))
         },
-        |(_, token, _, _)| token.value(),
+        |(_, token, _)| token.value(),
         |id,
          operation_label,
          ordinal,
-         (field_tag, token, source_offset, witness_source_offset),
-         data_block| {
-            Ok(FeatureExtrudeProfileReference {
-                id,
-                operation_label,
-                ordinal: u32::try_from(ordinal).map_err(|_| {
-                    CodecError::malformed("NX extrude profile reference ordinal exceeds u32")
-                })?,
-                field_tag,
-                witness_source_offset,
-                token,
-                data_block,
-                source_offset,
-            })
+         (field_tag, token, witness_source_offset),
+         data_block,
+         source_offset| FeatureExtrudeProfileReference {
+            id,
+            operation_label,
+            ordinal,
+            field_tag,
+            witness_source_offset,
+            token,
+            data_block,
+            source_offset,
         },
     )
 }
@@ -848,8 +703,7 @@ pub(in crate::native) fn feature_operation_body_members(
                         operation_ordinal,
                         None,
                     );
-                    let offset = entry_offset
-                        .checked_add(cadmpeg_core::decode::u64_from_index(member.offset))
+                    let offset = crate::om::checked_relocate(entry_offset, member.offset)
                         .ok_or_else(|| {
                             CodecError::malformed(
                                 "NX operation body member source offset overflows",
@@ -956,20 +810,16 @@ pub(in crate::native) fn feature_operation_body_11_continuations(
                     operation_ordinal,
                     None,
                 );
-                let offset = entry_offset
-                    .checked_add(cadmpeg_core::decode::u64_from_index(
-                        continuation.continuation.offset,
-                    ))
-                    .ok_or_else(|| {
-                        CodecError::malformed("NX trim body continuation offset overflows")
-                    })?;
-                let terminal_source_offset = entry_offset
-                    .checked_add(cadmpeg_core::decode::u64_from_index(
-                        continuation.terminal.offset,
-                    ))
-                    .ok_or_else(|| {
-                        CodecError::malformed("NX trim body terminal offset overflows")
-                    })?;
+                let offset =
+                    crate::om::checked_relocate(entry_offset, continuation.continuation.offset)
+                        .ok_or_else(|| {
+                            CodecError::malformed("NX trim body continuation offset overflows")
+                        })?;
+                let terminal_source_offset =
+                    crate::om::checked_relocate(entry_offset, continuation.terminal.offset)
+                        .ok_or_else(|| {
+                            CodecError::malformed("NX trim body terminal offset overflows")
+                        })?;
 
                 continuations.push(FeatureOperationBody11Continuation {
                     id,
@@ -1006,13 +856,13 @@ pub(in crate::native) fn feature_operation_body_reference_lanes(
                         for value in values {
                             let data_block =
                                 unique_offset_data_block_id(&indexed, value.atom.value());
-                            let source_offset = entry_offset
-                                .checked_add(cadmpeg_core::decode::u64_from_index(value.offset))
-                                .ok_or_else(|| {
-                                    CodecError::malformed(
-                                        "NX body compact reference offset overflows",
-                                    )
-                                })?;
+                            let source_offset =
+                                crate::om::checked_relocate(entry_offset, value.offset)
+                                    .ok_or_else(|| {
+                                        CodecError::malformed(
+                                            "NX body compact reference offset overflows",
+                                        )
+                                    })?;
 
                             references.push(ConstructionReference {
                                 token: value.atom,
@@ -1027,13 +877,13 @@ pub(in crate::native) fn feature_operation_body_reference_lanes(
                         for value in values {
                             let data_block =
                                 unique_offset_data_block_id(&indexed, value.token.value());
-                            let source_offset = entry_offset
-                                .checked_add(cadmpeg_core::decode::u64_from_index(value.offset))
-                                .ok_or_else(|| {
-                                    CodecError::malformed(
-                                        "NX body object reference offset overflows",
-                                    )
-                                })?;
+                            let source_offset =
+                                crate::om::checked_relocate(entry_offset, value.offset)
+                                    .ok_or_else(|| {
+                                        CodecError::malformed(
+                                            "NX body object reference offset overflows",
+                                        )
+                                    })?;
 
                             references.push(ConstructionReference {
                                 token: value.token,
@@ -1075,14 +925,18 @@ pub(in crate::native) fn feature_extrude_construction_profiles(
         reference.operation_label.as_str()
     });
     let mut profiles = Vec::new();
-    for (operation_label, mut operation_references) in grouped {
-        operation_references.sort_by_key(|reference| reference.ordinal);
-        if !super::has_dense_ordinals(&operation_references, |reference| reference.ordinal) {
+    for (operation_label, operation_references) in grouped {
+        let Some(operation_references) = super::dense_resolved_group(
+            operation_references,
+            |reference| reference.ordinal,
+            |reference| reference.data_block.as_deref(),
+        ) else {
             continue;
-        }
-        if operation_references.iter().any(|reference| {
-            reference.data_block.is_none() || reference.witness_source_offset.is_none()
-        }) {
+        };
+        if operation_references
+            .iter()
+            .any(|reference| reference.witness_source_offset.is_none())
+        {
             continue;
         }
         let mut profile_references = Vec::new();
@@ -1119,33 +973,24 @@ pub(in crate::native) fn feature_extrude_payload_32_branches(
     container: &Container,
 ) -> Result<Vec<FeatureExtrudePayload32Branch>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let mut branches = Vec::new();
-    visit_feature_history_operation_records(
+    collect_operation_records(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
-            let frame = crate::om::extrude_32::extrude_payload_32_branch(record.body_view());
-            let Some(frame) = frame.and_then(|frame| frame.relocate(entry_offset)) else {
-                return;
+        "extrude-payload-32-branch",
+        |_section, record, entry_offset, _, (id, operation_label)| {
+            let Some(frame) = crate::om::extrude_32::extrude_payload_32_branch(record.body_view())
+                .and_then(|frame| frame.relocate(entry_offset))
+            else {
+                return Ok(None);
             };
             let frame =
                 frame.map_bindings(|index, ()| unique_offset_data_block_id(&indexed, index));
-            let id = format_feature_history_id(
-                "extrude-payload-32-branch",
-                section_key,
-                operation_ordinal,
-                None,
-            );
-            let operation_label =
-                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
-
-            branches.push(FeatureExtrudePayload32Branch {
+            Ok(Some(FeatureExtrudePayload32Branch {
                 id,
                 operation_label,
                 frame,
-            });
+            }))
         },
-    )?;
-    Ok(branches)
+    )
 }
 
 pub(in crate::native) fn feature_extrude_32_constructions(
@@ -1176,23 +1021,28 @@ pub(in crate::native) fn feature_extrude_32_constructions(
         .iter()
         .map(|branch| branch.operation_label.as_str())
         .collect::<BTreeSet<_>>();
+    let mut branches_by_op = super::surface_allocation::group_by_operation(branches, |branch| {
+        branch.operation_label.as_str()
+    });
     let mut constructions = Vec::new();
     for operation_label in operations {
-        let Some(branch) = crate::om::unique_candidate(
-            branches
-                .iter()
-                .filter(|branch| branch.operation_label == operation_label),
-        ) else {
+        let Some(op_branches) = branches_by_op.remove(operation_label) else {
+            continue;
+        };
+        let Some(branch) = crate::om::unique_candidate(op_branches) else {
             continue;
         };
 
-        let Some(mut profile) = references_by_op.remove(operation_label) else {
+        let Some(profile) = references_by_op.remove(operation_label) else {
             continue;
         };
-        profile.sort_by_key(|reference| reference.ordinal);
-        if !super::has_dense_ordinals(&profile, |reference| reference.ordinal) {
+        let Some(profile) = super::dense_resolved_group(
+            profile,
+            |reference| reference.ordinal,
+            |reference| reference.data_block.as_deref(),
+        ) else {
             continue;
-        }
+        };
         let Some(members) = profile
             .iter()
             .map(|reference| {
@@ -1240,29 +1090,28 @@ pub(in crate::native) fn feature_extrude_32_constructions(
 pub(in crate::native) fn feature_block_construction_references(
     container: &Container,
 ) -> Result<Vec<FeatureBlockConstructionReference>, cadmpeg_core::CodecError> {
-    collect_operation_indexed_references(
+    collect_resolved_feature_references(
         container,
         "block-construction-reference",
-        |payload, entry_offset, push| {
+        "NX block reference ordinal exceeds u32",
+        |payload, entry_offset| {
             let Some(field) = crate::om::block_construction::block_construction_references(payload)
                 .and_then(|field| field.relocate(entry_offset))
             else {
-                return Ok(());
+                return Ok(None);
             };
             let control = field.control();
-            for (position, (token, source_offset)) in
+            Ok(Some(
                 BlockReferencePosition::enumerate(field.references())
-            {
-                let ordinal = usize::try_from(position.ordinal()).map_err(|_| {
-                    CodecError::malformed("NX block reference ordinal exceeds usize")
-                })?;
-                push(ordinal, (control, position, token, source_offset))?;
-            }
-            Ok(())
+                    .map(|(position, (token, source_offset))| {
+                        ((control, position, token), source_offset)
+                    })
+                    .collect(),
+            ))
         },
-        |(_, _, token, _)| token.value(),
-        |id, operation_label, _ordinal, (control, position, token, source_offset), data_block| {
-            Ok(FeatureBlockConstructionReference {
+        |(_, _, token)| token.value(),
+        |id, operation_label, _ordinal, (control, position, token), data_block, source_offset| {
+            FeatureBlockConstructionReference {
                 id,
                 operation_label,
                 control,
@@ -1270,7 +1119,7 @@ pub(in crate::native) fn feature_block_construction_references(
                 token,
                 data_block,
                 source_offset,
-            })
+            }
         },
     )
 }
@@ -1282,11 +1131,14 @@ pub(in crate::native) fn feature_block_constructions(
         reference.operation_label.as_str()
     });
     let mut constructions = Vec::new();
-    for (operation_label, mut field) in grouped {
-        field.sort_by_key(|reference| reference.position.ordinal());
-        if !super::has_dense_ordinals(&field, |reference| reference.position.ordinal()) {
+    for (operation_label, field) in grouped {
+        let Some(field) = super::dense_resolved_group(
+            field,
+            |reference| reference.position.ordinal(),
+            |reference| reference.data_block.as_deref(),
+        ) else {
             continue;
-        }
+        };
         let Ok(field): Result<[_; 19], _> = field.try_into() else {
             continue;
         };
@@ -1297,9 +1149,6 @@ pub(in crate::native) fn feature_block_constructions(
             continue;
         }
         let [members @ .., terminal] = &field;
-        if field.iter().any(|reference| reference.data_block.is_none()) {
-            continue;
-        }
         let mut owned_members = Vec::new();
         for reference in members {
             let Some(block) = reference.data_block.as_deref() else {
@@ -1371,20 +1220,16 @@ pub(in crate::native) fn feature_block_payload_scalars(
         "NX block payload scalar ordinal exceeds u32",
         crate::om::construction_payload_scalar_fields,
         |payload, id, ordinal, field, joined| {
-            let payload_offset = cadmpeg_core::decode::u64_from_index(field.offset);
-            let source_offset = joined.source_offset(payload_offset)?;
-            Some(FeaturePayloadScalar {
+            super::build_payload_scalar(
                 id,
-                operation_label: payload.operation_label.clone(),
-                payload: FeatureScalarPayload::Construction {
+                payload.operation_label.clone(),
+                super::FeatureScalarPayload::Construction {
                     construction_payload: payload.id.clone(),
                 },
                 ordinal,
-                field_code: field.field_code,
-                scalar: field.scalar,
-                payload_offset,
-                source_offset,
-            })
+                field,
+                joined,
+            )
         },
     )
 }
@@ -1492,12 +1337,16 @@ pub(in crate::native) fn feature_block_dimensions(
     declarations: &[ExpressionDeclaration],
     expressions: &[ParameterFormula],
 ) -> Vec<FeatureBlockDimensions> {
+    let mut bindings_by_op = super::surface_allocation::group_by_operation(bindings, |binding| {
+        binding.operation_label.as_str()
+    });
     let mut dimensions = Vec::new();
     for construction in constructions {
-        let mut operation_bindings = bindings
-            .iter()
-            .filter(|binding| binding.operation_label == construction.operation_label)
-            .collect::<Vec<_>>();
+        let Some(mut operation_bindings) =
+            bindings_by_op.remove(construction.operation_label.as_str())
+        else {
+            continue;
+        };
         let Some(anchor) = operation_bindings
             .first()
             .map(|binding| binding.expression_declaration.as_str())
@@ -1617,9 +1466,8 @@ pub(in crate::native) fn data_block_object_frames(
             let ordinal = u32::try_from(ordinal).map_err(|_| {
                 CodecError::malformed("NX data block object frame ordinal exceeds u32")
             })?;
-            let offset = source_offset
-                .checked_add(cadmpeg_core::decode::u64_from_index(frame.offset))
-                .ok_or_else(|| {
+            let offset =
+                crate::om::checked_relocate(*source_offset, frame.offset).ok_or_else(|| {
                     CodecError::malformed("NX data block object frame offset overflows")
                 })?;
             ctx.charge_entities(1, "NX data block object frame")?;

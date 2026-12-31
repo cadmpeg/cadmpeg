@@ -96,18 +96,14 @@ pub(crate) fn project_decal_images(
     }
     assets.sort_by(|a, b| a.id.cmp(&b.id));
     assets.dedup_by(|a, b| a.id == b.id);
-    if !unresolved_images.is_empty() {
-        losses.push(F3dLossCode::DecalImageUnresolved.note_records(
+    losses.extend(F3dLossCode::DecalImageUnresolved.note_records_if_any(
             &unresolved_images,
             "Decal feature(s) name an image basename with no unique readable archive entry; the decoder retains an external source identity for that image.",
         ));
-    }
-    if !unresolved_definitions.is_empty() {
-        losses.push(F3dLossCode::DecalDefinitionUnresolved.note_records(
+    losses.extend(F3dLossCode::DecalDefinitionUnresolved.note_records_if_any(
             &unresolved_definitions,
             "Decal feature(s) have no decoded image definition; the decoder retains the scope identity as the external image source (DR-485).",
         ));
-    }
     Ok(assets)
 }
 

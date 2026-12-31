@@ -898,9 +898,7 @@ fn push_named(
     records: &NamedRecords,
     finding: &str,
 ) {
-    if !records.is_empty() {
-        losses.push(code.note_records(records, finding));
-    }
+    losses.extend(code.note_records_if_any(records, finding));
 }
 
 /// Name in one note the parameters that the design layer leaves without a unit.
@@ -951,11 +949,10 @@ pub(crate) fn refresh_parameter_unit_loss(
         }
     }
     losses.retain(|loss| loss.code != F3dLossCode::ParameterUnitUntyped.kind());
-    if !untyped.is_empty() {
-        losses.insert(
-            at,
-            F3dLossCode::ParameterUnitUntyped.note_records(&untyped, UNTYPED_UNITS),
-        );
+    if let Some(loss) =
+        F3dLossCode::ParameterUnitUntyped.note_records_if_any(&untyped, UNTYPED_UNITS)
+    {
+        losses.insert(at, loss);
     }
     Ok(())
 }
@@ -1689,12 +1686,10 @@ pub(crate) fn saved_free_edge_bodies_loss(
         })
         .map(|body| body.id.as_str())
         .collect::<NamedRecords>();
-    (!unowned.is_empty()).then(|| {
-        F3dLossCode::SavedFreeEdgeBodyUnowned.note_records(
+    F3dLossCode::SavedFreeEdgeBodyUnowned.note_records_if_any(
             &unowned,
             "saved free-edge bodies have no product-definition owner; their component placement is not assigned.",
         )
-    })
 }
 
 fn declares_current_body(
@@ -2396,7 +2391,6 @@ impl<'a> F3dDecodeSession<'a> {
             SessionPath::Geometry(geometry_path) => {
                 let GeometrySessionPath { index } = *geometry_path;
                 let materials = materials::bind_with_body_bindings(
-                    self.ctx,
                     material_assets,
                     &self.native.act_entities,
                     &prereqs.design_material_assignments,
@@ -2468,7 +2462,6 @@ impl<'a> F3dDecodeSession<'a> {
                 model_body_maps_explicitly_empty,
             } => {
                 let decoded_materials = materials::bind_with_body_bindings(
-                    self.ctx,
                     material_assets,
                     &self.native.act_entities,
                     &prereqs.design_material_assignments,
@@ -2526,6 +2519,14 @@ impl<'a> F3dDecodeSession<'a> {
             .extend(crate::design::decode::components::unbound_roots_loss(
                 &local_components,
             ));
+        self.report
+            .losses
+            .extend(crate::design::decode::components::ambiguous_roots_loss(
+                &local_components,
+            ));
+        self.report.losses.extend(
+            crate::design::decode::components::ambiguous_cluster_roots_loss(&local_components),
+        );
         crate::design::components::paths::mark_superseded(
             &mut prereqs.design_component_occurrences,
             &prereqs.design_component_paths,
@@ -3137,6 +3138,13 @@ pub(crate) struct StandalonePrepared<'a> {
     histories: Result<crate::design_v11::states::HistoryBreps<'a>, CodecError>,
     annotation_streams: std::collections::HashMap<String, StreamHandle>,
     history_pool: std::sync::Arc<crate::archive_pool::HistoryArchivePool>,
+    held_assets: Option<std::collections::BTreeSet<String>>,
+}
+
+/// The Design asset of the one document in `scan`, in lowercase.
+fn own_asset(scan: &ContainerScan<'_>) -> Option<std::collections::BTreeSet<String>> {
+    let asset = scan.design_asset_guid()?;
+    Some(std::iter::once(asset.to_ascii_lowercase()).collect())
 }
 
 pub(crate) fn start_standalone<'h>(
@@ -3185,6 +3193,7 @@ pub(crate) fn start_standalone<'h>(
         histories,
         annotation_streams,
         history_pool: std::sync::Arc::clone(scan.history_pool()),
+        held_assets: own_asset(scan),
     })
 }
 
@@ -3201,6 +3210,7 @@ pub(crate) fn finish_standalone(
         histories,
         annotation_streams,
         history_pool,
+        held_assets,
     } = prepared;
     let pre_compact: Option<PreCompactHook> =
         (!full_native).then_some(compact_root_source_backed_for_states);
@@ -3211,6 +3221,7 @@ pub(crate) fn finish_standalone(
             decoded,
             body_tails,
             crate::design_v11::states::HistorySource::Standalone(&histories),
+            held_assets.as_ref(),
             pre_compact,
         )
     })?;
@@ -3258,6 +3269,7 @@ pub(crate) fn decode_scanned_single(
                 decoded,
                 body_tails,
                 crate::design_v11::states::HistorySource::Member(scan),
+                own_asset(scan).as_ref(),
                 None,
             )
         })?;
@@ -3395,6 +3407,7 @@ fn project_document(
     mut decoded: AuthoredDecoded,
     body_tails: ProjectionTails,
     histories: crate::design_v11::states::HistorySource<'_>,
+    held_assets: Option<&std::collections::BTreeSet<String>>,
     pre_compact: Option<PreCompactHook>,
 ) -> Result<AuthoredDecoded, CodecError> {
     let depth = decoded.body.transfer.depth();
@@ -3429,6 +3442,7 @@ fn project_document(
                     walk: Some(&walk),
                     retain_member_scopes: false,
                     member_scope_histories: None,
+                    held_assets,
                     pre_compact,
                     pre_compact_annotations: pre_compact.is_some().then_some(&mut annotations),
                     ..Default::default()
@@ -3936,12 +3950,10 @@ fn project_inline_meshes(
 ) -> Result<usize, CodecError> {
     let mut unread = NamedRecords::default();
     let decoded = crate::design::decode::inline_mesh::decode_inline_meshes(ctx, scan, &mut unread);
-    if !unread.is_empty() {
-        report.losses.push(F3dLossCode::MeshInlineUndecoded.note_records(
+    report.losses.extend(F3dLossCode::MeshInlineUndecoded.note_records_if_any(
             &unread,
             "record(s) of a mesh in a Design stream have a type version or layout that the decoder does not read; the mesh stays native.",
         ));
-    }
     let meshes = match decoded {
         Ok(meshes) => meshes,
         Err(error) if error.is_fatal() => return Err(error),
@@ -6752,12 +6764,10 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> cadmpeg_ir::report::loss::LossNote {
 /// The loss of the Design-referenced BREP `blobs` that the decoder does not
 /// read.
 fn undecoded_blobs_loss(blobs: &NamedRecords) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (!blobs.is_empty()).then(|| {
-        F3dLossCode::BrepBlobUndecoded.note_records(
-            blobs,
-            "Design-referenced BREP blob(s) could not be decoded.",
-        )
-    })
+    F3dLossCode::BrepBlobUndecoded.note_records_if_any(
+        blobs,
+        "Design-referenced BREP blob(s) could not be decoded.",
+    )
 }
 
 fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
@@ -7222,13 +7232,11 @@ pub(crate) fn resolve_face_appearance_bindings(
             })?;
             new_bindings.push(AppearanceBinding::new(id, target, appearance_id));
         }
-        if !unselected.is_empty() {
-            losses.push(F3dLossCode::FaceAppearanceAmbiguous.note_records(
+        losses.extend(F3dLossCode::FaceAppearanceAmbiguous.note_records_if_any(
                 &unselected,
                 "face(s) share a material GUID with distinct visual tokens; \
                  the face appearance was not selected. Assignment records remain in the source image.",
             ));
-        }
     }
     drop(bound_faces);
     drop(places);
@@ -7239,48 +7247,34 @@ pub(crate) fn resolve_face_appearance_bindings(
         }
     }
     ir.model.appearance_bindings.extend(new_bindings);
-    if !own_body.is_empty() {
-        losses.push(F3dLossCode::FaceAppearanceAmbiguous.note_records(
+    losses.extend(F3dLossCode::FaceAppearanceAmbiguous.note_records_if_any(
             &own_body,
             "face(s) share a material GUID with entries that differ and take the one in the record of their own body; that this record gives their appearance is assumed (DR-4320).",
         ));
-    }
-    if !assumed.is_empty() {
-        losses.push(F3dLossCode::FaceAppearanceAmbiguous.note_records(
+    losses.extend(F3dLossCode::FaceAppearanceAmbiguous.note_records_if_any(
             &assumed,
             "face(s) take the appearance of an entry, although the record of their own body is not known to store one, stores several that differ, or stores one whose visual token selects no decoded appearance; that the entry applies to them is assumed (DR-4320).",
         ));
-    }
-    if !colorless.is_empty() {
-        losses.push(F3dLossCode::FaceAppearanceAmbiguous.note_records(
+    losses.extend(F3dLossCode::FaceAppearanceAmbiguous.note_records_if_any(
             &colorless,
             "face(s) have entries with different colours and state none of these; the assignment records remain in the source image.",
         ));
-    }
-    if !unresolved.is_empty() {
-        losses.push(F3dLossCode::FaceAppearanceUnresolved.note_records(
+    losses.extend(F3dLossCode::FaceAppearanceUnresolved.note_records_if_any(
             &unresolved,
             "face(s) name a visual token that no decoded appearance has; the assignment records remain in the source image.",
         ));
-    }
-    if !malformed.is_empty() {
-        losses.push(F3dLossCode::FaceAppearanceUnresolved.note_records(
+    losses.extend(F3dLossCode::FaceAppearanceUnresolved.note_records_if_any(
             &malformed,
             "face material attribute(s) do not name one face GUID, or name another one than an earlier attribute of the face; they select no appearance.",
         ));
-    }
-    if !several.is_empty() {
-        losses.push(F3dLossCode::FaceAppearanceUnresolved.note_records(
+    losses.extend(F3dLossCode::FaceAppearanceUnresolved.note_records_if_any(
             &several,
             "face(s) name a visual token that several decoded appearances have, which differ (DR-4246A); the assignment records remain in the source image.",
         ));
-    }
-    if !assumed_tokens.is_empty() {
-        losses.push(F3dLossCode::VisualTokenAssumed.note_records(
+    losses.extend(F3dLossCode::VisualTokenAssumed.note_records_if_any(
             &assumed_tokens,
             "face(s) name a visual token that several decoded appearances have, and take the one with the letter case of the token, or the first of several that show the same; that the design means it is assumed (DR-4246A).",
         ));
-    }
     Ok(losses)
 }
 
@@ -7342,15 +7336,13 @@ fn apply_body_opacities(
         })
         .map(|visibility| visibility.body.as_str())
         .collect::<NamedRecords>();
-    if !assumed.is_empty() {
-        losses.push(F3dLossCode::BodyDisplayAssumed.note_records(
+    losses.extend(F3dLossCode::BodyDisplayAssumed.note_records_if_any(
             &assumed,
             &format!(
                 "body or bodies are hidden or translucent by a body-presentation record of a type version other than {}; its display members are assumed to mean what they mean in that version (DR-4238).",
                 cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_VERSION
             ),
         ));
-    }
     let opacities = visibilities
         .iter()
         .filter_map(|visibility| Some((&visibility.body, visibility.display?.opacity)))
@@ -7415,12 +7407,10 @@ fn apply_body_opacities(
             transparent.count()
         )));
     }
-    if !colorless.is_empty() {
-        losses.push(F3dLossCode::BodyOpacityNative.note_records(
+    losses.extend(F3dLossCode::BodyOpacityNative.note_records_if_any(
             &colorless,
             "translucent body or bodies have no display colour to hold their opacity; it is retained natively.",
         ));
-    }
     losses
 }
 
