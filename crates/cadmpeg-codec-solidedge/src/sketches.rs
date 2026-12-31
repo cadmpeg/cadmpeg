@@ -2113,6 +2113,15 @@ pub(crate) fn project(
             )),
         );
     }
+    if projected.external_projections > 0 {
+        losses.push(
+            SolidEdgeLossCode::SketchExternalProjectionUnchecked.note(format!(
+                "{} sketch curve(s) are projections of an element of another document, whose \
+                 geometry is not read; the saved curves are not compared with their sources",
+                projected.external_projections
+            )),
+        );
+    }
     for ((class, reason), count) in projected.unread {
         losses.push(relations_unread(&class, reason, count));
     }

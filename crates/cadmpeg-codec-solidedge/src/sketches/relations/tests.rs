@@ -65,6 +65,12 @@ const CLASSES: &[&str] = &[
     "LinkCns",
     "CLSID_JLinkCns2d",
     "TopologyProxyObject",
+    "CLSID_JExtRefObject",
+    "CLSID_JReverseSite",
+    "CLSID_JInterPartNode",
+    "Line Object",
+    "Circle Object",
+    "Arc Object",
     "Point Object",
     "BspCurve Object",
 ];
