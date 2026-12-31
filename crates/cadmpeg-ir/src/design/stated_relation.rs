@@ -6,7 +6,7 @@
 //! of its sketch through [`SketchPlaces`]. A relation whose places or value do
 //! not allow a typed relation becomes a native one with the same places.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::hash::Hash;
 
 use cadmpeg_core::text::{CodecId, NonBlankString};
@@ -16,8 +16,8 @@ use super::dimension::Dimension;
 use super::ids::{ParameterId, SketchEntityId};
 use super::names::{CodecName, NativeName, NativeNameValue};
 use super::ops::sketch::{
-    AngleOperands, Contact, DefiningRole, DistanceAxis, Operand, PlanarCurve, RadialMeasure,
-    SketchConstraint, SketchRelation, SketchSpace, SpatialCurve,
+    AngleOperands, Contact, DefiningRole, DistanceAxis, Operand, Planar, PlanarCurve,
+    RadialMeasure, SketchConstraint, SketchRelation, SketchSpace, SpatialCurve,
 };
 use super::options::{NativeOption, NativeOptions};
 use super::selection::{Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection};
