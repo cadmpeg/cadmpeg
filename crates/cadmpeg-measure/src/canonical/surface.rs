@@ -1348,7 +1348,7 @@ impl<'ir> Chart<'ir> {
 
     /// The raw parameters of a model point on an analytic chart. Periodic
     /// parameters are in `(−π, π]`; the caller lifts them.
-    fn closed_invert(&self, point: Point3) -> Option<[f64; 2]> {
+    pub(crate) fn closed_invert(&self, point: Point3) -> Option<[f64; 2]> {
         Some(match self {
             Self::Plane(plane) => {
                 let d = point.vector_from(plane.origin);
