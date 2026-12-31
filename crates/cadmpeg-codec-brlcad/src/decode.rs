@@ -11,19 +11,22 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::units::UnitSystem;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::point_cloud::{PointChannel, PointCloud};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, FiniteVector3};
 use cadmpeg_ir::tessellation::{Meshed, ShadedTriangle, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, ExternalDocument, SourceFidelity, SourceMeta};
 
 use crate::container::{self, insert_attribute, OpenedBrlcad};
+use crate::csg_brep::{self, LoweredCsg};
 use crate::dialect::{self, BrlcadDialect};
 use crate::ids;
 use crate::loss::BrlcadLossCode;
+use crate::pnts::ParsedPnts;
 use crate::v4::ParsedV4;
 use crate::v5::{ParsedBot, ParsedV5, V5BrlcadMinor, V5MajorType, V5Object, V5ObjectPayload};
 
@@ -223,29 +226,30 @@ fn decode_v5(
 
     if holds_model {
         if !parsed.objects.is_empty() {
-            geometry_transferred =
-                lower_v5_model(ctx, parsed, unit_system.as_ref(), &mut ir, &mut losses)?;
+            let outcome = lower_v5_model(ctx, parsed, unit_system.as_ref(), &mut ir, &mut losses)?;
+            geometry_transferred = outcome.geometry_transferred;
+
+            if !outcome.pending_csg.is_empty() {
+                let sample = format_sample_pairs(&outcome.pending_csg, 4);
+                losses.push(BrlcadLossCode::CsgPrimitivePending.note(format!(
+                    "{} BRL-CAD CSG primitive(s) are not yet lowered to CADIR geometry ({sample})",
+                    outcome.pending_csg.len()
+                )));
+            }
+            if !outcome.pending_binary.is_empty() {
+                let sample = format_sample_pairs(&outcome.pending_binary, 4);
+                losses.push(BrlcadLossCode::BinaryObjectPending.note(format!(
+                    "{} BRL-CAD non-mesh/binary object(s) are not lowered ({sample})",
+                    outcome.pending_binary.len()
+                )));
+            }
         }
 
-        if !csg_primitives.is_empty() {
-            let sample = format_sample_pairs(&csg_primitives, 4);
-            losses.push(BrlcadLossCode::CsgPrimitivePending.note(format!(
-                "{} BRL-CAD CSG primitive(s) are not yet lowered to CADIR geometry ({sample})",
-                csg_primitives.len()
-            )));
-        }
         if !brep_names.is_empty() {
             let sample = format_sample_names(&brep_names, 4);
             losses.push(BrlcadLossCode::BrepPending.note(format!(
                 "{} BRL-CAD ID_BREP (OpenNURBS) object(s) are pending decode ({sample})",
                 brep_names.len()
-            )));
-        }
-        if !binary_objects.is_empty() {
-            let sample = format_sample_pairs(&binary_objects, 4);
-            losses.push(BrlcadLossCode::BinaryObjectPending.note(format!(
-                "{} BRL-CAD non-mesh/binary object(s) are not lowered ({sample})",
-                binary_objects.len()
             )));
         }
         if opaque_attr_count > 0 {
@@ -274,13 +278,19 @@ fn decode_v5(
     })
 }
 
+struct LowerV5Outcome {
+    geometry_transferred: bool,
+    pending_csg: Vec<(String, &'static str)>,
+    pending_binary: Vec<(String, &'static str)>,
+}
+
 fn lower_v5_model(
     ctx: &DecodeContext<'_>,
     parsed: &ParsedV5,
     unit_system: Option<&UnitSystem>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<bool, CodecError> {
+) -> Result<LowerV5Outcome, CodecError> {
     let root_id = ids::document();
     let mut root_def = ProductDefinition::root(root_id, ExternalDocument::default());
     root_def.kind = Some(if parsed.objects.len() > 1 {
@@ -435,6 +445,57 @@ fn lower_v5_model(
         root_def.occurrences.push(occ_id);
     }
 
+    let mut geometry_transferred = false;
+    let mut pending_csg: Vec<(String, &'static str)> = Vec::new();
+    let mut pending_binary: Vec<(String, &'static str)> = Vec::new();
+
+    for (obj_idx, obj) in parsed.objects.iter().enumerate() {
+        match &obj.payload {
+            V5ObjectPayload::Bot(bot) => {
+                if emit_bot_mesh(ctx, obj_idx, obj, bot, ir, losses)? {
+                    geometry_transferred = true;
+                }
+            }
+            V5ObjectPayload::CsgPrimitive(prim) => {
+                let color = obj.rgb().map(|[r, g, b]| Color::from_rgba8(r, g, b, 255));
+                match csg_brep::lower_csg_primitive(ctx, obj_idx, &obj.name, color, prim, ir)? {
+                    Some(LoweredCsg::Brep(body_id)) => {
+                        if let Some(def) = object_defs.get_mut(obj_idx) {
+                            def.bodies.push(body_id);
+                        }
+                        geometry_transferred = true;
+                    }
+                    Some(LoweredCsg::Tessellated) => {
+                        geometry_transferred = true;
+                    }
+                    None => {
+                        pending_csg.push((obj.name.clone(), prim.label()));
+                    }
+                }
+            }
+            V5ObjectPayload::Pnts(pnts) => {
+                if emit_point_cloud(ctx, obj_idx, obj, pnts, ir)? {
+                    geometry_transferred = true;
+                } else {
+                    pending_binary.push((obj.name.clone(), "ID_PNTS"));
+                }
+            }
+            V5ObjectPayload::Combination(_) => {}
+            V5ObjectPayload::Unparsed => match obj.brlcad_minor {
+                Some(V5BrlcadMinor::Bot | V5BrlcadMinor::Combination | V5BrlcadMinor::Brep) => {}
+                Some(minor) if minor.is_csg_primitive() => {
+                    pending_csg.push((obj.name.clone(), minor.label()));
+                }
+                Some(minor) => {
+                    pending_binary.push((obj.name.clone(), minor.label()));
+                }
+                None => {
+                    pending_binary.push((obj.name.clone(), obj.major_type.label()));
+                }
+            },
+        }
+    }
+
     ctx.charge_entities(1, "BRL-CAD document product definition")?;
     ir.model.product_definitions.push(root_def);
     for def in object_defs {
@@ -442,17 +503,110 @@ fn lower_v5_model(
         ir.model.product_definitions.push(def);
     }
 
-    let mut geometry_transferred = false;
-    for (obj_idx, obj) in parsed.objects.iter().enumerate() {
-        let V5ObjectPayload::Bot(bot) = &obj.payload else {
-            continue;
+    Ok(LowerV5Outcome {
+        geometry_transferred,
+        pending_csg,
+        pending_binary,
+    })
+}
+
+fn emit_point_cloud(
+    ctx: &DecodeContext<'_>,
+    obj_idx: usize,
+    obj: &V5Object,
+    pnts: &ParsedPnts,
+    ir: &mut CadIr,
+) -> Result<bool, CodecError> {
+    if pnts.positions.is_empty() {
+        return Ok(false);
+    }
+    let mut positions = Vec::with_capacity(pnts.positions.len());
+    for &[x, y, z] in &pnts.positions {
+        let Some(fp) = FinitePoint3::new(Point3::new(x, y, z)) else {
+            return Ok(false);
         };
-        if emit_bot_mesh(ctx, obj_idx, obj, bot, ir, losses)? {
-            geometry_transferred = true;
+        positions.push(fp);
+    }
+    let normals = if let Some(ref raw_normals) = pnts.normals {
+        if raw_normals.len() != positions.len() {
+            return Ok(false);
+        }
+        let mut out = Vec::with_capacity(raw_normals.len());
+        for &[nx, ny, nz] in raw_normals {
+            let Some(fv) = FiniteVector3::new(Vector3::new(nx, ny, nz)) else {
+                return Ok(false);
+            };
+            out.push(fv);
+        }
+        out
+    } else {
+        Vec::new()
+    };
+    let colors = if let Some(ref raw_colors) = pnts.colors {
+        if raw_colors.len() != positions.len() {
+            return Ok(false);
+        }
+        raw_colors
+            .iter()
+            .map(|&[r, g, b]| Color::from_rgba8(r, g, b, 255))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut channels = Vec::new();
+    if let Some(ref raw_scales) = pnts.scales {
+        if raw_scales.len() == positions.len() {
+            let mut vals = Vec::with_capacity(raw_scales.len());
+            let mut all_ok = true;
+            for &s in raw_scales {
+                if let Some(fv) = FiniteReal::new(s) {
+                    vals.push(fv);
+                } else {
+                    all_ok = false;
+                    break;
+                }
+            }
+            if all_ok {
+                let mut channel = PointChannel::new(cadmpeg_core::nonblank_const!("scale"));
+                channel.values = vals;
+                channels.push(channel);
+            }
         }
     }
 
-    Ok(geometry_transferred)
+    let retained_bytes = positions
+        .len()
+        .checked_mul(std::mem::size_of::<FinitePoint3>())
+        .and_then(|p| {
+            normals
+                .len()
+                .checked_mul(std::mem::size_of::<FiniteVector3>())
+                .and_then(|n| p.checked_add(n))
+        })
+        .and_then(|pn| {
+            colors
+                .len()
+                .checked_mul(std::mem::size_of::<Color>())
+                .and_then(|c| pn.checked_add(c))
+        })
+        .ok_or_else(|| CodecError::Malformed("BRL-CAD ID_PNTS byte accounting overflow".into()))?;
+    ctx.retain_bytes(u64_from_index(retained_bytes), "retain BRL-CAD point cloud")?;
+
+    let mut cloud = PointCloud::new(ids::point_cloud(obj_idx), ids::object(obj_idx));
+    cloud.positions = positions;
+    cloud.name = if obj.name.trim().is_empty() {
+        None
+    } else {
+        NonBlankString::new(obj.name.clone())
+    };
+    cloud.color = obj.rgb().map(|[r, g, b]| Color::from_rgba8(r, g, b, 255));
+    cloud.normals = normals;
+    cloud.colors = colors;
+    cloud.channels = channels;
+
+    ctx.charge_entities(1, "BRL-CAD point cloud")?;
+    ir.model.point_clouds.push(cloud);
+    Ok(true)
 }
 
 fn emit_bot_mesh(

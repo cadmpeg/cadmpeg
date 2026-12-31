@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use cadmpeg_core::bytes::{splice, Splice};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
@@ -165,12 +166,6 @@ impl Parameters {
                 continue;
             }
             edits.sort_unstable_by_key(|edit| edit.frame.start);
-            if edits
-                .windows(2)
-                .any(|pair| pair[0].frame.end > pair[1].frame.start)
-            {
-                continue;
-            }
             if edits.iter().any(Replacement::resizes) {
                 if let Some(name) = scan
                     .paired_meta(&entry.name)
@@ -202,11 +197,19 @@ impl Parameters {
 
     pub(super) fn rewrite_bulk(&self, name: &str, bytes: &mut Vec<u8>) -> Result<(), CodecError> {
         if let Some(edits) = self.bulk.get(name) {
-            for edit in edits.iter().rev() {
-                edit.write(bytes, 0).ok_or_else(|| {
+            let cap = edits
+                .len()
+                .checked_mul(2)
+                .ok_or_else(|| CodecError::malformed("F3D parameter patch count overflows"))?;
+            let mut splices = Vec::with_capacity(cap);
+            for edit in edits {
+                edit.push_splices(0, &mut splices).ok_or_else(|| {
                     CodecError::malformed("F3D parameter patch leaves its Design stream")
                 })?;
             }
+            *bytes = splice(bytes, &mut splices).map_err(|_| {
+                CodecError::malformed("F3D parameter patch overlaps or leaves its Design stream")
+            })?;
         }
         Ok(())
     }
@@ -284,20 +287,28 @@ impl Parameters {
 }
 
 impl Replacement {
-    fn write(&self, bytes: &mut Vec<u8>, origin: usize) -> Option<()> {
-        let relative = |range: &Range<usize>| {
-            Some(range.start.checked_sub(origin)?..range.end.checked_sub(origin)?)
+    fn push_splices<'a>(&'a self, origin: usize, splices: &mut Vec<Splice<'a>>) -> Option<()> {
+        let mut push = |range: &Range<usize>, bytes: &'a [u8]| {
+            let range = range.start.checked_sub(origin)?..range.end.checked_sub(origin)?;
+            splices.push(Splice {
+                range,
+                with: std::borrow::Cow::Borrowed(bytes),
+            });
+            Some(())
         };
         if let Some(cache) = &self.cache {
-            bytes
-                .get_mut(relative(&cache.range)?)?
-                .copy_from_slice(&cache.bytes);
+            push(&cache.range, &cache.bytes)?;
         }
         if let Some(expression) = &self.expression {
-            let range = relative(&expression.range)?;
-            bytes.get(range.clone())?;
-            bytes.splice(range, expression.bytes.iter().copied());
+            push(&expression.range, &expression.bytes)?;
         }
+        Some(())
+    }
+
+    fn write(&self, bytes: &mut Vec<u8>, origin: usize) -> Option<()> {
+        let mut splices = Vec::with_capacity(2);
+        self.push_splices(origin, &mut splices)?;
+        *bytes = splice(bytes, &mut splices).ok()?;
         Some(())
     }
 

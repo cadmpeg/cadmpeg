@@ -358,6 +358,9 @@ pub(crate) enum CatiaLossCode {
     /// `docs/formats/catia.md` §3.7. Counts the components whose filenames have
     /// one stem and whose stated kind selects none of them.
     AssemblyComponentPathAssumed,
+    /// External component documents referenced by product occurrences are not
+    /// opened.
+    AssemblyComponentsExternal,
     /// A connection between components of a product was not transferred.
     ///
     /// `docs/formats/catia.md` §3.7.9. Charged once with the number of
@@ -493,6 +496,7 @@ impl CatiaLossCode {
             Self::AssemblyComponentLinkUnread => "assembly.component-link-unread",
             Self::AssemblyInstancePartNumberAssumed => "assembly.instance-part-number-assumed",
             Self::AssemblyComponentPathAssumed => "assembly.component-path-assumed",
+            Self::AssemblyComponentsExternal => "assembly.components-external",
             Self::AssemblyConstraintAttributeUnread => "assembly.constraint-attribute-unread",
             Self::AssemblyConstraintsNotTransferred => "assembly.constraints-not-transferred",
             Self::AssemblyFeatureInputsNotTransferred => "assembly.feature-inputs-not-transferred",
@@ -1002,7 +1006,8 @@ impl CatiaLossCode {
             Self::AssemblyInstancesNotTransferred
             | Self::AssemblyComponentLinkUnread
             | Self::AssemblyInstancePartNumberAssumed
-            | Self::AssemblyComponentPathAssumed => LossTaxonomy::AssemblyComponentsExternal,
+            | Self::AssemblyComponentPathAssumed
+            | Self::AssemblyComponentsExternal => LossTaxonomy::AssemblyComponentsExternal,
             Self::HistoryModelingScopeUnresolved
             | Self::HistoryObjectRecordsUnresolved
             | Self::HistoryEntityTablesUnread
@@ -1309,6 +1314,7 @@ mod tests {
                 "assembly.component-link-unread",
                 "assembly.instance-part-number-assumed",
                 "assembly.component-path-assumed",
+                "assembly.components-external",
                 "assembly.constraints-not-transferred",
                 "assembly.constraint-attribute-unread",
                 "assembly.feature-inputs-not-transferred",
