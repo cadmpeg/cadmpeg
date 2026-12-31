@@ -9,7 +9,7 @@ use crate::design::sketches::{
     SpatialSketchEntity, SpatialSketchGeometry,
 };
 use cadmpeg_f3d_native::records::sketch_relations::SketchConstraintKind;
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::sketch::{Operand, Planar, PlanarCurve, SketchRelation};
 use cadmpeg_ir::design::sketch_measure::{Residual, Shape, Tolerance};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -27,9 +27,25 @@ impl Tolerance for Positions {
         length_tolerance(size, self.0)
     }
 
-    fn angle(&self, _: f64) -> f64 {
-        0.0
+    /// A segment holds a direction while its ends keep their positions.
+    fn angle(&self, spread: f64) -> f64 {
+        if spread > 0.0 {
+            length_tolerance(2.0 / spread, self.0) * spread / 2.0
+        } else {
+            0.0
+        }
     }
+}
+
+/// Whether the solved shapes have `relation` within `linear_tolerance`.
+pub(super) fn solved_holds(
+    relation: &SketchRelation<Planar>,
+    shape: impl Fn(&Operand<Planar>) -> Option<Shape>,
+    linear_tolerance: f64,
+) -> bool {
+    relation
+        .residual(shape, None, &Positions(linear_tolerance))
+        .is_some_and(Residual::holds)
 }
 
 pub(super) fn places_close(first: Vector3, second: Vector3, linear_tolerance: f64) -> bool {

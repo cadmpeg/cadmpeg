@@ -16,8 +16,8 @@ use crate::design::sketches::{
     SpatialSketchConstraintDefinition, SpatialSketchEntityPair, SpatialSketchGeometry,
 };
 use crate::design::solved_relation::{
-    coordinate_resolution, midpoint_relation, points_close, spatial_points_close, spatial_relation,
-    tangent, MidpointCarrier,
+    coordinate_resolution, midpoint_relation, points_close, solved_holds, spatial_points_close,
+    spatial_relation, tangent, MidpointCarrier,
 };
 use crate::layout::sketch_item_dimension_frame_angular as angular_measurement;
 use crate::layout::sketch_item_dimension_frame_linear as linear_measurement;
@@ -44,7 +44,7 @@ use cadmpeg_f3d_native::records::{
 use cadmpeg_ir::design::ids::{
     ParameterId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
 };
-use cadmpeg_ir::design::ops::sketch::{PlanarCurve, RadialMeasure};
+use cadmpeg_ir::design::ops::sketch::{Operand, Planar, PlanarCurve, RadialMeasure};
 use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::{Point2, Vector3};
@@ -118,9 +118,7 @@ const EPS_DIMENSIONS_RADIAL_EXTENSION_ANNOTATION_GROUP_E12: f64 = 1.0e-12;
 const EPS_DIMENSIONS_RADIAL_EXTENSION_ANNOTATION_GROUP_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_EXACT_COINCIDENT_LOCI_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_RECIPE_EXTENSION_POINT_DIMENSION_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_COUNTED_ROLE_RELATION_AT_TOLERANCE_E12: f64 = 1.0e-12;
-const EPS_DIMENSIONS_COUNTED_ROLE_RELATION_AT_TOLERANCE_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_EXACT_EQUAL_SIZE_E12: f64 = 1.0e-12;
+const EPS_COUNTED_LINE_LENGTH: f64 = 1.0e-12;
 const EPS_DIMENSIONS_EXACT_COUNTED_DIMENSION_RELATION_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_OFFSET_PARAMETER_FACTOR_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_REFLECTED_GEOMETRY_MATCHES_E9: f64 = 1.0e-9;
@@ -6581,65 +6579,60 @@ fn counted_role_relation_at_tolerance(
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
+    use cadmpeg_ir::design::ops::sketch::SketchRelation as Relation;
+    let shape = |operand: &Operand<Planar>| {
+        let Operand::Entity(id) = operand else {
+            return None;
+        };
+        let entity = entities.iter().find(|entity| entity.id() == id)?;
+        entity
+            .geometry
+            .curve()
+            .filter(|curve| {
+                matches!(
+                    curve,
+                    PlanarCurve::Point(_)
+                        | PlanarCurve::Line { .. }
+                        | PlanarCurve::Circle { .. }
+                        | PlanarCurve::Arc { .. }
+                )
+            })
+            .and_then(Shape::of_planar)
+            .filter(|shape| {
+                !matches!(shape, Shape::Line(line)
+                    if line.length <= Some(EPS_COUNTED_LINE_LENGTH))
+            })
+    };
+    let holds = |relation: Relation<Planar>| solved_holds(&relation, shape, linear_tolerance);
+    let operand =
+        |entity: &crate::design::sketches::SketchEntity| Operand::Entity(entity.id().clone());
     owner_kinds.iter().find_map(|kind| match (kind, entities) {
-        (SketchConstraintKind::Horizontal | SketchConstraintKind::Vertical, [entity]) => {
-            let SketchGeometry::Curve(PlanarCurve::Line { start, end }) = &entity.geometry else {
-                return None;
-            };
-            let du = end.u - start.u;
-            let dv = end.v - start.v;
-            let length = du.hypot(dv);
-            if length <= EPS_DIMENSIONS_COUNTED_ROLE_RELATION_AT_TOLERANCE_E12 {
-                return None;
-            }
-            let tolerance =
-                linear_tolerance.max(EPS_DIMENSIONS_COUNTED_ROLE_RELATION_AT_TOLERANCE_E9 * length);
-            match kind {
-                SketchConstraintKind::Horizontal if dv.abs() <= tolerance => {
-                    Some(Definition::Horizontal {
-                        entity: entity.id().clone(),
-                    })
-                }
-                SketchConstraintKind::Vertical if du.abs() <= tolerance => {
-                    Some(Definition::Vertical {
-                        entity: entity.id().clone(),
-                    })
-                }
-                _ => None,
-            }
-        }
+        (SketchConstraintKind::Horizontal, [entity]) => holds(Relation::Horizontal {
+            a: operand(entity),
+            b: None,
+        })
+        .then(|| Definition::Horizontal {
+            entity: entity.id().clone(),
+        }),
+        (SketchConstraintKind::Vertical, [entity]) => holds(Relation::Vertical {
+            a: operand(entity),
+            b: None,
+        })
+        .then(|| Definition::Vertical {
+            entity: entity.id().clone(),
+        }),
         (SketchConstraintKind::Horizontal | SketchConstraintKind::Vertical, [first, second])
             if first.id() != second.id() =>
         {
-            let (
-                SketchGeometry::Curve(PlanarCurve::Point(first_position)),
-                SketchGeometry::Curve(PlanarCurve::Point(second_position)),
-            ) = (&first.geometry, &second.geometry)
-            else {
+            let (a, b) = (operand(first), Some(operand(second)));
+            let (relation, axis) = if *kind == SketchConstraintKind::Horizontal {
+                (Relation::Horizontal { a, b }, SketchAxis::Horizontal)
+            } else {
+                (Relation::Vertical { a, b }, SketchAxis::Vertical)
+            };
+            if !holds(relation) {
                 return None;
-            };
-            let scale = 1.0
-                + first_position
-                    .u
-                    .abs()
-                    .max(first_position.v.abs())
-                    .max(second_position.u.abs())
-                    .max(second_position.v.abs());
-            let tolerance =
-                linear_tolerance.max(EPS_DIMENSIONS_COUNTED_ROLE_RELATION_AT_TOLERANCE_E9 * scale);
-            let axis = match kind {
-                SketchConstraintKind::Horizontal
-                    if (first_position.v - second_position.v).abs() <= tolerance =>
-                {
-                    SketchAxis::Horizontal
-                }
-                SketchConstraintKind::Vertical
-                    if (first_position.u - second_position.u).abs() <= tolerance =>
-                {
-                    SketchAxis::Vertical
-                }
-                _ => return None,
-            };
+            }
             Definition::SameCoordinate {
                 first: SketchLocus::Entity(first.id().clone()),
                 second: SketchLocus::Entity(second.id().clone()),
@@ -6668,7 +6661,10 @@ fn counted_role_relation_at_tolerance(
             midpoint_relation(entities, MidpointCarrier::LineOrArc, linear_tolerance)
         }
         (SketchConstraintKind::Equal, [first, second])
-            if exact_equal_size(entities, linear_tolerance) =>
+            if first.id() != second.id()
+                && holds(Relation::Equal {
+                    members: vec![operand(first), operand(second)],
+                }) =>
         {
             Some(Definition::Equal {
                 first: first.id().clone(),
@@ -6740,50 +6736,6 @@ const ANGLE_KIND: u64 = 0x8000;
 
 const EPS_CIRCULAR_TANGENCY: f64 = 1.0e-9;
 const EPS_CIRCULAR_TANGENCY_LENGTH: f64 = 1.0e-12;
-
-fn exact_equal_size(
-    entities: &[&crate::design::sketches::SketchEntity],
-    linear_tolerance: f64,
-) -> bool {
-    let [first, second] = entities else {
-        return false;
-    };
-    if first.id() == second.id() {
-        return false;
-    }
-    let close = |first: f64, second: f64| {
-        (first - second).abs() <= length_tolerance(first.abs().max(second.abs()), linear_tolerance)
-    };
-    match (&first.geometry, &second.geometry) {
-        (
-            SketchGeometry::Curve(PlanarCurve::Line {
-                start: first_start,
-                end: first_end,
-            }),
-            SketchGeometry::Curve(PlanarCurve::Line {
-                start: second_start,
-                end: second_end,
-            }),
-        ) => {
-            let first_length = (first_end.u - first_start.u).hypot(first_end.v - first_start.v);
-            let second_length =
-                (second_end.u - second_start.u).hypot(second_end.v - second_start.v);
-            first_length > EPS_DIMENSIONS_EXACT_EQUAL_SIZE_E12
-                && second_length > EPS_DIMENSIONS_EXACT_EQUAL_SIZE_E12
-                && close(first_length, second_length)
-        }
-        (
-            SketchGeometry::Curve(
-                PlanarCurve::Circle { radius: first, .. } | PlanarCurve::Arc { radius: first, .. },
-            ),
-            SketchGeometry::Curve(
-                PlanarCurve::Circle { radius: second, .. }
-                | PlanarCurve::Arc { radius: second, .. },
-            ),
-        ) => close(first.get(), second.get()),
-        _ => false,
-    }
-}
 
 const EPS_CENTERED_RELATION: f64 = 1.0e-9;
 
