@@ -493,7 +493,7 @@ pub fn real_polynomial_roots<const N: usize>(
     coefficients: &[BoundedCoefficient; N],
 ) -> PolynomialRoots<N> {
     let mut chain = [Scaled::<N>::ZERO; N];
-    let mut levels = 0;
+    let mut levels = 0usize;
     let mut next = Scaled::new(coefficients);
     for slot in &mut chain {
         let Some(polynomial) = next else {
@@ -554,7 +554,7 @@ fn isolated<const N: usize>(
             / (leading.value.abs() - leading.bound);
     let bound = (2.0 * bound).min(f64::MAX);
     let mut gaps = [(0.0, None, 0.0, None); N];
-    let mut gap_count = 0;
+    let mut gap_count = 0usize;
     let mut gap_lower = -bound;
     let mut gap_lower_sign = polynomial_sign(scaled, gap_lower);
     for station in derivative_roots
