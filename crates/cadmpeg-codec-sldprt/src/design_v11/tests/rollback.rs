@@ -691,7 +691,11 @@ fn assert_alternate_states_unread(tip: SphereTip, reason: &str) {
 fn another_configuration_names_its_copy_face() {
     let result = part_with_earlier_sphere(SphereTip::AlternateCopyFace);
     let [evaluation] = result.ir().design.evaluations.as_slice() else {
-        panic!("one evaluation: {:#?}", result.report().losses);
+        panic!(
+            "one evaluation: {:#?} {:#?}",
+            result.ir().design.evaluations,
+            result.report().losses
+        );
     };
     let copy = crate::design_v11::names::native(&COPY_FACE);
     let names = &evaluation.content.as_ref().unwrap().delta.names;
