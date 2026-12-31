@@ -125,7 +125,7 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
             let transform = match occurrence.placement {
                 Placement::At(placement) => Some(placement),
                 Placement::Unstated => {
-                    graph.unstated.insert(id.clone());
+                    graph.unstated.insert(occurrence.record.id.clone());
                     None
                 }
             };

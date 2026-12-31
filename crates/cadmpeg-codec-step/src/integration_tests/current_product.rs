@@ -112,3 +112,19 @@ fn a_placement_the_document_does_not_state_is_reported() {
         1
     );
 }
+
+/// Neither a loss nor its message names a record that the writer made.
+#[test]
+fn each_loss_names_a_record_of_the_caller() {
+    for stated in documents() {
+        let (_, report) = written_step(&stated.ir, StepSchema::Ap242Edition3);
+        for loss in &report.losses {
+            assert!(
+                !loss.message.contains("-instance")
+                    && !(loss.entity.as_ref()).is_some_and(|id| id.contains("-instance")),
+                "{} {loss:?}",
+                stated.name
+            );
+        }
+    }
+}
