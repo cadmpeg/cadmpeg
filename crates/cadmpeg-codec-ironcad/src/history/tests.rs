@@ -1149,5 +1149,5 @@ fn a_construction_circle_of_no_radius_costs_only_that_curve() {
     assert_eq!(ir.design.sketch_entities.len(), 4);
     assert!(losses
         .iter()
-        .any(|loss| IronCadLossCode::SketchCurveDegenerate.matches(loss)));
+        .any(|loss| loss.code.local_code() == "sketch.curve-degenerate"));
 }

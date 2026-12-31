@@ -958,7 +958,6 @@ mod tests {
         FACET_STRIP_TRIANGLE_OP, IOR_OFFSET, SHININESS_OFFSET, SMARTPAINT_GUID,
         SMARTPAINT_RECORD_LEN, SPECULAR_INTENSITY_OFFSET, TRANSPARENCY_OFFSET,
     };
-    use crate::loss::IronCadLossCode;
     use crate::test_support::node;
     use cadmpeg_ir::CadIr;
 
@@ -1061,7 +1060,7 @@ mod tests {
         super::bind(paints, &[], &[], &mut CadIr::empty(), &mut losses);
         assert!(losses
             .iter()
-            .any(|loss| IronCadLossCode::PaintValueRefused.matches(loss)));
+            .any(|loss| loss.code.local_code() == "appearance.paint-value-refused"));
     }
 
     #[test]
