@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::design::options::Targets;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Targets};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Members, PickTarget, Picked, Picks};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -955,7 +955,7 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
             thread = Some(UNREAD_THREAD);
         }
     }
-    let mut standard = designation.value();
+    let (mut standard, unplaced) = designation.value().unwrap_or_default();
     if standard.is_none() {
         reader.unread("the catalogue designation of a hole");
     }
@@ -990,7 +990,19 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
             ),
         }
     };
+    let mut native_options = NativeOptions::new();
+    let keys = [
+        cadmpeg_ir::codec_name!("sldprt:hole_kind"),
+        cadmpeg_ir::codec_name!("sldprt:hole_size"),
+        cadmpeg_ir::codec_name!("sldprt:hole_class"),
+    ];
+    for (key, part) in keys.into_iter().zip(unplaced) {
+        if let Some(part) = part {
+            native_options.insert(key, NativeOption::Text(Dimension::Literal(part)));
+        }
+    }
     FeatureOperation::Hole(Box::new(Hole {
+        native_options,
         start,
         direction,
         extent,
@@ -1279,7 +1291,7 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     if major_diameter.is_none() {
         reader.unread("the diameter of a thread");
     }
-    let standard = hole.and_then(|hole| context.read.hole_data(hole).designation.value());
+    let standard = hole.and_then(|hole| context.read.hole_data(hole).designation.value()?.0);
     if standard.is_some() {
         reader.inferred("definition.operation.value.spec.standard");
     }

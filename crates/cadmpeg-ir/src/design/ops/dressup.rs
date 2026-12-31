@@ -1758,7 +1758,34 @@ pub struct StandardSize {
     pub class: Option<NonBlankString>,
 }
 
+/// The fastener kind, size, and class that a designation with no standard
+/// states. A [`StandardSize`] has no place for them, so a source keeps them in
+/// its native options.
+pub type UnplacedSize = [Option<NonBlankString>; 3];
+
 impl StandardSize {
+    /// The size of the stated parts where `standard` is stated, else no size
+    /// and the other parts.
+    #[must_use]
+    pub fn of_parts(
+        standard: Option<NonBlankString>,
+        kind: Option<NonBlankString>,
+        size: Option<NonBlankString>,
+        class: Option<NonBlankString>,
+    ) -> (Option<Self>, UnplacedSize) {
+        match standard {
+            Some(standard) => (
+                Some(Self {
+                    kind,
+                    class,
+                    ..Self::sized(standard, size)
+                }),
+                [None, None, None],
+            ),
+            None => (None, [kind, size, class]),
+        }
+    }
+
     /// The size `size` of `standard`, with no fastener kind and no class.
     #[must_use]
     pub fn sized(standard: NonBlankString, size: Option<NonBlankString>) -> Self {

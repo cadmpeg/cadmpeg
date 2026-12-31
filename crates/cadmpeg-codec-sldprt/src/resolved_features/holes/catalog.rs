@@ -4,8 +4,7 @@
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::ops::dressup::StandardSize;
+use cadmpeg_ir::design::ops::dressup::{StandardSize, UnplacedSize};
 
 use crate::carchive::rules::feature::hole_data;
 use crate::framed_string::text_at;
@@ -58,6 +57,9 @@ impl Family {
     }
 }
 
+/// The catalogue designation: the size of a standard, else its other parts.
+pub(crate) type Designation = (Option<StandardSize>, UnplacedSize);
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Field<T> {
     Unstated,
@@ -92,7 +94,7 @@ pub(crate) struct HoleData {
     pub(crate) end: Field<EndCondition>,
     pub(crate) type_end: Field<TypeEnd>,
     pub(crate) family: Field<Family>,
-    pub(crate) designation: Field<StandardSize>,
+    pub(crate) designation: Field<Designation>,
 }
 
 impl HoleData {
@@ -161,11 +163,12 @@ fn record(bytes: &[u8], offset: usize) -> Option<HoleData> {
     let standard = text(&mut tail)?;
     let kind = text(&mut tail)?;
     let size = text(&mut tail)?;
-    let designation = NonBlankString::new(standard).map(|standard| StandardSize {
-        kind: NonBlankString::new(kind),
-        size: NonBlankString::new(size).map(Dimension::Literal),
-        ..StandardSize::new(standard)
-    });
+    let designation = StandardSize::of_parts(
+        NonBlankString::new(standard),
+        NonBlankString::new(kind),
+        NonBlankString::new(size),
+        None,
+    );
     Some(HoleData {
         end: Field::of(end_condition(data_header).filter(|_| !in_second_form)),
         type_end: Field::of(TypeEnd::of(hole_type)),
@@ -178,7 +181,7 @@ fn record(bytes: &[u8], offset: usize) -> Option<HoleData> {
             9 => Some(Family::Slot),
             _ => None,
         }),
-        designation: Field::of(designation),
+        designation: Field::of((designation != Designation::default()).then_some(designation)),
     })
 }
 

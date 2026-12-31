@@ -6,7 +6,9 @@ use std::f64::consts::{PI, TAU};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::dressup::{StandardSize, Thread, ThreadLength, ThreadSpec};
+use cadmpeg_ir::design::ops::dressup::{
+    StandardSize, Thread, ThreadLength, ThreadSpec, UnplacedSize,
+};
 use cadmpeg_ir::design::options::{Hand, NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
@@ -39,7 +41,7 @@ pub(super) fn modeled_thread(mut reader: Reader<'_>) -> FeatureOperation {
     let start = walked
         .and_then(|walked| reader.listed_edge(walked.start.as_deref()?))
         .unwrap_or_else(|| reader.unread_picks("the start edge of a modeled thread"));
-    let standard = walked.and_then(standard);
+    let (standard, [_, unplaced_size, _]) = walked.map_or_else(Default::default, standard);
     if standard.is_none() {
         reader.unread("the profile of a modeled thread");
     }
@@ -67,6 +69,12 @@ pub(super) fn modeled_thread(mut reader: Reader<'_>) -> FeatureOperation {
         native_options.extend(reader.kept(name, &ANGLE, Angle::new, NativeOption::Angle));
     }
     native_options.extend(reader.kept(START_OFFSET, &LENGTH, Length::new, NativeOption::Length));
+    if let Some(size) = unplaced_size {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("sldprt:thread_size"),
+            NativeOption::Text(Dimension::Literal(size)),
+        );
+    }
     FeatureOperation::Thread(Box::new(Thread {
         start: Some(start),
         native_options,
@@ -85,13 +93,19 @@ pub(super) fn modeled_thread(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-fn standard(walked: &WalkedThread) -> Option<StandardSize> {
-    let file = walked.profile.rsplit(['\\', '/']).next()?;
+fn standard(walked: &WalkedThread) -> (Option<StandardSize>, UnplacedSize) {
+    let file = walked
+        .profile
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or_default();
     let name = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
-    Some(StandardSize::sized(
-        NonBlankString::new(name.to_owned())?,
+    StandardSize::of_parts(
+        NonBlankString::new(name.to_owned()),
+        None,
         NonBlankString::new(walked.size.clone()),
-    ))
+        None,
+    )
 }
 
 fn thread_length(reader: &mut Reader<'_>, walked: &WalkedThread) -> Option<ThreadLength> {

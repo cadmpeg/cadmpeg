@@ -116,15 +116,27 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
             "its sizes are read independently of its standard sizing names (DR-470)",
         );
     }
-    let standard = names.filter(|_| sized).and_then(|names| {
-        let named = |name: &str| NonBlankString::new(name);
-        Some(StandardSize {
-            kind: named(&names.fastener),
-            size: named(&names.size).map(Dimension::Literal),
-            class: named(&names.fit),
-            ..StandardSize::new(named(&names.standard)?)
-        })
-    });
+    let (standard, unplaced) = names
+        .filter(|_| sized)
+        .map_or_else(Default::default, |names| {
+            let named = |name: &str| NonBlankString::new(name);
+            StandardSize::of_parts(
+                named(&names.standard),
+                named(&names.fastener),
+                named(&names.size),
+                named(&names.fit),
+            )
+        });
+    let keys = [
+        cadmpeg_ir::codec_name!("f3d:hole_fastener"),
+        cadmpeg_ir::codec_name!("f3d:hole_size"),
+        cadmpeg_ir::codec_name!("f3d:hole_fit"),
+    ];
+    for (key, part) in keys.into_iter().zip(unplaced) {
+        if let Some(part) = part {
+            native_options.insert(key, NativeOption::Text(Dimension::Literal(part)));
+        }
+    }
     let sizing = names.is_some_and(|names| {
         [&names.fastener, &names.size, &names.fit]
             .iter()
