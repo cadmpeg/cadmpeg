@@ -970,17 +970,13 @@ Co 1001000 +2 1 +2 3 *
 fn body_kind_of_solid(shells: &[&str]) -> cadmpeg_ir::topology::BodyKind {
     let count = 9 + shells.len();
     let [a, b] = [count - 5, count - 6].map(|number| number.to_string());
-    let shell_records: String = shells
-        .iter()
-        .map(|faces| {
-            let faces = faces.replace('A', &a).replace('B', &b);
-            format!("Sh 1001000 {faces} *\n")
-        })
-        .collect();
-    let solid: String = (0..shells.len())
-        .rev()
-        .map(|at| format!("+{} 0 ", 3 + at))
-        .collect();
+    let shell_records = shells.iter().fold(String::new(), |records, faces| {
+        let faces = faces.replace('A', &a).replace('B', &b);
+        records + "Sh 1001000 " + &faces + " *\n"
+    });
+    let solid = (0..shells.len()).rev().fold(String::new(), |uses, at| {
+        uses + "+" + &(3 + at).to_string() + " 0 "
+    });
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
 <ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
