@@ -20,7 +20,7 @@ use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use crate::analytic::charts::{ConeChart, SphereChart, TorusChart};
@@ -37,8 +37,8 @@ use crate::families::b2::records::{
     B2PlaneCarrier, B2UseMetadata, B2UseSense,
 };
 use crate::families::consolidated::allocation::AllocationJournal;
+use crate::families::consolidated::edge_identity::vertex_record;
 use crate::families::parameter_map::AffineMap;
-use crate::solve::closed_walk::is_simple_cycle;
 use crate::wire::bytes::{
     compact_int, persistent_ref, read_f64_array, AllocationReference, AllocationReferenceEncoding,
 };
@@ -937,325 +937,37 @@ pub(crate) fn consolidated_owned_edge_nodes_from_records(
     owned
 }
 
+/// The vertex records of each class-`5e` edge whose two ends name one by
+/// allocation address.
 pub(crate) fn consolidated_compact_edge_endpoints_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Vec<ConsolidatedCompactEdgeEndpoints> {
-    struct EndpointResolver<'a> {
-        records: &'a [ConsolidatedRecord],
-        nodes: &'a HashMap<usize, B2EdgeNode>,
-        allocation_locations: &'a HashMap<usize, (usize, usize)>,
-        allocation_scopes: &'a [Vec<usize>],
-        memo: HashMap<(usize, usize), Option<usize>>,
-    }
-
-    enum EndpointStep {
-        Vertex(usize),
-        Through(usize),
-    }
-
-    impl EndpointResolver<'_> {
-        fn resolve(&mut self, record_index: usize, endpoint: usize) -> Option<usize> {
-            let mut chain = Vec::new();
-            let mut on_chain = HashSet::new();
-            let mut key = (record_index, endpoint);
-            let result = loop {
-                if let Some(&cached) = self.memo.get(&key) {
-                    break cached;
-                }
-                if !on_chain.insert(key) {
-                    break None;
-                }
-                chain.push(key);
-                match self.step(key.0, key.1) {
-                    Some(EndpointStep::Vertex(target)) => break Some(target),
-                    Some(EndpointStep::Through(target)) => key = (target, 1),
-                    None => break None,
-                }
+    let journal = AllocationJournal::with_sources(data, &[], records);
+    let places = RecordPlaces::new(records);
+    let mut endpoints = b2_edge_nodes_from_records(data, records)
+        .filter_map(|node| {
+            let index = places.at(node.pos).next()?;
+            let vertex = |value, encoding| {
+                let reference = AllocationReference { value, encoding };
+                Some(vertex_record(&journal, index, reference)?.byte_offset())
             };
-            for key in chain {
-                self.memo.insert(key, result);
-            }
-            result
-        }
-
-        fn step(&self, record_index: usize, endpoint: usize) -> Option<EndpointStep> {
-            let node = self.nodes.get(&record_index)?;
-            let (reference, encoding) = [
-                (node.start_vertex_ref, node.reference_encodings[1]),
-                (node.end_vertex_ref, node.reference_encodings[2]),
-            ]
-            .get(endpoint)
-            .copied()?;
-            let &(scope, allocation_ordinal) = self.allocation_locations.get(&record_index)?;
-            let target = match encoding {
-                AllocationReferenceEncoding::OwnedChild
-                | AllocationReferenceEncoding::BackwardDistance => {
-                    let target = AllocationReference {
-                        value: reference,
-                        encoding,
-                    }
-                    .target_place(allocation_ordinal)?;
-                    *self.allocation_scopes.get(scope)?.get(target)?
-                }
-                AllocationReferenceEncoding::WidthCoded => {
-                    let target = record_index.checked_add(usize::try_from(reference).ok()?)?;
-                    let target_record = self.records.get(target)?;
-                    if target_record.source_index()
-                        != self.records.get(record_index)?.source_index()
-                        || target_record.family() != ConsolidatedFamily::B
-                        || target_record.class() != 0x18
-                    {
-                        return None;
-                    }
-                    return Some(EndpointStep::Vertex(target));
-                }
-                AllocationReferenceEncoding::Selector2
-                | AllocationReferenceEncoding::TaggedU8
-                | AllocationReferenceEncoding::TaggedU16
-                | AllocationReferenceEncoding::TaggedU24 => return None,
-            };
-            let target_record = self.records.get(target)?;
-            if target_record.family() != ConsolidatedFamily::B {
-                return None;
-            }
-            match target_record.class() {
-                0x5d => Some(EndpointStep::Vertex(target)),
-                0x5e => Some(EndpointStep::Through(target)),
-                _ => None,
-            }
-        }
-    }
-
-    let mut by_pos = HashMap::new();
-    for node in b2_edge_nodes_from_records(data, records) {
-        by_pos.insert(node.pos, node);
-    }
-    let mut nodes = HashMap::new();
-    for (index, record) in records.iter().enumerate() {
-        if let Some(node) = by_pos.get(&record.byte_offset()).copied() {
-            nodes.insert(index, node);
-        }
-    }
-    let mut allocation_scopes = Vec::new();
-    allocation_scopes.push(Vec::new());
-    let mut allocation_locations = HashMap::new();
-    for (index, record) in records.iter().enumerate() {
-        if index
-            .checked_sub(1)
-            .is_some_and(|prev| !records_are_contiguous(&records[prev..=index]))
-        {
-            allocation_scopes.push(Vec::new());
-        }
-        if record.family() == ConsolidatedFamily::B && matches!(record.class(), 0x5d | 0x5e) {
-            let scope = allocation_scopes.len().checked_sub(1);
-            if let (Some(scope), Some(entries)) = (scope, allocation_scopes.last_mut()) {
-                let ordinal = entries.len();
-                entries.push(index);
-                allocation_locations.insert(index, (scope, ordinal));
-            }
-        }
-    }
-    let mut resolver = EndpointResolver {
-        records,
-        nodes: &nodes,
-        allocation_locations: &allocation_locations,
-        allocation_scopes: &allocation_scopes,
-        memo: HashMap::new(),
-    };
-    let mut resolved = HashMap::new();
-    for &record_index in nodes.keys() {
-        let vertices = [
-            resolver.resolve(record_index, 0),
-            resolver.resolve(record_index, 1),
-        ];
-        let [Some(start), Some(end)] = vertices else {
-            continue;
-        };
-        resolved.insert(record_index, [start, end]);
-    }
-    let CountedOwnerEndpointResolution {
-        owned_nodes,
-        cycles,
-    } = counted_owner_endpoint_cycles(data, records, &nodes);
-    let old_resolved = resolved.clone();
-    resolved.retain(|index, _| !owned_nodes.contains(index));
-    let mut claimed = HashSet::new();
-    let mut ambiguous = HashSet::new();
-    for CountedOwnerEndpointCycle { edges: cycle } in cycles {
-        let old = cycle
-            .iter()
-            .map(|(index, _)| old_resolved.get(index).copied())
-            .collect::<Option<Vec<_>>>();
-        let conflict = old.as_ref().is_some_and(|old| {
-            is_simple_cycle(old) && old.iter().zip(&cycle).any(|(a, (_, b))| a != b)
-        });
-        for (index, vertices) in cycle {
-            if conflict || !claimed.insert(index) {
-                ambiguous.insert(index);
-            } else {
-                resolved.insert(index, vertices);
-            }
-        }
-    }
-    let mut endpoints = Vec::new();
-    for (record_index, vertices) in resolved {
-        if ambiguous.contains(&record_index) {
-            continue;
-        }
-        endpoints.push(ConsolidatedCompactEdgeEndpoints {
-            node: nodes[&record_index],
-            endpoint_records: vertices.map(|index| records[index].byte_offset()),
-        });
-    }
+            Some(ConsolidatedCompactEdgeEndpoints {
+                endpoint_records: [
+                    vertex(node.start_vertex_ref, node.reference_encodings[1])?,
+                    vertex(node.end_vertex_ref, node.reference_encodings[2])?,
+                ],
+                node,
+            })
+        })
+        .collect::<Vec<_>>();
     endpoints.sort_by_key(|left| left.node.pos);
     endpoints
-}
-
-struct CountedOwnerEndpointCycle {
-    edges: Vec<(usize, [usize; 2])>,
-}
-
-struct CountedOwnerEndpointResolution {
-    owned_nodes: HashSet<usize>,
-    cycles: Vec<CountedOwnerEndpointCycle>,
 }
 
 fn counted_owner_allocation_reset(data: &[u8], record: &ConsolidatedRecord) -> bool {
     ends_allocation_group(data, record)
         || (record.family() == ConsolidatedFamily::B && matches!(record.class(), 0x5f | 0x62))
-}
-
-fn counted_owner_endpoint_cycles(
-    data: &[u8],
-    records: &[ConsolidatedRecord],
-    nodes: &HashMap<usize, B2EdgeNode>,
-) -> CountedOwnerEndpointResolution {
-    let mut scopes = Vec::with_capacity(records.len());
-    let mut scope = 0usize;
-    let places = RecordPlaces::new(records);
-    for (index, record) in records.iter().enumerate() {
-        let reset = counted_owner_allocation_reset(data, record);
-        if reset
-            || index
-                .checked_sub(1)
-                .is_some_and(|prev| !records_are_contiguous(&records[prev..=index]))
-        {
-            scope = index;
-        }
-        scopes.push(scope);
-    }
-    let journal = AllocationJournal::with_sources(data, &[], records);
-    let child = |owner_index: usize, value: u32| {
-        journal.resolve_index(
-            owner_index,
-            AllocationReference {
-                value,
-                encoding: AllocationReferenceEncoding::OwnedChild,
-            },
-        )
-    };
-    let mut owned_nodes = HashSet::new();
-    let mut cycles = Vec::new();
-    for relation in b2_adjacent_face_counted_owners_from_records(data, records) {
-        let owner = &relation.owner;
-        if !owner.is_paired() {
-            continue;
-        }
-        let Some(owner_index) = places.in_source(owner.source_index, owner.pos) else {
-            continue;
-        };
-        let Some(first) = owner_index
-            .checked_add(1)
-            .filter(|index| *index < records.len())
-        else {
-            continue;
-        };
-        if scopes[first] != scopes[owner_index] {
-            continue;
-        }
-        let allocation_scope = scopes[first];
-        let (Some((_, ref_prefix)), Some((_, enc_prefix))) = (
-            owner.references.split_last(),
-            owner.reference_encodings.split_last(),
-        ) else {
-            continue;
-        };
-        for (pair, encodings) in ref_prefix.chunks_exact(2).zip(enc_prefix.chunks_exact(2)) {
-            if encodings[1] == AllocationReferenceEncoding::OwnedChild {
-                if let Some(index) = child(owner_index, pair[1])
-                    .filter(|index| scopes.get(*index) == Some(&allocation_scope))
-                    .filter(|index| {
-                        nodes.get(index).is_some_and(|node| {
-                            node.reference_encodings[1..3].iter().all(|encoding| {
-                                matches!(
-                                    encoding,
-                                    AllocationReferenceEncoding::OwnedChild
-                                        | AllocationReferenceEncoding::BackwardDistance
-                                )
-                            })
-                        })
-                    })
-                {
-                    owned_nodes.insert(index);
-                }
-            }
-        }
-        let candidate = ref_prefix
-            .chunks_exact(2)
-            .zip(enc_prefix.chunks_exact(2))
-            .map(|(pair, encodings)| {
-                if encodings[1] != AllocationReferenceEncoding::OwnedChild {
-                    return None;
-                }
-                let index = child(owner_index, pair[1])?;
-                if *scopes.get(index)? != allocation_scope {
-                    return None;
-                }
-                let node = nodes.get(&index)?;
-                let mut vertices = [0_usize; 2];
-                for (vertex, (value, encoding)) in vertices.iter_mut().zip([
-                    (node.start_vertex_ref, node.reference_encodings[1]),
-                    (node.end_vertex_ref, node.reference_encodings[2]),
-                ]) {
-                    let target = journal
-                        .resolve_index(index, AllocationReference { value, encoding })
-                        .filter(|_| {
-                            matches!(
-                                encoding,
-                                AllocationReferenceEncoding::OwnedChild
-                                    | AllocationReferenceEncoding::BackwardDistance
-                            )
-                        })?;
-                    let target_record = records.get(target)?;
-                    if target < first
-                        || scopes[target] != allocation_scope
-                        || target_record.family() != ConsolidatedFamily::B
-                        || target_record.class() != 0x5d
-                    {
-                        return None;
-                    }
-                    *vertex = target;
-                }
-                Some((index, vertices))
-            })
-            .collect::<Option<Vec<_>>>();
-        let Some(candidate) = candidate else {
-            continue;
-        };
-        let unique = candidate
-            .iter()
-            .map(|(index, _)| *index)
-            .collect::<HashSet<_>>();
-        let edges = candidate.iter().map(|(_, edge)| *edge).collect::<Vec<_>>();
-        if unique.len() == candidate.len() && is_simple_cycle(&edges) {
-            cycles.push(CountedOwnerEndpointCycle { edges: candidate });
-        }
-    }
-    CountedOwnerEndpointResolution {
-        owned_nodes,
-        cycles,
-    }
 }
 
 pub(crate) fn consolidated_owner_boundary_cycles_from_records(

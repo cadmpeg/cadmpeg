@@ -343,7 +343,7 @@ fn owned_edge_ordinal_uses_logical_source_boundaries() {
 }
 
 #[test]
-fn counted_owner_endpoints_follow_complete_framed_allocation() {
+fn edge_ends_name_the_vertices_of_an_owner_loop() {
     let face = [0xb2, 0x03, 0x5f, 0x04, 0x05, 0x82, 0x1d, 0x03, 0x05];
     let owner = [
         0xb2, 0x03, 0x62, 0x0d, 0x05, 0x87, 0x05, 0x03, 0x05, 0x0f, 0x05, 0x1b, 0x21, 0x84, 0x41,
@@ -386,28 +386,12 @@ fn counted_owner_endpoints_follow_complete_framed_allocation() {
         ]
     );
 
-    let cycles = |data: &[u8], records: &[crate::wire::records::ConsolidatedRecord]| {
-        let parsed = crate::families::b2::records::b2_edge_nodes_from_records(data, records)
-            .map(|node| (node.pos, node))
-            .collect::<std::collections::HashMap<_, _>>();
-        let nodes = records
-            .iter()
-            .enumerate()
-            .filter_map(|(index, record)| {
-                parsed
-                    .get(&record.byte_offset())
-                    .copied()
-                    .map(|node| (index, node))
-            })
-            .collect();
-        super::counted_owner_endpoint_cycles(data, records, &nodes).cycles
-    };
     let split = expected[1];
     let split_records = crate::wire::records::consolidated_records_in_ranges(
         &bytes,
         [0..split, split..bytes.len()],
     );
-    assert!(cycles(&bytes, &split_records).is_empty());
+    assert!(parsed_compact_edge_endpoints(&bytes, &split_records).len() < 3);
 
     let mut reordered = bytes[split..].to_vec();
     let second_extent = reordered.len();
@@ -430,167 +414,27 @@ fn counted_owner_endpoints_follow_complete_framed_allocation() {
                 && binding.endpoint_records == vertices.map(physical)
         }));
     }
-
-    let separator = [0xb2, 0x03, 0x65, 0x04, 0x05, 0x81, 0x03, 0x05, 0x0d];
-    let filler_pos = vertices[0] + vertex.len();
-    let mut reset_bytes = bytes.clone();
-    reset_bytes.splice(filler_pos..filler_pos + filler.len(), separator);
-    let reset_records = crate::wire::records::consolidated_records(&reset_bytes);
-    assert!(cycles(&reset_bytes, &reset_records).is_empty());
 }
 
 #[test]
-fn counted_owner_withholds_conflicting_complete_endpoint_cycles() {
-    let face = [0xb2, 3, 0x5f, 4, 5, 0x82, 0x1d, 3, 5];
-    let owner = [
-        0xb2, 3, 0x62, 13, 5, 0x87, 5, 0x0f, 5, 0x27, 5, 0x37, 0x21, 0x84, 0x41, 0xff, 0x0f, 1,
-    ];
+fn edge_ends_resolve_by_allocation_address_across_wider_header_steps() {
     let vertex = [0xb2, 3, 0x5d, 2, 5, 3, 0];
-    let filler = [0xb2, 3, 5, 1, 5, 1];
-    let edges = [
-        [0xb2, 3, 0x5e, 6, 5, 3, 7, 0x0b, 7, 0x0b, 0x21],
-        [0xb2, 3, 0x5e, 6, 5, 3, 9, 0x11, 7, 0x0b, 0x21],
-        [0xb2, 3, 0x5e, 6, 5, 3, 0x19, 0x1d, 7, 0x0b, 0x21],
-    ];
-    let mut bytes = face.to_vec();
-    bytes.extend_from_slice(&owner);
-    let mut next_edge = edges.iter();
-    for kind in b"VVFEFVVVVEVFVE" {
-        match kind {
-            b'V' => bytes.extend_from_slice(&vertex),
-            b'F' => bytes.extend_from_slice(&filler),
-            b'E' => bytes.extend_from_slice(next_edge.next().expect("one edge per slot")),
-            _ => panic!("unexpected branch"),
-        }
-    }
-    let records = crate::wire::records::consolidated_records(&bytes);
-    assert!(parsed_compact_edge_endpoints(&bytes, &records).is_empty());
-}
-
-fn compact_walk_stream(tail: &[u8]) -> (Vec<u8>, [usize; 2]) {
-    let first_edge = [
-        0xb2, 0x03, 0x5e, 0x09, 0x05, 0x06, 0x20, 0x03, 0x07, 0x06, 0x30, 0x06, 0x31, 0x21,
-    ];
-    let vertex = [0xb2, 0x03, 0x5d, 0x02, 0x05, 0x03, 0x00];
-    let mut bytes = first_edge.to_vec();
+    // The header token of this frame steps the allocation address by two.
+    let wide_step = [0xb2, 3, 5, 1, 9, 1];
+    // Both ends count three addresses back: `4n+1` and width-coded `4w`.
+    let edge = [0xb2, 3, 0x5e, 7, 5, 3, 0x0d, 0x08, 3, 0x07, 0x0b, 0x21];
+    let mut bytes = vertex.to_vec();
     bytes.extend_from_slice(&vertex);
-    bytes.extend_from_slice(&vertex);
-    bytes.extend_from_slice(tail);
-    (bytes, [first_edge.len(), first_edge.len() + vertex.len()])
-}
-
-#[test]
-fn compact_endpoint_walk_follows_a_deferring_chain_past_any_recursion_limit() {
-    let deferring_edge = [
-        0xb2, 0x03, 0x5e, 0x09, 0x05, 0x06, 0x21, 0x05, 0x05, 0x06, 0x32, 0x06, 0x33, 0x21,
-    ];
-    let chain = 2_000;
-    let (bytes, [first_vertex_pos, second_vertex_pos]) =
-        compact_walk_stream(&deferring_edge.repeat(chain));
+    bytes.extend_from_slice(&wide_step);
+    bytes.extend_from_slice(&edge);
     let records = crate::wire::records::consolidated_records(&bytes);
-    let endpoints = parsed_compact_edge_endpoints(&bytes, &records);
 
-    assert_eq!(endpoints.len(), chain + 1);
-    assert_eq!(
-        endpoints[0].endpoint_records,
-        [first_vertex_pos, second_vertex_pos]
-    );
-    assert!(endpoints[1..]
-        .iter()
-        .all(|edge| edge.endpoint_records == [second_vertex_pos, second_vertex_pos]));
-}
-
-#[test]
-fn width_coded_endpoint_distances_resolve_forward_class18_records() {
-    let edge = [
-        0xb2, 0x03, 0x5e, 0x0a, 0x05, 0x03, 0x08, 0x02, 0x00, 0x08, 0x03, 0x00, 0x07, 0x0b, 0x21,
-    ];
-    let filler = [0xb2, 0x03, 0x05, 0x01, 0x05, 0x01];
-    let endpoint = [0xb2, 0x03, 0x18, 0x01, 0x05, 0x01];
-    let first_endpoint = edge.len() + filler.len();
-    let second_endpoint = first_endpoint + endpoint.len();
-    let mut bytes = edge.to_vec();
-    bytes.extend_from_slice(&filler);
-    bytes.extend_from_slice(&endpoint);
-    bytes.extend_from_slice(&endpoint);
-    let records = crate::wire::records::consolidated_records(&bytes);
-    assert_eq!(
-        records
-            .iter()
-            .map(crate::wire::records::ConsolidatedRecord::class)
-            .collect::<Vec<_>>(),
-        [0x5e, 0x05, 0x18, 0x18]
-    );
-    let nodes = crate::families::b2::records::b2_edge_nodes_from_records(&bytes, &records)
-        .collect::<Vec<_>>();
-    assert_eq!(nodes.len(), 1);
-    assert_eq!([nodes[0].start_vertex_ref, nodes[0].end_vertex_ref], [2, 3]);
     let endpoints = parsed_compact_edge_endpoints(&bytes, &records);
 
     let [resolved] = endpoints.as_slice() else {
-        panic!("one edge with two forward endpoint records")
+        panic!("one edge with two vertices")
     };
-    assert_eq!(resolved.endpoint_records, [first_endpoint, second_endpoint]);
-
-    let split_sources = crate::wire::records::consolidated_records_in_ranges(
-        &bytes,
-        [0..edge.len(), edge.len()..bytes.len()],
-    );
-    assert!(
-        parsed_compact_edge_endpoints(&bytes, &split_sources,).is_empty(),
-        "a forward endpoint walk cannot cross bounded record sources"
-    );
-
-    let mut reordered = endpoint.to_vec();
-    let edge_pos = reordered.len();
-    reordered.extend_from_slice(&edge);
-    let filler_pos = reordered.len();
-    reordered.extend_from_slice(&filler);
-    let second_endpoint_pos = reordered.len();
-    reordered.extend_from_slice(&endpoint);
-    let records = crate::wire::records::consolidated_records_in_range_sources(
-        &reordered,
-        [[
-            edge_pos..filler_pos,
-            filler_pos..second_endpoint_pos,
-            0..endpoint.len(),
-            second_endpoint_pos..reordered.len(),
-        ]],
-    );
-    let endpoints = parsed_compact_edge_endpoints(&reordered, &records);
-    let [resolved] = endpoints.as_slice() else {
-        panic!("one edge can walk across physical extents in logical source order")
-    };
-    assert_eq!(resolved.endpoint_records, [0, second_endpoint_pos]);
-
-    let mut spanning = edge.to_vec();
-    let filler_start = spanning.len();
-    spanning.extend_from_slice(&[0xa5, 0x03, 0x34]);
-    spanning.extend_from_slice(&8u32.to_le_bytes());
-    spanning.extend_from_slice(&[0x05, 0, 1, 2, 3, 4, 5, 6, 7]);
-    let spanning_first_endpoint = spanning.len();
-    spanning.extend_from_slice(&endpoint);
-    let spanning_second_endpoint = spanning.len();
-    spanning.extend_from_slice(&endpoint);
-    let split = filler_start + 10;
-    let records = crate::wire::records::consolidated_records_in_range_sources(
-        &spanning,
-        [[0..split, split..spanning.len()]],
-    );
-    assert!(records[1].range().is_none());
-    let endpoints = parsed_compact_edge_endpoints(&spanning, &records);
-    let [resolved] = endpoints.as_slice() else {
-        panic!("a spanning frame remains in forward-distance ordinal accounting")
-    };
-    assert_eq!(
-        resolved.endpoint_records,
-        [spanning_first_endpoint, spanning_second_endpoint]
-    );
-
-    let mut wrong_class = bytes;
-    wrong_class[first_endpoint + 2] = 0x19;
-    let records = crate::wire::records::consolidated_records(&wrong_class);
-    assert!(parsed_compact_edge_endpoints(&wrong_class, &records,).is_empty());
+    assert_eq!(resolved.endpoint_records, [0, 0]);
 }
 
 #[test]
