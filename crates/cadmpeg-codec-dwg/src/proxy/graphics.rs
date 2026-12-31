@@ -1979,6 +1979,50 @@ mod tests {
     }
 
     #[test]
+    fn an_ellipse_with_the_larger_second_radius_keeps_its_points() {
+        let mut ellipse = Vec::new();
+        push_pt(&mut ellipse, [0.0, 0.0, 0.0]);
+        push_pt(&mut ellipse, [0.0, 0.0, 1.0]);
+        for value in [1.0, 3.0, 0.0, core::f64::consts::FRAC_PI_2] {
+            ellipse.extend_from_slice(&f64::to_le_bytes(value));
+        }
+        ellipse.resize(92, 0);
+        let stream = build_stream(&[(44, ellipse)]);
+        let mut ir = CadIr::empty();
+        let work = cadmpeg_core::decode::WorkBudget::new(100_000);
+        decode_proxy_graphics(
+            ProxyGraphicsInput {
+                entity_key: ObjectKey::Handle(0x42),
+                preview: &stream,
+                version: DwgVersion::Ac1027,
+                codepage: 30,
+                unit_scale: 1.0,
+                owner_def: ids::root_definition_id(),
+                label: None,
+                default_color: None,
+                work: &work,
+            },
+            &mut ir,
+        );
+        let CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(curve)) =
+            &ir.geometry.curves[0].geometry
+        else {
+            panic!("ellipse curve");
+        };
+        let reference = curve.frame().reference().as_raw();
+        let binormal = curve.frame().axis().as_raw().cross(*reference);
+        let ends = ir.geometry.edges[0].param_range().expect("arc").get();
+        for (t, want) in ends.into_iter().zip([[1.0, 0.0], [0.0, 3.0]]) {
+            let (along, across) = (
+                curve.major_radius().get() * libm::cos(t),
+                curve.minor_radius().get() * libm::sin(t),
+            );
+            assert!((reference.x * along + binormal.x * across - want[0]).abs() < 1e-12);
+            assert!((reference.y * along + binormal.y * across - want[1]).abs() < 1e-12);
+        }
+    }
+
+    #[test]
     fn triangulates_shell_face_with_interior_hole_preserving_area() {
         let vertices = vec![
             Point3::new(0.0, 0.0, 0.0),
