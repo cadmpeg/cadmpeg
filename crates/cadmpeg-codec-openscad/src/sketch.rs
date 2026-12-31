@@ -12,6 +12,7 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchPlane, SketchSolve, SolveState,
 };
 use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::encloses;
@@ -218,25 +219,16 @@ pub(crate) fn polygon_regions(
 
     // Determine nesting depth and immediate parent loop (smallest enclosing loop).
     let areas: Vec<f64> = raw_loops.iter().map(Loop2D::abs_area).collect();
-    let mut depths = vec![0usize; raw_loops.len()];
-    let mut parents: Vec<Option<usize>> = vec![None; raw_loops.len()];
-
-    for (i, inner) in raw_loops.iter().enumerate() {
-        let probe = inner.sample_point();
-        let mut best_parent: Option<(usize, f64)> = None;
-        for (j, outer) in raw_loops.iter().enumerate() {
-            if i == j {
-                continue;
-            }
-            if areas[j] > areas[i] && outer.contains_point(probe) {
-                depths[i] = depths[i].checked_add(1)?;
-                if best_parent.is_none_or(|(_, best_area)| areas[j] < best_area) {
-                    best_parent = Some((j, areas[j]));
-                }
-            }
-        }
-        parents[i] = best_parent.map(|(idx, _)| idx);
-    }
+    let probes: Vec<_> = raw_loops.iter().map(Loop2D::sample_point).collect();
+    let nesting = Nesting::new(raw_loops.len(), |outer, inner| {
+        areas[outer] > areas[inner] && raw_loops[outer].contains_point(probes[inner])
+    });
+    let depths: Vec<usize> = (0..raw_loops.len())
+        .map(|at| nesting.around(at).len())
+        .collect();
+    let parents: Vec<Option<usize>> = (0..raw_loops.len())
+        .map(|at| nesting.least_around(at, |outer| Some(areas[outer])))
+        .collect();
 
     let mut region_index_for_loop: Vec<Option<usize>> = vec![None; raw_loops.len()];
     let mut regions: Vec<Region2D> = Vec::new();

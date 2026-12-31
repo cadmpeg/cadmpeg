@@ -38,7 +38,7 @@ use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_ir::design::ids::{SketchEntityId, SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::design::regions::chains::loops;
-use cadmpeg_ir::design::regions::{Arrangement, EPS_CUT_MM};
+use cadmpeg_ir::design::regions::{joint_gap, Arrangement, EPS_CUT_MM};
 use cadmpeg_ir::design::selection::{
     Anchor, BoundaryUse, OrderedSelection, PickTarget, Picked, SketchRegion,
 };
@@ -50,8 +50,6 @@ use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal};
 /// Angle in radians below a whole turn at which a point lies at the start of an
 /// arc.
 const EPS_ARC_START: f64 = 1.0e-9;
-/// Cut tolerances within which the ends of two pieces are one joint.
-const CUTS_PER_JOINT: f64 = 4.0;
 
 /// The curves of a spatial Sketch in one plane along the Sketch plane, as the
 /// planar Sketch that they would be alone.
@@ -385,7 +383,7 @@ impl<'a> InPlaneSketch<'a> {
                 });
             }
         }
-        self.pieces(&bounds, CUTS_PER_JOINT * tolerance.max(EPS_CUT_MM))
+        self.pieces(&bounds, joint_gap(tolerance))
     }
 
     fn region(

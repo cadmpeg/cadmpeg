@@ -2,11 +2,10 @@
 //! The points and the lines of one sketch, and the search for the only two of
 //! them that a dimension measures.
 
-use std::collections::HashSet;
-
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::sketch_measure::Straight;
 use cadmpeg_ir::design::stated_relation::Place;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 
 use super::grid::{quantize, QUANTUM};
@@ -69,20 +68,14 @@ impl<'a> SketchRelationEntities<'a> {
     }
 }
 
-/// Keeps the first of the points at one place. Points in touching cells are at
-/// one place, so a place does not end at a cell border.
+/// Keeps the first of the points at one place. Points on neighbouring places
+/// of the grid, the diagonal ones too, are at one place, so a place does not
+/// end at a cell border.
 pub(super) fn merge_coincident(points: &mut Vec<PointAt<'_>>) {
-    let cells = points.iter().map(|(_, point)| quantize(*point, QUANTUM));
-    let mut free = cells.collect::<HashSet<_>>();
-    points.retain(|(_, point)| {
-        let cell = quantize(*point, QUANTUM);
-        let first = free.remove(&cell);
-        let mut place = if first { vec![cell] } else { Vec::new() };
-        while let Some(cell) = place.pop() {
-            place.extend(cell.near().filter(|near| free.remove(near)));
-        }
-        first
-    });
+    let places = points.iter().map(|(_, point)| [point.u, point.v]);
+    let roots = PointGrid::<[f64; 2], 2>::of(1.5 * QUANTUM, places).joints();
+    let mut first = roots.into_iter().enumerate().map(|(at, root)| at == root);
+    points.retain(|_| first.next() == Some(true));
 }
 
 pub(super) fn known_operands<'k, T, F: Copy>(

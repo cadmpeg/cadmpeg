@@ -2,11 +2,12 @@
 
 use cadmpeg_ir::topology::FaceLoops;
 
-use super::{import, pcurve_geometry, unit};
+use super::{curve_geometry, import, pcurve_geometry, unit};
 use crate::brep::primitive::{plane, sphere};
-use crate::brep::{AnalyticPcurve, Brep, Catalog, PcurveKind};
+use crate::brep::{AnalyticCurve, AnalyticPcurve, Brep, Catalog, CurveKind, Frame, PcurveKind};
 use crate::schema::intrinsic::Axis;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point2, Vector3};
 
 #[test]
@@ -123,4 +124,30 @@ fn a_reference_direction_close_to_the_axis_gives_a_perpendicular_frame() {
     let (_, axis, reference) = super::orthonormal(&frame, 1.0).expect("the directions differ");
     assert!(axis.dot(reference).abs() < 1.0e-12);
     assert!((reference.norm() - 1.0).abs() < 1.0e-12);
+}
+
+#[test]
+fn an_ellipse_with_its_second_radius_above_its_first_is_read() {
+    let brep = Brep {
+        analytic_curves: vec![AnalyticCurve {
+            kind: CurveKind::Ellipse,
+            frame: Frame {
+                position: [0.0; 3],
+                axis: [0.0, 0.0, 1.0],
+                ref_direction: [1.0, 0.0, 0.0],
+            },
+            params: vec![3.0, 5.0],
+        }],
+        ..Brep::default()
+    };
+
+    let (SolvedCurveGeometry::Ellipse(ellipse), shift) =
+        curve_geometry(&brep, (Catalog::Analytic, 0), 1.0).expect("an ellipse")
+    else {
+        panic!("an ellipse");
+    };
+
+    assert_eq!(ellipse.major_radius().get(), 5.0);
+    assert_eq!(ellipse.minor_radius().get(), 3.0);
+    assert_eq!(shift, -std::f64::consts::FRAC_PI_2);
 }

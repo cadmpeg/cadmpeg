@@ -134,6 +134,22 @@ fn point3_has_negative_zero(point: FinitePoint3) -> bool {
 #[derive(cadmpeg_derive::Identities)]
 pub struct KnotVector(Vec<f64>);
 
+/// [`NurbsCurve::reverse_parameterization_in_range`] for a reader that holds
+/// the lanes of a spline and has not built the curve. A knot whose reflection
+/// is not finite takes the plain `start + end - knot`.
+pub fn reverse_spline_lanes<P, W>(
+    knots: &mut Vec<f64>,
+    poles: &mut [P],
+    weights: Option<&mut [W]>,
+    ends: [f64; 2],
+) {
+    *knots = crate::scalar::reflected_knots(knots, ends);
+    poles.reverse();
+    if let Some(weights) = weights {
+        weights.reverse();
+    }
+}
+
 impl KnotVector {
     /// Admit finite non-decreasing knot values.
     ///

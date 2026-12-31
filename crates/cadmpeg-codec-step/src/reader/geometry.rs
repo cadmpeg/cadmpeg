@@ -27,7 +27,7 @@ use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
-use cadmpeg_ir::geometry::scaling::ParameterUnit;
+use cadmpeg_ir::geometry::scaling::{ParameterUnit, ProceduralSurfaceUnits};
 use cadmpeg_ir::geometry::{
     CompositeCurveSegment, CompositeCurveTransition, Curve, CurveGeometry, ProceduralCurve,
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -5524,64 +5524,33 @@ fn procedural_definition_parameter_scales(
     source_curve_parameter_scales: &CurveParameterScales,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<[f64; 2]>, CodecError> {
-    match definition {
-        ProceduralSurfaceDefinition::Extrusion(definition_payload) => {
-            let directrix = definition_payload.directrix();
-            Ok(Some([
-                geometry_or_none!(directrix_parameter_scale(
-                    ir,
-                    index,
-                    directrix,
-                    length_scale,
-                    angle_scale,
-                    source_curve_parameter_scales,
-                    ctx,
-                )?),
-                1.0,
-            ]))
-        }
-        ProceduralSurfaceDefinition::LinearSweep(definition_payload) => Ok(Some([
-            geometry_or_none!(directrix_parameter_scale(
+    match ProceduralSurfaceUnits::of(definition) {
+        Some(ProceduralSurfaceUnits::Directrix {
+            curve,
+            transposed,
+            across,
+        }) => {
+            let along = geometry_or_none!(directrix_parameter_scale(
                 ir,
                 index,
-                definition_payload.directrix(),
-                length_scale,
-                angle_scale,
-                source_curve_parameter_scales,
-                ctx,
-            )?),
-            1.0,
-        ])),
-        ProceduralSurfaceDefinition::AxisRevolution(definition_payload) => Ok(Some([
-            angle_scale,
-            geometry_or_none!(directrix_parameter_scale(
-                ir,
-                index,
-                definition_payload.directrix(),
-                length_scale,
-                angle_scale,
-                source_curve_parameter_scales,
-                ctx,
-            )?),
-        ])),
-        ProceduralSurfaceDefinition::Revolution(definition_payload) => {
-            let directrix = geometry_or_none!(directrix_parameter_scale(
-                ir,
-                index,
-                definition_payload.directrix(),
+                curve,
                 length_scale,
                 angle_scale,
                 source_curve_parameter_scales,
                 ctx,
             )?);
-            Ok(Some(if *definition_payload.transposed() {
-                [angle_scale, directrix]
+            let across = across.scale(length_scale, angle_scale);
+            Ok(Some(if transposed {
+                [across, along]
             } else {
-                [directrix, angle_scale]
+                [along, across]
             }))
         }
-        ProceduralSurfaceDefinition::DegenerateTorus { .. } => Ok(Some([angle_scale, angle_scale])),
-        _ => Ok(None),
+        Some(ProceduralSurfaceUnits::Stated(units)) => Ok(Some(
+            units.map(|unit| unit.scale(length_scale, angle_scale)),
+        )),
+        // A STEP surface takes no scales from its support here.
+        Some(ProceduralSurfaceUnits::Support(_)) | None => Ok(None),
     }
 }
 

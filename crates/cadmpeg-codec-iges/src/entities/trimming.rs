@@ -37,6 +37,7 @@ use cadmpeg_ir::geometry::pcurve::{
     Pcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, WeightedPole2,
 };
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::scaling::ParameterUnit;
 use cadmpeg_ir::geometry::{
     ProceduralSurface, RecordBounds, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
@@ -515,16 +516,17 @@ fn pcurve_parameter_map(
         }
         ProceduralSourceParameterMap::Unavailable => None,
         ProceduralSourceParameterMap::NotApplicable => match support.geometry.solved()? {
-            SolvedSurfaceGeometry::Plane(_) => Some([unscaled; 2]),
-            SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_) => {
-                Some([per_unit, unscaled])
-            }
-            SolvedSurfaceGeometry::Sphere(_)
-            | SolvedSurfaceGeometry::Torus(_)
-            | SolvedSurfaceGeometry::Nurbs(_) => Some([per_unit; 2]),
-            SolvedSurfaceGeometry::Polygonal(_)
-            | SolvedSurfaceGeometry::Transformed(_)
-            | SolvedSurfaceGeometry::Unknown { .. } => None,
+            SolvedSurfaceGeometry::Polygonal(_) => None,
+            // A length parameter already counts in the unit of the file.
+            solved => ParameterUnit::of_solved_surface(solved).map(|units| {
+                units.map(|unit| {
+                    if unit == ParameterUnit::Length {
+                        unscaled
+                    } else {
+                        per_unit
+                    }
+                })
+            }),
         },
     }
 }

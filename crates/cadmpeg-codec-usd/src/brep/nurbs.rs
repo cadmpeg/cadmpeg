@@ -5,6 +5,7 @@
 
 use cadmpeg_ir::geometry::nurbs::bezier::HomogeneousBezierSpan;
 use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
+use cadmpeg_ir::geometry::nurbs::reverse_spline_lanes;
 use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
 
 const NEAREST_ITERATIONS: u32 = 80;
@@ -653,11 +654,9 @@ pub(crate) fn reverse_spline<const N: usize>(
     knots: &[f64],
 ) -> (Vec<[f64; N]>, Vec<f64>, Vec<f64>) {
     let ends = [knots.first(), knots.last()].map(|knot| knot.copied().unwrap_or(0.0));
-    (
-        points.iter().rev().copied().collect(),
-        weights.iter().rev().copied().collect(),
-        cadmpeg_ir::scalar::reflected_knots(knots, ends),
-    )
+    let (mut points, mut weights, mut knots) = (points.to_vec(), weights.to_vec(), knots.to_vec());
+    reverse_spline_lanes(&mut knots, &mut points, Some(weights.as_mut_slice()), ends);
+    (points, weights, knots)
 }
 
 #[derive(Debug, Clone, PartialEq)]

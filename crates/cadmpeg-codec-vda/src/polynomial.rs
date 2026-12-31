@@ -1133,13 +1133,17 @@ pub(crate) fn curve_to_nurbs_trimmed(
     }
     let total_span = s_max - s_min;
     if reverse {
-        poles.reverse();
-        let mut rev_breaks = cadmpeg_ir::scalar::reflected_knots(&breaks, [0.0, total_span]);
-        rev_breaks[0] = 0.0;
-        if let Some(last) = rev_breaks.last_mut() {
+        let ends = [0.0, total_span];
+        cadmpeg_ir::geometry::nurbs::reverse_spline_lanes(
+            &mut breaks,
+            &mut poles,
+            None::<&mut [f64]>,
+            ends,
+        );
+        breaks[0] = 0.0;
+        if let Some(last) = breaks.last_mut() {
             *last = total_span;
         }
-        breaks = rev_breaks;
     }
     let degree_u32 =
         u32::try_from(max_degree).map_err(|_| "CURVE degree exceeds u32".to_owned())?;

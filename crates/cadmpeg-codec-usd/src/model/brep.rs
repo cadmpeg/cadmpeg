@@ -96,11 +96,13 @@ fn chart(brep: &Brep, surface: Reference, scale: f64) -> [f64; 2] {
     brep_scale::chart_units(brep, surface).map(|unit| unit.scale(scale, brep.angle_scale))
 }
 
+/// The geometry of `curve`, and the amount by which a parameter of the stored
+/// curve differs from the parameter of the geometry.
 fn curve_geometry(
     brep: &Brep,
     curve: Reference,
     scale: f64,
-) -> Result<SolvedCurveGeometry, Refusal> {
+) -> Result<(SolvedCurveGeometry, f64), Refusal> {
     match curve {
         (Catalog::Analytic, index) => {
             let record = &brep.analytic_curves[index];
@@ -119,14 +121,12 @@ fn curve_geometry(
                     CircleCurve::try_new(origin, axis, reference, param(0) * scale)
                         .map(SolvedCurveGeometry::Circle)
                 }
-                CurveKind::Ellipse => EllipseCurve::try_new(
-                    origin,
-                    axis,
-                    reference,
-                    param(0) * scale,
-                    param(1) * scale,
-                )
-                .map(SolvedCurveGeometry::Ellipse),
+                CurveKind::Ellipse => {
+                    let radii = [param(0) * scale, param(1) * scale];
+                    return EllipseCurve::try_from_semiaxes(origin, axis, reference, radii)
+                        .map(|(ellipse, shift)| (SolvedCurveGeometry::Ellipse(ellipse), shift))
+                        .map_err(|error| format!("analytic curve {index}: {error}"));
+                }
                 CurveKind::Parabola => {
                     ParabolaCurve::try_new(origin, axis, reference, param(0) * scale)
                         .map(SolvedCurveGeometry::Parabola)
@@ -140,7 +140,9 @@ fn curve_geometry(
                 )
                 .map(SolvedCurveGeometry::Hyperbola),
             };
-            geometry.map_err(|error| format!("analytic curve {index}: {error}"))
+            geometry
+                .map(|geometry| (geometry, 0.0))
+                .map_err(|error| format!("analytic curve {index}: {error}"))
         }
         (Catalog::Nurbs, index) => {
             let record = &brep.nurbs_curves[index];
@@ -161,7 +163,7 @@ fn curve_geometry(
             };
             build(record.form == crate::brep::Form::Periodic)
                 .or_else(|_| build(false))
-                .map(SolvedCurveGeometry::Nurbs)
+                .map(|nurbs| (SolvedCurveGeometry::Nurbs(nurbs), 0.0))
                 .map_err(|error| format!("NURBS curve {index}: {error}"))
         }
     }
@@ -462,7 +464,18 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             }
         }
     }
+    // The curves that are the profile of a surface.
+    let profiles: BTreeSet<(u8, usize)> = brep
+        .faces
+        .iter()
+        .filter_map(|face| match face.surface {
+            (Catalog::Analytic, index) => brep.analytic_surfaces[index].profile,
+            (Catalog::Nurbs, _) => None,
+        })
+        .map(|(catalog, curve)| (catalog_key(catalog), curve))
+        .collect();
     let mut curve_ids: BTreeMap<(u8, usize), CurveId> = BTreeMap::new();
+    let mut curve_shifts: BTreeMap<(u8, usize), f64> = BTreeMap::new();
     for (catalog, index) in curve_refs {
         let reference = (
             if catalog == 0 {
@@ -473,7 +486,14 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             index,
         );
         let curve_id = id::curve(key, catalog_name(reference.0), index);
-        let geometry = curve_geometry(brep, reference, scale)?;
+        let (geometry, shift) = curve_geometry(brep, reference, scale)?;
+        // The chart of a surface takes the parameters of its stored profile.
+        if shift != 0.0 && profiles.contains(&(catalog, index)) {
+            return Err(format!(
+                "analytic curve {index}: a surface profile has its second radius above its first"
+            ));
+        }
+        curve_shifts.insert((catalog, index), shift);
         out.curves.push(Curve::new(
             curve_id.clone(),
             CurveGeometry::Solved(geometry),
@@ -549,7 +569,11 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             Some(curve) => {
                 let factor =
                     brep_scale::curve_param_unit(brep, curve).scale(scale, brep.angle_scale);
-                let mut range = record.range.map(|value| value * factor);
+                let shift = curve_shifts
+                    .get(&(catalog_key(curve.0), curve.1))
+                    .copied()
+                    .unwrap_or(0.0);
+                let mut range = record.range.map(|value| value * factor + shift);
                 if is_periodic_conic(brep, curve) {
                     range = crate::brep::convert::first_turn(range);
                 }

@@ -33,7 +33,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{
     Angle, FinitePoint3, FiniteVector, NonzeroVector, ParameterInterval, PositiveLength,
 };
-use cadmpeg_ir::tessellation::fan_indices;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
 use cadmpeg_ir::{CadIr, ExternalDocument};
@@ -413,7 +412,6 @@ pub(crate) fn lower_document(
     }
 
     lowerer.ir.finalize();
-
     Ok(LowerStats { unit_label })
 }
 
@@ -2268,6 +2266,7 @@ impl Lowerer<'_> {
     ) -> Result<(), CodecError> {
         let mut pts = Vec::new();
         let mut tris = Vec::new();
+        let mut cutter = RingCutter::default();
         let mut feat_edges = Vec::new();
         for v in vertices {
             let is_mesh_vert = (v.flags & 128) != 0 && (v.flags & 64) != 0;
@@ -2310,8 +2309,7 @@ impl Lowerer<'_> {
                         }
                     }
                     [(a, ha), (b, hb), (c, hc), (d, hd)] => {
-                        tris.push([*a, *b, *c]);
-                        tris.push([*a, *c, *d]);
+                        cutter.cut(&pts, [*a, *b, *c, *d], &mut tris);
                         if !*ha {
                             feat_edges.push([*a, *b]);
                         }
@@ -2402,7 +2400,7 @@ impl Lowerer<'_> {
                 ) else {
                     continue;
                 };
-                tris.extend(fan_indices([a, b, c, d]));
+                cutter.cut(&pts, [a, b, c, d], &mut tris);
             }
         }
         self.push_tessellation(def_id, common, "POLYGON_MESH", pts, tris, Vec::new())
@@ -2540,11 +2538,9 @@ impl Lowerer<'_> {
                 &[(0, 1, 1), (1, 2, 2), (2, 0, 4)],
             )
         } else {
-            (
-                pts,
-                fan_indices(0..4).collect(),
-                &[(0, 1, 1), (1, 2, 2), (2, 3, 4), (3, 0, 8)],
-            )
+            let mut tris = Vec::new();
+            RingCutter::default().cut(&pts, [0, 1, 2, 3], &mut tris);
+            (pts, tris, &[(0, 1, 1), (1, 2, 2), (2, 3, 4), (3, 0, 8)])
         };
         let mut feat_edges = Vec::new();
         for &(a, b, bit) in edge_defs {
@@ -2583,11 +2579,10 @@ impl Lowerer<'_> {
                 vec![[0, 1], [1, 2], [2, 0]],
             )
         } else {
-            (
-                vec![pts[0], pts[1], pts[3], pts[2]],
-                fan_indices(0..4).collect(),
-                vec![[0, 1], [1, 2], [2, 3], [3, 0]],
-            )
+            let ring = vec![pts[0], pts[1], pts[3], pts[2]];
+            let mut tris = Vec::new();
+            RingCutter::default().cut(&ring, [0, 1, 2, 3], &mut tris);
+            (ring, tris, vec![[0, 1], [1, 2], [2, 3], [3, 0]])
         };
         let label = if is_trace { "TRACE" } else { "SOLID" };
         self.push_tessellation(def_id, common, label, verts, tris, edges)
@@ -3085,4 +3080,34 @@ fn eval_ellipse(ellipse: &EllipseCurve, param: f64) -> [f64; 3] {
         center.y + maj_r * cos_t * axis_u.y + min_r * sin_t * axis_v.y,
         center.z + maj_r * cos_t * axis_u.z + min_r * sin_t * axis_v.z,
     ]
+}
+
+/// Cuts quads into triangles, reusing its buffers from one quad to the next.
+#[derive(Default)]
+struct RingCutter {
+    corners: Vec<Point3>,
+    cuts: Vec<[usize; 3]>,
+}
+
+impl RingCutter {
+    /// Appends to `triangles` the two triangles of the quad `ring`, whose
+    /// entries are positions in `points`. Both lie inside its outline where
+    /// the outline does not cross itself.
+    fn cut(&mut self, points: &[Point3], ring: [u32; 4], triangles: &mut Vec<[u32; 3]>) {
+        self.corners.clear();
+        self.corners.extend(
+            ring.iter()
+                .filter_map(|&at| points.get(usize::try_from(at).ok()?).copied()),
+        );
+        if self.corners.len() != ring.len() {
+            return;
+        }
+        self.cuts.clear();
+        cadmpeg_tessellate::polygon(
+            &self.corners,
+            cadmpeg_tessellate::POLYGON_EAR_LIMIT,
+            &mut self.cuts,
+        );
+        triangles.extend(self.cuts.iter().map(|cut| cut.map(|corner| ring[corner])));
+    }
 }

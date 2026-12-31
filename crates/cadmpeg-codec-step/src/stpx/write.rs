@@ -32,6 +32,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{FaceId, PmiId, ProductDefinitionId, SurfaceId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
 use cadmpeg_ir::pmi::zones::ToleranceZoneForm;
 use cadmpeg_ir::pmi::{
@@ -195,6 +196,7 @@ pub(crate) fn write_stpx_package(
     used_paths.insert(STPA_INDEX_NAME.to_owned());
 
     let body_index = BodyIndex::new(&ir.geometry);
+    let records = TopologyRecords::new(&ir.geometry);
     let mut file_counter = 0usize;
 
     for def_idx in &plan.ordered_defs {
@@ -261,7 +263,7 @@ pub(crate) fn write_stpx_package(
 
         if has_bodies {
             let part21_schema = resolve_part21_schema(def, opts);
-            let part_ir = build_part_ir(ir, def, &body_index);
+            let part_ir = build_part_ir(ir, def, &body_index, &records);
             let part_opts = StepWriteOptions {
                 product_name: def
                     .source_name
@@ -1788,7 +1790,12 @@ fn tolerance_modifier_word<'a>(
     }
 }
 
-fn build_part_ir<'a>(ir: &CadIr, def: &'a ProductDefinition, body_index: &BodyIndex<'a>) -> CadIr {
+fn build_part_ir<'a>(
+    ir: &CadIr,
+    def: &'a ProductDefinition,
+    body_index: &BodyIndex<'a>,
+    records: &TopologyRecords<'_>,
+) -> CadIr {
     let mut part_ir = CadIr::empty();
     part_ir.tolerances = ir.tolerances;
 
@@ -1808,12 +1815,7 @@ fn build_part_ir<'a>(ir: &CadIr, def: &'a ProductDefinition, body_index: &BodyIn
         .collect();
     while let Some(id) = pending_ps.pop() {
         if proc_surface_ids.insert(id.clone()) {
-            if let Some(ps) = ir
-                .geometry
-                .procedural_surfaces
-                .iter()
-                .find(|p| p.id.as_str() == id)
-            {
+            if let Some(ps) = records.procedural_surfaces(&id) {
                 topology.procedural_surfaces.push(ps.clone());
             }
         }
@@ -1825,12 +1827,7 @@ fn build_part_ir<'a>(ir: &CadIr, def: &'a ProductDefinition, body_index: &BodyIn
             &curve.geometry
         {
             if proc_curve_ids.insert(construction.as_str().to_owned()) {
-                if let Some(pc) = ir
-                    .geometry
-                    .procedural_curves
-                    .iter()
-                    .find(|p| p.id == *construction)
-                {
+                if let Some(pc) = records.procedural_curves(construction.as_str()) {
                     topology.procedural_curves.push(pc.clone());
                 }
             }

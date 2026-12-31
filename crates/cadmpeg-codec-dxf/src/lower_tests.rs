@@ -524,3 +524,21 @@ fn insunits_and_measurement_fallback_scale_coordinates() {
         .fold(f64::NEG_INFINITY, f64::max);
     assert!((max_x - 25.4).abs() < 1e-9, "expected 25.4 mm, got {max_x}");
 }
+
+#[test]
+fn a_concave_face_quad_is_cut_inside_its_outline() {
+    let entities = "0\n3DFACE\n8\n0\n10\n0\n20\n0\n30\n0\n11\n1\n21\n1\n31\n0\n\
+                    12\n2\n22\n0\n32\n0\n13\n1\n23\n3\n33\n0\n";
+    let decoded = decode_dxf(&wrap_ascii("", "", "", entities));
+    let [face] = decoded.ir().model.tessellations.as_slice() else {
+        panic!("one mesh: {:?}", decoded.ir().model.tessellations);
+    };
+
+    let triangles = face.triangles();
+
+    assert_eq!(triangles.len(), 2);
+    assert!(
+        triangles.iter().all(|triangle| triangle.contains(&1)),
+        "{triangles:?}"
+    );
+}

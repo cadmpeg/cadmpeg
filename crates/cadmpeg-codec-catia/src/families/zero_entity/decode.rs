@@ -202,15 +202,15 @@ fn copy_zero_procedural_definition(
 
 fn source_wire_procedural(
     ir: &CadIr,
+    constructions: &HashMap<ProceduralCurveId, usize>,
     geometry: &CurveGeometry,
 ) -> Result<Option<WireSourceProcedural>, cadmpeg_core::CodecError> {
     let CurveGeometry::Procedural { construction, .. } = geometry else {
         return Ok(None);
     };
-    ir.geometry
-        .procedural_curves
-        .iter()
-        .find(|candidate| candidate.id == *construction)
+    constructions
+        .get(construction)
+        .and_then(|&at| ir.geometry.procedural_curves.get(at))
         .map(|candidate| {
             Ok(WireSourceProcedural {
                 construction_id: candidate.id.clone(),
@@ -252,6 +252,14 @@ fn transfer_closed_wire_loops(
         .collect::<HashMap<_, _>>();
     let mut source_curve_geometries = HashMap::<CurveId, Option<CurveGeometry>>::new();
     let mut source_curve_procedurals = HashMap::<CurveId, Option<WireSourceProcedural>>::new();
+    // The wire loops add constructions after these and move none.
+    let constructions: HashMap<ProceduralCurveId, usize> = ir
+        .geometry
+        .procedural_curves
+        .iter()
+        .enumerate()
+        .map(|(at, construction)| (construction.id.clone(), at))
+        .collect();
     let mut source_curve_orientations = HashMap::<CurveId, WireCurveOrientation>::new();
     let mut rangeless_curves = std::collections::HashSet::<CurveId>::new();
 
@@ -420,7 +428,9 @@ fn transfer_closed_wire_loops(
                                 if !source_curve_procedurals.contains_key(curve) {
                                     let procedural = source_geometry
                                         .as_ref()
-                                        .map(|geometry| source_wire_procedural(ir, geometry))
+                                        .map(|geometry| {
+                                            source_wire_procedural(ir, &constructions, geometry)
+                                        })
                                         .transpose()?
                                         .flatten();
                                     source_curve_procedurals.insert(curve.clone(), procedural);
@@ -445,7 +455,7 @@ fn transfer_closed_wire_loops(
                         }
                     } else if let Some(geometry) = source_geometry {
                         if !source_curve_procedurals.contains_key(curve) {
-                            let procedural = source_wire_procedural(ir, &geometry)?;
+                            let procedural = source_wire_procedural(ir, &constructions, &geometry)?;
                             source_curve_procedurals.insert(curve.clone(), procedural);
                         }
                         let source_procedural =

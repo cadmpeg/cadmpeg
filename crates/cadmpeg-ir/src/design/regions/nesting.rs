@@ -122,16 +122,25 @@ impl Nesting {
     }
 
     /// The loop around `inner` that `size` ranks least, among the loops that
-    /// `size` ranks. The first of equal ones.
+    /// `size` ranks. The lowest position of equal ones.
     pub fn least_around(
         &self,
         inner: usize,
+        size: impl FnMut(usize) -> Option<f64>,
+    ) -> Option<usize> {
+        Self::least(self.around(inner).iter().copied(), size)
+    }
+
+    /// [`Self::least_around`] for a caller that has the loops around one loop
+    /// and no nesting of all of them.
+    pub fn least(
+        around: impl IntoIterator<Item = usize>,
         mut size: impl FnMut(usize) -> Option<f64>,
     ) -> Option<usize> {
-        self.around(inner)
-            .iter()
-            .filter_map(|&outer| Some((outer, size(outer)?)))
-            .min_by(|left, right| left.1.total_cmp(&right.1))
+        around
+            .into_iter()
+            .filter_map(|outer| Some((outer, size(outer)?)))
+            .min_by(|left, right| left.1.total_cmp(&right.1).then(left.0.cmp(&right.0)))
             .map(|(outer, _)| outer)
     }
 

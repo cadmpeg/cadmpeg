@@ -5,6 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::collections::insert_agreeing;
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{btree_map::Entry, BTreeMap};
 
 use cadmpeg_core::CodecError;
@@ -37,7 +38,7 @@ pub(super) fn add_site(sites: &mut Sites, body: (usize, usize), id: usize, point
 type FaceKey = ((usize, usize), usize);
 
 pub(super) struct FacePasses<'a, R, P> {
-    ir: &'a CadIr,
+    model: &'a TopologyRecords<'a>,
     source: &'a Source<'a, R, P>,
     carriers: &'a BTreeMap<usize, usize>,
     listed: BTreeMap<FaceKey, (usize, Member)>,
@@ -55,12 +56,12 @@ where
     P: Fn(usize) -> Option<usize>,
 {
     pub(super) fn new(
-        ir: &'a CadIr,
+        model: &'a TopologyRecords<'a>,
         source: &'a Source<'a, R, P>,
         carriers: &'a BTreeMap<usize, usize>,
     ) -> Self {
         Self {
-            ir,
+            model,
             source,
             carriers,
             listed: BTreeMap::new(),
@@ -90,7 +91,7 @@ where
         }
         let decoded = self
             .source
-            .decode(self.ir, index, member, self.carriers, refusal);
+            .decode(self.model, index, member, self.carriers, refusal);
         let Some(decoded) = decoded else {
             return;
         };
@@ -143,7 +144,7 @@ where
                 let &(index, member) = self.listed.get(&key)?;
                 let face = self
                     .source
-                    .decode(self.ir, index, member, self.carriers, refusal)?;
+                    .decode(self.model, index, member, self.carriers, refusal)?;
                 Some(place.insert(face))
             }
         }

@@ -21,6 +21,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
@@ -879,6 +880,7 @@ fn loft_in(
     joined: bool,
 ) -> Option<()> {
     let selected = owned_faces_in(ir, generator, joined)?;
+    let records = TopologyRecords::new(ir.geometry);
     prove_loft(
         ir.geometry,
         sections,
@@ -902,7 +904,7 @@ fn loft_in(
                         if state.analytic_kind.is_some() {
                             return None;
                         }
-                        side_surface_is_loft(geometry, surface)?;
+                        side_surface_is_loft(&records, surface)?;
                         let member = usize::try_from(member).ok()?;
                         state.sides.insert(member).then_some(())
                     }
@@ -964,12 +966,9 @@ fn side_surface_is_cone(
     ((h0 - h1).abs() > EPS_SWEEP_PATH_MM).then_some(())
 }
 
-fn side_surface_is_loft(geometry: &Topology, surface: &SurfaceGeometry) -> Option<()> {
+fn side_surface_is_loft(records: &TopologyRecords<'_>, surface: &SurfaceGeometry) -> Option<()> {
     let construction = surface.procedural_construction()?;
-    let procedural = geometry
-        .procedural_surfaces
-        .iter()
-        .find(|procedural| &procedural.id == construction)?;
+    let procedural = records.procedural_surfaces(construction.as_str())?;
     let ProceduralSurfaceDefinition::Loft(payload) = procedural.definition() else {
         return None;
     };

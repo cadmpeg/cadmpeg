@@ -747,15 +747,10 @@ fn ellipse_curve(payload: &[u8]) -> Option<SolvedCurveGeometry> {
     if r_u <= 0.0 || r_v <= 0.0 || values[11] >= values[12] || values[13] != 1.0 {
         return None;
     }
-    let (major, minor, major_radius, minor_radius) = if r_u >= r_v {
-        (*u_axis.as_raw(), *v_axis.as_raw(), r_u, r_v)
-    } else {
-        (*v_axis.as_raw(), *u_axis.as_raw(), r_v, r_u)
-    };
-    let normal = UnitVector3::new(major.cross(minor))?;
-    EllipseCurve::try_new(center, *normal.as_raw(), major, major_radius, minor_radius)
+    let normal = UnitVector3::new(u_axis.as_raw().cross(*v_axis.as_raw()))?;
+    EllipseCurve::try_from_semiaxes(center, *normal.as_raw(), *u_axis.as_raw(), [r_u, r_v])
         .ok()
-        .map(SolvedCurveGeometry::Ellipse)
+        .map(|(ellipse, _)| SolvedCurveGeometry::Ellipse(ellipse))
 }
 
 #[cfg(test)]

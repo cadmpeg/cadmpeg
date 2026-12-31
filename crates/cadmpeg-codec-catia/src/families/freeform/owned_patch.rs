@@ -28,6 +28,7 @@ use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -360,14 +361,14 @@ fn walk_corners(sides: [[usize; 2]; 4]) -> Option<[usize; 4]> {
 }
 
 fn fit(
-    ir: &CadIr,
+    records: &TopologyRecords<'_>,
     surface: usize,
     face: usize,
     member: Member,
     boundary: &Boundary,
 ) -> Option<Patch> {
     let (specs, loop_forward) = rectangle(boundary)?;
-    let definition = rolling_ball(ir, surface, boundary.radius)?;
+    let definition = rolling_ball(records, surface, boundary.radius)?;
     let ProceduralSurfaceDefinition::RollingBallJet(jet) = definition else {
         return None;
     };
@@ -446,8 +447,12 @@ fn curve_point(curve: &NurbsCurve, t: f64) -> Option<Point3> {
         .map(FinitePoint3::get)
 }
 
-fn rolling_ball(ir: &CadIr, surface: usize, radius: f64) -> Option<&ProceduralSurfaceDefinition> {
-    let geometry = &ir.geometry.surfaces.get(surface)?.geometry;
+fn rolling_ball<'a>(
+    records: &TopologyRecords<'a>,
+    surface: usize,
+    radius: f64,
+) -> Option<&'a ProceduralSurfaceDefinition> {
+    let geometry = &records.geometry().surfaces.get(surface)?.geometry;
     let SurfaceGeometry::Procedural {
         construction,
         cache: None,
@@ -455,11 +460,7 @@ fn rolling_ball(ir: &CadIr, surface: usize, radius: f64) -> Option<&ProceduralSu
     else {
         return None;
     };
-    let procedure = ir
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .find(|p| &p.id == construction)?;
+    let procedure = records.procedural_surfaces(construction.as_str())?;
     matches_radius(procedure.definition(), radius).then_some(procedure.definition())
 }
 
@@ -545,6 +546,7 @@ pub(super) fn append(
     let members = roster::members(admission.context(), data, sources, records, refusal)?;
     let fit_limit = MAX_FIT_CANDIDATES_FLOOR.max(records.len().div_ceil(8));
     let fit_budget = WorkBudget::new(fit_limit);
+    let model = TopologyRecords::new(&ir.geometry);
     for (index, frame) in records.iter().enumerate() {
         let key = (frame.source_index(), frame.source_range().start);
         if frame.class() != 0x5f || frame.family() != Family::B || frame.flag() != Flag::Flag03 {
@@ -584,7 +586,7 @@ pub(super) fn append(
             break;
         }
         for member in owners {
-            if let Some(patch) = fit(ir, surface, frame.byte_offset(), member, &boundary) {
+            if let Some(patch) = fit(&model, surface, frame.byte_offset(), member, &boundary) {
                 patches.push(patch);
             }
         }

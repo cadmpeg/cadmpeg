@@ -704,6 +704,7 @@ pub(crate) fn triangulate_faces<P: Copy>(
 ) -> Result<(Vec<[u32; 3]>, usize), GeometryError> {
     let mut triangles = Vec::new();
     let mut dropped = 0_usize;
+    let mut cuts = Vec::new();
     for face in faces {
         let distinct = unique_face_vertices(face);
         if distinct == 3 {
@@ -735,12 +736,12 @@ pub(crate) fn triangulate_faces<P: Copy>(
             let start =
                 usize::from(corners[0].distance(corners[2]) > corners[1].distance(corners[3]));
             corners.rotate_left(start);
-            let mut cuts = Vec::new();
+            cuts.clear();
             cadmpeg_tessellate::polygon(&corners, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut cuts);
             if cuts != [[0, 1, 2], [0, 2, 3]] {
                 let mut turned = *face;
                 turned.rotate_left(start);
-                triangles.extend(cuts.into_iter().map(|cut| cut.map(|at| turned[at])));
+                triangles.extend(cuts.iter().map(|cut| cut.map(|at| turned[at])));
             } else if start == 0 {
                 triangles.extend([[face[0], face[1], face[2]], [face[0], face[2], face[3]]]);
             } else {

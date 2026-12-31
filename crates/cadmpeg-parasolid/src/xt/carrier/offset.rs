@@ -25,6 +25,7 @@ use cadmpeg_ir::eval::{
     nurbs_surface_partials,
 };
 use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
+use cadmpeg_ir::geometry::scaling::ParameterUnit;
 use cadmpeg_ir::geometry::{
     intersection_curves::IntcurveSupportSide,
     nurbs::{NurbsPoleGrid, NurbsSurface},
@@ -2245,27 +2246,13 @@ pub fn solved_surface_parameters(
     FinitePoint2::new(Point2::new(u, v))
 }
 
-fn solved_parameter_map(mut surface: &SolvedSurfaceGeometry) -> SupportParameterMap {
-    loop {
-        let scales = match surface {
-            SolvedSurfaceGeometry::Plane(_) => [MM_PER_METRE, MM_PER_METRE],
-            SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_) => {
-                [1.0, MM_PER_METRE]
-            }
-            SolvedSurfaceGeometry::Sphere(_)
-            | SolvedSurfaceGeometry::Torus(_)
-            | SolvedSurfaceGeometry::Nurbs(_)
-            | SolvedSurfaceGeometry::Polygonal(_)
-            | SolvedSurfaceGeometry::Unknown { .. } => [1.0, 1.0],
-            SolvedSurfaceGeometry::Transformed(placed) => {
-                surface = placed.basis();
-                continue;
-            }
-        };
-        return SupportParameterMap {
-            transposed: false,
-            scales,
-        };
+fn solved_parameter_map(surface: &SolvedSurfaceGeometry) -> SupportParameterMap {
+    let scales = ParameterUnit::of_solved_surface(surface.unplaced()).map_or([1.0, 1.0], |units| {
+        units.map(|unit| unit.scale(MM_PER_METRE, 1.0))
+    });
+    SupportParameterMap {
+        transposed: false,
+        scales,
     }
 }
 

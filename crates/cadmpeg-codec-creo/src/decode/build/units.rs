@@ -8,8 +8,8 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::scaling::ParameterUnit;
 use cadmpeg_ir::geometry::scaling::ScaleRefusal;
+use cadmpeg_ir::geometry::scaling::{ParameterUnit, ProceduralSurfaceUnits};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteVector3;
@@ -355,36 +355,28 @@ fn procedural_definition_parameter_scales(
     definition: &cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition,
     length_scale_mm: PositiveReal,
 ) -> Result<Option<[f64; 2]>, CodecError> {
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-
-    let directrix = |id| directrix_parameter_scale(ctx, ir, source_carriers, id, length_scale_mm);
-    let support = match definition {
-        // Sweep direction vectors are already scaled by length_scale_mm in
-        // scale_procedural_geometry, so only the directrix parameter scales.
-        ProceduralSurfaceDefinition::Extrusion(payload) => {
-            return Ok(Some([directrix(payload.directrix())?, 1.0]));
-        }
-        ProceduralSurfaceDefinition::LinearSweep(payload) => {
-            return Ok(Some([directrix(payload.directrix())?, 1.0]));
-        }
-        ProceduralSurfaceDefinition::AxisRevolution(payload) => {
-            return Ok(Some([1.0, directrix(payload.directrix())?]));
-        }
-        ProceduralSurfaceDefinition::Revolution(payload) => {
-            let scale = directrix(payload.directrix())?;
-            return Ok(Some(if *payload.transposed() {
-                [1.0, scale]
+    let support = match ProceduralSurfaceUnits::of(definition) {
+        Some(ProceduralSurfaceUnits::Directrix {
+            curve,
+            transposed,
+            across,
+        }) => {
+            let along =
+                directrix_parameter_scale(ctx, ir, source_carriers, curve, length_scale_mm)?;
+            let across = across.scale(length_scale_mm.get(), 1.0);
+            return Ok(Some(if transposed {
+                [across, along]
             } else {
-                [scale, 1.0]
+                [along, across]
             }));
         }
-        ProceduralSurfaceDefinition::Offset(payload) => payload.support(),
-        ProceduralSurfaceDefinition::ParallelOffset(payload) => payload.support(),
-        ProceduralSurfaceDefinition::Subset(payload) => payload.support(),
-        ProceduralSurfaceDefinition::SubSurface(payload) => payload.support(),
-        ProceduralSurfaceDefinition::CurveBounded { support, .. } => support,
-        ProceduralSurfaceDefinition::Replica { source, .. } => source,
-        _ => return Ok(None),
+        Some(ProceduralSurfaceUnits::Stated(units)) => {
+            return Ok(Some(
+                units.map(|unit| unit.scale(length_scale_mm.get(), 1.0)),
+            ));
+        }
+        Some(ProceduralSurfaceUnits::Support(support)) => support,
+        None => return Ok(None),
     };
     let _depth = ctx.enter_nested("creo surface parameter scale nesting")?;
     let Some(surface) = source_carriers.surface_by_id(ir, support) else {

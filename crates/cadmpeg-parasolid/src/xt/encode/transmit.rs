@@ -2556,11 +2556,9 @@ fn spun_plan(
         ));
     }
     let curve = sources
-        .ir
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| &curve.id == revolution.directrix());
+        .owners
+        .records
+        .curves(revolution.directrix().as_str());
     let range = curve
         .and_then(|curve| curve.parameter_range)
         .map(IncreasingParameterInterval::endpoints);

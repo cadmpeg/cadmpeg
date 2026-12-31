@@ -32,9 +32,9 @@ use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::numeric::planar::polygon_area_twice;
-use cadmpeg_ir::scalar::interpolate;
 use cadmpeg_ir::scalar::reflected_knots;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{interpolate, parameter_fraction};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 mod sphere_cap;
@@ -1171,7 +1171,9 @@ fn straight(
     let (first, last) = (nodes.first()?, nodes.last()?);
     let (a, b) = ([first.uv.u, first.uv.v], [last.uv.u, last.uv.v]);
     let on_line = |t: f64| {
-        let part = (t - first.t) / (last.t - first.t);
+        let Some(part) = parameter_fraction(t, first.t, last.t).map(FiniteReal::get) else {
+            return false;
+        };
         image(t).is_some_and(|point| {
             (0..2).all(|axis| {
                 let at = a[axis] + (b[axis] - a[axis]) * part;
@@ -1179,9 +1181,11 @@ fn straight(
             })
         })
     };
-    let between = |pair: &[TraceNode]| pair[0].t + (pair[1].t - pair[0].t) * ON_EDGE_OFFSET;
+    let between = |pair: &[TraceNode]| interpolate(pair[0].t, pair[1].t, ON_EDGE_OFFSET);
     (nodes.iter().all(|node| on_line(node.t))
-        && nodes.windows(2).all(|pair| on_line(between(pair))))
+        && nodes
+            .windows(2)
+            .all(|pair| between(pair).is_some_and(|t| on_line(t.get()))))
     .then(|| line(a, b, first.t, last.t))
 }
 

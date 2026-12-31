@@ -18,9 +18,71 @@ use super::{
     CurveLeafMut, InlineCurve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
     SurfaceLeafMut,
 };
+use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use crate::ids::{CurveId, SurfaceId};
 use crate::scalar::FinitePoint3;
 use crate::scalar::{NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
 use crate::transform::Transform;
+
+/// Where the units of the two parameters of a procedural surface come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProceduralSurfaceUnits<'a> {
+    /// One parameter is that of the directrix curve: `u`, or `v` where
+    /// `transposed`. The other has the unit `across`.
+    Directrix {
+        /// The directrix.
+        curve: &'a CurveId,
+        /// Whether the directrix parameter is `v`.
+        transposed: bool,
+        /// The unit of the other parameter.
+        across: ParameterUnit,
+    },
+    /// Both parameters are those of this support surface.
+    Support(&'a SurfaceId),
+    /// The definition states both units.
+    Stated([ParameterUnit; 2]),
+}
+
+impl<'a> ProceduralSurfaceUnits<'a> {
+    /// The source of the units of a surface with this definition. `None`
+    /// where the definition does not tell.
+    #[must_use]
+    pub fn of(definition: &'a ProceduralSurfaceDefinition) -> Option<Self> {
+        use ProceduralSurfaceDefinition as Definition;
+        let directrix = |curve, transposed, across| Self::Directrix {
+            curve,
+            transposed,
+            across,
+        };
+        Some(match definition {
+            // The direction vector of a sweep scales with the length unit.
+            Definition::Extrusion(payload) => {
+                directrix(payload.directrix(), false, ParameterUnit::Unitless)
+            }
+            Definition::LinearSweep(payload) => {
+                directrix(payload.directrix(), false, ParameterUnit::Unitless)
+            }
+            Definition::AxisRevolution(payload) => {
+                directrix(payload.directrix(), true, ParameterUnit::Angle)
+            }
+            Definition::Revolution(payload) => directrix(
+                payload.directrix(),
+                *payload.transposed(),
+                ParameterUnit::Angle,
+            ),
+            Definition::Offset(payload) => Self::Support(payload.support()),
+            Definition::ParallelOffset(payload) => Self::Support(payload.support()),
+            Definition::Subset(payload) => Self::Support(payload.support()),
+            Definition::SubSurface(payload) => Self::Support(payload.support()),
+            Definition::CurveBounded { support, .. } => Self::Support(support),
+            Definition::Replica { source, .. } => Self::Support(source),
+            Definition::DegenerateTorus { .. } => {
+                Self::Stated([ParameterUnit::Angle, ParameterUnit::Angle])
+            }
+            _ => return None,
+        })
+    }
+}
 
 /// The physical unit of a curve or surface chart parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

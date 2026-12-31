@@ -16,6 +16,7 @@ use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, TrimmedPcurve};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
@@ -152,18 +153,18 @@ where
 
     fn carrier<'a>(
         &'a self,
-        ir: &'a CadIr,
+        model: &'a TopologyRecords<'a>,
         support: usize,
         carriers: &BTreeMap<usize, usize>,
         refusal: &mut LaneRefusals,
     ) -> Option<Carrier<'a>> {
         let mut visiting = BTreeSet::new();
-        self.carrier_inner(ir, support, carriers, refusal, &mut visiting)
+        self.carrier_inner(model, support, carriers, refusal, &mut visiting)
     }
 
     fn carrier_inner<'a>(
         &'a self,
-        ir: &'a CadIr,
+        model: &'a TopologyRecords<'a>,
         support: usize,
         carriers: &BTreeMap<usize, usize>,
         refusal: &mut LaneRefusals,
@@ -172,14 +173,14 @@ where
         if visiting.len() >= MAX_CARRIER_DEPTH || !visiting.insert(support) {
             return None;
         }
-        let result = self.resolve_carrier(ir, support, carriers, refusal, visiting);
+        let result = self.resolve_carrier(model, support, carriers, refusal, visiting);
         visiting.remove(&support);
         result
     }
 
     fn resolve_carrier<'a>(
         &'a self,
-        ir: &'a CadIr,
+        model: &'a TopologyRecords<'a>,
         support: usize,
         carriers: &BTreeMap<usize, usize>,
         refusal: &mut LaneRefusals,
@@ -188,7 +189,7 @@ where
         let record = self.records.get(support)?;
         let bytes = payload(self.bytes, record)?;
         match (record.family(), record.class()) {
-            (Family::A, 0x34) => self.tensor(ir, record, carriers),
+            (Family::A, 0x34) => self.tensor(model, record, carriers),
             (Family::B, 0x2e | 0x37 | 0x38 | 0x3b) => {
                 let resolve = |reference| self.records.get((self.resolve)(support, reference)?);
                 let prev_contiguous = |reference| {
@@ -209,7 +210,7 @@ where
                 match parse_surface_wrapper(record.class(), bytes, &lookup)? {
                     SurfaceWrapper::Alias(reference) => {
                         let target = (self.resolve)(support, reference)?;
-                        self.carrier_inner(ir, target, carriers, refusal, visiting)
+                        self.carrier_inner(model, target, carriers, refusal, visiting)
                     }
                     SurfaceWrapper::ExtendedRolling(reference) => {
                         let carrier = self.records.get((self.resolve)(support, reference)?)?;
@@ -234,7 +235,7 @@ where
                         let carrier = self.records.get((self.resolve)(support, target)?)?;
                         if let Some(definition) = (self.physical)(carrier.byte_offset())
                             .and_then(|position| carriers.get(&position))
-                            .and_then(|&index| rolling_ball(ir, index, radius))
+                            .and_then(|&index| rolling_ball(model, index, radius))
                         {
                             return Some(Carrier::RollingBall(definition, radius));
                         }
@@ -274,7 +275,7 @@ where
                     SurfaceWrapper::UnverifiedFirstRef { target, class } => {
                         let target_idx = (self.resolve)(support, target)?;
                         let carrier =
-                            self.carrier_inner(ir, target_idx, carriers, refusal, visiting)?;
+                            self.carrier_inner(model, target_idx, carriers, refusal, visiting)?;
                         refusal.push_surface_wrapper_assumed(record.byte_offset(), class);
                         Some(carrier)
                     }
@@ -285,13 +286,13 @@ where
                 let scalars = bridge.scalars?;
                 let mut attempt = LaneRefusals::new();
                 let result =
-                    self.offset_result(ir, support, &bridge, carriers, &mut attempt, visiting);
+                    self.offset_result(model, support, &bridge, carriers, &mut attempt, visiting);
                 if result.is_some() {
                     refusal.repeat(&attempt);
                     return result;
                 }
                 let base = (self.resolve)(support, bridge.support)
-                    .and_then(|base| self.carrier_inner(ir, base, carriers, refusal, visiting));
+                    .and_then(|base| self.carrier_inner(model, base, carriers, refusal, visiting));
                 let Some(base) = base else {
                     refusal.repeat(&attempt);
                     return None;
@@ -315,7 +316,7 @@ where
                     visiting,
                 };
                 let (curve, fitted) =
-                    self.directrix_or_profile_curve(ir, directrix_idx, support, &mut state)?;
+                    self.directrix_or_profile_curve(model, directrix_idx, support, &mut state)?;
                 let surface = ext.nurbs_curve_surface(&curve)?;
                 Some(if fitted {
                     Carrier::Extrusion(Box::new(surface))
@@ -338,7 +339,7 @@ where
                     visiting,
                 };
                 let (profile, fitted) =
-                    self.directrix_or_profile_curve(ir, profile_idx, support, &mut state)?;
+                    self.directrix_or_profile_curve(model, profile_idx, support, &mut state)?;
                 let turn = crate::nurbs::bounded_arc(
                     chart.ang_bounds.map(|bound| bound / chart.angular_scale),
                     chart.ang_bounds,
@@ -357,7 +358,7 @@ where
                 })
             }
             (Family::B, 0x3d) => {
-                self.affine_surface_copy(ir, support, bytes, carriers, refusal, visiting)
+                self.affine_surface_copy(model, support, bytes, carriers, refusal, visiting)
             }
             _ => None,
         }
@@ -380,7 +381,7 @@ where
     /// The carrier that a class-`30` record states as its result.
     fn offset_result<'a>(
         &'a self,
-        ir: &'a CadIr,
+        model: &'a TopologyRecords<'a>,
         support: usize,
         bridge: &OffsetRecord,
         carriers: &BTreeMap<usize, usize>,
@@ -407,7 +408,7 @@ where
                     refusal,
                     visiting,
                 };
-                self.offset_extrusion(ir, index, &chart, None, &mut state)
+                self.offset_extrusion(model, index, &chart, None, &mut state)
             }
             (Family::B, 0x31) => {
                 let (reference, distance) = offset_cache(bytes, bounds)?;
@@ -425,7 +426,7 @@ where
                 if base.family() != Family::A || base.class() != 0x34 {
                     return None;
                 }
-                let surface = self.tensor_geometry(ir, base, carriers)?;
+                let surface = self.tensor_geometry(model, base, carriers)?;
                 Carrier::Tensor(surface).offset(distance, bounds)
             }
             (Family::A, 0x32) => {
@@ -439,7 +440,7 @@ where
                 let cached = (self.physical)(target.byte_offset())
                     .and_then(|position| carriers.get(&position));
                 let decode = |radius| {
-                    if let Some(definition) = cached.and_then(|&i| rolling_ball(ir, i, radius)) {
+                    if let Some(definition) = cached.and_then(|&i| rolling_ball(model, i, radius)) {
                         Some(Carrier::OwnedRollingBall {
                             definition: Box::new(Cow::Borrowed(definition)),
                             chart_end,
@@ -489,7 +490,7 @@ where
 
     fn directrix_or_profile_curve(
         &self,
-        ir: &CadIr,
+        model: &TopologyRecords<'_>,
         directrix_idx: usize,
         owner_idx: usize,
         state: &mut CarrierState<'_>,
@@ -540,7 +541,7 @@ where
             }
         }
         let support_carrier = self.carrier_inner(
-            ir,
+            model,
             support_idx,
             state.carriers,
             state.refusal,
@@ -672,7 +673,7 @@ where
 
     fn affine_surface_copy<'a>(
         &'a self,
-        ir: &'a CadIr,
+        model: &'a TopologyRecords<'a>,
         support: usize,
         bytes: &[u8],
         carriers: &BTreeMap<usize, usize>,
@@ -689,7 +690,7 @@ where
         if base_idx == support {
             return None;
         }
-        let base = self.carrier_inner(ir, base_idx, carriers, refusal, visiting)?;
+        let base = self.carrier_inner(model, base_idx, carriers, refusal, visiting)?;
         let position = self.records[support].byte_offset();
         let Some(moved) = base.moved(&map) else {
             refusal.push_surface_copy_unresolved(position);
@@ -713,7 +714,7 @@ where
 
     fn offset_extrusion(
         &self,
-        ir: &CadIr,
+        model: &TopologyRecords<'_>,
         result: usize,
         chart: &Extrusion,
         trim_bounds: Option<[[f64; 2]; 2]>,
@@ -743,7 +744,7 @@ where
             return None;
         }
         let carrier =
-            self.carrier_inner(ir, base, state.carriers, state.refusal, state.visiting)?;
+            self.carrier_inner(model, base, state.carriers, state.refusal, state.visiting)?;
         let uv =
             consolidated_jet_pcurve(&curve, &ConsolidatedCarrierChart::Identity, state.refusal)?;
         let trim_chart = trim_bounds.map(|bounds| chart.expanded_to_include(bounds));
@@ -916,16 +917,18 @@ where
 
     fn tensor<'a>(
         &'a self,
-        ir: &'a CadIr,
+        model: &'a TopologyRecords<'a>,
         record: &ConsolidatedRecord,
         carriers: &BTreeMap<usize, usize>,
     ) -> Option<Carrier<'a>> {
-        Some(Carrier::Tensor(self.tensor_geometry(ir, record, carriers)?))
+        Some(Carrier::Tensor(
+            self.tensor_geometry(model, record, carriers)?,
+        ))
     }
 
     fn tensor_geometry<'a>(
         &'a self,
-        ir: &'a CadIr,
+        model: &'a TopologyRecords<'a>,
         record: &ConsolidatedRecord,
         carriers: &BTreeMap<usize, usize>,
     ) -> Option<&'a NurbsSurface> {
@@ -933,7 +936,7 @@ where
         self.referenced_tensors.borrow_mut().extend(position);
         let cached = position
             .and_then(|position| carriers.get(&position))
-            .and_then(|&index| ir.geometry.surfaces.get(index));
+            .and_then(|&index| model.geometry().surfaces.get(index));
         if let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface))) =
             cached.map(|s| &s.geometry)
         {
@@ -1339,7 +1342,7 @@ where
 
     fn extrusion_ring_carrier(
         &self,
-        ir: &CadIr,
+        model: &TopologyRecords<'_>,
         support: usize,
         owner: usize,
         current: [[f64; 2]; 2],
@@ -1386,12 +1389,12 @@ where
             refusal,
             visiting: &mut visiting,
         };
-        self.offset_extrusion(ir, result, &chart, Some(bounds), &mut state)
+        self.offset_extrusion(model, result, &chart, Some(bounds), &mut state)
     }
 
     pub(super) fn decode<'a>(
         &'a self,
-        ir: &'a CadIr,
+        model: &'a TopologyRecords<'a>,
         face: usize,
         member: Member,
         carriers: &BTreeMap<usize, usize>,
@@ -1406,7 +1409,7 @@ where
             return None;
         }
         let support = (self.resolve)(face, allocation_reference(bytes, &mut at)?)?;
-        let carrier = self.carrier(ir, support, carriers, refusal);
+        let carrier = self.carrier(model, support, carriers, refusal);
         let owner = self.target(face, bytes, &mut at, 0x62)?;
         let inner = (1..count)
             .map(|_| self.target(face, bytes, &mut at, 0x62))
@@ -1419,7 +1422,7 @@ where
         }
         let carrier = carrier?;
         let carrier = if matches!(carrier, Carrier::Extrusion(_)) {
-            self.extrusion_ring_carrier(ir, support, owner, carrier.bounds()?, carriers, refusal)
+            self.extrusion_ring_carrier(model, support, owner, carrier.bounds()?, carriers, refusal)
                 .unwrap_or(carrier)
         } else {
             carrier
@@ -3266,7 +3269,12 @@ mod tests {
         let carriers = BTreeMap::new();
         let mut refusal = LaneRefusals::new();
         let carrier = source
-            .carrier(&ir, 10, &carriers, &mut refusal)
+            .carrier(
+                &TopologyRecords::new(&ir.geometry),
+                10,
+                &carriers,
+                &mut refusal,
+            )
             .expect("fixture plane");
         source
             .trim(0, &[0x0b, 0x17], &mut 0, &carrier, &mut refusal, None)
@@ -3312,7 +3320,12 @@ mod tests {
         let carriers = BTreeMap::new();
         let mut refusal = LaneRefusals::new();
         let carrier = source
-            .carrier(&ir, 10, &carriers, &mut refusal)
+            .carrier(
+                &TopologyRecords::new(&ir.geometry),
+                10,
+                &carriers,
+                &mut refusal,
+            )
             .expect("fixture plane");
         let trim = source
             .trim(0, &[0x0b, 0x17], &mut 0, &carrier, &mut refusal, None)

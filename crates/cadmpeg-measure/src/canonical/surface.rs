@@ -12,6 +12,7 @@ use cadmpeg_ir::eval::foot::{surface_foot, FastNormFootJet, FootAxis, FootJet, F
 use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 use cadmpeg_ir::geometry::nurbs::sides::{side_extent, side_gap};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
+use cadmpeg_ir::geometry::revolved::{apex_height, RevolvedProfile};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
@@ -1346,8 +1347,8 @@ impl<'ir> Chart<'ir> {
 impl Chart<'_> {
     pub(crate) fn apex(&self) -> Option<(f64, Point3)> {
         match self {
-            Self::Cone(cone) if cone.tau != 0.0 => {
-                let v = -cone.rho0 / cone.tau;
+            Self::Cone(cone) => {
+                let v = apex_height(cone.rho0, cone.tau)?;
                 Some((v, offset(cone.origin, cone.axis.scale(cone.h * v))))
             }
             _ => None,
@@ -1365,12 +1366,16 @@ impl Chart<'_> {
                 })
             }),
             Self::Sphere(sphere) => {
-                let half = std::f64::consts::FRAC_PI_2;
-                Some([-1.0, 1.0].map(|side| {
-                    (
-                        side * half,
-                        offset(sphere.center, sphere.axis.scale(side * sphere.radius)),
-                    )
+                let profile = RevolvedProfile::Circular {
+                    offset: 0.0,
+                    radius: sphere.radius,
+                };
+                let [Some(low), Some(high)] = profile.poles() else {
+                    return None;
+                };
+                Some([low, high].map(|v| {
+                    let height = sphere.axis.scale(sphere.radius * v.sin());
+                    (v, offset(sphere.center, height))
                 }))
             }
             _ => None,

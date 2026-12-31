@@ -6,6 +6,7 @@
 use cadmpeg_core::convert::f64_from_index;
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_ir::geometry::nurbs::reverse_spline_lanes;
 use cadmpeg_ir::topology::BodyKind;
 
 use crate::model::geomz::{
@@ -1433,12 +1434,13 @@ pub(super) fn compressed_brep_to_input(
                     if vec_dist(first, end) < vec_dist(first, start)
                         && vec_dist(last, start) < vec_dist(last, end)
                     {
-                        poles.reverse();
-                        if let Some(ws) = weights.as_mut() {
-                            ws.reverse();
-                        }
                         if let (Some(&k0), Some(&k1)) = (knots.first(), knots.last()) {
-                            knots = knots.into_iter().rev().map(|t| k0 + k1 - t).collect();
+                            reverse_spline_lanes(
+                                &mut knots,
+                                &mut poles,
+                                weights.as_deref_mut(),
+                                [k0, k1],
+                            );
                         }
                     }
                     let order = usize::try_from(degree).unwrap_or(0);

@@ -5,7 +5,6 @@
 use cadmpeg_ir::ids::{ProductDefinitionId, TessellationId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::fan_indices;
 use cadmpeg_ir::tessellation::{
     Meshed, ShadedTriangle, ShadedVertex, Tessellation, TessellationMesh,
 };
@@ -136,7 +135,7 @@ pub(crate) fn emit_polymesh(
 
 type FacetData = (Vec<Point3>, Vec<[u32; 3]>, Vec<usize>);
 
-fn read_points_and_facets(obj: &GraphObject) -> Option<FacetData> {
+pub(super) fn read_points_and_facets(obj: &GraphObject) -> Option<FacetData> {
     let pts_arr = obj.field("m_pointsArr")?.as_array()?;
     let facets_arr = obj.field("m_facetsArr")?.as_array()?;
     let mut points = Vec::with_capacity(pts_arr.len());
@@ -150,6 +149,7 @@ fn read_points_and_facets(obj: &GraphObject) -> Option<FacetData> {
     let pt_limit = u32::try_from(points.len()).ok()?;
     let mut triangles = Vec::with_capacity(facets_arr.len().min(MAX_MESH_TRIANGLES));
     let mut tri_facet_idx = Vec::with_capacity(facets_arr.len().min(MAX_MESH_TRIANGLES));
+    let (mut ring, mut corners, mut cuts) = (Vec::new(), Vec::new(), Vec::new());
     for (facet_idx, f_val) in facets_arr.iter().enumerate() {
         let arr = f_val.as_array()?;
         if arr.len() < 3 {
@@ -160,13 +160,20 @@ fn read_points_and_facets(obj: &GraphObject) -> Option<FacetData> {
         if next_tris > MAX_MESH_TRIANGLES {
             return None;
         }
-        let corners = arr.iter().map(|corner| {
+        ring.clear();
+        corners.clear();
+        for corner in arr {
             let corner = u32::try_from(corner.as_i64()?).ok()?;
-            (corner < pt_limit).then_some(corner)
-        });
-        // Fan any quad/n-gon facets cleanly into triangles.
-        for [a, b, c] in fan_indices(corners) {
-            triangles.push([a?, b?, c?]);
+            if corner >= pt_limit {
+                return None;
+            }
+            corners.push(*points.get(usize::try_from(corner).ok()?)?);
+            ring.push(corner);
+        }
+        cuts.clear();
+        cadmpeg_tessellate::polygon(&corners, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut cuts);
+        for cut in &cuts {
+            triangles.push(cut.map(|at| ring[at]));
             tri_facet_idx.push(facet_idx);
         }
     }

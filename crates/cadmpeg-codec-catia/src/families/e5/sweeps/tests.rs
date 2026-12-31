@@ -439,6 +439,12 @@ fn e5_swept_surfaces_decodes_class_66_ellipse_profile_and_refuses_malformed() {
     assert_eq!(ellipse.center().get(), Point3::new(1.0, 2.0, 3.0));
     assert!((ellipse.major_radius().get() - 5.0).abs() < 1e-12);
     assert!((ellipse.minor_radius().get() - 3.0).abs() < 1e-12);
+    // The second semiaxis is the larger one, and the carrier still turns from
+    // the first stored axis to the second.
+    assert_eq!(
+        *ellipse.frame().axis().as_raw(),
+        Vector3::new(0.0, 0.0, 1.0)
+    );
 
     for bad_payload in [
         // Non-orthogonal axes

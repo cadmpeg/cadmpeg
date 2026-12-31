@@ -19,7 +19,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityForm, PlanarCurve, SketchPlane, SketchText, TextLayout,
 };
-use cadmpeg_ir::design::regions::EPS_CUT_MM;
+use cadmpeg_ir::design::regions::joint_gap;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::disjoint_set::{root, roots, union_to_least};
 use cadmpeg_ir::document::CadIr;
@@ -30,9 +30,6 @@ use cadmpeg_ir::scalar::{Angle, FinitePoint2, PositiveLength};
 use cadmpeg_ir::string_values::string_values;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-
-// Millimetres. The region search closes a gap of this size between two curve ends.
-const JOINT_GAP_MM: f64 = 4.0 * EPS_CUT_MM;
 
 fn refuse(message: &str) -> CodecError {
     CodecError::NotImplemented(format!("SolidCraft sketch {message}"))
@@ -194,7 +191,7 @@ fn assume_joints(
         }
     };
     let mut joined: Vec<usize> = (0..point_count).collect();
-    let mut fixed_places = PointGrid::<Point2, 2>::new(JOINT_GAP_MM);
+    let mut fixed_places = PointGrid::<Point2, 2>::new(joint_gap(0.0));
     let mut fixed_first = Vec::new();
     for end in ends {
         let Some(point) = point_of(end).filter(|point| fixed_points.contains(point)) else {
@@ -214,7 +211,7 @@ fn assume_joints(
             weld(&mut joined, p, q);
         }
     }
-    let mut places = PointGrid::<Point2, 2>::new(JOINT_GAP_MM);
+    let mut places = PointGrid::<Point2, 2>::new(joint_gap(0.0));
     let mut first = Vec::new();
     let stated = constraints.len();
     for end in ends {

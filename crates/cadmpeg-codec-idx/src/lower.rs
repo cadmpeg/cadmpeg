@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::design::regions::nesting::Nesting;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
@@ -545,15 +546,11 @@ impl<'a> LowerState<'a> {
                     break;
                 };
                 // Pick the smallest enclosing full-depth host solid.
-                let mut best_host: Option<(usize, f64)> = None;
-                for (h_idx, host) in hosts.iter().enumerate() {
+                let holding = hosts.iter().enumerate().filter_map(|(h_idx, host)| {
                     let full_depth = ext.z_min <= host.z_min + BOUND_DEPTH_TOL_MM
                         && ext.z_max >= host.z_max - BOUND_DEPTH_TOL_MM;
-                    if !full_depth {
-                        continue;
-                    }
-                    if !host.outer.strictly_contains_loop(&hole) {
-                        continue;
+                    if !full_depth || !host.outer.strictly_contains_loop(&hole) {
+                        return None;
                     }
                     let disjoint_existing = host
                         .holes
@@ -563,15 +560,9 @@ impl<'a> LowerState<'a> {
                         .iter()
                         .filter(|(prev_h, _)| *prev_h == h_idx)
                         .all(|(_, prev_hole)| prev_hole.strictly_disjoint_from(&hole));
-                    if !disjoint_existing || !disjoint_pending {
-                        continue;
-                    }
-                    let area = host.outer.abs_area();
-                    if best_host.is_none_or(|(_, best_area)| area < best_area) {
-                        best_host = Some((h_idx, area));
-                    }
-                }
-                if let Some((h_idx, _)) = best_host {
+                    (disjoint_existing && disjoint_pending).then_some(h_idx)
+                });
+                if let Some(h_idx) = Nesting::least(holding, |h| Some(hosts[h].outer.abs_area())) {
                     assignments.push((h_idx, hole));
                 } else {
                     all_valid = false;

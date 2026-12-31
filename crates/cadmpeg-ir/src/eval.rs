@@ -4027,7 +4027,7 @@ fn linear_nurbs_derivative(
 #[must_use]
 pub fn curve_parameterized_by_supports(
     index: &crate::index::ModelIndex<'_>,
-    curve: &Curve,
+    curve: &crate::geometry::Curve,
 ) -> bool {
     curve
         .geometry
@@ -4051,7 +4051,7 @@ pub fn curve_parameterized_by_supports(
 pub fn edge_curve_point(
     admission: admission::EvaluationAdmission<'_, '_>,
     index: &crate::index::ModelIndex<'_>,
-    curve: &Curve,
+    curve: &crate::geometry::Curve,
     parameter: f64,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
     if curve_parameterized_by_supports(index, curve) {

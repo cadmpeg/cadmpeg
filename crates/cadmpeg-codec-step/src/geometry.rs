@@ -16,7 +16,7 @@ use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::{
     analytic::{unsigned::UnsignedChart, ConeSurface},
     nurbs::{arc::RationalArc, NurbsCurve, NurbsPoleGrid, NurbsSurface},
-    pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles},
+    pcurve::{PcurveGeometry, PcurveNurbs},
     placement,
     revolved::RevolvedForm,
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
@@ -70,7 +70,9 @@ fn cone_is_writable(cone: &ConeSurface) -> bool {
 /// The parameter of a spline in the plane has no unit of length.
 const EPS_PCURVE_JOIN: f64 = 1.0e-9;
 
-fn pcurve_direction(n: &PcurveNurbs) -> Direction<'_, impl Fn(usize, usize) -> (Point3, f64) + '_> {
+fn pcurve_direction(
+    n: &PcurveNurbs,
+) -> Direction<'_, impl Fn(usize, usize) -> Option<(Point3, f64)> + '_> {
     Direction {
         knots: n.knots(),
         degree: index_from_u32(n.degree()),
@@ -79,13 +81,10 @@ fn pcurve_direction(n: &PcurveNurbs) -> Direction<'_, impl Fn(usize, usize) -> (
         across: 1,
         tolerance: EPS_PCURVE_JOIN,
         pole: |row: usize, _: usize| {
-            let (at, weight) = match n.pole_rows() {
-                PcurveNurbsPoles::Polynomial { points } => (points[row], 1.0),
-                PcurveNurbsPoles::Rational { points } => {
-                    (points[row].point, points[row].weight.get())
-                }
-            };
-            (Point3::new(at.get().u, at.get().v, 0.0), weight)
+            let poles = n.pole_rows();
+            let weight = poles.weight_at(row).unwrap_or(1.0);
+            let at = poles.point_at(row)?.get();
+            Some((Point3::new(at.u, at.v, 0.0), weight))
         },
     }
 }

@@ -23,6 +23,7 @@ use crate::wire::records::{
     ConsolidatedFrameFlag as Flag, ConsolidatedRecord, LogicalExtents,
 };
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::index::records::TopologyRecords;
 
 use self::face_passes::FacePasses;
 use super::super::standard_carriers::u32_nurbs_surface;
@@ -1513,6 +1514,7 @@ pub(super) fn patches(
             .unwrap_or_default(),
         ..Sheets::default()
     };
+    let model = TopologyRecords::new(&ir.geometry);
     let mut source_bytes = BTreeMap::new();
     let mut runs = RunCache::new(data, records);
     let mut run_tensors = RunTensors::default();
@@ -1628,7 +1630,7 @@ pub(super) fn patches(
             referenced_tensors: RefCell::default(),
             rolling: RollingSupports::default(),
         };
-        let mut passes = FacePasses::new(ir, &trim_source, carriers);
+        let mut passes = FacePasses::new(&model, &trim_source, carriers);
         for &listed in &members.faces.faces {
             let place = (source, group_position);
             let Some((position, member)) = sheets.list(place, &members, listed, physical) else {
@@ -1638,7 +1640,7 @@ pub(super) fn patches(
             let rectangle = boundary(bytes, &alloc.records, face, resolve, physical, true)
                 .and_then(|boundary| {
                     let surface = *carriers.get(&boundary.carrier)?;
-                    fit(ir, surface, position, member, &boundary)
+                    fit(&model, surface, position, member, &boundary)
                 });
             passes.read_face(face, position, member, rectangle, refusal);
         }

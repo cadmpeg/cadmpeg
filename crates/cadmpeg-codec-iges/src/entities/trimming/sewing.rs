@@ -22,6 +22,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::point_grid::PointGrid;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -569,6 +570,7 @@ fn split_of_edge(
     let hi_idx = points.partition_point(|p| p.x <= max[0] + reach);
 
     let mut stops = Vec::<(f64, FinitePoint3)>::new();
+    let mut places = PointGrid::<[f64; 3], 3>::new(sew_tol);
     for &target in &points[lo_idx..hi_idx] {
         if target.y < min[1] - reach
             || target.y > max[1] + reach
@@ -595,12 +597,12 @@ fn split_of_edge(
             continue;
         };
         let point = place.point.get();
+        let at = [point.x, point.y, point.z];
         if point.distance(p_start) > sew_tol
             && point.distance(p_end) > sew_tol
-            && !stops
-                .iter()
-                .any(|(_, existing)| existing.get().distance(point) <= sew_tol)
+            && places.first_near(at).is_none()
         {
+            places.push(at);
             stops.push((place.parameter, place.point));
         }
     }

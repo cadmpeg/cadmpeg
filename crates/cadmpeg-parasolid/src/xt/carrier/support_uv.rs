@@ -42,6 +42,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::swept::model_surface_periods;
 use cadmpeg_ir::eval::{analytic_surface_parameters, finite_or_refusal};
+use cadmpeg_ir::geometry::nurbs::sides::side_extent;
 use cadmpeg_ir::geometry::{
     pcurve::{Pcurve, PcurveGeometry, PcurveNurbs},
     periods::unwrap_lane,
@@ -405,7 +406,8 @@ fn constant_pcurve_contradicts_chart(pcurve: &PcurveGeometry, points: &[Point3])
         return false;
     };
     let controls = nurbs.control_points();
-    !controls.is_empty() && controls.windows(2).all(|pair| pair[0] == pair[1])
+    let controls = controls.iter().map(|uv| Point3::new(uv.u, uv.v, 0.0));
+    side_extent(controls) == Some(0.0)
 }
 
 fn validated_serialized_values_lane_with_budget(

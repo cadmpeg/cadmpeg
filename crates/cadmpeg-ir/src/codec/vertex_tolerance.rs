@@ -51,7 +51,7 @@ use crate::annotations::{
     AnnotationBuilder, AnnotationKey, Annotations, ExactnessNote, FieldName, Qualifier,
 };
 use crate::brep::Topology;
-use crate::eval::admission::ModelEvaluationPass;
+use crate::eval::admission::{EvaluationAdmission, ModelEvaluationPass};
 use crate::eval::carrier_ends::{
     compared_chunks, pcurve_image_comparisons, ComparedCarrier, CurveEndComparisons,
     VertexComparison,
@@ -1372,7 +1372,7 @@ fn sampled_curve_distance(
 fn nearest_sampled(
     domain: [f64; 2],
     knots: &[f64],
-    samples: usize,
+    samples: u32,
     point: Point3,
     at: impl Fn(f64) -> Result<crate::scalar::FinitePoint3, EvaluationFailure<Point3>>,
 ) -> Result<Option<f64>, ResourceLimit> {

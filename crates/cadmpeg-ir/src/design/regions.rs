@@ -68,6 +68,13 @@ impl Nearness {
     }
 }
 
+/// The largest gap between two curve ends that the region search closes, for
+/// a Sketch whose lengths are good to `tolerance`.
+#[must_use]
+pub fn joint_gap(tolerance: f64) -> f64 {
+    Nearness::new(tolerance).gap
+}
+
 /// The role of a sketch entity when checking whether it can bound a region.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntityRole {

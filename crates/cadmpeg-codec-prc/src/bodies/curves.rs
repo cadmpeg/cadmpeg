@@ -65,15 +65,22 @@ pub(crate) fn carrier_range(
         CurveInputKind::Line => Some([start * scale, end * scale]),
         CurveInputKind::Circle { .. } => conic_range([start, end]),
         CurveInputKind::Ellipse { rx, ry } => {
-            let shift = if rx.abs() >= ry.abs() {
-                0.0
-            } else {
-                std::f64::consts::FRAC_PI_2
-            };
-            conic_range([start - shift, end - shift])
+            let (_, shift) = ellipse_of([*rx, *ry]).ok()?;
+            conic_range([start + shift, end + shift])
         }
         _ => Some([start, end]),
     }
+}
+
+/// The ellipse of a `CRV_Ellipse` with these semiaxes along x and y, and the
+/// amount by which its parameter differs from the parameter of the record.
+fn ellipse_of(semiaxes: [f64; 2]) -> Result<(EllipseCurve, f64), &'static str> {
+    EllipseCurve::try_from_semiaxes(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        semiaxes.map(f64::abs),
+    )
 }
 
 /// `range` in the form that CADIR admits on a circle or an ellipse.
@@ -427,37 +434,22 @@ impl CurveLowerer<'_> {
                     }
                 }
             }
-            CurveInputKind::Ellipse { rx, ry } => {
-                let a = rx.abs() * s;
-                let b = ry.abs() * s;
-                let (major, minor, ref_dir) = if a >= b {
-                    (a, b, Vector3::new(1.0, 0.0, 0.0))
-                } else {
-                    (b, a, Vector3::new(0.0, 1.0, 0.0))
-                };
-                match EllipseCurve::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    ref_dir,
-                    major,
-                    minor,
-                ) {
-                    Ok(ellipse) => {
-                        let geom = self.wrap_transform(
-                            SolvedCurveGeometry::Ellipse(ellipse),
-                            input.transform,
-                            "CRV_Ellipse",
-                        );
-                        self.push_solved(idx, geom, range)?
-                    }
-                    Err(err) => {
-                        self.losses.push(BodyLoss::CurveUnsupported(format!(
-                            "CRV_Ellipse #{idx}: {err}"
-                        )));
-                        self.push_solved(idx, SolvedCurveGeometry::Unknown { record: None }, None)?
-                    }
+            CurveInputKind::Ellipse { rx, ry } => match ellipse_of([rx * s, ry * s]) {
+                Ok((ellipse, _)) => {
+                    let geom = self.wrap_transform(
+                        SolvedCurveGeometry::Ellipse(ellipse),
+                        input.transform,
+                        "CRV_Ellipse",
+                    );
+                    self.push_solved(idx, geom, range)?
                 }
-            }
+                Err(err) => {
+                    self.losses.push(BodyLoss::CurveUnsupported(format!(
+                        "CRV_Ellipse #{idx}: {err}"
+                    )));
+                    self.push_solved(idx, SolvedCurveGeometry::Unknown { record: None }, None)?
+                }
+            },
             CurveInputKind::Parabola {
                 focal_length,
                 parameterization_type,

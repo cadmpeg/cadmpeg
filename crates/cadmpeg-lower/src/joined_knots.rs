@@ -5,7 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::index_from_u32;
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface};
 use cadmpeg_ir::math::Point3;
 
 /// One parameter direction of a spline as its record states it.
@@ -60,7 +60,7 @@ pub fn knot_runs(knots: &[f64]) -> (Vec<f64>, Vec<usize>) {
 pub fn curve_direction(
     n: &NurbsCurve,
     tolerance: f64,
-) -> Direction<'_, impl Fn(usize, usize) -> (Point3, f64) + '_> {
+) -> Direction<'_, impl Fn(usize, usize) -> Option<(Point3, f64)> + '_> {
     Direction {
         knots: n.knots(),
         degree: index_from_u32(n.degree()),
@@ -68,9 +68,10 @@ pub fn curve_direction(
         rows: n.pole_count(),
         across: 1,
         tolerance,
-        pole: |row: usize, _: usize| match n.pole_rows() {
-            NurbsPoles3::Polynomial { points } => (points[row].get(), 1.0),
-            NurbsPoles3::Rational { points } => (points[row].point.get(), points[row].weight.get()),
+        pole: |row: usize, _: usize| {
+            let poles = n.pole_rows();
+            let weight = poles.weight_at(row).unwrap_or(1.0);
+            poles.point_at(row).map(|point| (point.get(), weight))
         },
     }
 }
@@ -80,7 +81,7 @@ pub fn surface_direction(
     n: &NurbsSurface,
     along_u: bool,
     tolerance: f64,
-) -> Direction<'_, impl Fn(usize, usize) -> (Point3, f64) + '_> {
+) -> Direction<'_, impl Fn(usize, usize) -> Option<(Point3, f64)> + '_> {
     let (knots, degree, periodic, rows, across) = if along_u {
         let (rows, across) = (n.u_count(), n.v_count());
         (n.u_knots(), n.u_degree(), n.u_periodic(), rows, across)
@@ -96,11 +97,11 @@ pub fn surface_direction(
         across,
         tolerance,
         pole: move |row: usize, across: usize| {
-            if along_u {
+            Some(if along_u {
                 weighted_pole(n, row, across)
             } else {
                 weighted_pole(n, across, row)
-            }
+            })
         },
     }
 }
@@ -113,7 +114,7 @@ pub fn weighted_pole(n: &NurbsSurface, u: usize, v: usize) -> (Point3, f64) {
     }
 }
 
-impl<F: Fn(usize, usize) -> (Point3, f64)> Direction<'_, F> {
+impl<F: Fn(usize, usize) -> Option<(Point3, f64)>> Direction<'_, F> {
     fn breaks(&self) -> impl Iterator<Item = Break> + '_ {
         let mut before = 0_usize;
         let runs = self.knots.chunk_by(|left, right| left == right);
@@ -139,8 +140,11 @@ impl<F: Fn(usize, usize) -> (Point3, f64)> Direction<'_, F> {
     fn meets(&self, at: &Break) -> bool {
         let (mut ratio, mut gap, mut share) = (None, 0.0_f64, 0.0_f64);
         for across in 0..self.across {
-            let (last, last_weight) = (self.pole)(at.last, across);
-            let (first, first_weight) = (self.pole)(at.first, across);
+            let (Some((last, last_weight)), Some((first, first_weight))) =
+                ((self.pole)(at.last, across), (self.pole)(at.first, across))
+            else {
+                return false;
+            };
             let ratio = *ratio.get_or_insert(last_weight / first_weight);
             let departure = (first_weight * ratio / last_weight - 1.0).abs();
             if !departure.is_finite() {
@@ -157,7 +161,7 @@ impl<F: Fn(usize, usize) -> (Point3, f64)> Direction<'_, F> {
 
     fn poles(&self) -> impl Iterator<Item = (Point3, f64)> + '_ {
         let places = (0..self.rows).flat_map(move |row| (0..self.across).map(move |at| (row, at)));
-        places.map(move |(row, at)| (self.pole)(row, at))
+        places.filter_map(move |(row, at)| (self.pole)(row, at))
     }
 
     /// The diagonal of the box around the poles.
@@ -218,7 +222,7 @@ impl<F: Fn(usize, usize) -> (Point3, f64)> Direction<'_, F> {
                 return None;
             }
             poles.extend((next..=at.last).map(|pole| (pole, factor)));
-            factor *= (self.pole)(at.last, 0).1 / (self.pole)(at.first, 0).1;
+            factor *= (self.pole)(at.last, 0)?.1 / (self.pole)(at.first, 0)?.1;
             next = at.first.checked_add(1)?;
         }
         poles.extend((next..end).map(|pole| (pole, factor)));
@@ -227,7 +231,7 @@ impl<F: Fn(usize, usize) -> (Point3, f64)> Direction<'_, F> {
             .flat_map(|(row, _)| (0..self.across).map(move |at| (*row, at)));
         let positive = stated
             .into_iter()
-            .all(|(row, at)| (self.pole)(row, at).1 > 0.0);
+            .all(|(row, at)| (self.pole)(row, at).is_some_and(|(_, weight)| weight > 0.0));
         positive.then_some(Joined {
             knots,
             multiplicities,

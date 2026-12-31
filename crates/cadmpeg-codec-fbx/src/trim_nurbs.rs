@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::SpanBasis;
+use cadmpeg_ir::geometry::nurbs::reverse_spline_lanes;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
 use cadmpeg_ir::geometry::{
@@ -21,7 +22,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{reflected_knots, FinitePoint2, FinitePoint3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
@@ -139,12 +140,12 @@ impl UvSegment {
     }
 
     fn reversed(&self) -> Option<Self> {
-        let knots = reflected_knots(&self.knots, [self.t0, self.t1]);
+        let (mut knots, mut points) = (self.knots.clone(), self.points.clone());
+        let ends = [self.t0, self.t1];
+        reverse_spline_lanes(&mut knots, &mut points, None::<&mut [f64]>, ends);
         if !knots.iter().all(|knot| knot.is_finite()) {
             return None;
         }
-        let mut points = self.points.clone();
-        points.reverse();
         Some(Self {
             order: self.order,
             knots,

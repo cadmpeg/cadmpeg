@@ -2,7 +2,7 @@
 
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_6, PI, TAU};
 
-use super::{exact_range, instances, same_surface, traces, Carriers};
+use super::{exact_range, instances, same_surface, samples, traces, Carriers};
 use crate::brep::convert::nurbs_only;
 use crate::brep::primitive::cube;
 use crate::brep::solid::{decode, Packed};
@@ -382,4 +382,13 @@ fn carriers_are_counted_refused_only_where_the_file_has_no_face_or_edge() {
     assert_eq!(decode(&packed).expect("decode").carriers, 0);
     packed.exact.faces.insert(12, planes[0].clone());
     assert_eq!(decode(&packed).expect("decode").carriers, 1);
+}
+
+#[test]
+fn the_samples_of_a_span_wider_than_the_real_range_are_finite() {
+    let range = [-1e308, 1e308];
+    let found = samples(&range, range);
+    assert!(found.iter().all(|t| t.is_finite()), "{found:?}");
+    assert_eq!(found.first(), Some(&range[0]));
+    assert_eq!(found.last(), Some(&range[1]));
 }

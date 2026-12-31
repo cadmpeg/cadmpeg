@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_ir::eval::jet_section::RollingBallJetSection;
@@ -223,6 +224,8 @@ struct TensorRow<'a> {
     knots: &'a [f64],
     degree: usize,
     poles: Vec<[[f64; 4]; 2]>,
+    /// The basis of the last parameter, reused from one point to the next.
+    buffer: RefCell<Vec<f64>>,
 }
 
 impl<'a> Tensor<'a> {
@@ -251,10 +254,17 @@ impl<'a> Tensor<'a> {
     }
 
     fn row(&self, u: f64) -> Option<TensorRow<'a>> {
-        let (first, basis) = basis(self.knots[0], self.degrees[0], self.poles.len(), u)?;
+        let mut buffer = Vec::new();
+        let (first, values, slopes) = basis(
+            self.knots[0],
+            self.degrees[0],
+            self.poles.len(),
+            u,
+            &mut buffer,
+        )?;
         let columns = self.poles.first()?;
         let mut poles = vec![[[0.0; 4]; 2]; columns.len()];
-        for (row, &[value, slope]) in self.poles.get(first..)?.iter().zip(&basis) {
+        for ((row, &value), &slope) in self.poles.get(first..)?.iter().zip(values).zip(slopes) {
             for ([point, along_u], pole) in poles.iter_mut().zip(row) {
                 *point = add_scaled(*point, value, pole);
                 *along_u = add_scaled(*along_u, slope, pole);
@@ -264,21 +274,25 @@ impl<'a> Tensor<'a> {
             knots: self.knots[1],
             degree: self.degrees[1],
             poles,
+            buffer: RefCell::new(Vec::new()),
         })
     }
 }
 
 impl TensorRow<'_> {
     fn offset_point(&self, v: f64, distance: f64) -> Option<Point3> {
-        let (first, basis) = basis(self.knots, self.degree, self.poles.len(), v)?;
+        let mut buffer = self.buffer.borrow_mut();
+        let (first, values, slopes) =
+            basis(self.knots, self.degree, self.poles.len(), v, &mut buffer)?;
         let [mut point, mut du, mut dv] = [[0.0; 4]; 3];
-        for ([pole, along_u], &[value, slope]) in self.poles.get(first..)?.iter().zip(&basis) {
+        let rows = self.poles.get(first..)?.iter().zip(values).zip(slopes);
+        for (([pole, along_u], &value), &slope) in rows {
             point = add_scaled(point, value, pole);
             du = add_scaled(du, value, along_u);
             dv = add_scaled(dv, slope, pole);
         }
         let weight = point[3];
-        let largest = self.poles[first..first + basis.len()]
+        let largest = self.poles[first..first + values.len()]
             .iter()
             .fold(0.0_f64, |most, [pole, _]| most.max(pole[3].abs()));
         if !eval::nurbs_weight_holds(weight, largest, self.degree, 0) {
@@ -304,30 +318,25 @@ fn add_scaled([x, y, z, w]: [f64; 4], weight: f64, pole: &[f64; 4]) -> [f64; 4] 
     ]
 }
 
-fn basis(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<(usize, Vec<[f64; 2]>)> {
+/// The first pole that bears on `t`, with the basis values and their
+/// derivatives, both held in `buffer`.
+fn basis<'a>(
+    knots: &[f64],
+    degree: usize,
+    count: usize,
+    t: f64,
+    buffer: &'a mut Vec<f64>,
+) -> Option<(usize, &'a [f64], &'a [f64])> {
     let (lo, hi) = (*knots.get(degree)?, *knots.get(count)?);
     if degree == 0 || !(lo..=hi).contains(&t) || lo >= hi {
         return None;
     }
     let order = degree.checked_add(1)?;
-    let [mut values, mut slopes] = [(); 2].map(|()| {
-        let mut row = Vec::with_capacity(order);
-        row.resize(order, 0.0_f64);
-        row
-    });
-    let span = fill_bspline_basis_with_partials::<true>(
-        knots,
-        degree,
-        count,
-        t,
-        &mut values,
-        &mut slopes,
-    )?;
-    let rows = values
-        .into_iter()
-        .zip(slopes)
-        .map(|(value, slope)| [value, slope]);
-    Some((span.checked_sub(degree)?, rows.collect()))
+    buffer.clear();
+    buffer.resize(order.checked_mul(2)?, 0.0);
+    let (values, slopes) = buffer.split_at_mut(order);
+    let span = fill_bspline_basis_with_partials::<true>(knots, degree, count, t, values, slopes)?;
+    Some((span.checked_sub(degree)?, values, slopes))
 }
 
 pub(in crate::families::freeform) fn rolling(

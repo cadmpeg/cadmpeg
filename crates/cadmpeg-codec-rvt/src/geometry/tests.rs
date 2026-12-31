@@ -1226,3 +1226,31 @@ fn surfrev_pole_large_uv_terminates_without_looping() {
     assert_eq!(out.len(), 2);
     assert!(out[0][0].is_finite() && out[1][0].is_finite());
 }
+
+#[test]
+fn a_concave_facet_is_cut_inside_its_outline() {
+    let points = [[0.0, 0.0], [1.0, 1.0], [2.0, 0.0], [1.0, 3.0]];
+    let topology = node(
+        "FacetedTopology",
+        1,
+        vec![
+            (
+                "m_pointsArr",
+                FieldValue::Array(points.map(|[x, y]| pt3([x, y, 0.0])).into()),
+            ),
+            (
+                "m_facetsArr",
+                FieldValue::Array(vec![i_arr(&[0, 1, 2, 3])].into()),
+            ),
+        ],
+    );
+
+    let (_, triangles, _) =
+        crate::geometry::mesh::read_points_and_facets(&topology).expect("the facet");
+
+    assert_eq!(triangles.len(), 2);
+    assert!(
+        triangles.iter().all(|triangle| triangle.contains(&1)),
+        "{triangles:?}"
+    );
+}

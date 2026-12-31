@@ -17,7 +17,7 @@ use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, Intcurve
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::scaling::ParameterUnit;
+use cadmpeg_ir::geometry::scaling::{ParameterUnit, ProceduralSurfaceUnits};
 use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -293,7 +293,7 @@ fn is_line_curve_geometry(geometry: &CurveGeometry) -> bool {
             None => return false,
         },
     };
-    matches!(solved.unplaced(), SolvedCurveGeometry::Line(_))
+    ParameterUnit::of_solved_curve(solved.unplaced()) == Some(ParameterUnit::Length)
 }
 
 /// The scales of `u` and `v` on a solved surface under a uniform length
@@ -364,28 +364,25 @@ fn resolve_surface_scales(
                     1.0
                 }
             };
-            let support = match def {
-                // Sweep direction vectors scale with `factor`, so only the directrix parameter scales.
-                ProceduralSurfaceDefinition::Extrusion(p) => {
-                    return Ok(Some([directrix_scale(p.directrix()), 1.0]));
+            let support = match ProceduralSurfaceUnits::of(def) {
+                Some(ProceduralSurfaceUnits::Directrix {
+                    curve,
+                    transposed,
+                    across,
+                }) => {
+                    let along = directrix_scale(curve);
+                    let across = across.scale(factor, 1.0);
+                    return Ok(Some(if transposed {
+                        [across, along]
+                    } else {
+                        [along, across]
+                    }));
                 }
-                ProceduralSurfaceDefinition::LinearSweep(p) => {
-                    return Ok(Some([directrix_scale(p.directrix()), 1.0]));
+                Some(ProceduralSurfaceUnits::Stated(units)) => {
+                    return Ok(Some(units.map(|unit| unit.scale(factor, 1.0))));
                 }
-                ProceduralSurfaceDefinition::AxisRevolution(p) => {
-                    return Ok(Some([1.0, directrix_scale(p.directrix())]));
-                }
-                ProceduralSurfaceDefinition::Revolution(p) => {
-                    let s = directrix_scale(p.directrix());
-                    return Ok(Some(if *p.transposed() { [1.0, s] } else { [s, 1.0] }));
-                }
-                ProceduralSurfaceDefinition::Offset(p) => p.support(),
-                ProceduralSurfaceDefinition::ParallelOffset(p) => p.support(),
-                ProceduralSurfaceDefinition::Subset(p) => p.support(),
-                ProceduralSurfaceDefinition::SubSurface(p) => p.support(),
-                ProceduralSurfaceDefinition::CurveBounded { support, .. } => support,
-                ProceduralSurfaceDefinition::Replica { source, .. } => source,
-                _ => return Ok(None),
+                Some(ProceduralSurfaceUnits::Support(support)) => support,
+                None => return Ok(None),
             };
             let _depth = ctx.enter_nested("asm surface parameter scale nesting")?;
             let Some(support_geom) = surface_by_id.get(support) else {

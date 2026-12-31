@@ -9,6 +9,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::scalar::{interpolate, parameter_fraction, FiniteReal};
 
 use crate::brep::convert::{evaluate, surface_domain, surface_point};
 use crate::brep::{
@@ -507,9 +508,10 @@ fn samples(knots: &[f64], range: [f64; 2]) -> Vec<f64> {
     joints.dedup();
     let mut out = Vec::new();
     for pair in joints.windows(2) {
-        for step in 0..SPAN_SAMPLES {
-            out.push(pair[0] + (pair[1] - pair[0]) * f64::from(step) / f64::from(SPAN_SAMPLES));
-        }
+        out.extend((0..SPAN_SAMPLES).filter_map(|step| {
+            let fraction = f64::from(step) / f64::from(SPAN_SAMPLES);
+            interpolate(pair[0], pair[1], fraction).map(FiniteReal::get)
+        }));
     }
     out.push(range[1]);
     out
@@ -682,8 +684,8 @@ fn traces(brep: &Brep, surface: &AnalyticSurface, oriented: usize) -> Option<boo
         (Catalog::Nurbs, curve) => {
             let curve = brep.nurbs_curves.get(curve)?;
             for t in samples(&pcurve.knots, domain) {
-                let part = (t - domain[0]) / (domain[1] - domain[0]);
-                let place = evaluate(curve, ends[0] + (ends[1] - ends[0]) * part)?;
+                let part = parameter_fraction(t, domain[0], domain[1])?.get();
+                let place = evaluate(curve, interpolate(ends[0], ends[1], part)?.get())?;
                 if !meets(on_surface(t)?, place) {
                     return Some(false);
                 }

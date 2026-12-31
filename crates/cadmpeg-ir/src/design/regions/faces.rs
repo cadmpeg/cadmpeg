@@ -11,6 +11,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::f64::consts::{PI, TAU};
 
+use super::nesting::Nesting;
 use super::{distance, Arrangement, Curve, Nearness, Projected, Slot, UNREAD_CURVE};
 use crate::design::ids::SketchEntityId;
 use crate::design::ops::sketch::{Sketch, SketchLoop};
@@ -1010,16 +1011,11 @@ impl Arrangement {
         let holder = |at: Point2, but: Option<usize>| {
             let end = order.partition_point(|&i| outer[i].bounds[0].u - end_gap <= at.u + end_gap);
             let start = prefix[..end].partition_point(|&high| high + end_gap < at.u - end_gap);
-            order[start..end]
+            let holding = order[start..end]
                 .iter()
                 .copied()
-                .filter(|&i| Some(part(outer[i])) != but && graph.encloses(outer[i], at))
-                .min_by(|&a, &b| {
-                    outer[a]
-                        .doubled_area
-                        .total_cmp(&outer[b].doubled_area)
-                        .then(a.cmp(&b))
-                })
+                .filter(|&i| Some(part(outer[i])) != but && graph.encloses(outer[i], at));
+            Nesting::least(holding, |i| Some(outer[i].doubled_area))
         };
         let mut pinched_outside = false;
         for walk in walks.iter().filter(|walk| walk.doubled_area <= 0.0) {

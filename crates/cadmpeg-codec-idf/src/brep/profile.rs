@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::design::regions::nesting::Nesting;
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::math::portable::Portable;
@@ -425,31 +426,16 @@ pub(super) fn validate_loop_disjointness(loops: &[Loop2D]) -> Result<(), String>
 }
 
 pub(super) fn build_islands(loops: &mut [Loop2D]) -> Vec<Island2D> {
-    let n = loops.len();
-    let mut parents: Vec<Option<usize>> = loops.iter().map(|_| None).collect();
-    let mut depths: Vec<usize> = loops.iter().map(|_| 0).collect();
-
-    for i in 0..n {
-        let Some(sample) = loops[i].sample_point() else {
-            continue;
-        };
-        let mut best_parent: Option<(usize, f64)> = None;
-        let mut depth = 0usize;
-        for (j, candidate) in loops.iter().enumerate() {
-            if i == j {
-                continue;
-            }
-            if point_strictly_inside_loop(sample, candidate) {
-                depth = depth.checked_add(1).unwrap_or(depth);
-                let cand_area = candidate.signed_area.abs();
-                if best_parent.is_none_or(|(_, area)| cand_area < area) {
-                    best_parent = Some((j, cand_area));
-                }
-            }
-        }
-        depths[i] = depth;
-        parents[i] = best_parent.map(|(p, _)| p);
-    }
+    let samples: Vec<_> = loops.iter().map(Loop2D::sample_point).collect();
+    let nesting = Nesting::new(loops.len(), |outer, inner| {
+        samples[inner].is_some_and(|sample| point_strictly_inside_loop(sample, &loops[outer]))
+    });
+    let depths: Vec<usize> = (0..loops.len())
+        .map(|at| nesting.around(at).len())
+        .collect();
+    let parents: Vec<Option<usize>> = (0..loops.len())
+        .map(|at| nesting.least_around(at, |outer| Some(loops[outer].signed_area.abs())))
+        .collect();
 
     let mut island_map: Vec<Option<usize>> = loops.iter().map(|_| None).collect();
     let mut islands: Vec<Island2D> = Vec::new();

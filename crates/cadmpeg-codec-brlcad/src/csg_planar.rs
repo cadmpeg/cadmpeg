@@ -12,6 +12,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, EdgeId};
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::topology::{Color, Loop, LoopBoundary, LoopRing, Sense};
 use cadmpeg_ir::CadIr;
 
@@ -500,7 +501,7 @@ pub(crate) fn lower_arbn(
 
     for &(normal, d) in &planes {
         let mut next_faces = Vec::with_capacity(poly.len().checked_add(1).unwrap_or(poly.len()));
-        let mut cap_points: Vec<[f64; 3]> = Vec::new();
+        let mut caps = PointGrid::<[f64; 3], 3>::new(eps * 10.0);
         let mut clipped_any = false;
 
         for face in poly {
@@ -509,7 +510,7 @@ pub(crate) fn lower_arbn(
                 clipped_any = true;
             }
             for p in inters {
-                push_unique_point(&mut cap_points, p, eps * 10.0);
+                caps.weld(p);
             }
             if kept.len() >= 3 {
                 next_faces.push(ClipFace {
@@ -520,6 +521,7 @@ pub(crate) fn lower_arbn(
             }
         }
 
+        let cap_points = caps.into_points();
         if clipped_any && cap_points.len() >= 3 {
             let mut order: Vec<usize> = (0..cap_points.len()).collect();
             order_coplanar_ccw(&cap_points, &mut order, normal);
@@ -592,12 +594,6 @@ fn initial_bounding_cube(b: f64) -> Vec<ClipFace> {
             is_sentinel: true,
         })
         .collect()
-}
-
-fn push_unique_point(points: &mut Vec<[f64; 3]>, p: [f64; 3], tol: f64) {
-    if !points.iter().any(|&q| v_dist(p, q) <= tol) {
-        points.push(p);
-    }
 }
 
 fn clip_polygon_halfspace(

@@ -11,6 +11,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::compare::floats_agree;
+use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::geometry::periods::{ring_band, RingBand, RING_BAND_RATIO};
 use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::Point3;
@@ -290,14 +291,13 @@ fn rectangle(domain: [[f64; 2]; 2], frame: &Frame, holes: &[Vec<Node>]) -> Vec<N
 }
 
 struct Outline {
-    region: usize,
     corners: Vec<Uv>,
     area: f64,
     extent: [[f64; 2]; 2],
 }
 
 impl Outline {
-    fn new(region: usize, outer: &[Node]) -> Self {
+    fn new(outer: &[Node]) -> Self {
         let corners = uvs(outer);
         let extent = std::array::from_fn(|axis| {
             corners
@@ -307,7 +307,6 @@ impl Outline {
                 })
         });
         Self {
-            region,
             area: signed_area(&corners).abs(),
             corners,
             extent,
@@ -345,28 +344,30 @@ fn assign(
     if holes.is_empty() {
         return Ok(regions);
     }
-    let mut outlines: Vec<Outline> = regions
+    let outlines: Vec<Outline> = regions
         .iter()
-        .enumerate()
-        .map(|(at, region)| Outline::new(at, &region.outer))
+        .map(|region| Outline::new(&region.outer))
         .collect();
-    outlines.sort_by(|a, b| a.area.total_cmp(&b.area));
+    let mut holding = Vec::new();
+    let mut shifts = vec![[0.0; 2]; outlines.len()];
     for mut hole in holes {
         let Some(probe) = hole.first().map(|node| node.uv) else {
             continue;
         };
-        let mut found = None;
-        for outline in &outlines {
-            if let Some(shift) = outline.shift_inside(probe, frame.periods)? {
-                found = Some((outline.region, shift));
-                break;
+        holding.clear();
+        for (region, (outline, shift)) in outlines.iter().zip(&mut shifts).enumerate() {
+            if let Some(found) = outline.shift_inside(probe, frame.periods)? {
+                *shift = found;
+                holding.push(region);
             }
         }
-        let Some((region, [du, dv])) = found else {
+        let owner = Nesting::least(holding.iter().copied(), |at| Some(outlines[at].area));
+        let Some(region) = owner else {
             return Err(Refusal::misoriented(
                 "an inner loop lies outside every outer loop",
             ));
         };
+        let [du, dv] = shifts[region];
         for node in &mut hole {
             node.uv = [node.uv[0] + du, node.uv[1] + dv];
         }

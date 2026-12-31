@@ -22,6 +22,7 @@ use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::placement::{placed_curve, placed_surface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::scaling::ParameterUnit;
 use cadmpeg_ir::geometry::{
     CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
     SurfaceGeometry,
@@ -533,7 +534,7 @@ fn scale_topology(
         let mut param_scale = [1.0, 1.0];
         match &mut surface.geometry {
             SurfaceGeometry::Solved(solved) => {
-                param_scale = surface_parameter_scales(ctx, solved, s)?;
+                param_scale = surface_parameter_scales(solved, s);
                 let owned =
                     std::mem::replace(solved, SolvedSurfaceGeometry::Unknown { record: None });
                 match owned.scaled_owned(ctx, scale)? {
@@ -543,7 +544,7 @@ fn scale_topology(
             }
             SurfaceGeometry::Procedural { cache, .. } => {
                 if let Some(solved) = cache {
-                    param_scale = surface_parameter_scales(ctx, solved, s)?;
+                    param_scale = surface_parameter_scales(solved, s);
                     let owned =
                         std::mem::replace(solved, SolvedSurfaceGeometry::Unknown { record: None });
                     match owned.scaled_owned(ctx, scale)? {
@@ -574,8 +575,9 @@ fn scale_topology(
         let mut param_scale = None;
         match &mut curve.geometry {
             CurveGeometry::Solved(solved) => {
-                param_scale =
-                    matches!(solved.unplaced(), SolvedCurveGeometry::Line(_)).then_some(scale);
+                param_scale = (ParameterUnit::of_solved_curve(solved.unplaced())
+                    == Some(ParameterUnit::Length))
+                .then_some(scale);
                 let owned =
                     std::mem::replace(solved, SolvedCurveGeometry::Unknown { record: None });
                 match owned.scaled_owned(ctx, scale)? {
@@ -585,8 +587,9 @@ fn scale_topology(
             }
             CurveGeometry::Procedural { cache, .. } => {
                 if let Some(solved) = cache {
-                    param_scale =
-                        matches!(solved.unplaced(), SolvedCurveGeometry::Line(_)).then_some(scale);
+                    param_scale = (ParameterUnit::of_solved_curve(solved.unplaced())
+                        == Some(ParameterUnit::Length))
+                    .then_some(scale);
                     let owned =
                         std::mem::replace(solved, SolvedCurveGeometry::Unknown { record: None });
                     match owned.scaled_owned(ctx, scale)? {
@@ -889,23 +892,9 @@ fn scale_procedural_curve(
     Ok(())
 }
 
-fn surface_parameter_scales(
-    ctx: &DecodeContext<'_>,
-    geometry: &SolvedSurfaceGeometry,
-    scale: f64,
-) -> Result<[f64; 2], CodecError> {
-    Ok(match geometry {
-        SolvedSurfaceGeometry::Plane(_) => [scale, scale],
-        SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_) => [1.0, scale],
-        SolvedSurfaceGeometry::Sphere(_) | SolvedSurfaceGeometry::Torus(_) => [1.0, 1.0],
-        SolvedSurfaceGeometry::Transformed(placed) => {
-            let _depth = ctx.enter_nested("vwx surface parameter scale nesting")?;
-            surface_parameter_scales(ctx, placed.basis(), scale)?
-        }
-        SolvedSurfaceGeometry::Nurbs { .. }
-        | SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => [1.0, 1.0],
-    })
+fn surface_parameter_scales(geometry: &SolvedSurfaceGeometry, scale: f64) -> [f64; 2] {
+    ParameterUnit::of_solved_surface(geometry.unplaced())
+        .map_or([1.0, 1.0], |units| units.map(|unit| unit.scale(scale, 1.0)))
 }
 
 /// Where [`apply_placement`] put a placement.

@@ -11,6 +11,7 @@ use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 use cadmpeg_ir::geometry::pcurve::{
     HarmonicPcurve, LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs,
 };
+use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::{Point2, Point3};
@@ -781,15 +782,22 @@ fn build_projected_pcurve(
     Some((PcurveGeometry::Nurbs { nurbs: pcn }, [0.0, 1.0]))
 }
 
+/// Whether `uv` lies on a pole of `surface`, where every first parameter has
+/// one point.
 fn is_singular_uv(surface: &SolvedSurfaceGeometry, uv: Vec2) -> bool {
-    match surface {
-        SolvedSurfaceGeometry::Cone(cone) => {
-            let local_r = cone.radius().get() + uv[1] * cone.half_angle().get().tan();
-            local_r.abs() <= POLE_RADIUS_TOL
-        }
-        SolvedSurfaceGeometry::Sphere(_) => (uv[1].abs() - PI * 0.5).abs() <= POLE_RADIUS_TOL,
-        _ => false,
-    }
+    let Some(form) = RevolvedForm::of(surface) else {
+        return false;
+    };
+    // The distance from a pole, as the radius there.
+    let slope = match form.profile {
+        RevolvedProfile::Ruled { slope, .. } => slope.abs(),
+        RevolvedProfile::Circular { .. } => 1.0,
+    };
+    form.profile
+        .poles()
+        .into_iter()
+        .flatten()
+        .any(|pole| (uv[1] - pole).abs() * slope <= POLE_RADIUS_TOL)
 }
 
 /// Fits a clamped interpolating cubic B-spline through `pts` on uniform domain `[0.0, 1.0]`.

@@ -18,9 +18,11 @@ use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::eval::end_order::{
     clamped_edge_tolerance, sense_from_arc_length, EndMisses, EndOrder,
 };
+use cadmpeg_ir::geometry::nurbs::sides::side_extent;
 use cadmpeg_ir::math::array::{cross, distance, dot, norm, scale, sub};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::interpolate;
 use cadmpeg_ir::topology::shell_volume::{mean_and_spread, turn_about};
 use cadmpeg_ir::topology::Sense;
 use std::collections::{BTreeMap, BTreeSet};
@@ -226,15 +228,21 @@ fn collapsed(curve: &CurveGeometry<3>) -> bool {
     let Some([low, high]) = super::eval::curve_interval(curve) else {
         return false;
     };
-    let Some(start) = super::eval::curve_point(curve, low) else {
-        return false;
-    };
-    (1..=COLLAPSE_SAMPLES).all(|step| {
-        let fraction = cadmpeg_core::convert::f64_from_index(step).unwrap_or(0.0)
-            / cadmpeg_core::convert::f64_from_index(COLLAPSE_SAMPLES).unwrap_or(1.0);
-        super::eval::curve_point(curve, low + (high - low) * fraction)
-            .is_some_and(|point| distance(point, start) <= ENDPOINT_TOLERANCE)
-    })
+    let mut samples = [Point3::new(0.0, 0.0, 0.0); COLLAPSE_SAMPLES + 1];
+    let last = samples.len() - 1;
+    for (step, sample) in samples.iter_mut().enumerate() {
+        let fraction = cadmpeg_core::convert::f64_from_index(step)
+            .zip(cadmpeg_core::convert::f64_from_index(last))
+            .map(|(step, last)| step / last);
+        let Some([x, y, z]) = fraction
+            .and_then(|fraction| interpolate(low, high, fraction))
+            .and_then(|t| super::eval::curve_point(curve, t.get()))
+        else {
+            return false;
+        };
+        *sample = Point3::new(x, y, z);
+    }
+    side_extent(samples).is_some_and(|extent| extent <= ENDPOINT_TOLERANCE)
 }
 
 fn face_topology(model: &ExactModel, face: usize, budget: &WorkBudget) -> FaceTopology {
