@@ -247,14 +247,14 @@ fn passes_cross(sides: &[PlanarSegment], first: usize, second: usize) -> bool {
         let incoming = &sides[(at + sides.len() - 1) % sides.len()];
         direction(incoming, 1.0, false).zip(direction(&sides[at], 0.0, true))
     };
-    let Some(((a, b), (c, d))) = ways(first).zip(ways(second)) else {
+    let Some(((in_way, out_way), (other_in, other_out))) = ways(first).zip(ways(second)) else {
         return false;
     };
     let angle = |way: [f64; 2]| {
-        let turn = way[1].portable_atan2(way[0]) - a[1].portable_atan2(a[0]);
+        let turn = way[1].portable_atan2(way[0]) - in_way[1].portable_atan2(in_way[0]);
         turn.rem_euclid(TAU)
     };
-    let end = angle(b);
+    let end = angle(out_way);
     let between = |way: [f64; 2]| {
         let at = angle(way);
         if at <= EPS_PARALLEL || at >= TAU - EPS_PARALLEL || (at - end).abs() <= EPS_PARALLEL {
@@ -263,7 +263,10 @@ fn passes_cross(sides: &[PlanarSegment], first: usize, second: usize) -> bool {
             Some(at < end)
         }
     };
-    matches!((between(c), between(d)), (Some(x), Some(y)) if x != y)
+    matches!(
+        (between(other_in), between(other_out)),
+        (Some(one), Some(other)) if one != other
+    )
 }
 
 /// Whether the loop crosses itself. Two sides that pass through each other

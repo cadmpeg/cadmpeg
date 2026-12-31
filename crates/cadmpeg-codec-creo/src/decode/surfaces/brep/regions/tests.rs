@@ -629,7 +629,7 @@ fn nested_same_winding_planar_loop_becomes_its_own_region() {
 }
 
 #[test]
-fn group_polygons_handles_shared_exact_edge_and_rejects_partial_or_identical_overlap() {
+fn group_polygons_keeps_polygons_that_share_sides_and_rejects_identical_ones() {
     let bottom = vec![[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [1.0, 2.0], [0.0, 2.0]];
     let top = vec![[0.0, 2.0], [1.0, 2.0], [4.0, 2.0], [4.0, 4.0], [0.0, 4.0]];
     // Two disjoint polygons sharing exact boundary segments along v = 2.0.
@@ -647,10 +647,13 @@ fn group_polygons_handles_shared_exact_edge_and_rejects_partial_or_identical_ove
     );
     // Identical polygons share every edge and must remain rejected.
     assert!(group_polygons(&[bottom.clone(), bottom], PolygonGroupMode::DisjointOnly).is_none());
-    // Partial edge overlap (unmatched vertex) must remain rejected.
+    // A side that only part of another side lies on is a touch.
     let left = vec![[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [0.0, 2.0]];
     let right_partial = vec![[1.0, 2.0], [5.0, 2.0], [5.0, 4.0], [1.0, 4.0]];
-    assert!(group_polygons(&[left, right_partial], PolygonGroupMode::DisjointOnly).is_none());
+    assert_eq!(
+        group_polygons(&[left, right_partial], PolygonGroupMode::DisjointOnly),
+        Some(vec![vec![0], vec![1]])
+    );
     // Nested polygon flush with one outer edge must stay rejected in DisjointOnly.
     let flush_hole = vec![[1.0, 0.0], [3.0, 0.0], [3.0, 1.0], [1.0, 1.0]];
     let outer = vec![

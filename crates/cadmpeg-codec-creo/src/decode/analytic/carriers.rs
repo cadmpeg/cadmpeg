@@ -1146,6 +1146,14 @@ pub(in crate::decode) fn polygon_strictly_contains_polygon(
     outer: &[[f64; 2]],
     inner: &[[f64; 2]],
 ) -> bool {
+    if !outer
+        .iter()
+        .chain(inner)
+        .flatten()
+        .all(|value| value.is_finite())
+    {
+        return false;
+    }
     let contact = contact([outer, inner]);
     let outer = corners(outer);
     let inner = corners(inner);

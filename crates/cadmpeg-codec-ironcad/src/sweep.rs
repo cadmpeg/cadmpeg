@@ -496,32 +496,34 @@ impl Swept {
         ctx: &DecodeContext<'_>,
         solid: &Topology,
     ) -> Result<Option<Boundary>, CodecError> {
-        // Each segment is compared with each other one.
-        let segments = self.segment_count();
+        if self.segment_count() > MAX_PROFILE_SEGMENTS {
+            return Ok(None);
+        }
+        // Each side is compared with each other one. A circle has two.
+        let sides = self.side_count();
         ctx.charge_entities(
-            u64_from_index(segments.saturating_mul(segments)),
+            u64_from_index(sides.saturating_mul(sides.saturating_sub(1)) / 2),
             "IronCAD profile crossings",
         )?;
         Ok(self.swept_boundary(solid))
     }
 
+    /// The segments of the chains, and one for each other curve.
     fn segment_count(&self) -> usize {
-        let segments = self.profile.curves.iter().map(|curve| match curve {
-            Curve::Chain(chain) => chain.segments.len(),
-            Curve::Circle { .. } => 2,
-            Curve::Construction { .. } => 0,
-        });
-        segments.fold(0, usize::saturating_add)
-    }
-
-    fn swept_boundary(&self, solid: &Topology) -> Option<Boundary> {
         let segments = self.profile.curves.iter().map(|curve| match curve {
             Curve::Chain(chain) => chain.segments.len(),
             Curve::Circle { .. } | Curve::Construction { .. } => 1,
         });
-        if segments.sum::<usize>() > MAX_PROFILE_SEGMENTS {
-            return None;
-        }
+        segments.fold(0, usize::saturating_add)
+    }
+
+    fn side_count(&self) -> usize {
+        let circles = self.profile.curves.iter();
+        let circles = circles.filter(|curve| matches!(curve, Curve::Circle { .. }));
+        self.segment_count().saturating_add(circles.count())
+    }
+
+    fn swept_boundary(&self, solid: &Topology) -> Option<Boundary> {
         let chains = self.profile.curves.iter().filter_map(|curve| match curve {
             Curve::Chain(chain) => Some(chain),
             Curve::Circle { .. } | Curve::Construction { .. } => None,
