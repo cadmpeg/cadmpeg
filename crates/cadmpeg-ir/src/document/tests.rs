@@ -977,3 +977,32 @@ fn occurrence_references_include_arrangement_feature_override_definitions() {
         .unwrap();
     assert_eq!(seen, vec![occurrence.as_str().to_owned()]);
 }
+
+#[test]
+fn a_mesh_that_is_geometry_counts_where_a_display_mesh_does_not() {
+    use crate::ids::{ProductDefinitionId, TessellationId};
+    use crate::tessellation::{Meshed, Tessellation, TessellationMesh};
+
+    let definition = || ProductDefinitionId::mint("test:model:definition#0").expect("identity");
+    let with_mesh = |of| {
+        let mut ir = CadIr::empty();
+        let mesh = TessellationMesh::List {
+            vertices: vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+            ],
+            triangles: vec![[0, 1, 2]],
+        };
+        let id = TessellationId::mint("test:model:tessellation#0").expect("identity");
+        let tessellation = Tessellation::new(id, mesh, Vec::new()).expect("mesh");
+        ir.model.tessellations.push(tessellation.with_of(of));
+        ir
+    };
+    let display = with_mesh(Meshed::Display {
+        definition: definition(),
+    });
+    assert!(!display.has_geometry_besides_display_meshes());
+    let owned = with_mesh(Meshed::definition(definition()));
+    assert!(owned.has_geometry_besides_display_meshes());
+}

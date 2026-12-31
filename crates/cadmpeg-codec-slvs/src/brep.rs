@@ -719,7 +719,8 @@ pub(crate) fn lower_cached_brep(
                     unstated = true;
                     return None;
                 };
-                Some((local, other, su == sv))
+                let along = |sense: &Sense| *sense == Sense::Forward;
+                disjoint_set::opposed_pair([(local, along(su)), (other, along(sv))])
             })
             .collect();
         let flips = disjoint_set::flips(&vec![None; member_indices.len()], pairs);

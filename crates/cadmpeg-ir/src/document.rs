@@ -38,7 +38,7 @@ use crate::native::unknown::NativeUnknownRecord;
 use crate::native::Native;
 use crate::products::{Occurrence, ProductDefinition};
 use crate::subd::SubdSurface;
-use crate::tessellation::Tessellation;
+use crate::tessellation::{Meshed, Tessellation};
 use crate::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 use crate::units::{CanonicalUnitsWire, Tolerances};
 use crate::up_axis::UpAxis;
@@ -2033,6 +2033,20 @@ impl CadIr {
         self.geometry.has_transferred_geometry()
             || !self.model.tessellations.is_empty()
             || !self.model.point_clouds.is_empty()
+    }
+
+    /// Returns whether the document holds geometry that no display mesh
+    /// stands for: a geometry carrier, a point cloud, or a mesh that is itself
+    /// geometry of its definition.
+    #[must_use]
+    pub fn has_geometry_besides_display_meshes(&self) -> bool {
+        self.geometry.has_transferred_geometry()
+            || !self.model.point_clouds.is_empty()
+            || self
+                .model
+                .tessellations
+                .iter()
+                .any(|tessellation| matches!(tessellation.of, Meshed::Definition { .. }))
     }
 
     /// Strict parser for tests that refuses any addition to the document.

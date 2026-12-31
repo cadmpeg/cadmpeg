@@ -20,7 +20,6 @@ use super::equations_scalar::{
 use super::skamp::SectionPointSource;
 use crate::decode::quadratic::Coefficient;
 
-const EPS_DIMENSION_BINDING: f64 = 1.0e-9;
 const EPS_DISTANCE_AGREEMENT: f64 = 1.0e-9;
 const EPS_SOLUTION_AGREEMENT: f64 = 1.0e-9;
 
@@ -309,9 +308,7 @@ pub(in crate::decode) fn section_equation_radius_dimensions(
                 || radius_value.is_some_and(|value| {
                     !value.is_finite()
                         || value <= 0.0
-                        || (value - dimension_value).abs()
-                            > EPS_DIMENSION_BINDING
-                                * value.abs().max(dimension_value.abs()).max(1.0)
+                        || !approximately_equal(value, dimension_value)
                 })
             {
                 return None;
@@ -783,8 +780,7 @@ pub(in crate::decode) fn solve_unsigned_dimension_coordinates(
                 else {
                     return true;
                 };
-                let scale = lhs.abs().max(equation.rhs.abs()).max(1.0);
-                (lhs - equation.rhs).abs() <= EPS_SOLUTION_AGREEMENT * scale
+                approximately_equal(lhs, equation.rhs)
             }) && component_distances.iter().all(
                 |&(first, second, coordinate, magnitude)| {
                     let Some(first) = values[local_columns[&(first, coordinate)]] else {
@@ -793,7 +789,10 @@ pub(in crate::decode) fn solve_unsigned_dimension_coordinates(
                     let Some(second) = values[local_columns[&(second, coordinate)]] else {
                         return false;
                     };
-                    approximately_equal((second - first).abs(), magnitude)
+                    // Rounding in the difference grows with the coordinates, so
+                    // they set the scale here and not the distance alone.
+                    let scale = first.abs().max(second.abs()).max(magnitude).max(1.0);
+                    ((second - first).abs() - magnitude).abs() <= EPS_DISTANCE_AGREEMENT * scale
                 },
             );
             if valid {

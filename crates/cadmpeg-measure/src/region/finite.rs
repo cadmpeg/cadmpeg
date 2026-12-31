@@ -186,9 +186,11 @@ fn exterior_constant(members: &[(usize, &LoopShape)], sign: f64) -> Measure<f64>
             segments.push(if sign < 0.0 { (b, a) } else { (a, b) });
         }
     }
-    let point = super::longest_clear_left_points(&segments, |_| MEMBER_OFFSET_RELATIVE * size)
-        .next()
-        .ok_or_else(|| invalid("no side of a loop is clear of the other loops"))?;
+    // The caller refuses a periodic chart before it comes here.
+    let point =
+        super::longest_clear_left_points(&segments, [None; 2], |_| MEMBER_OFFSET_RELATIVE * size)
+            .next()
+            .ok_or_else(|| invalid("no side of a loop is clear of the other loops"))?;
     let mut winding = 0.0;
     for (_, shape) in members {
         let count = winding_number(&shape.points, point);

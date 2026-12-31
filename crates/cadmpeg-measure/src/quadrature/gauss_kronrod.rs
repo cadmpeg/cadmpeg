@@ -46,6 +46,10 @@ const WG: [f64; 4] = [
 
 pub(crate) const NODES: usize = 15;
 
+/// The order that evaluates the nodes one at a time: the middle node first,
+/// then from the ends inward.
+pub(crate) const NODE_ORDER: [usize; NODES] = [7, 0, 14, 1, 13, 2, 12, 3, 11, 4, 10, 5, 9, 6, 8];
+
 pub(crate) const NODES_GK7: usize = 7;
 
 const XGK7: [f64; 4] = [

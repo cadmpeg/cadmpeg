@@ -2,6 +2,7 @@
 //! Resolved section radii and intersection carriers.
 
 use super::axis::SectionAxis;
+use super::equations_coordinate::approximately_equal;
 
 use crate::feature::definitions::VariableType;
 use std::collections::{BTreeMap, BTreeSet};
@@ -486,8 +487,7 @@ fn section_fixed_coordinate_line_carrier(
     ) else {
         return None;
     };
-    let scale = first.abs().max(second.abs()).max(1.0);
-    ((first - second).abs() <= EPS_RADIUS_AGREEMENT * scale)
+    approximately_equal(first, second)
         .then(|| section_axis_aligned_reference_line(fixed_coordinate, first))
         .flatten()
 }
@@ -562,8 +562,7 @@ pub(in crate::decode) fn section_segment_intersection_carrier_with_missing_line(
         } = geometry
         {
             if let Some(stored) = segment.radius_ref.and_then(|key| radii.get(&key).copied()) {
-                let scale = radius.get().abs().max(stored.abs()).max(1.0);
-                if (radius.get() - stored).abs() > EPS_RADIUS_AGREEMENT * scale {
+                if !approximately_equal(radius.get(), stored) {
                     return None;
                 }
                 let radius = PositiveLength::new(stored)?;

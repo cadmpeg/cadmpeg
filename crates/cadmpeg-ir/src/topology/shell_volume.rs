@@ -188,11 +188,21 @@ pub fn mean_chart_point(points: &[Point2]) -> Option<Point2> {
 pub fn mean_and_spread(points: &[Point3]) -> Option<(Point3, f64)> {
     let count = f64_from_index(points.len()).filter(|count| *count > 0.0)?;
     let share = count.recip();
-    let sum = |axis: fn(&Point3) -> f64| points.iter().map(axis).sum::<f64>();
+    // Large coordinates overflow their sum although their mean is finite, so
+    // that case takes the shares before the sum.
+    let axis = |coordinate: fn(&Point3) -> f64| {
+        let values = points.iter().map(coordinate);
+        let total = values.clone().sum::<f64>();
+        if total.is_finite() {
+            total * share
+        } else {
+            values.map(|value| value * share).sum()
+        }
+    };
     let mean = Point3::new(
-        sum(|point| point.x) * share,
-        sum(|point| point.y) * share,
-        sum(|point| point.z) * share,
+        axis(|point| point.x),
+        axis(|point| point.y),
+        axis(|point| point.z),
     );
     let spread = points
         .iter()
@@ -214,6 +224,13 @@ mod tests {
             Some((Point3::new(1.0, 0.0, 0.0), 1.0))
         );
         assert_eq!(mean_and_spread(&[]), None);
+    }
+
+    #[test]
+    fn the_mean_of_large_ends_stays_finite() {
+        let end = Point3::new(1e308, -1e308, 0.0);
+        let mean = mean_and_spread(&[end, end]).map(|(mean, _)| mean);
+        assert_eq!(mean, Some(end));
     }
 
     fn square() -> Vec<Point3> {

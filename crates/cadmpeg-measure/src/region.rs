@@ -72,9 +72,10 @@ const MAX_MEMBERSHIP_PATHS: usize = 8;
 
 /// The points just left of the longest segments among `segments` that no other
 /// segment comes near, longest first. `offset` gives how far left of side `index`
-/// its point lies.
+/// its point lies. `periods` are the periods of the chart axes.
 fn longest_clear_left_points<'a>(
     segments: &'a [([f64; 2], [f64; 2])],
+    periods: [Option<f64>; 2],
     offset: impl Fn(usize) -> f64 + 'a,
 ) -> impl Iterator<Item = [f64; 2]> + 'a {
     let length = |(a, b): ([f64; 2], [f64; 2])| (b[0] - a[0]).hypot(b[1] - a[1]);
@@ -87,16 +88,18 @@ fn longest_clear_left_points<'a>(
     longest.sort_by(|left, right| right.1.total_cmp(&left.1));
     longest
         .into_iter()
-        .filter_map(move |(index, _)| clear_left_point(segments, index, offset(index)))
+        .filter_map(move |(index, _)| clear_left_point(segments, periods, index, offset(index)))
         .take(MAX_MEMBERSHIP_PATHS)
 }
 
 /// The point `offset` to the left of the middle of `segments[index]`, where
 /// every other segment stays farther from it than that. A loop that touches the
 /// side, or runs within the step beside it, can hold a nearer point on its own
-/// side, so such a point does not say what lies left of the side.
+/// side, so such a point does not say what lies left of the side. On a periodic
+/// axis a segment stands at every whole period from where it is stored.
 fn clear_left_point(
     segments: &[([f64; 2], [f64; 2])],
+    periods: [Option<f64>; 2],
     index: usize,
     offset: f64,
 ) -> Option<[f64; 2]> {
@@ -107,16 +110,30 @@ fn clear_left_point(
         a[1].midpoint(b[1]) + (b[0] - a[0]) / length * offset,
     ];
     let finite = |[u, v]: [f64; 2]| FinitePoint2::new(Point2::new(u, v));
-    let from = finite(point)?;
+    finite(point)?;
+    // The lift of the point that is the point itself and not a period from it.
+    let stored = |lift: f64, axis: usize| {
+        periods[axis].is_none_or(|period| (lift - point[axis]).abs() < 0.5 * period)
+    };
+    // A segment comes near the point where it comes near one of the point's
+    // lifts.
+    let clear = |other: usize, a: [f64; 2], b: [f64; 2]| {
+        let (from, to) = (finite(a)?, finite(b)?);
+        let span = |axis: usize| [a[axis].min(b[axis]) - offset, a[axis].max(b[axis]) + offset];
+        for u in membership::lifts(point[0], span(0), periods[0]).ok()? {
+            for v in membership::lifts(point[1], span(1), periods[1]).ok()? {
+                let itself = other == index && stored(u, 0) && stored(v, 1);
+                if !itself && point_segment_distance(finite([u, v])?, from, to) <= offset {
+                    return None;
+                }
+            }
+        }
+        Some(())
+    };
     segments
         .iter()
         .enumerate()
-        .all(|(other, &(a, b))| {
-            other == index
-                || finite(a)
-                    .zip(finite(b))
-                    .is_some_and(|(a, b)| point_segment_distance(from, a, b) > offset)
-        })
+        .all(|(other, &(a, b))| clear(other, a, b).is_some())
         .then_some(point)
 }
 

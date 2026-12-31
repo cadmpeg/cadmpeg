@@ -254,7 +254,9 @@ fn reference(
             offsets.push(offset);
         }
     }
-    for point in super::longest_clear_left_points(&segments, |index| offsets[index]) {
+    for point in
+        super::longest_clear_left_points(&segments, chart.periods(), |index| offsets[index])
+    {
         if poles.is_some_and(|[low, high]| point[1] <= low || point[1] >= high) {
             continue;
         }

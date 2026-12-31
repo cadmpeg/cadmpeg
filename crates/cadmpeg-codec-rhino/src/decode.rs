@@ -1829,21 +1829,15 @@ impl<'a> DecodeContext<'a> {
         if !splined_circles.is_empty() {
             restate_circle_ranges(ir, before, &splined_circles)?;
         }
-        let procedural_owners: std::collections::HashMap<String, cadmpeg_ir::ids::SurfaceId> =
-            ir.geometry.surfaces[before.arena_len::<Surface>()..]
-                .iter()
-                .rev()
-                .filter_map(|surface| {
-                    Some((
-                        surface
-                            .geometry
-                            .procedural_construction()?
-                            .as_str()
-                            .to_owned(),
-                        surface.id.clone(),
-                    ))
-                })
-                .collect();
+        // A construction that two surfaces state takes the first of them.
+        let procedural_owners = cadmpeg_ir::brep::procedural_carriers(
+            &ir.geometry.surfaces[before.arena_len::<Surface>()..],
+        )
+        .into_iter()
+        .filter_map(|(construction, surfaces)| {
+            Some((construction.to_owned(), surfaces.first()?.id.clone()))
+        })
+        .collect::<HashMap<_, _>>();
         let mut charts = HashMap::new();
         for surface in before
             .added_mut::<Surface>(ir)

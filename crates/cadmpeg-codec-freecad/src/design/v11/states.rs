@@ -891,6 +891,13 @@ fn evaluation_id(payload: &str) -> Result<EvaluationId, CodecError> {
 
 fn drain<'a>(geometry: &mut Topology, keys: &HashSet<&'a str>) -> HashMap<&'a str, Topology> {
     let mut out = HashMap::<&str, Topology>::default();
+    // The arena list of this module names every arena, or this does not compile.
+    macro_rules! listed {
+        ($($arena:ident: $ty:ty => $variant:ident),*) => {
+            let Topology { $($arena: _),* } = geometry;
+        };
+    }
+    with_arenas!(listed);
     macro_rules! split {
         ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
             for record in std::mem::take(&mut geometry.$arena) {
@@ -917,15 +924,7 @@ fn record_count(topology: &Topology) -> usize {
 }
 
 pub(crate) fn record_ids(topology: &Topology) -> RecordIds<'_> {
-    let mut ids =
-        HashSet::with_capacity_and_hasher(record_count(topology), FastBuildHasher::default());
-    macro_rules! collect {
-        ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
-            ids.extend(topology.$arena.iter().map(|record| record.id.as_str()));
-        )*};
-    }
-    with_arenas!(collect);
-    ids
+    topology.identities().into_iter().collect()
 }
 
 /// A record of an arena of a `Topology`.

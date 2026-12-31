@@ -588,32 +588,37 @@ impl ProceduralCarrierError {
     }
 }
 
-/// Procedural construction identities mapped to their unique owning carrier.
-pub struct ProceduralOwners<'a, Id> {
-    owners: HashMap<&'a str, Option<&'a Id>, FastBuildHasher>,
+/// Procedural construction identities mapped to their unique owner. An owner
+/// is what the caller holds of a carrier: its identity, its record, or its
+/// place in a table.
+pub struct ProceduralOwners<'a, Owner> {
+    owners: HashMap<&'a str, Option<Owner>, FastBuildHasher>,
 }
 
-impl<'a, Id> ProceduralOwners<'a, Id> {
-    fn collect(carriers: impl Iterator<Item = (&'a str, &'a Id)>) -> Self {
+impl<'a, Owner: Copy> ProceduralOwners<'a, Owner> {
+    /// Collects the claims of carriers on constructions. A construction that
+    /// two claims name has no owner.
+    #[must_use]
+    pub fn from_claims(claims: impl IntoIterator<Item = (&'a str, Owner)>) -> Self {
         let mut owners = HashMap::default();
-        extend_unique(&mut owners, carriers);
+        extend_unique(&mut owners, claims);
         Self { owners }
     }
 
-    /// Returns the unique carrier that owns `construction`, absent when more
-    /// than one carrier claims it.
+    /// Returns the unique owner of `construction`, absent when no claim or
+    /// more than one claim names it.
     #[must_use]
-    pub fn get(&self, construction: &str) -> Option<&'a Id> {
+    pub fn get(&self, construction: &str) -> Option<Owner> {
         self.owners.get(construction).copied().flatten()
     }
 }
 
-impl<'a, Id> ProceduralOwners<'a, Id> {
+impl<'a, Id> ProceduralOwners<'a, &'a Id> {
     /// Returns the unique owning carrier of every construction that `carriers`
     /// names.
     #[must_use]
     pub fn of<C: procedural::ProceduralCarrier<Id = Id>>(carriers: &'a [C]) -> Self {
-        Self::collect(carriers.iter().filter_map(|carrier| {
+        Self::from_claims(carriers.iter().filter_map(|carrier| {
             let construction = carrier.procedural_construction()?;
             Some((C::construction_id_str(construction), carrier.id()))
         }))
@@ -701,7 +706,7 @@ impl Topology {
     ///
     /// Each lookup equals [`Model::procedural_surface_owner`].
     #[must_use]
-    pub fn procedural_surface_owners(&self) -> ProceduralOwners<'_, SurfaceId> {
+    pub fn procedural_surface_owners(&self) -> ProceduralOwners<'_, &SurfaceId> {
         ProceduralOwners::of(&self.surfaces)
     }
 
@@ -709,7 +714,7 @@ impl Topology {
     ///
     /// Each lookup equals [`Model::procedural_curve_owner`].
     #[must_use]
-    pub fn procedural_curve_owners(&self) -> ProceduralOwners<'_, CurveId> {
+    pub fn procedural_curve_owners(&self) -> ProceduralOwners<'_, &CurveId> {
         ProceduralOwners::of(&self.curves)
     }
 

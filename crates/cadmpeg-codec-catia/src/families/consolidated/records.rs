@@ -1383,31 +1383,12 @@ fn consolidated_native_edge_graph(data: &[u8]) -> Option<ConsolidatedNativeEdgeG
         });
         edges.push(ConsolidatedNativeGraphEdge { vertices });
     }
-    let mut vertex_edges = vec![Vec::new(); vertex_identities.len()];
-    for (edge, value) in edges.iter().enumerate() {
-        for vertex in value.vertices {
-            vertex_edges[vertex].push(edge);
-        }
-    }
-    let mut unseen = (0..edges.len()).collect::<std::collections::BTreeSet<_>>();
-    let mut components = Vec::new();
-    while let Some(&first) = unseen.first() {
-        let mut component = Vec::new();
-        let mut stack = vec![first];
-        unseen.remove(&first);
-        while let Some(edge) = stack.pop() {
-            component.push(edge);
-            for vertex in edges[edge].vertices {
-                for &neighbor in &vertex_edges[vertex] {
-                    if unseen.remove(&neighbor) {
-                        stack.push(neighbor);
-                    }
-                }
-            }
-        }
-        component.sort_unstable();
-        components.push(component);
-    }
+    let uses = edges
+        .iter()
+        .enumerate()
+        .flat_map(|(edge, value)| value.vertices.map(|vertex| (edge, vertex)));
+    let components =
+        cadmpeg_ir::disjoint_set::groups(&cadmpeg_ir::disjoint_set::labels(edges.len(), uses));
     Some(ConsolidatedNativeEdgeGraph { edges, components })
 }
 

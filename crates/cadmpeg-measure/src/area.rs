@@ -23,6 +23,7 @@ use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::quadrature::{
     gauss_kronrod_nodes, integrate_panels, integrate_point, nodes_gk7, RuleSpec, Target, GK15, GK7,
+    NODE_ORDER,
 };
 use crate::reason::UnavailableReason;
 use crate::region::{polyline_size, LoopCut, LoopIntegral, LoopShape, Region, RegionPart};
@@ -270,14 +271,8 @@ fn isoline_area(
     let target = Target::inner([scale * scale / width]);
     let converged = match mode {
         AreaMode::Full => {
-            let mut eval_panel = |a: f64, b: f64| {
-                eval_normals(
-                    eval,
-                    column,
-                    gauss_kronrod_nodes(a, b),
-                    [7, 0, 14, 1, 13, 2, 12, 3, 11, 4, 10, 5, 9, 6, 8],
-                )
-            };
+            let mut eval_panel =
+                |a: f64, b: f64| eval_normals(eval, column, gauss_kronrod_nodes(a, b), NODE_ORDER);
             let integral = integrate_panels(
                 &mut charge,
                 &mut eval_panel,

@@ -17,6 +17,7 @@ use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::DecodeBody;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
@@ -527,10 +528,12 @@ fn face_rings(
         }
         rings.push(ring);
     }
-    if senses
-        .iter()
-        .any(|pair| pair.len() != 2 || pair.first().copied() == pair.get(1).copied())
-    {
+    // Each edge needs two uses that run opposite ways.
+    let opposed = |uses: &Vec<bool>| {
+        let pair = disjoint_set::opposed_pair(uses.iter().map(|&along| ((), along)));
+        pair.is_some_and(|(_, _, same)| !same)
+    };
+    if !senses.iter().all(opposed) {
         return None;
     }
     Some(rings)

@@ -28,7 +28,6 @@ use crate::feature::definitions::FeatureDefinition;
 const EPS_RADIAL_VALUE: f64 = 1.0e-9;
 const EPS_RADIAL_ANGLE: f64 = 1.0e-9;
 const EPS_RADIAL_ZERO: f64 = 1.0e-12;
-const EPS_AXIS_DISTANCE: f64 = 1.0e-9;
 const EPS_AXIS_ZERO: f64 = 1.0e-12;
 
 pub(super) fn active_rows<T>(rows: Vec<T>, active: impl Fn(&T) -> Option<bool>) -> Vec<T> {
@@ -1624,8 +1623,7 @@ pub(in crate::decode) fn section_equation_function_forty_three_axis_distance_row
             }
             let matches_distance = |value: f64| {
                 SectionAxis::ALL.into_iter().zip(deltas.iter()).filter_map(move |(coordinate, delta)| {
-                    let scale = value.abs().max(delta.abs()).max(1.0);
-                    ((*delta - value).abs() <= EPS_AXIS_DISTANCE * scale)
+                    approximately_equal(*delta, value)
                         .then_some((coordinate, *delta))
                 })
             };

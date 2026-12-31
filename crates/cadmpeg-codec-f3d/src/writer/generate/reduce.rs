@@ -2634,31 +2634,10 @@ fn procedural_reductions(ir: &CadIr) -> Vec<ProceduralReduction> {
     reductions
 }
 
-macro_rules! for_each_geometry_arena {
-    ($apply:ident) => {
-        $apply!(
-            bodies,
-            regions,
-            shells,
-            faces,
-            loops,
-            coedges,
-            edges,
-            vertices,
-            points,
-            surfaces,
-            curves,
-            pcurves,
-            procedural_surfaces,
-            procedural_curves
-        )
-    };
-}
-
 pub(super) fn geometry_records_by_arena(geometry: &Topology) -> Vec<String> {
     let mut arenas = Vec::new();
     macro_rules! list {
-        ($($field:ident),*) => {$(
+        ($($field:ident: $($spec:tt),+;)*) => {$(
             if !geometry.$field.is_empty() {
                 arenas.push(format!(
                     "{} {}: {}",
@@ -2674,14 +2653,14 @@ pub(super) fn geometry_records_by_arena(geometry: &Topology) -> Vec<String> {
             }
         )*};
     }
-    for_each_geometry_arena!(list);
+    cadmpeg_ir::with_geometry_arenas!([list] []);
     arenas
 }
 
 pub(super) fn geometry_records_outside(geometry: &Topology, kept: &Topology) -> Vec<String> {
     let mut arenas = Vec::new();
     macro_rules! list {
-        ($($field:ident),*) => {$(
+        ($($field:ident: $($spec:tt),+;)*) => {$(
             let mut by_id = std::collections::HashMap::new();
             for row in &kept.$field {
                 by_id.entry(row.id.as_str()).or_insert_with(Vec::new).push(row);
@@ -2702,7 +2681,7 @@ pub(super) fn geometry_records_outside(geometry: &Topology, kept: &Topology) -> 
             }
         )*};
     }
-    for_each_geometry_arena!(list);
+    cadmpeg_ir::with_geometry_arenas!([list] []);
     arenas
 }
 
@@ -2787,16 +2766,11 @@ fn retain_bodies(
         bodies.filter(|body| kept.contains(body.as_str())),
     )?;
     let mut removed = BTreeSet::new();
-    macro_rules! remove {
-        ($($field:ident),*) => {$(
-            for row in &geometry.$field {
-                if !used.contains(row.id.as_str()) {
-                    removed.insert(row.id.as_str().to_owned());
-                }
-            }
-        )*};
+    for id in geometry.identities() {
+        if !used.contains(id) {
+            removed.insert(id.to_owned());
+        }
     }
-    for_each_geometry_arena!(remove);
     if !removed.is_empty() {
         ir.geometry.cut_to(|id| !removed.contains(id));
     }

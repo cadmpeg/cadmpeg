@@ -27,7 +27,7 @@ use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::quadrature::{
     compensated, gauss_kronrod_nodes, integrate_panels, integrate_point, nodes_gk7, RuleSpec,
-    Target, GK15, GK7, NODES, NODES_GK7,
+    Target, GK15, GK7, NODES, NODES_GK7, NODE_ORDER,
 };
 use crate::reason::UnavailableReason;
 use crate::region::{LoopCut, Region, RegionPart};
@@ -746,17 +746,15 @@ fn revolution_orientation(
         .then_some((value, error))
 }
 
-/// The values at the nodes `xs` of a column that gives no span sample: the
-/// middle node first, then from the ends inward.
+/// The values at the nodes `xs` of a column that gives no span sample.
 fn sample_each_node<const K: usize>(
     eval: &Eval<'_, '_>,
     column: &Column<'_, '_>,
     xs: &[f64; NODES],
     density: impl Fn(&Partials) -> [f64; K],
 ) -> Measure<[[f64; K]; NODES]> {
-    const ORDER: [usize; NODES] = [7, 0, 14, 1, 13, 2, 12, 3, 11, 4, 10, 5, 9, 6, 8];
     let mut out = [[0.0; K]; NODES];
-    for node in ORDER {
+    for node in NODE_ORDER {
         out[node] = density(&column.partials(eval, xs[node])?);
     }
     Ok(out)

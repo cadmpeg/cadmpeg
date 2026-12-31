@@ -11,6 +11,7 @@ use crate::container::{Container, SegmentStreamWrapper};
 use crate::parasolid::{Stream, StreamKind};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set;
 
 use crate::native::features::{
     FeatureBodyDataBlockUse, FeatureBodyReference, FeatureBooleanOperation, FeatureInputBlock,
@@ -555,41 +556,27 @@ fn segment_boolean_operation_labels(
 }
 
 pub(super) fn body_alias_roots(bindings: &[SegmentBodyBinding]) -> BTreeMap<u32, u32> {
-    let mut adjacency = BTreeMap::<u32, BTreeSet<u32>>::new();
-    for binding in bindings {
-        adjacency
-            .entry(binding.body_object_index)
-            .or_default()
-            .insert(binding.body_alias_object_index);
-        adjacency
-            .entry(binding.body_alias_object_index)
-            .or_default()
-            .insert(binding.body_object_index);
+    let pairs = bindings
+        .iter()
+        .map(|binding| (binding.body_object_index, binding.body_alias_object_index));
+    let identities = pairs
+        .clone()
+        .flat_map(|(body, alias)| [body, alias])
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    // The identities stand in ascending order, so the least position of a group
+    // holds its least identity.
+    let position = |identity| identities.binary_search(&identity).unwrap_or_else(|at| at);
+    let mut parents = (0..identities.len()).collect::<Vec<_>>();
+    for (body, alias) in pairs {
+        disjoint_set::union_to_least(&mut parents, position(body), position(alias));
     }
-    let mut roots = BTreeMap::new();
-    for identity in adjacency.keys().copied() {
-        if roots.contains_key(&identity) {
-            continue;
-        }
-        let mut component = BTreeSet::new();
-        let mut pending = vec![identity];
-        while let Some(member) = pending.pop() {
-            if !component.insert(member) {
-                continue;
-            }
-            for neighbor in adjacency.get(&member).into_iter().flatten() {
-                if component.contains(neighbor) {
-                    continue;
-                }
-                pending.push(*neighbor);
-            }
-        }
-        let root = component.iter().copied().fold(identity, u32::min);
-        for member in component {
-            roots.insert(member, root);
-        }
-    }
-    roots
+    identities
+        .iter()
+        .zip(disjoint_set::roots(parents))
+        .map(|(&identity, root)| (identity, identities[root]))
+        .collect()
 }
 
 pub(super) fn om_sections_by_offset<'a>(

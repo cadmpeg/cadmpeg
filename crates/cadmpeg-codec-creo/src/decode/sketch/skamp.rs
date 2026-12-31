@@ -2,6 +2,7 @@
 //! Skamp incidence, symmetry, and fixed-coordinate helpers.
 
 use super::axis::SectionAxis;
+use super::equations_coordinate::approximately_equal;
 
 use cadmpeg_ir::disjoint_set;
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,7 +17,6 @@ use crate::decode::sketch_transfer::loci::{
 use crate::feature::segment_rows::SegmentRow;
 
 const EPS_SAVED_LINE_AXIS: f64 = 1.0e-9;
-const EPS_SKAMP_AGREEMENT: f64 = 1.0e-9;
 
 pub(in crate::decode) fn section_line_fixed_coordinate(
     definition: &crate::feature::definitions::FeatureDefinition,
@@ -371,8 +371,7 @@ fn saved_line_fixed_coordinate_value(
     ] else {
         return None;
     };
-    let scale = first.abs().max(second.abs()).max(1.0);
-    ((first - second).abs() <= EPS_SKAMP_AGREEMENT * scale).then_some(first)
+    approximately_equal(first, second).then_some(first)
 }
 
 #[derive(Clone, Copy)]

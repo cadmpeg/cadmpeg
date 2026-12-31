@@ -99,7 +99,7 @@ pub struct Flips {
 
 /// The pair that an edge with exactly two uses asks of their users for
 /// [`flips`]: two uses that run the same way need one of the users flipped.
-pub fn opposed_pair(uses: impl IntoIterator<Item = (usize, bool)>) -> Option<(usize, usize, bool)> {
+pub fn opposed_pair<T>(uses: impl IntoIterator<Item = (T, bool)>) -> Option<(T, T, bool)> {
     let mut uses = uses.into_iter();
     match (uses.next(), uses.next(), uses.next()) {
         (Some((first, along)), Some((second, other)), None) => {
