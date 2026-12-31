@@ -445,6 +445,45 @@ fn an_unread_first_connector_proxy_is_counted() {
 }
 
 #[test]
+fn design_records_after_a_readable_connector_proxy_keep_the_general_reading() {
+    let mut point = [0xa1, 0x0b, 0, 0, 0].to_vec();
+    point.extend(1_i32.to_le_bytes());
+    for coord in [1.0_f64, 2.0, 3.0] {
+        point.extend(coord.to_le_bytes());
+    }
+    point.push(0xfe);
+
+    let mut run = Run::new(&[]);
+    run.identity(1);
+    run.raw(b"\x08\x0fCATAsmCstProxy\x0cAsmCstProxy");
+    run.raw(&[0x81, 0x81, 0xea, 7, 0, 0, 0, 0xfe]);
+    run.raw(&point);
+    run.typed_identity(2, &[0x81]).head("Pad", 10);
+    run.open_objects();
+    run.raw(&[0x00, 0xfe, 0xfe]).name("Pad").raw(&[0xfe, 0xfe]);
+    let streams = RunStreams::of(&run.bytes);
+    let runs = streams.runs();
+
+    with_service_context(|ctx| {
+        let source = super::DesignSource::new(ctx, &run.bytes, &runs, None).expect("design source");
+        let layer = ObjectLayer::for_design(ctx, &source).expect("object layer");
+        let named = NamedRecords::of(
+            source.bytes(),
+            &layer.catalogs,
+            &layer.object_graphs,
+            &layer.entity_records,
+        );
+        let ids = named
+            .graphs()
+            .iter()
+            .flat_map(|graph| named.records(graph))
+            .map(|record| record.entity.entity_id)
+            .collect::<Vec<_>>();
+        assert_eq!(ids, [7, 2]);
+    });
+}
+
+#[test]
 fn records_of_a_run_without_a_schema_program_are_counted_as_unread() {
     let mut run = Run::in_form(19, false, &[]);
     run.typed_identity(1, &[0x81]).head("Pad", 10);

@@ -1006,6 +1006,7 @@ pub(super) fn transfer_closed_face_topology(
             .procedural_curves
             .retain(|curve| !withdrawn.contains(&curve.id));
         refusal.push_edge_curves_unreversed(unreversed);
+        refusal.push_zero_entity_closed_edges_assumed(closed_supports.len() / 2);
 
         Some(Ok(ZeroEntityTopologyCounts {
             bodies: 1,
@@ -1407,8 +1408,14 @@ mod tests {
             disk_run(11, 4, vertex, true),
         ];
         let mut ir = with_support_curves(&runs);
-        let counts = transfer(&mut ir, &runs, &one_vertex_allocation(&runs))
-            .expect("the closed edge transfers");
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        let counts =
+            transfer_reporting(&mut ir, &runs, &one_vertex_allocation(&runs), &mut refusal)
+                .expect("the closed edge transfers");
+        assert!(refusal.take_notes().into_iter().any(|note| {
+            note.code.local_code() == "topology.zero-entity-closed-edge-assumed"
+                && note.count == Some(1)
+        }));
         assert_eq!((counts.edges, counts.vertices, counts.coedges), (1, 1, 2));
         assert!(ir.geometry.edges[0].param_range().is_some());
         let senses: Vec<_> = ir

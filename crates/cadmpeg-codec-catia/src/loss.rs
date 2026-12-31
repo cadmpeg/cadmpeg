@@ -169,6 +169,7 @@ pub(crate) enum CatiaLossCode {
     TopologyZeroEntityGaugeSubstituted,
     TopologyZeroEntityNotTransferred,
     TopologyZeroEntityFaceUnresolved,
+    TopologyZeroEntityClosedEdgeAssumed,
     TopologyFaceBoundaryUnstated,
     TopologyClosedShellSolidInferred,
     TopologyRepeatedOwnerSlotInferred,
@@ -654,6 +655,7 @@ impl CatiaLossCode {
             Self::TopologyZeroEntityGaugeSubstituted => "topology.zero-entity-gauge-substituted",
             Self::TopologyZeroEntityNotTransferred => "topology.zero-entity-not-transferred",
             Self::TopologyZeroEntityFaceUnresolved => "topology.zero-entity-face-unresolved",
+            Self::TopologyZeroEntityClosedEdgeAssumed => "topology.zero-entity-closed-edge-assumed",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::TopologyClosedShellSolidInferred => "topology.closed-shell-solid-inferred",
             Self::TopologyRepeatedOwnerSlotInferred => "topology.repeated-owner-slot-inferred",
@@ -977,6 +979,7 @@ impl CatiaLossCode {
             | Self::TopologyB5GaugeSubstituted
             | Self::TopologyAffineVertexReconciled
             | Self::TopologyOwnedPatchSenseInferred
+            | Self::TopologyZeroEntityClosedEdgeAssumed
             | Self::TopologyEndpointStationReadingInferred
             | Self::TopologyTrimIntervalFromCarrierBounds
             | Self::TopologySharedBoundaryReconciled
@@ -1213,6 +1216,7 @@ mod tests {
                 "topology.zero-entity-gauge-substituted",
                 "topology.zero-entity-not-transferred",
                 "topology.zero-entity-face-unresolved",
+                "topology.zero-entity-closed-edge-assumed",
                 "topology.face-boundary-unstated",
                 "topology.closed-shell-solid-inferred",
                 "topology.repeated-owner-slot-inferred",

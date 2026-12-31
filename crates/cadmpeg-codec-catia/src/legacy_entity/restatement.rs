@@ -97,44 +97,68 @@ impl<'a> DesignSource<'a> {
         };
         for run in designs(ctx, data, runs, outer)? {
             let proxies = run.proxy_records();
-            // A run whose first proxy record is unread has no proxy to restate. It
-            // keeps the general reading, and the unread record is still counted.
-            let restated = match proxies.filter(|proxies| !proxies.records.is_empty()) {
-                Some(proxies) => restate_proxies(&proxies.records)
-                    .map(|stream| (stream, u64::from(proxies.stopped))),
-                None => {
-                    let unread = u64::from(proxies.is_some_and(|proxies| proxies.stopped));
-                    source.unread_count =
-                        source.unread_count.checked_add(unread).ok_or_else(|| {
-                            CodecError::Malformed("CATIA legacy unread count overflow".to_owned())
-                        })?;
-                    run.records().and_then(restate_with_unread)
+            let stopped = proxies.and_then(|proxies| proxies.stopped);
+            // The leading proxy records are restated, and the records after them
+            // keep the general reading. A run without one readable proxy keeps
+            // the general reading whole.
+            let (restated, unread) = match proxies.filter(|proxies| !proxies.records.is_empty()) {
+                Some(proxies) => {
+                    let after = stopped.map(|at| (at, run.records_from(at)));
+                    // Bytes that start no design record are an unread proxy.
+                    let unread_proxy = after.as_ref().is_some_and(|(at, design)| {
+                        design
+                            .records
+                            .first()
+                            .is_none_or(|record| record.offset != *at)
+                    });
+                    let after = after.and_then(|(_, design)| restate_with_unread(&design));
+                    let proxies = restate_proxies(&proxies.records).map(|stream| (stream, 0));
+                    (
+                        proxies.into_iter().chain(after).collect::<Vec<_>>(),
+                        u64::from(unread_proxy),
+                    )
                 }
-            }
-            .zip(run.catalog_offset());
-            let Some(((stream, unread), run)) = restated else {
+                None => (
+                    run.records()
+                        .and_then(restate_with_unread)
+                        .into_iter()
+                        .collect(),
+                    u64::from(stopped.is_some()),
+                ),
+            };
+            source.count_unread(unread)?;
+            let Some(catalog) = run.catalog_offset() else {
                 continue;
             };
-            source.unread_count = source.unread_count.checked_add(unread).ok_or_else(|| {
-                CodecError::Malformed("CATIA legacy unread count overflow".to_owned())
-            })?;
-            let copied = if source.streams.is_empty() {
-                data.len()
-            } else {
-                0
-            };
-            let retained = u64_from_index(copied)
-                .checked_add(u64_from_index(stream.len()))
-                .ok_or_else(|| {
-                    CodecError::Malformed("CATIA legacy restated stream length overflow".to_owned())
-                })?;
-            ctx.retain_bytes(retained, "restate a CATIA legacy design run")?;
-            source
-                .streams
-                .push((u64_from_index(source.bytes.len()), u64_from_index(run)));
-            source.bytes.to_mut().extend(stream);
+            for (stream, unread) in restated {
+                source.count_unread(unread)?;
+                let copied = if source.streams.is_empty() {
+                    data.len()
+                } else {
+                    0
+                };
+                let retained = u64_from_index(copied)
+                    .checked_add(u64_from_index(stream.len()))
+                    .ok_or_else(|| {
+                        CodecError::Malformed(
+                            "CATIA legacy restated stream length overflow".to_owned(),
+                        )
+                    })?;
+                ctx.retain_bytes(retained, "restate a CATIA legacy design run")?;
+                source
+                    .streams
+                    .push((u64_from_index(source.bytes.len()), u64_from_index(catalog)));
+                source.bytes.to_mut().extend(stream);
+            }
         }
         Ok(source)
+    }
+
+    fn count_unread(&mut self, unread: u64) -> Result<(), CodecError> {
+        self.unread_count = self.unread_count.checked_add(unread).ok_or_else(|| {
+            CodecError::Malformed("CATIA legacy unread count overflow".to_owned())
+        })?;
+        Ok(())
     }
 
     pub(crate) fn unread_count(&self) -> u64 {

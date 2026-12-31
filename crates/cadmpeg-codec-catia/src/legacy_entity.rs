@@ -177,8 +177,8 @@ pub(in crate::legacy_entity) struct ProxyRecord<'a> {
 /// The connector proxy records of a run, up to the first one without a reading.
 pub(in crate::legacy_entity) struct ProxyRun<'a> {
     pub(in crate::legacy_entity) records: Vec<ProxyRecord<'a>>,
-    /// The records do not end at the catalog.
-    pub(in crate::legacy_entity) stopped: bool,
+    /// Where the records end, when that is short of the catalog.
+    pub(in crate::legacy_entity) stopped: Option<usize>,
 }
 
 const PROXY_RECORD_OPENER: &[u8] = b"\x08\x0fCATAsmCstProxy";
@@ -264,10 +264,22 @@ impl<'a> StoredRun<'a> {
                 }
                 Some(ProxyRun {
                     records: proxies,
-                    stopped: at != end,
+                    stopped: (at != end).then_some(at),
                 })
             })
             .as_ref()
+    }
+
+    /// The general reading of the records that start at `start` or after it.
+    fn records_from(&self, start: usize) -> DesignRecords<'a> {
+        let mut design = design_records::read(self.bytes, &self.run);
+        design.records.retain(|record| record.offset >= start);
+        design.unread_objects = design
+            .records
+            .iter()
+            .filter(|record| record.object.is_none())
+            .count();
+        design
     }
 
     pub(crate) fn records(&self) -> Option<&DesignRecords<'a>> {

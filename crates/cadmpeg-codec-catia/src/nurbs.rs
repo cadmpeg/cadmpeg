@@ -395,6 +395,20 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_zero_entity_closed_edges_assumed(&mut self, count: usize) {
+        if count == 0 {
+            return;
+        }
+        self.push_counted(
+            crate::loss::CatiaLossCode::TopologyZeroEntityClosedEdgeAssumed,
+            cadmpeg_core::decode::u64_from_index(count),
+            format!(
+                "{count} zero-entity edge(s) have one vertex owner for both uses and are read as \
+                 closed edges, on the reader's assumption."
+            ),
+        );
+    }
+
     pub(crate) fn push_owned_patch_sense_inferred(&mut self, count: usize) {
         self.push_note(crate::loss::CatiaLossCode::TopologyOwnedPatchSenseInferred, format!(
                 "Inferred the face sense of {count} non-rolling-ball sheet faces from their roster member bits and carrier chart parity."
