@@ -1306,7 +1306,8 @@ fn reference_section_transform(
 
 /// The frame of one section: the complete stored frame, else the frame that the
 /// generated faces prove, else the frame of its reference planes, else the
-/// stored axes of the definition.
+/// stored axes of the definition. The last two do not hold for a section that a
+/// feature placement can move.
 fn section_transform(
     definition: &FeatureDefinition,
     definitions: &[FeatureDefinition],
@@ -1315,6 +1316,16 @@ fn section_transform(
     entity_tables: &[FeatureEntityTable],
 ) -> Option<FeatureSectionTransform> {
     let generated = || generated_section_transform(definition, sources, entity_tables);
+    if let Some(section) = definition
+        .section_3d
+        .as_ref()
+        .filter(|_| stored::has_feature_placement(definition))
+    {
+        return stored::location(definition, section)
+            .ok()
+            .flatten()
+            .or_else(generated);
+    }
     let Some((section, sketch_id)) = definition
         .section_3d
         .as_ref()

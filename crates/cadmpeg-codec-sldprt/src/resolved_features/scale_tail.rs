@@ -12,9 +12,9 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::names::object_name;
-use crate::carchive::rules::feature::{body_id_list_len, BODY_SELECTOR_IDS};
+use crate::carchive::rules::feature::{body_id_list_len, BODY_SELECTOR_IDS, SCALE_BODY_GAP};
+use crate::declaration::declaration_head;
 use crate::loss::SldprtLossCode;
-use crate::stored::triple;
 use crate::word::{back_ref_at, class_tag_at};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
@@ -22,13 +22,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::curve_cells::{identity, repeated_identity};
 use super::stream_votes::StreamVotes;
-use crate::carchive::reader::{Scale, ScaleCenter, ScaleTail};
+use crate::carchive::reader::{Scale, ScaleTail};
 use crate::classification::FeatureClass;
 use crate::layout::scale_body_reference as body_ref;
 use crate::layout::scale_tail as layout;
 use crate::records::classify;
 use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName};
 use crate::sole::sole;
+use crate::stored::{fixed_tail, ScaleFields};
 
 const SCALE_CLASS: &str = "moScale_c";
 
@@ -42,21 +43,11 @@ const BODY_CLASSES: &[&str] = &[
     "moCompAtomBody_c",
 ];
 
-const BODY_GAP: usize = 8;
-
 /// Zero bytes after the last i32 `-1` when the list ends the stream.
 const CLOSING_ZEROS: usize = 12;
 
 const UNIFORM_FACTOR_MIN: f64 = 1e-4;
 const UNIFORM_FACTOR_MAX: f64 = 1e5;
-
-struct Tail {
-    at: usize,
-    lead: u32,
-    factors: [f64; 3],
-    center: ScaleCenter,
-    bodies: u16,
-}
 
 enum IntervalRead {
     One {
@@ -105,26 +96,19 @@ pub(crate) fn final_scale(
             .checked_add(4)?
             .checked_add(count.checked_mul(4)?)?;
         let start = payload.len().checked_sub(length)?;
-        let at = |offset: usize| start.checked_add(offset)?.checked_sub(layout::FACTORS);
-        let center = ScaleCenter::from_word(View::u32_le_at(payload, at(layout::CENTER)?)?)?;
-        let fixed = View::u16_le_at(payload, at(layout::ZERO)?) == Some(0)
-            && View::u16_le_at(payload, at(layout::BODY_COUNT)?) == Some(0)
-            && View::u32_le_at(payload, at(layout::LEN)?) == u32::try_from(count).ok();
-        if !fixed {
+        let tail = fixed_tail(payload, start.checked_sub(layout::FACTORS)?)
+            .filter(|tail| Scale::is_stated(tail.factors))?;
+        let ids = View::u32_le_at(payload, tail.at.checked_add(layout::LEN)?);
+        if tail.bodies != 0 || ids != u32::try_from(count).ok() {
             return None;
         }
         Some(Scale {
-            factors: stored_factors(payload, start)?,
-            center,
+            factors: tail.factors,
+            center: tail.center,
             bodies: None,
         })
     });
     sole(fits)
-}
-
-/// The three factors at `at`.
-fn stored_factors(payload: &[u8], at: usize) -> Option<[f64; 3]> {
-    triple(payload, at).filter(|factors| Scale::is_stated(*factors))
 }
 
 pub(crate) fn lane_scales(
@@ -401,33 +385,14 @@ fn uniform_scale(factors: [f64; 3]) -> bool {
     x == y && y == z && (UNIFORM_FACTOR_MIN..=UNIFORM_FACTOR_MAX).contains(&x)
 }
 
-fn parse_tail(payload: &[u8], at: usize) -> Option<Tail> {
-    if at.checked_add(layout::LEN)? > payload.len() {
-        return None;
-    }
-    let lead = View::u32_le_at(payload, at)?;
-    if lead > 1 {
-        return None;
-    }
-    let factors = stored_factors(payload, at.checked_add(layout::FACTORS)?)?;
-    let center =
-        ScaleCenter::from_word(View::u32_le_at(payload, at.checked_add(layout::CENTER)?)?)?;
-    if View::u16_le_at(payload, at.checked_add(layout::ZERO)?)? != 0 {
-        return None;
-    }
-    Some(Tail {
-        at,
-        lead,
-        factors,
-        center,
-        bodies: View::u16_le_at(payload, at.checked_add(layout::BODY_COUNT)?)?,
-    })
+fn parse_tail(payload: &[u8], at: usize) -> Option<ScaleFields> {
+    fixed_tail(payload, at).filter(|tail| tail.lead <= 1 && Scale::is_stated(tail.factors))
 }
 
 fn accept_bodies(
     payload: &[u8],
     classes: &[FeatureInputClass],
-    tail: &Tail,
+    tail: &ScaleFields,
     end: usize,
 ) -> Option<BodyList> {
     let tail_end = tail.at.checked_add(layout::LEN)?;
@@ -503,13 +468,9 @@ fn skip_pointer(payload: &[u8], at: usize, end: usize) -> Option<usize> {
         return Some(next);
     }
     if tag == u16::MAX {
-        let schema = View::u16_le_at(payload, next)?;
-        if schema > 1 {
-            return None;
-        }
-        let len = usize::from(View::u16_le_at(payload, next.checked_add(2)?)?);
-        let name_end = next.checked_add(4)?.checked_add(len)?;
-        return (name_end <= end).then_some(name_end);
+        let (_, name) = declaration_head(payload, at).filter(|&(schema, _)| schema <= 1)?;
+        let body = next.checked_add(4)?.checked_add(name.len())?;
+        return (body <= end).then_some(body);
     }
     let (_, next) = class_tag_at(payload, at).or_else(|| back_ref_at(payload, at))?;
     (next <= end).then_some(next)
@@ -529,13 +490,13 @@ fn identifier_list(payload: &[u8], at: usize, end: usize, last: bool) -> Option<
     }
     cursor = cursor.checked_add(4)?;
     if !last {
-        let gap_end = cursor.checked_add(BODY_GAP)?;
-        if gap_end > end || !zeros(payload, cursor, BODY_GAP) {
+        let gap_end = cursor.checked_add(SCALE_BODY_GAP)?;
+        if gap_end > end || !zeros(payload, cursor, SCALE_BODY_GAP) {
             return None;
         }
         return Some(gap_end);
     }
-    if cursor.checked_add(BODY_GAP) == Some(end) && zeros(payload, cursor, BODY_GAP) {
+    if cursor.checked_add(SCALE_BODY_GAP) == Some(end) && zeros(payload, cursor, SCALE_BODY_GAP) {
         return Some(end);
     }
     if cursor.checked_add(CLOSING_ZEROS) == Some(end) && zeros(payload, cursor, CLOSING_ZEROS) {

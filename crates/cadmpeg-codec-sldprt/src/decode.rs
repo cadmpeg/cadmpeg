@@ -2447,7 +2447,8 @@ fn merge_brep(target: &mut Brep, source: Brep) -> Result<(), CodecError> {
     let stats = append!(
         bodies regions shells faces loops coedges edges vertices points surfaces
         procedural_surfaces curves procedural_curves pcurves tessellations attributes unknowns
-        face_colors face_atoms native_face_identities face_keys native_body_identities
+        face_colors face_atoms native_face_identities wrapped_face_identities face_keys
+        native_body_identities
         body_linear_precisions body_modifiers losses given_up
     );
     let (mut capped, grouped, from) = add!(
@@ -4038,7 +4039,7 @@ fn build_ir(
             continue;
         };
         let face = &ir.geometry.faces[idx];
-        if face.color.is_some() && choice.rank < 4 {
+        if face.color.is_some() && choice.layer < crate::appearance::Layer::Face {
             continue;
         }
         let appearance = ensure_display_appearance(
@@ -4112,10 +4113,13 @@ fn build_ir(
     let projection = if let (Some(rollback), Some(equations)) = (rollback, equation_managers) {
         let mut tree_histories = native.feature_histories.clone();
         crate::history::enrich_design_classes(&mut tree_histories, &design_classes);
-        let wrapped = {
+        let (wrapped, held_wrapped): (Vec<_>, Vec<_>) = {
             let current = crate::design_v11::faces_of(&ir.geometry, &current_bodies)
                 .collect::<std::collections::HashSet<_>>();
-            crate::brep::attrib::wrapped_face_lists(&ir.model.attributes, &current)
+            brep.wrapped_face_identities
+                .iter()
+                .cloned()
+                .partition(|identity| current.contains(&identity.target))
         };
         project_design(
             ctx,
@@ -4142,6 +4146,7 @@ fn build_ir(
                     wrapped: &wrapped,
                     bodies: &brep.native_body_identities,
                 },
+                held_wrapped: &held_wrapped,
                 body_modifiers: topology
                     .as_ref()
                     .map_or(&[][..], |topology| &topology.body_modifiers),
