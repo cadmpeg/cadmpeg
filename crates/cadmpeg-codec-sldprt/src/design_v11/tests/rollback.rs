@@ -337,8 +337,10 @@ fn earlier_sphere_fixture(tip_kind: SphereTip) -> Vec<u8> {
 
     use crate::test_support::carchive::config_object_stream_declaring;
     use crate::test_support::container::outer_header;
+    use crate::test_support::parasolid::int_list_attribute;
     use crate::test_support::parasolid::sequence::loopless_nodes;
     use cadmpeg_parasolid::test_support::sequence::{sequence_of, status_node, F};
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
 
     let alternate = matches!(tip_kind, SphereTip::Alternate | SphereTip::AlternateSplit);
     let delete_body = matches!(tip_kind, SphereTip::Deleted | SphereTip::LocalBody);
@@ -356,16 +358,7 @@ fn earlier_sphere_fixture(tip_kind: SphereTip) -> Vec<u8> {
     let mut prefix = DeltasStream::embedded(tip).finish();
     let mut deltas = DeltasStream::embedded(tip);
     let prefix_len = prefix.len();
-    let (mut partition, _) = if matches!(tip_kind, SphereTip::UnchangedCopyFace) {
-        (
-            crate::test_support::parasolid::parasolid_with_body(
-                "partition body",
-                "SCH_SW_33103_11000",
-                &identified_triangle(&COPY_FACE, 41),
-            ),
-            0,
-        )
-    } else if delete_body {
+    let (mut partition, _) = if delete_body {
         for (kind, index, fields) in &nodes {
             status_node(&mut prefix, *kind, *index, fields);
         }
@@ -380,6 +373,22 @@ fn earlier_sphere_fixture(tip_kind: SphereTip) -> Vec<u8> {
         deltas = DeltasStream::embedded(tip);
         sequence_of(&nodes)
     };
+    if matches!(tip_kind, SphereTip::UnchangedCopyFace) {
+        // The list of the sphere face, before the terminator of the partition.
+        let mut list = XtNodes::new();
+        int_list_attribute(
+            &mut list,
+            "FACE_ID_2001",
+            &[9, 9, 1, 1],
+            1100,
+            5,
+            &COPY_FACE,
+        );
+        let body = list.stream_body();
+        let terminator = partition.split_off(partition.len() - 4);
+        partition.extend(&body[6..body.len() - 4]);
+        partition.extend(terminator);
+    }
     let mut tail = if delete_body {
         deltas.terminator().map(&[]).terminator()
     } else {
