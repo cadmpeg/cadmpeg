@@ -1768,7 +1768,13 @@ fn block_kid(reader: &mut Reader<'_>, owner: Option<&String>) -> Res<Ptr> {
 
 pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Vec<Ptr>)> {
     reader.expect_zeros(4, &format!("{class} head zeros"))?;
-    let _w4 = reader.u16()?;
+    if reader.u16()? == LONG_TAG_WORD {
+        // The long form of a back-reference to an earlier object.
+        let at = reader.p;
+        if reader.u32()? >= reader.counter {
+            return Err(bad(format!("{class} head reference at +{at}")));
+        }
+    }
     let count = reader.u16()?;
     let mut kids: Vec<Ptr> = Vec::new();
     let owner = block_owner(class);
