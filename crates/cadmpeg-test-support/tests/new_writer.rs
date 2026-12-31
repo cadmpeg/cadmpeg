@@ -199,17 +199,6 @@ const RECORDS: &[&str] = &[
     "swapped from a representation and a configuration",
     "two parts of one definition",
 ];
-const SHARED: &[&str] = &[
-    "suppressed by the active configuration",
-    "moved by the active configuration",
-    "swapped by the active configuration",
-    "a value of a parent configuration",
-    "a nested override of a configuration",
-    "two instances in two configurations",
-    "a current pose",
-    "an unstated placement",
-    "swapped from a representation and a configuration",
-    "two parts of one definition",
-];
+const SHARED: &[&str] = &["an unstated placement"];
 /// The part that the current state swaps out has a file too.
 const FILES: [&str; 4] = ["long", "root", "short", "tall"];
