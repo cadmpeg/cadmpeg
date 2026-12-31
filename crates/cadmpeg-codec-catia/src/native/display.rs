@@ -160,7 +160,7 @@ impl<'n> Subject<'n> {
                 && rgb == BLACK)
     }
 
-    fn line(self) -> Option<[u8; 2]> {
+    fn line(self, set: &str) -> Option<[u8; 2]> {
         if is_drawn_class(self.class) {
             return Some(if self.marks & CONSTRUCTION_MARK != 0 {
                 [3, 1]
@@ -172,12 +172,12 @@ impl<'n> Subject<'n> {
         }
         match self.class {
             EXPLICIT_AXIS => Some([4, 2]),
-            class if FILLED_SETS.contains(&class) => Some([1, 2]),
+            class if set == EDGES && FILLED_SETS.contains(&class) => Some([1, 2]),
             _ => None,
         }
     }
 
-    fn plain(self, attributes: &[u8]) -> bool {
+    fn plain(self, set: &str, attributes: &[u8]) -> bool {
         let Some((flags, mut stored)) = attributes.split_first() else {
             return false;
         };
@@ -204,13 +204,13 @@ impl<'n> Subject<'n> {
         let Some((opacity, symbol, line, passed)) = read else {
             return false;
         };
-        let symbols = if self.class == FIT_POINT_CLASS {
-            [8, 6]
-        } else {
-            [8, 8]
+        let symbols: &[u8] = match self.class {
+            FIT_POINT_CLASS => &[8, 6],
+            class if is_drawn_class(class) => &[8],
+            _ => &[],
         };
         let plain_line = line == [None; 2]
-            || self.line().is_some_and(|plain| line == plain.map(Some))
+            || self.line(set).is_some_and(|plain| line == plain.map(Some))
             || (black
                 && is_drawn_class(self.class)
                 && self.marks & (CONSTRUCTION_MARK | CENTERLINE_MARK) == 0
@@ -277,7 +277,8 @@ impl<'n> RecordDisplay<'n> {
                         });
                     }
                     let plain = || {
-                        key != COMPONENT && subject.is_some_and(|subject| subject.plain(attributes))
+                        key != COMPONENT
+                            && subject.is_some_and(|subject| subject.plain(key, attributes))
                     };
                     set.is_none() || (unread && !plain())
                 }

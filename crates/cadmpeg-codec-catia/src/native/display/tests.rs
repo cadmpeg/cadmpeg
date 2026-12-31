@@ -134,20 +134,20 @@ fn an_unchanged_color_follows_the_class_the_mark_and_the_attribute_set() {
         class: "2DLine",
         marks,
     };
-    assert!(line(0).plain(&[0x19, 0, 0, 0, 1, 1]));
-    assert!(line(0).plain(&[0x19, 0, 0, 0, 1, 2]));
-    assert!(!line(0).plain(&[0x19, 0xff, 0xff, 0xff, 1, 1]));
-    assert!(!line(2).plain(&[0x19, 0, 0, 0, 1, 1]));
+    assert!(line(0).plain("VPLine", &[0x19, 0, 0, 0, 1, 1]));
+    assert!(line(0).plain("VPLine", &[0x19, 0, 0, 0, 1, 2]));
+    assert!(!line(0).plain("VPLine", &[0x19, 0xff, 0xff, 0xff, 1, 1]));
+    assert!(!line(2).plain("VPLine", &[0x19, 0, 0, 0, 1, 1]));
     assert!(Subject {
         class: "2DPoint",
         marks: 0x4a
     }
-    .plain(&[0x3d, 0xff, 0xff, 0, 8, 3, 1, 0]));
+    .plain("VPLine", &[0x3d, 0xff, 0xff, 0, 8, 3, 1, 0]));
     assert!(Subject {
         class: "2DPoint",
         marks: 0x4a
     }
-    .plain(&[0x05, 0xff, 0xff, 0, 8]));
+    .plain("VPLine", &[0x05, 0xff, 0xff, 0, 8]));
 }
 
 const ELEMENT_CATALOG: [&str; 7] = [

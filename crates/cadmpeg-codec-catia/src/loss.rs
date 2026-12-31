@@ -146,6 +146,7 @@ pub(crate) enum CatiaLossCode {
     /// The record stores no evaluated offset, and the face is transferred on that surface (E5-4565A).
     GeometryE5ReferencedNurbs,
     TopologyB5GaugeSubstituted,
+    TopologyConsolidatedEdgeRunUnread,
     TopologyObjectStreamWorkSliceExhausted,
     TopologyB5GraphUnclosed,
     TopologyOwnedPatchSubset,
@@ -181,6 +182,7 @@ pub(crate) enum CatiaLossCode {
     HistoryObjectRecordsUnresolved,
     HistoryObjectHeadFormAssumed,
     HistoryEntityTablesUnread,
+    SourceValueBlockCatalogUnread,
     HistoryLegacyRunsUnresolved,
     HistoryRelationDependenciesBounded,
     HistoryFormulasUntransferred,
@@ -623,6 +625,7 @@ impl CatiaLossCode {
             Self::GeometryPointRunConeFitted => "geometry.point-run-cone-fitted",
             Self::GeometryE5ReferencedNurbs => "geometry.e5-referenced-nurbs",
             Self::TopologyB5GaugeSubstituted => "topology.b5-gauge-substituted",
+            Self::TopologyConsolidatedEdgeRunUnread => "topology.consolidated-edge-run-unread",
             Self::TopologyObjectStreamWorkSliceExhausted => {
                 "topology.object-stream-work-slice-exhausted"
             }
@@ -664,6 +667,7 @@ impl CatiaLossCode {
             Self::HistoryObjectRecordsUnresolved => "history.object-records-unresolved",
             Self::HistoryObjectHeadFormAssumed => "history.object-head-form-assumed",
             Self::HistoryEntityTablesUnread => "history.entity-tables-unread",
+            Self::SourceValueBlockCatalogUnread => "source.value-block-catalog-unread",
             Self::HistoryLegacyRunsUnresolved => "history.legacy-runs-unresolved",
             Self::HistoryRelationDependenciesBounded => "history.relation-dependencies-bounded",
             Self::HistoryFormulasUntransferred => "history.formulas-untransferred",
@@ -949,7 +953,7 @@ impl CatiaLossCode {
             | Self::TopologyE5GraphUnclosed
             | Self::TopologyE5FaceUnread
             | Self::TopologyE5NestedSpineWithheld
-            | Self::TopologyB5GaugeSubstituted
+            | Self::TopologyConsolidatedEdgeRunUnread
             | Self::TopologyObjectStreamWorkSliceExhausted
             | Self::TopologyB5GraphUnclosed
             | Self::TopologyOwnedPatchSubset
@@ -970,6 +974,7 @@ impl CatiaLossCode {
             | Self::TopologyFaceBoundaryUnstated
             | Self::TopologyStoredBoundaryOpen => LossTaxonomy::TopologyNotTransferred,
             Self::TopologyZeroEntityGaugeSubstituted
+            | Self::TopologyB5GaugeSubstituted
             | Self::TopologyAffineVertexReconciled
             | Self::TopologyOwnedPatchSenseInferred
             | Self::TopologyEndpointStationReadingInferred
@@ -1011,6 +1016,7 @@ impl CatiaLossCode {
             Self::HistoryModelingScopeUnresolved
             | Self::HistoryObjectRecordsUnresolved
             | Self::HistoryEntityTablesUnread
+            | Self::SourceValueBlockCatalogUnread
             | Self::HistoryLegacyRunsUnresolved
             | Self::HistoryLegacyNamesUnresolved
             | Self::HistoryRelationDependenciesBounded
@@ -1184,6 +1190,7 @@ mod tests {
                 "geometry.point-run-cone-fitted",
                 "geometry.e5-referenced-nurbs",
                 "topology.b5-gauge-substituted",
+                "topology.consolidated-edge-run-unread",
                 "topology.object-stream-work-slice-exhausted",
                 "topology.b5-graph-unclosed",
                 "topology.owned-patch-subset",
@@ -1219,6 +1226,7 @@ mod tests {
                 "history.object-records-unresolved",
                 "history.object-head-form-assumed",
                 "history.entity-tables-unread",
+                "source.value-block-catalog-unread",
                 "history.legacy-runs-unresolved",
                 "history.relation-dependencies-bounded",
                 "history.formulas-untransferred",

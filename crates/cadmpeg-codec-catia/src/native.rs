@@ -219,6 +219,18 @@ use crate::wire::tokens::ordinal_entry;
 
 mod wire_views;
 
+/// Charges one entity for each record of tables that a scan has built.
+fn admit_tables(
+    ctx: &DecodeContext<'_>,
+    lengths: &[usize],
+    operation: &'static str,
+) -> Result<(), CodecError> {
+    for length in lengths {
+        ctx.charge_entities(u64_from_index(*length), operation)?;
+    }
+    Ok(())
+}
+
 fn admit_records<T>(
     ctx: &DecodeContext<'_>,
     records: impl Iterator<Item = Result<T, CodecError>>,
@@ -1307,6 +1319,8 @@ pub(crate) struct CatiaConsolidatedAnalyticCircleBinding {
 struct CatiaConsolidatedEdgeUses {
     /// Counted allocation-reference vectors in side order.
     references: [[u32; 2]; 2],
+    /// The terminal sense bytes in side order.
+    senses: [u8; 2],
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1319,7 +1333,7 @@ impl From<CatiaConsolidatedEdgeUses> for CatiaConsolidatedEdgeUsesWire {
     fn from(value: CatiaConsolidatedEdgeUses) -> Self {
         Self {
             references: value.references,
-            senses: ([0x88, 0x84]).into(),
+            senses: (value.senses).into(),
         }
     }
 }
@@ -1328,11 +1342,13 @@ impl TryFrom<CatiaConsolidatedEdgeUsesWire> for CatiaConsolidatedEdgeUses {
     type Error = String;
 
     fn try_from(wire: CatiaConsolidatedEdgeUsesWire) -> Result<Self, Self::Error> {
-        if wire.senses != [0x88, 0x84] {
-            return Err("consolidated edge uses require senses [0x88, 0x84]".to_owned());
+        let senses = <[u8; 2]>::from(wire.senses);
+        if !senses.iter().all(|sense| matches!(sense, 0x84 | 0x88)) {
+            return Err("consolidated edge use senses are 0x84 or 0x88".to_owned());
         }
         Ok(Self {
             references: wire.references,
+            senses,
         })
     }
 }
@@ -5812,6 +5828,10 @@ impl CatiaNative {
         for (index, segment) in parsed_finjpl.into_iter().enumerate() {
             let id = format!("catia:outer:finjpl#{index}");
             let family = finjpl_family(segment.kind()).to_owned();
+            ctx.retain_bytes(
+                u64_from_index(segment.range.len()),
+                "retain a CATIA FINJPL segment",
+            )?;
             let data = bytes[segment.range.clone()].to_vec();
             let byte_len = segment
                 .range
@@ -6023,6 +6043,7 @@ impl CatiaNative {
             graphs_by_end.insert(end, graph);
         }
         let mut value_blocks = Vec::new();
+        let mut blocks_without_catalog = 0_usize;
         for block in parsed_value_blocks {
             let catalog_pos = block
                 .pos
@@ -6030,12 +6051,16 @@ impl CatiaNative {
                 .map(u64_from_index)
                 .ok_or_else(|| CodecError::malformed("value block extent overflows"))?;
             let Some(catalog) = catalogs_by_offset.get(&catalog_pos).copied() else {
+                blocks_without_catalog = blocks_without_catalog
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("value block count overflows"))?;
                 continue;
             };
             let object_graph = graphs_by_end.get(&u64_from_index(block.pos)).copied();
             let value = CatiaValueBlock::from_parts(block, catalog, object_graph);
             value_blocks.push(value);
         }
+        refusal.push_value_block_catalogs_unread(blocks_without_catalog);
         let preview_images = preview_views(bytes, outer_directory.as_ref());
         let external_references = external_reference_views(&finjpl_segments);
         let consolidated_circles = consolidated_circles(bytes, consolidated_records);
@@ -6134,6 +6159,55 @@ impl CatiaNative {
             four_reference_edge::derive(ctx, bytes, consolidated_records)?;
         let consolidated_rolling_ball_continuations =
             rolling_ball_continuation::derive(ctx, bytes, consolidated_records)?;
+        admit_tables(
+            ctx,
+            &[
+                consolidated_a5_charts.len(),
+                consolidated_a_class25_maps.len(),
+                consolidated_chamfers.len(),
+                consolidated_circles.len(),
+                consolidated_class5b5c_records.len(),
+                consolidated_class60_records.len(),
+                consolidated_class61_records.len(),
+                consolidated_cones.len(),
+                consolidated_cylinders.len(),
+                consolidated_domain_relations.len(),
+                consolidated_edge_nodes.len(),
+                consolidated_edge_runs.len(),
+                consolidated_four_reference_edges.len(),
+                consolidated_line_profiles.len(),
+                consolidated_owner_packets.len(),
+                consolidated_parameter_points.len(),
+                consolidated_pcurves.len(),
+                consolidated_plane_carriers.len(),
+                consolidated_reference_lists.len(),
+                consolidated_revolutions.len(),
+                consolidated_rolling_ball_constructions.len(),
+                consolidated_rolling_ball_continuations.len(),
+                consolidated_spheres.len(),
+                consolidated_tori.len(),
+                consolidated_vertex_identities.len(),
+                object_chamfers.len(),
+            ],
+            "admit CATIA consolidated record",
+        )?;
+        admit_tables(
+            ctx,
+            &[
+                alias_rows.len(),
+                external_references.len(),
+                finjpl_segments.len(),
+                preview_images.len(),
+                zero_entity_allocation_edges.len(),
+                zero_entity_edge_strides.len(),
+                zero_entity_oriented_use_pairs.len(),
+                zero_entity_ownership_roots.len(),
+                zero_entity_records.len(),
+                zero_entity_support_runs.len(),
+                zero_entity_vertex_incidences.len(),
+            ],
+            "admit CATIA outer record",
+        )?;
         Ok(Self {
             sampled_parameter_maps: Vec::new(),
             alias_rows,

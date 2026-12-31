@@ -286,6 +286,7 @@ pub(crate) fn consolidated_edge_runs(
         resolved.insert(block.block.pcurves[0].pos, block);
     }
     let mut output = Vec::new();
+    let mut unread = 0_usize;
     for (index, run) in runs.into_iter().enumerate() {
         let pcurve_offsets = run
             .edge
@@ -293,16 +294,16 @@ pub(crate) fn consolidated_edge_runs(
             .each_ref()
             .map(|pcurve| u64_from_index(pcurve.pos));
         let resolved = resolved.get(&run.edge.pcurves[0].pos);
-        let Some(node) = nodes_by_offset.get(&(u64_from_index(run.node.pos))) else {
-            continue;
-        };
-        if node.uses.is_none() {
-            continue;
-        }
-        let (Some(first), Some(second)) = (
+        let (Some(node), Some(first), Some(second)) = (
+            nodes_by_offset
+                .get(&(u64_from_index(run.node.pos)))
+                .filter(|node| node.uses.is_some()),
             pcurve_ids.get(&pcurve_offsets[0]),
             pcurve_ids.get(&pcurve_offsets[1]),
         ) else {
+            unread = unread
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("edge run count overflows"))?;
             continue;
         };
         let shared_loci = resolved
@@ -328,6 +329,7 @@ pub(crate) fn consolidated_edge_runs(
         };
         output.push(value);
     }
+    refusal.push_edge_runs_unread(unread);
     Ok(output)
 }
 
@@ -498,8 +500,10 @@ pub(super) fn native_consolidated_edge_uses(
     else {
         return None;
     };
-    ([first_sense, second_sense] == [0x88, 0x84])
-        .then_some(CatiaConsolidatedEdgeUses { references })
+    Some(CatiaConsolidatedEdgeUses {
+        references,
+        senses: [first_sense, second_sense],
+    })
 }
 
 pub(crate) fn point_coordinates(point: &cadmpeg_ir::math::Point3) -> [f64; 3] {

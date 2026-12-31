@@ -84,7 +84,7 @@ fn program(payload: &[u8], class_word: u16) -> Option<(usize, LimitProgram)> {
             let count = axis_control_count(&mut view)?;
             skip_f64_lane(&mut view, count, 2, f64::is_finite)?;
             if mode == 1 {
-                skip_f64_lane(&mut view, count, 1, |w| w.is_finite() && w != 0.0)?;
+                skip_f64_lane(&mut view, count, 1, |w| w.is_finite() && w > 0.0)?;
             }
             let offset = payload.len().checked_sub(view.remaining())?;
             let limits = CurveLimits::read(&mut view)?;
