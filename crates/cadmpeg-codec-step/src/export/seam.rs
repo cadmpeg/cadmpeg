@@ -392,7 +392,7 @@ struct SeamState<'ov> {
     /// Surfaces that have a procedural definition (skipped for exact analytic seams).
     procedural_surfaces: HashSet<String>,
     /// Extra curves from `overlay.extra_curves_doc`.
-    extra_curves: HashMap<&'ov str, &'ov Curve>,
+    extra_curves: Option<cadmpeg_ir::index::records::TopologyRecords<'ov>>,
     /// Edges overridden by `overlay.edge_overrides`.
     overridden_edges: HashSet<String>,
     /// Coedges overridden by `overlay.coedge_overrides`.
@@ -513,15 +513,8 @@ impl<'ov> SeamState<'ov> {
                 .push(c.id.clone());
         }
 
-        let extra_curves: HashMap<&'ov str, &'ov Curve> = extra_curves_doc
-            .map(|doc| {
-                doc.geometry
-                    .curves
-                    .iter()
-                    .map(|c| (c.id.as_str(), c))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let extra_curves = extra_curves_doc
+            .map(|doc| cadmpeg_ir::index::records::TopologyRecords::new(&doc.geometry));
 
         Some(Self {
             tol,
@@ -638,7 +631,7 @@ impl<'ov> SeamState<'ov> {
         let curve = if let Some(&idx) = self.curve_index.get(curve_id.as_str()) {
             self.curves.get(idx)?
         } else {
-            *self.extra_curves.get(curve_id.as_str())?
+            self.extra_curves.as_ref()?.curves(curve_id.as_str())?
         };
         match curve.geometry.solved()? {
             SolvedCurveGeometry::Circle(circle) => Some(*circle),

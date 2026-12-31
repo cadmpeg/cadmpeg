@@ -472,7 +472,7 @@ fn profile_kind(profile: &OrderedSelection, source: &Source<'_>) -> (ProfileKind
             })
             .collect();
         let curves = source.read.planar_curves(&ids?)?;
-        wall_sides(&curves)
+        wall_sides(&curves, source.read.tolerances.linear.get())
     };
     let (others, own): (Vec<_>, Vec<_>) = picks
         .iter()

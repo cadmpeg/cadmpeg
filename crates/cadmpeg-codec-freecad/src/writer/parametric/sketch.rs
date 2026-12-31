@@ -10,12 +10,12 @@ use cadmpeg_ir::design::construction::{
     ConstructionInput, InputReference, PostStep, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::ids::{ContainerId, SketchEntityId};
+use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, Planar, PlanarCurve, Sketch, SketchConstraint, SketchEntity,
     SketchPlane, SolveState,
 };
-use cadmpeg_ir::design::selection::{Anchor, Picks, PrincipalEntity, SketchRegion};
+use cadmpeg_ir::design::selection::{Anchor, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
@@ -194,28 +194,6 @@ fn sketch_frame(
     Ok(desired)
 }
 
-fn check_region(
-    region: Option<&SketchRegion>,
-    curves: &BTreeSet<&SketchEntityId>,
-) -> Result<(), CodecError> {
-    if let Some(region) = region {
-        if !region.holes.is_empty() || region.outer.iter().any(|edge| edge.fragment.is_some()) {
-            return Err(refuse("profile has holes or fragmented curves"));
-        }
-        if region.outer.len() != curves.len()
-            || region
-                .outer
-                .iter()
-                .map(|edge| &edge.entity)
-                .collect::<BTreeSet<_>>()
-                != *curves
-        {
-            return Err(refuse("region must use each profile curve once"));
-        }
-    }
-    Ok(())
-}
-
 #[derive(Default)]
 pub(super) struct Members<'a> {
     pub(super) entities: Vec<&'a SketchEntity<Planar>>,
@@ -226,7 +204,6 @@ pub(super) fn lower(
     ir: &CadIr,
     sketch: &Sketch,
     members: Members<'_>,
-    region: Option<&SketchRegion>,
     parameters: &Parameters,
     owner: Option<&ContainerId>,
     losses: &mut Vec<LossNote>,
@@ -313,7 +290,6 @@ pub(super) fn lower(
         );
         geometry.push(item);
     }
-    check_region(region, &curves)?;
     boundary::check(&geometry, ir.tolerances.linear.get())?;
     if !sketch.loops.is_empty() {
         dropped(
@@ -622,7 +598,7 @@ mod tests {
         let parameters =
             Parameters::lower(&[], &ir.design.scopes[0].definition, &mut Vec::new()).unwrap();
         let mut losses = Vec::new();
-        let plan = lower(&ir, sketch, members, None, &parameters, None, &mut losses)
+        let plan = lower(&ir, sketch, members, &parameters, None, &mut losses)
             .expect("drifted defining role keeps sketch valid");
         assert_eq!(
             plan.constraints.len(),
