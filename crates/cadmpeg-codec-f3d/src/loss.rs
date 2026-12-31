@@ -48,6 +48,9 @@ pub(crate) enum F3dLossCode {
     /// Where the type table registers another record as `AssetSettings`, that
     /// record is missing or unreadable and record 0 states no form.
     SettingsUpAxisRecordUnreadable,
+    /// The design stores display unit settings that state no length unit the
+    /// decoder reads.
+    SettingsLengthUnitUnread,
     SceneVisibilityNative,
     /// The record that the type table registers as `AssetSettings` holds no
     /// readable direction pairs, and record 0 supplies the up axis.
@@ -1125,6 +1128,7 @@ impl F3dLossCode {
             Self::SettingsUpAxisCopyAssumed => "settings.up-axis-copy-assumed",
             Self::SettingsUpAxisUnrecognized => "settings.up-axis-unrecognized",
             Self::SettingsUpAxisRecordUnreadable => "settings.up-axis-record-unreadable",
+            Self::SettingsLengthUnitUnread => "settings.length-unit-unread",
             Self::SceneVisibilityNative => "scene.visibility-native",
             Self::SettingsUpAxisRecordZeroAssumed => "settings.up-axis-record-zero-assumed",
             Self::DraftPartingControlsPartial => "feature.draft-parting-controls-partial",
@@ -2390,7 +2394,8 @@ impl F3dLossCode {
             Self::SettingsUpAxisCopyAssumed => Severity::Warning,
             Self::SceneOverrideRefused
             | Self::SettingsUpAxisUnrecognized
-            | Self::SettingsUpAxisRecordUnreadable => Severity::Warning,
+            | Self::SettingsUpAxisRecordUnreadable
+            | Self::SettingsLengthUnitUnread => Severity::Warning,
             Self::SceneVisibilityNative => Severity::Warning,
             Self::SettingsUpAxisRecordZeroAssumed => Severity::Warning,
             Self::BendStationaryRoleAssumed
@@ -3314,7 +3319,8 @@ impl F3dLossCode {
             Self::SettingsUpAxisCopyAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::SceneOverrideRefused
             | Self::SettingsUpAxisUnrecognized
-            | Self::SettingsUpAxisRecordUnreadable => LossTaxonomy::RecordNotTyped,
+            | Self::SettingsUpAxisRecordUnreadable
+            | Self::SettingsLengthUnitUnread => LossTaxonomy::RecordNotTyped,
             Self::OccurrenceVisibilityNative => LossTaxonomy::AttributesNotTransferred,
             Self::SceneVisibilityNative => LossTaxonomy::RecordNotTyped,
             Self::SettingsUpAxisRecordZeroAssumed => LossTaxonomy::DecodeDiagnostic,
