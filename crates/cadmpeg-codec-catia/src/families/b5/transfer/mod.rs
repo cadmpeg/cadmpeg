@@ -7,7 +7,7 @@ use crate::admission::FamilyEntityAdmission;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::arc_chart::{ArcChart, CoordinateArcs};
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
-use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::nurbs::{nurbs_domain_knots, NurbsCurve};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -1489,25 +1489,20 @@ fn resolved_directrix_side(
 
 fn curve_covers(curve: &CurveGeometry, range: IncreasingParameterInterval) -> bool {
     match curve {
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) => nurbs_curve_domain(curve)
-            .is_some_and(|domain| {
-                range.endpoints().into_iter().all(|value| {
-                    cadmpeg_ir::scalar::parameter_in_domain(value, domain, 64.0 * f64::EPSILON)
-                })
-            }),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) => {
+            nurbs_domain_knots(curve.degree(), curve.knots(), curve.pole_count()).is_some_and(
+                |domain| {
+                    range.endpoints().into_iter().all(|value| {
+                        cadmpeg_ir::scalar::parameter_in_domain(value, domain, 64.0 * f64::EPSILON)
+                    })
+                },
+            )
+        }
         CurveGeometry::Solved(SolvedCurveGeometry::Line(_) | SolvedCurveGeometry::Circle(_)) => {
             true
         }
         _ => false,
     }
-}
-
-fn nurbs_curve_domain(curve: &NurbsCurve) -> Option<[f64; 2]> {
-    let knots = curve.knots().as_slice();
-    Some([
-        *knots.get(usize::try_from(curve.degree()).ok()?)?,
-        *knots.get(curve.pole_count())?,
-    ])
 }
 
 fn resolved_revolution_profile(
@@ -1533,17 +1528,19 @@ fn resolved_revolution_profile(
     else {
         return Ok(None);
     };
-    Ok(nurbs_curve_domain(&curve)
-        .is_some_and(|domain| {
-            domain.into_iter().all(|value| {
-                cadmpeg_ir::scalar::parameter_in_domain(
-                    value,
-                    interval.endpoints(),
-                    64.0 * f64::EPSILON,
-                )
+    Ok(
+        nurbs_domain_knots(curve.degree(), curve.knots(), curve.pole_count())
+            .is_some_and(|domain| {
+                domain.into_iter().all(|value| {
+                    cadmpeg_ir::scalar::parameter_in_domain(
+                        value,
+                        interval.endpoints(),
+                        64.0 * f64::EPSILON,
+                    )
+                })
             })
-        })
-        .then_some(curve))
+            .then_some(curve),
+    )
 }
 
 /// The class-`30` construction of a surface and its record id. The chart of a
