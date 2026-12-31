@@ -2,6 +2,7 @@
 //! A chart reduced to its `v`-isoline at one `u`, or to its `u`-isoline at
 //! one `v`, for inner integrals along the isoline.
 
+use cadmpeg_ir::eval::bspline_span_at;
 use cadmpeg_ir::eval::{differentiate_window_const, ClampedBezierUnit};
 use std::cell::{Cell, RefCell};
 
@@ -2324,14 +2325,7 @@ fn span(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<usize> {
     if !(low..=high).contains(&t) || count <= degree {
         return None;
     }
-    if count == degree + 1 {
-        return (low < high).then_some(degree);
-    }
-    if t >= high {
-        return (degree..count).rev().find(|&i| knots[i] < knots[i + 1]);
-    }
-    let found = knots[degree..=count].partition_point(|knot| *knot <= t) + degree;
-    found.checked_sub(1)
+    bspline_span_at(knots, degree, count, t)
 }
 
 #[inline]
