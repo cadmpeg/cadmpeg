@@ -1221,6 +1221,44 @@ const SOLID: (&str, &str, &str) = (
 );
 
 #[test]
+fn a_property_with_two_value_elements_is_not_read() {
+    let job = proxy("Path.Main.Job", "ObjectJob") + &link("Operations", "Operations");
+    let list = link_list_property("Group", &["One", "Two"]);
+    let profile = |points: &str, passes: &str| {
+        proxy("Path.Op.Profile", "ObjectProfile")
+            + r#"<Property name="UseStartPoint" type="App::PropertyBool"><Bool value="true"/></Property>"#
+            + &format!(
+                r#"<Property name="StartPoint" type="App::PropertyVectorDistance">{points}</Property><Property name="NumPasses" type="App::PropertyInteger">{passes}</Property>"#
+            )
+    };
+    let point = r#"<PropertyVector valueX="1" valueY="2" valueZ="3"/>"#;
+    let passes = r#"<Integer value="3"/>"#;
+    let one = profile(point, passes);
+    let two = profile(&point.repeat(2), &passes.repeat(2));
+    let read = Read::new(
+        "",
+        &document(&[
+            ("Path::FeaturePython", "Job", &job),
+            ("App::DocumentObjectGroup", "Operations", &list),
+            ("Path::FeaturePython", "One", &one),
+            ("Path::FeaturePython", "Two", &two),
+        ]),
+    );
+    let starts = |name: &str| {
+        read.operation(name, "/geometry")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|geometry| geometry["role"]["kind"] == "start")
+            .count()
+    };
+    assert_eq!(starts("One"), 1);
+    assert_eq!(starts("Two"), 0);
+    assert!(read.holds("One.NumPasses"));
+    assert!(!read.holds("Two.NumPasses"));
+}
+
+#[test]
 fn a_geometry_decode_charges_the_manufacturing_it_does_not_read() {
     let decoded = decode(CAM[0].1, DecodeDepth::Geometry);
     assert!(!decoded.ir().scope().process);
