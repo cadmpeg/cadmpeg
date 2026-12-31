@@ -17,7 +17,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::polynomial::{quadratic_roots, Coefficient};
@@ -1697,7 +1697,7 @@ fn area_exceeds_distance(
 fn under_placements(points: &[Point3], placements: &[Transform]) -> Option<Vec<Point3>> {
     let back = placements
         .iter()
-        .map(Transform::try_inverse_affine)
+        .map(|placement| placement.try_inverse_affine())
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
     points

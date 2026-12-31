@@ -9,10 +9,10 @@ use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::numeric::planar::circle;
 
 use crate::geom_math::{
-    axis2_placement_2d, axis2_placement_3d, cartesian_point_2d, cartesian_point_3d, cross,
-    cross_2d, direction_3d, dot, ear_clip_holed, normalize, one_based_usize, points_close_2d,
-    read_point_list_2d, read_point_list_3d, scale, signed_area_2d, strip_closing_duplicate_2d, sub,
-    Vec2, Vec3, CIRCLE_SEGMENTS,
+    axis2_placement_2d, axis2_placement_3d, cartesian_point_2d, cartesian_point_3d, direction_3d,
+    dot, ear_clip_holed, normalize, one_based_usize, points_close_2d, read_point_list_2d,
+    read_point_list_3d, scale, signed_area_2d, strip_closing_duplicate_2d, sub, Vec2, Vec3,
+    CIRCLE_SEGMENTS,
 };
 use crate::parse::{EntityGraph, EntityRecord, IfcValue};
 
@@ -1128,7 +1128,7 @@ fn sample_arc_3pt_2d(p1: Vec2, p2: Vec2, p3: Vec2) -> Vec<Vec2> {
 /// Samples a circular arc passing through `p1`, `p2` (on arc), and `p3` in 3D.
 fn sample_arc_3pt_3d(p1: Vec3, p2: Vec3, p3: Vec3) -> Vec<Vec3> {
     let point = |[x, y, z]: Vec3| Point3::new(x, y, z);
-    let Some((center, normal, r, sweep)) = circle::arc_3d(point(p1), point(p2), point(p3))
+    let Some((center, normal, _, sweep)) = circle::arc_3d(point(p1), point(p2), point(p3))
         .filter(|(_, _, r, _)| *r > ARC_COLLINEAR_TOL)
     else {
         return vec![p1, p2, p3];
