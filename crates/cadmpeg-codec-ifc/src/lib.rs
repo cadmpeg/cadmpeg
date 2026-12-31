@@ -19,14 +19,19 @@
 mod brep;
 mod clipping;
 mod container;
+mod csg;
+mod csg_brep;
 mod curves;
 mod decode;
 mod dialect;
 mod geom_math;
 mod geometry;
 mod loss;
+mod nurbs_eval;
 mod parse;
+mod pcurves;
 mod project;
+mod tapered;
 mod units;
 
 use cadmpeg_core::decode::{DecodeContext, View};

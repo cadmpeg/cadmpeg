@@ -459,6 +459,7 @@ pub(crate) fn try_decode_freeform_surfaces(
             &logical_streams,
             &shown_ids,
             Some(&selection_budget),
+            Some(refusal),
         );
         let (
             object_stream_run_count,
@@ -710,9 +711,10 @@ pub(crate) fn try_decode_freeform_surfaces(
         )
         .count();
         let resolved_consolidated_revolutions =
-            crate::families::b2::records::b2_resolved_revolutions_from_records(
+            crate::families::b2::records::b2_resolved_revolutions_with_refusals(
                 &scan.data,
                 &consolidated_records,
+                Some(refusal),
             );
         let resolved_consolidated_revolution_count = resolved_consolidated_revolutions.len();
         let b2_spatial_circle_count = b2_spatial_circles.len();
@@ -1098,7 +1100,8 @@ pub(crate) fn try_decode_freeform_surfaces(
         if !owned_patch_complete {
             let line_profiles = admitted!(consolidated_line_profiles(
                 &scan.data,
-                &consolidated_records
+                &consolidated_records,
+                refusal,
             ));
             for profile in &line_profiles {
                 let id = profile.curve.id.clone();
@@ -1886,7 +1889,12 @@ fn freeform_surface_carriers_scoped(
             source_tag,
         });
     }
-    for surface in crate::families::b2::records::b2_cylinders_from_records(data, records) {
+    let mut analytic_refusal = crate::nurbs::LaneRefusals::new();
+    for surface in crate::families::b2::records::b2_cylinders_with_refusals(
+        data,
+        records,
+        Some(&mut analytic_refusal),
+    ) {
         let source_object = cgm_source_key("b2-03-28-frame", format_args!("{:010}", surface.pos))?;
         let source_tag = format!("b2_03_28:frame_offset:{:010}", surface.pos);
         surfaces.push(FreeformSurfaceCarrier {
@@ -1896,7 +1904,11 @@ fn freeform_surface_carriers_scoped(
             source_tag,
         });
     }
-    for surface in crate::families::b2::records::b2_cones_from_records(data, records) {
+    for surface in crate::families::b2::records::b2_cones_with_refusals(
+        data,
+        records,
+        Some(&mut analytic_refusal),
+    ) {
         let source_object = cgm_source_key("b2-03-29-frame", format_args!("{:010}", surface.pos))?;
         let source_tag = format!("b2_03_29:frame_offset:{:010}", surface.pos);
         surfaces.push(FreeformSurfaceCarrier {
@@ -1906,7 +1918,11 @@ fn freeform_surface_carriers_scoped(
             source_tag,
         });
     }
-    for surface in crate::families::b2::records::b2_spheres_from_records(data, records) {
+    for surface in crate::families::b2::records::b2_spheres_with_refusals(
+        data,
+        records,
+        Some(&mut analytic_refusal),
+    ) {
         let source_object = cgm_source_key("b2-03-2a-frame", format_args!("{:010}", surface.pos))?;
         let source_tag = format!("b2_03_2a:frame_offset:{:010}", surface.pos);
         surfaces.push(FreeformSurfaceCarrier {
@@ -1916,7 +1932,11 @@ fn freeform_surface_carriers_scoped(
             source_tag,
         });
     }
-    for surface in crate::families::b2::records::b2_tori_from_records(data, records) {
+    for surface in crate::families::b2::records::b2_tori_with_refusals(
+        data,
+        records,
+        Some(&mut analytic_refusal),
+    ) {
         let source_object = cgm_source_key("b2-03-2b-frame", format_args!("{:010}", surface.pos))?;
         let source_tag = format!("b2_03_2b:frame_offset:{:010}", surface.pos);
         surfaces.push(FreeformSurfaceCarrier {
@@ -1926,6 +1946,7 @@ fn freeform_surface_carriers_scoped(
             source_tag,
         });
     }
+    scoped.unscoped.extend(analytic_refusal.take_notes());
     Ok(surfaces)
 }
 
@@ -2017,10 +2038,13 @@ struct ConsolidatedLineProfile {
 fn consolidated_line_profiles(
     data: &[u8],
     records: &[crate::wire::records::ConsolidatedRecord],
+    refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<ConsolidatedLineProfile>, cadmpeg_core::CodecError> {
     let mut profiles = Vec::new();
     for (index, line) in
-        crate::families::b2::records::b2_line_profiles_from_records(data, records).enumerate()
+        crate::families::b2::records::b2_line_profiles_with_refusals(data, records, Some(refusal))
+            .into_iter()
+            .enumerate()
     {
         let id = crate::resource::compose_index_id(
             &cadmpeg_ir::identity_namespace!("catia", "consolidated", "line-profile-curve"),
@@ -2831,7 +2855,7 @@ pub(in crate::families) fn append_shared_freeform_pools(
     append_consolidated_line_profiles(
         ir,
         annotations,
-        consolidated_line_profiles(data, records)?,
+        consolidated_line_profiles(data, records, refusal)?,
         admission,
     )?;
 
@@ -3046,19 +3070,23 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
     } = pool;
     let ctx = admission.context();
     let mut standalone = HashMap::new();
-    for cylinder in crate::families::b2::records::b2_cylinders_from_records(data, records) {
+    for cylinder in
+        crate::families::b2::records::b2_cylinders_with_refusals(data, records, Some(refusal))
+    {
         standalone.insert(cylinder.pos, cylinder);
     }
     let mut cones = HashMap::new();
-    for cone in crate::families::b2::records::b2_cones_from_records(data, records) {
+    for cone in crate::families::b2::records::b2_cones_with_refusals(data, records, Some(refusal)) {
         cones.insert(cone.pos, cone);
     }
     let mut spheres = HashMap::new();
-    for sphere in crate::families::b2::records::b2_spheres_from_records(data, records) {
+    for sphere in
+        crate::families::b2::records::b2_spheres_with_refusals(data, records, Some(refusal))
+    {
         spheres.insert(sphere.pos, sphere);
     }
     let mut tori = HashMap::new();
-    for torus in crate::families::b2::records::b2_tori_from_records(data, records) {
+    for torus in crate::families::b2::records::b2_tori_with_refusals(data, records, Some(refusal)) {
         tori.insert(torus.pos, torus);
     }
     let mut planes = HashMap::new();
@@ -4685,6 +4713,7 @@ mod tests {
             &[float_stream.clone(), topology.clone()],
             &std::collections::HashSet::new(),
             None,
+            None,
         );
         assert!(selection.selected());
         assert_eq!(selection.source(), topology);
@@ -4708,6 +4737,7 @@ mod tests {
             &[topology],
             &std::collections::HashSet::new(),
             Some(&budget),
+            None,
         );
 
         assert_eq!(selection.run_count(), 1);
@@ -5580,6 +5610,32 @@ mod tests {
         assert_eq!(
             completed_notes[0].code,
             crate::loss::CatiaLossCode::GeometrySurfaceParametersNotTransferred.kind()
+        );
+    }
+
+    #[test]
+    fn refused_b2_cone_record_reports_a_loss_note() {
+        use crate::families::freeform::{freeform_surface_carriers_scoped, ScopedCarrierRefusals};
+        let mut data = crate::test_support::test_b2::b2_cone_stream();
+        data[101..109].copy_from_slice(&2.0_f64.to_le_bytes());
+        let sources = vec![vec![crate::wire::records::SourceExtent::whole(&data)]];
+        let records = crate::wire::records::consolidated_records_in_sources(&data, &sources)
+            .expect("consolidated records");
+        let mut scoped = ScopedCarrierRefusals::default();
+        let carriers = crate::test_support::with_service_context(|ctx| {
+            freeform_surface_carriers_scoped(ctx, &data, &sources, &records, &mut scoped)
+        })
+        .expect("scoped carriers");
+        assert!(
+            carriers.is_empty(),
+            "invalid cone radial angle must be refused"
+        );
+        assert!(
+            scoped.unscoped.iter().any(|note| {
+                note.code == crate::loss::CatiaLossCode::GeometryAnalyticPayloadInvalid.kind()
+            }),
+            "refused cone record must report a loss note, got {:?}",
+            scoped.unscoped
         );
     }
 }

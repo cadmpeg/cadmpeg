@@ -175,6 +175,23 @@ fn a_body_selector_with_zero_first_trailing_word_is_recognized() {
 }
 
 #[test]
+fn a_body_selector_can_repeat_its_identifier_and_holds_no_zero_identifier() {
+    let selector_at = |fields: &str| {
+        let mut bytes = Vec::new();
+        push_fields(&mut bytes, fields);
+        let classes = HashMap::from([(1, "moCompSolidBody_c".into())]);
+        read_with_classes(&bytes, classes, 2, None, |reader| {
+            sketch::body_selector_at(reader, 0)
+        })
+    };
+    assert!(selector_at("u32:1 u32:7 u32:9 u32:7 u32:56 01 80"));
+    assert!(selector_at("u32:2 u32:7 u32:8 u32:9 u32:7 u32:56 01 80"));
+    assert!(!selector_at("u32:1 u32:7 u32:9 u32:8 u32:56 01 80"));
+    assert!(!selector_at("u32:2 u32:7 u32:0 u32:9 00*8 01 80"));
+    assert!(!selector_at("u32:1 u32:0 u32:9 00*8 01 80"));
+}
+
+#[test]
 fn framedfeature_propagates_depth_limit_from_sketch_pattern_attempt() {
     use crate::carchive::reader::Reader;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};

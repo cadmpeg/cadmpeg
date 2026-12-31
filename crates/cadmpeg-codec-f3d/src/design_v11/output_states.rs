@@ -2,6 +2,7 @@
 //! The bodies that a feature makes or changes and that a later timeline item
 //! consumes (§5.5).
 
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -57,7 +58,7 @@ pub(super) fn unbound(
     scope: &Scope,
     tails: &Tails<'_>,
     pairs: &PairBodies,
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) -> BTreeMap<FeatureId, Vec<Reported>> {
     let features = scope
         .items
@@ -119,14 +120,14 @@ pub(super) fn unbound(
 fn inserted_outputs(
     records: &Records,
     parameters: &DesignParameterScope,
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) -> Vec<BodyId> {
     let group = derived_base_group(parameters, &records.design_parameter_scopes)
         .unwrap_or_else(|| vec![parameters]);
     let inserted = group
         .into_iter()
         .filter_map(|scope| {
-            let bound = scope_histories.get(&scope.id);
+            let bound = scope_histories.of(&scope.id);
             records.body_slots.inserted(scope, bound)
         })
         .flatten()

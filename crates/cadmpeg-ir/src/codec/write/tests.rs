@@ -857,35 +857,50 @@ fn finding(entity: Option<&str>, message: &str, severity: Severity) -> Finding {
     }
 }
 
-fn validation_report(findings: Vec<Finding>) -> ValidationReport {
-    ValidationReport {
-        findings,
-        ..ValidationReport::new(crate::report::check::ValidationCoverage::default())
+struct Checked<'a> {
+    ir: &'a CadIr,
+    report: ValidationReport,
+}
+
+impl<'a> Checked<'a> {
+    fn of(ir: &'a CadIr, findings: Vec<Finding>) -> Self {
+        Self {
+            ir,
+            report: ValidationReport {
+                findings,
+                ..ValidationReport::new(crate::report::check::ValidationCoverage::default())
+            },
+        }
+    }
+}
+
+impl super::CheckedDocument for Checked<'_> {
+    fn input(&self) -> EncodeInput<'_> {
+        EncodeInput::new(self.ir, None)
+    }
+
+    fn report(&self) -> &ValidationReport {
+        &self.report
     }
 }
 
 #[test]
 fn carried_errors_exclude_warnings_and_include_unlocated_errors() {
     let ir = CadIr::empty();
+    let checked = Checked::of(
+        &ir,
+        vec![
+            finding(None, "warning", Severity::Warning),
+            finding(None, "error", Severity::Error),
+            finding(Some("test:face#missing"), "missing", Severity::Blocking),
+        ],
+    );
     let plan = CoverageEncoder(ArenaCoverage::Declared(uniform_dispositions(
         ArenaDisposition::Dropped,
     )))
-    .plan(EncodeInput::new(&ir, None))
+    .plan(EncodeInput::checked(&checked))
     .unwrap();
-    let mut report = validation_report(vec![finding(None, "warning", Severity::Warning)]);
-    assert!(plan.carried_errors(&ir, &report).is_empty());
-    report
-        .findings
-        .push(finding(None, "error", Severity::Error));
-    report.findings.push(finding(
-        Some("test:face#missing"),
-        "missing",
-        Severity::Blocking,
-    ));
-    assert_eq!(
-        plan.carried_errors(&ir, &report),
-        vec![&report.findings[1], &report.findings[2]]
-    );
+    assert_eq!(plan.carried_errors(), &checked.report.findings[1..]);
 }
 
 #[test]
@@ -893,16 +908,18 @@ fn carried_errors_follow_model_coverage_and_related_locations() {
     let ir = unit_cube().expect("valid cube");
     let face = ir.geometry.faces[0].identity();
     let edge = ir.geometry.edges[0].identity();
-    let report = validation_report(vec![
-        finding(Some(face), "invalid face", Severity::Error),
-        finding(
-            Some(face),
-            &format!("invalid reference `{edge}`."),
-            Severity::Error,
-        ),
-    ]);
-    let mut report = report;
-    report.findings[1].related.push(edge.to_owned());
+    let mut checked = Checked::of(
+        &ir,
+        vec![
+            finding(Some(face), "invalid face", Severity::Error),
+            finding(
+                Some(face),
+                &format!("invalid reference `{edge}`."),
+                Severity::Error,
+            ),
+        ],
+    );
+    checked.report.findings[1].related.push(edge.to_owned());
     for (disposition, carries_face) in [
         (ArenaDisposition::Written, true),
         (ArenaDisposition::Reported, true),
@@ -913,14 +930,14 @@ fn carried_errors_follow_model_coverage_and_related_locations() {
         let mut dispositions = uniform_dispositions(ArenaDisposition::Written);
         dispositions.faces = disposition;
         let plan = CoverageEncoder(ArenaCoverage::Declared(dispositions))
-            .plan(EncodeInput::new(&ir, None))
+            .plan(EncodeInput::checked(&checked))
             .unwrap();
         let expected = if carries_face {
-            vec![&report.findings[0], &report.findings[1]]
+            &checked.report.findings[..]
         } else {
-            vec![&report.findings[1]]
+            &checked.report.findings[1..]
         };
-        assert_eq!(plan.carried_errors(&ir, &report), expected);
+        assert_eq!(plan.carried_errors(), expected);
     }
 }
 
@@ -948,26 +965,26 @@ fn carried_errors_follow_native_format_and_complete_coverage() {
         .arenas_mut()
         .insert(cadmpeg_core::nonblank_literal!("records"), record(nx_id));
     ir.finalize();
-    let report = validation_report(vec![
-        finding(Some(f3d_id), "invalid native record", Severity::Error),
-        finding(Some(nx_id), "invalid native record", Severity::Error),
-    ]);
+    let checked = Checked::of(
+        &ir,
+        vec![
+            finding(Some(f3d_id), "invalid native record", Severity::Error),
+            finding(Some(nx_id), "invalid native record", Severity::Error),
+        ],
+    );
     let declared = ArenaCoverage::Declared(uniform_dispositions(ArenaDisposition::Written));
     let f3d = F3dCoverageEncoder(declared)
-        .plan(EncodeInput::new(&ir, None))
+        .plan(EncodeInput::checked(&checked))
         .unwrap();
-    assert_eq!(f3d.carried_errors(&ir, &report), vec![&report.findings[0]]);
+    assert_eq!(f3d.carried_errors(), &checked.report.findings[..1]);
     let cadir = CoverageEncoder(declared)
-        .plan(EncodeInput::new(&ir, None))
+        .plan(EncodeInput::checked(&checked))
         .unwrap();
     let complete = CoverageEncoder(ArenaCoverage::Complete)
-        .plan(EncodeInput::new(&ir, None))
+        .plan(EncodeInput::checked(&checked))
         .unwrap();
     for plan in [cadir, complete] {
-        assert_eq!(
-            plan.carried_errors(&ir, &report),
-            report.findings.iter().collect::<Vec<_>>()
-        );
+        assert_eq!(plan.carried_errors(), checked.report.findings);
     }
 }
 
@@ -1117,12 +1134,15 @@ fn a_pinned_strictness_refuses_a_loss_that_reaches_its_strict_floor() {
 #[test]
 fn the_wrapper_charges_each_carried_error_of_the_validation() {
     let ir = CadIr::empty();
-    let validation = validation_report(vec![
-        finding(None, "warning", Severity::Warning),
-        finding(None, "error", Severity::Error),
-    ]);
+    let checked = Checked::of(
+        &ir,
+        vec![
+            finding(None, "warning", Severity::Warning),
+            finding(None, "error", Severity::Error),
+        ],
+    );
     let plan = lossy_encoder(Vec::new())
-        .plan(EncodeInput::new(&ir, None).with_validation(&validation))
+        .plan(EncodeInput::checked(&checked))
         .unwrap();
     let charged = plan
         .report()
@@ -1135,14 +1155,26 @@ fn the_wrapper_charges_each_carried_error_of_the_validation() {
     let refusing = Strictness::default().with_code("export:record.invalid");
     let rejection = refused_write(
         lossy_encoder(Vec::new())
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_validation(&validation)
-                    .with_strictness(&refusing),
-            )
+            .plan(EncodeInput::checked(&checked).with_strictness(&refusing))
             .unwrap_err(),
     );
     assert!(rejection.loss().message.contains("error"));
+}
+
+/// The errors of a check and the statement that a document is unedited hold
+/// for that document only.
+#[test]
+fn a_derived_document_keeps_nothing_stated_of_the_first() {
+    let first = CadIr::empty();
+    let other = unit_cube().expect("valid cube");
+    let checked = Checked::of(&first, vec![finding(None, "error", Severity::Error)]);
+    let input = EncodeInput::checked(&checked).unedited().derived(&other);
+    assert_eq!(input.ir(), &other);
+    assert!(!input.unedited);
+    let plan = CoverageEncoder(ArenaCoverage::Complete)
+        .plan(input)
+        .unwrap();
+    assert!(plan.carried_errors().is_empty());
 }
 
 /// The depth ceiling bounds one part of a decode, but a write gives up no

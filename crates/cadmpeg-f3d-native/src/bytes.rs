@@ -158,6 +158,49 @@ pub fn take_lp_utf8(bytes: &[u8], at: &mut usize) -> Option<String> {
     String::from_utf8(take_lp_u32_bytes(bytes, at)?.to_vec()).ok()
 }
 
+/// Reads the shared property-prelude header of a local or external occurrence:
+/// leading reference flag (`Null` -> `0`, nonzero untyped `CrossSegment` -> `1`),
+/// nonzero list of 1..=64 ASCII-alphanumeric LP names, matching trailing flag,
+/// and local self-reference matching `expected_record`.
+pub fn take_occurrence_prelude_header<C>(
+    bytes: &[u8],
+    at: &mut usize,
+    expected_record: u64,
+    init: impl FnOnce(usize) -> Option<C>,
+    mut push: impl FnMut(&mut C, usize, &str),
+) -> Option<C> {
+    let flag = match take_reference(bytes, at)? {
+        Reference::Null => 0,
+        Reference::CrossSegment {
+            target,
+            inline_type_guid: None,
+            ..
+        } if target != 0 => 1,
+        _ => return None,
+    };
+    let count = View::u32_le_at(bytes, *at)?;
+    let remaining = bytes.len().checked_sub(at.checked_add(4)?)?;
+    let count = cadmpeg_core::decode::bounded_len(u64::from(count), 5, remaining)?;
+    if count == 0 {
+        return None;
+    }
+    *at += 4;
+    let mut names = init(count)?;
+    for index in 0..count {
+        let (name, end) = lp_ascii_filtered_view(bytes, *at, 1..=64, u8::is_ascii_alphanumeric)?;
+        push(&mut names, index, name);
+        *at = end;
+    }
+    if bytes.get(*at) != Some(&flag) {
+        return None;
+    }
+    *at += 1;
+    if take_reference(bytes, at)?.local()? != (expected_record, None) {
+        return None;
+    }
+    Some(names)
+}
+
 pub fn skip_lp_u32_bytes(bytes: &[u8], at: &mut usize) -> Option<()> {
     take_lp_u32_bytes(bytes, at).map(|_| ())
 }

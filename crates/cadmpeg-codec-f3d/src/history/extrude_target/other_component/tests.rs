@@ -4,6 +4,7 @@ use super::{bind, confirm, withdraw, Inputs, LimitFaces, Withdrawn};
 use crate::design::decode::operands::limit_places::{LimitPlace, LimitPlaces};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_histories::ScopeHistories;
 use crate::history::extrude_target::tests::{add_plane, fixture, state};
 use crate::test_support::extrusion::{extrusion, travel};
 use crate::test_support::history::{
@@ -247,9 +248,9 @@ fn run_travel(
     let extrude = (source_scope(EXTRUDE_RECORD, 2), Some("b"));
     let bound = || std::iter::once(&extrude).chain(sources);
     let scopes = bound().map(|(scope, _)| scope.clone()).collect::<Vec<_>>();
-    let scope_histories = bound()
-        .filter_map(|(scope, source)| Some((scope.id.clone(), history_id((*source)?))))
-        .collect::<HashMap<_, _>>();
+    let scope_histories = crate::test_support::history::settled_histories(
+        bound().filter_map(|(scope, source)| Some((scope.id.clone(), history_id((*source)?)))),
+    );
     let mut group: DesignConstructionOperandGroup =
         json::from_value(operand_group_wire(GROUP, EXTRUDE_RECORD, &[110])).unwrap();
     group.record_index = 100;
@@ -823,7 +824,7 @@ fn a_group_that_selects_in_another_occurrence_takes_no_target_of_the_own_one() {
                 operands,
                 own_names: &mut Vec::new(),
                 histories: &[history],
-                scope_histories: &HashMap::new(),
+                scope_histories: &ScopeHistories::default(),
                 linear_tolerance: 1.0e-8,
                 angular_tolerance: 1.0e-9,
             },

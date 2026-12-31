@@ -39,7 +39,7 @@ cadmpeg_ir::test_support::synthesized_backend!(
     body = |self, input| {
         if let Some((selected, include)) = &self.selected_output {
             let is_selected = input
-                .ir
+                .ir()
                 .model
                 .product_definitions
                 .iter()
@@ -48,10 +48,10 @@ cadmpeg_ir::test_support::synthesized_backend!(
                 return Err(CodecError::malformed("excluded test output"));
             }
         }
-        self.documents.lock().unwrap().push(input.ir.clone());
+        self.documents.lock().unwrap().push(input.ir().clone());
         Ok(ExportBody::synthesized(
             Vec::new(),
-            input.ir,
+            input.ir(),
             ArenaCoverage::Complete,
             NativeDispositions::written(),
         ))

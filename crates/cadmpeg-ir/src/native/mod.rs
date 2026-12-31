@@ -185,7 +185,8 @@ impl From<NativeConvertError> for cadmpeg_core::CodecError {
 
 impl NativeConvertError {
     /// The finding of a codec whose own namespace this error refuses.
-    /// `summary` names what the codec read.
+    /// `summary` names what the codec read, and the finding names the record
+    /// that the error names.
     ///
     /// # Errors
     ///
@@ -199,12 +200,23 @@ impl NativeConvertError {
         if let Some(limit) = self.resource_limit() {
             return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
         }
-        Ok(Finding::new(
+        let mut finding = Finding::new(
             Check::NativeLinks,
             rule,
             Severity::Error,
             format!("{summary}: {self}"),
-        ))
+        );
+        finding.entity = self.record().map(|id| id.as_str().to_owned());
+        Ok(finding)
+    }
+
+    /// The stored record that this error refuses, where it names one.
+    fn record(&self) -> Option<&crate::ids::Identity> {
+        match self {
+            Self::ReadRecord { id, .. } | Self::FieldNestsTooDeep { id, .. } => Some(id),
+            Self::WriteRecord { source, .. } | Self::Arena { source, .. } => source.record(),
+            _ => None,
+        }
     }
 
     pub(crate) fn resource_limit(&self) -> Option<cadmpeg_core::decode::ResourceLimit> {
@@ -1572,6 +1584,16 @@ impl Native {
     /// Removes and returns the namespace of the token's format.
     pub fn own_remove(&mut self, token: NativeToken) -> Option<NativeNamespace> {
         self.0.remove(token.format.as_str())
+    }
+
+    /// Removes the namespace of the token's format when it holds no arenas.
+    pub fn remove_if_empty(&mut self, token: NativeToken) {
+        if self
+            .own(token)
+            .is_some_and(|namespace| namespace.arenas().is_empty())
+        {
+            self.own_remove(token);
+        }
     }
 
     /// The namespace of any format, for code that is not a codec.
