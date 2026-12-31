@@ -5,9 +5,7 @@ use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::period::{nearest_turn, whole_periods};
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::numeric::planar::{
-    align_polygons_periodic, holes_nest_once, polygon_boundaries_intersect,
-};
+use cadmpeg_ir::numeric::planar::{align_polygons_periodic, holes_nest_once, polygon_is_simple};
 
 const EPS_PLANAR_COORDINATE: f64 = 1.0e-10;
 const EPS_AXIS_NEIGHBORHOOD: f64 = 1.0e-8;
@@ -127,9 +125,9 @@ fn outer_polygon(mut polygons: Vec<Vec<Point2>>, periodic_u: bool) -> OuterBound
     }
     match unique_largest(&areas, area_tolerance) {
         Some(outer)
-            if !polygons
+            if polygons
                 .iter()
-                .any(|own| polygon_boundaries_intersect(own, own, coordinate_tolerance, true))
+                .all(|own| polygon_is_simple(own, coordinate_tolerance))
                 && holes_nest_once(&polygons, outer, coordinate_tolerance) =>
         {
             OuterBoundary::At(outer)
