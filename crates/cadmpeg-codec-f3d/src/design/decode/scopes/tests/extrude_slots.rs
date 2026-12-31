@@ -100,6 +100,8 @@ fn a_two_sided_extrude_without_a_seventh_slot_names_the_target_of_its_second_sid
             ([Some(705), None, None], vec![end(705)], true),
             ([Some(705), Some(703), None], vec![end(705)], true),
             ([Some(706), None, None], vec![end(705)], false),
+            ([Some(705), None, Some(703)], vec![end(705)], false),
+            ([Some(705), None, None], vec![end(705), end(706)], false),
             ([Some(706), None, Some(705)], vec![end(705)], false),
             (
                 [Some(706), None, Some(705)],
