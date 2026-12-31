@@ -25,7 +25,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FiniteReal, Fraction};
 use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
@@ -410,6 +410,7 @@ struct StructureBuilder<'a, 'ctx> {
     unverified_plain_transparency: u64,
     unverified_legacy_non_ascii: u64,
     unresolved_palette_colors: u64,
+    unread_opacities: u64,
 }
 
 impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
@@ -477,6 +478,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             unverified_plain_transparency: 0,
             unverified_legacy_non_ascii: 0,
             unresolved_palette_colors: 0,
+            unread_opacities: 0,
         }
     }
 
@@ -826,7 +828,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                     }
                     "NNAMaxon Plain Transparency" => {
                         if let Some(op) = find_float(&parsed.values, "Opacity") {
-                            opacity = Some(op.clamp(0.0, 1.0));
+                            opacity = Some(op);
                             inc_u64(
                                 &mut self.unverified_plain_transparency,
                                 "unverified_plain_transparency",
@@ -852,7 +854,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                 }
             }
 
-            let alpha = opacity.unwrap_or(1.0);
+            let alpha = opacity.map_or(1.0, |stated| self.alpha(stated));
             let base_color = if let Some([r, g, b]) = plain_rgb {
                 let br = brightness.unwrap_or(1.0).clamp(0.0, 1.0);
                 Color::new(r * br, g * br, b * br, alpha)
@@ -2093,7 +2095,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             }
             return None;
         };
-        let alpha = f64::from(opacity_pct.min(100)) / 100.0;
+        let alpha = self.alpha(f64::from(opacity_pct) / 100.0);
         let color = Color::new(
             f64::from(rgb[0]) / 255.0,
             f64::from(rgb[1]) / 255.0,
@@ -2374,6 +2376,13 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                     self.elevated_symbol_instances
                 )));
         }
+        if self.unread_opacities > 0 {
+            self.losses
+                .push(VwxLossCode::AppearanceOpacityUnread.note(format!(
+                    "{} opacity value(s) outside 0 to 1 were read as opaque",
+                    self.unread_opacities
+                )));
+        }
         if self.unresolved_palette_colors > 0 {
             self.losses
                 .push(VwxLossCode::PaletteColorUnresolved.note(format!(
@@ -2381,6 +2390,18 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                     self.unresolved_palette_colors
                 )));
         }
+    }
+
+    /// The alpha of a stored opacity fraction, opaque where the value is no
+    /// fraction.
+    fn alpha(&mut self, opacity: f64) -> f64 {
+        if Fraction::new(opacity).is_some() {
+            return opacity;
+        }
+        if let Some(next) = self.unread_opacities.checked_add(1) {
+            self.unread_opacities = next;
+        }
+        1.0
     }
 
     fn ensure_all_bodies_owned(&mut self) {

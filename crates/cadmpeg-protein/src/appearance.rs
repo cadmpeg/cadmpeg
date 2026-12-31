@@ -9,7 +9,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, BumpMap, TextureAssetId, TextureMap2d, TextureRef};
 use cadmpeg_ir::ids::AppearanceId;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, Length};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
@@ -202,7 +202,7 @@ fn transparency(record: &DecodedRecord) -> Result<Option<f64>, InvalidTransparen
         .value()
         .and_then(PropertyValue::float_value)
         .map(FiniteReal::get)
-        .filter(|transparency| (0.0..=1.0).contains(transparency))
+        .filter(|transparency| Fraction::new(*transparency).is_some())
         .map(Some)
         .ok_or(InvalidTransparency)
 }

@@ -31,6 +31,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::Fraction;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn decode_body_members(
@@ -1646,7 +1647,8 @@ fn body_display(
         _ => return None,
     };
     let opacity = View::f32_le_at(record, at.checked_add(BODY_DISPLAY_UNSET_RUN.len())?)?;
-    (0.0..=1.0).contains(&opacity).then_some(BodyDisplay {
+    Fraction::new(f64::from(opacity))?;
+    Some(BodyDisplay {
         flag_offset: u64_from_index(start.checked_add(flag_at)?),
         shown,
         opacity,

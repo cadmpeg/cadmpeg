@@ -18,6 +18,7 @@ pub(crate) enum VwxLossCode {
     TextureFilterColorScaled,
     VisibilityGreyedReduced,
     PaletteColorUnresolved,
+    AppearanceOpacityUnread,
     SymbolDefinitionMissing,
     ProductCycle,
     SolidBodyUnreadable,
@@ -82,6 +83,9 @@ impl VwxLossCode {
                 "appearance.palette-color-unresolved",
                 LossTaxonomy::AppearanceReduced,
             ),
+            Self::AppearanceOpacityUnread => {
+                ("appearance.opacity-unread", LossTaxonomy::AppearanceReduced)
+            }
             Self::SymbolDefinitionMissing => (
                 "symbol.definition-missing",
                 LossTaxonomy::ObjectRecordsUntransferred,
@@ -191,6 +195,10 @@ mod tests {
             (
                 VwxLossCode::PaletteColorUnresolved,
                 "appearance.palette-color-unresolved",
+            ),
+            (
+                VwxLossCode::AppearanceOpacityUnread,
+                "appearance.opacity-unread",
             ),
             (
                 VwxLossCode::SymbolDefinitionMissing,

@@ -20,6 +20,7 @@ use cadmpeg_ir::math::array::{cross, dot};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh, TessellationTriangleGroup};
@@ -709,7 +710,7 @@ fn appearance(
             "the base colour ({r}, {g}, {b}) is outside 0 to 1 and was not transferred"
         ));
     }
-    if !(0.0..=OPAQUE).contains(&opacity) {
+    if Fraction::new(opacity).is_none() {
         rejected.push(if opaque.is_some() {
             format!("the opacity {opacity} is outside 0 to 1, so the base colour is opaque")
         } else {

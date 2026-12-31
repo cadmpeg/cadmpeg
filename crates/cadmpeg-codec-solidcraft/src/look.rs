@@ -26,6 +26,7 @@ use cadmpeg_ir::physics::{
     MassProperties, PhysicalMaterial, PhysicsTarget, G_PER_CM3_TO_KG_PER_MM3,
 };
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::topology::{Body, Color};
 use serde_json::{Map, Value};
 
@@ -64,12 +65,8 @@ fn color(look: &Value) -> Option<Color> {
 }
 
 fn unread_opacity(look: &Value) -> Option<&Value> {
-    look.get("opacity").filter(|opacity| {
-        !opacity.is_null()
-            && !opacity
-                .as_f64()
-                .is_some_and(|opacity| (0.0..=1.0).contains(&opacity))
-    })
+    look.get("opacity")
+        .filter(|opacity| !opacity.is_null() && opacity.as_f64().and_then(Fraction::new).is_none())
 }
 
 /// The appearance record of a look, with the names of its fields that the

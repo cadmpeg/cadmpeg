@@ -9,6 +9,7 @@ use cadmpeg_core::decode::{u64_from_index, View};
 use super::references::DesignClassTag;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FinitePoint3, NondegenerateImageBounds, PerpendicularUnitPlaneFrame};
 use serde::{Deserialize, Serialize};
@@ -37,7 +38,7 @@ impl TryFrom<&[u8]> for DesignCanvasGeometryPayload {
         let reserved = view
             .req_u8()
             .map_err(|error| format!("geometry_payload: {error:?}"))?;
-        if !opacity.is_finite() || !(0.0..=1.0).contains(&opacity) || reserved != 0 {
+        if Fraction::new(f64::from(opacity)).is_none() || reserved != 0 {
             return Err(
                 "geometry_payload must contain normalized finite opacity and a zero reserved byte"
                     .into(),

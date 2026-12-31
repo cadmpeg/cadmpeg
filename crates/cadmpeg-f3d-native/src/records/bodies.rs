@@ -8,6 +8,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::Fraction;
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_body, BodyId, "body");
@@ -625,7 +626,7 @@ impl TryFrom<BodyVisibilityWire> for BodyVisibility {
             browser_node_entity: wire.browser_node_entity,
             visible: wire.visible,
             display: match wire.display {
-                Some(display) if !(0.0..=1.0).contains(&display.opacity) => {
+                Some(display) if Fraction::new(f64::from(display.opacity)).is_none() => {
                     return Err("body opacity must be in [0, 1]".into());
                 }
                 display => display,
