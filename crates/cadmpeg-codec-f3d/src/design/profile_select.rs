@@ -4387,17 +4387,23 @@ fn circles_bounding(
     tolerance: f64,
     work: &ProfileGeometryWork,
 ) -> Option<Vec<u32>> {
-    let mut projected: Vec<(Point2, bool)> = Vec::new();
+    let mut welds = PointGrid::<[f64; 2], 2>::new(tolerance);
+    let mut closing = Vec::new();
     for corner in corners {
         let point = sketch.frame.project(corner.position);
-        match projected
-            .iter_mut()
-            .find(|(existing, _)| (existing.u - point.u).hypot(existing.v - point.v) <= tolerance)
-        {
-            Some((_, closes)) => *closes |= corner.closes,
-            None => projected.push((point, corner.closes)),
+        let number = welds.weld([point.u, point.v]);
+        if number == closing.len() {
+            closing.push(corner.closes);
+        } else {
+            closing[number] |= corner.closes;
         }
     }
+    let projected: Vec<(Point2, bool)> = welds
+        .into_points()
+        .into_iter()
+        .map(|[u, v]| Point2::new(u, v))
+        .zip(closing)
+        .collect();
     let mut on_circles = vec![false; projected.len()];
     let mut circles = Vec::new();
     for (index, profile) in (0..).zip(&sketch.profiles) {
