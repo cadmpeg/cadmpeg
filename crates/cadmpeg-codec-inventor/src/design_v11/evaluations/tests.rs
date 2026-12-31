@@ -503,6 +503,7 @@ fn a_bound_face_colour_leaves_a_state_equal_to_the_current_geometry() {
             0,
             StateRecords {
                 geometry,
+                unknowns: vec![spline(&[1, 2, 3])],
                 ..StateRecords::default()
             },
         )]);

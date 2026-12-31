@@ -190,6 +190,7 @@ fn exterior_constant(members: &[(usize, &LoopShape)], sign: f64) -> Measure<f64>
     let point =
         super::longest_clear_left_points(&segments, [None; 2], |_| MEMBER_OFFSET_RELATIVE * size)
             .next()
+            .transpose()?
             .ok_or_else(|| invalid("no side of a loop is clear of the other loops"))?;
     let mut winding = 0.0;
     for (_, shape) in members {

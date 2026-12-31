@@ -77,7 +77,7 @@ fn longest_clear_left_points<'a>(
     segments: &'a [([f64; 2], [f64; 2])],
     periods: [Option<f64>; 2],
     offset: impl Fn(usize) -> f64 + 'a,
-) -> impl Iterator<Item = [f64; 2]> + 'a {
+) -> impl Iterator<Item = Outcome<[f64; 2]>> + 'a {
     let length = |(a, b): ([f64; 2], [f64; 2])| (b[0] - a[0]).hypot(b[1] - a[1]);
     let mut longest = segments
         .iter()
@@ -88,7 +88,9 @@ fn longest_clear_left_points<'a>(
     longest.sort_by(|left, right| right.1.total_cmp(&left.1));
     longest
         .into_iter()
-        .filter_map(move |(index, _)| clear_left_point(segments, periods, index, offset(index)))
+        .filter_map(move |(index, _)| {
+            clear_left_point(segments, periods, index, offset(index)).transpose()
+        })
         .take(MAX_MEMBERSHIP_PATHS)
 }
 
@@ -102,39 +104,49 @@ fn clear_left_point(
     periods: [Option<f64>; 2],
     index: usize,
     offset: f64,
-) -> Option<[f64; 2]> {
-    let (a, b) = *segments.get(index)?;
+) -> Outcome<Option<[f64; 2]>> {
+    let Some(&(a, b)) = segments.get(index) else {
+        return Ok(None);
+    };
     let length = (b[0] - a[0]).hypot(b[1] - a[1]);
     let point = [
         a[0].midpoint(b[0]) - (b[1] - a[1]) / length * offset,
         a[1].midpoint(b[1]) + (b[0] - a[0]) / length * offset,
     ];
     let finite = |[u, v]: [f64; 2]| FinitePoint2::new(Point2::new(u, v));
-    finite(point)?;
+    if finite(point).is_none() {
+        return Ok(None);
+    }
     // The lift of the point that is the point itself and not a period from it.
     let stored = |lift: f64, axis: usize| {
         periods[axis].is_none_or(|period| (lift - point[axis]).abs() < 0.5 * period)
     };
     // A segment comes near the point where it comes near one of the point's
     // lifts.
-    let clear = |other: usize, a: [f64; 2], b: [f64; 2]| {
-        let (from, to) = (finite(a)?, finite(b)?);
+    let clear = |other: usize, a: [f64; 2], b: [f64; 2]| -> Outcome<bool> {
+        let (Some(from), Some(to)) = (finite(a), finite(b)) else {
+            return Ok(false);
+        };
         let span = |axis: usize| [a[axis].min(b[axis]) - offset, a[axis].max(b[axis]) + offset];
-        for u in membership::lifts(point[0], span(0), periods[0]).ok()? {
-            for v in membership::lifts(point[1], span(1), periods[1]).ok()? {
+        for u in membership::lifts(point[0], span(0), periods[0])? {
+            for v in membership::lifts(point[1], span(1), periods[1])? {
                 let itself = other == index && stored(u, 0) && stored(v, 1);
-                if !itself && point_segment_distance(finite([u, v])?, from, to) <= offset {
-                    return None;
+                if !itself
+                    && finite([u, v])
+                        .is_none_or(|lift| point_segment_distance(lift, from, to) <= offset)
+                {
+                    return Ok(false);
                 }
             }
         }
-        Some(())
+        Ok(true)
     };
-    segments
-        .iter()
-        .enumerate()
-        .all(|(other, &(a, b))| clear(other, a, b).is_some())
-        .then_some(point)
+    for (other, &(a, b)) in segments.iter().enumerate() {
+        if !clear(other, a, b)? {
+            return Ok(None);
+        }
+    }
+    Ok(Some(point))
 }
 
 pub(crate) fn winding(resolved: &ResolvedLoop<'_>, shape: Option<&LoopShape>) -> Winding {
