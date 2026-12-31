@@ -2,7 +2,9 @@
 //! Skamp incidence, symmetry, and fixed-coordinate helpers.
 
 use super::axis::SectionAxis;
+use super::equations_coordinate::approximately_equal;
 
+use cadmpeg_ir::disjoint_set;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::decode::sketch_transfer::identity::{
@@ -15,7 +17,6 @@ use crate::decode::sketch_transfer::loci::{
 use crate::feature::segment_rows::SegmentRow;
 
 const EPS_SAVED_LINE_AXIS: f64 = 1.0e-9;
-const EPS_SKAMP_AGREEMENT: f64 = 1.0e-9;
 
 pub(in crate::decode) fn section_line_fixed_coordinate(
     definition: &crate::feature::definitions::FeatureDefinition,
@@ -50,7 +51,11 @@ fn section_line_entity_fixed_coordinate_with_mode(
     entity_id: u32,
     include_unique_rows: bool,
 ) -> Option<SectionAxis> {
-    let mut adjacency = BTreeMap::<u32, Vec<(u32, bool)>>::new();
+    // The asked entity is item 0, so it does not flip and each flip in its
+    // group is a parity against it.
+    let mut entities = vec![entity_id];
+    let mut nodes = BTreeMap::from([(entity_id, 0)]);
+    let mut pairs = Vec::new();
     for skamp in active_complete_section_skamps(definition) {
         let (parity, first, second) = match (skamp.kind, skamp.items.as_slice()) {
             (5 | 7, [first, second]) if first.sense == 0 && second.sense == 0 => {
@@ -61,31 +66,28 @@ fn section_line_entity_fixed_coordinate_with_mode(
         if !section_skamp_is_line(definition, first) || !section_skamp_is_line(definition, second) {
             continue;
         }
-        for (entity_id, neighbor) in [
-            (first.entity_id, second.entity_id),
-            (second.entity_id, first.entity_id),
-        ] {
-            let neighbors = adjacency.entry(entity_id).or_default();
-            neighbors.push((neighbor, parity));
-        }
+        let [first, second] = [first.entity_id, second.entity_id].map(|entity_id| {
+            *nodes.entry(entity_id).or_insert_with(|| {
+                let node = entities.len();
+                entities.push(entity_id);
+                node
+            })
+        });
+        pairs.push((first, second, parity));
     }
-    let mut parities = BTreeMap::from([(entity_id, false)]);
-    let mut pending = std::collections::VecDeque::new();
-    pending.push_back(entity_id);
-    while let Some(entity_id) = pending.pop_front() {
-        let parity = parities[&entity_id];
-        for &(neighbor, edge_parity) in adjacency.get(&entity_id).into_iter().flatten() {
-            let neighbor_parity = parity ^ edge_parity;
-            match parities.get(&neighbor) {
-                Some(stored) if *stored != neighbor_parity => return None,
-                Some(_) => {}
-                None => {
-                    pending.push_back(neighbor);
-                    parities.insert(neighbor, neighbor_parity);
-                }
-            }
-        }
+    let flips = disjoint_set::flips(&vec![None; entities.len()], pairs.iter().copied());
+    if flips
+        .conflicts
+        .iter()
+        .any(|&position| flips.groups[pairs[position].0] == 0)
+    {
+        return None;
     }
+    let parities = entities
+        .into_iter()
+        .zip(flips.flipped)
+        .zip(&flips.groups)
+        .filter_map(|(parity, &group)| (group == 0).then_some(parity));
     let mut coordinates = BTreeSet::new();
     for (entity_id, parity) in parities {
         for coordinate in section_line_direct_fixed_coordinates_with_mode(
@@ -369,8 +371,7 @@ fn saved_line_fixed_coordinate_value(
     ] else {
         return None;
     };
-    let scale = first.abs().max(second.abs()).max(1.0);
-    ((first - second).abs() <= EPS_SKAMP_AGREEMENT * scale).then_some(first)
+    approximately_equal(first, second).then_some(first)
 }
 
 #[derive(Clone, Copy)]

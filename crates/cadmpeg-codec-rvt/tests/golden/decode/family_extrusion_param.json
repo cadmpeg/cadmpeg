@@ -2,8 +2,6 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [
         {
           "active_arrangements": [],
@@ -50,7 +48,6 @@
           "scope": "rvt:model:product-definition#root"
         }
       ],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -203,8 +200,6 @@
           "id": "rvt:form:feature#m-e30-ft0"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [
         {
@@ -424,8 +419,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -2225,7 +2219,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -2393,7 +2386,7 @@
     ],
     "notes": [],
     "transfer": {
-      "geometry_transferred": false,
+      "geometry_transferred": true,
       "kind": "design"
     },
     "transfer_ledger": {

@@ -4921,6 +4921,9 @@ pub(crate) fn compskent(r: &mut Reader<'_>) -> Res<V> {
     let handle = r.ptr(None)?;
     let slot = handle.value().and_then(V::as_int);
     let slot = slot.and_then(|slot| u16::try_from(slot).ok());
+    if let (Some(slot), Some(&(_, at))) = (slot, r.open.last()) {
+        r.sketch_slots.push((at, id, slot));
+    }
     match (handle.class(), slot) {
         (Some("sgPointHandle"), slot) => r.note_sketch_point(id, slot),
         (Some(class), Some(slot)) => {

@@ -12,11 +12,12 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::ExternalDocument;
 
 use super::curves::order_curve_edges;
+use super::emit;
 use super::face::PreparedEdge;
-use super::{emit, GeometryOutput};
 use crate::ids;
 use crate::loss::SkpLossCode;
 use crate::model::builder::ModelBuilder;
@@ -24,7 +25,33 @@ use crate::model::{
     ArcParams, CurveKind, DefIdx, DefinitionKind, DrawFlags, EdgeIdx, SkpFamily, VertexIdx,
 };
 
-fn attach_bodies(_out: &GeometryOutput, ir: &mut CadIr) {
+/// The bodies of each kind, the faces and the edges that `ir` holds.
+struct Emitted {
+    solids: usize,
+    sheets: usize,
+    wires: usize,
+    faces: usize,
+    edges: usize,
+}
+
+fn emitted(ir: &CadIr) -> Emitted {
+    let bodies = |kind: BodyKind| {
+        ir.geometry
+            .bodies
+            .iter()
+            .filter(|body| body.kind == kind)
+            .count()
+    };
+    Emitted {
+        solids: bodies(BodyKind::Solid),
+        sheets: bodies(BodyKind::Sheet),
+        wires: bodies(BodyKind::Wire),
+        faces: ir.geometry.faces.len(),
+        edges: ir.geometry.edges.len(),
+    }
+}
+
+fn attach_bodies(ir: &mut CadIr) {
     let body_ids: Vec<_> = ir.geometry.bodies.iter().map(|b| b.id.clone()).collect();
     for bid in body_ids {
         let def_key = ids::parse_body_def_key(&bid).unwrap_or(0);
@@ -163,8 +190,9 @@ fn box_decodes_as_exact_positive_solid_and_inverted_box_flips_outward() {
     let model = b.build();
     let mut ir = CadIr::empty();
     let mut losses = Vec::new();
-    let out = emit(&ctx, &model, &mut ir, &mut losses).expect("emit succeeds");
-    attach_bodies(&out, &mut ir);
+    emit(&ctx, &model, &mut ir, &mut losses).expect("emit succeeds");
+    attach_bodies(&mut ir);
+    let out = emitted(&ir);
     assert_eq!(out.solids, 1);
     assert_eq!(out.faces, 6);
     assert_eq!(out.edges, 12);
@@ -176,8 +204,9 @@ fn box_decodes_as_exact_positive_solid_and_inverted_box_flips_outward() {
     let model2 = b2.build();
     let mut ir2 = CadIr::empty();
     let mut losses2 = Vec::new();
-    let out2 = emit(&ctx, &model2, &mut ir2, &mut losses2).expect("emit succeeds");
-    attach_bodies(&out2, &mut ir2);
+    emit(&ctx, &model2, &mut ir2, &mut losses2).expect("emit succeeds");
+    attach_bodies(&mut ir2);
+    let out2 = emitted(&ir2);
     assert_eq!(out2.solids, 1);
     assert!(losses2
         .iter()
@@ -314,8 +343,9 @@ fn hole_face_pinched_loop_nonmanifold_and_support_curves_validate() {
     let model = b.build();
     let mut ir = CadIr::empty();
     let mut losses = Vec::new();
-    let out = emit(&ctx, &model, &mut ir, &mut losses).expect("emit succeeds");
-    attach_bodies(&out, &mut ir);
+    emit(&ctx, &model, &mut ir, &mut losses).expect("emit succeeds");
+    attach_bodies(&mut ir);
+    let out = emitted(&ir);
     assert_eq!(out.sheets, 2);
     assert_eq!(out.wires, 1);
     let report = validate_neutral(&ir).expect("validate runs");
@@ -508,8 +538,8 @@ fn nonmanifold_same_sense_pinched_loop_and_fallbacks_validate() {
     let model = b.build();
     let mut ir = CadIr::empty();
     let mut losses = Vec::new();
-    let out = emit(&ctx, &model, &mut ir, &mut losses).expect("emit succeeds");
-    attach_bodies(&out, &mut ir);
+    emit(&ctx, &model, &mut ir, &mut losses).expect("emit succeeds");
+    attach_bodies(&mut ir);
     let report = validate_neutral(&ir).expect("validate runs");
     assert!(report.is_ok(), "{:?}", report.findings);
     assert_eq!(
@@ -614,8 +644,8 @@ fn hidden_and_edge_display_attributes_follow_cadir_contract() {
 
     let mut ir = CadIr::empty();
     let mut losses = Vec::new();
-    let out = emit(&ctx, &model, &mut ir, &mut losses).expect("emit succeeds");
-    attach_bodies(&out, &mut ir);
+    emit(&ctx, &model, &mut ir, &mut losses).expect("emit succeeds");
+    attach_bodies(&mut ir);
     let report = validate_neutral(&ir).expect("validate runs");
     assert!(report.is_ok(), "{:?}", report.findings);
 
@@ -645,8 +675,9 @@ fn many_disjoint_solids_partition_deterministically_within_budget() {
     let model = b.build();
     let mut ir = CadIr::empty();
     let mut losses = Vec::new();
-    let out = emit(&ctx, &model, &mut ir, &mut losses).expect("emit succeeds");
-    attach_bodies(&out, &mut ir);
+    emit(&ctx, &model, &mut ir, &mut losses).expect("emit succeeds");
+    attach_bodies(&mut ir);
+    let out = emitted(&ir);
     assert_eq!(out.solids, box_count);
     assert_eq!(out.faces, box_count * 6);
     assert_eq!(out.edges, box_count * 12);
@@ -690,8 +721,9 @@ fn dropped_inner_loop_isolated_vertex_and_hidden_wire_validate() {
     let model = b.build();
     let mut ir = CadIr::empty();
     let mut losses = Vec::new();
-    let out = emit(&ctx, &model, &mut ir, &mut losses).expect("emit succeeds");
-    attach_bodies(&out, &mut ir);
+    emit(&ctx, &model, &mut ir, &mut losses).expect("emit succeeds");
+    attach_bodies(&mut ir);
+    let out = emitted(&ir);
     let report = validate_neutral(&ir).expect("validate runs");
     assert!(report.is_ok(), "{:?}", report.findings);
     assert_eq!(out.sheets, 1);
@@ -836,8 +868,8 @@ fn negated_plane_offset_reports_distinct_message_with_exact_origin_and_normal() 
     let model = b.build();
     let mut ir = CadIr::empty();
     let mut losses = Vec::new();
-    let out = emit(&ctx, &model, &mut ir, &mut losses).expect("emit succeeds");
-    attach_bodies(&out, &mut ir);
+    emit(&ctx, &model, &mut ir, &mut losses).expect("emit succeeds");
+    attach_bodies(&mut ir);
     let report = validate_neutral(&ir).expect("validate runs");
     assert!(report.is_ok(), "{:?}", report.findings);
 

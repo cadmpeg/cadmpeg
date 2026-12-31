@@ -117,7 +117,6 @@ pub(crate) fn decode_source<'a>(
         .as_ref()
         .map(|m| &m.object)
         .or_else(|| source.document.as_ref().map(|document| &document.object));
-    let mut geometry_transferred = false;
     let mut outputs = BTreeMap::new();
     let mut owners = BTreeMap::new();
     let mut final_face_names = BTreeMap::new();
@@ -136,7 +135,6 @@ pub(crate) fn decode_source<'a>(
                 &mut ir,
                 &mut annotations,
             )?;
-            geometry_transferred = outcome.bodies > 0;
             losses.extend(outcome.losses);
             unread.cache = outcome.unread;
             outputs = outcome.outputs;
@@ -330,7 +328,10 @@ pub(crate) fn decode_source<'a>(
             )?;
         }
     }
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_geometry_besides_display_meshes(),
+    ));
     body.losses = losses;
     Ok(Decoded {
         ir,
