@@ -223,10 +223,7 @@ fn arc_piece(
     let center = frame.project(arc.center);
     let reference = frame.project(arc.center.translated(arc.reference, 1.0));
     let base = (reference.v - center.v).atan2(reference.u - center.u);
-    let turn = match sense {
-        cadmpeg_ir::topology::Sense::Forward => 1.0,
-        cadmpeg_ir::topology::Sense::Reversed => -1.0,
-    };
+    let turn = f64::from(sense.sign());
     let start = base + turn * arc.start;
     let piece = PlanarSegment::Arc {
         center,

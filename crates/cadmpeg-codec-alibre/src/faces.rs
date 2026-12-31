@@ -71,10 +71,7 @@ pub(crate) fn elements(ir: &CadIr, autograph: &Autograph) -> Elements {
         let element = match geometry {
             Some(SolvedSurfaceGeometry::Plane(plane)) => {
                 let (origin, normal) = plane_value(plane);
-                let sign = match face.sense {
-                    Sense::Forward => 1.0,
-                    Sense::Reversed => -1.0,
-                };
+                let sign = f64::from(face.sense.sign());
                 Ok(datum(
                     DatumKind::Plane,
                     origin,
