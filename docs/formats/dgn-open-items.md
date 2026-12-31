@@ -4,11 +4,11 @@
 
 ### DG-5366. Remaining V7 graphic element geometry records and linkages
 
-**Question.** What exact payload layouts encode the remaining undecoded V7 graphic element types (3D surfaces and solids, B-spline surfaces, point strings, curves, cones, dimensions, tag sets, and extended elements) and attribute linkages?
+**Question.** What exact payload layouts encode the remaining undecoded V7 graphic element types (dimensions, tag sets, extended elements, unsupported Type `18`/`19` subtypes, and Type `25` surface trim loops) and attribute linkages?
 
-**Known.** Standard V7 graphic elements use the 36-byte ISFF display header (`w0`, `wtf`, range box, graphic group, attribute index, properties, symbology). Types `2` (cell header), `3` (line), `4` (line string), `5` (color table), `6` (shape), `7` (text node), `12` (complex chain), `14` (complex shape), `15` (ellipse), `16` (arc), `17` (text), and `27`/`21`/`26`/`28` (B-spline curve header, poles, knots, weights) are documented in [dgn.md](dgn.md) and lowered into CADIR; unsupported types (such as `18`, `19`, `22`, `24`, `33–37`, `87`, `88`, `94–97`, `106`, `107`) emit `dgn/elements.decode-pending`.
+**Known.** Standard V7 graphic elements use the 36-byte ISFF display header (`w0`, `wtf`, range box, graphic group, attribute index, properties, symbology). Types `2` (cell header), `3` (line), `4` (line string), `5` (color table), `6` (shape), `7` (text node), `11` (parametric curve), `12` (complex chain), `14` (complex shape), `15` (ellipse), `16` (arc), `17` (text), `18`/`19` (3D surface/solid projection, revolution, and ruled/cross-section lofts), `22` (point string), `23` (truncated cone), `24`/`21`/`26`/`28` (B-spline surface header, poles, knots, weights), and `27`/`21`/`26`/`28` (B-spline curve header, poles, knots, weights) are documented in [dgn.md](dgn.md) and lowered into CADIR. Unsupported types (`33–37`, `87`, `88`, `94–97`, `106`, `107`), unsupported Type `18`/`19` subtypes, and unapplied Type `25` B-spline surface trim boundaries emit `dgn/elements.decode-pending`.
 
-**Need.** Author controlled V7 2D and 3D design files containing each remaining element type (especially Types `18`/`19` surfaces and solids, `24` B-spline surfaces, and attribute linkages) and compare payloads against TCB working units and global origin.
+**Need.** Author controlled V7 2D and 3D design files containing each remaining element type (dimensions, tag sets, extended elements, Type `25` surface trim boundaries, remaining Type `18`/`19` subtypes, and attribute linkages) and compare payloads against TCB working units and global origin.
 
 ### DG-5366A. V8 `Dgn~H` and `Dgn~Mf` decompressed header schemas
 
