@@ -648,7 +648,10 @@ fn classify_single_region<'a>(
 
     // The records from the shells down to the carriers, which the loops below
     // follow with the constructions that this writer states.
-    let mut starts: Vec<UsedRecord<'a>> = plan.shells().iter().map(UsedRecord::Shell).collect();
+    let mut starts: Vec<UsedRecord<'a>> = (plan.shells().iter())
+        .filter_map(|id| tables.shells.get(id.as_str()))
+        .map(|shell| UsedRecord::Shell(&shell.id))
+        .collect();
     while let Some(start) = starts.pop() {
         tables.used.walk(start, |record| {
             let id = record.as_str();
