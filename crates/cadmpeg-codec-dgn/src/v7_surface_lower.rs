@@ -13,6 +13,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, LineCurve, PlaneSurface,
 };
+use cadmpeg_ir::geometry::nurbs::sides::side_extent;
 use cadmpeg_ir::geometry::nurbs::{
     KnotVector, NurbsCurve, NurbsPoleGrid, NurbsPoles, NurbsSurface, NurbsSurfaceAxis, WeightedPole,
 };
@@ -483,7 +484,7 @@ pub(crate) fn lower_bspline_surface(
     let mut coedge_ids = Vec::with_capacity(4);
 
     // Bottom: v = v0, u: u0 -> u1
-    if !is_collapsed_poles(&bot_c.0, p00) {
+    if !is_collapsed_poles(&bot_c.0) {
         if let Some(eid) = emit_nurbs_iso_edge(
             env,
             &IsoEdgeSpec {
@@ -503,7 +504,7 @@ pub(crate) fn lower_bspline_surface(
         }
     }
     // Right: u = u1, v: v0 -> v1
-    if !is_collapsed_poles(&right_c.0, p10) {
+    if !is_collapsed_poles(&right_c.0) {
         if let Some(eid) = emit_nurbs_iso_edge(
             env,
             &IsoEdgeSpec {
@@ -523,7 +524,7 @@ pub(crate) fn lower_bspline_surface(
         }
     }
     // Top: v = v1, u: u1 -> u0 (edge oriented u0 -> u1, coedge Reversed)
-    if !is_collapsed_poles(&top_c.0, p01) {
+    if !is_collapsed_poles(&top_c.0) {
         if let Some(eid) = emit_nurbs_iso_edge(
             env,
             &IsoEdgeSpec {
@@ -543,7 +544,7 @@ pub(crate) fn lower_bspline_surface(
         }
     }
     // Left: u = u0, v: v1 -> v0 (edge oriented v0 -> v1, coedge Reversed)
-    if !is_collapsed_poles(&left_c.0, p00) {
+    if !is_collapsed_poles(&left_c.0) {
         if let Some(eid) = emit_nurbs_iso_edge(
             env,
             &IsoEdgeSpec {
@@ -1510,10 +1511,8 @@ fn extract_iso_v(
     Some((poles, out_w))
 }
 
-fn is_collapsed_poles(poles: &[[f64; 3]], anchor: [f64; 3]) -> bool {
-    poles
-        .iter()
-        .all(|&p| vec_norm(sub(p, anchor)) <= DEGENERATE_LEN_TOL)
+fn is_collapsed_poles(poles: &[[f64; 3]]) -> bool {
+    side_extent(poles.iter().copied().map(pt3)).is_some_and(|extent| extent <= DEGENERATE_LEN_TOL)
 }
 
 // ---------------------------------------------------------------------------
