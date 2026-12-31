@@ -4,11 +4,11 @@
 
 ### BRL-01. Analytic CSG primitive lowering
 
-**Question.** How should the remaining BRL-CAD v5 CSG primitives (`ID_HALF`, `ID_PIPE`, `ID_SKETCH`, `ID_EXTRUDE`, `ID_RPC`, `ID_RHC`, `ID_EPA`, `ID_EHY`, `ID_ETO`, etc.) be parsed and lowered into CADIR B-rep bodies or feature records?
+**Question.** How should the remaining BRL-CAD v5 CSG primitives (`ID_HALF`, `ID_SKETCH`, `ID_EXTRUDE`, `ID_VOL`, `ID_EBM`, `ID_DSP`, etc.) be parsed and lowered into CADIR B-rep bodies or feature records?
 
-**Known.** `ID_ARB8` (including collapsed ARB7/ARB6/ARB5/ARB4), `ID_ARBN` (bounded convex half-space intersection), `ID_SPH` / orthogonal `ID_ELL`, `ID_TOR`, and right-circular `ID_TGC` / `ID_REC` (cylinder, frustum, pointed cone) are now parsed from big-endian IEEE-754 `f64` bodies and lowered into exact closed `BodyKind::Solid` B-reps. General `ID_ELL` and elliptical/oblique `ID_TGC` lower into watertight closed `CornerShadedList` tessellations. Unsupported, malformed, empty, or unbounded primitives continue to emit `brlcad/csg.primitive-decode-pending`.
+**Known.** `ID_ARB8` (including collapsed ARB7/ARB6/ARB5/ARB4), `ID_ARBN` (bounded convex half-space intersection), `ID_SPH` / orthogonal `ID_ELL`, `ID_TOR`, and right-circular `ID_TGC` / `ID_REC` (cylinder, frustum, pointed cone) lower into exact closed `BodyKind::Solid` B-reps. General `ID_ELL`, elliptical/oblique `ID_TGC`, `ID_RPC`, `ID_RHC`, `ID_EPA`, `ID_EHY`, `ID_ETO`, and solid/hollow swept `ID_PIPE` primitives lower into watertight closed `CornerShadedList` tessellations with outward unit normals. Unsupported, malformed, empty, or unbounded primitives continue to emit `brlcad/csg.primitive-decode-pending`.
 
-**Need.** Author minimal single-primitive v5 `.g` fixtures for the remaining primitive classes (`ID_PIPE`, `ID_SKETCH`, `ID_EXTRUDE`, `ID_RPC`, `ID_RHC`, `ID_EPA`, `ID_EHY`, `ID_ETO`, `ID_HALF`) and define CADIR lowering rules.
+**Need.** Author minimal single-primitive v5 `.g` fixtures for the remaining primitive classes (`ID_HALF`, `ID_SKETCH`, `ID_EXTRUDE`, `ID_VOL`, `ID_EBM`, `ID_DSP`) and define CADIR lowering rules.
 
 ### BRL-02. Non-union CSG boolean evaluation on `ID_COMBINATION`
 
@@ -28,8 +28,8 @@
 
 ### BRL-04. BRL-CAD v4 body decoding and v5 compressed sections
 
-**Question.** How should BRL-CAD v4 solid/combination granules (`ID_SOLID`, `ID_COMB`, `ID_MEMB`, `ID_ARS_*`, `ID_P_*`) and v5 gzip/bzip2-compressed `Attributes`/`Body` sections (`AFlags`/`BFlags` `ZZZ` codes `1` and `2`) be decoded?
+**Question.** How should the remaining BRL-CAD v4 granule types (`ID_ARS_*`, `ID_BSOLID`, `ID_BSURF`, `ID_ARBN`, `ID_PIPE`, `ID_HALF`) and v5 bzip2-compressed sections (`ZZZ == 2`) be decoded?
 
-**Known.** v4 `ID_IDENT` headers and 128-byte granule inventories are parsed with explicit `brlcad/v4.body-decode-pending` losses, and v5 compressed attribute/body sections emit `brlcad/compression.unsupported`.
+**Known.** v5 gzip-compressed `Attributes` and `Body` sections (`ZZZ == 1`) are validated (RFC 1952 header, CRC32, `ISIZE`) and inflated under `DecodeContext::inflate_probe` and `DecodeContext::begin_expand`; `ZZZ == 2` (bzip2) and unknown codes continue to emit `brlcad/compression.unsupported`. v4 `ID_SOLID` (`TOR`, `GENTGC`/`REC`, `GENELL`/`SPH`, `GENARB8`), `ID_COMB`+`ID_MEMB` (with pure-union lowering, 4x4 transforms, region RGB colors, and non-union `brlcad/csg.boolean-unlowered` guard), and `ID_P_HEAD`+`ID_P_DATA` polysolids are now decoded and lowered into CADIR. Remaining unsupported v4 granules emit `brlcad/v4.body-decode-pending`.
 
-**Need.** Author v4 solid/combination fixtures and v5 gzip-compressed object fixtures to validate big-endian single-precision v4 decoding and bounded decompression under `DecodeContext::begin_expand`.
+**Need.** Author fixtures for bzip2-compressed v5 sections and the remaining v4 granule types (`ID_ARS_*`, `ID_BSOLID`, `ID_BSURF`, `ID_ARBN`, `ID_PIPE`).

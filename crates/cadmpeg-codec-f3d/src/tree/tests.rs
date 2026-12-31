@@ -870,10 +870,7 @@ fn expand_reports_a_cycle_instead_of_hitting_the_entity_limit() {
     )
     .err()
     .expect("cycle must fail");
-    assert!(
-        error.to_string().contains("cycle"),
-        "expected cycle error, got: {error}"
-    );
+    assert!(matches!(error, super::ExpandError::Cycle), "{error:?}");
 }
 
 #[test]

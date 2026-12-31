@@ -2,9 +2,9 @@
 //! Deterministic CADIR identities for entities decoded from QIF XML.
 
 use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, Identity, IdentityKey, LoopId, OccurrenceId,
-    PcurveId, PmiId, PointCloudId, PointId, ProductDefinitionId, RegionId, ShellId, SurfaceId,
-    TessellationId, VertexId,
+    AppearanceBindingId, AppearanceId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, Identity,
+    IdentityKey, LoopId, OccurrenceId, PcurveId, PmiId, PointCloudId, PointId, ProductDefinitionId,
+    RegionId, SavedViewId, ShellId, SurfaceId, TessellationId, VertexId,
 };
 
 pub(crate) fn document() -> ProductDefinitionId {
@@ -180,6 +180,36 @@ pub(crate) fn pmi_drf(qif_id: u64) -> PmiId {
 pub(crate) fn pmi_characteristic(qif_id: u64) -> PmiId {
     PmiId::compose(
         &cadmpeg_ir::identity_namespace!("qif", "pmi", "characteristic"),
+        qif_id,
+    )
+}
+
+pub(crate) fn pmi_composite_segment(parent_qif_id: u64, segment_index: u64) -> PmiId {
+    PmiId::compose(
+        &cadmpeg_ir::identity_namespace!("qif", "pmi", "composite"),
+        IdentityKey::encode_segment("p")
+            .colon(parent_qif_id)
+            .colon(segment_index),
+    )
+}
+
+pub(crate) fn appearance(index: u64) -> AppearanceId {
+    AppearanceId::compose(
+        &cadmpeg_ir::identity_namespace!("qif", "appearance", "color"),
+        index,
+    )
+}
+
+pub(crate) fn appearance_binding(index: u64) -> AppearanceBindingId {
+    AppearanceBindingId::compose(
+        &cadmpeg_ir::identity_namespace!("qif", "appearance", "binding"),
+        index,
+    )
+}
+
+pub(crate) fn saved_view(qif_id: u64) -> SavedViewId {
+    SavedViewId::compose(
+        &cadmpeg_ir::identity_namespace!("qif", "view", "saved"),
         qif_id,
     )
 }

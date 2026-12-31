@@ -43,8 +43,11 @@ fn a_decode_states_the_name_and_the_element_counts() {
     ] {
         assert_eq!(attribute(&decoded, key), Some(value), "{key}");
     }
-    let mut losses = decoded.report().losses.iter();
-    assert!(losses.any(|loss| loss.code.local_code() == "model.decode-pending"));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code.local_code() != "model.decode-pending"));
 }
 
 #[test]

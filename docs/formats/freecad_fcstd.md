@@ -1575,7 +1575,7 @@ A `PathArray` without `ArrayType` is a `PatternLayout::Path` `ComponentPattern` 
 is absent or false, `Count` is at
 least 2, and `StartOffset` and `EndOffset` are nonnegative lengths leaving a positive span
 `length − StartOffset − EndOffset`. The sketch's `Placement` (identity when absent with no
-`AttachmentSupport`) rotates the segment vector into the array frame. Each copy must agree with
+attachment support link, `AttachmentSupport` or legacy `Support`) rotates the segment vector into the array frame. Each copy must agree with
 copy 0 translated by `i · (span / (Count − 1))` along that direction within the same position and
 axis tolerances. The layout names the path sketch, `Spacing::Span` with `Count` and the net span,
 and `InstanceOrientation::Fixed`. Any other `PathArray` keeps its placed copies and emits
@@ -1639,11 +1639,14 @@ or multiple targets are malformed. `Angle`, `AngleMin`, and `AngleMax` are
 `App::PropertyFloat` properties with one `Float` value. Their values are in millimetres, except
 that an `Angle` joint's `Distance` of type `App::PropertyFloat` is the joint angle in degrees: that
 is the form that precedes the `Angle` property, which `FreeCAD` migrates by the property type.
+Where both limits of a pair are enabled and the minimum is greater than the maximum, `FreeCAD`
+swaps the two values. The decoder states the smaller value as the minimum, over the parameter
+that holds it.
 `EnableAngleMin`,
 `EnableAngleMax`, `EnableLengthMin`, `EnableLengthMax`, `Detach1`, `Detach2`, `Suppressed`, and
 `Activated` are `App::PropertyBool` properties with one `Bool` value. `Activated` is the form that
 precedes `Suppressed`, and `FreeCAD`'s migration sets `Suppressed` to its negation. Wrong runtime
-types, root value tags, missing values, and duplicate values are malformed. A malformed property of a
+types, root value tags, missing values, duplicate values, and invalid value text are malformed. A malformed property of a
 joint is given up as `record.unreadable`, and the joint keeps its other properties; a joint whose
 `JointType` is malformed is given up alone. `Activated` is an exception: an `Activated` property of another form stays in its native property, the joint's
 suppression comes from `Suppressed`, and the joint emits `feature.joint-flag-unread`.

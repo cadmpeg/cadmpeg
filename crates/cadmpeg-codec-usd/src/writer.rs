@@ -163,11 +163,11 @@ pub(crate) fn plan(
         .map_or(1.0, cadmpeg_ir::scalar::PositiveReal::get);
     // USD holds no cage, so a cage body is not written either (§5.6); the
     // `subds` coverage charges the cage.
-    let cageless = cadmpeg_ir::codec::write::without_cage_bodies(input.ir);
+    let cageless = cadmpeg_ir::codec::write::without_cage_bodies(input.ir());
     let mut range_losses = Vec::new();
     let ranged = state_edge_ranges(
         ctx,
-        cageless.as_ref().unwrap_or(input.ir),
+        cageless.as_ref().unwrap_or(input.ir()),
         |_| false,
         " mm",
         &EdgeRangeNotes {

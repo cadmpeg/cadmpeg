@@ -59,6 +59,7 @@ enum Domain {
     InteriorAngle,
     SlopeAngle,
     PositiveReal,
+    NonZeroReal,
     Count,
 }
 
@@ -69,7 +70,7 @@ impl Domain {
                 ScalarKind::Length
             }
             Self::Angle | Self::InteriorAngle | Self::SlopeAngle => ScalarKind::Angle,
-            Self::PositiveReal => ScalarKind::Real,
+            Self::PositiveReal | Self::NonZeroReal => ScalarKind::Real,
             Self::Count => ScalarKind::Integer,
         }
     }
@@ -79,7 +80,7 @@ impl Domain {
             Self::Length | Self::Angle => true,
             Self::PositiveLength | Self::PositiveReal => PositiveReal::new(stored).is_some(),
             Self::UnsignedLength => stored >= 0.0,
-            Self::NonZeroLength => stored != 0.0,
+            Self::NonZeroLength | Self::NonZeroReal => stored != 0.0,
             Self::InteriorAngle => InteriorAngle::new(degrees_to_radians(stored)).is_some(),
             Self::SlopeAngle => SlopeAngle::new(degrees_to_radians(stored)).is_some(),
             Self::Count => stored >= 1.0,
@@ -186,6 +187,7 @@ pub(super) struct Open {
     profile_identities: Vec<String>,
     profile_marks: Vec<String>,
     sheet_readings: Vec<String>,
+    missing: Vec<String>,
     external: BTreeSet<String>,
 }
 
@@ -211,6 +213,7 @@ impl Open {
             sheet_readings,
             profile_identities,
             profile_marks,
+            missing: _,
             external: _,
         } = self;
         [
@@ -257,6 +260,7 @@ impl Open {
             sheet_readings,
             profile_identities,
             profile_marks,
+            missing: _,
             external: _,
         } = self;
         unread.truncate(marks[0]);
@@ -288,6 +292,11 @@ impl Open {
 
     pub(super) fn push_to(self, losses: &mut Vec<LossNote>) {
         for (features, code, statement) in [
+            (
+                self.missing,
+                CatiaLossCode::DesignOperandsUnread,
+                "feature(s) list an entity that has no record, and are stated without it",
+            ),
             (
                 self.unread,
                 CatiaLossCode::DesignOperandsUnread,
@@ -486,6 +495,7 @@ pub(super) struct Reader<'r, 'a> {
     pub(super) curves: SketchCurves<'r>,
     pub(super) reads: WorkBudget,
     pub(super) read_refused: Cell<bool>,
+    pub(super) missing_record: Cell<bool>,
     pub(super) reached: BTreeSet<u32>,
     pub(super) entered: BTreeSet<u32>,
     pub(super) elements: BTreeMap<u32, Option<shapes::Element>>,
@@ -554,12 +564,16 @@ impl<'r, 'a> Reader<'r, 'a> {
         };
         self.own(record, &mut values)?;
         self.read_refused.set(false);
+        self.missing_record.set(false);
         let marks = self.open.marks();
         let mut operands = self.stored(record, class)?;
         if self.read_refused.get() {
             self.open.truncate(marks);
             self.open.unread.push(record.object.id.clone());
             return Ok((Operands::default(), values));
+        }
+        if self.missing_record.get() {
+            self.open.missing.push(record.object.id.clone());
         }
         for target in operands.targets_mut() {
             if self.is_external(target.entity_id) {
@@ -794,7 +808,13 @@ impl<'r, 'a> Reader<'r, 'a> {
             .entities(name)
             .iter()
             .take_while(|_| self.charge_read())
-            .map(|&entity_id| self.named.record(self.graph, entity_id))
+            .map(|&entity_id| {
+                let listed = self.named.record(self.graph, entity_id);
+                if listed.is_none() {
+                    self.missing_record.set(true);
+                }
+                listed
+            })
             .collect()
     }
 
@@ -932,7 +952,10 @@ impl<'r, 'a> Reader<'r, 'a> {
                 break;
             }
             if seen.insert(entity_id) {
-                targets.extend(self.target(entity_id)?);
+                match self.target(entity_id)? {
+                    Some(target) => targets.push(target),
+                    None => self.missing_record.set(true),
+                }
             }
         }
         Ok(targets)
@@ -1223,10 +1246,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let Some(target) = self.only(limit, "Init")? else {
             return Ok(None);
         };
-        let offset = self
-            .value(limit, "OffsetFromSurface", ScalarKind::Length)?
-            .filter(|offset| offset.stored != 0.0)
-            .map(|offset| offset.id);
+        let offset = self.parameter(limit, "OffsetFromSurface", Domain::NonZeroLength)?;
         Ok(Some(End::Element { target, offset }))
     }
 
@@ -1593,10 +1613,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let pitch = length(pitch)?;
         let depth = length(depth)?;
         let standard = match (standard, self.text(record, "ThreadDescription")) {
-            (Some(standard), Some(size)) => Some(StandardSize {
-                size: Some(Dimension::Literal(size)),
-                ..StandardSize::new(standard)
-            }),
+            (Some(standard), Some(size)) => Some(StandardSize::sized(standard, Some(size))),
             (standard, size) => {
                 for (name, text) in [(standard_key, standard), ("ThreadDescription", size)] {
                     options.extend(text.map(|text| (name.to_owned(), OptionValue::Text(text))));
@@ -1643,7 +1660,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let angle = self.value(stored, "Angle", ScalarKind::Angle)?;
         let interior = angle
             .as_ref()
-            .filter(|value| InteriorAngle::new(degrees_to_radians(value.stored)).is_some())
+            .filter(|value| Domain::InteriorAngle.holds(value.stored))
             .map(|value| Dimension::Parameter(value.id.clone()));
         let mode = stored.properties().integer("Mode");
         let class = stored.class();

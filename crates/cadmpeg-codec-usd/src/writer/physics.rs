@@ -18,7 +18,7 @@ use cadmpeg_ir::design::construction::FrameAxis as DesignAxis;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ops::joint::turn_within;
+use cadmpeg_ir::design::ops::joint::{bounds_reversed, turn_within};
 use cadmpeg_ir::design::ops::shared::{
     Alignment, AxisLimits, Bounds, DriveAxis, DriveMode, Joint, JointDrive, JointKind, JointMotion,
 };
@@ -1389,7 +1389,8 @@ impl Writer<'_, '_> {
                                     }
                                 }
                                 if !generic {
-                                    if matches!(values, [Some(min), Some(max)] if min > max) {
+                                    if matches!(values, [Some(min), Some(max)] if bounds_reversed(&min, &max))
+                                    {
                                         self.unwritten.joint_properties += 1;
                                         values = [None, None];
                                     }
@@ -1426,7 +1427,8 @@ impl Writer<'_, '_> {
                                     }
                                 }
                                 if !generic {
-                                    if matches!(values, [Some(min), Some(max)] if min > max) {
+                                    if matches!(values, [Some(min), Some(max)] if bounds_reversed(&min, &max))
+                                    {
                                         self.unwritten.joint_properties += 1;
                                         values = [None, None];
                                     }

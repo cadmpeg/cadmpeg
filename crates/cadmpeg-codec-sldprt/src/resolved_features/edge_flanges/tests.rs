@@ -49,7 +49,7 @@ fn put_block(payload: &mut [u8], at: usize, angle: f64, length: f64, words: &[(u
     let words_at = at + BLOCK_WORDS_AT;
     payload[words_at..words_at + BLOCK_WORD_COUNT * WORD_BYTES].fill(0);
     put_f64(payload, at + BLOCK_ANGLE_AT, angle);
-    put_f64(payload, at + BLOCK_CONSTANT_AT, BLOCK_CONSTANT);
+    put_f64(payload, at + RELIEF_RATIO_AT, 0.5);
     put_f64(payload, at + BLOCK_LENGTH_AT, length);
     put_f64(payload, at + BLOCK_RADIUS_AT, length);
     for &(index, word) in words {
@@ -126,6 +126,7 @@ fn an_edge_flange_states_its_bend_form_and_pick_points() {
     assert_eq!(
         flange.form,
         Some(Form {
+            turn: PI - 1.25,
             position: Some(Position::MaterialInside),
             datum: Some(Datum::OuterSharp),
         })
@@ -154,6 +155,40 @@ fn a_length_other_than_the_radius_is_a_bend_block_where_the_first_word_is_zero()
     lane.native_payload = payload.into();
     let form = only(&[lane]).form.expect("a bend block");
     assert_eq!(form.position, Some(Position::MaterialInside));
+}
+
+#[test]
+fn the_position_word_states_the_edge_and_the_outer_sharp() {
+    let position = |word: u32| only(&[lane(word, 1)]).form.expect("a bend block").position;
+    assert_eq!(position(3), Some(Position::AtEdge));
+    assert_eq!(position(6), Some(Position::OuterSharp));
+    assert_eq!(position(7), None);
+}
+
+#[test]
+fn a_bend_block_holds_any_relief_ratio_and_the_second_word_zero_or_one() {
+    let changed = |ratio: f64, second: u32, sixth: u32| {
+        let mut lane = lane(1, 1);
+        let mut payload = lane.native_payload.to_vec();
+        put_f64(&mut payload, BLOCK_START + RELIEF_RATIO_AT, ratio);
+        let words = BLOCK_START + BLOCK_WORDS_AT;
+        put_u32(&mut payload, words + WORD_BYTES, second);
+        put_u32(&mut payload, words + 5 * WORD_BYTES, sixth);
+        lane.native_payload = payload.into();
+        only(&[lane]).form.is_some()
+    };
+    assert!(changed(1.9, 1, 0));
+    assert!(!changed(0.5, 2, 0));
+    assert!(!changed(0.5, 0, 1));
+}
+
+#[test]
+fn bytes_with_lengths_below_a_micrometre_are_no_bend_block() {
+    let mut lane = lane(1, 1);
+    let mut payload = lane.native_payload.to_vec();
+    put_block(&mut payload, 20, 0.12, 6.0e-323, &[]);
+    lane.native_payload = payload.into();
+    assert!(only(&[lane]).form.is_some());
 }
 
 #[test]

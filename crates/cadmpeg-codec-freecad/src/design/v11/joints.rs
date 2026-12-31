@@ -555,7 +555,7 @@ fn mint(
                 property,
                 value,
                 expression,
-                Some(engine),
+                Some(engine.as_str()),
             )
             .ok()
         })
@@ -636,12 +636,9 @@ impl Read<'_> {
                 limits.reverse();
             }
         }
-        let [min, max] = limits.map(|limit| limit.map(|(name, value)| self.bind(name, value)));
-        (min.is_some() || max.is_some()).then_some(Bounds {
-            min,
-            max,
-            ..Bounds::new()
-        })
+        let [min, max] =
+            limits.map(|limit| limit.map(|(name, value)| (self.bind(name, value), Some(value))));
+        Bounds::dimensioned(min, max).ok().flatten()
     }
 
     fn rotation(&mut self) -> Option<AxisLimits> {

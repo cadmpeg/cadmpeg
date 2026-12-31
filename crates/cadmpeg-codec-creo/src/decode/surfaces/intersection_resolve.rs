@@ -11,7 +11,7 @@ use crate::decode::analytic::equations::{
 use crate::plane::PlaneEquation;
 use crate::vecmath::dot;
 
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 use super::intersection_candidates::Component;
 use super::intersections::carrier_intersection_components;

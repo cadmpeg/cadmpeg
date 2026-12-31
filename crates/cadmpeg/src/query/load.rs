@@ -240,7 +240,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("doc.json");
         let mut bytes = vec![0xEF, 0xBB, 0xBF];
-        bytes.extend_from_slice(b"\n{\"ir_version\":\"11\"}");
+        bytes.extend_from_slice(b"\n{\"ir_version\":\"12\"}");
         std::fs::write(&path, bytes).unwrap();
         let input = load_query_input(
             &InputCatalog::with_builtins(),

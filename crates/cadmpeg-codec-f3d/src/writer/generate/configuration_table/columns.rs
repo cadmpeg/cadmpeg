@@ -167,17 +167,13 @@ impl<'a> Columns<'a> {
     }
 
     pub(in crate::writer) fn restate(&mut self, written: &BTreeMap<ParameterId, Written>) {
-        for (id, own) in &mut self.own {
-            let Some(written) = written.get(id) else {
-                continue;
-            };
-            if let Some(expression) = &written.expression {
-                own.cell.expression.clone_from(expression);
-            }
-            if let Some(value) = &written.value {
-                own.cell.value = Some(value.clone());
-            }
-        }
+        crate::design::configurations::apply_cell_updates(
+            &mut self.own,
+            written
+                .iter()
+                .map(|(id, written)| (id, written.expression.as_deref(), written.value.as_ref())),
+            false,
+        );
     }
 
     pub(super) fn bases(&self) -> Bases<'_> {

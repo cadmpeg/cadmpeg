@@ -299,7 +299,7 @@ pub(crate) fn bind_source_outputs(
                 losses.push(
                     crate::loss::F3dLossCode::FeatureOutputBodyUnbound
                         .note(format!("{} has {UNBOUND_BINDING}", producer.id))
-                        .about(&producer.id),
+                        .with_entity(producer.id.as_str()),
                 );
                 None
             }
@@ -449,7 +449,7 @@ fn producer_outputs(
         losses.push(
             crate::loss::F3dLossCode::FeatureOutputBodyUnbound
                 .note(format!("{} has {missing}{UNBOUND_SLOTS}", producer.id))
-                .about(&producer.id)
+                .with_entity(producer.id.as_str())
                 .with_tally(missing),
         );
     }

@@ -116,10 +116,12 @@ impl Inserted<'_> {
             .map(|tool| format!("{} of occurrence {}", tool.body, tool.occurrence))
             .collect::<Vec<_>>();
         Some(
-            F3dLossCode::FeatureCombineToolExternalFinalStateAssumed.note(format!(
-                "Combine {feature}: the tool bodies are the final bodies {}",
-                bound.join(", ")
-            )),
+            F3dLossCode::FeatureCombineToolExternalFinalStateAssumed
+                .note(format!(
+                    "Combine {feature}: the tool bodies are the final bodies {}",
+                    bound.join(", ")
+                ))
+                .with_entity(feature.as_str()),
         )
     }
 

@@ -577,9 +577,15 @@ pub(super) fn decode(
 ) -> DesignRecipeDecodeOutput {
     let mut claims = Claims::default();
     let mut losses = Vec::new();
-    let default_length_unit = if (length_factor_to_mm - 1000.0).abs() < UNIT_FACTOR_TOL {
+    let default_length_unit = if (length_factor_to_mm
+        - cadmpeg_ir::design::units::UnitSymbol::M.canonical().0)
+        .abs()
+        < UNIT_FACTOR_TOL
+    {
         "m"
-    } else if (length_factor_to_mm - 25.4).abs() < UNIT_FACTOR_TOL {
+    } else if (length_factor_to_mm - cadmpeg_ir::design::units::UnitSymbol::In.canonical().0).abs()
+        < UNIT_FACTOR_TOL
+    {
         "in"
     } else {
         "mm"

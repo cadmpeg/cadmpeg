@@ -5,17 +5,23 @@
 //! and geometry, from the link model of [`cadmpeg_mechanism::robot`]. Its
 //! reader lowers `<compiler>`, `<option>`, `<default>` classes, `<asset>`
 //! materials and inline meshes, `<worldbody>` body trees, `<inertial>` mass
-//! properties, `<geom>` primitives and inline meshes, `<joint>` / `<freejoint>`
-//! motion joints, `<equality><joint>` linear couplings, and `<actuator>`
+//! properties (and `inertiafromgeom` derivation from primitive and closed
+//! inline mesh geoms), `<geom>` primitives and inline meshes, `<joint>` /
+//! `<freejoint>` motion joints, `<equality><joint>` linear couplings,
+//! `<equality><weld>` / `<equality><connect>` closed-loop constraints,
+//! `<camera>` saved views, `<site>` datum frames, `<tendon><fixed>`,
+//! `<contact><exclude>` / `<pair>`, `<sensor>` metadata, and `<actuator>`
 //! drives into neutral CADIR millimetres, kilograms, seconds, and radians.
 //!
 //! <!-- generated: capability mjcf -->
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#mujoco-mjcf-xml-and-mjcf)).
 //! <!-- /generated: capability mjcf -->
 
+mod cameras_sites;
 mod decode;
 mod dialect;
 mod ids;
+mod inertia;
 mod loss;
 mod math;
 mod parse;
@@ -104,7 +110,7 @@ impl EncoderBackend for MjcfCodec {
         input: EncodeInput<'_>,
         _target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
-        writer::plan(ctx, input.ir)
+        writer::plan(ctx, input.ir())
     }
 }
 
@@ -112,3 +118,5 @@ impl EncoderBackend for MjcfCodec {
 mod integration_tests;
 #[cfg(test)]
 mod reader_tests;
+#[cfg(test)]
+mod wave2_tests;

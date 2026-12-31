@@ -202,10 +202,15 @@ impl Selected {
         inferred: bool,
     ) {
         if let Some(group) = groups.iter().find(|group| group.id == native) {
+            let own = member_slots(group, faces);
             let selection = DesignGroupSelection {
                 entity: DesignGroupEntity::Face,
                 state_id,
-                member_slots: member_slots(group, faces),
+                member_slots: if inferred {
+                    assigned_slots(own, slots)
+                } else {
+                    own
+                },
                 slots: slots.to_vec(),
                 inferred,
                 member_evidence: Vec::new(),
@@ -656,19 +661,35 @@ fn separate_profile_losses(
     if read > 1 {
         losses.push(F3dLossCode::FeatureExtrudeProfileGroupUnionAssumed.note(format!(
             "Feature {feature} is read to extrude the regions of {read} of its {listed} Sketch-profile operands together; the operands name several Sketches (DR-165)."
-        )));
+        )).with_entity(feature.as_str()));
     }
     if let Some(unread) = listed.checked_sub(read).filter(|&unread| unread > 0) {
         losses.push(F3dLossCode::FeatureExtrudeProfileGroupNative.note(format!(
             "Feature {feature} keeps {unread} of its {listed} Sketch-profile operands as native picks, because their regions are not read (DR-165)."
-        )).about(feature));
+        )).with_entity(feature.as_str()));
     }
     if others > 0 {
         losses.push(F3dLossCode::FeatureExtrudeProfileGroupNative.note(format!(
             "The profile of Feature {feature} states {others} further member(s) beside its {listed} Sketch-profile operands, each as a pick of its own; how the Extrude combines them with the Sketch regions is not resolved (DR-165)."
-        )).about(feature));
+        )).with_entity(feature.as_str()));
     }
     losses
+}
+
+/// The faces of an inferred face profile, whose rule gives one face to each
+/// member in member order. The slots stay as `own` states them where `slots`
+/// are no such assignment.
+fn assigned_slots(own: Vec<Option<i64>>, slots: &[i64]) -> Vec<Option<i64>> {
+    let agrees = own.len() == slots.len()
+        && own
+            .iter()
+            .zip(slots)
+            .all(|(own, slot)| own.is_none_or(|own| own == *slot));
+    if agrees {
+        slots.iter().copied().map(Some).collect()
+    } else {
+        own
+    }
 }
 
 fn member_slots(

@@ -142,7 +142,7 @@ impl<'a> CoordinateRosterSource<'a> for CoordinateRosters<'_, 'a> {
                     .push(marker);
             }
             for roster in owners.values_mut() {
-                roster.sort_unstable_by_key(|marker| marker.offset());
+                super::sort_markers_by_position(roster);
             }
             owners
         });

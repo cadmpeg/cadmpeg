@@ -1110,6 +1110,8 @@ fn transfers_sketch_pad_and_pocket_design_history() {
 
 #[test]
 fn bool_selector_accepts_numeric_and_mixed_case_booleans() {
+    // FreeCAD `App::PropertyBool::Restore` (`src/App/PropertyStandard.cpp`)
+    // sets true only for exact `"true"`; `"1"` reads false.
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::feature::FeatureOperation as Operation;
     use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
@@ -1146,10 +1148,10 @@ fn bool_selector_accepts_numeric_and_mixed_case_booleans() {
         matches!(
             &extrude.direction,
             Some(ExtrudeDirection::ProfileNormal {
-                reversed: Some(Dimension::Literal(true))
+                reversed: Some(Dimension::Literal(false))
             })
         ),
-        "Reversed=1 should reverse direction, got {:?}",
+        "Reversed=1 reads false under PropertyBool::Restore, got {:?}",
         extrude.direction
     );
 }
