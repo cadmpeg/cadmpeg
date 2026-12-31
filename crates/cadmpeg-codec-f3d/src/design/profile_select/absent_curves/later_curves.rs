@@ -284,7 +284,7 @@ fn area_with(
 }
 
 /// The exterior ring of `region` when each of its two or more entries names a
-/// whole curve that the Sketch lost, and the Sketch holds each curve of the one
+/// curve of its own that the Sketch lost, and the Sketch holds each curve of the one
 /// or more hole rings.
 fn lost_outline<'a>(region: &'a StoredRegion, held: &HeldCurves<'_>) -> Option<&'a Loop> {
     let (outer, holes) = region
@@ -304,7 +304,7 @@ fn lost_outline<'a>(region: &'a StoredRegion, held: &HeldCurves<'_>) -> Option<&
         && outline
             .entries
             .iter()
-            .all(|entry| entry.piece == [1, 1] && !held.holds(entry.primary_id));
+            .all(|entry| !held.holds(entry.primary_id));
     let holds_holes = !holes.is_empty()
         && holes
             .iter()

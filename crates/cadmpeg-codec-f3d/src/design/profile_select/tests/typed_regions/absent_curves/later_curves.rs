@@ -261,6 +261,14 @@ fn a_later_loop_encloses_a_hole_with_coincident_curves() {
 }
 
 #[test]
+fn a_later_loop_with_another_number_of_curves_takes_no_part() {
+    let far = square([Y + 10, Y + 11, Y + 12, Y + 13], (100.0, 0.0), 30.0);
+    let later = [&TRIANGLE[..], &far].concat();
+    bind_outline(Form::Nested, &later, &OLD_RING, &ROUND_HOLE)
+        .assert_assumed("later curves {304, 305, 306}", "{301, 302, 303}");
+}
+
+#[test]
 fn a_later_loop_can_run_clockwise() {
     let clockwise = TRIANGLE.map(|(id, from, to)| (id, to, from));
     let bound = bind_outline(Form::Nested, &clockwise, &OLD_RING, &ROUND_HOLE);
