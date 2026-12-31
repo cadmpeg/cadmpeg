@@ -68,6 +68,16 @@ pub(super) fn point_selector(curve: &PlanarCurve, number: u32) -> Option<u32> {
     }
 }
 
+/// [`point_selector`], and the ends of a spline and a hole or sketch point.
+pub(super) fn point_number_selector(curve: &PlanarCurve, number: u32) -> Option<u32> {
+    match (curve, number) {
+        (PlanarCurve::Nurbs(_), 0) => Some(SEL_START),
+        (PlanarCurve::Nurbs(_), 1) => Some(SEL_END),
+        (PlanarCurve::Point(_), 0) => Some(SEL_CENTER),
+        _ => point_selector(curve, number),
+    }
+}
+
 pub(super) enum MemberOutcome {
     Emitted,
     Unread(&'static str),
@@ -376,6 +386,7 @@ pub(super) fn project(
         unread: BTreeMap::new(),
         disagrees: BTreeMap::new(),
         assumed_dimensions: 0,
+        assumed_fixed_points: 0,
     };
     for sketch in sketches {
         for &member_id in &sketch.extra_unread {
@@ -423,6 +434,8 @@ pub(super) fn project(
 
 pub(super) struct ProjectedRelations {
     pub(super) assumed_dimensions: usize,
+    /// Fix relations whose point number is read by an assumption (§5.5).
+    pub(super) assumed_fixed_points: usize,
     pub(super) entities: Vec<SketchEntity<Planar>>,
     pub(super) constraints: Vec<SketchConstraint<Planar>>,
     pub(super) derived: BTreeMap<SketchEntityId, Derivation>,

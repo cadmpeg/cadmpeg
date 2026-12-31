@@ -63,6 +63,8 @@ pub(super) struct Out {
     pattern_centers: Vec<FeatureId>,
     /// The structural members.
     members: Vec<FeatureId>,
+    weld_beads: Vec<FeatureId>,
+    gussets: Vec<FeatureId>,
     datums: datum::Losses,
     extrudes: extrude::Losses,
     revolves: revolve::Losses,
@@ -82,6 +84,8 @@ pub(super) struct Out {
     split_line_ways: Vec<FeatureId>,
     body_deletions: Vec<FeatureId>,
     sweep_paths: Vec<FeatureId>,
+    /// The sweeps that keep records of their path native, each with a clause that names them.
+    retained_paths: Vec<(FeatureId, String)>,
     sweep_laws: Vec<FeatureId>,
     sweep_walls: Vec<FeatureId>,
     /// The surface features whose closing words or boxes are read.
@@ -133,6 +137,8 @@ pub(super) struct Out {
     origin_centers: Vec<FeatureId>,
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
     planar_boundaries: Vec<FeatureId>,
+    /// The sweeps whose path is one of two chains of a sketch.
+    piece_paths: Vec<FeatureId>,
     extension_methods: Vec<FeatureId>,
     /// The fillets of two distances, whose sides the order gives.
     fillet_distances: Vec<FeatureId>,
@@ -478,6 +484,25 @@ impl Out {
             )),
             );
         }
+        for (place, (feature, clause)) in self.retained_paths.iter().enumerate() {
+            let earlier = self.retained_paths.iter().take(place);
+            if !earlier
+                .clone()
+                .any(|(other, held)| other == feature && held == clause)
+            {
+                let text = format!("{feature} retains {clause}.");
+                notes.push(SldprtLossCode::FeatureSweepPathRetained.note(text));
+            }
+        }
+        if !self.piece_paths.is_empty() {
+            notes.push(SldprtLossCode::FeatureSweepPathPieceAssumed.note(format!(
+                "{} sweeps name a path sketch that holds a chain of curves and a chain of pieces of \
+                 their carriers, and no record names one chain; the path is taken as the chain that \
+                 ends on the plane of the section: {}",
+                self.piece_paths.len(),
+                NamedCount::of(&self.piece_paths)
+            )));
+        }
         if !self.sweep_paths.is_empty() {
             let features = self.sweep_paths.iter();
             notes.push(
@@ -713,6 +738,22 @@ impl Out {
                 "{} deforms and freeforms name the faces that they shape; the curves, points and \
                  control values that state the new shape stay in the native records: {}",
                 self.deformations.len(),
+                NamedCount::of(features),
+            )));
+        }
+        if !self.gussets.is_empty() {
+            let features = self.gussets.iter();
+            notes.push(SldprtLossCode::DesignGussetShapeNative.note(format!(
+                "{} gussets keep the dimensions of their shape as native options: {}",
+                self.gussets.len(),
+                NamedCount::of(features),
+            )));
+        }
+        if !self.weld_beads.is_empty() {
+            let features = self.weld_beads.iter();
+            notes.push(SldprtLossCode::DesignWeldBeadNative.note(format!(
+                "{} weld beads keep their face sets, sizes and side words as native options: {}",
+                self.weld_beads.len(),
                 NamedCount::of(features),
             )));
         }

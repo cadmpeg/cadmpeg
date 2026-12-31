@@ -221,6 +221,8 @@ pub(crate) enum SldprtLossCode {
     FeatureSweepPathRosterAssumed,
     FeatureSweepPathHeaderAssumed,
     FeatureSweepPathOrientationAssumed,
+    /// The path of a sweep is the one of two chains of its sketch that ends on the section plane.
+    FeatureSweepPathPieceAssumed,
     /// A sweep path in a spatial sketch reads the endpoint indices of a curve
     /// record of a curve list as point-record positions, the basis that the
     /// curve lists of a planar sketch establish. No stored result tests that
@@ -526,6 +528,10 @@ pub(crate) enum SldprtLossCode {
     DesignDeformationNative,
     /// A structural member keeps its profile placement, segment words and trims as native options.
     DesignMemberLayoutNative,
+    /// A weld bead keeps its face sets, sizes and side words as native options.
+    DesignWeldBeadNative,
+    /// A gusset keeps the dimensions of its shape as native options.
+    DesignGussetShapeNative,
 
     DesignExtrudeProfileUnresolved,
     DesignOperandNative,
@@ -822,6 +828,7 @@ impl SldprtLossCode {
             Self::FeatureSweepPathRosterAssumed => "feature.sweep-path-roster-assumed",
             Self::FeatureSweepPathHeaderAssumed => "feature.sweep-path-header-assumed",
             Self::FeatureSweepPathOrientationAssumed => "feature.sweep-path-orientation-assumed",
+            Self::FeatureSweepPathPieceAssumed => "feature.sweep-path-piece-assumed",
             Self::FeatureSweepPathPointBasisAssumed => "feature.sweep-path-point-basis-assumed",
             Self::FeatureSweepMergeAssumed => "feature.sweep-merge-assumed",
             Self::FeatureSweepSectionSourceAssumed => "feature.sweep-section-source-assumed",
@@ -1099,6 +1106,8 @@ impl SldprtLossCode {
             Self::DesignPatternLayoutNative => "design.pattern-layout-native",
             Self::DesignDeformationNative => "design.deformation-native",
             Self::DesignMemberLayoutNative => "design.member-layout-native",
+            Self::DesignWeldBeadNative => "design.weld-bead-native",
+            Self::DesignGussetShapeNative => "design.gusset-shape-native",
 
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
@@ -1372,6 +1381,7 @@ impl SldprtLossCode {
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepPathOrientationAssumed
+            | Self::FeatureSweepPathPieceAssumed
             | Self::FeatureSweepPathPointBasisAssumed
             | Self::FeatureSweepMergeAssumed
             | Self::FeatureSweepSectionSourceAssumed
@@ -1534,6 +1544,8 @@ impl SldprtLossCode {
             | Self::DesignPatternLayoutNative
             | Self::DesignDeformationNative
             | Self::DesignMemberLayoutNative
+            | Self::DesignWeldBeadNative
+            | Self::DesignGussetShapeNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
@@ -1827,6 +1839,8 @@ impl SldprtLossCode {
             | Self::DesignPatternLayoutNative
             | Self::DesignDeformationNative
             | Self::DesignMemberLayoutNative
+            | Self::DesignWeldBeadNative
+            | Self::DesignGussetShapeNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
@@ -2099,6 +2113,7 @@ impl SldprtLossCode {
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepPathOrientationAssumed
+            | Self::FeatureSweepPathPieceAssumed
             | Self::FeatureSweepPathPointBasisAssumed
             | Self::FeatureSweepMergeAssumed
             | Self::FeatureSweepSectionSourceAssumed
@@ -2335,6 +2350,7 @@ mod tests {
                 "feature.sweep-path-roster-assumed",
                 "feature.sweep-path-header-assumed",
                 "feature.sweep-path-orientation-assumed",
+                "feature.sweep-path-piece-assumed",
                 "feature.sweep-path-point-basis-assumed",
                 "feature.sweep-merge-assumed",
                 "feature.sweep-section-source-assumed",
@@ -2566,6 +2582,8 @@ mod tests {
                 "design.pattern-layout-native",
                 "design.deformation-native",
                 "design.member-layout-native",
+                "design.weld-bead-native",
+                "design.gusset-shape-native",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.in-context-copy-unread",

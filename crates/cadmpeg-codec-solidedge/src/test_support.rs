@@ -716,7 +716,7 @@ fn arc_body(values: &[f64; 5], direction: u8) -> Vec<u8> {
     body
 }
 
-fn elliptical_arc_body(values: &[f64; 7], direction: u8) -> Vec<u8> {
+pub(crate) fn elliptical_arc_body(values: &[f64; 7], direction: u8) -> Vec<u8> {
     let mut body = vec![0_u8; 71 - 8];
     put_reals(&mut body, 10, &values[..5]);
     body[50 - 8] = direction;

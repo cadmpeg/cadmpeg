@@ -16,7 +16,7 @@ use cadmpeg_ir::design::sketch_measure::{Shape, Straight, Tolerance};
 use cadmpeg_ir::scalar::{Angle, Length};
 
 use super::origin_proxy;
-use super::{constraint_id, point_selector, MemberOutcome, PointKind, RelationCtx};
+use super::{constraint_id, point_number_selector, MemberOutcome, PointKind, RelationCtx};
 use crate::counted_span;
 use crate::dimension::diameter as diameter_of;
 use crate::layout::{
@@ -151,13 +151,11 @@ fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<ParsedDim, &'st
                     all_exist = false;
                     break;
                 }
-                let curve = rctx.sketch.curves.get(&entity).map(|(_, curve)| curve);
-                let named = match (curve, selector) {
-                    (Some(PlanarCurve::Nurbs(_)), 0) => Some(super::SEL_START),
-                    (Some(PlanarCurve::Nurbs(_)), 1) => Some(super::SEL_END),
-                    (Some(PlanarCurve::Point(_)), 0) => Some(super::SEL_CENTER),
-                    (curve, number) => curve.and_then(|curve| point_selector(curve, number)),
-                };
+                let named = rctx
+                    .sketch
+                    .curves
+                    .get(&entity)
+                    .and_then(|(_, curve)| point_number_selector(curve, selector));
                 let Some(named) = named else {
                     all_exist = false;
                     break;
