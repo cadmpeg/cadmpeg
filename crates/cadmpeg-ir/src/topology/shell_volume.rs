@@ -193,11 +193,18 @@ pub fn mean_and_spread(points: &[Point3]) -> Option<(Point3, f64)> {
     let axis = |coordinate: fn(&Point3) -> f64| {
         let values = points.iter().map(coordinate);
         let total = values.clone().sum::<f64>();
-        if total.is_finite() {
+        let mean = if total.is_finite() {
             total * share
         } else {
-            values.map(|value| value * share).sum()
+            values.clone().map(|value| value * share).sum()
+        };
+        if !mean.is_finite() {
+            return mean;
         }
+        // A mean lies between its values. Rounding must not move it off
+        // values that are all equal.
+        mean.max(values.clone().fold(f64::INFINITY, f64::min))
+            .min(values.fold(f64::NEG_INFINITY, f64::max))
     };
     let mean = Point3::new(
         axis(|point| point.x),
@@ -215,6 +222,16 @@ pub fn mean_and_spread(points: &[Point3]) -> Option<(Point3, f64)> {
 mod tests {
     use super::{mean_and_spread, mean_chart_point, turn_about, ShellVolume};
     use crate::math::{Point2, Point3};
+
+    #[test]
+    fn equal_ends_join_at_their_point_without_a_spread() {
+        for coordinate in [0.1, 0.7, 12.3, -45.6] {
+            let end = Point3::new(coordinate, -coordinate, 3.0 * coordinate);
+            for count in 1..=7 {
+                assert_eq!(mean_and_spread(&vec![end; count]), Some((end, 0.0)));
+            }
+        }
+    }
 
     #[test]
     fn a_joined_vertex_lies_at_the_mean_of_its_ends() {
