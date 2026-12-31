@@ -46,6 +46,7 @@ use cadmpeg_parasolid::xt::project::{
 
 use crate::carrier;
 use crate::carrier::Nodes;
+use crate::extents::positive_mm;
 use crate::geometry;
 use crate::loss::SolidEdgeLossCode;
 use crate::units::MM_PER_M;
@@ -338,7 +339,7 @@ fn tolerance(node: Node<'_>, losses: &mut Vec<LossNote>) -> Option<PositiveLengt
     if raw == Some(0.0) {
         return None;
     }
-    let value = raw.and_then(|value| PositiveLength::new(value * MM_PER_M));
+    let value = raw.and_then(|value| positive_mm(value, "topology tolerance").ok());
     if value.is_none() {
         losses.push(
             SolidEdgeLossCode::TopologyToleranceInvalid

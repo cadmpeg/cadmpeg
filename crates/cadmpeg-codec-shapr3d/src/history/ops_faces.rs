@@ -74,7 +74,6 @@ pub(crate) fn read_offset_face(ctx: &mut HistoryContext<'_>, step: &StepNode) ->
     let mut non_direct_mode = false;
     if step.params.len() == 5 {
         let mode = ctx.param_literal(step, 2).and_then(TypedValue::as_int);
-        let flag = ctx.param_literal(step, 3).and_then(TypedValue::as_int);
         let ref_faces = ctx.names_at(step, 4).unwrap_or_default();
         if let Some(m) = mode {
             if m != 0 {
@@ -86,15 +85,14 @@ pub(crate) fn read_offset_face(ctx: &mut HistoryContext<'_>, step: &StepNode) ->
                 NativeOption::Integer(Dimension::Literal(m)),
             );
         }
-        if let Some(f) = flag {
-            if f != 0 {
-                insert_native_option(
-                    &mut native_options,
-                    "offset_flag",
-                    NativeOption::Integer(Dimension::Literal(f)),
-                );
-            }
-        }
+        retain_unless(
+            ctx,
+            step,
+            3,
+            &TypedValue::Int(0),
+            "offset_flag",
+            &mut native_options,
+        );
         if !ref_faces.is_empty() {
             non_direct_mode = true;
             let mut entries = Vec::with_capacity(ref_faces.len());

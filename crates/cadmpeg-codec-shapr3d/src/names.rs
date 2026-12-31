@@ -240,10 +240,16 @@ impl HistoryNameTable {
         let row = self.rows.get(&candidate)?;
         let qualifier = row.data.get("qualifier").and_then(JsonValue::as_i64);
         if row.kind == 0 && (qualifier == Some(BODY_QUALIFIER)) == of_body {
-            candidate = self.canonical(single_source(&row.data)?);
+            candidate = self.import_source(&row.data)?;
         }
         let target = self.rows.get(&candidate)?;
         (target.kind == 11).then_some((candidate, &target.data))
+    }
+
+    /// The canonical `Type 11` name that is the one source of a name with `data`.
+    pub(crate) fn import_source(&self, data: &JsonValue) -> Option<i64> {
+        let source = self.canonical(single_source(data)?);
+        (self.rows.get(&source)?.kind == 11).then_some(source)
     }
 
     /// Return `(canonical_type11_id, imported_body_id)` when `name_id` identifies an

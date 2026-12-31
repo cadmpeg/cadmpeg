@@ -32,6 +32,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2};
 
+use crate::extents::positive_mm;
 use crate::feature_list::{
     construction_function, feature_id, function_span, sketch_id, Kind, Listed, EXTRUDE_FUNCTION,
 };
@@ -608,7 +609,7 @@ fn line(bytes: &[u8]) -> Option<PlanarCurve> {
 fn circle(bytes: &[u8]) -> Option<PlanarCurve> {
     Some(PlanarCurve::Circle {
         center: point(bytes, circle_2d::CENTER_X)?,
-        radius: PositiveLength::new(View::f64_le_at(bytes, circle_2d::RADIUS)? * MM_PER_M)?,
+        radius: positive_mm(View::f64_le_at(bytes, circle_2d::RADIUS)?, "circle radius").ok()?,
     })
 }
 
@@ -645,7 +646,7 @@ fn arc(bytes: &[u8]) -> Option<PlanarCurve> {
     })?;
     Some(PlanarCurve::Arc {
         center: point(bytes, arc_2d::CENTER_X)?,
-        radius: PositiveLength::new(View::f64_le_at(bytes, arc_2d::RADIUS)? * MM_PER_M)?,
+        radius: positive_mm(View::f64_le_at(bytes, arc_2d::RADIUS)?, "arc radius").ok()?,
         start,
         end,
     })

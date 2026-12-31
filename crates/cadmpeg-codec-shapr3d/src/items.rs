@@ -539,10 +539,8 @@ fn read_json_folder_table(
                     let Some(ty) = el.get("type").and_then(JsonValue::as_i64) else {
                         continue;
                     };
-                    let id = match el.get("id") {
-                        Some(JsonValue::String(s)) => s.clone(),
-                        Some(JsonValue::Number(n)) => n.to_string(),
-                        _ => continue,
+                    let Some(id) = el.get("id").and_then(crate::sketch::json_id_key) else {
+                        continue;
                     };
                     children.push((id, ty));
                 }

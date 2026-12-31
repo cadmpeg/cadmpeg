@@ -24,8 +24,7 @@ use cadmpeg_parasolid::xt::topology::Graph;
 use serde_json::Value as JsonValue;
 
 use crate::names::{
-    json_i64_list, single_source, CallTable, HistoryNameTable, BODY_QUALIFIER, SELF_TAG_LEGACY,
-    SELF_TAG_MODERN,
+    json_i64_list, CallTable, HistoryNameTable, BODY_QUALIFIER, SELF_TAG_LEGACY, SELF_TAG_MODERN,
 };
 
 use super::ids::step_feature_id;
@@ -653,9 +652,7 @@ impl<'a> TopologyResolver<'a> {
                 return resolved;
             }
         }
-        if let Some(src_id) =
-            single_source(data).filter(|id| names.get(*id).is_some_and(|row| row.kind == 11))
-        {
+        if let Some(src_id) = names.import_source(data) {
             let Some(next_depth) = depth.checked_add(1) else {
                 return unresolved_not_found();
             };
@@ -1190,11 +1187,9 @@ impl<'a> TopologyResolver<'a> {
                     }
                 }
                 0 => {
-                    if let (Some(src_id), Some(next_depth)) = (
-                        single_source(&row.data)
-                            .filter(|id| names.get(*id).is_some_and(|r| r.kind == 11)),
-                        depth.checked_add(1),
-                    ) {
+                    if let (Some(src_id), Some(next_depth)) =
+                        (names.import_source(&row.data), depth.checked_add(1))
+                    {
                         stack.push((src_id, next_depth));
                     }
                 }

@@ -5,6 +5,7 @@
 mod constraints;
 mod curves;
 mod ids;
+pub(crate) use ids::json_id_key;
 mod legacy;
 
 use std::collections::{BTreeMap, BTreeSet};

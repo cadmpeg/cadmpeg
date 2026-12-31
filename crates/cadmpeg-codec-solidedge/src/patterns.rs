@@ -44,6 +44,7 @@ use crate::collection::flagged_objects;
 use crate::extents::model_point;
 use crate::extents::named_of_class;
 use crate::extents::positive_depth;
+use crate::extents::positive_mm;
 use crate::extents::slot;
 use crate::extents::PART_CLASS;
 use crate::face_names::{face_topo_name, is_blend_operation, ProducerLink, ProducerLinks};
@@ -759,9 +760,7 @@ fn read_curve_pattern(
         CURVE_PATTERN_PITCH_SLOT,
         "pitch",
     )?;
-    if !pitch_m.is_finite() || pitch_m <= 0.0 {
-        return Err("the curve-pattern spacing is not a positive finite length".to_owned());
-    }
+    let pitch = positive_mm(pitch_m, "curve-pattern spacing")?;
     let station_end = CURVE_PATTERN_NEXT_STATION
         .checked_add(
             count
@@ -828,8 +827,7 @@ fn read_curve_pattern(
     if !matches!(path.picks, Picks::Named(_)) {
         return Err("the curve-pattern drive curve proxy stores no readable edge".to_owned());
     }
-    let pitch_mm = Length::new(pitch_m * MM_PER_M)
-        .ok_or_else(|| "the curve-pattern spacing overflows millimetres".to_owned())?;
+    let pitch_mm = Length::from(pitch);
     let selection = seeds.selection(group.id, smart.seeds.clone())?;
     let run = PatternRun::new(
         Spacing::Pitch {
