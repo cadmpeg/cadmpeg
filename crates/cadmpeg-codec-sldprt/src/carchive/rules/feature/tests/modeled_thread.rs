@@ -7,7 +7,8 @@ use std::sync::Arc;
 use cadmpeg_test_support::bytes::push_fields;
 
 use crate::carchive::reader::{WalkedThreadEnd, WalkedThreadMethod};
-use crate::carchive::rules::feature::{sweepthread, M12345};
+use crate::carchive::rules::feature::thread::sweepthread;
+use crate::carchive::rules::feature::M12345;
 use crate::test_support::carchive::{
     named_feature_object, put_empty_cstring, read_with_classes, AFTER_NAMED_OBJECT,
 };
