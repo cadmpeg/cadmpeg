@@ -533,7 +533,7 @@ fn apply_half_space_op(
 }
 
 /// Outward-facing half-space description `(plane_pt, outward_unit_normal)` for convex planar solids.
-fn convex_half_spaces_for_operand(
+pub(crate) fn convex_half_spaces_for_operand(
     graph: &EntityGraph,
     rec: &EntityRecord,
     length_to_mm: f64,
@@ -685,9 +685,20 @@ fn is_convex_ccw_2d(poly: &[Vec2]) -> bool {
     true
 }
 
+/// Subtracts a convex planar cutting solid `(cut_mesh, cut_planes)` from a host
+/// mesh whose original outer convex boundary is `host_planes`.
+pub(crate) fn subtract_convex_solid_from_mesh(
+    host_mesh: &RawMesh,
+    host_planes: &[(Vec3, Vec3)],
+    cut_mesh: &RawMesh,
+    cut_planes: &[(Vec3, Vec3)],
+) -> Result<RawMesh, &'static str> {
+    convex_solid_boolean(host_mesh, host_planes, cut_mesh, cut_planes, "DIFFERENCE")
+}
+
 /// Exact convex-vs-convex planar CSG boolean using face partitioning against
 /// each solid's outward half-space planes.
-fn convex_solid_boolean(
+pub(crate) fn convex_solid_boolean(
     mesh_a: &RawMesh,
     planes_a: &[(Vec3, Vec3)],
     mesh_b: &RawMesh,

@@ -73,6 +73,7 @@ pub(crate) fn spatial_sketches(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
     cache: Option<&super::lane_cache::LaneScanCache<'_>>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> (Vec<SpatialSketch>, Vec<SpatialSketchEntity>) {
     let records = crate::records::HistoryFeatures::new(histories);
     let lane_objects = lanes
@@ -251,30 +252,58 @@ pub(crate) fn spatial_sketches(
                                 endpoints: Some((line.start_offset, line.end_offset)),
                             });
                         }
+                    } else {
+                        losses.push(
+                            crate::loss::SldprtLossCode::SketchSpatialLaneDisagreement.note(
+                                format!(
+                                    "spatial sketch {} omitted framed curves because configuration lanes disagreed",
+                                    node.id.as_str()
+                                ),
+                            ),
+                        );
                     }
                 }
             }
             let lines = spatial_line_vertices(record, lane, objects).unwrap_or_default();
+            let lines_agree =
+                point_candidates
+                    .iter()
+                    .all(|&(other_index, other, other_objects, _)| {
+                        other_index == lane_index
+                            || spatial_line_vertices(record, other, other_objects)
+                                .unwrap_or_default()
+                                .2
+                                == lines.2
+                    });
             let mut projected_lines = Vec::new();
             let mut valid_lines = true;
-            for (offsets, vertices) in lines.1.chunks_exact(2).zip(lines.2.chunks_exact(2)) {
-                let Ok(geometry) =
-                    SpatialSketchGeometry::try_line_from_parts(vertices[0], vertices[1])
-                else {
-                    valid_lines = false;
-                    break;
-                };
-                let Some(offset) = lines.0.checked_add(offsets[0]) else {
-                    valid_lines = false;
-                    break;
-                };
-                projected_lines.push(ProjectedSpatialEntity {
-                    offset,
-                    native_ref: None,
-                    list_record: None,
-                    geometry,
-                    endpoints: None,
-                });
+            if lines_agree {
+                for (offsets, vertices) in lines.1.chunks_exact(2).zip(lines.2.chunks_exact(2)) {
+                    let Ok(geometry) =
+                        SpatialSketchGeometry::try_line_from_parts(vertices[0], vertices[1])
+                    else {
+                        valid_lines = false;
+                        break;
+                    };
+                    let Some(offset) = lines.0.checked_add(offsets[0]) else {
+                        valid_lines = false;
+                        break;
+                    };
+                    projected_lines.push(ProjectedSpatialEntity {
+                        offset,
+                        native_ref: None,
+                        list_record: None,
+                        geometry,
+                        endpoints: None,
+                    });
+                }
+            } else {
+                losses.push(
+                    crate::loss::SldprtLossCode::SketchSpatialLaneDisagreement.note(format!(
+                        "spatial sketch {} omitted vertex lines because configuration lanes disagreed",
+                        node.id.as_str()
+                    )),
+                );
             }
             if !valid_lines {
                 continue;
@@ -352,6 +381,14 @@ pub(crate) fn spatial_sketches(
             node.role = Role::SpatialSketch(Some(sketch_id));
             continue;
         }
+        if !point_candidates.is_empty() {
+            losses.push(
+                crate::loss::SldprtLossCode::SketchSpatialLaneDisagreement.note(format!(
+                    "spatial sketch {} has disagreeing point records across configuration lanes",
+                    node.id
+                )),
+            );
+        }
         if !declared_spatial {
             continue;
         }
@@ -411,6 +448,12 @@ pub(crate) fn spatial_sketches(
             continue;
         }
         if !candidates.is_empty() {
+            losses.push(
+                crate::loss::SldprtLossCode::SketchSpatialLaneDisagreement.note(format!(
+                    "spatial sketch {} has disagreeing vertex lines across configuration lanes",
+                    node.id
+                )),
+            );
             continue;
         }
         let Some(lane_lists) = lane_lists.as_ref() else {
@@ -432,6 +475,14 @@ pub(crate) fn spatial_sketches(
                     .eq(first.iter().map(|line| &line.geometry))
             })
         }) else {
+            if !framed_candidates.is_empty() {
+                losses.push(
+                    crate::loss::SldprtLossCode::SketchSpatialLaneDisagreement.note(format!(
+                        "spatial sketch {} has disagreeing framed curves across configuration lanes",
+                        node.id
+                    )),
+                );
+            }
             continue;
         };
         let Some(sketch_id) = spatial_sketch_id(node.id.as_str()) else {
@@ -861,19 +912,21 @@ pub(crate) fn marker_spatial_coordinate_offset(payload: &[u8], offset: usize) ->
         .then_some(coordinate_offset)
 }
 
-fn current_indexed_spatial_xyz_point(payload: &[u8], offset: usize) -> bool {
+fn current_indexed_spatial_xyz_has_tail(
+    payload: &[u8],
+    offset: usize,
+    words: (u16, u16),
+    allow_terminal: bool,
+) -> bool {
     const NEXT_MARKER_OFFSETS: [usize; 2] = [158, 162];
 
-    let continuation_tail = u16_at(payload, offset, spatial_xyz::TAIL_WORD_0) == Some(8)
-        && u16_at(payload, offset, spatial_xyz::TAIL_WORD_1) == Some(1);
-    let terminal_geometry_locus = u32_at(payload, offset, spatial_xyz::NATIVE_KIND) == Some(0)
-        && marker_locus(payload, offset) == Some(Locus::Geometry);
-    let terminal_tail = terminal_geometry_locus
-        && u16_at(payload, offset, spatial_xyz::TAIL_WORD_0) == Some(1)
-        && u16_at(payload, offset, spatial_xyz::TAIL_WORD_1) == Some(0);
-
-    current_indexed_spatial_xyz_common(payload, offset)
-        && (continuation_tail || terminal_tail)
+    let has_next = NEXT_MARKER_OFFSETS.iter().any(|relative| {
+        offset
+            .checked_add(*relative)
+            .is_some_and(|next| sketch_marker_prefix_at(payload, next))
+    });
+    u16_at(payload, offset, spatial_xyz::TAIL_WORD_0) == Some(words.0)
+        && u16_at(payload, offset, spatial_xyz::TAIL_WORD_1) == Some(words.1)
         && slice_at(
             payload,
             offset,
@@ -882,13 +935,17 @@ fn current_indexed_spatial_xyz_point(payload: &[u8], offset: usize) -> bool {
         ) == Some(&[0; 6])
         && slice_len_at(payload, offset, spatial_xyz::TERMINATOR, 4)
             == Some(&[0xfe, 0xff, 0xff, 0xff])
-        && ((continuation_tail
-            && NEXT_MARKER_OFFSETS.iter().any(|relative| {
-                offset
-                    .checked_add(*relative)
-                    .is_some_and(|next| sketch_marker_prefix_at(payload, next))
-            }))
-            || (terminal_tail && current_indexed_spatial_xyz_terminal_tail(payload, offset)))
+        && (has_next
+            || (allow_terminal && current_indexed_spatial_xyz_terminal_tail(payload, offset)))
+}
+
+fn current_indexed_spatial_xyz_point(payload: &[u8], offset: usize) -> bool {
+    let terminal_geometry_locus = u32_at(payload, offset, spatial_xyz::NATIVE_KIND) == Some(0)
+        && marker_locus(payload, offset) == Some(Locus::Geometry);
+    current_indexed_spatial_xyz_common(payload, offset)
+        && (current_indexed_spatial_xyz_has_tail(payload, offset, (8, 1), false)
+            || (terminal_geometry_locus
+                && current_indexed_spatial_xyz_has_tail(payload, offset, (1, 0), true)))
 }
 
 fn current_indexed_spatial_xyz_common(payload: &[u8], offset: usize) -> bool {
@@ -934,26 +991,10 @@ fn current_indexed_spatial_xyz_common(payload: &[u8], offset: usize) -> bool {
 }
 
 fn current_indexed_spatial_relation_coordinates(payload: &[u8], offset: usize) -> Option<Point3> {
-    const NEXT_MARKER_OFFSETS: [usize; 2] = [158, 162];
-
     (current_indexed_spatial_xyz_common(payload, offset)
         && u32_at(payload, offset, spatial_xyz::NATIVE_KIND) == Some(1)
         && marker_locus(payload, offset) == Some(Locus::Profile)
-        && u16_at(payload, offset, spatial_xyz::TAIL_WORD_0) == Some(1)
-        && u16_at(payload, offset, spatial_xyz::TAIL_WORD_1) == Some(0)
-        && slice_at(
-            payload,
-            offset,
-            spatial_xyz::TAIL_ZERO,
-            spatial_xyz::TERMINATOR,
-        ) == Some(&[0; 6])
-        && slice_len_at(payload, offset, spatial_xyz::TERMINATOR, 4)
-            == Some(&[0xfe, 0xff, 0xff, 0xff])
-        && NEXT_MARKER_OFFSETS.iter().any(|relative| {
-            offset
-                .checked_add(*relative)
-                .is_some_and(|next| sketch_marker_prefix_at(payload, next))
-        }))
+        && current_indexed_spatial_xyz_has_tail(payload, offset, (1, 0), false))
     .then(|| {
         offset
             .checked_add(spatial_xyz::COORDINATES)
@@ -1067,29 +1108,15 @@ pub(crate) fn spatial_relation_marker_coordinates(payload: &[u8], offset: usize)
 pub(super) fn spatial_vertex_coordinates(payload: &[u8]) -> Vec<FinitePoint3> {
     spatial_vertex_offsets(payload)
         .into_iter()
-        .filter_map(|offset| {
-            FinitePoint3::new(Point3::from(triple(payload, offset.checked_add(45)?)?))
-        })
+        .filter_map(|offset| stored::millimetres(triple(payload, offset.checked_add(45)?)?))
         .collect()
 }
 
 pub(crate) fn spatial_vertex_offsets(payload: &[u8]) -> Vec<usize> {
-    let mut offsets = Vec::new();
-    let finder = memchr::memmem::Finder::new(SPATIAL_VERTEX_PREFIX);
-    let mut cursor = 0usize;
-    while let Some(relative) = payload.get(cursor..).and_then(|rest| finder.find(rest)) {
-        let Some(offset) = cursor.checked_add(relative) else {
-            break;
-        };
-        if slice_at(payload, offset, 43, 45) == Some(&[0x0e, 0x00]) {
-            offsets.push(offset);
-        }
-        let Some(next) = offset.checked_add(1) else {
-            break;
-        };
-        cursor = next;
-    }
-    offsets
+    matching_offsets(payload, SPATIAL_VERTEX_PREFIX, 0..payload.len(), |at| {
+        slice_at(payload, at, 43, 45) == Some(&[0x0e, 0x00])
+    })
+    .collect()
 }
 
 pub(crate) fn admit_sketch_input_entities(
@@ -1110,54 +1137,9 @@ pub(crate) fn admit_sketch_input_entities(
                     "SolidWorks feature-input marker at byte {offset} has no native code"
                 )));
             };
-            let linked_point = linked_profile_point(payload, offset);
-            let legacy_alternate_profile_point =
-                legacy_geometry_locus_alternate_profile_point_coordinates(payload, offset);
-            let extended_profile_point = extended_profile_point_coordinates(payload, offset);
-            let additional_linked_profile_point =
-                additional_linked_profile_point_coordinates(payload, offset);
-            let extended_four_link_profile_point =
-                extended_four_link_profile_point_coordinates(payload, offset);
-            let compact_profile_point =
-                legacy_extended_linked_profile_point_coordinates(payload, offset);
-            let single_incidence_profile_point =
-                legacy_single_incidence_profile_point_coordinates(payload, offset);
-            let legacy_144_profile_point_variant =
-                legacy_144_profile_point_variant_coordinates(payload, offset);
-            let legacy_140_profile_point_variant =
-                legacy_140_profile_point_variant_coordinates(payload, offset);
-            let packed_profile_point =
-                packed_legacy_linked_profile_point_coordinates(payload, offset);
-            let compact_code_two_profile_point =
-                compact_legacy_code_two_profile_point_coordinates(payload, offset);
-            let compact_legacy_profile_point =
-                compact_legacy_linked_profile_point_coordinates(payload, offset);
-            let terminal_profile_point =
-                terminal_extended_profile_point_coordinates(payload, offset);
-            let compact_geometry_locus_point =
-                compact_geometry_locus_point_coordinates(payload, offset);
-            let shifted_geometry_handle = shifted_geometry_handle_coordinates(payload, offset);
-            let shifted_geometry_locus = shifted_geometry_handle
-                .or_else(|| shifted_geometry_locus_coordinates(payload, offset));
+            let admitted_point = admitted_point_coordinates(payload, offset);
             let inline_arc = inline_arc_coordinates(payload, offset);
-            let coordinates_m = linked_point
-                .map(|(coordinates, _)| coordinates)
-                .or(legacy_alternate_profile_point)
-                .or(extended_profile_point)
-                .or(additional_linked_profile_point)
-                .or(extended_four_link_profile_point)
-                .or(compact_profile_point)
-                .or(single_incidence_profile_point)
-                .or(legacy_144_profile_point_variant)
-                .or(legacy_140_profile_point_variant)
-                .or(packed_profile_point)
-                .or(compact_code_two_profile_point)
-                .or(compact_legacy_profile_point)
-                .or(terminal_profile_point)
-                .or(compact_geometry_locus_point)
-                .or(shifted_geometry_locus)
-                .or_else(|| inline_arc.map(|[center, _, _]| center))
-                .or_else(|| marker_coordinates(payload, offset))
+            let coordinates_m = marker_coordinates(payload, offset)
                 .or_else(|| shorter_head_point_coordinates(payload, offset));
             let kind = if !layout_marker_at(payload, offset)
                 && shorter_head_point_coordinates(payload, offset).is_some()
@@ -1169,21 +1151,7 @@ pub(crate) fn admit_sketch_input_entities(
                 SketchInputKind::Arc
             } else if marker_spatial_coordinates(payload, offset).is_some()
                 || legacy_declared_handle_coordinates(payload, offset).is_some()
-                || legacy_alternate_profile_point.is_some()
-                || extended_profile_point.is_some()
-                || additional_linked_profile_point.is_some()
-                || extended_four_link_profile_point.is_some()
-                || compact_profile_point.is_some()
-                || single_incidence_profile_point.is_some()
-                || legacy_144_profile_point_variant.is_some()
-                || legacy_140_profile_point_variant.is_some()
-                || packed_profile_point.is_some()
-                || compact_code_two_profile_point.is_some()
-                || compact_legacy_profile_point.is_some()
-                || terminal_profile_point.is_some()
-                || compact_geometry_locus_point.is_some()
-                || shifted_geometry_handle.is_some()
-                || linked_point.is_some()
+                || admitted_point.is_some()
                 || coordinates_m.is_some()
                     && (compact_legacy_profile_vertex(payload, offset)
                         || packed_legacy_profile_vertex(payload, offset)
@@ -1381,30 +1349,40 @@ pub(super) fn legacy_header(payload: &[u8], offset: usize) -> bool {
     )
 }
 
-pub(super) fn compact_legacy_marker_body(payload: &[u8], offset: usize) -> bool {
+fn legacy_short_marker_body(
+    payload: &[u8],
+    offset: usize,
+    alt_header: bool,
+    max_code: u32,
+    zero_end: usize,
+    selector_offset: usize,
+    selectors: &[u8],
+) -> bool {
+    let header_ok = if alt_header {
+        legacy_header(payload, offset)
+    } else {
+        slice_at(payload, offset, 5, 13) == Some(&[0xff; 8])
+    };
     has_prefix(payload, offset, LEGACY_SKETCH_MARKER)
-        && legacy_header(payload, offset)
-        && u32_at(payload, offset, 13).is_some_and(|code| matches!(code, 0 | 1))
+        && header_ok
+        && u32_at(payload, offset, 13).is_some_and(|code| code <= max_code)
         && slice_at(payload, offset, 17, 19) == Some(&[0; 2])
         && shorter_head_locus(payload, offset).is_some()
         && u16_at(payload, offset, 23).is_some_and(|role| matches!(role, 1 | 2))
-        && slice_at(payload, offset, 27, 31) == Some(&[0; 4])
+        && slice_at(payload, offset, 27, zero_end)
+            == zero_end.checked_sub(27).and_then(|len| [0; 4].get(..len))
         && offset
-            .checked_add(31)
-            .is_some_and(|at| matches!(payload.get(at), Some(0x04 | 0x0c)))
+            .checked_add(selector_offset)
+            .and_then(|at| payload.get(at))
+            .is_some_and(|byte| selectors.contains(byte))
+}
+
+pub(super) fn compact_legacy_marker_body(payload: &[u8], offset: usize) -> bool {
+    legacy_short_marker_body(payload, offset, true, 1, 31, 31, &[0x04, 0x0c])
 }
 
 pub(super) fn packed_legacy_marker_body(payload: &[u8], offset: usize) -> bool {
-    has_prefix(payload, offset, LEGACY_SKETCH_MARKER)
-        && slice_at(payload, offset, 5, 13) == Some(&[0xff; 8])
-        && u32_at(payload, offset, 13).is_some_and(|code| code <= 3)
-        && slice_at(payload, offset, 17, 19) == Some(&[0; 2])
-        && shorter_head_locus(payload, offset).is_some()
-        && u16_at(payload, offset, 23).is_some_and(|role| matches!(role, 1 | 2))
-        && slice_at(payload, offset, 27, 29) == Some(&[0; 2])
-        && offset
-            .checked_add(29)
-            .is_some_and(|at| matches!(payload.get(at), Some(0x04 | 0x05 | 0x0c | 0x44)))
+    legacy_short_marker_body(payload, offset, false, 3, 29, 29, &[0x04, 0x05, 0x0c, 0x44])
         && slice_at(payload, offset, 40, 48) == Some(&1.0f64.to_le_bytes())
 }
 
@@ -1426,30 +1404,15 @@ pub(super) fn sketch_marker_prefix_at(payload: &[u8], offset: usize) -> bool {
         || marker == Some(LEGACY_EXTENDED_SKETCH_MARKER)
 }
 
+pub(super) use crate::word::matching_offsets;
+
 /// Every offset in `range` where one of the three sketch marker prefixes starts.
 pub(super) fn sketch_marker_offsets(
     payload: &[u8],
     range: std::ops::Range<usize>,
 ) -> impl Iterator<Item = usize> + '_ {
-    let finder = memchr::memmem::Finder::new(&[0xff, 0xff]);
-    let mut from = range.start;
-    let end = range.end.min(payload.len());
-    let search_end = end
-        .checked_add(1)
-        .map_or(payload.len(), |next| next.min(payload.len()));
-    std::iter::from_fn(move || loop {
-        if from >= end {
-            return None;
-        }
-        let rest = payload.get(from..search_end)?;
-        let at = from.checked_add(finder.find(rest)?)?;
-        if at >= end {
-            return None;
-        }
-        from = at.checked_add(1)?;
-        if sketch_marker_prefix_at(payload, at) {
-            return Some(at);
-        }
+    matching_offsets(payload, &[0xff, 0xff], range, |at| {
+        sketch_marker_prefix_at(payload, at)
     })
 }
 
@@ -1507,20 +1470,7 @@ pub(super) fn current_geometry_locus_arc_handle_point(payload: &[u8], offset: us
             current_arc_handle::ZERO_BEFORE_STATE_VALUE,
             current_arc_handle::STATE_VALUE,
         ) == Some(&[0; 9])
-        && slice_at(
-            payload,
-            offset,
-            current_arc_handle::ZERO_BEFORE_COORDINATE,
-            current_arc_handle::COORDINATE_TAG,
-        ) == Some(&[0; 8])
-        && slice_at(
-            payload,
-            offset,
-            current_arc_handle::COORDINATE_TAG,
-            current_arc_handle::COORDINATE_FIRST,
-        ) == Some(&[0x1e, 0x00])
-        && finite_coordinate_pair_at(payload, offset, current_arc_handle::COORDINATE_FIRST)
-            .is_some()
+        && tagged_point_body(payload, offset, true).is_some()
         && slice_at(
             payload,
             offset,
@@ -1703,7 +1653,15 @@ pub(crate) fn marker_local_id_offset(payload: &[u8], offset: usize) -> Option<us
             .checked_sub(const { SKETCH_MARKER.len() - 1 })?;
         let next = sketch_marker_offsets(payload, search_start..search_end).next()?;
         match next.checked_sub(offset)? {
-            142 | 146 => 138,
+            142 => 138,
+            146 => {
+                // Zero padding at +138 is not an identifier on 146-byte
+                // legacy extended profile points or inline arcs.
+                if u32_at(payload, offset, 138) == Some(0) {
+                    return None;
+                }
+                138
+            }
             152 | 156 => 148,
             154 => 150,
             158 => 144,
@@ -1763,12 +1721,34 @@ fn marker_state_value(payload: &[u8], offset: usize) -> Option<cadmpeg_ir::scala
     cadmpeg_ir::scalar::FiniteReal::new(View::f64_le_at(payload, offset)?)
 }
 
+fn admitted_point_coordinates(payload: &[u8], offset: usize) -> Option<FiniteVector<2>> {
+    linked_profile_point(payload, offset)
+        .map(|(coordinates, _)| coordinates)
+        .or_else(|| legacy_geometry_locus_alternate_profile_point_coordinates(payload, offset))
+        .or_else(|| extended_profile_point_coordinates(payload, offset))
+        .or_else(|| additional_linked_profile_point_coordinates(payload, offset))
+        .or_else(|| extended_four_link_profile_point_coordinates(payload, offset))
+        .or_else(|| legacy_extended_linked_profile_point_coordinates(payload, offset))
+        .or_else(|| legacy_single_incidence_profile_point_coordinates(payload, offset))
+        .or_else(|| legacy_144_profile_point_variant_coordinates(payload, offset))
+        .or_else(|| legacy_140_profile_point_variant_coordinates(payload, offset))
+        .or_else(|| packed_legacy_linked_profile_point_coordinates(payload, offset))
+        .or_else(|| compact_legacy_code_two_profile_point_coordinates(payload, offset))
+        .or_else(|| compact_legacy_linked_profile_point_coordinates(payload, offset))
+        .or_else(|| terminal_extended_profile_point_coordinates(payload, offset))
+        .or_else(|| compact_geometry_locus_point_coordinates(payload, offset))
+        .or_else(|| shifted_geometry_handle_coordinates(payload, offset))
+}
+
 pub(crate) fn marker_coordinates(payload: &[u8], offset: usize) -> Option<FiniteVector<2>> {
     const GEOMETRY_PREFIX: [u8; 12] = [
         0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x80, 0xbf,
     ];
-    if let Some(coordinates) = compact_legacy_code_two_profile_point_coordinates(payload, offset) {
+    if let Some(coordinates) = admitted_point_coordinates(payload, offset) {
         return Some(coordinates);
+    }
+    if let Some([center, _, _]) = inline_arc_coordinates(payload, offset) {
+        return Some(center);
     }
     if compact_legacy_marker_body(payload, offset) {
         let coordinate_kind = matches!(
@@ -1778,36 +1758,16 @@ pub(crate) fn marker_coordinates(payload: &[u8], offset: usize) -> Option<Finite
             ),
             (Some(0 | 1), Some(Locus::Profile)) | (Some(0), Some(Locus::Geometry))
         );
-        if !coordinate_kind
-            || marker_profile_curve_role(payload, offset) != Some(1)
-            || slice_at(payload, offset, 42, 44) != Some(&[0x1e, 0x00])
-        {
+        if !coordinate_kind || marker_profile_curve_role(payload, offset) != Some(1) {
             return None;
         }
-        return finite_coordinate_pair(payload, offset.checked_add(44)?);
+        return tagged_point_pair_at(payload, offset, 42);
     }
     if packed_legacy_marker_body(payload, offset) {
-        if slice_at(payload, offset, 48, 50) != Some(&[0x1e, 0x00]) {
-            return None;
-        }
-        return finite_coordinate_pair(payload, offset.checked_add(50)?);
+        return tagged_point_pair_at(payload, offset, 48);
     }
     if slice_at(payload, offset, 5, 17)? != GEOMETRY_PREFIX {
         return None;
-    }
-    if let Some((coordinates, _)) = linked_profile_point(payload, offset) {
-        return Some(coordinates);
-    }
-    if let Some(coordinates) =
-        legacy_geometry_locus_alternate_profile_point_coordinates(payload, offset)
-    {
-        return Some(coordinates);
-    }
-    if let Some(coordinates) = extended_four_link_profile_point_coordinates(payload, offset) {
-        return Some(coordinates);
-    }
-    if let Some(coordinates) = legacy_144_profile_point_variant_coordinates(payload, offset) {
-        return Some(coordinates);
     }
     let compact_indexed_value_body = sketch_marker_prefix_at(payload, offset)
         && matches!(
@@ -1825,41 +1785,35 @@ pub(crate) fn marker_coordinates(payload: &[u8], offset: usize) -> Option<Finite
     if let Some(coordinates) = legacy_declared_handle_coordinates(payload, offset) {
         return Some(coordinates);
     }
-    if let Some([center, _, _]) = inline_arc_coordinates(payload, offset) {
-        return Some(center);
-    }
     if let Some(coordinates) = shifted_geometry_locus_coordinates(payload, offset) {
         return Some(coordinates);
     }
-    if geometry_locus_profile_vertex(payload, offset)
-        && slice_at(payload, offset, 56, 58) == Some(&[0x1e, 0x00])
-    {
-        return finite_coordinate_pair(payload, offset.checked_add(58)?);
+    if geometry_locus_profile_vertex(payload, offset) {
+        return tagged_point_body(payload, offset, false);
     }
     let indexed_endpoint_body = extended_tagged_indexed_curve_endpoint_indices(payload, offset)
         .is_some()
         || wide_indexed_curve_endpoint_indices(payload, offset).is_some()
         || extended_wide_horizontal_relation_endpoint_indices(payload, offset).is_some();
-    let coordinate_offset =
-        if !indexed_endpoint_body && slice_at(payload, offset, 64, 66)? == [0x1e, 0x00] {
-            offset.checked_add(66)?
-        } else if !indexed_endpoint_body
-            && (matches!(
-                slice_at(payload, offset, 0, LEGACY_SKETCH_MARKER.len())?,
-                LEGACY_SKETCH_MARKER | LEGACY_EXTENDED_SKETCH_MARKER
-            ) || (slice_at(payload, offset, 0, SKETCH_MARKER.len())? == SKETCH_MARKER
-                && (slice_at(payload, offset, 17, 21)? == 0u32.to_le_bytes()
-                    || indexed_profile_vertex(payload, offset))))
-            && (marker_locus(payload, offset) == Some(Locus::Geometry)
-                || indexed_profile_vertex(payload, offset)
-                || indexed_profile_coordinate_candidate(payload, offset))
-            && slice_at(payload, offset, 56, 58)? == [0x1e, 0x00]
-        {
-            offset.checked_add(58)?
-        } else {
-            return None;
-        };
-    finite_coordinate_pair(payload, coordinate_offset)
+    if indexed_endpoint_body {
+        return None;
+    }
+    if let Some(point) = tagged_point_pair_at(payload, offset, 64) {
+        return Some(point);
+    }
+    if (matches!(
+        slice_at(payload, offset, 0, LEGACY_SKETCH_MARKER.len())?,
+        LEGACY_SKETCH_MARKER | LEGACY_EXTENDED_SKETCH_MARKER
+    ) || (slice_at(payload, offset, 0, SKETCH_MARKER.len())? == SKETCH_MARKER
+        && (slice_at(payload, offset, 17, 21)? == 0u32.to_le_bytes()
+            || indexed_profile_vertex(payload, offset))))
+        && (marker_locus(payload, offset) == Some(Locus::Geometry)
+            || indexed_profile_vertex(payload, offset)
+            || indexed_profile_coordinate_candidate(payload, offset))
+    {
+        return tagged_point_body(payload, offset, false);
+    }
+    None
 }
 
 fn slice_at(payload: &[u8], offset: usize, start: usize, end: usize) -> Option<&[u8]> {
@@ -1925,10 +1879,10 @@ fn extended_four_link_profile_point_coordinates(
             cell[4..8] == [0xff; 4],
         ))
     });
+    let point = tagged_point_body(payload, offset, false)?;
     if !has_prefix(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || CurveHead::at(payload, offset) != Some(CurveHead(0, Locus::Profile, 1, 0, 0x04))
         || slice_at(payload, offset, 5, 13) != Some(&[0xff; 8])
-        || slice_at(payload, offset, 56, 58) != Some(&[0x1e, 0x00])
         || slice_at(payload, offset, 74, 76) != Some(&[0; 2])
         || slice_at(payload, offset, 76, 78) != Some(&4u16.to_le_bytes())
         || slice_at(payload, offset, 94, 100) != Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
@@ -1947,7 +1901,7 @@ fn extended_four_link_profile_point_coordinates(
     {
         return None;
     }
-    finite_coordinate_pair_at(payload, offset, 58)
+    Some(point)
 }
 
 fn legacy_extended_linked_profile_point_coordinates(
@@ -1955,15 +1909,14 @@ fn legacy_extended_linked_profile_point_coordinates(
     offset: usize,
 ) -> Option<FiniteVector<2>> {
     let marker = slice_at(payload, offset, 0, LEGACY_EXTENDED_SKETCH_MARKER.len());
-    let coordinate_tag = slice_at(payload, offset, 56, 58);
-    let valid_marker_and_coordinate_tag = match marker {
+    let point = match marker {
         Some(marker) if marker == LEGACY_EXTENDED_SKETCH_MARKER => {
-            coordinate_tag == Some(&[0x1e, 0x00])
+            tagged_point_body(payload, offset, false)?
         }
         Some(marker) if marker == LEGACY_SKETCH_MARKER => {
-            matches!(coordinate_tag, Some([0x1a | 0x1e, 0x00]))
+            tagged_point_body_with(payload, offset, false, &[0x1a, 0x1e])?
         }
-        _ => false,
+        _ => return None,
     };
     let link_count = u16_at(payload, offset, 76);
     let trailer_state = u16_at(payload, offset, 134);
@@ -1978,12 +1931,10 @@ fn legacy_extended_linked_profile_point_coordinates(
         && matches!((link_count, trailer_state), (Some(count), Some(state))
             if state >= 2
                 && state.checked_mul(2).is_some_and(|expected| count == expected));
-    if !valid_marker_and_coordinate_tag
-        || !matches!(
-            CurveHead::at(payload, offset),
-            Some(CurveHead(0..=2, _, 1, 0, 0x04))
-        )
-        || slice_at(payload, offset, 5, 13) != Some(&[0xff; 8])
+    if !matches!(
+        CurveHead::at(payload, offset),
+        Some(CurveHead(0..=2, _, 1, 0, 0x04))
+    ) || slice_at(payload, offset, 5, 13) != Some(&[0xff; 8])
         || !(standard_link_state || scaled_extended_link_state)
     {
         return None;
@@ -2046,7 +1997,7 @@ fn legacy_extended_linked_profile_point_coordinates(
     {
         return None;
     }
-    finite_coordinate_pair_at(payload, offset, 58)
+    Some(point)
 }
 
 fn legacy_single_incidence_profile_point_coordinates(
@@ -2055,6 +2006,7 @@ fn legacy_single_incidence_profile_point_coordinates(
 ) -> Option<FiniteVector<2>> {
     let code = marker_native_code(payload, offset)?;
     let link_state = u16_at(payload, offset, 76)?;
+    let point = tagged_point_body(payload, offset, false)?;
     if !has_prefix(payload, offset, LEGACY_SKETCH_MARKER)
         || !matches!((code, link_state), (0 | 1, 2) | (2, 1))
         || slice_at(payload, offset, 5, 13) != Some(&[0xff; 8])
@@ -2062,7 +2014,6 @@ fn legacy_single_incidence_profile_point_coordinates(
             CurveHead::at(payload, offset),
             Some(CurveHead(_, Locus::Profile, 1, 0, 0x04))
         )
-        || slice_at(payload, offset, 56, 58) != Some(&[0x1e, 0x00])
         || slice_at(payload, offset, 74, 76) != Some(&[0; 2])
     {
         return None;
@@ -2086,7 +2037,7 @@ fn legacy_single_incidence_profile_point_coordinates(
     if !(terminal_identity || paired_identities) || !sketch_marker_follows(payload, offset, 140) {
         return None;
     }
-    finite_coordinate_pair_at(payload, offset, 58)
+    Some(point)
 }
 
 fn legacy_144_profile_point_variant_coordinates(
@@ -2095,6 +2046,7 @@ fn legacy_144_profile_point_variant_coordinates(
 ) -> Option<FiniteVector<2>> {
     let code = marker_native_code(payload, offset)?;
     let link_state = u16_at(payload, offset, pt_144::LINK_STATE)?;
+    let point = tagged_point_body(payload, offset, false)?;
     if !has_prefix(payload, offset, LEGACY_SKETCH_MARKER)
         || code != pt_144::NATIVE_KIND_VALUE
         || !matches!(link_state, 1..=3)
@@ -2104,12 +2056,6 @@ fn legacy_144_profile_point_variant_coordinates(
             CurveHead::at(payload, offset),
             Some(CurveHead(_, Locus::Profile, 1, 0, 0x04))
         )
-        || slice_at(
-            payload,
-            offset,
-            pt_144::COORDINATE_TAG,
-            pt_144::COORDINATE_FIRST,
-        ) != Some(&[0x1e, 0x00])
         || slice_at(
             payload,
             offset,
@@ -2151,7 +2097,7 @@ fn legacy_144_profile_point_variant_coordinates(
     }
     (identity_at(payload, offset, pt_144::IDENTITY).is_some()
         && sketch_marker_prefix_at(payload, offset.checked_add(pt_144::LEN)?))
-    .then(|| finite_coordinate_pair_at(payload, offset, pt_144::COORDINATE_FIRST))?
+    .then_some(point)
 }
 
 pub(super) fn legacy_140_profile_point_variant_coordinates(
@@ -2160,6 +2106,7 @@ pub(super) fn legacy_140_profile_point_variant_coordinates(
 ) -> Option<FiniteVector<2>> {
     let code = marker_native_code(payload, offset)?;
     let link_state = u16_at(payload, offset, pt_140::LINK_STATE)?;
+    let point = tagged_point_body(payload, offset, false)?;
     if !has_prefix(payload, offset, LEGACY_SKETCH_MARKER)
         || code != 1
         || !matches!(link_state, 1..=3)
@@ -2168,12 +2115,6 @@ pub(super) fn legacy_140_profile_point_variant_coordinates(
             CurveHead::at(payload, offset),
             Some(CurveHead(_, Locus::Profile, 1, 0, 0x04))
         )
-        || slice_at(
-            payload,
-            offset,
-            pt_140::COORDINATE_TAG,
-            pt_140::COORDINATE_FIRST,
-        ) != Some(&[0x1e, 0x00])
         || slice_at(
             payload,
             offset,
@@ -2213,8 +2154,33 @@ pub(super) fn legacy_140_profile_point_variant_coordinates(
         && distinct_identities_at(payload, offset, 128, 136);
     let paired_at_132 = slice_at(payload, offset, 96, 132) == Some(&[0; 36])
         && distinct_identities_at(payload, offset, 132, 136);
-    (terminal || paired_at_128 || paired_at_132)
-        .then(|| finite_coordinate_pair_at(payload, offset, pt_140::COORDINATE_FIRST))?
+    (terminal || paired_at_128 || paired_at_132).then_some(point)
+}
+
+fn validated_linked_operand_pair_coordinates(
+    payload: &[u8],
+    offset: usize,
+    operand_offsets: [usize; 2],
+    coordinate_offset: usize,
+) -> Option<FiniteVector<2>> {
+    let cells = operand_offsets.map(|relative| {
+        let cell = slice_len_at(payload, offset, relative, 8)?;
+        Some((
+            operand_kind(cell[..2].try_into().ok()?)?,
+            View::u16_le_at(cell, 2)?,
+            cell[4..8] == [0xff; 4],
+        ))
+    });
+    matches!(
+        cells,
+        [Some((first_kind, first_id, true)), Some((second_kind, second_id, true))]
+            if first_kind == second_kind
+                && first_id != u16::MAX
+                && second_id != u16::MAX
+                && first_id != second_id
+    )
+    .then(|| finite_coordinate_pair_at(payload, offset, coordinate_offset))
+    .flatten()
 }
 
 fn compact_legacy_linked_profile_point_coordinates(
@@ -2236,25 +2202,7 @@ fn compact_legacy_linked_profile_point_coordinates(
     {
         return None;
     }
-    let cells = [64, 72].map(|relative| {
-        let cell = slice_len_at(payload, offset, relative, 8)?;
-        Some((
-            operand_kind(cell[..2].try_into().ok()?)?,
-            View::u16_le_at(cell, 2)?,
-            cell[4..8] == [0xff; 4],
-        ))
-    });
-    if !matches!(
-        cells,
-        [Some((first_kind, first_id, true)), Some((second_kind, second_id, true))]
-            if first_kind == second_kind
-                && first_id != u16::MAX
-                && second_id != u16::MAX
-                && first_id != second_id
-    ) {
-        return None;
-    }
-    finite_coordinate_pair_at(payload, offset, 44)
+    validated_linked_operand_pair_coordinates(payload, offset, [64, 72], 44)
 }
 
 pub(super) fn compact_legacy_code_two_profile_point_coordinates(
@@ -2284,12 +2232,7 @@ pub(super) fn compact_legacy_code_two_profile_point_coordinates(
             code_two::SELECTOR,
             code_two::COORDINATE_TAG,
         ) != Some(&[0x04, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-        || slice_at(
-            payload,
-            offset,
-            code_two::COORDINATE_TAG,
-            code_two::COORDINATE_FIRST,
-        ) != Some(&[0x1e, 0x00])
+        || !tagged_point_tag_at(payload, offset, code_two::COORDINATE_TAG)
         || slice_at(
             payload,
             offset,
@@ -2331,25 +2274,12 @@ pub(super) fn compact_legacy_code_two_profile_point_coordinates(
     {
         return None;
     }
-    let cells = [code_two::OPERAND_FIRST, code_two::OPERAND_SECOND].map(|relative| {
-        let cell = slice_len_at(payload, offset, relative, 8)?;
-        Some((
-            operand_kind(cell[..2].try_into().ok()?)?,
-            View::u16_le_at(cell, 2)?,
-            cell[4..8] == [0xff; 4],
-        ))
-    });
-    if !matches!(
-        cells,
-        [Some((first_kind, first_id, true)), Some((second_kind, second_id, true))]
-            if first_kind == second_kind
-                && first_id != u16::MAX
-                && second_id != u16::MAX
-                && first_id != second_id
-    ) {
-        return None;
-    }
-    finite_coordinate_pair_at(payload, offset, code_two::COORDINATE_FIRST)
+    validated_linked_operand_pair_coordinates(
+        payload,
+        offset,
+        [code_two::OPERAND_FIRST, code_two::OPERAND_SECOND],
+        code_two::COORDINATE_FIRST,
+    )
 }
 
 /// The tail after a `1e 00` tag at `tag`: sixteen coordinate bytes, a state
@@ -2365,7 +2295,7 @@ pub(super) fn geometry_point_tail(
     let Some(at) = offset.checked_add(tag) else {
         return false;
     };
-    slice_at(payload, at, 0, 2) == Some(&[0x1e, 0x00])
+    tagged_point_tag_at(payload, offset, tag)
         && u32_at(payload, at, 18).is_some_and(state)
         && slice_at(payload, at, 22, 28) == Some(&between)
         && slice_at(payload, at, 28, 32) == Some(&(-2i32).to_le_bytes())
@@ -2393,14 +2323,11 @@ pub(super) fn compact_legacy_embedded_geometry_coordinates(
     payload: &[u8],
     offset: usize,
 ) -> Option<FiniteVector<2>> {
-    if !has_prefix(payload, offset, LEGACY_SKETCH_MARKER)
-        || slice_at(payload, offset, 5, 13) != Some(&[0xff; 8])
-        || slice_at(payload, offset, 13, 17) != Some(&[0; 4])
-        || slice_at(payload, offset, 17, 19) != Some(&[0; 2])
+    if !legacy_short_marker_body(payload, offset, false, 0, 31, 31, &[0x05])
         || shorter_head_locus(payload, offset) != Some(Locus::Geometry)
         || u16_at(payload, offset, 23) != Some(1)
-        || slice_at(payload, offset, 25, 31) != Some(&[0; 6])
-        || slice_at(payload, offset, 31, 42) != Some(&[0x05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        || slice_at(payload, offset, 25, 27) != Some(&[0; 2])
+        || slice_at(payload, offset, 32, 42) != Some(&[0; 10])
     {
         return None;
     }
@@ -2460,9 +2387,9 @@ fn terminal_extended_profile_point_coordinates(
     payload: &[u8],
     offset: usize,
 ) -> Option<FiniteVector<2>> {
+    let point = tagged_point_body(payload, offset, false)?;
     if !has_prefix(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Profile, 1, 0, 0x04))
-        || slice_at(payload, offset, 56, 58) != Some(&[0x1e, 0x00])
         || slice_at(payload, offset, 74, 78) != Some(&1u32.to_le_bytes())
         || slice_at(payload, offset, 78, 84) != Some(&[0; 6])
         || slice_at(payload, offset, 84, 88) != Some(&(-2i32).to_le_bytes())
@@ -2479,7 +2406,7 @@ fn terminal_extended_profile_point_coordinates(
     {
         return None;
     }
-    finite_coordinate_pair_at(payload, offset, 58)
+    Some(point)
 }
 
 fn validated_inline_arc_coordinates(
@@ -2692,11 +2619,7 @@ fn legacy_geometry_locus_alternate_point_common(payload: &[u8], offset: usize) -
         )
         && slice_at(payload, offset, 21, 23) == Some(&[0; 2])
         && slice_at(payload, offset, 39, 48) == Some(&[0; 9])
-        && matches!(
-            slice_at(payload, offset, 56, 58),
-            Some([0x12 | 0x13 | 0x16, 0x00])
-        )
-        && finite_coordinate_pair_at(payload, offset, 58).is_some()
+        && tagged_point_body_with(payload, offset, false, &[0x12, 0x13, 0x16]).is_some()
 }
 
 fn legacy_geometry_locus_alternate_point_134(payload: &[u8], offset: usize) -> bool {
@@ -2793,13 +2716,10 @@ fn legacy_declared_handle_coordinates(payload: &[u8], offset: usize) -> Option<F
     let legacy_alternate_prefix = has_prefix(payload, offset, LEGACY_SKETCH_MARKER);
     let valid_state = slice_at(payload, offset, 29, 31) == Some(&[0; 2])
         || legacy_alternate_prefix && slice_at(payload, offset, 29, 31) == Some(&[1, 0]);
-    let valid_coordinate_tag = if legacy_alternate_prefix {
-        matches!(
-            slice_at(payload, offset, 56, 58),
-            Some([0x1e | 0x12 | 0x13 | 0x16, 0x00])
-        )
+    let point = if legacy_alternate_prefix {
+        tagged_point_body_with(payload, offset, false, &[0x12, 0x13, 0x16, 0x1e])?
     } else {
-        slice_at(payload, offset, 56, 58) == Some(&[0x1e, 0x00])
+        tagged_point_body(payload, offset, false)?
     };
     let alternate_zero_identifier_tag = legacy_alternate_prefix
         && matches!(
@@ -2819,7 +2739,6 @@ fn legacy_declared_handle_coordinates(payload: &[u8], offset: usize) -> Option<F
             Some(CurveHead(_, _, 1, _, 0x04))
         )
         || !valid_state
-        || !valid_coordinate_tag
         || slice_at(payload, offset, 74, 76) != Some(&[0; 2])
     {
         return None;
@@ -2909,7 +2828,7 @@ fn legacy_declared_handle_coordinates(payload: &[u8], offset: usize) -> Option<F
     {
         return None;
     }
-    finite_coordinate_pair_at(payload, offset, 58)
+    Some(point)
 }
 
 fn extended_profile_point_coordinates(payload: &[u8], offset: usize) -> Option<FiniteVector<2>> {
@@ -2943,9 +2862,8 @@ fn extended_profile_point_coordinates(payload: &[u8], offset: usize) -> Option<F
             matches!(slice_at(payload, offset, 96, 98), Some([0x01 | 0x03, 0x00]))
         }
     };
-    if (!extended_prefix && !legacy_prefix)
-        || slice_at(payload, offset, 56, 58) != Some(&[0x1e, 0x00])
-    {
+    let point = tagged_point_body(payload, offset, false)?;
+    if !extended_prefix && !legacy_prefix {
         return None;
     }
     let declaration = extended_prefix
@@ -3013,9 +2931,7 @@ fn extended_profile_point_coordinates(payload: &[u8], offset: usize) -> Option<F
         && slice_at(payload, offset, 148, 150) == Some(&[0; 2])
         && slice_at(payload, offset, 150, 154).is_some_and(|identity| identity != [0; 4])
         && sketch_marker_follows(payload, offset, 154);
-    (declaration || compact_declaration || linked)
-        .then(|| finite_coordinate_pair_at(payload, offset, 58))
-        .flatten()
+    (declaration || compact_declaration || linked).then_some(point)
 }
 
 fn legacy_linked_coordinates(payload: &[u8], offset: usize) -> Option<FiniteVector<2>> {
@@ -3024,52 +2940,55 @@ fn legacy_linked_coordinates(payload: &[u8], offset: usize) -> Option<FiniteVect
     {
         return None;
     }
-    let (coordinate_offset, cells) = if slice_at(payload, offset, 56, 64) == Some(&[0; 8])
-        && slice_at(payload, offset, 64, 66) == Some(&[0x1a, 0x00])
-        && slice_at(payload, offset, 82, 84) == Some(&[0; 2])
-        && slice_at(payload, offset, 84, 86) == Some(&2u16.to_le_bytes())
-        && slice_at(payload, offset, 110, 116) == Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
-        && slice_at(payload, offset, 116, 158) == Some(&[0; 42])
-        && identity_at(payload, offset, 158).is_some()
-        && sketch_marker_prefix_at(payload, offset.checked_add(162)?)
-    {
+    let (point, cells) = if let Some(point) = tagged_point_body_with(payload, offset, true, &[0x1a])
+        .filter(|_| {
+            slice_at(payload, offset, 82, 84) == Some(&[0; 2])
+                && slice_at(payload, offset, 84, 86) == Some(&2u16.to_le_bytes())
+                && slice_at(payload, offset, 110, 116)
+                    == Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
+                && slice_at(payload, offset, 116, 158) == Some(&[0; 42])
+                && identity_at(payload, offset, 158).is_some()
+                && sketch_marker_follows(payload, offset, 162)
+        }) {
         (
-            offset.checked_add(66)?,
+            point,
             [
                 slice_at(payload, offset, 86, 98)?,
                 slice_at(payload, offset, 98, 110)?,
             ],
         )
-    } else if slice_at(payload, offset, 56, 58) == Some(&[0x1a, 0x00])
-        && slice_at(payload, offset, 74, 76) == Some(&[0; 2])
-        && slice_at(payload, offset, 76, 78) == Some(&2u16.to_le_bytes())
-        && slice_at(payload, offset, 102, 108) == Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
-        && slice_at(payload, offset, 108, 150) == Some(&[0; 42])
-        && sketch_marker_prefix_at(payload, offset.checked_add(154)?)
+    } else if let Some(point) =
+        tagged_point_body_with(payload, offset, false, &[0x1a]).filter(|_| {
+            slice_at(payload, offset, 74, 76) == Some(&[0; 2])
+                && slice_at(payload, offset, 76, 78) == Some(&2u16.to_le_bytes())
+                && slice_at(payload, offset, 102, 108)
+                    == Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
+                && slice_at(payload, offset, 108, 150) == Some(&[0; 42])
+                && sketch_marker_follows(payload, offset, 154)
+        })
     {
         (
-            offset.checked_add(58)?,
+            point,
             [
                 slice_at(payload, offset, 78, 90)?,
                 slice_at(payload, offset, 90, 102)?,
             ],
         )
-    } else if slice_at(payload, offset, 56, 58) == Some(&[0x1a, 0x00])
-        && slice_at(payload, offset, 74, 76) == Some(&[0; 2])
-        && slice_at(payload, offset, 76, 78) == Some(&2u16.to_le_bytes())
-        && slice_at(payload, offset, 94, 100) == Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
-        && slice_at(payload, offset, 100, 138) == Some(&[0; 38])
-        && sketch_marker_prefix_at(payload, offset.checked_add(146)?)
-    {
+    } else {
+        let point = tagged_point_body_with(payload, offset, false, &[0x1a]).filter(|_| {
+            slice_at(payload, offset, 74, 76) == Some(&[0; 2])
+                && slice_at(payload, offset, 76, 78) == Some(&2u16.to_le_bytes())
+                && slice_at(payload, offset, 94, 100) == Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
+                && slice_at(payload, offset, 100, 138) == Some(&[0; 38])
+                && sketch_marker_follows(payload, offset, 146)
+        })?;
         (
-            offset.checked_add(58)?,
+            point,
             [
                 slice_at(payload, offset, 78, 86)?,
                 slice_at(payload, offset, 86, 94)?,
             ],
         )
-    } else {
-        return None;
     };
     let [first, second] = cells;
     if first[..2] != second[..2]
@@ -3083,7 +3002,7 @@ fn legacy_linked_coordinates(payload: &[u8], offset: usize) -> Option<FiniteVect
     {
         return None;
     }
-    finite_coordinate_pair(payload, coordinate_offset)
+    Some(point)
 }
 
 fn indexed_profile_coordinate_candidate(payload: &[u8], offset: usize) -> bool {
@@ -3128,11 +3047,7 @@ fn compact_legacy_profile_vertex(payload: &[u8], offset: usize) -> bool {
 fn packed_legacy_profile_vertex(payload: &[u8], offset: usize) -> bool {
     packed_legacy_marker_body(payload, offset)
         && marker_profile_curve_role(payload, offset) == Some(1)
-        && slice_at(payload, offset, 48, 50) == Some(&[0x1e, 0x00])
-        && offset
-            .checked_add(50)
-            .and_then(|at| finite_coordinate_pair(payload, at))
-            .is_some()
+        && tagged_point_pair_at(payload, offset, 48).is_some()
 }
 
 pub(crate) fn marker_object_index(payload: &[u8], offset: usize) -> Option<u32> {
@@ -3149,15 +3064,78 @@ fn indexed_profile_vertex(payload: &[u8], offset: usize) -> bool {
         && marker_profile_curve_role(payload, offset) == Some(1)
 }
 
+pub(super) fn tagged_point_tag_at(payload: &[u8], offset: usize, tag_at: usize) -> bool {
+    tag_at
+        .checked_add(2)
+        .and_then(|end| slice_at(payload, offset, tag_at, end))
+        == Some(&[0x1e, 0x00])
+}
+
+pub(super) fn tagged_point_pair_at(
+    payload: &[u8],
+    offset: usize,
+    tag_at: usize,
+) -> Option<FiniteVector<2>> {
+    tagged_point_pair_with(payload, offset, tag_at, &[0x1e])
+}
+
+fn tagged_point_pair_with(
+    payload: &[u8],
+    offset: usize,
+    tag_at: usize,
+    allowed_tags: &[u8],
+) -> Option<FiniteVector<2>> {
+    let end = tag_at.checked_add(2)?;
+    let bytes = slice_at(payload, offset, tag_at, end)?;
+    (bytes[1] == 0 && allowed_tags.contains(&bytes[0]))
+        .then(|| finite_coordinate_pair_at(payload, offset, end))
+        .flatten()
+}
+
+fn tagged_point_body_with(
+    payload: &[u8],
+    offset: usize,
+    shifted: bool,
+    allowed_tags: &[u8],
+) -> Option<FiniteVector<2>> {
+    const _: () = {
+        assert!(current_arc_handle::ZERO_BEFORE_COORDINATE == 56);
+        assert!(current_arc_handle::COORDINATE_TAG == 64);
+        assert!(current_arc_handle::COORDINATE_FIRST == 66);
+        assert!(pt_144::COORDINATE_TAG == 56);
+        assert!(pt_144::COORDINATE_FIRST == 58);
+        assert!(pt_140::COORDINATE_TAG == 56);
+        assert!(pt_140::COORDINATE_FIRST == 58);
+    };
+    let tag_at: usize = if shifted {
+        if slice_at(
+            payload,
+            offset,
+            current_arc_handle::ZERO_BEFORE_COORDINATE,
+            current_arc_handle::COORDINATE_TAG,
+        ) != Some(&[0; 8])
+        {
+            return None;
+        }
+        current_arc_handle::COORDINATE_TAG
+    } else {
+        pt_140::COORDINATE_TAG
+    };
+    tagged_point_pair_with(payload, offset, tag_at, allowed_tags)
+}
+
+pub(super) fn tagged_point_body(
+    payload: &[u8],
+    offset: usize,
+    shifted: bool,
+) -> Option<FiniteVector<2>> {
+    tagged_point_body_with(payload, offset, shifted, &[0x1e])
+}
+
 fn current_geometry_locus_profile_vertex(payload: &[u8], offset: usize) -> bool {
     has_prefix(payload, offset, SKETCH_MARKER)
         && CurveHead::at(payload, offset) == Some(CurveHead(2, Locus::Geometry, 1, 0, 0x04))
-        && slice_at(payload, offset, 56, 64) == Some(&[0; 8])
-        && slice_at(payload, offset, 64, 66) == Some(&[0x1e, 0x00])
-        && offset
-            .checked_add(66)
-            .and_then(|at| finite_coordinate_pair(payload, at))
-            .is_some()
+        && tagged_point_body(payload, offset, true).is_some()
         && slice_at(payload, offset, 82, 86) == Some(&1u32.to_le_bytes())
         && slice_at(payload, offset, 86, 92) == Some(&[0; 6])
         && slice_at(payload, offset, 92, 98) == Some(&[0xfe, 0xff, 0xff, 0xff, 0x00, 0x00])
@@ -3197,24 +3175,17 @@ fn shifted_geometry_locus_coordinates(payload: &[u8], offset: usize) -> Option<F
             CurveHead::at(payload, offset),
             Some(CurveHead(0..=2, Locus::Geometry, 1, 0 | 1, 0x04))
         )
-        || slice_at(payload, offset, 56, 64) != Some(&[0; 8])
-        || !matches!(
-            slice_at(payload, offset, 64, 66),
-            Some([0x12 | 0x13 | 0x16 | 0x1e, 0x00])
-        )
     {
         return None;
     }
+    let point = tagged_point_body_with(payload, offset, true, &[0x12, 0x13, 0x16, 0x1e])?;
     let valid_record = [(142, 92), (146, 92), (162, 112), (177, 127), (178, 128)]
         .into_iter()
         .any(|(length, sentinel)| {
             slice_len_at(payload, offset, sentinel, 4) == Some(&[0xfe, 0xff, 0xff, 0xff])
                 && sketch_marker_follows(payload, offset, length)
         });
-    if !valid_record {
-        return None;
-    }
-    finite_coordinate_pair_at(payload, offset, 66)
+    valid_record.then_some(point)
 }
 
 fn shifted_geometry_handle_coordinates(payload: &[u8], offset: usize) -> Option<FiniteVector<2>> {
@@ -3241,12 +3212,7 @@ fn terminal_wide_geometry_locus_profile_vertex(payload: &[u8], offset: usize) ->
             CurveHead::at(payload, offset),
             Some(CurveHead(1 | 2, Locus::Geometry, 1, 0, 0x04))
         )
-        && slice_at(payload, offset, 56, 64) == Some(&[0; 8])
-        && slice_at(payload, offset, 64, 66) == Some(&[0x1e, 0x00])
-        && offset
-            .checked_add(66)
-            .and_then(|at| finite_coordinate_pair(payload, at))
-            .is_some()
+        && tagged_point_body(payload, offset, true).is_some()
         && slice_at(payload, offset, 92, 96) == Some(&[0xfe, 0xff, 0xff, 0xff])
         && trailer
         && sketch_marker_follows(payload, offset, 142)
@@ -3258,11 +3224,7 @@ fn geometry_locus_profile_vertex(payload: &[u8], offset: usize) -> bool {
             CurveHead::at(payload, offset),
             Some(CurveHead(1 | 2, Locus::Geometry, 1, 0, 0x04 | 0x05))
         )
-        || slice_at(payload, offset, 56, 58) != Some(&[0x1e, 0x00])
-        || offset
-            .checked_add(58)
-            .and_then(|at| finite_coordinate_pair(payload, at))
-            .is_none()
+        || tagged_point_body(payload, offset, false).is_none()
     {
         return false;
     }
@@ -3305,11 +3267,7 @@ fn extended_geometry_locus_single_link_point(payload: &[u8], offset: usize) -> b
     marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         && CurveHead::at(payload, offset) == Some(CurveHead(2, Locus::Geometry, 1, 0, 0x04))
         && slice_at(payload, offset, 39, 48) == Some(&[0; 9])
-        && slice_at(payload, offset, 56, 58) == Some(&[0x1e, 0x00])
-        && offset
-            .checked_add(58)
-            .and_then(|at| finite_coordinate_pair(payload, at))
-            .is_some()
+        && tagged_point_body(payload, offset, false).is_some()
         && slice_at(payload, offset, 74, 78) == Some(&[0x00, 0x00, 0x01, 0x00])
         && slice_at(payload, offset, 78, 82) == Some(&[0; 4])
         && slice_at(payload, offset, 82, 86) == Some(&(-1i32).to_le_bytes())
@@ -3363,7 +3321,6 @@ pub(super) fn linked_profile_point(payload: &[u8], offset: usize) -> Option<Link
                 || prefix == LEGACY_SKETCH_MARKER
                 || prefix == LEGACY_EXTENDED_SKETCH_MARKER
     ) || (!profile_layout && !legacy_geometry_long_layout && !current_geometry_long_layout)
-        || slice_at(payload, offset, 56, 58) != Some(&[0x1e, 0x00])
         || slice_at(payload, offset, 74, 76) != Some(&[0; 2])
         || (!matches!(link_count, Some([2 | 3, 0])) && !current_four_link_profile_layout)
         || slice_at(payload, offset, 102, 108) != Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
@@ -3388,6 +3345,7 @@ pub(super) fn linked_profile_point(payload: &[u8], offset: usize) -> Option<Link
     if !valid_tail {
         return None;
     }
+    let point = tagged_point_body(payload, offset, false)?;
     let first = slice_at(payload, offset, 78, 90)?;
     let second = slice_at(payload, offset, 90, 102)?;
     let typed_curve_link = |cell: &[u8]| {
@@ -3406,7 +3364,7 @@ pub(super) fn linked_profile_point(payload: &[u8], offset: usize) -> Option<Link
         return None;
     }
     Some((
-        finite_coordinate_pair_at(payload, offset, 58)?,
+        point,
         [
             (View::u16_le_at(first, 0)?, View::u16_le_at(first, 2)?),
             (View::u16_le_at(second, 0)?, View::u16_le_at(second, 2)?),
@@ -3441,10 +3399,10 @@ fn additional_linked_profile_point_coordinates(
         Locus::Profile => (LEGACY_EXTENDED_SKETCH_MARKER, [0x01, 0x00, 0x03, 0x00]),
         Locus::Geometry => (LEGACY_SKETCH_MARKER, [0x00, 0x00, 0x02, 0x00]),
     };
+    let point = tagged_point_body(payload, offset, false)?;
     if !has_prefix(payload, offset, marker)
         || slice_at(payload, offset, 74, 78) != Some(&state)
         || slice_at(payload, offset, 5, 13) != Some(&[0xff; 8])
-        || slice_at(payload, offset, 56, 58) != Some(&[0x1e, 0x00])
         || slice_at(payload, offset, 102, 108) != Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
         || slice_at(payload, offset, 108, 150) != Some(&[0; 42])
         || !sketch_marker_follows(payload, offset, 154)
@@ -3478,7 +3436,7 @@ fn additional_linked_profile_point_coordinates(
     ) {
         return None;
     }
-    finite_coordinate_pair_at(payload, offset, 58)
+    Some(point)
 }
 
 enum ReverseIncidenceOffsets {
@@ -3556,11 +3514,7 @@ fn linked_profile_vertex(payload: &[u8], offset: usize) -> bool {
             CurveHead::at(payload, offset),
             Some(CurveHead(1, Locus::Geometry, 1, _, 0x04))
         )
-        || slice_at(payload, offset, 56, 58) != Some(&[0x1e, 0x00])
-        || offset
-            .checked_add(58)
-            .and_then(|at| finite_coordinate_pair(payload, at))
-            .is_none()
+        || tagged_point_body(payload, offset, false).is_none()
         || slice_at(payload, offset, 74, 76) != Some(&[0; 2])
         || slice_at(payload, offset, 102, 108) != Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
         || marker_object_index(payload, offset).is_none()
@@ -3588,11 +3542,7 @@ fn compact_linked_profile_vertex(payload: &[u8], offset: usize) -> bool {
     if !(has_prefix(payload, offset, LEGACY_SKETCH_MARKER)
         || has_prefix(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER))
         || CurveHead::at(payload, offset) != Some(CurveHead(1, Locus::Geometry, 1, 0, 0x04))
-        || slice_at(payload, offset, 56, 58) != Some(&[0x1e, 0x00])
-        || offset
-            .checked_add(58)
-            .and_then(|at| finite_coordinate_pair(payload, at))
-            .is_none()
+        || tagged_point_body(payload, offset, false).is_none()
         || slice_at(payload, offset, 74, 78) != Some(&[0x00, 0x00, 0x02, 0x00])
         || slice_at(payload, offset, 94, 100) != Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
         || slice_at(payload, offset, 100, 142) != Some(&[0; 42])

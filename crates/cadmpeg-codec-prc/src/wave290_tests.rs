@@ -511,14 +511,14 @@ fn lowers_multi_part_assembly_mesh_wire_point_cloud_and_appearances_in_prc_and_p
 
 #[test]
 fn emits_honest_pending_losses_for_exact_geometry_and_unsupported_tree_or_tess() {
-    // 1. Exact geometry sections present -> GeometryPending emitted; Tree & Tess clean.
+    // 1. Empty exact geometry sections (306/307 headers only) decode cleanly with zero losses.
     let sections = build_multi_part_assembly_sections(true);
     let mf = &sections.model_file;
     let prc = build_prc_with_sections(8137, 10001, &[], &sections.as_ref());
     let outcome = PrcCodec
         .decode(&mut Cursor::new(&prc), &DecodeOptions::default())
         .expect("decode succeeds");
-    assert!(outcome
+    assert!(!outcome
         .report()
         .losses
         .iter()

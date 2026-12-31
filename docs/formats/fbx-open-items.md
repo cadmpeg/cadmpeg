@@ -14,9 +14,9 @@
 
 **Question.** How should `LayerElementNormal`, `LayerElementUV`, `LayerElementColor`, and `LayerElementMaterial` (`ByPolygonVertex`, `ByVertice`, `ByPolygon`, `AllSame` with `Direct` vs `IndexToDirect`) map onto CADIR `TessellationMesh` shading channels and `Appearance` records across triangulated n-gons?
 
-**Known.** `cadmpeg-codec-fbx` lowers `LayerElementNormal` (`ShadedList` / `CornerShadedList` with unit normals), `LayerElementUV` channel 0 (`"uv0"`), `LayerElementColor`, and `LayerElementMaterial` (`TessellationTriangleGroup` partitions) across `ByPolygonVertex`, `ByVertice`, `ByPolygon`, and `AllSame` (`Direct` / `IndexToDirect`) preserving exact corner alignment during n-gon fan triangulation. `Material` nodes and embedded PNG/JPEG `Video`/`Texture` payloads lower into CADIR `Appearance`, `AppearanceBinding`, and `Asset` records; external unembedded textures, unsupported/corrupt image payloads, unlinked textures/videos, and layered/shader nodes emit `fbx/material.texture-not-transferred`.
+**Known.** `cadmpeg-codec-fbx` lowers `LayerElementNormal` (`ShadedList` / `CornerShadedList` with unit normals), all `LayerElementUV` channels in sorted index order (`"uv0"`, `"uv1"`, ... up to `MAX_UV_CHANNELS_PER_MESH`), `LayerElementColor`, and `LayerElementMaterial` (`TessellationTriangleGroup` partitions) across `ByPolygonVertex`, `ByVertice`, `ByPolygon`, and `AllSame` (`Direct` / `IndexToDirect`) preserving exact corner alignment during n-gon fan triangulation. `Material` nodes (Phong, Lambert, StingrayPBS, and Physical properties including `EmissiveColor`/`EmissiveFactor`, `SpecularFactor`, `Shininess`/`ShininessExponent` -> GGX roughness fallback, `ReflectionFactor`/`Metallic`, `TransparencyFactor`/`Opacity` -> alpha, and `BumpFactor`/`NormalScale`) and embedded PNG/JPEG `Video`/`Texture` payloads (including `BumpMap` metadata on `NormalMap`/`Bump` slots) lower into CADIR `Appearance`, `AppearanceBinding`, and `Asset` records. External unembedded textures, unsupported/corrupt image payloads, unlinked textures/videos, and layered/shader nodes emit `fbx/material.texture-not-transferred`.
 
-**Need.** Extend coverage to additional UV channels beyond channel 0, external sidecar texture resolution, and layered/node-graph shader networks.
+**Need.** Extend coverage to external sidecar texture resolution, per-texture `UVSet` channel binding, and layered/node-graph shader networks.
 
 ### FBX-03. Coordinate-system basis conversion (`UpAxis` / `FrontAxis` / `CoordAxis`)
 
@@ -26,10 +26,10 @@
 
 **Need.** Check cross-codec conventions against `cadmpeg-codec-usd` and `cadmpeg-codec-u3d` for root coordinate-system basis transforms vs metadata preservation.
 
-### FBX-04. FBX NURBS curves, NURBS surfaces, and SubD meshes
+### FBX-04. FBX NURBS curves, NURBS surfaces, trimmed surfaces, and SubD meshes
 
-**Question.** What exact knot vector, multiplicity, rationality, and trimming conventions do FBX `NurbsCurve`, `NurbsSurface`, and `TrimNurbsSurface` objects use across versions 7.1–7.7?
+**Question.** What exact knot vector, multiplicity, rationality, and trimming conventions do FBX `NurbsCurve`, `NurbsSurface`, `TrimNurbsSurface`, and `SubDiv` objects use across versions 7.1–7.7?
 
-**Known.** Open/clamped exact `NurbsCurve` and untrimmed `NurbsSurface` geometries (in both binary and ASCII FBX) lower into CADIR wire and sheet `Body` records scaled by `UnitScaleFactor * 10.0` (cm to mm). `SubDiv`, `Patch`, `TrimNurbsSurface`, `Boundary`, periodic forms, and non-clamped/invalid knot vectors emit `fbx/geometry.nurbs-subd-not-transferred`.
+**Known.** Open, closed, periodic, and unclamped exact `NurbsCurve` and `NurbsSurface` geometries (in both binary and ASCII FBX) clamp via exact homogeneous Boehm knot insertion and lower into CADIR wire and sheet `Body` records scaled by `UnitScaleFactor * 10.0` (cm to mm). `TrimNurbsSurface` assemblies connected to an underlying `NurbsSurface` and `Boundary` UV-curve loops lower into CADIR `BodyKind::Sheet` faces with classified outer and inner loops (`FaceLoops::classified`), `PcurveNurbs` pcurves, and surface-evaluated 3D edge curves. `SubDiv` meshes (inline cage or connected base `Mesh`) evaluate bounded Catmull-Clark subdivision into smooth-normal `Tessellation` meshes with material and UV propagation. Sharp crease/corner weights, capped subdivision levels, disconnected/invalid trim boundaries, unsupported `Patch`/`Nurbs` subtypes, and invalid knot vectors emit `fbx/geometry.nurbs-subd-not-transferred`.
 
-**Need.** Validate periodic NURBS curves/surfaces, `TrimNurbsSurface` boundary trimming loops, and `SubDiv` crease/limit-surface lowering.
+**Need.** Extend coverage to semi-sharp Catmull-Clark creases/corners and bicubic Bezier `Patch` lowering.

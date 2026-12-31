@@ -60,6 +60,7 @@ mod section_bindings;
 pub(super) mod selection_fixtures;
 mod spatial_transition;
 mod sweep_curve_selections;
+mod sweep_spatial_sections;
 mod turned_bodies;
 mod typed_regions;
 mod unnamed_split;

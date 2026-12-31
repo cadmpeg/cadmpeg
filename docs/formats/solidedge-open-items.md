@@ -64,7 +64,12 @@ whose cached planar witness matches the limit plane and whose resulting face
 passes through the hinge line at the draft angle). A later feature can remove
 or modify the face that lay on a limit plane.
 The meaning of the side for two planes that cross inside the profile is open;
-the decoder keeps the stored order with `feature.limit-order-assumed`. Save one
+the decoder keeps the stored order with `feature.limit-order-assumed`. The
+result for two planes that cross in the region of an open profile, but not on
+its curves, is also open; the decoder keeps the order of the curves with the
+same loss (§6.2). Save a cutout with one open line and a tilted end plane that
+crosses the start plane inside the body, on the removed side, and compare the
+walls. Save one
 extent between crossing planes with side `1` and with side `2`, and compare the
 walls. The part of a picked body that ends the extent is open; the decoder
 charges `feature.limit-body-assumed`. Save an extent that ends at a
@@ -445,11 +450,11 @@ that control the origin within the plane and the undirected x axis.
 
 ### DR-3807. Absent sketch members and the remaining spline fields
 
-**Question.** Which absent profile member identifiers state an empty entry, what do the spline fields outside the poles and knots state, and does the start angle of an elliptical arc follow the rule of its end angle?
+**Question.** Which absent profile member identifiers state an empty entry, what do the spline fields outside the poles and knots state, what does the `f64` at offset 34 of a 63-byte arc state, and does the start angle of an elliptical arc follow the rule of its end angle?
 
-**Known.** Section 5.2 states the poles and knots of `CLSID_JBspCurve2d`. A `u32` at offset 10, the `u32` at offset 14 and the bytes after the last knot are not read. No field that states weights is known, so each spline is read as polynomial with `sketch.polynomial-assumed`. A direction byte of `CLSID_JArc2d` other than `0` or `1` is read as `1` with `sketch.arc-direction-assumed`. Section 5.2 states the fields of an `Elliptical Arc Object` and `CLSID_JEllipArc2d`; its start angle is read with the rule of its end angle, and the four bytes after the end angle are not read. Section 5.1 states the second member table (the current member list) and the trailing third list of detached dimensions. Bytes 34 through 50 of 55-byte `CLSID_JCircle2d` records are not read. Role word `0x80000016` marks construction geometry and `0x80000018` marks a construction centerline. Role words `0x00000000` to `0x00000004` and `0x8000003C`, and `CLSID_JPoint2d` flag `0x80000019` versus `0x80000001`, remain unverified. When a line paired with first-table sentinel `0xFFFFFFFE` or `0xFFFFFFFF` lacks role word `0x80000016` or `0x80000018`, its construction or boundary role is inferred from endpoint connectivity with `sketch.current-member-assumed`. An absent serial of the second or third table in the free list is read as a deleted member with `sketch.deleted-member-assumed`.
+**Known.** Section 5.2 states the poles and knots of `CLSID_JBspCurve2d`. A `u32` at offset 10, the `u32` at offset 14 and the bytes after the last knot are not read. No field that states weights is known, so each spline is read as polynomial with `sketch.polynomial-assumed`. A direction byte of `CLSID_JArc2d` other than `0` or `1` is read as `1` with `sketch.arc-direction-assumed`. Section 5.2 states the layouts of a `CLSID_JArc2d` object of 51, 55 and 63 bytes. The `f64` at offset 34 of the 63-byte object is zero in the records seen; another value is assumed not to change the arc, with `sketch.arc-field-assumed`. Section 5.2 states the fields of an `Elliptical Arc Object` and `CLSID_JEllipArc2d`; its start angle is read with the rule of its end angle, and the four bytes after the end angle are not read. Section 5.1 states the second member table (the current member list) and the trailing third list of detached dimensions. Bytes 34 through 50 of 55-byte `CLSID_JCircle2d` records are not read. Role word `0x80000016` marks construction geometry and `0x80000018` marks a construction centerline. Role words `0x00000000` to `0x00000004` and `0x8000003C`, and `CLSID_JPoint2d` flag `0x80000019` versus `0x80000001`, remain unverified. When a line paired with first-table sentinel `0xFFFFFFFE` or `0xFFFFFFFF` lacks role word `0x80000016` or `0x80000018`, its construction or boundary role is inferred from endpoint connectivity with `sketch.current-member-assumed`. An absent serial of the second or third table in the free list is read as a deleted member with `sketch.deleted-member-assumed`.
 
-**Need.** Save a sketch with one spline and a closing line. Save one variant per change: the pole count, the closure, one fit point, and a curve projected from a model edge. Save a sketch with a line that joins both ends of an elliptical arc, and a copy with the arc in the opposite direction. Save the same sketch with one curve deleted, with that curve restored, and with that curve changed to construction geometry. Reopen each save and compare the member list, the spline bytes and the STEP region.
+**Need.** Save a sketch with one spline and a closing line. Save one variant per change: the pole count, the closure, one fit point, and a curve projected from a model edge. Save a sketch with a line that joins both ends of an elliptical arc, and a copy with the arc in the opposite direction. Save the same sketch with one curve deleted, with that curve restored, and with that curve changed to construction geometry. Save an arc in a version that writes the 63-byte object, with variants of its radius, its ends and its relations, until the `f64` at offset 34 is not zero. Reopen each save and compare the member list, the spline bytes, the arc bytes and the STEP region.
 
 ### DR-3808. Construction offset direction and face membership
 
@@ -586,7 +591,8 @@ that control the origin within the plane and the undirected x axis.
 **Question.** Which way does the walk of an open chain go when other members
 join both ends of the first listed member? With several open chains of a
 protrusion or of a revolved feature, which material region does the side
-select? What does an empty profile-side reference select for an open
+select? How does a chain extend past an end that is an arc, an elliptical arc
+or a spline? What does an empty profile-side reference select for an open
 protrusion? Does the thickness side of a base
 contour flange (§15.5) use the same walk, with value `1` on its left?
 
@@ -611,8 +617,11 @@ The decoder reads the other cases by the same rules and charges
 `feature.open-profile-side-assumed`. It states no side for chains that disagree.
 For the thickness side of a base contour flange it uses the same walk (§15.5)
 and charges `sheet-metal.contour-thickness-assumed`.
+It does not assume an extension of a curved end: for limit planes that are not
+parallel it charges `feature.limit-order-assumed` (§6.2).
 
-**Need.** Save a cutout whose first listed member lies inside the chain, and
+**Need.** Save a cutout with one arc, and one with one spline, whose ends lie
+inside the body, and compare the walls past the two ends. Save a cutout whose first listed member lies inside the chain, and
 compare the trimmed walls with the walk. Save a protrusion with two open
 profiles in matching and in opposing directions, and one with two open chains
 in one profile, and compare the added material regions. Repeat with a revolved
@@ -789,20 +798,30 @@ two-sided asymmetric finite cutout bound to named variables, and compare the
 `0x200` select, what do non-zero reference entities and rotated reference
 directions in `CLSID_JHoriz2d` and `CLSID_JVert2d` mean, how are proxy operands
 in sketch relations represented, and how are `CLSID_JEllipse2d`,
-`CLSID_JChamferCns2d`, `CLSID_JSlotCns2d`, `CLSID_JPattern2d`,
-`CLSID_JPatternCns2d`, and the shorter forms of older named constraints
-structured?
+`CLSID_JChamferCns2d`, `CLSID_JSlotCns2d`, `CLSID_JPattern2d`
+and `CLSID_JPatternCns2d` structured? In the shorter relation records, which
+point of a spline, an elliptical arc or a `CLSID_JPoint2d` does a point number
+name, and what does the value `4` of an orientation record state?
 
 **Known.** Section 5.5 defines selector bits `0x1`, `0x2`, `0x4` and `0x20` for
 `CLSID_JKeyPoint2d` (46 bytes), `CLSID_JPointOn2d` (34 bytes),
 `CLSID_JAlignHz2d` (74 bytes), `CLSID_JAlignVt2d` (74 bytes) and
-`CLSID_JIntersect2d` (38 bytes), plus `CLSID_JColinear2d` (22 bytes) and
+`CLSID_JIntersect2d` (38 bytes), and for one fixed point of a line, circle, arc
+or hole position in `CLSID_JFix2d` (30 bytes). The point number of a hole
+position, a sketch point, an elliptical arc or a spline end, and a point number
+with the whole-curve selector, are assumptions that charge
+`sketch.fixed-point-assumed`. A fixed point with another number or selector
+stays unread. Section 5.5 also defines
+`CLSID_JColinear2d` (22 bytes) and
 `CLSID_JSymmetric2d` (26 bytes, selector `0x0` for lines and `0x4` for
 centered curves; selector `0x6` and proxy axes stay unread). Section 5.5 also
-states the older named constraint classes at the current record lengths; their
-shorter forms (`KeyPoint Constraint` 30 bytes, `OnElement Constraint` 26 bytes,
-`Horizontal Constraint` and `Vertical Constraint` 18 bytes) lack the extended
-selector or direction fields and stay unread. Selector bit `0x200` occurs on
+states the older named constraint classes at the current record lengths and the
+shorter records of older saves, with the point numbers of lines, arcs, circles
+and holes. A shorter record with another point number, or with a point number on
+a spline, an elliptical arc or a `CLSID_JPoint2d`, stays unread. An 18-byte
+orientation record stores `0` or `4` at offset 14 and a 38-byte record can store
+`4` at offset 18; the decoder does not use the value. A 46-byte alignment record
+has six bytes at offset 24 without a known field. Selector bit `0x200` occurs on
 `CLSID_JBspCurve2d` paired with an index word at offset 30. Selector bit `0x40`
 occurs with `CLSID_JMTopologyProxy` and `CLSID_JPoint2d`, and `0x80` occurs
 with circular arcs and circles. Selector bit `0x8` occurs on circular entities,
@@ -815,9 +834,16 @@ relations carry `0x02 vv 42 02`, `0x02 vv 43 02`, `0x04 vv 41 06`,
 profile points), and `0x0e vv 20 00` headers. `CLSID_JOffsetCns2d` records whose
 source entries are all `CLSID_JMTopologyProxy` objects carrying one unique
 embedded 2D line, circle, or arc marker under headers `0x02 vv 42 02`,
-`0x02 vv 43 02`, `0x02 vv 47 02`, `0x04 vv 49 02`, or `0x04 vv 41 06` resolve to derived sketch
-entities (`Project` at zero offset or `Offset` at one uniform non-zero signed
-distance) when geometrically confirmed; mixed or conflicting records stay unread. Coordinate-system proxies (`0x06 vv C0 02`, selector `0x40`), slotted
+`0x02 vv 43 02`, `0x02 vv 47 02`, `0x04 vv 49 02`, `0x04 vv 41 06` or one of the
+further headers of section 5.5 resolve to derived sketch
+entities (`Project` at zero offset or `Offset` at one uniform non-zero distance, on
+either side) when geometrically confirmed; mixed or conflicting records stay unread.
+Section 5.5 states the three record lengths, and the `LinkCns` and
+`CLSID_JLinkCns2d` records, which link one projected curve to one sketch curve.
+A sketch curve with other ends than its projected curve states the shared line
+or circle with `sketch.projection-ends-differ`. The embedded marker of an
+elliptical arc or a spline is not known, and the value `4` at offset 26 of a
+30-byte link has no stated meaning. Coordinate-system proxies (`0x06 vv C0 02`, selector `0x40`), slotted
 coordinate-system proxies (`0x02 vv 43 02`, selector `0x1`, header at offset
 `16` or `20` with duplicated source slots near its end
 matching the identifier after the tag), and perpendicular reference-plane
@@ -839,11 +865,8 @@ resolve to `Operand::Frame(XAxis / YAxis)` or `Operand::Model` in
 marker) resolve to `Operand::Model` with a point witness in the sketch plane.
 The neutral IR `Operand::Model` carries
 no endpoint or keypoint selector, and edge monikers carry no structured
-`TopoName`, so other proxy operands in sketch relations stay unread. Relations with a null (`0`) operand,
-conflicting signed directions inside one `CLSID_JOffsetCns2d` (the neutral IR
-`SketchOffset` carries one signed distance along each source's left normal),
-and shorter legacy `CLSID_JHoriz2d` / `CLSID_JVert2d` records (18 bytes) also
-stay unread. `CLSID_JChamferCns2d` (54 bytes) stores three
+`TopoName`, so other proxy operands in sketch relations stay unread. Relations with a null (`0`) operand
+also stay unread. `CLSID_JChamferCns2d` (54 bytes) stores three
 curve identifiers at offsets 8, 12 and 16 and two `f64` distances at offsets 32
 and 40.
 
@@ -852,8 +875,12 @@ ellipse, two lines and a mirror axis. Save one variant per change: attach a
 line end to a spline interior point; attach a line end to a circle quadrant
 point; rotate the sketch coordinate system and place a horizontal constraint;
 place a symmetric constraint about a model edge and about a reference plane;
-place a chamfer constraint between two lines. Compare the changed selector
+place a chamfer constraint between two lines; fix the centre of a hole, the
+end of a spline and the end of an elliptical arc. Compare the changed selector
 words, reference direction vectors, proxy headers and operand identifiers.
+In an older save with the shorter relation records, attach a line end to each
+end of a spline and of an elliptical arc, and make a line horizontal by each
+available command. Compare the point numbers and the value at offset 14.
 Extend the neutral IR if projected model-edge keypoints must be stated.
 
 ### DR-4524. Sketch dimension angle sectors and remaining dimension kinds
@@ -990,7 +1017,7 @@ bytes, operand entries and trailing value block.
 
 **Question.** What exact selection rule do `SEGetRoundableEdgeSeq` and `JMGetRoundableEdgesOfFace2` encode, how does `0x02 vv 46 06` frame its pair lists, what turning direction do partial clockwise circular patterns follow, and what occurrence order do two-run linear and partial clockwise circular `JMSmartPatternFunction` groups use for their result groups?
 
-**Known.** Section 7.6 emits `Picks::Rule` with G1 propagation for `SEGetSmoothEdgeSeq` proxies over `0x02 vv 42 02` start edges. `SEGetRoundableEdgeSeq` wraps `0x02 vv 42 02` or `0x02 vv 46 02` start edges with flag bytes `01 01` and can turn sharp corners, so it is not G1 propagation. `JMGetRoundableEdgesOfFace2` wraps one `0x01 vv 42 02` face moniker with flag bytes `01 01` and can omit edges of that face, so it is not `SelectionRule::Of` over all edges of the face. Both keep `Picks::Named` with their geometry witnesses. An edge moniker variant uses prefix `0x02 vv 46 06` instead of `0x02 vv 46 02` and leaves its header unframed. Section 8.1 uses the `CLSID_JArc2d` direction byte at offset `34` to order full-turn circular `JMSmartPatternFunction` result groups; partial clockwise circular and two-run linear `JMSmartPatternFunction` groups emit `TopoName::Generated` for the pattern feature without guessing an instance index. For full-turn circular patterns, the `CLSID_JArc2d` endpoints on `JMFastPatternFunction`, `JMBodyPatternFunction`, and `JMSmartPatternFunction` arcs step a constant small gap along the stored direction (`1` counter-clockwise, `0` clockwise), which does not distinguish turning directions on the resulting solid. Because no partial clockwise circular pattern is confirmed against a solid, the decoder keeps counter-clockwise turns about the profile normal for partial circular patterns with direction byte `0` (`count > 1`, `count * step` more than `1e-4` rad from a full turn) and charges `feature.pattern-sense-assumed` for `JMFastPatternFunction`, `JMBodyPatternFunction`, and `JMSmartPatternFunction`. Assembly circular patterns (§9.14) keep their layout native with explicit per-copy placements.
+**Known.** Section 7.6 emits `Picks::Rule` with G1 propagation for `SEGetSmoothEdgeSeq` proxies over `0x02 vv 42 02` start edges. `SEGetRoundableEdgeSeq` wraps `0x02 vv 42 02` or `0x02 vv 46 02` start edges with flag bytes `01 01` and can turn sharp corners, so it is not G1 propagation. `JMGetRoundableEdgesOfFace2` wraps one `0x01 vv 42 02` face moniker with flag bytes `01 01` and can omit edges of that face, so it is not `SelectionRule::Of` over all edges of the face. Both keep `Picks::Named` with their geometry witnesses. An edge moniker variant uses prefix `0x02 vv 46 06` instead of `0x02 vv 46 02` and leaves its header unframed. Section 8.1 uses the `CLSID_JArc2d` direction byte (§5.2) to order full-turn circular `JMSmartPatternFunction` result groups; partial clockwise circular and two-run linear `JMSmartPatternFunction` groups emit `TopoName::Generated` for the pattern feature without guessing an instance index. For full-turn circular patterns, the `CLSID_JArc2d` endpoints on `JMFastPatternFunction`, `JMBodyPatternFunction`, and `JMSmartPatternFunction` arcs step a constant small gap along the stored direction (`1` counter-clockwise, `0` clockwise), which does not distinguish turning directions on the resulting solid. Because no partial clockwise circular pattern is confirmed against a solid, the decoder keeps counter-clockwise turns about the profile normal for partial circular patterns with direction byte `0` (`count > 1`, `count * step` more than `1e-4` rad from a full turn) and charges `feature.pattern-sense-assumed` for `JMFastPatternFunction`, `JMBodyPatternFunction`, and `JMSmartPatternFunction`. Assembly circular patterns (§9.14) keep their layout native with explicit per-copy placements.
 
 **Need.** Save a part with a round using `SEGetRoundableEdgeSeq` across a sharp corner and a round using `JMGetRoundableEdgesOfFace2` on a face with both sharp and tangent edges; parts with partial clockwise circular patterns using `JMFastPatternFunction`, `JMBodyPatternFunction`, and `JMSmartPatternFunction`; a part with a two-run linear smart pattern; and a part storing a `0x02 vv 46 06` edge moniker. Compare the proxy headers, `CLSID_JArc2d` direction bytes and endpoints, solid instance positions, result-group occurrence names, and geometry witnesses.
 

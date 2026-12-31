@@ -2,7 +2,7 @@
 //! Solid primitives: box, cylinder, sphere and torus.
 
 use super::extrude::DesignExtrudeOperation;
-use super::scope::DesignScopePayload;
+use super::scope::{DesignScopePayload, DesignWorkPlaneInputSelection};
 use crate::records::identity::Located;
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
@@ -85,6 +85,11 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(deserialize_cylinder_target_group, u32, "target_group");
 cadmpeg_core::named_optional_field!(deserialize_cylinder_bodies, DesignCylinderBodies, "bodies");
+cadmpeg_core::named_optional_field!(
+    deserialize_support_selection,
+    DesignWorkPlaneInputSelection,
+    "support_selection"
+);
 /// Exact construction data of a solid primitive scope.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(rename_all = "snake_case", tag = "primitive")]
@@ -136,6 +141,13 @@ pub struct DesignBoxPrimitive {
     /// centimetres. The named form stores no frame.
     #[serde(flatten, with = "transform_columns")]
     pub transform: Option<Located<SketchPlacementMatrix>>,
+    /// Entity selection that the support placement is built on.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_support_selection"
+    )]
+    pub support_selection: Option<DesignWorkPlaneInputSelection>,
     /// Result Boolean operation.
     pub operation: DesignExtrudeOperation,
     /// Byte offset of the operation enum.
@@ -163,6 +175,13 @@ pub struct DesignCylinderPrimitive {
         deserialize_with = "deserialize_cylinder_construction"
     )]
     pub construction: Option<DesignCylinderConstruction>,
+    /// Entity selection that the support placement is built on.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_support_selection"
+    )]
+    pub support_selection: Option<DesignWorkPlaneInputSelection>,
     /// Local-to-model cylinder placement frame.
     #[serde(flatten, with = "transform_columns")]
     pub transform: Option<Located<SketchPlacementMatrix>>,
@@ -364,6 +383,17 @@ mod tests {
             assert_eq!(&json::to_value(read).unwrap(), stored);
         }
         assert!(json::from_value::<super::DesignBoxPrimitive>(unlocated.clone()).is_err());
+        located["support_selection"] = cadmpeg_core::json!({
+            "record_index": 6, "primary_identity": 43, "primary_identity_offset": 80
+        });
+        let read = json::from_value::<super::DesignBoxPrimitive>(located.clone()).unwrap();
+        assert_eq!(
+            read.support_selection
+                .as_ref()
+                .map(|selection| selection.primary_identity),
+            Some(43)
+        );
+        assert_eq!(json::to_value(read).unwrap(), located);
         unlocated["transform_offset"] = cadmpeg_core::json!(70);
         if let Some(fields) = unlocated.as_object_mut() {
             fields.remove("transform");

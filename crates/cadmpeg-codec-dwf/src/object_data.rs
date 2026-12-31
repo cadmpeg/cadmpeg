@@ -10,9 +10,11 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{JPEG_MAGIC, PNG_MAGIC};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-use cadmpeg_ir::ids::{AttributeId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{AttributeId, BodyId, OccurrenceId, ProductDefinitionId, TessellationId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::references::InstanceTarget;
+use cadmpeg_ir::tessellation::Meshed;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use roxmltree::Node;
 
@@ -373,16 +375,117 @@ pub(crate) fn validate_thumbnail(name: &str, bytes: &[u8]) -> Result<&'static st
     ))
 }
 
+/// Lookup table linking `objectDefinition.xml`/`content.xml` node IDs and
+/// object names to lowered `ProductDefinition` / `Occurrence` records for
+/// `DWF-04` binding with `.w3d` and `.w2d` geometry.
+#[derive(Debug, Default)]
+pub(crate) struct NodeBindings {
+    by_node: BTreeMap<String, (ProductDefinitionId, OccurrenceId)>,
+    by_name: BTreeMap<String, (ProductDefinitionId, OccurrenceId)>,
+}
+
+impl NodeBindings {
+    /// Finds a matching `(ProductDefinitionId, OccurrenceId)` by explicit
+    /// `node_id` first, then by exact (ASCII case-insensitive) segment name.
+    pub(crate) fn match_target(
+        &self,
+        node_id: Option<&str>,
+        name: &str,
+    ) -> Option<(ProductDefinitionId, OccurrenceId)> {
+        if let Some(nid) = node_id.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(hit) = self.by_node.get(nid) {
+                return Some(hit.clone());
+            }
+        }
+        let key = name.trim().to_ascii_lowercase();
+        if !key.is_empty() {
+            if let Some(hit) = self.by_name.get(&key) {
+                return Some(hit.clone());
+            }
+        }
+        None
+    }
+
+    /// Updates an existing occurrence's transform if it does not yet have one.
+    pub(crate) fn attach_transform(ir: &mut CadIr, occ_id: &OccurrenceId, transform: Transform) {
+        if let Some(occ) = ir.model.occurrences.iter_mut().find(|o| o.id == *occ_id) {
+            if occ.transform.is_none() {
+                occ.transform = Some(transform);
+            }
+        }
+    }
+
+    /// Attaches a `BodyId` directly to a bound `ProductDefinition`.
+    pub(crate) fn attach_body(ir: &mut CadIr, def_id: &ProductDefinitionId, body_id: &BodyId) {
+        if let Some(def) = ir
+            .model
+            .product_definitions
+            .iter_mut()
+            .find(|d| d.id == *def_id)
+        {
+            if !def.bodies.contains(body_id) {
+                def.bodies.push(body_id.clone());
+            }
+        }
+    }
+
+    /// Binds W2D bodies/tessellations whose `(Node <id>)` or `SetObjectNode`
+    /// matches an `objectDefinition.xml` / `content.xml` node entry.
+    pub(crate) fn bind_w2d_geometry(
+        &self,
+        ir: &mut CadIr,
+        root_def_id: &ProductDefinitionId,
+        body_nodes: &[(BodyId, Option<String>)],
+        tess_nodes: &[(TessellationId, Option<String>)],
+    ) {
+        for (body_id, node_opt) in body_nodes {
+            if let Some((def_id, _)) = self.match_target(node_opt.as_deref(), "") {
+                Self::attach_body(ir, &def_id, body_id);
+                if let Some(root) = ir
+                    .model
+                    .product_definitions
+                    .iter_mut()
+                    .find(|d| d.id == *root_def_id)
+                {
+                    root.bodies.retain(|b| b != body_id);
+                }
+            }
+        }
+        for (tess_id, node_opt) in tess_nodes {
+            if let Some((def_id, _)) = self.match_target(node_opt.as_deref(), "") {
+                if let Some(tess) = ir.model.tessellations.iter_mut().find(|t| t.id == *tess_id) {
+                    if let Meshed::Definition {
+                        name,
+                        color,
+                        visible,
+                        ..
+                    } = tess.of.clone()
+                    {
+                        tess.of = Meshed::Definition {
+                            definition: def_id,
+                            name,
+                            color,
+                            visible,
+                        };
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Lowers an [`ObjectDataModel`] into `ProductDefinition`, `Occurrence`, and
-/// `SourceAttribute` records under `root_def_id`.
+/// `SourceAttribute` records under `root_def_id`, returning node bindings for
+/// linking `.w3d` and `.w2d` geometry directly.
 pub(crate) fn lower_object_data(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     root_def_id: &ProductDefinitionId,
     model: &ObjectDataModel,
-) -> Result<(), CodecError> {
+) -> Result<NodeBindings, CodecError> {
+    let mut bindings = NodeBindings::default();
     if model.is_empty() {
-        return Ok(());
+        return Ok(bindings);
     }
 
     let mut def_ids: BTreeMap<String, ProductDefinitionId> = BTreeMap::new();
@@ -438,7 +541,7 @@ pub(crate) fn lower_object_data(
                 .checked_add(1)
                 .ok_or_else(|| CodecError::malformed("DWF occurrence count overflow"))?;
             let child_name = defs.get(child_ref).and_then(|d| d.source_name.clone());
-            let mut occ = Occurrence::new(occ_id.clone(), child_def_id, None);
+            let mut occ = Occurrence::new(occ_id.clone(), child_def_id.clone(), None);
             occ.name = child_name;
             ctx.charge_entities(1, "DWF object hierarchy occurrence")?;
             ir.model.occurrences.push(occ);
@@ -462,10 +565,16 @@ pub(crate) fn lower_object_data(
         occ_counter = occ_counter
             .checked_add(1)
             .ok_or_else(|| CodecError::malformed("DWF occurrence count overflow"))?;
-        let mut occ = Occurrence::new(occ_id.clone(), child_def_id, None);
+        let mut occ = Occurrence::new(occ_id.clone(), child_def_id.clone(), None);
         occ.name.clone_from(&obj.label);
         ctx.charge_entities(1, "DWF root object occurrence")?;
         ir.model.occurrences.push(occ);
+        if let Some(label) = &obj.label {
+            bindings
+                .by_name
+                .entry(label.trim().to_ascii_lowercase())
+                .or_insert_with(|| (child_def_id.clone(), occ_id.clone()));
+        }
         root_occurrences.push(occ_id);
     }
 
@@ -521,7 +630,7 @@ pub(crate) fn lower_object_data(
         occ_counter = occ_counter
             .checked_add(1)
             .ok_or_else(|| CodecError::malformed("DWF occurrence count overflow"))?;
-        let mut occ = Occurrence::new(occ_id.clone(), proto_id, None);
+        let mut occ = Occurrence::new(occ_id.clone(), proto_id.clone(), None);
         occ.name
             .clone_from(&inst.label.clone().or_else(|| inst.node.clone()));
         ctx.charge_entities(1, "DWF instance occurrence")?;
@@ -529,6 +638,10 @@ pub(crate) fn lower_object_data(
         root_occurrences.push(occ_id.clone());
 
         if let Some(node_ref) = &inst.node {
+            bindings
+                .by_node
+                .entry(node_ref.trim().to_owned())
+                .or_insert_with(|| (proto_id.clone(), occ_id.clone()));
             emit_property_attr(
                 ctx,
                 ir,
@@ -588,7 +701,7 @@ pub(crate) fn lower_object_data(
         root_def.occurrences.extend(root_occurrences);
     }
 
-    Ok(())
+    Ok(bindings)
 }
 
 fn emit_property_attr(

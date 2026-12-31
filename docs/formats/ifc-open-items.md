@@ -20,11 +20,10 @@ deterministic CADIR `ProductDefinition` and `Occurrence` trees under
 `ifc/hierarchy.cycle`), and normalizing units from `IFCUNITASSIGNMENT` (with
 `ifc/units.unrecognized` fallback to metres and radians).
 
-**Need.** Decide whether `IFCRELVOIDSELEMENT` / `IFCRELFILLSELEMENT`
-relationships should also perform geometric opening subtraction or use
-dedicated neutral records, and how linear referencing / alignment placement
-(`IFCLINEARPLACEMENT`) and multi-project exchanges should project beyond the
-current tree.
+**Need.** Decide how non-planar/non-convex `IFCRELVOIDSELEMENT` openings,
+`IFCRELFILLSELEMENT` geometry coupling, linear referencing / alignment
+placement (`IFCLINEARPLACEMENT`), and multi-project exchanges should project
+beyond the current tree and planar opening subtraction.
 
 ### IF-5399A. Solid, swept, boolean, and tessellated geometry decoding
 
@@ -46,7 +45,9 @@ periodic UV seam unwrapping and Gauss-Newton NURBS projection),
 exact analytic `BodyKind::Solid` B-reps with `Position` transforms and unit
 scaling),
 `IFCSHELLBASEDSURFACEMODEL`, `IFCFACEBASEDSURFACEMODEL` (`IFCCLOSEDSHELL`,
-`IFCOPENSHELL`, `IFCCONNECTEDFACESET`), `IFCEXTRUDEDAREASOLID`,
+`IFCOPENSHELL`, `IFCCONNECTEDFACESET`), `IFCEXTRUDEDAREASOLID` (emitting exact analytic `BodyKind::Solid` B-reps for
+straight-edged planar polygonal profiles and perpendicular circular/hollow
+profiles, with tessellation fallback for curved/filleted/oblique cases),
 `IFCEXTRUDEDAREASOLIDTAPERED`, `IFCREVOLVEDAREASOLID`, and
 `IFCREVOLVEDAREASOLIDTAPERED` (with `IFCRECTANGLEPROFILEDEF`,
 `IFCRECTANGLEHOLLOWPROFILEDEF`, `IFCCIRCLEPROFILEDEF`,
@@ -55,7 +56,11 @@ scaling),
 `IFCCSHAPEPROFILEDEF`, `IFCARBITRARYCLOSEDPROFILEDEF`, and
 `IFCARBITRARYPROFILEDEFWITHVOIDS` over `IFCPOLYLINE`, `IFCINDEXEDPOLYCURVE`
 line and `IFCARCINDEX` circular-arc segments, `IFCCOMPOSITECURVE`,
-`IFCTRIMMEDCURVE`, `IFCCIRCLE`, and `IFCELLIPSE`), `IFCSWEPTDISKSOLID` (solid
+`IFCTRIMMEDCURVE`, `IFCCIRCLE`, and `IFCELLIPSE`), `IFCRELVOIDSELEMENT`
+planar opening subtraction (`IFCOPENINGELEMENT`), `IFCGEOMETRICCURVESET` /
+`IFCGEOMETRICSET` wireframes and point clouds, `IFCGRID` / `IFCGRIDAXIS`
+labeled wire axes, `IFCANNOTATION` text literals (`PmiAnnotation` notes),
+`IFCPRESENTATIONLAYERASSIGNMENT` / `IFCPRESENTATIONLAYERWITHSTYLE`, `IFCSWEPTDISKSOLID` (solid
 and hollow circular cross sections with `StartParam`/`EndParam` trimming and
 Bishop frames), `IFCFIXEDREFERENCESWEPTAREASOLID`,
 `IFCSURFACECURVESWEPTAREASOLID` (analytic and B-spline reference surfaces),
@@ -69,7 +74,7 @@ Bishop frames), `IFCFIXEDREFERENCESWEPTAREASOLID`,
 
 **Need.** Add lowering for non-planar half-space base surfaces, general
 non-convex curved boolean combinations, incompatible-topology tapered sweeps,
-and optional exact analytic B-rep emission for planar/cylindrical extrusions.
+and exact analytic B-rep emission for oblique circular or filleted extrusions.
 
 ### IF-5399B. Property sets, quantities, materials, and surface styles
 

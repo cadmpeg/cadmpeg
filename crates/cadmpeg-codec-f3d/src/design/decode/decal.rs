@@ -112,7 +112,10 @@ pub(crate) fn project_decal_images(
     Ok(assets)
 }
 
-fn unresolved_image_asset(name: Option<&str>, native: &str) -> Result<Asset, CodecError> {
+pub(super) fn unresolved_image_asset(
+    name: Option<&str>,
+    native: &str,
+) -> Result<Asset, CodecError> {
     Asset::try_new(
         ids::neutral_asset_id(native),
         name.map(str::to_owned),
@@ -120,7 +123,7 @@ fn unresolved_image_asset(name: Option<&str>, native: &str) -> Result<Asset, Cod
             .map(str::to_owned),
         AssetContent::External {
             uri: cadmpeg_core::text::NonBlankString::new(native).ok_or_else(|| {
-                CodecError::Malformed("Decal source identity must be nonempty".into())
+                CodecError::Malformed("Image source identity must be nonempty".into())
             })?,
         },
         native_record_id(native.to_owned()),

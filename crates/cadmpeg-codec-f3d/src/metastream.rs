@@ -893,6 +893,10 @@ impl IndexedRecordOffsets {
             };
             headers.push(header);
         }
+        Self::from_headers(headers)
+    }
+
+    pub(crate) fn from_headers(headers: Vec<RawIndexedRecordHeader>) -> Self {
         let mut order: Vec<(u32, usize)> =
             headers.iter().map(|h| (h.record_index, h.offset)).collect();
         order.sort_unstable_by_key(|&(record_index, offset)| (record_index, offset));
